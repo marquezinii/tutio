@@ -33,7 +33,7 @@ async fn account_and_sync_round_trip() {
     // Device A: a new account with one extra profile and a saved film.
     let a = Mutex::new(Store::open_in_memory().unwrap());
     let session_a = cloud
-        .sign_up(&http, &email, &password)
+        .sign_up(&http, &email, &password, "en")
         .await
         .expect("sign up");
     {

@@ -4,6 +4,7 @@
   import { errorText, t } from "$lib/i18n/index.svelte";
   import { loadProfiles } from "$lib/session.svelte";
   import type { CatalogRef, MetaPreview } from "$lib/types";
+  import ResetPassword from "./ResetPassword.svelte";
 
   /**
    * First launch: sign in, create an account, or go straight to the films. Shown once;
@@ -12,7 +13,7 @@
   let { ondone }: { ondone: () => void } = $props();
 
   let available = $state(true);
-  let step = $state<"choose" | "signIn" | "signUp">("choose");
+  let step = $state<"choose" | "signIn" | "signUp" | "reset">("choose");
   let email = $state("");
   let password = $state("");
   let busy = $state(false);
@@ -53,7 +54,7 @@
     if (to) goto(to);
   }
 
-  function open(next: "signIn" | "signUp") {
+  function open(next: "signIn" | "signUp" | "reset") {
     step = next;
     error = null;
     password = "";
@@ -106,6 +107,18 @@
       {/if}
 
       <button class="link import" onclick={() => finish("/import")}>{t("welcome.import")}</button>
+    {:else if step === "reset"}
+      <h1 id="welcome-title">{t("reset.title")}</h1>
+      <div class="reset">
+        <ResetPassword
+          bind:email
+          ondone={async () => {
+            await loadProfiles();
+            await finish();
+          }}
+          oncancel={() => open("signIn")}
+        />
+      </div>
     {:else}
       <h1 id="welcome-title">{step === "signIn" ? t("welcome.signInTitle") : t("welcome.createTitle")}</h1>
       <form onsubmit={submit}>
@@ -133,6 +146,9 @@
         <button type="button" class="link" onclick={() => open(step === "signIn" ? "signUp" : "signIn")}>
           {step === "signIn" ? t("sync.noAccount") : t("sync.haveAccount")}
         </button>
+        {#if step === "signIn"}
+          <button type="button" class="link" onclick={() => open("reset")}>{t("reset.forgot")}</button>
+        {/if}
       </form>
     {/if}
   </div>
@@ -274,6 +290,13 @@
   form .link {
     justify-self: start;
     font-size: 14px;
+  }
+  form .link + .link {
+    margin-top: 6px;
+  }
+  .reset {
+    width: 100%;
+    margin-top: 24px;
   }
   @media (max-width: 760px) {
     .wall {

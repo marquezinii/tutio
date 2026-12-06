@@ -284,22 +284,21 @@
       //   "sender_name": "Admin"
       // },
 
-      // Uncomment to customize email template
-      // "template": {
-      //   "invite": {
-      //     "subject": "You have been invited",
-      //     "content_path": "./supabase/templates/invite.html"
-      //   }
-      // },
-
-      // Uncomment to customize notification email template
-      // "notification": {
-      //   "password_changed": {
-      //     "enabled": true,
-      //     "subject": "Your password has been changed",
-      //     "content_path": "./supabase/templates/password_changed_notification.html"
-      //   }
-      // },
+      // Branded templates, one file per email with every app language inside (built by
+      // scripts/email-templates.mjs; the language comes from user_metadata.locale).
+      "template": {
+        "recovery": {
+          "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Seu código do Tutio: {{ .Token }}{{ else if eq $l \"es\" }}Tu código de Tutio: {{ .Token }}{{ else if eq $l \"fr\" }}Votre code Tutio : {{ .Token }}{{ else if eq $l \"de\" }}Dein Tutio-Code: {{ .Token }}{{ else }}Your Tutio code: {{ .Token }}{{ end }}",
+          "content_path": "./supabase/templates/recovery.html"
+        }
+      },
+      "notification": {
+        "password_changed": {
+          "enabled": true,
+          "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Sua senha do Tutio foi alterada{{ else if eq $l \"es\" }}Tu contraseña de Tutio cambió{{ else if eq $l \"fr\" }}Votre mot de passe Tutio a été modifié{{ else if eq $l \"de\" }}Dein Tutio-Passwort wurde geändert{{ else }}Your Tutio password was changed{{ end }}",
+          "content_path": "./supabase/templates/password_changed.html"
+        }
+      }
     },
 
     "sms": {

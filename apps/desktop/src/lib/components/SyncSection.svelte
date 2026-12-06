@@ -4,9 +4,10 @@
   import { loadProfiles } from "$lib/session.svelte";
   import type { SyncInfo } from "$lib/types";
   import Icon from "./Icon.svelte";
+  import ResetPassword from "./ResetPassword.svelte";
 
   let info = $state<SyncInfo | null>(null);
-  let mode = $state<"signIn" | "signUp">("signIn");
+  let mode = $state<"signIn" | "signUp" | "reset">("signIn");
   let email = $state("");
   let password = $state("");
   let busy = $state(false);
@@ -122,6 +123,16 @@
         <Icon name="trash" size={14} />{armed ? t("sync.confirmDelete") : t("sync.deleteAccount")}
       </button>
     </div>
+  {:else if info && mode === "reset"}
+    <ResetPassword
+      bind:email
+      ondone={async () => {
+        mode = "signIn";
+        await refresh();
+        await loadProfiles();
+      }}
+      oncancel={() => ((mode = "signIn"), (error = null))}
+    />
   {:else if info}
     <form onsubmit={submit}>
       <label for="sync-email">{t("sync.email")}</label>
@@ -145,6 +156,9 @@
         <button type="button" class="link" onclick={() => ((mode = mode === "signIn" ? "signUp" : "signIn"), (error = null))}>
           {mode === "signIn" ? t("sync.noAccount") : t("sync.haveAccount")}
         </button>
+        {#if mode === "signIn"}
+          <button type="button" class="link" onclick={() => ((mode = "reset"), (error = null))}>{t("reset.forgot")}</button>
+        {/if}
       </div>
     </form>
   {/if}

@@ -1501,7 +1501,14 @@ async fn start_session(
     app: &AppHandle,
     state: &Shared<'_>,
     session: tutio_core::sync::Session,
+    locale: Option<&str>,
 ) -> CmdResult<SyncInfo> {
+    // Bind first: a lock guard in the `if let` would live across the await.
+    let cloud = state.cloud.lock().unwrap().clone();
+    if let (Some(locale), Some(cloud)) = (locale, cloud) {
+        let http = state.client.http().clone();
+        cloud.set_locale(&http, &session, locale).await;
+    }
     // Upload everything this device has; the pull merges in what the account already holds.
     state.store.lock().unwrap().mark_all_dirty().map_err(err)?;
     save_session(state, Some(&session));
@@ -1515,6 +1522,7 @@ pub async fn sync_sign_up(
     state: Shared<'_>,
     email: String,
     password: String,
+    locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
     let cloud = state
         .cloud
@@ -1524,10 +1532,15 @@ pub async fn sync_sign_up(
         .ok_or("sync_unavailable")?;
     let http = state.client.http().clone();
     let session = cloud
-        .sign_up(&http, email.trim(), &password)
+        .sign_up(
+            &http,
+            email.trim(),
+            &password,
+            locale.as_deref().unwrap_or("en"),
+        )
         .await
         .map_err(err)?;
-    start_session(&app, &state, session).await
+    start_session(&app, &state, session, None).await
 }
 
 #[tauri::command]
@@ -1536,6 +1549,7 @@ pub async fn sync_sign_in(
     state: Shared<'_>,
     email: String,
     password: String,
+    locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
     let cloud = state
         .cloud
@@ -1548,7 +1562,50 @@ pub async fn sync_sign_in(
         .sign_in(&http, email.trim(), &password)
         .await
         .map_err(err)?;
-    start_session(&app, &state, session).await
+    start_session(&app, &state, session, locale.as_deref()).await
+}
+
+/// "Forgot password": email a one-time code to the address.
+#[tauri::command]
+pub async fn sync_request_reset(state: Shared<'_>, email: String) -> CmdResult<()> {
+    let cloud = state
+        .cloud
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("sync_unavailable")?;
+    let http = state.client.http().clone();
+    cloud
+        .request_password_reset(&http, email.trim())
+        .await
+        .map_err(err)
+}
+
+/// Set a new password with the emailed code; signs this device in.
+#[tauri::command]
+pub async fn sync_reset_password(
+    app: AppHandle,
+    state: Shared<'_>,
+    email: String,
+    code: String,
+    password: String,
+    locale: Option<String>,
+) -> CmdResult<SyncInfo> {
+    if password.chars().count() < 8 {
+        return Err("sync_weak_password".into());
+    }
+    let cloud = state
+        .cloud
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("sync_unavailable")?;
+    let http = state.client.http().clone();
+    let session = cloud
+        .reset_password(&http, email.trim(), &code, &password)
+        .await
+        .map_err(err)?;
+    start_session(&app, &state, session, locale.as_deref()).await
 }
 
 #[tauri::command]

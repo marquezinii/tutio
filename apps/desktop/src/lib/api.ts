@@ -1,5 +1,6 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event";
+import { locale } from "./i18n/index.svelte";
 import type {
   Addon,
   AddonsAccess,
@@ -98,8 +99,13 @@ export const api = {
   saveHomePrefs: (p: HomePrefs) => invoke<void>("setting_set", { key: "home", value: JSON.stringify(p) }),
 
   syncStatus: () => invoke<SyncInfo>("sync_status"),
-  syncSignUp: (email: string, password: string) => invoke<SyncInfo>("sync_sign_up", { email, password }),
-  syncSignIn: (email: string, password: string) => invoke<SyncInfo>("sync_sign_in", { email, password }),
+  syncSignUp: (email: string, password: string) =>
+    invoke<SyncInfo>("sync_sign_up", { email, password, locale: locale() }),
+  syncSignIn: (email: string, password: string) =>
+    invoke<SyncInfo>("sync_sign_in", { email, password, locale: locale() }),
+  syncRequestReset: (email: string) => invoke<void>("sync_request_reset", { email }),
+  syncResetPassword: (email: string, code: string, password: string) =>
+    invoke<SyncInfo>("sync_reset_password", { email, code, password, locale: locale() }),
   syncSignOut: () => invoke<void>("sync_sign_out"),
   syncNow: () => invoke<{ pulled: number; pushed: number }>("sync_now"),
   syncDeleteAccount: () => invoke<void>("sync_delete_account"),

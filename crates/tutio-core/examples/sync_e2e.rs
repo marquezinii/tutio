@@ -41,7 +41,7 @@ async fn main() {
     // Device A signs up and has some history.
     let a = Mutex::new(Store::open_in_memory().unwrap());
     let sa = cloud
-        .sign_up(&http, &email, password)
+        .sign_up(&http, &email, password, "en")
         .await
         .expect("sign up");
     println!("signed up {} ({})", sa.email, sa.user_id);

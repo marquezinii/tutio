@@ -1,0 +1,122 @@
+// Builds the auth email templates in supabase/templates from one layout and the copy
+// below. Each email picks the account's language from user_metadata.locale (set by the
+// app), falling back to English. Run: node scripts/email-templates.mjs
+import { writeFileSync } from "node:fs";
+
+const LANGS = ["pt-BR", "es", "fr", "de"]; // English is the fallback branch
+
+const COPY = {
+  recovery: {
+    en: {
+      title: "Your code to set a new password",
+      intro: "Someone (hopefully you) asked to set a new password for the Tutio account {{ .Email }}. Type this code in the app:",
+      expiry: "The code works for one hour.",
+      ignore: "Didn't ask for it? Ignore this email: your password stays the same.",
+    },
+    "pt-BR": {
+      title: "Seu código para criar uma nova senha",
+      intro: "Alguém (esperamos que você) pediu para criar uma nova senha na conta do Tutio {{ .Email }}. Digite este código no app:",
+      expiry: "O código vale por uma hora.",
+      ignore: "Não foi você? Ignore este e-mail: sua senha continua a mesma.",
+    },
+    es: {
+      title: "Tu código para crear una contraseña nueva",
+      intro: "Alguien (esperamos que tú) pidió crear una contraseña nueva para la cuenta de Tutio {{ .Email }}. Escribe este código en la app:",
+      expiry: "El código vale por una hora.",
+      ignore: "¿No lo pediste? Ignora este correo: tu contraseña no cambia.",
+    },
+    fr: {
+      title: "Votre code pour créer un nouveau mot de passe",
+      intro: "Quelqu'un (vous, espérons-le) a demandé un nouveau mot de passe pour le compte Tutio {{ .Email }}. Saisissez ce code dans l'application :",
+      expiry: "Le code est valable une heure.",
+      ignore: "Ce n'était pas vous ? Ignorez cet e-mail : votre mot de passe ne change pas.",
+    },
+    de: {
+      title: "Dein Code für ein neues Passwort",
+      intro: "Jemand (hoffentlich du) möchte ein neues Passwort für das Tutio-Konto {{ .Email }} festlegen. Gib diesen Code in der App ein:",
+      expiry: "Der Code gilt eine Stunde.",
+      ignore: "Das warst nicht du? Ignoriere diese E-Mail: Dein Passwort bleibt gleich.",
+    },
+  },
+  password_changed: {
+    en: {
+      title: "Your password was changed",
+      intro: "The password for the Tutio account {{ .Email }} was just changed.",
+      expiry: "If it was you, there's nothing else to do.",
+      ignore: "If it wasn't, open Tutio, choose \"Forgot your password?\" and set a new one right away.",
+    },
+    "pt-BR": {
+      title: "Sua senha foi alterada",
+      intro: "A senha da conta do Tutio {{ .Email }} acabou de ser alterada.",
+      expiry: "Se foi você, não precisa fazer mais nada.",
+      ignore: "Se não foi, abra o Tutio, escolha \"Esqueceu a senha?\" e crie uma nova agora.",
+    },
+    es: {
+      title: "Tu contraseña cambió",
+      intro: "La contraseña de la cuenta de Tutio {{ .Email }} acaba de cambiar.",
+      expiry: "Si fuiste tú, no tienes que hacer nada más.",
+      ignore: "Si no fuiste tú, abre Tutio, elige \"¿Olvidaste tu contraseña?\" y crea una nueva ahora.",
+    },
+    fr: {
+      title: "Votre mot de passe a été modifié",
+      intro: "Le mot de passe du compte Tutio {{ .Email }} vient d'être modifié.",
+      expiry: "Si c'était vous, il n'y a rien d'autre à faire.",
+      ignore: "Sinon, ouvrez Tutio, choisissez « Mot de passe oublié ? » et créez-en un nouveau tout de suite.",
+    },
+    de: {
+      title: "Dein Passwort wurde geändert",
+      intro: "Das Passwort für das Tutio-Konto {{ .Email }} wurde gerade geändert.",
+      expiry: "Wenn du das warst, musst du nichts weiter tun.",
+      ignore: "Wenn nicht, öffne Tutio, wähle „Passwort vergessen?“ und lege sofort ein neues fest.",
+    },
+  },
+};
+
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+// Template actions ({{ .Email }}) must survive escaping.
+const text = (s) => esc(s).replace(/\{\{ \.Email \}\}/g, "<b>{{ .Email }}</b>");
+
+function body(c, withCode) {
+  const code = withCode
+    ? `<tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>`
+    : "";
+  return `<tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">${esc(c.title)}</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">${text(c.intro)}</td></tr>
+        ${code}
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">${esc(c.expiry)}</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">${esc(c.ignore)}</td></tr>`;
+}
+
+function build(kind, withCode) {
+  const copy = COPY[kind];
+  const branches = LANGS.map((l, i) => `{{ ${i ? "else if" : "if"} eq $l "${l}" }}\n        ${body(copy[l], withCode)}`).join("\n        ");
+  return `{{ $l := or .Data.locale "en" }}<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
+<body style="margin:0;padding:0;background:#eef0f4">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef0f4">
+    <tr><td align="center" style="padding:40px 16px">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px">
+        <tr><td style="padding:0 4px 18px;font:700 24px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019;letter-spacing:-0.5px">Tutio</td></tr>
+        <tr><td style="padding:34px 32px;border-radius:18px;background:#ffffff">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        ${branches}
+        {{ else }}
+        ${body(copy.en, withCode)}
+        {{ end }}
+          </table>
+        </td></tr>
+        <tr><td style="padding:18px 4px 0;font:400 12px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Tutio &mdash; <a href="https://tutio.tv" style="color:#848b9d">tutio.tv</a></td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>
+`;
+}
+
+writeFileSync("supabase/templates/recovery.html", build("recovery", true));
+writeFileSync("supabase/templates/password_changed.html", build("password_changed", false));
+console.log("supabase/templates: recovery.html, password_changed.html");

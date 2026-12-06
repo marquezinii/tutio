@@ -82,6 +82,8 @@ pub fn run() {
             commands::sync_status,
             commands::sync_sign_up,
             commands::sync_sign_in,
+            commands::sync_request_reset,
+            commands::sync_reset_password,
             commands::sync_sign_out,
             commands::sync_now,
             commands::sync_delete_account,

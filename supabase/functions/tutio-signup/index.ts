@@ -12,6 +12,8 @@ const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE
 });
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// App languages; emails are written in the one stored on the account.
+const LOCALES = new Set(["en", "pt-BR", "es", "fr", "de"]);
 
 // The address the platform's proxy saw. The left-most X-Forwarded-For entry is whatever the
 // client sent, so it is never used; the right-most one is appended by the trusted proxy.
@@ -34,10 +36,12 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return reply(405, { code: "method_not_allowed" });
   let email = "";
   let password = "";
+  let locale = "en";
   try {
     const body = await req.json();
     email = String(body.email ?? "").trim().toLowerCase();
     password = String(body.password ?? "");
+    if (LOCALES.has(String(body.locale))) locale = String(body.locale);
   } catch {
     return reply(400, { code: "bad_request" });
   }
@@ -50,7 +54,12 @@ Deno.serve(async (req) => {
   if (limitError) return reply(503, { code: "signup_failed" });
   if (!allowed) return reply(429, { code: "too_many_signups" });
 
-  const { error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  const { error } = await admin.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: { locale },
+  });
   if (error) {
     const taken = /already|exists|registered/i.test(error.message);
     return reply(taken ? 409 : 400, { code: taken ? "email_exists" : "signup_failed" });

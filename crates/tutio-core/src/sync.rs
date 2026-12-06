@@ -940,6 +940,10 @@ fn auth_error(body: &str) -> Error {
             "invalid_credentials" => "sync_invalid_credentials".to_owned(),
             "user_already_exists" | "email_exists" => "sync_email_taken".to_owned(),
             "weak_password" => "sync_weak_password".to_owned(),
+            "otp_expired" | "otp_disabled" | "invalid_otp" => "sync_code_invalid".to_owned(),
+            "over_email_send_rate_limit" | "over_request_rate_limit" => {
+                "sync_too_many_emails".to_owned()
+            }
             other => other.to_owned(),
         })
         .or_else(|| {
@@ -950,6 +954,18 @@ fn auth_error(body: &str) -> Error {
         })
         .unwrap_or_else(|| "sync_failed".into());
     Error::Invalid(msg)
+}
+
+fn session_from(url: &str, body: &str) -> Result<Session> {
+    let t: TokenResponse =
+        serde_json::from_str(body).map_err(|e| Error::Parse(url.to_owned(), e))?;
+    Ok(Session {
+        access_token: t.access_token,
+        refresh_token: t.refresh_token,
+        expires_at: now() + t.expires_in,
+        user_id: t.user.id,
+        email: t.user.email.unwrap_or_default(),
+    })
 }
 
 impl Cloud {
@@ -975,14 +991,7 @@ impl Cloud {
         if !status.is_success() {
             return Err(auth_error(&text));
         }
-        let t: TokenResponse = serde_json::from_str(&text).map_err(|e| Error::Parse(url, e))?;
-        Ok(Session {
-            access_token: t.access_token,
-            refresh_token: t.refresh_token,
-            expires_at: now() + t.expires_in,
-            user_id: t.user.id,
-            email: t.user.email.unwrap_or_default(),
-        })
+        session_from(&url, &text)
     }
 
     /// Create an account through the `tutio-signup` Edge Function (it confirms the address
@@ -992,13 +1001,14 @@ impl Cloud {
         http: &reqwest::Client,
         email: &str,
         password: &str,
+        locale: &str,
     ) -> Result<Session> {
         let url = self.endpoint("functions/v1/tutio-signup");
         let res = http
             .post(&url)
             .header("apikey", &self.anon_key)
             .bearer_auth(&self.anon_key)
-            .json(&serde_json::json!({ "email": email, "password": password }))
+            .json(&serde_json::json!({ "email": email, "password": password, "locale": locale }))
             .send()
             .await
             .map_err(|e| Error::Http(url.clone(), e))?;
@@ -1021,6 +1031,89 @@ impl Cloud {
             serde_json::json!({ "email": email, "password": password }),
         )
         .await
+    }
+
+    /// Email a one-time code for setting a new password. Succeeds whether or not the address
+    /// has an account, so the answer can't be used to find out who uses Tutio.
+    pub async fn request_password_reset(&self, http: &reqwest::Client, email: &str) -> Result<()> {
+        let url = self.endpoint("auth/v1/recover");
+        let res = http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .json(&serde_json::json!({ "email": email }))
+            .send()
+            .await
+            .map_err(|e| Error::Http(url.clone(), e))?;
+        if !res.status().is_success() {
+            let text = res.text().await.unwrap_or_default();
+            return Err(auth_error(&text));
+        }
+        Ok(())
+    }
+
+    /// Trade the emailed code for a session, set the new password and return the session.
+    pub async fn reset_password(
+        &self,
+        http: &reqwest::Client,
+        email: &str,
+        code: &str,
+        new_password: &str,
+    ) -> Result<Session> {
+        let session = self
+            .verify_code(http, email, code.trim(), "recovery")
+            .await?;
+        let url = self.endpoint("auth/v1/user");
+        let res = http
+            .put(&url)
+            .header("apikey", &self.anon_key)
+            .bearer_auth(&session.access_token)
+            .json(&serde_json::json!({ "password": new_password }))
+            .send()
+            .await
+            .map_err(|e| Error::Http(url.clone(), e))?;
+        if !res.status().is_success() {
+            let text = res.text().await.unwrap_or_default();
+            // Typing the old password again is fine: the code already proved who this is.
+            if !text.contains("same_password") {
+                return Err(auth_error(&text));
+            }
+        }
+        Ok(session)
+    }
+
+    /// Remember the app language on the account, so emails arrive in it. Best effort.
+    pub async fn set_locale(&self, http: &reqwest::Client, s: &Session, locale: &str) {
+        let url = self.endpoint("auth/v1/user");
+        let _ = http
+            .put(&url)
+            .header("apikey", &self.anon_key)
+            .bearer_auth(&s.access_token)
+            .json(&serde_json::json!({ "data": { "locale": locale } }))
+            .send()
+            .await;
+    }
+
+    async fn verify_code(
+        &self,
+        http: &reqwest::Client,
+        email: &str,
+        code: &str,
+        kind: &str,
+    ) -> Result<Session> {
+        let url = self.endpoint("auth/v1/verify");
+        let res = http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .json(&serde_json::json!({ "type": kind, "email": email, "token": code }))
+            .send()
+            .await
+            .map_err(|e| Error::Http(url.clone(), e))?;
+        let status = res.status();
+        let text = res.text().await.map_err(|e| Error::Http(url.clone(), e))?;
+        if !status.is_success() {
+            return Err(auth_error(&text));
+        }
+        session_from(&url, &text)
     }
 
     pub async fn refresh(&self, http: &reqwest::Client, s: &Session) -> Result<Session> {
