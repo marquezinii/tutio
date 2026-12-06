@@ -13,6 +13,16 @@ const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+// The address the platform's proxy saw. The left-most X-Forwarded-For entry is whatever the
+// client sent, so it is never used; the right-most one is appended by the trusted proxy.
+// The global daily cap in tutio_signup_allowed bounds abuse even if this were forged.
+function clientIp(req: Request): string {
+  const direct = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-real-ip");
+  if (direct?.trim()) return direct.trim();
+  const chain = (req.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return chain.at(-1) ?? "unknown";
+}
+
 function reply(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), {
     status,
@@ -35,7 +45,7 @@ Deno.serve(async (req) => {
   if (password.length < 8 || password.length > 128) return reply(400, { code: "weak_password" });
 
   // Throttle per client address and per day (see tutio_signup_allowed in the migration).
-  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
+  const ip = clientIp(req);
   const { data: allowed, error: limitError } = await admin.rpc("tutio_signup_allowed", { p_ip: ip });
   if (limitError) return reply(503, { code: "signup_failed" });
   if (!allowed) return reply(429, { code: "too_many_signups" });
