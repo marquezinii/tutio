@@ -164,9 +164,18 @@ A tag gera o instalador assinado e publica a versão com o `latest.json` que as 
 <details>
 <summary>Sincronização no seu próprio servidor</summary>
 
-A sincronização roda em qualquer projeto Supabase, inclusive o gratuito: aplique
-`supabase/migrations/*.sql`, publique `supabase/functions/tutio-signup` e, no Tutio, abra
-Configurações → Sincronização → "Usar meu próprio servidor" e cole a URL e a chave pública (anon).
+A sincronização roda em qualquer projeto Supabase, inclusive o gratuito:
+
+```sh
+supabase link --project-ref <ref>
+supabase db push
+supabase functions deploy tutio-signup --no-verify-jwt
+supabase config push   # desliga o cadastro direto: contas passam pela função com limite
+```
+
+Depois, no Tutio, abra Configurações → Sincronização → "Usar meu próprio servidor" e cole a URL
+e a chave pública. `cargo test -p tutio-core --test live_sync -- --ignored`, com
+`TUTIO_LIVE_URL` / `TUTIO_LIVE_KEY` definidas, testa o fluxo inteiro com uma conta descartável.
 </details>
 
 ## Contribuir

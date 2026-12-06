@@ -1,0 +1,98 @@
+//! End-to-end check of accounts and sync against a real backend. Skipped unless
+//! `TUTIO_LIVE_URL` and `TUTIO_LIVE_KEY` are set; creates a throwaway account, syncs it
+//! between two "devices" and deletes it again.
+//!
+//!   TUTIO_LIVE_URL=https://<ref>.supabase.co TUTIO_LIVE_KEY=sb_publishable_... \
+//!     cargo test -p tutio-core --test live_sync -- --ignored --nocapture
+
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tutio_core::Store;
+use tutio_core::sync::{Cloud, sync_once};
+
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn account_and_sync_round_trip() {
+    let (Ok(url), Ok(key)) = (
+        std::env::var("TUTIO_LIVE_URL"),
+        std::env::var("TUTIO_LIVE_KEY"),
+    ) else {
+        eprintln!("TUTIO_LIVE_URL / TUTIO_LIVE_KEY not set: skipping");
+        return;
+    };
+    let cloud = Cloud { url, anon_key: key };
+    let http = reqwest::Client::new();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let email = format!("tutio-live-{nonce:x}@example.com");
+    let password = format!("pw-{nonce:x}-Live");
+
+    // Device A: a new account with one extra profile and a saved film.
+    let a = Mutex::new(Store::open_in_memory().unwrap());
+    let session_a = cloud
+        .sign_up(&http, &email, &password)
+        .await
+        .expect("sign up");
+    {
+        let store = a.lock().unwrap();
+        let ana = store.create_profile("Ana", "#8CA0C8", None).unwrap();
+        store
+            .add_to_library(ana.id, "tt1727587", "movie", "Sintel", None)
+            .unwrap();
+    }
+    let result = async {
+        let (pushed, _, _) = sync_once(&http, &cloud, &session_a, &a)
+            .await
+            .expect("sync A");
+        eprintln!("device A: {pushed:?}");
+
+        // Device B: same account on a fresh install sees the profile and the film.
+        let b = Mutex::new(Store::open_in_memory().unwrap());
+        let session_b = cloud
+            .sign_in(&http, &email, &password)
+            .await
+            .expect("sign in");
+        let (pulled, _, _) = sync_once(&http, &cloud, &session_b, &b)
+            .await
+            .expect("sync B");
+        eprintln!("device B: {pulled:?}");
+        let library = {
+            let store = b.lock().unwrap();
+            let profiles = store.profiles().unwrap();
+            let ana = profiles
+                .iter()
+                .find(|p| p.name == "Ana")
+                .expect("profile reached device B");
+            store.library(ana.id).unwrap()
+        };
+        assert!(
+            library.iter().any(|i| i.meta_id == "tt1727587"),
+            "library item reached device B"
+        );
+
+        // A wrong password is refused.
+        assert!(
+            cloud
+                .sign_in(&http, &email, "not-the-password")
+                .await
+                .is_err()
+        );
+        let refreshed = cloud.refresh(&http, &session_b).await.expect("refresh");
+        assert_eq!(refreshed.user_id, session_a.user_id);
+    }
+    .await;
+
+    // Always clean up, then report.
+    cloud
+        .delete_account(&http, &session_a)
+        .await
+        .expect("delete account");
+    assert!(
+        cloud.sign_in(&http, &email, &password).await.is_err(),
+        "deleted account can no longer sign in"
+    );
+    result
+}

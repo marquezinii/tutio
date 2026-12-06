@@ -5417,7 +5417,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tutio-core"
-version = "1.1015020.2026"
+version = "1.1015050.2026"
 dependencies = [
  "futures",
  "percent-encoding",
@@ -5434,7 +5434,7 @@ dependencies = [
 
 [[package]]
 name = "tutio-desktop"
-version = "1.1015020.2026"
+version = "1.1015050.2026"
 dependencies = [
  "anyhow",
  "futures",
@@ -5455,7 +5455,7 @@ dependencies = [
 
 [[package]]
 name = "tutio-player"
-version = "1.1015020.2026"
+version = "1.1015050.2026"
 dependencies = [
  "libloading",
  "serde",
@@ -5466,7 +5466,7 @@ dependencies = [
 
 [[package]]
 name = "tutio-stream"
-version = "1.1015020.2026"
+version = "1.1015050.2026"
 dependencies = [
  "anyhow",
  "axum",

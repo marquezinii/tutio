@@ -181,9 +181,18 @@ public key is in `tauri.conf.json`.
 <details>
 <summary>Self-hosting sync</summary>
 
-Sync runs on any Supabase project, including the free tier: apply
-`supabase/migrations/*.sql`, deploy `supabase/functions/tutio-signup`, then in Tutio open
-Settings → Sync → "Use my own server" and paste the project URL and publishable (anon) key.
+Sync runs on any Supabase project, including the free tier:
+
+```sh
+supabase link --project-ref <ref>
+supabase db push
+supabase functions deploy tutio-signup --no-verify-jwt
+supabase config push   # turns off direct sign-ups: accounts go through the throttled function
+```
+
+Then in Tutio open Settings → Sync → "Use my own server" and paste the project URL and
+publishable key. `cargo test -p tutio-core --test live_sync -- --ignored` with
+`TUTIO_LIVE_URL` / `TUTIO_LIVE_KEY` set checks the whole flow with a throwaway account.
 </details>
 
 ## Contributing
