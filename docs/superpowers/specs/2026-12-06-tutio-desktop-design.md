@@ -153,7 +153,7 @@ personalização avançada. A validação do apoiador fica para a fase do sync, 
 | M7 Linux | AppImage/.deb/Flatpak. O mpv embute via `wid` no X11; o Wayland exige a render API do mpv (risco conhecido) |
 
 ## 7. Decisões tomadas por mim (revisáveis)
-- Owner do repositório: organização `vemryx` → `github.com/vemryx/tutio`.
+- Owner do repositório: conta pessoal `marquezinii` → `github.com/marquezinii/tutio`.
 - Svelte 5 em vez de SolidJS/React: performance parecida com o Solid e código mais legível para quem quiser contribuir.
 - Tipos do protocolo implementados no próprio Tutio (enxutos), sem depender do `stremio-core`, que é acoplado
   ao runtime dele. O `stremio-core` fica como referência.
