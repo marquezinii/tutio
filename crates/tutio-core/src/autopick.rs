@@ -482,7 +482,10 @@ mod tests {
         assert!(score(&fine, 0, 0, None, &p).is_some());
         // Avoid keeps torrents as a last resort below any direct link.
         let small = torrent("Movie 1080p\n👤 900 💾 2 GB", "b");
-        p = Prefs { torrents: TorrentPolicy::Avoid, ..Prefs::default() };
+        p = Prefs {
+            torrents: TorrentPolicy::Avoid,
+            ..Prefs::default()
+        };
         let worst_http = http("Site\nMovie 480p", "https://x/sd.mp4");
         assert!(score(&small, 0, 0, None, &p) < score(&worst_http, 0, 0, None, &p));
     }

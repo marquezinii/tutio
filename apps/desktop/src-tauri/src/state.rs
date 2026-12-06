@@ -159,7 +159,9 @@ impl AppState {
                             }
                             let _ = handle.emit("addons-changed", ());
                         }
-                        Err(e) => tracing::warn!(error = %e, url, "could not install default addon"),
+                        Err(e) => {
+                            tracing::warn!(error = %e, url, "could not install default addon")
+                        }
                     }
                 }
             });

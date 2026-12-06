@@ -59,7 +59,7 @@
 
   // Languages offered for audio and subtitles; English is always the fallback.
   const LANGS: [string, string][] = [
-    ["pt-BR,pt,por,pob", "Português (Brasil)"],
+    ["pt-BR,pob,pt,por", "Português (Brasil)"],
     ["pt-PT,pt,por", "Português (Portugal)"],
     ["en,eng", "English"],
     ["es,spa,es-419", "Español"],
@@ -71,8 +71,10 @@
     ["zh,chi,zho", "中文"],
   ];
   const withFallback = (codes: string) => (codes.includes("en,eng") ? codes : `${codes},en,eng`);
-  const langValue = (v: string | undefined) => (v ? (LANGS.find(([codes]) => withFallback(codes) === v)?.[0] ?? v) : "");
-  const isKnownLang = (v: string | undefined) => !v || LANGS.some(([codes]) => withFallback(codes) === v);
+  // Older copies saved Brazilian Portuguese as "pt-BR,pt,por,pob": still the same choice.
+  const normLang = (v: string) => v.replace("pt-BR,pt,por,pob", "pt-BR,pob,pt,por");
+  const langValue = (v: string | undefined) => (v ? (LANGS.find(([codes]) => withFallback(codes) === normLang(v))?.[0] ?? v) : "");
+  const isKnownLang = (v: string | undefined) => !v || LANGS.some(([codes]) => withFallback(codes) === normLang(v));
 
   async function setLang(field: "audioLangs" | "subLangs", e: Event) {
     const v = (e.currentTarget as HTMLSelectElement).value;
@@ -380,35 +382,6 @@
 
   <div id="conta" class="anchor"><SyncSection /></div>
 
-  <section id="idioma">
-    <header>
-      <h2>{t("settings.language")}</h2>
-      <p>{t("settings.languageText")}</p>
-    </header>
-    <select class="field select" value={locale()} onchange={changeLanguage} aria-label={t("settings.language")}>
-      {#each LOCALES as l (l.code)}
-        <option value={l.code}>{l.label}</option>
-      {/each}
-    </select>
-  </section>
-
-  <section id="atualizacoes">
-    <header>
-      <h2>{t("settings.updates")}</h2>
-    </header>
-    <label class="switch">
-      <input type="checkbox" checked={autoUpdate} onchange={toggleAutoUpdate} />
-      <span class="track" aria-hidden="true"></span>
-      <span class="row-name">{t("settings.autoUpdate")}<small>{t("settings.autoUpdateHint")}</small></span>
-    </label>
-    <div class="row top">
-      <button class="btn" onclick={checkUpdates} disabled={checking}>
-        {checking ? t("settings.checking") : t("settings.checkNow")}
-      </button>
-      {#if version}<span class="muted small ver">Tutio {version}</span>{/if}
-    </div>
-  </section>
-
   <section id="fontes">
     <header>
       <h2>{t("settings.sources")}</h2>
@@ -641,6 +614,35 @@
     {:else}
       <p class="muted">{t("settings.noCatalogs")}</p>
     {/if}
+  </section>
+
+  <section id="idioma">
+    <header>
+      <h2>{t("settings.language")}</h2>
+      <p>{t("settings.languageText")}</p>
+    </header>
+    <select class="field select" value={locale()} onchange={changeLanguage} aria-label={t("settings.language")}>
+      {#each LOCALES as l (l.code)}
+        <option value={l.code}>{l.label}</option>
+      {/each}
+    </select>
+  </section>
+
+  <section id="atualizacoes">
+    <header>
+      <h2>{t("settings.updates")}</h2>
+    </header>
+    <label class="switch">
+      <input type="checkbox" checked={autoUpdate} onchange={toggleAutoUpdate} />
+      <span class="track" aria-hidden="true"></span>
+      <span class="row-name">{t("settings.autoUpdate")}<small>{t("settings.autoUpdateHint")}</small></span>
+    </label>
+    <div class="row top">
+      <button class="btn" onclick={checkUpdates} disabled={checking}>
+        {checking ? t("settings.checking") : t("settings.checkNow")}
+      </button>
+      {#if version}<span class="muted small ver">Tutio {version}</span>{/if}
+    </div>
   </section>
 
   <section id="dados">

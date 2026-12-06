@@ -911,7 +911,8 @@ fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
 /// Audio/subtitle preference list that follows the app language when the person set none.
 fn default_langs(language: &str) -> &'static str {
     match language {
-        "pt-BR" => "pt-BR,pt,por,pob,en,eng",
+        // Brazilian before European Portuguese ("pob" is OpenSubtitles' code for pt-BR).
+        "pt-BR" => "pt-BR,pob,pt,por,en,eng",
         "es" => "es,spa,en,eng",
         "fr" => "fr,fre,fra,en,eng",
         "de" => "de,ger,deu,en,eng",
@@ -947,7 +948,14 @@ fn apply_player_prefs(state: &Shared<'_>, player: &tutio_player::Player, fresh: 
         subs.as_deref().map(str::trim).unwrap_or(default_langs),
     );
     // Explicit "auto" undoes a previous title's "subtitles off".
-    set("sid", if prefs.subs_off == Some(true) { "no" } else { "auto" });
+    set(
+        "sid",
+        if prefs.subs_off == Some(true) {
+            "no"
+        } else {
+            "auto"
+        },
+    );
     // A track picked by hand in the last title must not carry over (it may not even exist here).
     set("aid", "auto");
     set(
@@ -956,13 +964,25 @@ fn apply_player_prefs(state: &Shared<'_>, player: &tutio_player::Player, fresh: 
     );
     let color = prefs
         .sub_color
-        .filter(|c| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit()))
+        .filter(|c| {
+            c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit())
+        })
         .unwrap_or_else(|| "#FFFFFF".into());
     set("sub-color", &color);
-    set("sub-bold", if prefs.sub_bold == Some(true) { "yes" } else { "no" });
-    set("sub-pos", &prefs.sub_pos.unwrap_or(100).clamp(50, 100).to_string());
+    set(
+        "sub-bold",
+        if prefs.sub_bold == Some(true) {
+            "yes"
+        } else {
+            "no"
+        },
+    );
+    set(
+        "sub-pos",
+        &prefs.sub_pos.unwrap_or(100).clamp(50, 100).to_string(),
+    );
     match prefs.sub_style.as_deref() {
-    // Every branch sets every property, so one style never leaks into the next.
+        // Every branch sets every property, so one style never leaks into the next.
         Some("box") => {
             set("sub-border-style", "background-box");
             set("sub-back-color", "#B0000000");
@@ -985,7 +1005,14 @@ fn apply_player_prefs(state: &Shared<'_>, player: &tutio_player::Player, fresh: 
             set("sub-shadow-color", "#80000000");
         }
     }
-    set("hwdec", if prefs.hwdec == Some(false) { "no" } else { "auto-safe" });
+    set(
+        "hwdec",
+        if prefs.hwdec == Some(false) {
+            "no"
+        } else {
+            "auto-safe"
+        },
+    );
     // The starting volume applies once per session; after that the volume the person set in
     // the player carries on to the next episode and to source switches.
     if let (true, Some(v)) = (fresh, prefs.volume) {
@@ -1120,7 +1147,7 @@ async fn add_addon_subtitles(
         .ok()
         .flatten()
         .unwrap_or_default();
-    let wanted: Vec<String> = prefs
+    let mut wanted: Vec<String> = prefs
         .sub_langs
         .clone()
         .filter(|s| !s.trim().is_empty())
@@ -1129,9 +1156,20 @@ async fn add_addon_subtitles(
         .map(|l| l.trim().to_lowercase())
         .filter(|l| !l.is_empty())
         .collect();
+    // Choices saved before "pob" moved up still list it after European Portuguese.
+    if let (Some(br), Some(pob)) = (
+        wanted.iter().position(|l| l == "pt-br"),
+        wanted.iter().position(|l| l == "pob"),
+    ) && pob > br + 1
+    {
+        let code = wanted.remove(pob);
+        wanted.insert(br + 1, code);
+    }
 
     // `sub-add` needs the file loaded; torrents can take a while to start.
-    let Ok(player) = state.player(&app) else { return };
+    let Ok(player) = state.player(&app) else {
+        return;
+    };
     let mut loaded = false;
     for _ in 0..120 {
         if state.play_gen.load(Ordering::SeqCst) != generation {

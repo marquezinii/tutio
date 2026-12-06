@@ -155,6 +155,12 @@
     next();
   }
 
+  // Subtitles step up above the control bar while it is on screen, and back down after.
+  $effect(() => {
+    const up = showUi;
+    if (inTauri) api.playerSet("sub-margin-y", up ? 120 : 22).catch(() => {});
+  });
+
   function poke() {
     showUi = true;
     clearTimeout(hideTimer);

@@ -287,7 +287,7 @@
       {#if isSeries}
         <section class="episodes" aria-label={t("detail.episodes")}>
           <div class="season-bar">
-          <div class="seasons scroll-x" role="tablist">
+          <div class="seasons" role="tablist">
             {#each seasons as s (s)}
               <button role="tab" aria-selected={s === season} class:active={s === season} onclick={() => (season = s)}>
                 {s === 0 ? t("detail.extras") : t("detail.season", { n: s })}
@@ -556,12 +556,14 @@
   }
   .season-bar {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 12px;
     margin-bottom: 18px;
   }
+  /* Tabs wrap instead of scrolling: a hidden scroll hid the last seasons and the extras. */
   .seasons {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     min-width: 0;
     flex: 1;
