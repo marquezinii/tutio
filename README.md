@@ -31,7 +31,15 @@ Targets: installer ≤ 45 MB, ≤ 150 MB RAM idle, cold start ≤ 1 s, 60 fps sc
 - Stremio addon protocol v3: catalogs, metadata, streams, subtitles — install any addon by URL
 - Parallel addon queries with per-addon timeouts; a broken addon never freezes the UI
 - HTTP and torrent streams (info hash + file index, or magnet), with seeking
-- Continue watching, library, resume position (local SQLite, works offline)
+- Continue watching, library, seen marks, resume position (local SQLite, works offline)
+- Profiles ("who's watching?"), each with its own library, progress and seen marks
+- One-click import from **Nuvio** (reads its local data, no login) and **Stremio** (account addons + library)
+- Addons can be disabled and reordered; home rows can be hidden
+- Player preferences: audio/subtitle languages, subtitle size, hardware decoding
+- Full data export/restore (JSON backup) — your data is portable
+- Up to 8 profiles with built-in illustrated avatars
+- English, Português (Brasil), Español, Français and Deutsch; follows the system language
+- Signed auto-updates ("Update automatically", on by default)
 - Keyboard-first player: audio/subtitle tracks, fullscreen, volume
 
 Tutio ships with **metadata only** (Cinemeta). It does not host, index or distribute any
@@ -46,6 +54,7 @@ crates/tutio-player   libmpv runtime binding                       (dynamic load
 apps/desktop          Tauri 2 shell + Svelte 5 UI
 assets/brand          official branding
 docs/                 design documents
+supabase/             optional cloud sync schema (RLS, delta sync)
 ```
 
 ## Building
@@ -59,6 +68,10 @@ pnpm install
 pwsh ../../scripts/fetch-libmpv.ps1   # Windows: downloads the pinned LGPL libmpv
 pnpm tauri dev
 ```
+
+Release builds (`pnpm tauri build`) also sign the updater artifacts, so they need the
+private key in the environment: `TAURI_SIGNING_PRIVATE_KEY` (path or content). CI reads it
+from the repository secret of the same name; the public key lives in `tauri.conf.json`.
 
 Core crates build and test anywhere:
 

@@ -5,6 +5,7 @@
 pub mod addon;
 pub mod aggregate;
 pub mod error;
+pub mod import;
 pub mod store;
 pub mod types;
 

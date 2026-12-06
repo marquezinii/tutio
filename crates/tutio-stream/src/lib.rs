@@ -27,6 +27,9 @@ use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
+/// How long to wait for a torrent's metadata before giving up.
+const METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "wmv", "flv", "mpg", "mpeg",
 ];
@@ -154,17 +157,26 @@ impl StreamEngine {
     /// Add the torrent (or reuse it), select the file to play and return its local URL.
     pub async fn open(&self, source: &TorrentSource) -> Result<OpenedStream> {
         let session = &self.state.session;
-        let response = session
-            .add_torrent(
+        // Resolving a magnet's metadata waits for peers; without a bound a dead torrent
+        // would leave the player spinning forever.
+        let response = tokio::time::timeout(
+            METADATA_TIMEOUT,
+            session.add_torrent(
                 AddTorrent::from_url(source.to_magnet()),
                 Some(AddTorrentOptions {
                     paused: true,
                     overwrite: true,
                     ..Default::default()
                 }),
-            )
-            .await
-            .context("adding torrent")?;
+            ),
+        )
+        .await
+        // Stable code the UI translates; the timeout is in the log line below.
+        .map_err(|_| {
+            tracing::warn!(timeout = ?METADATA_TIMEOUT, "torrent metadata timed out");
+            anyhow::anyhow!("no_peers")
+        })?
+        .context("adding torrent")?;
         let handle = response
             .into_handle()
             .context("torrent was not added to the session")?;
@@ -223,7 +235,8 @@ impl StreamEngine {
             .await
     }
 
-    pub async fn shutdown(self) {
+    /// Stop every torrent and the HTTP server, then delete the cache. Called on app exit.
+    pub async fn shutdown(&self) {
         self.state.session.stop().await;
         self.server.abort();
         tokio::fs::remove_dir_all(&self.cache_dir).await.ok();

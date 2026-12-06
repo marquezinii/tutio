@@ -1,14 +1,15 @@
 <script lang="ts">
   import type { MetaPreview } from "$lib/types";
 
-  let { meta, progress }: { meta: MetaPreview; progress?: number } = $props();
+  let { meta, href }: { meta: MetaPreview; href?: string } = $props();
   let loaded = $state(false);
   let failed = $state(false);
   const landscape = $derived(meta.posterShape === "landscape");
+  const link = $derived(href ?? `/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
-<a class="card" class:landscape href={`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`} title={meta.name}>
-  <div class="art" class:skeleton={!loaded && !failed}>
+<a class="card" class:landscape href={link} title={meta.name}>
+  <div class="art" class:skeleton={!loaded && !failed && meta.poster}>
     {#if meta.poster && !failed}
       <img
         src={meta.poster}
@@ -22,43 +23,57 @@
     {:else}
       <span class="fallback">{meta.name}</span>
     {/if}
-    {#if progress != null}
-      <div class="progress"><div style:width={`${Math.min(100, progress * 100)}%`}></div></div>
-    {/if}
   </div>
   <div class="name">{meta.name}</div>
 </a>
 
 <style>
   .card {
-    --w: 158px;
+    --w: var(--poster-w);
     width: var(--w);
     flex: 0 0 auto;
     display: block;
-    contain: layout paint;
+    outline: none;
   }
   .card.landscape {
-    --w: 280px;
+    --w: calc(var(--poster-w) * 1.78);
   }
   .art {
     position: relative;
     aspect-ratio: 2 / 3;
     border-radius: var(--radius-m);
     overflow: hidden;
-    background: var(--ink-2);
-    transition:
-      transform var(--t-med) var(--ease-out),
-      box-shadow var(--t-med) var(--ease-out);
+    background: var(--ink-3);
+    transition: transform var(--t-med) var(--ease-out);
+  }
+  /* Lift ring + shadow live on a pseudo-element so only opacity animates (no repaint). */
+  .art::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: inherit;
+    box-shadow:
+      inset 0 0 0 2px rgba(245, 245, 245, 0.9),
+      0 18px 40px rgba(0, 0, 0, 0.55);
+    opacity: 0;
+    transition: opacity var(--t-med) var(--ease-out);
+    pointer-events: none;
   }
   .landscape .art {
     aspect-ratio: 16 / 9;
   }
   .card:hover .art,
   .card:focus-visible .art {
-    transform: translateY(-4px) scale(1.03);
-    box-shadow:
-      0 0 0 2px var(--snow),
-      0 18px 40px rgba(0, 0, 0, 0.5);
+    transform: scale(1.05);
+  }
+  .card:hover .art::before,
+  .card:focus-visible .art::before {
+    opacity: 1;
+  }
+  .card:active .art {
+    transform: scale(1.02);
+    transition-duration: 80ms;
   }
   img {
     width: 100%;
@@ -75,31 +90,25 @@
     inset: 0;
     display: grid;
     place-items: center;
-    padding: 12px;
+    padding: 14px;
     text-align: center;
     font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 600;
     color: var(--slate-2);
-  }
-  .progress {
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 10px;
-    height: 4px;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.25);
-    overflow: hidden;
-  }
-  .progress div {
-    height: 100%;
-    background: var(--snow);
+    background: linear-gradient(160deg, var(--ink-4), var(--ink-2));
   }
   .name {
-    margin-top: 8px;
+    margin-top: 10px;
     font-size: 13px;
+    font-weight: 500;
     color: var(--slate-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    transition: color var(--t-fast);
+  }
+  .card:hover .name {
+    color: var(--snow);
   }
 </style>

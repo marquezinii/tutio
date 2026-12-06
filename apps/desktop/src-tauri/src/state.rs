@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{OnceCell, RwLock};
+use tutio_core::store::DEFAULT_PROFILE;
 use tutio_core::{Addon, AddonClient, CINEMETA_URL, Store};
 use tutio_player::{Player, PlayerOptions, default_library_candidates};
 use tutio_stream::StreamEngine;
@@ -10,9 +11,14 @@ use tutio_stream::StreamEngine;
 pub struct AppState {
     pub store: Mutex<Store>,
     pub client: AddonClient,
+    /// Every installed addon in user order, including disabled ones.
     pub addons: RwLock<Vec<Addon>>,
+    /// Whose library, progress and seen marks are in use.
+    pub profile: Mutex<i64>,
     pub engine: OnceCell<StreamEngine>,
     pub player: Mutex<Option<Player>>,
+    /// Update found by the last check, waiting for the person to accept it.
+    pub pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
     /// Torrent currently feeding the player, closed when playback stops.
     pub active_torrent: Mutex<Option<String>>,
     cache_dir: PathBuf,
@@ -27,6 +33,12 @@ impl AppState {
         std::fs::create_dir_all(&data_dir)?;
         let store = Store::open(data_dir.join("tutio.db"))?;
         let addons = store.addons()?;
+        let profiles = store.profiles()?;
+        let profile = store
+            .setting("active_profile")?
+            .and_then(|v| v.parse::<i64>().ok())
+            .filter(|id| profiles.iter().any(|p| p.id == *id))
+            .unwrap_or(DEFAULT_PROFILE);
 
         let mut lib_dirs = Vec::new();
         if let Ok(dir) = app.path().resource_dir() {
@@ -45,8 +57,10 @@ impl AppState {
             store: Mutex::new(store),
             client: AddonClient::default(),
             addons: RwLock::new(addons),
+            profile: Mutex::new(profile),
             engine: OnceCell::new(),
             player: Mutex::new(None),
+            pending_update: Mutex::new(None),
             active_torrent: Mutex::new(None),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             lib_dirs,
@@ -65,6 +79,28 @@ impl AppState {
             });
         }
         Ok(state)
+    }
+
+    pub fn profile(&self) -> i64 {
+        *self.profile.lock().unwrap()
+    }
+
+    /// Addons that should be queried (installed and enabled), in user order.
+    pub async fn enabled_addons(&self) -> Vec<Addon> {
+        self.addons
+            .read()
+            .await
+            .iter()
+            .filter(|a| a.enabled)
+            .cloned()
+            .collect()
+    }
+
+    /// Re-read the addon list from the database after bulk changes.
+    pub async fn reload_addons(&self) -> anyhow::Result<()> {
+        let fresh = self.store.lock().unwrap().addons()?;
+        *self.addons.write().await = fresh;
+        Ok(())
     }
 
     pub async fn install_addon(&self, url: &str) -> anyhow::Result<Addon> {

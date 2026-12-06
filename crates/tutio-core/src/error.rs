@@ -12,6 +12,8 @@ pub enum Error {
     Parse(String, #[source] serde_json::Error),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
+    #[error("{0}")]
+    Invalid(String),
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
 }

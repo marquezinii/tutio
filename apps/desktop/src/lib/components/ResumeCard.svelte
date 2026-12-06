@@ -1,0 +1,188 @@
+<script lang="ts">
+  import { t } from "$lib/i18n/index.svelte";
+  import type { Progress } from "$lib/types";
+  import { formatTime } from "$lib/playback.svelte";
+  import Icon from "./Icon.svelte";
+
+  let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
+  let failed = $state(false);
+
+  const pct = $derived(Math.min(100, (item.positionSecs / item.durationSecs) * 100));
+  const left = $derived(Math.max(0, item.durationSecs - item.positionSecs));
+  // "tt123:2:5" → "T2 · E5" style episode label for series.
+  const episode = $derived.by(() => {
+    const parts = item.videoId.split(":");
+    return parts.length >= 3 ? `T${parts[parts.length - 2]} E${parts[parts.length - 1]}` : null;
+  });
+  const art = $derived(item.background ?? item.poster);
+  const href = $derived(
+    `/detail/${encodeURIComponent(item.metaType)}/${encodeURIComponent(item.metaId)}?video=${encodeURIComponent(item.videoId)}`,
+  );
+</script>
+
+<div class="wrap">
+<a class="card" {href} title={item.name}>
+  <div class="art">
+    {#if art && !failed}
+      <img src={art} alt="" loading="lazy" decoding="async" class:poster={!item.background} onerror={() => (failed = true)} />
+    {/if}
+    <div class="shade"></div>
+    <div class="play"><Icon name="tplay" size={22} fill /></div>
+    <div class="meta">
+      <span class="title">{item.name}</span>
+      <span class="sub">{#if episode}<b>{episode}</b>{/if}{t("resume.left", { time: formatTime(left) })}</span>
+    </div>
+    <div class="bar"><div style:transform={`scaleX(${pct / 100})`}></div></div>
+  </div>
+</a>
+{#if onremove}
+  <button class="remove" onclick={onremove} aria-label={t("resume.remove", { name: item.name })} title={t("resume.removeShort")}>
+    <Icon name="close" size={14} />
+  </button>
+{/if}
+</div>
+
+<style>
+  .wrap {
+    position: relative;
+    flex: 0 0 auto;
+  }
+  .remove {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 5;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(13, 16, 25, 0.7);
+    backdrop-filter: blur(8px);
+    opacity: 0;
+    transition:
+      opacity var(--t-fast),
+      background var(--t-fast);
+  }
+  .wrap:hover .remove,
+  .remove:focus-visible {
+    opacity: 1;
+  }
+  .remove:hover {
+    background: var(--snow);
+    color: var(--ink);
+  }
+  .card {
+    width: calc(var(--poster-w) * 1.78);
+    flex: 0 0 auto;
+    display: block;
+    outline: none;
+  }
+  .art {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-m);
+    overflow: hidden;
+    background: linear-gradient(160deg, var(--ink-4), var(--ink-2));
+    transition: transform var(--t-med) var(--ease-out);
+  }
+  .art::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border-radius: inherit;
+    box-shadow:
+      inset 0 0 0 2px rgba(245, 245, 245, 0.9),
+      0 18px 40px rgba(0, 0, 0, 0.55);
+    opacity: 0;
+    transition: opacity var(--t-med) var(--ease-out);
+    pointer-events: none;
+  }
+  .card:hover .art,
+  .card:focus-visible .art {
+    transform: scale(1.04);
+  }
+  .card:hover .art::before,
+  .card:focus-visible .art::before {
+    opacity: 1;
+  }
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  img.poster {
+    object-position: center 25%;
+  }
+  .shade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to top, rgba(8, 10, 16, 0.92) 0%, rgba(8, 10, 16, 0.35) 45%, transparent 70%);
+  }
+  .play {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 52px;
+    height: 52px;
+    margin: -26px 0 0 -26px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    padding-left: 3px;
+    color: var(--ink);
+    background: rgba(245, 245, 245, 0.92);
+    opacity: 0;
+    transform: scale(0.85);
+    transition:
+      opacity var(--t-med) var(--ease-out),
+      transform var(--t-med) var(--ease-out);
+  }
+  .card:hover .play,
+  .card:focus-visible .play {
+    opacity: 1;
+    transform: scale(1);
+  }
+  .meta {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .title {
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 650;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sub {
+    font-size: 12.5px;
+    color: var(--slate-2);
+  }
+  .sub b {
+    font-weight: 650;
+    color: var(--snow);
+    margin-right: 10px;
+  }
+  .bar {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 9px;
+    height: 3px;
+    border-radius: 3px;
+    background: rgba(245, 245, 245, 0.25);
+    overflow: hidden;
+  }
+  .bar div {
+    height: 100%;
+    background: var(--snow);
+    transform-origin: left;
+  }
+</style>

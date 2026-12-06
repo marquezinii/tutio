@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { errorText, formatDate, t } from "$lib/i18n/index.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "$lib/api";
   import Icon from "$lib/components/Icon.svelte";
-  import { playback } from "$lib/playback.svelte";
+  import { playback, typeLabelOne } from "$lib/playback.svelte";
   import type { LibraryItem, Meta, Stream, Video } from "$lib/types";
 
   const type = $derived(page.params.type ?? "");
@@ -16,43 +17,78 @@
   let groups = $state<{ addon: string; streams: Stream[]; error?: string }[]>([]);
   let loadingStreams = $state(false);
   let inLibrary = $state(false);
-  let playError = $state<string | null>(null);
+  let bgLoaded = $state(false);
+  let logoFailed = $state(false);
+  let sourcesEl = $state<HTMLElement | null>(null);
+  let seen = $state<Set<string>>(new Set());
 
   const seasons = $derived(
     meta ? [...new Set(meta.videos.map((v) => v.season ?? 0))].sort((a, b) => (a || 999) - (b || 999)) : [],
   );
   const episodes = $derived(meta ? meta.videos.filter((v) => (v.season ?? 0) === season) : []);
   const isSeries = $derived(!!meta && meta.videos.length > 0 && type !== "movie");
+  const streamCount = $derived(groups.reduce((n, g) => n + g.streams.length, 0));
+  const year = $derived(meta?.releaseInfo?.split(/[–-]/)[0]);
+
+  // Bumped on every request so late answers for a previous episode/title are dropped.
+  let streamSeq = 0;
 
   $effect(() => {
     const [t, i] = [type, id];
+    const wanted = page.url.searchParams.get("video");
+    let stale = false;
     meta = null;
     error = null;
     groups = [];
     selected = null;
+    bgLoaded = false;
+    logoFailed = false;
+    streamSeq++;
+    loadingStreams = false;
     api
       .meta(t, i)
       .then((m) => {
+        if (stale) return;
         meta = m;
-        season = seasons.find((s) => s > 0) ?? seasons[0] ?? null;
-        if (!isSeries) loadStreams(i);
+        const target = wanted ? m.videos.find((v) => v.id === wanted) : undefined;
+        season = target ? (target.season ?? 0) : (seasons.find((s) => s > 0) ?? seasons[0] ?? null);
+        if (target) pickEpisode(target);
+        else if (!isSeries) loadStreams(i);
       })
-      .catch((e) => (error = String(e)));
-    api.library().then((l: LibraryItem[]) => (inLibrary = l.some((x) => x.metaId === i)));
+      .catch((e) => {
+        if (!stale) error = String(e);
+      });
+    api.library().then((l: LibraryItem[]) => {
+      if (!stale) inLibrary = l.some((x) => x.metaId === i);
+    });
+    seen = new Set();
+    api.watchedFor(i).then((w) => {
+      if (!stale) seen = new Set(w);
+    });
+    return () => {
+      stale = true;
+    };
   });
 
   function loadStreams(videoId: string) {
+    const mine = ++streamSeq;
     groups = [];
     loadingStreams = true;
     api
       .streams(type, videoId, (r) => {
+        if (mine !== streamSeq) return;
         const entry =
           r.status === "ok"
             ? { addon: r.addonName, streams: r.data }
             : { addon: r.addonName, streams: [], error: r.message };
         groups = [...groups, entry];
       })
-      .finally(() => (loadingStreams = false));
+      .catch((e) => {
+        if (mine === streamSeq) groups = [...groups, { addon: "Tutio", streams: [], error: String(e) }];
+      })
+      .finally(() => {
+        if (mine === streamSeq) loadingStreams = false;
+      });
   }
 
   function pickEpisode(v: Video) {
@@ -60,12 +96,44 @@
     loadStreams(v.id);
   }
 
-  async function play(stream: Stream) {
+  function watch() {
+    if (isSeries && !selected && meta) {
+      const first = episodes[0] ?? meta.videos[0];
+      if (first) pickEpisode(first);
+    }
+    sourcesEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function play(stream: Stream) {
     if (!meta) return;
-    playError = null;
     const videoId = selected?.id ?? meta.id;
     playback.request = { stream, meta, video: selected ?? undefined, videoId };
     goto("/player");
+  }
+
+  async function toggleSeen(itemId: string, name: string) {
+    if (!meta) return;
+    const on = !seen.has(itemId);
+    const next = new Set(seen);
+    if (on) next.add(itemId);
+    else next.delete(itemId);
+    seen = next;
+    await api.setWatched([{ itemId, metaId: meta.id, metaType: meta.type, name }], on);
+  }
+
+  async function toggleSeasonSeen() {
+    if (!meta) return;
+    const all = episodes.every((v) => seen.has(v.id));
+    const next = new Set(seen);
+    for (const v of episodes) {
+      if (all) next.delete(v.id);
+      else next.add(v.id);
+    }
+    seen = next;
+    await api.setWatched(
+      episodes.map((v) => ({ itemId: v.id, metaId: meta!.id, metaType: meta!.type, name: meta!.name })),
+      !all,
+    );
   }
 
   async function toggleLibrary() {
@@ -75,198 +143,422 @@
     inLibrary = !inLibrary;
   }
 
-  const streamLabel = (s: Stream) => s.name ?? (s.infoHash ? "Torrent" : "Link");
+  // Addon stream names often pack "Addon\nQuality" in one string; split them for layout.
+  const streamName = (s: Stream) => (s.name ?? (s.infoHash ? "Torrent" : "Link")).split("\n");
   const streamInfo = (s: Stream) => s.description ?? s.title ?? s.behaviorHints.filename ?? "";
+  const epDate = (v: Video) => (v.released ? formatDate(v.released, { day: "numeric", month: "short", year: "numeric" }) : "");
 </script>
 
 {#if error}
-  <div class="state"><p class="muted">Não foi possível carregar: {error}</p></div>
+  <div class="page state">
+    <h1>{t("detail.failedTitle")}</h1>
+    <p class="muted">{errorText(error)}</p>
+    <button class="btn" onclick={() => history.back()}><Icon name="back" size={18} />{t("common.back")}</button>
+  </div>
 {:else if !meta}
-  <div class="state"><div class="hero-ph skeleton"></div></div>
+  <div class="loading">
+    <div class="skeleton bg-ph"></div>
+    <div class="copy-ph">
+      <div class="skeleton l1"></div>
+      <div class="skeleton l2"></div>
+      <div class="skeleton l3"></div>
+    </div>
+  </div>
 {:else}
-  <article class="detail">
-    {#if meta.background}
-      <div class="backdrop" style:background-image={`url("${meta.background}")`}></div>
-    {/if}
-    <div class="content">
-      <button class="back" onclick={() => history.back()} aria-label="Voltar"><Icon name="back" /></button>
+  <article>
+    <section class="top">
+      <div class="art" aria-hidden="true">
+        {#if meta.background}
+          <img src={meta.background} alt="" decoding="async" fetchpriority="high" class:show={bgLoaded} onload={() => (bgLoaded = true)} />
+        {/if}
+      </div>
+      <div class="shade" aria-hidden="true"></div>
 
-      <header>
-        {#if meta.logo}
-          <img class="logo" src={meta.logo} alt={meta.name} onerror={(e) => ((e.currentTarget as HTMLElement).style.display = "none")} />
+      <div class="copy">
+        <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
+        {#if meta.logo && !logoFailed}
+          <img class="logo" src={meta.logo} alt={meta.name} onerror={() => (logoFailed = true)} />
         {:else}
           <h1>{meta.name}</h1>
         {/if}
         <div class="facts">
-          {#if meta.imdbRating}<span><Icon name="star" size={14} fill /> {meta.imdbRating}</span>{/if}
-          {#if meta.releaseInfo}<span>{meta.releaseInfo}</span>{/if}
+          {#if meta.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{meta.imdbRating}</span>{/if}
+          {#if year}<span>{year}</span>{/if}
           {#if meta.runtime}<span>{meta.runtime}</span>{/if}
-          {#each meta.genres.slice(0, 3) as g (g)}<span class="chip">{g}</span>{/each}
+          <span class="kind">{typeLabelOne(type)}</span>
         </div>
+        {#if meta.genres.length}<p class="genres">{meta.genres.slice(0, 4).join(", ")}</p>{/if}
         {#if meta.description}<p class="desc">{meta.description}</p>{/if}
         <div class="actions">
-          <button class="btn" onclick={toggleLibrary}>
-            <Icon name={inLibrary ? "check" : "plus"} size={18} />
-            {inLibrary ? "Na biblioteca" : "Biblioteca"}
+          <button class="btn primary" onclick={watch}>
+            <Icon name="tplay" size={18} fill />
+            {selected ? t("detail.watchEpisode", { s: selected.season ?? 0, e: selected.episode ?? 0 }) : t("action.watch")}
           </button>
+          <button class="btn glass" onclick={toggleLibrary} aria-pressed={inLibrary}>
+            <Icon name={inLibrary ? "check" : "plus"} size={18} />
+            {inLibrary ? t("action.inLibrary") : t("action.library")}
+          </button>
+          {#if !isSeries}
+            <button class="btn glass" onclick={() => toggleSeen(meta!.id, meta!.name)} aria-pressed={seen.has(meta.id)}>
+              <Icon name="check" size={18} />
+              {seen.has(meta.id) ? t("action.seen") : t("action.markSeen")}
+            </button>
+          {/if}
         </div>
-      </header>
-
-      <div class="columns" class:series={isSeries}>
-        {#if isSeries}
-          <section class="episodes">
-            <div class="seasons scroll-x">
-              {#each seasons as s (s)}
-                <button class:active={s === season} onclick={() => (season = s)}>
-                  {s === 0 ? "Extras" : `Temporada ${s}`}
-                </button>
-              {/each}
-            </div>
-            <ol>
-              {#each episodes as v (v.id)}
-                <li>
-                  <button class:active={selected?.id === v.id} onclick={() => pickEpisode(v)}>
-                    <span class="ep">{v.episode ?? "•"}</span>
-                    <span class="ep-title">{v.title ?? `Episódio ${v.episode}`}</span>
-                    {#if v.released}<span class="muted ep-date">{new Date(v.released).toLocaleDateString("pt-BR")}</span>{/if}
-                  </button>
-                </li>
-              {/each}
-            </ol>
-          </section>
+        {#if meta.cast.length || meta.director.length}
+          <dl class="credits">
+            {#if meta.cast.length}<dt>{t("detail.cast")}</dt><dd>{meta.cast.slice(0, 4).join(", ")}</dd>{/if}
+            {#if meta.director.length}<dt>{t("detail.director")}</dt><dd>{meta.director.slice(0, 2).join(", ")}</dd>{/if}
+          </dl>
         {/if}
+      </div>
+    </section>
 
-        <section class="streams">
-          {#if isSeries && !selected}
-            <p class="muted">Escolha um episódio.</p>
-          {:else}
-            {#if playError}<p class="err">{playError}</p>{/if}
-            {#each groups as g (g.addon)}
-              <h3>{g.addon}</h3>
-              {#if g.error}
-                <p class="muted small">Falhou: {g.error}</p>
-              {/if}
-              {#each g.streams as s, i (i)}
-                <button class="stream" onclick={() => play(s)}>
-                  <Icon name={s.infoHash ? "bolt" : "play"} size={18} />
-                  <span class="s-name">{streamLabel(s)}</span>
-                  <span class="s-info muted">{streamInfo(s)}</span>
+    <div class="below" class:series={isSeries}>
+      {#if isSeries}
+        <section class="episodes" aria-label={t("detail.episodes")}>
+          <div class="season-bar">
+          <div class="seasons scroll-x" role="tablist">
+            {#each seasons as s (s)}
+              <button role="tab" aria-selected={s === season} class:active={s === season} onclick={() => (season = s)}>
+                {s === 0 ? t("detail.extras") : t("detail.season", { n: s })}
+              </button>
+            {/each}
+          </div>
+          {#if episodes.length}
+            <button class="season-seen" onclick={toggleSeasonSeen}>
+              <Icon name="check" size={16} />
+              {episodes.every((v) => seen.has(v.id)) ? t("detail.unmarkSeason") : t("detail.markSeason")}
+            </button>
+          {/if}
+          </div>
+          <ol>
+            {#each episodes as v (v.id)}
+              <li class="ep-row" class:seen={seen.has(v.id)}>
+                <button
+                  class="seen-btn"
+                  onclick={() => toggleSeen(v.id, meta!.name)}
+                  aria-pressed={seen.has(v.id)}
+                  aria-label={seen.has(v.id) ? t("detail.unmarkEpisode", { n: v.episode ?? "" }) : t("detail.markEpisode", { n: v.episode ?? "" })}
+                  title={seen.has(v.id) ? t("action.seen") : t("action.markSeen")}
+                >
+                  <Icon name="check" size={15} />
                 </button>
-              {/each}
+                <button class="ep" class:active={selected?.id === v.id} onclick={() => pickEpisode(v)} aria-pressed={selected?.id === v.id}>
+                  <div class="thumb">
+                    {#if v.thumbnail}<img src={v.thumbnail} alt="" loading="lazy" decoding="async" />{/if}
+                    <span class="thumb-play"><Icon name="tplay" size={18} fill /></span>
+                  </div>
+                  <div class="ep-text">
+                    <div class="ep-head">
+                      <span class="ep-n">{v.episode ?? "•"}</span>
+                      <span class="ep-title">{v.title ?? t("detail.episode", { n: v.episode ?? "" })}</span>
+                    </div>
+                    {#if v.overview}<p class="ep-over">{v.overview}</p>{/if}
+                    {#if v.released}<span class="ep-date">{epDate(v)}</span>{/if}
+                  </div>
+                </button>
+              </li>
+            {/each}
+          </ol>
+        </section>
+      {/if}
+
+      <section class="sources" bind:this={sourcesEl} aria-label={t("detail.sources")}>
+        <div class="sources-inner">
+          <h2>
+            {t("detail.sources")}
+            {#if selected}<span class="for">{t("detail.sourcesFor", { s: selected.season ?? 0, e: selected.episode ?? 0 })}{selected.title ? `, ${selected.title}` : ""}</span>{/if}
+          </h2>
+          {#if isSeries && !selected}
+            <p class="hint">{t("detail.pickEpisode")}</p>
+          {:else}
+            {#each groups as g, gi (gi)}
+              {#if g.streams.length || g.error}
+                <h3>{g.addon}</h3>
+                {#if g.error}<p class="hint small">{t("detail.addonFailed", { error: errorText(g.error) })}</p>{/if}
+                {#each g.streams as s, i (i)}
+                  {@const name = streamName(s)}
+                  <button class="stream" onclick={() => play(s)}>
+                    <span class="s-icon"><Icon name={s.infoHash || s.url?.startsWith("magnet:") ? "bolt" : "tplay"} size={16} fill={!s.infoHash} /></span>
+                    <span class="s-name">
+                      <b>{name[0]}</b>
+                      {#if name[1]}<span>{name.slice(1).join(" ")}</span>{/if}
+                    </span>
+                    <span class="s-info">{streamInfo(s)}</span>
+                  </button>
+                {/each}
+              {/if}
             {/each}
             {#if loadingStreams}
               <div class="stream-ph skeleton"></div>
               <div class="stream-ph skeleton"></div>
-            {:else if groups.length === 0}
-              <p class="muted">Nenhum addon de streams instalado oferece este título.
-                <a href="/addons"><u>Gerenciar addons</u></a></p>
+              <div class="stream-ph skeleton"></div>
+            {:else if streamCount === 0}
+              <div class="empty">
+                <p>{t("detail.noSources")}</p>
+                <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
+              </div>
             {/if}
           {/if}
-        </section>
-      </div>
+        </div>
+      </section>
     </div>
   </article>
 {/if}
 
 <style>
   .state {
-    padding: 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
   }
-  .hero-ph {
-    height: 340px;
-    border-radius: var(--radius-l);
+  .state h1 {
+    font-size: 30px;
   }
-  .detail {
+  .state p {
+    margin: 0 0 8px;
+    max-width: 70ch;
+  }
+
+  /* --- loading --- */
+  .loading {
     position: relative;
-    min-height: 100%;
+    height: 78vh;
   }
-  .backdrop {
+  .bg-ph {
     position: absolute;
-    inset: 0 0 auto 0;
-    height: 520px;
-    background-size: cover;
-    background-position: center top;
-    mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent);
-    -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent);
-    pointer-events: none;
+    inset: 0;
   }
-  .content {
+  .copy-ph {
+    position: absolute;
+    left: var(--gutter);
+    bottom: 70px;
+    display: grid;
+    gap: 14px;
+  }
+  .copy-ph div {
+    border-radius: 10px;
+    background: var(--ink-3);
+  }
+  .l1 {
+    width: 380px;
+    height: 90px;
+  }
+  .l2 {
+    width: 260px;
+    height: 18px;
+  }
+  .l3 {
+    width: 520px;
+    height: 54px;
+  }
+
+  /* --- top --- */
+  .top {
     position: relative;
-    padding: 24px 40px 48px;
+    min-height: clamp(560px, 82vh, 860px);
+    display: flex;
+    align-items: flex-end;
+    isolation: isolate;
+  }
+  .art,
+  .shade {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+  }
+  .art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+    opacity: 0;
+    transition: opacity var(--t-slow) ease;
+  }
+  .art img.show {
+    opacity: 1;
+  }
+  .shade {
+    background:
+      linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.7) 26%, transparent 60%),
+      linear-gradient(to right, rgba(13, 16, 25, 0.92) 0%, rgba(13, 16, 25, 0.55) 40%, transparent 72%);
+  }
+  .copy {
+    width: min(680px, 58vw);
+    padding: calc(var(--topbar-h) + 20px) 0 56px var(--gutter);
   }
   .back {
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    background: rgba(13, 16, 25, 0.6);
-    display: grid;
-    place-items: center;
-    backdrop-filter: blur(8px);
-  }
-  header {
-    max-width: 720px;
-    padding: 40px 0 28px;
+    position: absolute;
+    top: calc(var(--topbar-h) + 12px);
+    left: calc(var(--gutter) - 8px);
+    background: rgba(13, 16, 25, 0.5);
+    backdrop-filter: blur(12px);
   }
   .logo {
-    max-width: 420px;
-    max-height: 140px;
+    max-width: min(460px, 100%);
+    max-height: 160px;
     object-fit: contain;
+    object-position: left bottom;
+    filter: drop-shadow(0 4px 24px rgba(0, 0, 0, 0.45));
   }
   h1 {
-    font-size: 44px;
-    line-height: 1.05;
+    font-size: clamp(40px, 4.8vw, 72px);
+    text-shadow: 0 4px 28px rgba(0, 0, 0, 0.5);
   }
   .facts {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 14px;
-    margin-top: 16px;
-    color: var(--slate-2);
+    gap: 8px 16px;
+    margin-top: 20px;
+    font-size: 15px;
     font-weight: 600;
+    color: #dfe2e8;
   }
-  .facts span {
+  .rating {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    color: var(--snow);
   }
-  .chip {
-    padding: 3px 10px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    font-weight: 500;
+  .kind {
+    padding: 2px 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(245, 245, 245, 0.3);
+    font-size: 12.5px;
+    font-weight: 650;
+  }
+  .genres {
+    margin: 8px 0 0;
+    color: var(--slate-2);
+    font-size: 14px;
   }
   .desc {
     margin: 16px 0 0;
-    color: #d6d9e0;
-    font-size: 15px;
+    max-width: 62ch;
+    font-size: 16px;
     line-height: 1.6;
+    color: #d9dce2;
     user-select: text;
+    text-shadow: 0 1px 12px rgba(0, 0, 0, 0.5);
   }
   .actions {
-    margin-top: 22px;
     display: flex;
-    gap: 10px;
+    gap: 12px;
+    margin-top: 26px;
   }
-  .columns {
+  .actions .btn {
+    height: 48px;
+    padding: 0 26px;
+  }
+  .credits {
     display: grid;
-    gap: 28px;
+    grid-template-columns: auto 1fr;
+    gap: 4px 14px;
+    margin: 26px 0 0;
+    font-size: 13.5px;
   }
-  .columns.series {
-    grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.2fr);
+  .credits dt {
+    color: var(--slate);
+  }
+  .credits dd {
+    margin: 0;
+    color: var(--slate-2);
+  }
+
+  /* --- below the fold --- */
+  .below {
+    display: grid;
+    gap: 40px;
+    padding: 8px var(--gutter) 72px;
+  }
+  .below.series {
+    grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr);
+    align-items: start;
+  }
+  .season-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
   }
   .seasons {
     display: flex;
     gap: 8px;
-    margin-bottom: 12px;
+    min-width: 0;
+    flex: 1;
+  }
+  .season-seen {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-radius: 999px;
+    color: var(--slate-2);
+    font-size: 13px;
+    font-weight: 600;
+    transition:
+      background var(--t-fast),
+      color var(--t-fast);
+  }
+  .season-seen:hover {
+    background: var(--ink-3);
+    color: var(--snow);
+  }
+  .ep-row {
+    position: relative;
+  }
+  .seen-btn {
+    position: absolute;
+    top: 18px;
+    right: 14px;
+    z-index: 2;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--slate-2);
+    background: var(--ink-3);
+    opacity: 0;
+    transition:
+      opacity var(--t-fast),
+      background var(--t-fast),
+      color var(--t-fast);
+  }
+  .ep-row:hover .seen-btn,
+  .seen-btn:focus-visible,
+  .ep-row.seen .seen-btn {
+    opacity: 1;
+  }
+  .ep-row.seen .seen-btn {
+    background: var(--snow);
+    color: var(--ink);
+  }
+  .ep-row.seen .thumb img {
+    opacity: 0.55;
+  }
+  .ep-row .ep {
+    padding-right: 56px;
   }
   .seasons button {
     flex: 0 0 auto;
-    padding: 8px 14px;
+    padding: 9px 16px;
     border-radius: 999px;
     background: var(--ink-3);
     color: var(--slate-2);
-    font-weight: 600;
+    font-weight: 650;
+    transition:
+      background var(--t-fast),
+      color var(--t-fast);
+  }
+  .seasons button:hover {
+    color: var(--snow);
+    background: var(--ink-4);
   }
   .seasons button.active {
     background: var(--snow);
@@ -277,53 +569,137 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 4px;
+    gap: 6px;
   }
-  ol button {
+  .ep {
     width: 100%;
     display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 12px 14px;
-    border-radius: var(--radius-m);
+    gap: 18px;
+    padding: 10px;
+    border-radius: var(--radius-l);
     text-align: left;
     transition: background var(--t-fast);
   }
-  ol button:hover {
+  .ep:hover {
+    background: var(--ink-2);
+  }
+  .ep.active {
     background: var(--ink-3);
   }
-  ol button.active {
-    background: var(--ink-4);
+  .thumb {
+    position: relative;
+    flex: 0 0 auto;
+    width: clamp(150px, 14vw, 220px);
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-m);
+    overflow: hidden;
+    background: var(--ink-3);
   }
-  .ep {
-    width: 28px;
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .thumb-play {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding-left: 2px;
+    background: rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    transition: opacity var(--t-fast);
+  }
+  .ep:hover .thumb-play,
+  .ep.active .thumb-play {
+    opacity: 1;
+  }
+  .ep-text {
+    min-width: 0;
+    padding-top: 4px;
+  }
+  .ep-head {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+  .ep-n {
     color: var(--slate);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
   .ep-title {
-    flex: 1;
+    font-weight: 650;
+    font-size: 15px;
+  }
+  .ep-over {
+    margin: 6px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--slate-2);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .ep-date {
+    display: block;
+    margin-top: 6px;
     font-size: 12px;
+    color: var(--slate);
   }
-  .streams h3 {
+
+  .sources {
+    scroll-margin-top: calc(var(--topbar-h) + 16px);
+  }
+  .series .sources-inner {
+    position: sticky;
+    top: calc(var(--topbar-h) + 16px);
+    max-height: calc(100vh - var(--topbar-h) - 32px);
+    overflow-y: auto;
+    padding: 20px;
+    border-radius: var(--radius-l);
+    background: var(--ink-2);
+    scrollbar-width: thin;
+  }
+  .sources h2 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    font-size: 22px;
+    margin-bottom: 14px;
+  }
+  .for {
+    font-family: var(--font-ui);
+    font-size: 13.5px;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--slate-2);
+  }
+  .sources h3 {
+    font-family: var(--font-ui);
     font-size: 13px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-weight: 650;
+    letter-spacing: 0;
     color: var(--slate);
     margin: 18px 0 8px;
   }
-  .streams h3:first-child {
-    margin-top: 0;
+  .hint {
+    color: var(--slate);
+    margin: 0;
+  }
+  .small {
+    font-size: 12.5px;
   }
   .stream {
     width: 100%;
     display: grid;
-    grid-template-columns: 20px auto 1fr;
+    grid-template-columns: 30px minmax(90px, auto) 1fr;
     align-items: center;
-    gap: 12px;
-    padding: 12px 16px;
+    gap: 14px;
+    padding: 12px 16px 12px 12px;
     margin-bottom: 6px;
     border-radius: var(--radius-m);
     background: var(--ink-3);
@@ -332,16 +708,44 @@
       background var(--t-fast),
       transform var(--t-fast) var(--ease-out);
   }
+  .below:not(.series) .stream {
+    max-width: 920px;
+  }
   .stream:hover {
     background: var(--ink-4);
-    transform: translateX(3px);
+  }
+  .stream:active {
+    transform: scale(0.985);
+  }
+  .s-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(245, 245, 245, 0.1);
+  }
+  .stream:hover .s-icon {
+    background: var(--snow);
+    color: var(--ink);
   }
   .s-name {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.3;
+  }
+  .s-name b {
     font-weight: 650;
-    white-space: pre-line;
+  }
+  .s-name span {
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--slate-2);
   }
   .s-info {
     font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--slate-2);
     white-space: pre-line;
     overflow: hidden;
     display: -webkit-box;
@@ -350,14 +754,29 @@
     -webkit-box-orient: vertical;
   }
   .stream-ph {
-    height: 54px;
+    height: 58px;
     border-radius: var(--radius-m);
     margin-bottom: 6px;
   }
-  .small {
-    font-size: 12px;
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 6px 0;
   }
-  .err {
-    color: var(--danger);
+  .empty p {
+    margin: 0;
+    color: var(--slate-2);
+  }
+
+  @media (max-width: 1100px) {
+    .below.series {
+      grid-template-columns: 1fr;
+    }
+    .series .sources-inner {
+      position: static;
+      max-height: none;
+    }
   }
 </style>

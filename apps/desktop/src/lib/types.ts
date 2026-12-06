@@ -14,6 +14,7 @@ export interface Manifest {
 export interface Addon {
   transportUrl: string;
   manifest: Manifest;
+  enabled: boolean;
 }
 
 export interface CatalogRef {
@@ -91,6 +92,7 @@ export interface Progress {
   metaType: string;
   name: string;
   poster?: string | null;
+  background?: string | null;
   positionSecs: number;
   durationSecs: number;
   updatedAt: number;
@@ -116,3 +118,46 @@ export type PlayerEvent =
   | { type: "endFile"; reason: string; error?: string | null }
   | { type: "property"; name: string; value: unknown }
   | { type: "shutdown" };
+
+export interface Profile {
+  id: number;
+  uid: string;
+  name: string;
+  color: string;
+  avatar?: string | null;
+  position: number;
+}
+
+export interface WatchedItem {
+  itemId: string;
+  metaId: string;
+  metaType: string;
+  name: string;
+  markedAt?: number;
+}
+
+export interface ImportPreview {
+  name: string;
+  addons: number;
+  library: number;
+  progress: number;
+  watched: number;
+}
+
+export interface ImportReport {
+  profiles: { name: string; library: number; progress: number; watched: number }[];
+  addonsAdded: number;
+  addonsFailed: string[];
+}
+
+export interface PlayerPrefs {
+  audioLangs?: string;
+  subLangs?: string;
+  subScale?: number;
+  hwdec?: boolean;
+}
+
+export interface HomePrefs {
+  /** Catalog keys (`transportUrl|type|id`) hidden from the home screen. */
+  hidden?: string[];
+}

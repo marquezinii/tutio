@@ -1,27 +1,32 @@
-/* Tutio design tokens — derived from the official brand (assets/brand). */
+/* Tutio design tokens — derived from the official brand (assets/brand).
+   The chrome stays monochrome on purpose: all the colour on screen comes from the artwork. */
 :root {
   --ink: #0d1019;
-  --ink-2: #141824;
-  --ink-3: #1c2130;
+  --ink-2: #131722;
+  --ink-3: #1b2030;
   --ink-4: #262c3d;
+  --line: rgba(245, 245, 245, 0.08);
   --slate: #848b9d;
-  --slate-2: #a7adbb;
+  --slate-2: #aab0bd;
   --snow: #f5f5f5;
-  --danger: #ef6b6b;
+  --danger: #f07a7a;
   --ok: #6bd49a;
 
   --radius-s: 8px;
-  --radius-m: 14px;
-  --radius-l: 22px;
-  --titlebar-h: 40px;
-  --sidebar-w: 76px;
+  --radius-m: 12px;
+  --radius-l: 20px;
+  --topbar-h: 60px;
+  --gutter: clamp(28px, 4vw, 64px);
+  --poster-w: clamp(140px, 11vw, 186px);
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Ubuntu, sans-serif;
   --font-display: "Outfit Variable", var(--font-ui);
 
+  /* Critically damped feel: fast out, no overshoot. */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --t-fast: 140ms;
-  --t-med: 260ms;
+  --t-med: 280ms;
+  --t-slow: 700ms;
 
   color-scheme: dark;
 }
@@ -32,16 +37,22 @@
   box-sizing: border-box;
 }
 
-html,
+html {
+  background: var(--ink);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-color: var(--ink-4) transparent;
+  scrollbar-width: thin;
+}
+
 body {
   margin: 0;
-  height: 100%;
-  overflow: hidden;
+  min-height: 100vh;
   background: var(--ink);
   color: var(--snow);
   font-family: var(--font-ui);
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
@@ -50,6 +61,7 @@ body {
 html.playing,
 html.playing body {
   background: transparent;
+  overflow: hidden;
 }
 
 h1,
@@ -57,8 +69,15 @@ h2,
 h3 {
   font-family: var(--font-display);
   font-weight: 650;
-  letter-spacing: -0.01em;
   margin: 0;
+}
+h1 {
+  letter-spacing: -0.025em;
+  line-height: 1.05;
+}
+h2 {
+  letter-spacing: -0.015em;
+  line-height: 1.2;
 }
 
 a {
@@ -79,30 +98,48 @@ input {
   color: inherit;
 }
 
+img {
+  display: block;
+}
+
 :focus-visible {
   outline: 2px solid var(--snow);
-  outline-offset: 2px;
+  outline-offset: 3px;
   border-radius: var(--radius-s);
+}
+
+/* Standard page frame for screens without a hero (the top bar floats above). */
+.page {
+  padding: calc(var(--topbar-h) + 28px) var(--gutter) 64px;
+}
+.page-title {
+  font-size: 34px;
+  margin-bottom: 24px;
 }
 
 .btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 18px;
+  justify-content: center;
+  gap: 9px;
+  height: 44px;
+  padding: 0 22px;
   border-radius: 999px;
-  background: var(--ink-3);
-  font-weight: 600;
+  background: rgba(245, 245, 245, 0.12);
+  font-size: 15px;
+  font-weight: 650;
+  white-space: nowrap;
   transition:
     background var(--t-fast),
     transform var(--t-fast) var(--ease-out);
 }
 .btn:hover {
-  background: var(--ink-4);
+  background: rgba(245, 245, 245, 0.2);
 }
+/* Feedback on press, not on release. */
 .btn:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
+  transition-duration: 60ms;
 }
 .btn.primary {
   background: var(--snow);
@@ -111,18 +148,52 @@ input {
 .btn.primary:hover {
   background: #fff;
 }
+.btn.glass {
+  background: rgba(30, 34, 46, 0.55);
+  backdrop-filter: blur(16px) saturate(160%);
+}
+.btn.glass:hover {
+  background: rgba(60, 66, 84, 0.65);
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  transition:
+    background var(--t-fast),
+    transform var(--t-fast) var(--ease-out);
+}
+.icon-btn:hover {
+  background: rgba(245, 245, 245, 0.12);
+}
+.icon-btn:active {
+  transform: scale(0.92);
+}
 
 .field {
-  height: 42px;
-  padding: 0 16px;
+  height: 46px;
+  padding: 0 18px;
   border-radius: 999px;
-  border: 1px solid var(--ink-4);
+  border: 1px solid var(--line);
   background: var(--ink-2);
   outline: none;
-  transition: border-color var(--t-fast);
+  transition:
+    border-color var(--t-fast),
+    background var(--t-fast);
 }
 .field:focus {
-  border-color: var(--slate);
+  border-color: rgba(245, 245, 245, 0.35);
+  background: var(--ink-3);
+}
+.field::placeholder {
+  color: var(--slate);
 }
 
 .muted {
@@ -139,23 +210,32 @@ input {
   display: none;
 }
 
-::-webkit-scrollbar {
-  width: 10px;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--ink-4);
-  border-radius: 10px;
-  border: 3px solid var(--ink);
+/* Poster grid shared by search and library. */
+.poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--poster-w), 1fr));
+  gap: 28px 16px;
 }
 
+/* Shimmer moves a pseudo-element with transform so it stays on the GPU compositor
+   (animating background-position would repaint every skeleton on every frame). */
 .skeleton {
-  background: linear-gradient(100deg, var(--ink-2) 30%, var(--ink-3) 50%, var(--ink-2) 70%);
-  background-size: 300% 100%;
+  position: relative;
+  overflow: hidden;
+  background: var(--ink-2);
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, var(--ink-3) 50%, transparent 80%);
+  transform: translateX(-100%);
   animation: shimmer 1.4s infinite linear;
+  pointer-events: none;
 }
 @keyframes shimmer {
   to {
-    background-position: -150% 0;
+    transform: translateX(100%);
   }
 }
 
@@ -164,7 +244,15 @@ input {
   *::before,
   *::after {
     animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .btn.glass {
+    background: var(--ink-3);
+    backdrop-filter: none;
   }
 }

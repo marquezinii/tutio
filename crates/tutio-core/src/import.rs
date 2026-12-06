@@ -1,0 +1,571 @@
+//! Bring a person's data over from other media centers.
+//!
+//! * **Nuvio** keeps everything in local `.properties` files (one JSON value per key,
+//!   suffixed with the profile index), so importing needs no network and no login.
+//! * **Stremio** keeps library and addons in the account, reachable through the same
+//!   public API its own clients use (`api.strem.io`): log in, then read the addon
+//!   collection and the `libraryItem` datastore.
+//!
+//! Both end up as [`ImportedProfile`]s, which the app merges into its own profiles.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::{Error, Result};
+use crate::store::{LibraryItem, ProfileData, Progress, WatchedItem};
+
+/// One person's data from another app, ready to merge.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedProfile {
+    #[serde(flatten)]
+    pub data: ProfileData,
+    /// Addon manifest URLs that were enabled in the other app, in its order.
+    pub addon_urls: Vec<String>,
+}
+
+/// Summary shown before the person confirms an import.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPreview {
+    pub name: String,
+    pub addons: usize,
+    pub library: usize,
+    pub progress: usize,
+    pub watched: usize,
+}
+
+impl ImportedProfile {
+    pub fn preview(&self) -> ImportPreview {
+        ImportPreview {
+            name: self.data.name.clone(),
+            addons: self.addon_urls.len(),
+            library: self.data.library.len(),
+            progress: self.data.progress.len(),
+            watched: self.data.watched.len(),
+        }
+    }
+}
+
+/// `tt123:1:2` → `tt123`; ids whose prefix contains a colon (`tmdb:42`, `kitsu:1:3`)
+/// keep everything before the season/episode pair.
+pub fn meta_id_of(video_id: &str, kind: &str) -> String {
+    if kind == "movie" {
+        return video_id.to_owned();
+    }
+    let parts: Vec<&str> = video_id.split(':').collect();
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if parts.len() >= 3 && numeric(parts[parts.len() - 1]) && numeric(parts[parts.len() - 2]) {
+        parts[..parts.len() - 2].join(":")
+    } else {
+        video_id.to_owned()
+    }
+}
+
+// ---- Nuvio ---------------------------------------------------------------------
+
+/// Where Nuvio Desktop keeps its data on this machine, if it is installed.
+pub fn nuvio_data_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    let dir = base.join("Nuvio");
+    let found = ["nuvio_profiles", "nuvio_watch_progress", "nuvio_addons"]
+        .iter()
+        .any(|f| dir.join(format!("{f}.properties")).exists());
+    found.then_some(dir)
+}
+
+/// Minimal Java `.properties` reader: `key=value` lines, `#`/`!` comments,
+/// backslash escapes (`\:`, `\=`, `\uXXXX`) and trailing-backslash continuations.
+pub fn parse_properties(text: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut logical = String::new();
+    for raw in text.lines() {
+        let line = raw.trim_start();
+        if logical.is_empty() && (line.is_empty() || line.starts_with('#') || line.starts_with('!'))
+        {
+            continue;
+        }
+        let trailing = line.chars().rev().take_while(|c| *c == '\\').count();
+        if trailing % 2 == 1 {
+            logical.push_str(&line[..line.len() - 1]);
+            continue;
+        }
+        logical.push_str(line);
+        let entry = std::mem::take(&mut logical);
+        let (k, v) = split_property(&entry);
+        out.insert(unescape(k), unescape(v));
+    }
+    out
+}
+
+fn split_property(line: &str) -> (&str, &str) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'=' | b':' => return (&line[..i], &line[i + 1..]),
+            _ => i += 1,
+        }
+    }
+    (line, "")
+}
+
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('u') => {
+                let hex: String = chars.by_ref().take(4).collect();
+                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    Some(ch) => out.push(ch),
+                    None => out.push_str(&hex),
+                }
+            }
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+fn read_props(dir: &Path, name: &str) -> HashMap<String, String> {
+    std::fs::read_to_string(dir.join(format!("{name}.properties")))
+        .map(|t| parse_properties(&t))
+        .unwrap_or_default()
+}
+
+fn json_at(props: &HashMap<String, String>, key: &str) -> Option<Value> {
+    props.get(key).and_then(|v| serde_json::from_str(v).ok())
+}
+
+fn s(v: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|k| v.get(*k).and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn n(v: &Value, key: &str) -> Option<f64> {
+    v.get(key).and_then(Value::as_f64)
+}
+
+/// Read every Nuvio profile found in `dir` (usually [`nuvio_data_dir`]).
+pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
+    let profiles_props = read_props(dir, "nuvio_profiles");
+    let addons = read_props(dir, "nuvio_addons");
+    let progress = read_props(dir, "nuvio_watch_progress");
+    let watched = read_props(dir, "nuvio_watched");
+    let library = read_props(dir, "nuvio_library");
+    if profiles_props.is_empty() && progress.is_empty() && addons.is_empty() {
+        return Err(Error::Invalid(format!(
+            "no Nuvio data found in {}",
+            dir.display()
+        )));
+    }
+
+    // (index, name, color, uses primary addons)
+    let mut people: Vec<(i64, String, Option<String>, bool)> = json_at(&profiles_props, "profiles")
+        .and_then(|p| p.get("profiles").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| {
+            Some((
+                p.get("profile_index")?.as_i64()?,
+                s(p, &["name"]).unwrap_or_else(|| "Nuvio".into()),
+                s(p, &["avatar_color_hex"]),
+                p.get("uses_primary_addons")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ))
+        })
+        .collect();
+    if people.is_empty() {
+        people.push((1, "Nuvio".into(), None, false));
+    }
+
+    let addon_urls = |index: i64| -> Vec<String> {
+        let enabled: HashMap<String, bool> =
+            json_at(&addons, &format!("addon_enabled_states_{index}"))
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+        json_at(&addons, &format!("installed_addon_urls_{index}"))
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|u| enabled.get(u).copied().unwrap_or(true))
+            .collect()
+    };
+
+    let mut out = Vec::new();
+    for (index, name, color, primary_addons) in people {
+        let mut data = ProfileData {
+            name,
+            color,
+            ..Default::default()
+        };
+
+        let entries = json_at(&progress, &format!("watch_progress_{index}"))
+            .and_then(|v| v.get("entries").and_then(Value::as_array).cloned())
+            .unwrap_or_default();
+        for e in &entries {
+            let (Some(video_id), Some(meta_id)) = (s(e, &["videoId"]), s(e, &["parentMetaId"]))
+            else {
+                continue;
+            };
+            let meta_type =
+                s(e, &["parentMetaType", "contentType"]).unwrap_or_else(|| "movie".into());
+            let name = s(e, &["title"]).unwrap_or_else(|| meta_id.clone());
+            let updated = n(e, "lastUpdatedEpochMs")
+                .map(|ms| (ms / 1000.0) as i64)
+                .unwrap_or(0);
+            let completed = e
+                .get("isCompleted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let (pos, dur) = (n(e, "lastPositionMs"), n(e, "durationMs"));
+            if let (Some(pos), Some(dur)) = (pos, dur)
+                && dur > 0.0
+            {
+                data.progress.push(Progress {
+                    video_id: video_id.clone(),
+                    meta_id: meta_id.clone(),
+                    meta_type: meta_type.clone(),
+                    name: name.clone(),
+                    poster: s(e, &["poster"]),
+                    background: s(e, &["background"]),
+                    position_secs: pos / 1000.0,
+                    duration_secs: dur / 1000.0,
+                    updated_at: updated,
+                });
+            }
+            if completed {
+                data.watched.push(WatchedItem {
+                    item_id: video_id,
+                    meta_id,
+                    meta_type,
+                    name,
+                    marked_at: updated,
+                });
+            }
+        }
+
+        let marks = json_at(&watched, &format!("watched_{index}"))
+            .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
+            .unwrap_or_default();
+        for w in &marks {
+            let Some(id) = s(w, &["id"]) else { continue };
+            let kind = s(w, &["type"]).unwrap_or_else(|| "movie".into());
+            data.watched.push(WatchedItem {
+                meta_id: meta_id_of(&id, &kind),
+                name: s(w, &["name"]).unwrap_or_else(|| id.clone()),
+                marked_at: n(w, "markedAtEpochMs")
+                    .map(|ms| (ms / 1000.0) as i64)
+                    .unwrap_or(0),
+                item_id: id,
+                meta_type: kind,
+            });
+        }
+
+        let saved = json_at(&library, &format!("library_{index}"))
+            .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
+            .unwrap_or_default();
+        for it in &saved {
+            let Some(id) = s(it, &["id", "metaId", "contentId"]) else {
+                continue;
+            };
+            data.library.push(LibraryItem {
+                meta_type: s(it, &["type", "contentType", "metaType"])
+                    .unwrap_or_else(|| "movie".into()),
+                name: s(it, &["name", "title"]).unwrap_or_else(|| id.clone()),
+                poster: s(it, &["poster", "posterUrl"]),
+                added_at: n(it, "addedAtEpochMs")
+                    .map(|ms| (ms / 1000.0) as i64)
+                    .unwrap_or(0),
+                meta_id: id,
+            });
+        }
+
+        let urls = addon_urls(if primary_addons { 1 } else { index });
+        out.push(ImportedProfile {
+            data,
+            addon_urls: urls,
+        });
+    }
+    Ok(out)
+}
+
+// ---- Stremio -------------------------------------------------------------------
+
+const STREMIO_API: &str = "https://api.strem.io/api";
+
+#[derive(Deserialize)]
+struct ApiEnvelope {
+    result: Option<Value>,
+    error: Option<Value>,
+}
+
+async fn stremio_call(http: &reqwest::Client, method: &str, body: Value) -> Result<Value> {
+    let url = format!("{STREMIO_API}/{method}");
+    let res = http
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| Error::Http(url.clone(), e))?;
+    let env: ApiEnvelope = res.json().await.map_err(|e| Error::Http(url.clone(), e))?;
+    if let Some(err) = env.error {
+        let msg = err
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Stremio refused the request")
+            .to_owned();
+        return Err(Error::Invalid(msg));
+    }
+    env.result
+        .ok_or_else(|| Error::Invalid(format!("Stremio returned no result for {method}")))
+}
+
+/// Log in to a Stremio account and return its session key.
+pub async fn stremio_login(http: &reqwest::Client, email: &str, password: &str) -> Result<String> {
+    let result = stremio_call(
+        http,
+        "login",
+        serde_json::json!({"type": "Login", "email": email, "password": password, "facebook": false}),
+    )
+    .await?;
+    result
+        .get("authKey")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Invalid("Stremio did not return a session key".into()))
+}
+
+/// Read addons and library (with positions and seen marks) from a Stremio account.
+pub async fn read_stremio(http: &reqwest::Client, auth_key: &str) -> Result<ImportedProfile> {
+    let addons = stremio_call(
+        http,
+        "addonCollectionGet",
+        serde_json::json!({"type": "AddonCollectionGet", "authKey": auth_key, "update": true}),
+    )
+    .await?;
+    let items = stremio_call(
+        http,
+        "datastoreGet",
+        serde_json::json!({"authKey": auth_key, "collection": "libraryItem", "ids": [], "all": true}),
+    )
+    .await?;
+    Ok(stremio_to_profile(&addons, &items))
+}
+
+/// Convert Stremio API payloads; split out so it can be tested without the network.
+pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
+    let addon_urls = addons
+        .get("addons")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a.get("transportUrl").and_then(Value::as_str))
+        // The local streaming server's addon only exists inside Stremio itself.
+        .filter(|u| u.starts_with("http") && !u.contains("127.0.0.1") && !u.contains("localhost"))
+        .map(str::to_owned)
+        .collect();
+
+    let mut data = ProfileData {
+        name: "Stremio".into(),
+        ..Default::default()
+    };
+    for it in items.as_array().into_iter().flatten() {
+        let (Some(id), Some(kind)) = (s(it, &["_id"]), s(it, &["type"])) else {
+            continue;
+        };
+        if it.get("temp").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let name = s(it, &["name"]).unwrap_or_else(|| id.clone());
+        let poster = s(it, &["poster"]);
+        let removed = it.get("removed").and_then(Value::as_bool).unwrap_or(false);
+        if !removed {
+            data.library.push(LibraryItem {
+                meta_id: id.clone(),
+                meta_type: kind.clone(),
+                name: name.clone(),
+                poster: poster.clone(),
+                added_at: s(it, &["_ctime"])
+                    .and_then(|t| iso8601_secs(&t))
+                    .unwrap_or(0),
+            });
+        }
+        let Some(state) = it.get("state") else {
+            continue;
+        };
+        let last = s(state, &["lastWatched"])
+            .and_then(|t| iso8601_secs(&t))
+            .unwrap_or(0);
+        let offset = n(state, "timeOffset").unwrap_or(0.0);
+        let duration = n(state, "duration").unwrap_or(0.0);
+        let video = s(state, &["video_id"]).unwrap_or_else(|| id.clone());
+        if offset > 0.0 && duration > 0.0 {
+            data.progress.push(Progress {
+                video_id: video,
+                meta_id: id.clone(),
+                meta_type: kind.clone(),
+                name: name.clone(),
+                poster: poster.clone(),
+                background: None,
+                position_secs: offset / 1000.0,
+                duration_secs: duration / 1000.0,
+                updated_at: last,
+            });
+        }
+        let flagged = n(state, "flaggedWatched").unwrap_or(0.0) > 0.0;
+        let times = n(state, "timesWatched").unwrap_or(0.0) > 0.0;
+        if kind == "movie" && (flagged || times) {
+            data.watched.push(WatchedItem {
+                item_id: id.clone(),
+                meta_id: id,
+                meta_type: kind,
+                name,
+                marked_at: last,
+            });
+        }
+    }
+    ImportedProfile { data, addon_urls }
+}
+
+/// Parse `YYYY-MM-DDTHH:MM:SS[.fff]Z` into Unix seconds (UTC only; enough for API timestamps).
+pub fn iso8601_secs(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, se) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    // Days from civil (Howard Hinnant's algorithm).
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + se)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meta_ids_from_video_ids() {
+        assert_eq!(meta_id_of("tt1:2:3", "series"), "tt1");
+        assert_eq!(meta_id_of("kitsu:44:1:5", "series"), "kitsu:44");
+        assert_eq!(meta_id_of("tmdb:42", "movie"), "tmdb:42");
+        assert_eq!(meta_id_of("tt9", "series"), "tt9");
+    }
+
+    #[test]
+    fn parses_java_properties() {
+        let p = parse_properties(
+            "#Sat Dec 06\nurl=https\\://x/manifest.json\nname=Opera\\u00E7\\u00E3o\nlong=a\\\n  b\n",
+        );
+        assert_eq!(p["url"], "https://x/manifest.json");
+        assert_eq!(p["name"], "Operação");
+        assert_eq!(p["long"], "ab");
+    }
+
+    #[test]
+    fn reads_a_nuvio_data_folder() {
+        let dir = std::env::temp_dir().join(format!("tutio-nuvio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = |name: &str, body: &str| {
+            std::fs::write(dir.join(format!("{name}.properties")), body).unwrap();
+        };
+        w(
+            "nuvio_profiles",
+            r##"profiles={"profiles"\:[{"profile_index"\:1,"name"\:"Felipe","avatar_color_hex"\:"\#8CB476"},{"profile_index"\:2,"name"\:"Ana","uses_primary_addons"\:true}]}"##,
+        );
+        w(
+            "nuvio_addons",
+            r#"installed_addon_urls_1=["https\://a/manifest.json","https\://b/manifest.json"]
+addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.json"\:false}"#,
+        );
+        w(
+            "nuvio_watch_progress",
+            r#"watch_progress_1={"entries"\:[{"parentMetaId"\:"tt4158110","parentMetaType"\:"series","videoId"\:"tt4158110\:1\:1","title"\:"Mr. Robot","lastPositionMs"\:28987,"durationMs"\:3895766,"lastUpdatedEpochMs"\:1795855618151,"isCompleted"\:false},{"parentMetaId"\:"tt1","parentMetaType"\:"movie","videoId"\:"tt1","title"\:"Done","lastPositionMs"\:100,"durationMs"\:100,"isCompleted"\:true}]}"#,
+        );
+        w(
+            "nuvio_watched",
+            r#"watched_1={"items"\:[{"id"\:"tt1469304","type"\:"movie","name"\:"Baywatch","markedAtEpochMs"\:1796437808876}]}"#,
+        );
+        let got = read_nuvio(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert_eq!(got.len(), 2);
+        let felipe = &got[0];
+        assert_eq!(felipe.data.name, "Felipe");
+        assert_eq!(felipe.data.color.as_deref(), Some("#8CB476"));
+        assert_eq!(felipe.addon_urls, ["https://a/manifest.json"]);
+        assert_eq!(felipe.data.progress.len(), 2);
+        let robot = &felipe.data.progress[0];
+        assert_eq!(robot.video_id, "tt4158110:1:1");
+        assert!((robot.position_secs - 28.987).abs() < 1e-6);
+        assert_eq!(robot.updated_at, 1_795_855_618);
+        assert_eq!(
+            felipe.data.watched.len(),
+            2,
+            "completed entry + explicit mark"
+        );
+        // Ana shares the primary profile's addons.
+        assert_eq!(got[1].addon_urls, ["https://a/manifest.json"]);
+    }
+
+    #[test]
+    fn converts_stremio_payloads() {
+        let addons = serde_json::json!({"addons": [
+            {"transportUrl": "https://v3-cinemeta.strem.io/manifest.json"},
+            {"transportUrl": "http://127.0.0.1:11470/local-addon/manifest.json"}
+        ]});
+        let items = serde_json::json!([
+            {"_id": "tt1", "type": "movie", "name": "One", "removed": false, "temp": false,
+             "_ctime": "2024-01-02T03:04:05.000Z",
+             "state": {"timeOffset": 600000, "duration": 6000000, "video_id": "tt1",
+                       "lastWatched": "2024-02-01T00:00:00.000Z", "flaggedWatched": 0, "timesWatched": 0}},
+            {"_id": "tt2", "type": "series", "name": "Two", "removed": true, "temp": false,
+             "state": {"timeOffset": 1000, "duration": 2000, "video_id": "tt2:1:4"}},
+            {"_id": "tt3", "type": "movie", "name": "Three", "removed": true, "temp": false,
+             "state": {"timesWatched": 2}},
+            {"_id": "tt4", "type": "movie", "name": "Temp", "temp": true}
+        ]);
+        let p = stremio_to_profile(&addons, &items);
+        assert_eq!(p.addon_urls, ["https://v3-cinemeta.strem.io/manifest.json"]);
+        assert_eq!(p.data.library.len(), 1);
+        assert_eq!(p.data.library[0].added_at, 1_704_164_645);
+        assert_eq!(p.data.progress.len(), 2);
+        assert_eq!(p.data.progress[1].video_id, "tt2:1:4");
+        assert_eq!(p.data.progress[0].updated_at, 1_706_745_600);
+        assert_eq!(p.data.watched.len(), 1);
+        assert_eq!(p.data.watched[0].item_id, "tt3");
+    }
+
+    #[test]
+    fn iso_timestamps() {
+        assert_eq!(iso8601_secs("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(iso8601_secs("2000-03-01T00:00:00.000Z"), Some(951_868_800));
+        assert_eq!(iso8601_secs("nope"), None);
+    }
+}

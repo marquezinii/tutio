@@ -36,6 +36,13 @@ pub struct Addon {
     /// The URL of the addon's `manifest.json`.
     pub transport_url: String,
     pub manifest: Manifest,
+    /// Disabled addons stay installed but are never queried.
+    #[serde(default = "enabled_by_default")]
+    pub enabled: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
 }
 
 /// Resources a client can request from an addon.
@@ -135,6 +142,11 @@ impl AddonClient {
         Self { http }
     }
 
+    /// The shared HTTP client (connection pool), for other API calls such as imports.
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
     async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
         let res = self
             .http
@@ -160,6 +172,7 @@ impl AddonClient {
         Ok(Addon {
             transport_url,
             manifest,
+            enabled: true,
         })
     }
 
@@ -220,6 +233,7 @@ mod tests {
         Addon {
             transport_url: "https://example.com/cfg/manifest.json".into(),
             manifest: serde_json::from_str(manifest).unwrap(),
+            enabled: true,
         }
     }
 

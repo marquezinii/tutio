@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { listen } from "@tauri-apps/api/event";
+  import { errorText, t } from "$lib/i18n/index.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
-  import { api } from "$lib/api";
+  import { api, listen } from "$lib/api";
   import Icon from "$lib/components/Icon.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { formatTime, playback } from "$lib/playback.svelte";
@@ -20,7 +20,7 @@
   const win = getCurrentWindow();
 
   let status = $state<"opening" | "buffering" | "playing" | "error">("opening");
-  let message = $state("Preparando reprodução…");
+  let message = $state(t("player.preparing"));
   let time = $state(0);
   let duration = $state(0);
   let paused = $state(false);
@@ -34,8 +34,8 @@
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSaved = 0;
 
-  const audioTracks = $derived(tracks.filter((t) => t.type === "audio"));
-  const subTracks = $derived(tracks.filter((t) => t.type === "sub"));
+  const audioTracks = $derived(tracks.filter((tr) => tr.type === "audio"));
+  const subTracks = $derived(tracks.filter((tr) => tr.type === "sub"));
   const title = $derived(
     request
       ? request.video
@@ -63,6 +63,7 @@
       metaType: request.meta.type,
       name: request.meta.name,
       poster: request.meta.poster ?? null,
+      background: request.meta.background ?? null,
       positionSecs: time,
       durationSecs: duration,
       updatedAt: 0,
@@ -77,7 +78,7 @@
       case "endFile":
         if (e.reason === "error") {
           status = "error";
-          message = `Não foi possível reproduzir: ${e.error ?? "erro desconhecido"}`;
+          message = t("player.failed", { error: e.error ?? t("player.unknownError") });
         } else if (e.reason === "eof") {
           saveProgress(true);
           exit();
@@ -111,11 +112,21 @@
           case "track-list":
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];
             break;
+          case "eof-reached":
+            // keep-open=yes means mpv pauses on the last frame instead of sending end-file.
+            if (e.value === true && status !== "error") {
+              saveProgress(true);
+              exit();
+            }
+            break;
         }
     }
   }
 
+  let exiting = false;
   async function exit() {
+    if (exiting) return;
+    exiting = true;
     saveProgress(true);
     await api.playerStop().catch(() => {});
     if (fullscreen) await win.setFullscreen(false);
@@ -185,7 +196,7 @@
       const s = await api.torrentStats().catch(() => null);
       const live = (s as { live?: { snapshot?: { peer_stats?: { live?: number } }; download_speed?: { human_readable?: string } } } | null)?.live;
       peers = live
-        ? `${live.snapshot?.peer_stats?.live ?? 0} peers · ${live.download_speed?.human_readable ?? ""}`
+        ? t("player.peersStats", { peers: live.snapshot?.peer_stats?.live ?? 0, speed: live.download_speed?.human_readable ?? "" })
         : null;
     }, 2000);
 
@@ -194,14 +205,14 @@
         const saved = await api.progress(request.videoId);
         const resumeAt = saved && saved.positionSecs / saved.durationSecs < 0.92 ? saved.positionSecs : undefined;
         if (request.stream.infoHash || request.stream.url?.startsWith("magnet:")) {
-          message = "Conectando aos peers…";
+          message = t("player.peers");
         }
         await api.play(request.stream, resumeAt);
         status = "buffering";
-        message = "Carregando…";
+        message = t("player.loading");
       } catch (e) {
         status = "error";
-        message = String(e);
+        message = errorText(e);
       }
     })();
     poke();
@@ -220,10 +231,10 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="player" class:hide-cursor={!showUi} onmousemove={poke} ondblclick={toggleFullscreen}>
   <div class="ui" class:visible={showUi || status !== "playing"}>
-    {#if !fullscreen}<TitleBar overlay />{/if}
+    {#if !fullscreen}<TitleBar bare />{/if}
 
     <div class="top">
-      <button class="round" onclick={exit} aria-label="Voltar"><Icon name="back" /></button>
+      <button class="round" onclick={exit} aria-label={t("common.back")}><Icon name="back" /></button>
       <div class="title">{title}</div>
       {#if peers}<div class="peers muted">{peers}</div>{/if}
     </div>
@@ -235,59 +246,59 @@
         <p>{message}</p>
       {:else if status === "error"}
         <p class="err">{message}</p>
-        <button class="btn" onclick={exit}>Voltar</button>
+        <button class="btn" onclick={exit}>{t("common.back")}</button>
       {/if}
     </div>
 
     <div class="bottom">
       <div class="timeline">
         <span>{formatTime(time)}</span>
-        <input type="range" min="0" max={duration || 0} step="1" value={time} oninput={scrub} aria-label="Posição" />
+        <input type="range" min="0" max={duration || 0} step="1" value={time} oninput={scrub} aria-label={t("player.position")} />
         <span>{formatTime(duration)}</span>
       </div>
       <div class="bar">
-        <button onclick={() => seek(-10)} aria-label="Voltar 10 segundos"><Icon name="rewind" /></button>
-        <button class="play" onclick={togglePause} aria-label={paused ? "Reproduzir" : "Pausar"}>
+        <button onclick={() => seek(-10)} aria-label={t("player.rewind")}><Icon name="rewind" /></button>
+        <button class="play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")}>
           <Icon name={paused ? "play" : "pause"} size={26} fill />
         </button>
-        <button onclick={() => seek(10)} aria-label="Avançar 10 segundos"><Icon name="forward" /></button>
+        <button onclick={() => seek(10)} aria-label={t("player.forward")}><Icon name="forward" /></button>
         <div class="vol">
-          <button onclick={() => api.playerCommand("cycle", "mute")} aria-label="Mudo">
+          <button onclick={() => api.playerCommand("cycle", "mute")} aria-label={t("player.mute")}>
             <Icon name={muted || volume === 0 ? "mute" : "volume"} />
           </button>
-          <input type="range" min="0" max="130" value={volume} oninput={setVolume} aria-label="Volume" />
+          <input type="range" min="0" max="130" value={volume} oninput={setVolume} aria-label={t("player.volume")} />
         </div>
         <div class="spacer"></div>
         <div class="menu-wrap">
-          <button onclick={() => (menu = menu === "audio" ? null : "audio")} aria-label="Áudio">
-            <Icon name="volume" /><span class="lbl">Áudio</span>
+          <button onclick={() => (menu = menu === "audio" ? null : "audio")} aria-label={t("player.audio")}>
+            <Icon name="volume" /><span class="lbl">{t("player.audio")}</span>
           </button>
           {#if menu === "audio"}
             <div class="menu">
-              {#each audioTracks as t (t.id)}
-                <button class:sel={t.selected} onclick={() => selectTrack("aid", t.id)}>
-                  {t.title ?? t.lang ?? `Faixa ${t.id}`}{t.lang && t.title ? ` (${t.lang})` : ""}
+              {#each audioTracks as tr (tr.id)}
+                <button class:sel={tr.selected} onclick={() => selectTrack("aid", tr.id)}>
+                  {tr.title ?? tr.lang ?? t("player.track", { n: tr.id })}{tr.lang && tr.title ? ` (${tr.lang})` : ""}
                 </button>
-              {:else}<p class="muted">Sem faixas</p>{/each}
+              {:else}<p class="muted">{t("player.noTracks")}</p>{/each}
             </div>
           {/if}
         </div>
         <div class="menu-wrap">
-          <button onclick={() => (menu = menu === "sub" ? null : "sub")} aria-label="Legendas">
-            <Icon name="subtitles" /><span class="lbl">Legendas</span>
+          <button onclick={() => (menu = menu === "sub" ? null : "sub")} aria-label={t("player.subtitles")}>
+            <Icon name="subtitles" /><span class="lbl">{t("player.subtitles")}</span>
           </button>
           {#if menu === "sub"}
             <div class="menu">
-              <button class:sel={!subTracks.some((t) => t.selected)} onclick={() => selectTrack("sid", "no")}>Desligadas</button>
-              {#each subTracks as t (t.id)}
-                <button class:sel={t.selected} onclick={() => selectTrack("sid", t.id)}>
-                  {t.title ?? t.lang ?? `Legenda ${t.id}`}{t.lang && t.title ? ` (${t.lang})` : ""}
+              <button class:sel={!subTracks.some((tr) => tr.selected)} onclick={() => selectTrack("sid", "no")}>{t("player.subsOff")}</button>
+              {#each subTracks as tr (tr.id)}
+                <button class:sel={tr.selected} onclick={() => selectTrack("sid", tr.id)}>
+                  {tr.title ?? tr.lang ?? t("player.subtitle", { n: tr.id })}{tr.lang && tr.title ? ` (${tr.lang})` : ""}
                 </button>
               {/each}
             </div>
           {/if}
         </div>
-        <button onclick={toggleFullscreen} aria-label="Tela cheia"><Icon name="fullscreen" /></button>
+        <button onclick={toggleFullscreen} aria-label={t("player.fullscreen")}><Icon name="fullscreen" /></button>
       </div>
     </div>
   </div>
@@ -317,7 +328,7 @@
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: calc(var(--titlebar-h) + 8px) 28px 0;
+    padding: calc(var(--topbar-h) + 4px) 28px 0;
   }
   .round {
     width: 42px;

@@ -31,4 +31,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 anyhow = "1.0.105"
 futures-lite = "2.7.0"
+futures = "0.3.34"
+tauri-plugin-updater = "2"
+url = "2.5.9"
 

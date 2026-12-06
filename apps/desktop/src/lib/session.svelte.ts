@@ -1,0 +1,39 @@
+import { api } from "./api";
+import type { Profile } from "./types";
+
+/** Who is using the app right now. Shared by the top bar, the profile gate and pages. */
+export const session = $state<{ profiles: Profile[]; active: number; ready: boolean; chosen: boolean }>({
+  profiles: [],
+  active: 1,
+  ready: false,
+  // Ask "who's watching?" once per launch when there is more than one profile.
+  chosen: typeof sessionStorage !== "undefined" && sessionStorage.getItem("tutio.profileChosen") === "1",
+});
+
+export const PROFILE_COLORS = ["#8CA0C8", "#8CB476", "#C88CB4", "#D4A65A", "#6FB7B7", "#C87B6B", "#9B8CD4", "#B4B4B4"];
+
+export function activeProfile(): Profile | undefined {
+  return session.profiles.find((p) => p.id === session.active);
+}
+
+export async function loadProfiles() {
+  try {
+    const { profiles, active } = await api.profiles();
+    session.profiles = profiles;
+    session.active = active;
+  } finally {
+    // Never leave the app blank: pages work with the default profile if this fails.
+    session.ready = true;
+  }
+}
+
+export async function switchProfile(id: number) {
+  await api.switchProfile(id);
+  session.active = id;
+  markChosen();
+}
+
+export function markChosen() {
+  session.chosen = true;
+  sessionStorage.setItem("tutio.profileChosen", "1");
+}

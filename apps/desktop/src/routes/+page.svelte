@@ -1,20 +1,56 @@
 <script lang="ts">
-  import { listen } from "@tauri-apps/api/event";
-  import { api } from "$lib/api";
+  import { t } from "$lib/i18n/index.svelte";
+  import { api, listen } from "$lib/api";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
-  import PosterCard from "$lib/components/PosterCard.svelte";
-  import type { CatalogRef, Progress } from "$lib/types";
+  import Hero from "$lib/components/Hero.svelte";
+  import Icon from "$lib/components/Icon.svelte";
+  import ResumeCard from "$lib/components/ResumeCard.svelte";
+  import Shelf from "$lib/components/Shelf.svelte";
+  import type { CatalogRef, MetaPreview, Progress } from "$lib/types";
 
   let catalogs = $state<CatalogRef[] | null>(null);
   let resume = $state<Progress[]>([]);
+  let featured = $state<MetaPreview[]>([]);
+  let importHint = $state(false);
 
   async function load() {
-    const [board, cw] = await Promise.all([api.board(), api.continueWatching()]);
+    const [all, cw, home] = await Promise.all([
+      api.board(),
+      api.continueWatching(),
+      api.homePrefs().catch(() => ({ hidden: [] as string[] })),
+    ]);
+    const hidden = new Set(home.hidden ?? []);
+    const board = all.filter((c) => !hidden.has(`${c.transportUrl}|${c.type}|${c.id}`));
     catalogs = board;
     resume = cw;
+    // The hero shows the top of the first catalog that has wide artwork.
+    for (const c of board.slice(0, 3)) {
+      const items = await api.catalog(c).catch(() => [] as MetaPreview[]);
+      const wide = items.filter((m) => m.background).slice(0, 6);
+      if (wide.length) {
+        featured = wide;
+        break;
+      }
+    }
+  }
+
+  // First run with Nuvio installed: offer to bring the data over, once.
+  async function checkImportHint() {
+    const [dismissed, sources, cw] = await Promise.all([
+      api.setting("import_hint_dismissed"),
+      api.importSources(),
+      api.continueWatching(),
+    ]);
+    importHint = !dismissed && !!sources.nuvio?.length && cw.length === 0;
+  }
+
+  function dismissHint() {
+    importHint = false;
+    api.setSetting("import_hint_dismissed", "1");
   }
 
   $effect(() => {
+    checkImportHint().catch(() => {});
     load();
     // The default addon is installed in the background on first launch.
     const off = listen("addons-changed", load);
@@ -24,68 +60,91 @@
   });
 </script>
 
-<div class="home">
-  {#if resume.length}
-    <section class="resume">
-      <h2>Continuar assistindo</h2>
-      <div class="items scroll-x">
-        {#each resume as p (p.videoId)}
-          <PosterCard
-            meta={{ id: p.metaId, type: p.metaType, name: p.name, poster: p.poster, genres: [] }}
-            progress={p.positionSecs / p.durationSecs}
-          />
-        {/each}
-      </div>
-    </section>
-  {/if}
-
-  {#if catalogs === null}
-    <div class="hero skeleton"></div>
-  {:else if catalogs.length === 0}
-    <div class="empty">
-      <img src="/brand/mark-dark-bg.png" alt="" width="72" />
-      <h1>Bem-vindo ao Tutio</h1>
-      <p class="muted">Instale um addon para começar a explorar catálogos.</p>
-      <a class="btn primary" href="/addons">Gerenciar addons</a>
+{#if catalogs !== null && catalogs.length === 0}
+  <div class="welcome">
+    <img src="/brand/mark-dark-bg.png" alt="" width="80" height="80" />
+    <h1>{t("home.welcome")}</h1>
+    <p class="muted">{t("home.welcomeText")}</p>
+    <div class="welcome-actions">
+      <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
+      <a class="btn" href="/import">{t("home.importOther")}</a>
     </div>
-  {:else}
-    {#each catalogs as catalog (`${catalog.transportUrl}|${catalog.type}|${catalog.id}`)}
+  </div>
+{:else}
+  <Hero items={featured} />
+
+  <div class="rows">
+    {#if importHint}
+      <aside class="hint">
+        <div>
+          <b>{t("home.nuvioFound")}</b>
+          <span>{t("home.nuvioFoundText")}</span>
+        </div>
+        <a class="btn primary" href="/import">{t("home.import")}</a>
+        <button class="icon-btn" onclick={dismissHint} aria-label={t("common.dismiss")}><Icon name="close" size={18} /></button>
+      </aside>
+    {/if}
+    {#if resume.length}
+      <Shelf title={t("home.continue")} tall>
+        {#each resume as p (p.videoId)}
+          <ResumeCard item={p} onremove={() => api.removeProgress(p.metaId).then(load)} />
+        {/each}
+      </Shelf>
+    {/if}
+
+    {#each catalogs ?? [] as catalog (`${catalog.transportUrl}|${catalog.type}|${catalog.id}`)}
       <CatalogRow {catalog} />
     {/each}
-  {/if}
-</div>
+  </div>
+{/if}
 
 <style>
-  .home {
-    padding: 28px 0 40px;
+  /* Rows tuck up under the hero's fade, like a billboard. */
+  .rows {
+    position: relative;
+    margin-top: -56px;
+    padding-bottom: 48px;
   }
-  .resume {
-    margin-bottom: 34px;
-  }
-  .resume h2 {
-    font-size: 19px;
-    padding: 0 40px 12px;
-  }
-  .items {
+  .hint {
     display: flex;
+    align-items: center;
     gap: 16px;
-    padding: 6px 40px 10px;
-  }
-  .hero {
-    height: 260px;
-    margin: 0 40px;
+    margin: 0 var(--gutter) 34px;
+    padding: 16px 16px 16px 22px;
     border-radius: var(--radius-l);
+    background: rgba(28, 33, 48, 0.82);
+    backdrop-filter: blur(16px);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
-  .empty {
-    height: 70vh;
+  .hint div {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .hint span {
+    color: var(--slate-2);
+    font-size: 13.5px;
+  }
+  .welcome {
+    height: 100vh;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 12px;
+    gap: 14px;
+    padding: 0 var(--gutter);
     text-align: center;
   }
-  .empty h1 {
-    font-size: 28px;
+  .welcome h1 {
+    font-size: 40px;
+    margin-top: 10px;
+  }
+  .welcome p {
+    margin: 0 0 10px;
+    font-size: 16px;
+  }
+  .welcome-actions {
+    display: flex;
+    gap: 10px;
   }
 </style>

@@ -1,0 +1,73 @@
+// Tiny reactive i18n: English is bundled as the fallback, the other languages load on
+// demand so only the one in use takes memory. First launch follows the system language.
+import { en, type MessageKey, type Messages } from "./en";
+
+export type Locale = "en" | "pt-BR" | "es" | "fr" | "de";
+
+export const LOCALES: { code: Locale; label: string }[] = [
+  { code: "en", label: "English" },
+  { code: "pt-BR", label: "Português (Brasil)" },
+  { code: "es", label: "Español" },
+  { code: "fr", label: "Français" },
+  { code: "de", label: "Deutsch" },
+];
+
+const loaders: Record<Exclude<Locale, "en">, () => Promise<{ default: Messages }>> = {
+  "pt-BR": () => import("./pt-BR"),
+  es: () => import("./es"),
+  fr: () => import("./fr"),
+  de: () => import("./de"),
+};
+
+const state = $state<{ locale: Locale; messages: Messages }>({ locale: "en", messages: {} });
+
+/** Map a BCP 47 tag (from the OS) to a supported locale; English when nothing matches. */
+export function matchLocale(tags: readonly string[]): Locale {
+  for (const raw of tags) {
+    const tag = raw.toLowerCase();
+    if (tag.startsWith("pt")) return "pt-BR";
+    if (tag.startsWith("es")) return "es";
+    if (tag.startsWith("fr")) return "fr";
+    if (tag.startsWith("de")) return "de";
+    if (tag.startsWith("en")) return "en";
+  }
+  return "en";
+}
+
+export function systemLocale(): Locale {
+  if (typeof navigator === "undefined") return "en";
+  return matchLocale(navigator.languages?.length ? navigator.languages : [navigator.language]);
+}
+
+export async function setLocale(locale: Locale) {
+  const messages = locale === "en" ? {} : (await loaders[locale]()).default;
+  state.messages = messages;
+  state.locale = locale;
+  if (typeof document !== "undefined") document.documentElement.lang = locale;
+}
+
+export function locale(): Locale {
+  return state.locale;
+}
+
+/** Translate `key`, filling `{name}` placeholders. Reactive inside components. */
+export function t(key: MessageKey, vars?: Record<string, string | number>): string {
+  let text: string = state.messages[key] ?? en[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v));
+  }
+  return text;
+}
+
+/** Turn a backend error into a sentence in the current language when it carries a known code. */
+export function errorText(e: unknown): string {
+  const raw = String(e);
+  const code = raw.match(/\b([a-z]+(?:_[a-z]+)+)\b/)?.[1];
+  const key = code ? (`err.${code}` as MessageKey) : null;
+  return key && key in en ? t(key) : raw;
+}
+
+/** `Intl` date in the current language. */
+export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions) {
+  return new Date(iso).toLocaleDateString(state.locale, opts);
+}

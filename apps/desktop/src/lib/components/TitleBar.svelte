@@ -1,57 +1,259 @@
 <script lang="ts">
+  import { t } from "$lib/i18n/index.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { page } from "$app/state";
+  import { goto } from "$app/navigation";
+  import { inTauri } from "$lib/api";
+  import { activeProfile, session, switchProfile } from "$lib/session.svelte";
+  import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
-  let { overlay = false }: { overlay?: boolean } = $props();
-  const win = getCurrentWindow();
+  /**
+   * The window's only chrome: brand, navigation and window controls in one floating bar.
+   * `solid` gives it a material background once content scrolls underneath;
+   * `bare` (player) keeps just the drag area and window controls.
+   */
+  let { solid = false, bare = false }: { solid?: boolean; bare?: boolean } = $props();
+  // Outside the desktop shell (browser preview) the window controls do nothing.
+  const win = inTauri ? getCurrentWindow() : null;
+
+  const nav = [
+    { href: "/", label: () => t("nav.home") },
+    { href: "/search", label: () => t("nav.search") },
+    { href: "/library", label: () => t("nav.library") },
+    { href: "/addons", label: () => t("nav.addons") },
+  ];
+  let menuOpen = $state(false);
+  const me = $derived(activeProfile());
+
+  async function pick(id: number) {
+    menuOpen = false;
+    if (id !== session.active) {
+      await switchProfile(id);
+      goto("/");
+    }
+  }
+
+  const isActive = (href: string) =>
+    href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href);
 </script>
 
-<header class="titlebar" class:overlay data-tauri-drag-region>
-  <div class="brand" data-tauri-drag-region>
-    <img src="/brand/mark-dark-bg.png" alt="" width="18" height="17" />
-    <span>Tutio</span>
-  </div>
+<header class="bar" class:solid class:bare data-tauri-drag-region>
+  {#if !bare}
+    <a class="brand" href="/" aria-label={t("nav.homeLink")}>
+      <img src="/brand/mark-dark-bg.png" alt="" width="26" height="26" />
+      <span>Tutio</span>
+    </a>
+    <nav aria-label={t("nav.main")} data-tauri-drag-region>
+      {#each nav as item (item.href)}
+        <a href={item.href} class:active={isActive(item.href)} aria-current={isActive(item.href) ? "page" : undefined}>
+          {item.label()}
+        </a>
+      {/each}
+    </nav>
+    <div class="spacer" data-tauri-drag-region></div>
+    <a class="icon-btn tool" href="/search" aria-label={t("nav.search")} title={t("nav.search")}><Icon name="search" size={19} /></a>
+    <a
+      class="icon-btn tool"
+      class:on={isActive("/settings")}
+      href="/settings"
+      aria-label={t("nav.settings")}
+      title={t("nav.settings")}><Icon name="settings" size={19} /></a
+    >
+    {#if me}
+      <div class="who">
+        <button
+          class="me"
+          aria-label={t("profile.current", { name: me.name })}
+          aria-expanded={menuOpen}
+          onclick={() => (menuOpen = !menuOpen)}
+        >
+          <Avatar name={me.name} color={me.color} avatar={me.avatar} size={30} />
+        </button>
+        {#if menuOpen}
+          <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+          <div class="scrim" onclick={() => (menuOpen = false)}></div>
+          <div class="menu" role="menu">
+            {#each session.profiles as p (p.id)}
+              <button role="menuitemradio" aria-checked={p.id === session.active} onclick={() => pick(p.id)}>
+                <Avatar name={p.name} color={p.color} avatar={p.avatar} size={28} />
+                <span>{p.name}</span>
+                {#if p.id === session.active}<Icon name="check" size={16} />{/if}
+              </button>
+            {/each}
+            <a role="menuitem" href="/settings#perfis" onclick={() => (menuOpen = false)}>
+              <Icon name="settings" size={16} /><span>{t("profile.manage")}</span>
+            </a>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  {:else}
+    <div class="spacer" data-tauri-drag-region></div>
+  {/if}
   <div class="controls">
-    <button aria-label="Minimizar" onclick={() => win.minimize()}><Icon name="minimize" size={16} /></button>
-    <button aria-label="Maximizar" onclick={() => win.toggleMaximize()}><Icon name="maximize" size={14} /></button>
-    <button class="close" aria-label="Fechar" onclick={() => win.close()}><Icon name="close" size={16} /></button>
+    <button aria-label={t("win.minimize")} onclick={() => win?.minimize()}><Icon name="minimize" size={16} /></button>
+    <button aria-label={t("win.maximize")} onclick={() => win?.toggleMaximize()}><Icon name="maximize" size={13} /></button>
+    <button class="close" aria-label={t("win.close")} onclick={() => win?.close()}><Icon name="close" size={16} /></button>
   </div>
 </header>
 
 <style>
-  .titlebar {
-    height: var(--titlebar-h);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding-left: 16px;
-    position: relative;
-    z-index: 50;
-  }
-  .titlebar.overlay {
+  .bar {
     position: fixed;
     inset: 0 0 auto 0;
+    z-index: 50;
+    height: var(--topbar-h);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: var(--gutter);
+    /* A soft scrim keeps the bar legible over bright artwork without a hard edge. */
+    background: linear-gradient(rgba(8, 10, 16, 0.7), rgba(8, 10, 16, 0));
+    transition: background var(--t-med) var(--ease-out);
+  }
+  .bar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: rgba(13, 16, 25, 0.78);
+    backdrop-filter: blur(22px) saturate(170%);
+    opacity: 0;
+    transition: opacity var(--t-med) var(--ease-out);
+    pointer-events: none;
+  }
+  .bar.solid::before {
+    opacity: 1;
+  }
+  .bar.bare {
+    padding-left: 0;
     background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
+    margin-right: 22px;
     font-family: var(--font-display);
-    font-weight: 650;
-    font-size: 15px;
-    letter-spacing: -0.01em;
+    font-weight: 700;
+    font-size: 19px;
+    letter-spacing: -0.02em;
   }
   .brand img {
     pointer-events: none;
   }
-  .controls {
+  nav {
     display: flex;
+    align-items: center;
+    gap: 4px;
     height: 100%;
   }
+  nav a {
+    position: relative;
+    padding: 8px 14px;
+    border-radius: 999px;
+    color: var(--slate-2);
+    font-size: 14.5px;
+    font-weight: 600;
+    transition:
+      color var(--t-fast),
+      background var(--t-fast);
+  }
+  nav a:hover {
+    color: var(--snow);
+  }
+  nav a.active {
+    color: var(--snow);
+    background: rgba(245, 245, 245, 0.12);
+  }
+  .spacer {
+    flex: 1;
+    align-self: stretch;
+  }
+  .tool {
+    color: var(--slate-2);
+  }
+  .tool:hover,
+  .tool.on {
+    color: var(--snow);
+  }
+  .who {
+    position: relative;
+    margin-left: 6px;
+  }
+  .me {
+    display: grid;
+    place-items: center;
+    padding: 3px;
+    border-radius: 12px;
+    transition: box-shadow var(--t-fast);
+  }
+  .me:hover,
+  .me[aria-expanded="true"] {
+    box-shadow: 0 0 0 2px rgba(245, 245, 245, 0.7);
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+  }
+  .menu {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    z-index: 1;
+    min-width: 230px;
+    padding: 6px;
+    border-radius: var(--radius-m);
+    background: rgba(24, 28, 40, 0.94);
+    backdrop-filter: blur(20px) saturate(160%);
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 24px 50px rgba(0, 0, 0, 0.5);
+    transform-origin: top right;
+    animation: pop 160ms var(--ease-out) both;
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  .menu button,
+  .menu a {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: var(--radius-s);
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .menu a {
+    margin-top: 4px;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 var(--radius-s) var(--radius-s);
+    padding-top: 12px;
+    color: var(--slate-2);
+  }
+  .menu button:hover,
+  .menu a:hover {
+    background: rgba(245, 245, 245, 0.08);
+    color: var(--snow);
+  }
+  .menu span {
+    flex: 1;
+  }
+  .controls {
+    display: flex;
+    align-self: stretch;
+    margin-left: 10px;
+  }
   .controls button {
-    width: 46px;
-    height: 100%;
+    width: 48px;
     display: grid;
     place-items: center;
     color: var(--slate-2);
@@ -60,11 +262,25 @@
       color var(--t-fast);
   }
   .controls button:hover {
-    background: var(--ink-3);
+    background: rgba(245, 245, 245, 0.1);
     color: var(--snow);
   }
   .controls .close:hover {
     background: #c42b1c;
     color: #fff;
+  }
+  @media (max-width: 1040px) {
+    nav a {
+      padding: 8px 10px;
+    }
+    .brand span {
+      display: none;
+    }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .bar::before {
+      background: var(--ink);
+      backdrop-filter: none;
+    }
   }
 </style>

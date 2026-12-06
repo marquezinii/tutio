@@ -30,7 +30,12 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the installer for the in-app updater (minisign). Public key: tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          # latest.json is what installed apps poll to find new versions.
+          includeUpdaterJson: true
           projectPath: apps/desktop
           tagName: ${{ github.ref_name }}
           releaseName: "Tutio ${{ github.ref_name }}"

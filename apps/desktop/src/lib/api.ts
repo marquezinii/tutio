@@ -1,6 +1,13 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event";
 import type {
   Addon,
+  HomePrefs,
+  ImportPreview,
+  ImportReport,
+  PlayerPrefs,
+  Profile,
+  WatchedItem,
   AddonResult,
   CatalogRef,
   LibraryItem,
@@ -10,6 +17,27 @@ import type {
   Progress,
   Stream,
 } from "./types";
+
+/** True inside the desktop app; false when the UI is opened in a plain browser (dev preview). */
+export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+// In dev, a plain browser gets a Cinemeta-backed mock so screens can be reviewed without
+// the desktop shell. `import.meta.env.DEV` keeps the mock out of production bundles.
+const mock = !inTauri && import.meta.env.DEV ? import("./mock") : null;
+if (mock && typeof location !== "undefined" && location.search.includes("seed")) {
+  mock.then((m) => m.seedPreview());
+}
+
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (mock) return mock.then((m) => m.mockInvoke(cmd, args) as Promise<T>);
+  return tauriInvoke<T>(cmd, args as never);
+}
+
+/** Subscribes to a backend event; a no-op outside the desktop app. */
+export function listen<T>(event: string, cb: EventCallback<T>): Promise<() => void> {
+  if (!inTauri) return Promise.resolve(() => {});
+  return tauriListen<T>(event, cb);
+}
 
 // Small in-memory cache so moving between pages feels instant.
 const cache = new Map<string, { at: number; value: Promise<unknown> }>();
@@ -37,6 +65,57 @@ export const api = {
     return invoke<void>("addon_remove", { transportUrl });
   },
 
+  setAddonEnabled: (transportUrl: string, enabled: boolean) => {
+    cache.clear();
+    return invoke<void>("addon_set_enabled", { transportUrl, enabled });
+  },
+  reorderAddons: (transportUrls: string[]) => {
+    cache.clear();
+    return invoke<void>("addons_reorder", { transportUrls });
+  },
+
+  profiles: () => invoke<{ profiles: Profile[]; active: number }>("profiles_list"),
+  createProfile: (name: string, color: string, avatar: string | null) =>
+    invoke<Profile>("profile_create", { name, color, avatar }),
+  updateProfile: (id: number, name: string, color: string, avatar: string | null) =>
+    invoke<void>("profile_update", { id, name, color, avatar }),
+  deleteProfile: (id: number) => invoke<void>("profile_delete", { id }),
+  switchProfile: (id: number) => invoke<void>("profile_switch", { id }),
+
+  watchedFor: (metaId: string) => invoke<string[]>("watched_for", { metaId }),
+  setWatched: (items: WatchedItem[], seen: boolean) => invoke<void>("watched_set", { items, seen }),
+  removeProgress: (metaId: string) => invoke<void>("progress_remove", { metaId }),
+
+  setting: (key: string) => invoke<string | null>("setting_get", { key }),
+  setSetting: (key: string, value: string) => invoke<void>("setting_set", { key, value }),
+  playerPrefs: async () => JSON.parse((await invoke<string | null>("setting_get", { key: "player" })) ?? "{}") as PlayerPrefs,
+  savePlayerPrefs: (p: PlayerPrefs) => invoke<void>("setting_set", { key: "player", value: JSON.stringify(p) }),
+  homePrefs: async () => JSON.parse((await invoke<string | null>("setting_get", { key: "home" })) ?? "{}") as HomePrefs,
+  saveHomePrefs: (p: HomePrefs) => invoke<void>("setting_set", { key: "home", value: JSON.stringify(p) }),
+
+  updateCheck: () =>
+    invoke<{ version: string; currentVersion: string; notes?: string | null } | null>("update_check"),
+  updateInstall: () => invoke<void>("update_install"),
+
+  importSources: () => invoke<{ nuvio: ImportPreview[] | null }>("import_sources"),
+  importNuvio: (separate: boolean) => {
+    cache.clear();
+    return invoke<ImportReport>("import_nuvio", { separate });
+  },
+  importStremio: (login: { email?: string; password?: string; authKey?: string }) => {
+    cache.clear();
+    return invoke<ImportReport>("import_stremio", {
+      email: login.email ?? null,
+      password: login.password ?? null,
+      authKey: login.authKey ?? null,
+    });
+  },
+  exportBackup: () => invoke<string>("backup_export"),
+  importBackup: (json: string) => {
+    cache.clear();
+    return invoke<ImportReport>("backup_import", { json });
+  },
+
   board: () => invoke<CatalogRef[]>("board"),
   catalog: (c: CatalogRef, skip = 0) =>
     cached(`cat:${c.transportUrl}:${c.type}:${c.id}:${skip}`, 15 * MIN, () =>
@@ -50,6 +129,7 @@ export const api = {
   meta: (type: string, id: string) =>
     cached(`meta:${type}:${id}`, 30 * MIN, () => invoke<Meta>("meta", { kind: type, id })),
   streams: (type: string, id: string, onResult: (r: AddonResult<Stream[]>) => void) => {
+    if (!inTauri) return invoke<number>("streams");
     const channel = new Channel<AddonResult<Stream[]>>();
     channel.onmessage = onResult;
     return invoke<number>("streams", { kind: type, id, onResult: channel });
