@@ -191,6 +191,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
 
 /** Seeds a "continue watching" entry so that row can be reviewed in the browser. */
 export async function seedPreview() {
+  // Screens are reviewed as a returning user: no welcome screen.
+  settings.set("welcome_done", "1");
   const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/series/top.json`);
   for (const m of r.metas.slice(0, 3)) {
     progress.set(`${m.id}:1:3`, {
