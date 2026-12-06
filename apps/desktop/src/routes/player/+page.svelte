@@ -1,12 +1,13 @@
 <script lang="ts">
   import { errorText, t } from "$lib/i18n/index.svelte";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
-  import { api, listen } from "$lib/api";
+  import { api, inTauri, listen } from "$lib/api";
   import Icon from "$lib/components/Icon.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
-  import { formatTime, playback } from "$lib/playback.svelte";
-  import type { PlayerEvent } from "$lib/types";
+  import { formatTime, playback, streamKey } from "$lib/playback.svelte";
+  import type { Candidate, PlayerEvent } from "$lib/types";
 
   interface Track {
     id: number;
@@ -34,6 +35,23 @@
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSaved = 0;
 
+  // ---- source attempts ------------------------------------------------------------
+  // Automatic mode: links are tried best-first; one that errors or shows no picture in time
+  // is skipped and reported, so the addon ranking learns what works on this device.
+  let current = $state<Candidate | null>(null);
+  let attempt = $state(0);
+  let queue: Candidate[] = [];
+  const tried: string[] = [];
+  let fetchedAuto = false;
+  let fallback = $state(true);
+  let resumeAt: number | undefined;
+  let attemptStart = 0;
+  let gotPicture = false;
+  // False while an attempt is being set up: mpv events in that window belong to the previous
+  // link (its stop/unload) and must not be credited to, or blamed on, the new one.
+  let attemptLive = false;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+
   const audioTracks = $derived(tracks.filter((tr) => tr.type === "audio"));
   const subTracks = $derived(tracks.filter((tr) => tr.type === "sub"));
   const title = $derived(
@@ -43,6 +61,85 @@
         : request.meta.name
       : "",
   );
+  const sourceLabel = $derived(
+    current?.addonName ? `${current.addonName}${current.resolution ? ` · ${current.resolution === 2160 ? "4K" : `${current.resolution}p`}` : ""}` : "",
+  );
+
+  const isTorrent = (c: Candidate) => !!c.stream.infoHash || !!c.stream.url?.startsWith("magnet:");
+
+  function arm(ms: number) {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => failed(t("player.timeout")), ms);
+  }
+
+  async function next() {
+    if (!request || exiting) return;
+    clearTimeout(watchdog);
+    if (!queue.length && fallback && !fetchedAuto) {
+      fetchedAuto = true;
+      status = "opening";
+      message = t("player.finding");
+      queue = await api.autoSources(request.meta.type, request.videoId, tried).catch(() => []);
+      if (exiting) return;
+    }
+    const c = queue.shift();
+    if (!c) {
+      status = "error";
+      message = tried.length > 1 ? t("player.noneWorked", { n: tried.length }) : tried.length ? message : t("player.noSources");
+      return;
+    }
+    current = c;
+    tried.push(streamKey(c.stream));
+    const mine = ++attempt;
+    gotPicture = false;
+    attemptLive = false;
+    attemptStart = Date.now();
+    status = "opening";
+    message = mine > 1 ? t("player.tryingNext", { n: mine }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
+    arm(isTorrent(c) ? 40_000 : 25_000);
+    try {
+      await api.play(c.stream, resumeAt);
+      if (mine !== attempt || exiting) return;
+      attemptLive = true;
+      status = "buffering";
+      message = t("player.loading");
+      // Connected; now the first picture has to arrive.
+      if (!gotPicture) arm(isTorrent(c) ? 35_000 : 20_000);
+    } catch (e) {
+      if (mine !== attempt || exiting || String(e).includes("cancelled")) return;
+      failed(t("player.failed", { error: errorText(e) }));
+    }
+  }
+
+  async function failed(reason: string) {
+    clearTimeout(watchdog);
+    if (exiting || !request) return;
+    attemptLive = false;
+    if (current) api.sourceReport(current.addonUrl, false);
+    if (time > 1) resumeAt = time; // a link that died mid-film continues where it stopped
+    if (fallback) {
+      message = reason;
+      // Silence the failed link before the next one starts, so its late events can't land on it.
+      await api.playerCommand("stop").catch(() => {});
+      next();
+      return;
+    }
+    status = "error";
+    message = reason;
+  }
+
+  function pictureArrived() {
+    if (gotPicture) return;
+    gotPicture = true;
+    clearTimeout(watchdog);
+    if (current) api.sourceReport(current.addonUrl, true, Date.now() - attemptStart);
+  }
+
+  /** From the error screen in manual mode: let Tutio find a working source. */
+  function tryAutomatically() {
+    fallback = true;
+    next();
+  }
 
   function poke() {
     showUi = true;
@@ -52,12 +149,13 @@
     }, 2600);
   }
 
-  function saveProgress(force = false) {
-    if (!request || duration <= 0) return;
+  // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
+  function saveProgress(force = false): Promise<void> {
+    if (!request || duration <= 0 || time <= 0) return Promise.resolve();
     const now = Date.now();
-    if (!force && now - lastSaved < 10_000) return; // debounce: every 10 s at most
+    if (!force && now - lastSaved < 10_000) return Promise.resolve();
     lastSaved = now;
-    api.saveProgress({
+    return api.saveProgress({
       videoId: request.videoId,
       metaId: request.meta.id,
       metaType: request.meta.type,
@@ -67,19 +165,45 @@
       positionSecs: time,
       durationSecs: duration,
       updatedAt: 0,
-    });
+      // Only a link that actually played is worth resuming with.
+      stream: gotPicture && current ? JSON.stringify(current.stream) : null,
+    }).catch(() => {});
   }
 
+  // The window stays opaque until mpv has drawn a frame, so nothing behind the app shows
+  // through while a stream is still connecting.
+  let videoVisible = $state(false);
+  function showVideo() {
+    pictureArrived();
+    if (status !== "error") status = "playing";
+    if (videoVisible) return;
+    videoVisible = true;
+    document.documentElement.classList.add("playing");
+    // The window itself is opaque (it paints instantly at launch); only the WebView turns
+    // see-through so mpv, drawing in the same window underneath, becomes visible.
+    if (inTauri) getCurrentWebview().setBackgroundColor({ red: 0, green: 0, blue: 0, alpha: 0 }).catch(() => {});
+  }
+
+  function hideVideo() {
+    videoVisible = false;
+    document.documentElement.classList.remove("playing");
+    if (inTauri) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
+  }
+
+  const FILE_PROPS = ["time-pos", "duration", "paused-for-cache", "eof-reached", "track-list"];
   function onEvent(e: PlayerEvent) {
+    const aboutFile = e.type !== "property" || FILE_PROPS.includes(e.name);
+    if (aboutFile && !attemptLive) return;
     switch (e.type) {
       case "fileLoaded":
-        status = "playing";
+        break;
+      case "playbackRestart":
+        showVideo();
         break;
       case "endFile":
         if (e.reason === "error") {
-          status = "error";
-          message = t("player.failed", { error: e.error ?? t("player.unknownError") });
-        } else if (e.reason === "eof") {
+          failed(t("player.failed", { error: e.error ?? t("player.unknownError") }));
+        } else if (e.reason === "eof" && gotPicture) {
           saveProgress(true);
           exit();
         }
@@ -87,11 +211,14 @@
       case "property":
         switch (e.name) {
           case "time-pos":
-            time = (e.value as number) ?? 0;
+            // null arrives while a file unloads; keep the last real position.
+            if (typeof e.value !== "number") break;
+            time = e.value;
+            if (time > 0) showVideo();
             saveProgress();
             break;
           case "duration":
-            duration = (e.value as number) ?? 0;
+            if (typeof e.value === "number") duration = e.value;
             break;
           case "pause":
             paused = !!e.value;
@@ -101,7 +228,7 @@
             }
             break;
           case "paused-for-cache":
-            if (status !== "error") status = e.value ? "buffering" : "playing";
+            if (status !== "error" && gotPicture && typeof e.value === "boolean") status = e.value ? "buffering" : "playing";
             break;
           case "volume":
             volume = Math.round((e.value as number) ?? 100);
@@ -114,7 +241,7 @@
             break;
           case "eof-reached":
             // keep-open=yes means mpv pauses on the last frame instead of sending end-file.
-            if (e.value === true && status !== "error") {
+            if (e.value === true && status !== "error" && gotPicture) {
               saveProgress(true);
               exit();
             }
@@ -127,10 +254,22 @@
   async function exit() {
     if (exiting) return;
     exiting = true;
-    saveProgress(true);
+    clearTimeout(watchdog);
+    await saveProgress(true);
     await api.playerStop().catch(() => {});
     if (fullscreen) await win.setFullscreen(false);
     history.length > 1 ? history.back() : goto("/");
+  }
+
+  /** Leave for the title page (sources list), e.g. when every link failed. */
+  async function otherSource() {
+    if (!request) return;
+    exiting = true;
+    clearTimeout(watchdog);
+    await api.playerStop().catch(() => {});
+    if (fullscreen) await win.setFullscreen(false).catch(() => {});
+    const q = request.video ? `?video=${encodeURIComponent(request.videoId)}&pick=1` : "?pick=1";
+    goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}${q}`, { replaceState: true });
   }
 
   const togglePause = () => api.playerCommand("cycle", "pause");
@@ -153,6 +292,8 @@
 
   function onKey(e: KeyboardEvent) {
     poke();
+    // A focused slider would also move by itself; the player shortcut is the one that counts.
+    if (e.target instanceof HTMLInputElement && e.key.startsWith("Arrow")) e.preventDefault();
     switch (e.key) {
       case " ":
       case "k":
@@ -190,9 +331,14 @@
       goto("/");
       return;
     }
-    document.documentElement.classList.add("playing");
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
+    // Closing the window (X, Alt+F4) mid-playback still records the exact position.
+    const unclose = inTauri ? win.onCloseRequested(async () => saveProgress(true)) : Promise.resolve(() => {});
     const statsTimer = setInterval(async () => {
+      if (!current || !isTorrent(current)) {
+        peers = null;
+        return;
+      }
       const s = await api.torrentStats().catch(() => null);
       const live = (s as { live?: { snapshot?: { peer_stats?: { live?: number } }; download_speed?: { human_readable?: string } } } | null)?.live;
       peers = live
@@ -201,27 +347,35 @@
     }, 2000);
 
     (async () => {
-      try {
-        const saved = await api.progress(request.videoId);
-        const resumeAt = saved && saved.positionSecs / saved.durationSecs < 0.92 ? saved.positionSecs : undefined;
-        if (request.stream.infoHash || request.stream.url?.startsWith("magnet:")) {
-          message = t("player.peers");
-        }
-        await api.play(request.stream, resumeAt);
-        status = "buffering";
-        message = t("player.loading");
-      } catch (e) {
-        status = "error";
-        message = errorText(e);
+      const [prefs, saved] = await Promise.all([
+        api.playerPrefs().catch(() => ({}) as { sourceMode?: string }),
+        api.progress(request.videoId).catch(() => null),
+      ]);
+      fallback = prefs.sourceMode !== "manual";
+      fullscreen = inTauri ? await win.isFullscreen().catch(() => false) : false;
+      const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < 0.92;
+      resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
+      if (request.stream) {
+        queue = [{ stream: request.stream, addonUrl: request.addonUrl ?? "", addonName: request.addonName ?? "", score: 0, resolution: 0 }];
       }
+      next();
     })();
     poke();
 
     return () => {
-      document.documentElement.classList.remove("playing");
+      // Left without the back button (mouse back key, Alt+←): still save, stop and restore.
+      if (!exiting) {
+        saveProgress(true);
+        api.playerStop().catch(() => {});
+        if (fullscreen) win.setFullscreen(false).catch(() => {});
+      }
+      exiting = true;
+      clearTimeout(watchdog);
+      hideVideo();
       clearInterval(statsTimer);
       clearTimeout(hideTimer);
       unlisten.then((f) => f());
+      unclose.then((f) => f());
     };
   });
 </script>
@@ -236,17 +390,26 @@
     <div class="top">
       <button class="round" onclick={exit} aria-label={t("common.back")}><Icon name="back" /></button>
       <div class="title">{title}</div>
+      {#if sourceLabel && status !== "error"}<div class="source muted" title={t("player.source")}>{sourceLabel}</div>{/if}
       {#if peers}<div class="peers muted">{peers}</div>{/if}
     </div>
 
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="center" onclick={togglePause}>
+    <div class="center" onclick={() => status !== "error" && togglePause()}>
       {#if status === "opening" || status === "buffering"}
         <div class="spinner" aria-label={message}></div>
         <p>{message}</p>
       {:else if status === "error"}
         <p class="err">{message}</p>
-        <button class="btn" onclick={exit}>{t("common.back")}</button>
+        <div class="err-actions">
+          <button class="btn" onclick={exit}>{t("common.back")}</button>
+          {#if request && !fallback}
+            <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
+          {/if}
+          {#if request}
+            <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
+          {/if}
+        </div>
       {/if}
     </div>
 
@@ -345,6 +508,13 @@
     font-weight: 650;
     text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
   }
+  .source {
+    font-size: 12px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    white-space: nowrap;
+  }
   .peers {
     margin-left: auto;
     font-size: 12px;
@@ -370,6 +540,10 @@
     to {
       transform: rotate(360deg);
     }
+  }
+  .err-actions {
+    display: flex;
+    gap: 10px;
   }
   .err {
     color: var(--danger);

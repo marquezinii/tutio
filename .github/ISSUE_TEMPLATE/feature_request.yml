@@ -1,0 +1,14 @@
+name: Idea / Ideia
+description: Suggest an improvement. / Sugira uma melhoria.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would make Tutio better for you? / O que deixaria o Tutio melhor para você?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why? What are you trying to do? / Por quê? O que você está tentando fazer?

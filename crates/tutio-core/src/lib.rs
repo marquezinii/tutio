@@ -4,9 +4,11 @@
 
 pub mod addon;
 pub mod aggregate;
+pub mod autopick;
 pub mod error;
 pub mod import;
 pub mod store;
+pub mod sync;
 pub mod types;
 
 pub use addon::{Addon, AddonClient, CINEMETA_URL, Resource};

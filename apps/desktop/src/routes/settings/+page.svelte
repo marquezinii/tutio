@@ -4,11 +4,12 @@
   import { AVATARS } from "$lib/avatars";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import SyncSection from "$lib/components/SyncSection.svelte";
   import { LOCALES, errorText, locale, setLocale, t, type Locale } from "$lib/i18n/index.svelte";
-  import { typeLabel } from "$lib/playback.svelte";
+  import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
   import { PROFILE_COLORS, loadProfiles, session } from "$lib/session.svelte";
   import { autoUpdateEnabled, checkNow, setAutoUpdate } from "$lib/updater.svelte";
-  import type { CatalogRef, PlayerPrefs, Profile } from "$lib/types";
+  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode } from "$lib/types";
 
   const MAX_PROFILES = 8;
 
@@ -20,6 +21,7 @@
   let backupBusy = $state(false);
   let autoUpdate = $state(true);
   let checking = $state(false);
+  let access = $state<AddonsAccess | null>(null);
 
   // Profile editor: null = closed, 0 = new profile.
   let editing = $state<number | null>(null);
@@ -37,7 +39,34 @@
     api.homePrefs().then((h) => (hidden = h.hidden ?? [])).catch(() => {});
     api.board().then((b) => (catalogs = b)).catch(() => {});
     autoUpdateEnabled().then((v) => (autoUpdate = v)).catch(() => {});
+    api.addonsAccess().then((a) => (access = a)).catch(() => {});
   });
+
+  async function setSourceMode(mode: SourceMode) {
+    prefs.sourceMode = mode;
+    sourcePrefs.mode = mode;
+    await savePrefs();
+  }
+
+  async function setQuality(e: Event) {
+    prefs.quality = (e.currentTarget as HTMLSelectElement).value as QualityPref;
+    await savePrefs();
+  }
+
+  async function clearSourceHistory() {
+    await api.clearSourceStats().catch(() => {});
+    flash(t("settings.sourceHistoryCleared"));
+  }
+
+  async function toggleAddonLock() {
+    if (!access) return;
+    try {
+      await api.setSetting("account.addons_locked", access.locked ? "0" : "1");
+      access = await api.addonsAccess();
+    } catch (e) {
+      flash(errorText(e));
+    }
+  }
 
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
   function flash(text: string) {
@@ -217,7 +246,25 @@
     {:else}
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
+
+    {#if access && session.profiles.length > 1}
+      <div class="family">
+        <h3>{t("settings.familyAddons")}</h3>
+        <p class="muted small">{t("settings.familyAddonsText", { owner: access.ownerName })}</p>
+        {#if access.isOwner}
+          <label class="switch">
+            <input type="checkbox" checked={access.locked} onchange={toggleAddonLock} />
+            <span class="track" aria-hidden="true"></span>
+            <span class="row-name">{t("settings.addonLock")}<small>{t("settings.addonLockHint")}</small></span>
+          </label>
+        {:else if access.locked}
+          <p class="small lockinfo"><Icon name="check" size={14} />{t("settings.addonLockedBy", { owner: access.ownerName })}</p>
+        {/if}
+      </div>
+    {/if}
   </section>
+
+  <SyncSection />
 
   <section>
     <header>
@@ -245,6 +292,37 @@
         {checking ? t("settings.checking") : t("settings.checkNow")}
       </button>
       {#if version}<span class="muted small ver">Tutio {version}</span>{/if}
+    </div>
+  </section>
+
+  <section id="fontes">
+    <header>
+      <h2>{t("settings.sources")}</h2>
+      <p>{t("settings.sourcesText")}</p>
+    </header>
+    <div class="modes" role="radiogroup" aria-label={t("settings.sources")}>
+      <button role="radio" class="mode" aria-checked={(prefs.sourceMode ?? "auto") === "auto"} class:on={(prefs.sourceMode ?? "auto") === "auto"} onclick={() => setSourceMode("auto")}>
+        <span class="mode-icon"><Icon name="bolt" size={18} fill /></span>
+        <b>{t("settings.sourceAuto")}</b>
+        <small>{t("settings.sourceAutoHint")}</small>
+      </button>
+      <button role="radio" class="mode" aria-checked={prefs.sourceMode === "manual"} class:on={prefs.sourceMode === "manual"} onclick={() => setSourceMode("manual")}>
+        <span class="mode-icon"><Icon name="addons" size={18} /></span>
+        <b>{t("settings.sourceManual")}</b>
+        <small>{t("settings.sourceManualHint")}</small>
+      </button>
+    </div>
+    <div class="grid top">
+      <label for="quality">{t("settings.quality")}</label>
+      <select id="quality" class="field select" value={prefs.quality ?? "fhd"} onchange={setQuality}>
+        <option value="fhd">{t("settings.qualityFhd")}</option>
+        <option value="best">{t("settings.qualityBest")}</option>
+        <option value="hd">{t("settings.qualityHd")}</option>
+      </select>
+    </div>
+    <div class="row top">
+      <button class="btn small" onclick={clearSourceHistory}>{t("settings.clearSourceHistory")}</button>
+      <span class="muted small">{t("settings.sourceHistoryHint")}</span>
     </div>
   </section>
 
@@ -336,6 +414,70 @@
 <style>
   .settings {
     max-width: 900px;
+  }
+  .modes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+  }
+  .mode {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 12px;
+    row-gap: 2px;
+    align-items: center;
+    text-align: left;
+    padding: 16px;
+    border-radius: var(--radius-m);
+    background: var(--ink-3);
+    border: 2px solid transparent;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .mode:hover {
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .mode.on {
+    border-color: var(--snow);
+  }
+  .mode-icon {
+    grid-row: span 2;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .mode.on .mode-icon {
+    background: var(--snow);
+    color: var(--ink);
+  }
+  .mode small {
+    color: var(--slate-2);
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .top {
+    margin-top: 16px;
+  }
+  .family {
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .family h3 {
+    font-size: 16px;
+    margin: 0 0 4px;
+  }
+  .family .switch {
+    margin-top: 12px;
+  }
+  .lockinfo {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--slate);
   }
   section {
     padding: 24px;

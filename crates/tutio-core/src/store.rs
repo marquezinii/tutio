@@ -120,9 +120,50 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE profiles ADD COLUMN avatar TEXT;
 "#,
+    // v5: the stream last used for each video, so "continue watching" can resume in one click.
+    r#"
+    ALTER TABLE progress ADD COLUMN stream TEXT;
+"#,
+    // v6: last good addon responses, so the home screen paints instantly at launch.
+    r#"
+    CREATE TABLE cache (
+        key        TEXT PRIMARY KEY,
+        value      TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+    );
+"#,
+    // v7: change tracking for cloud sync. `dirty` = changed locally since the last push.
+    r#"
+    ALTER TABLE profiles   ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE library    ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE progress   ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE watched    ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE tombstones ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE addons     ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE addons     ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+"#,
+    // v8: how each addon's links actually played on this device (automatic source choice).
+    // Local only: it describes this network, not the account.
+    r#"
+    CREATE TABLE source_stats (
+        addon      TEXT PRIMARY KEY,
+        ok         REAL NOT NULL DEFAULT 0,
+        fail       REAL NOT NULL DEFAULT 0,
+        avg_ms     REAL NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+    );
+    -- Account-level settings (`account.*`, e.g. the addon lock) sync to every device.
+    ALTER TABLE settings ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE settings ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// Same cap as the cloud schema: one account, up to eight people.
+/// Settings that belong to this device's sign-in and never go into backups.
+pub fn is_device_secret(key: &str) -> bool {
+    key.starts_with("sync.") || key == "active_profile"
+}
+
 pub const MAX_PROFILES: usize = 8;
 
 fn now() -> i64 {
@@ -174,6 +215,10 @@ pub struct Progress {
     /// Unix seconds. `0` means "now" when saving.
     #[serde(default)]
     pub updated_at: i64,
+    /// JSON of the addon stream last played. Local only: stream URLs can carry personal
+    /// tokens, so backups and sync never include it.
+    #[serde(default)]
+    pub stream: Option<String>,
 }
 
 impl Progress {
@@ -248,7 +293,7 @@ pub struct MergeCounts {
 }
 
 pub struct Store {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Store {
@@ -278,7 +323,7 @@ impl Store {
     fn tombstone(&self, profile: i64, kind: &str, key: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO tombstones (profile_id, kind, item_key, deleted_at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT DO UPDATE SET deleted_at = excluded.deleted_at",
+             ON CONFLICT DO UPDATE SET deleted_at = excluded.deleted_at, dirty = 1",
             params![profile, kind, key, now()],
         )?;
         Ok(())
@@ -344,7 +389,8 @@ impl Store {
             return Err(Error::Invalid("profile name is empty".into()));
         }
         self.conn.execute(
-            "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4, updated_at = ?5 WHERE id = ?1",
+            "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4, updated_at = ?5, dirty = 1
+             WHERE id = ?1",
             params![id, name, color, avatar, now()],
         )?;
         Ok(())
@@ -352,8 +398,12 @@ impl Store {
 
     /// Deletes a profile and all of its data. The last remaining profile cannot be deleted.
     pub fn delete_profile(&self, id: i64) -> Result<()> {
-        if self.profiles()?.len() <= 1 {
+        let profiles = self.profiles()?;
+        if profiles.len() <= 1 {
             return Err(Error::Invalid("the last profile cannot be deleted".into()));
+        }
+        if let Some(p) = profiles.iter().find(|p| p.id == id) {
+            self.tombstone(0, "profile", &p.uid)?;
         }
         for table in ["library", "progress", "watched", "tombstones"] {
             self.conn
@@ -397,12 +447,14 @@ impl Store {
     pub fn upsert_addon(&self, addon: &Addon) -> Result<()> {
         let manifest = serde_json::to_string(&addon.manifest)?;
         self.conn.execute(
-            "INSERT INTO addons (transport_url, position, manifest, enabled)
-             VALUES (?1, (SELECT COALESCE(MAX(position) + 1, 0) FROM addons), ?2, ?3)
+            "INSERT INTO addons (transport_url, position, manifest, enabled, updated_at)
+             VALUES (?1, (SELECT COALESCE(MAX(position) + 1, 0) FROM addons), ?2, ?3,
+                     strftime('%s','now'))
              ON CONFLICT(transport_url) DO UPDATE SET manifest = excluded.manifest",
             params![addon.transport_url, manifest, addon.enabled],
         )?;
-        Ok(())
+        // Installed again after a removal: the removal must not be synced any more.
+        self.clear_tombstone(0, "addon", &addon.transport_url)
     }
 
     pub fn remove_addon(&self, transport_url: &str) -> Result<()> {
@@ -410,12 +462,13 @@ impl Store {
             "DELETE FROM addons WHERE transport_url = ?1",
             [transport_url],
         )?;
-        Ok(())
+        self.tombstone(0, "addon", transport_url)
     }
 
     pub fn set_addon_enabled(&self, transport_url: &str, enabled: bool) -> Result<()> {
         self.conn.execute(
-            "UPDATE addons SET enabled = ?2 WHERE transport_url = ?1",
+            "UPDATE addons SET enabled = ?2, updated_at = strftime('%s','now'), dirty = 1
+             WHERE transport_url = ?1",
             params![transport_url, enabled],
         )?;
         Ok(())
@@ -427,7 +480,8 @@ impl Store {
         tx.execute("UPDATE addons SET position = position + 100000", [])?;
         for (i, url) in ordered.iter().enumerate() {
             tx.execute(
-                "UPDATE addons SET position = ?2 WHERE transport_url = ?1",
+                "UPDATE addons SET position = ?2, updated_at = strftime('%s','now'), dirty = 1
+                 WHERE transport_url = ?1",
                 params![url, i as i64],
             )?;
         }
@@ -485,7 +539,7 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(profile_id, meta_id) DO UPDATE SET
                name = excluded.name, poster = COALESCE(excluded.poster, poster),
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at, dirty = 1",
             params![
                 profile,
                 item.meta_id,
@@ -519,14 +573,16 @@ impl Store {
         self.conn.execute(
             "INSERT INTO progress
                (profile_id, video_id, meta_id, meta_type, name, poster, background,
-                position_secs, duration_secs, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                position_secs, duration_secs, updated_at, stream)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(profile_id, video_id) DO UPDATE SET
                background    = COALESCE(excluded.background, background),
+               stream        = COALESCE(excluded.stream, stream),
                poster        = COALESCE(excluded.poster, poster),
                position_secs = excluded.position_secs,
                duration_secs = excluded.duration_secs,
-               updated_at    = excluded.updated_at",
+               updated_at    = excluded.updated_at,
+               dirty         = 1",
             params![
                 profile,
                 p.video_id,
@@ -537,7 +593,8 @@ impl Store {
                 p.background,
                 p.position_secs,
                 p.duration_secs,
-                at
+                at,
+                p.stream
             ],
         )?;
         self.clear_tombstone(profile, "progress", &p.video_id)?;
@@ -561,7 +618,7 @@ impl Store {
             .conn
             .query_row(
                 "SELECT video_id, meta_id, meta_type, name, poster, position_secs, duration_secs,
-                        updated_at, background
+                        updated_at, background, stream
                  FROM progress WHERE profile_id = ?1 AND video_id = ?2",
                 params![profile, video_id],
                 row_to_progress,
@@ -573,7 +630,7 @@ impl Store {
     pub fn continue_watching(&self, profile: i64, limit: usize) -> Result<Vec<Progress>> {
         let mut stmt = self.conn.prepare(
             "SELECT video_id, meta_id, meta_type, name, poster, position_secs, duration_secs,
-                    MAX(updated_at) AS updated_at, background
+                    MAX(updated_at) AS updated_at, background, stream
              FROM progress p
              WHERE profile_id = ?1
                AND duration_secs > 0 AND position_secs / duration_secs < 0.92
@@ -609,7 +666,7 @@ impl Store {
     fn all_progress(&self, profile: i64) -> Result<Vec<Progress>> {
         let mut stmt = self.conn.prepare(
             "SELECT video_id, meta_id, meta_type, name, poster, position_secs, duration_secs,
-                    updated_at, background
+                    updated_at, background, NULL
              FROM progress WHERE profile_id = ?1 ORDER BY updated_at DESC",
         )?;
         let rows = stmt.query_map([profile], row_to_progress)?;
@@ -627,7 +684,8 @@ impl Store {
         self.conn.execute(
             "INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(profile_id, item_id) DO UPDATE SET marked_at = MAX(marked_at, excluded.marked_at)",
+             ON CONFLICT(profile_id, item_id) DO UPDATE SET
+               marked_at = MAX(marked_at, excluded.marked_at), dirty = 1",
             params![
                 profile,
                 item.item_id,
@@ -730,7 +788,10 @@ impl Store {
         let mut stmt = self.conn.prepare("SELECT key, value FROM settings")?;
         for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (k, v) = row?;
-            settings.insert(k, v);
+            // Never write sign-in tokens or sync bookkeeping into a file people pass around.
+            if !is_device_secret(&k) {
+                settings.insert(k, v);
+            }
         }
         Ok(Backup {
             format: BACKUP_FORMAT.into(),
@@ -749,6 +810,86 @@ impl Store {
         })
     }
 
+    // ---- response cache -----------------------------------------------------
+
+    /// Cached JSON for `key` and its age in seconds.
+    pub fn cache_get(&self, key: &str) -> Result<Option<(String, i64)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT value, fetched_at FROM cache WHERE key = ?1",
+                [key],
+                |r| Ok((r.get::<_, String>(0)?, now() - r.get::<_, i64>(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn cache_put(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO cache (key, value, fetched_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, fetched_at = excluded.fetched_at",
+            params![key, value, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Drop cache entries older than `max_age_secs` (called at startup).
+    /// Per-addon playback history used to rank sources.
+    pub fn source_stats(
+        &self,
+    ) -> Result<std::collections::HashMap<String, crate::autopick::AddonStat>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT addon, ok, fail, avg_ms FROM source_stats")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                crate::autopick::AddonStat {
+                    ok: r.get(1)?,
+                    fail: r.get(2)?,
+                    avg_ms: r.get(3)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Record one attempt. Old results fade (x0.9 per attempt) so an addon that was broken
+    /// last month gets a fair chance again, and `avg_ms` is a moving average of time to picture.
+    pub fn record_source(&self, addon: &str, ok: bool, ms: u64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO source_stats (addon, ok, fail, avg_ms, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(addon) DO UPDATE SET
+               ok = ok * 0.9 + excluded.ok,
+               fail = fail * 0.9 + excluded.fail,
+               avg_ms = CASE WHEN excluded.avg_ms <= 0 THEN avg_ms
+                             WHEN avg_ms <= 0 THEN excluded.avg_ms
+                             ELSE avg_ms * 0.7 + excluded.avg_ms * 0.3 END,
+               updated_at = excluded.updated_at",
+            rusqlite::params![
+                addon,
+                if ok { 1.0 } else { 0.0 },
+                if ok { 0.0 } else { 1.0 },
+                if ok { ms as f64 } else { 0.0 },
+                now()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_source_stats(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM source_stats", [])?;
+        Ok(())
+    }
+
+    pub fn cache_prune(&self, max_age_secs: i64) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM cache WHERE fetched_at < ?1",
+            [now() - max_age_secs],
+        )?)
+    }
+
     // ---- settings -----------------------------------------------------------
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
@@ -761,10 +902,13 @@ impl Store {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        // Only `account.*` keys travel to the cloud; the rest is per device.
+        let account = key.starts_with(crate::sync::ACCOUNT_PREFIX);
         self.conn.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
+            "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+               updated_at = excluded.updated_at, dirty = excluded.dirty",
+            rusqlite::params![key, value, if account { now() } else { 0 }, account],
         )?;
         Ok(())
     }
@@ -781,6 +925,7 @@ fn row_to_progress(r: &rusqlite::Row<'_>) -> rusqlite::Result<Progress> {
         duration_secs: r.get(6)?,
         updated_at: r.get(7)?,
         background: r.get(8)?,
+        stream: r.get(9)?,
     })
 }
 
@@ -809,6 +954,7 @@ mod tests {
             position_secs: pos,
             duration_secs: 100.0,
             updated_at: 0,
+            stream: None,
         }
     }
 
@@ -908,6 +1054,22 @@ mod tests {
     }
 
     #[test]
+    fn last_stream_is_kept_locally_but_never_exported() {
+        let s = Store::open_in_memory().unwrap();
+        let mut p = progress("tt1", "tt1", 10.0);
+        p.stream = Some(r#"{"url":"https://cdn/x?token=secret"}"#.into());
+        s.save_progress(P, &p).unwrap();
+        s.save_progress(P, &progress("tt1", "tt1", 20.0)).unwrap();
+        let got = s.continue_watching(P, 5).unwrap();
+        assert!(got[0].stream.as_deref().unwrap().contains("token"));
+        let backup = serde_json::to_string(&s.export().unwrap()).unwrap();
+        assert!(
+            !backup.contains("secret"),
+            "tokens must not leak into backups"
+        );
+    }
+
+    #[test]
     fn profiles_keep_data_apart_and_delete_cleanly() {
         let s = Store::open_in_memory().unwrap();
         let kid = s.create_profile("Ana", "#ff0000", Some("fox")).unwrap();
@@ -965,6 +1127,21 @@ mod tests {
         assert_eq!(backup.format, BACKUP_FORMAT);
         assert_eq!(backup.profiles[0].progress.len(), 2);
         assert_eq!(backup.profiles[0].library[0].meta_id, "tt5");
+    }
+
+    #[test]
+    fn cache_round_trip_and_prune() {
+        let s = Store::open_in_memory().unwrap();
+        assert!(s.cache_get("k").unwrap().is_none());
+        s.cache_put("k", "[1]").unwrap();
+        let (v, age) = s.cache_get("k").unwrap().unwrap();
+        assert_eq!(v, "[1]");
+        assert!(age <= 1);
+        assert_eq!(
+            s.cache_prune(-10).unwrap(),
+            1,
+            "everything is older than the future"
+        );
     }
 
     #[test]

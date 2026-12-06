@@ -14,6 +14,8 @@ use crate::types::{Meta, MetaPreview, Stream};
 pub struct AddonResult<T> {
     pub addon_id: String,
     pub addon_name: String,
+    /// Transport URL: identifies the addon for the source history (and stays on this device).
+    pub addon_url: String,
     #[serde(flatten)]
     pub outcome: Outcome<T>,
 }
@@ -30,13 +32,25 @@ impl<T> AddonResult<T> {
         Self {
             addon_id: addon.manifest.id.clone(),
             addon_name: addon.manifest.name.clone(),
+            addon_url: addon.transport_url.clone(),
             outcome: match result {
                 Ok(data) => Outcome::Ok { data },
                 Err(e) => Outcome::Err {
-                    message: e.to_string(),
+                    message: redact(&e.to_string(), &addon.transport_url),
                 },
             },
         }
+    }
+}
+
+/// Addon URLs often embed a personal key (debrid tokens, account configs). Errors are shown in
+/// the UI and logs, so the addon's base URL is replaced by a placeholder.
+fn redact(message: &str, transport_url: &str) -> String {
+    let base = transport_url.trim_end_matches("manifest.json");
+    if base.len() > 8 {
+        message.replace(base, "<addon>/")
+    } else {
+        message.to_owned()
     }
 }
 

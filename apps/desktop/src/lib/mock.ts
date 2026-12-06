@@ -64,6 +64,13 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "streams":
       return 0;
+    case "auto_sources":
+      return [];
+    case "source_report":
+    case "source_stats_clear":
+      return null;
+    case "addons_editable":
+      return { editable: true, locked: false, isOwner: true, ownerName: "Principal" };
     case "search": {
       const q = encodeURIComponent(String(args.query));
       const rows = await Promise.all(
@@ -137,6 +144,17 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return null;
     case "addons_reorder":
       return null;
+    case "sync_status":
+      return { available: true, email: settings.get("mock.email") ?? null, lastSync: null, error: null };
+    case "sync_sign_in":
+    case "sync_sign_up":
+      settings.set("mock.email", String(args.email));
+      return { available: true, email: String(args.email), lastSync: Math.floor(Date.now() / 1000), error: null };
+    case "sync_sign_out":
+      settings.delete("mock.email");
+      return null;
+    case "sync_now":
+      return { pulled: 0, pushed: 0 };
     case "update_check":
       return location.search.includes("update") ? { version: "0.2.0", currentVersion: "0.1.0", notes: null } : null;
     case "update_install":

@@ -1,6 +1,8 @@
 name: Release
 
-# Push a tag like v0.1.0 to build the Windows installer and publish a draft release.
+# Release flow: `node scripts/set-version.mjs` (stamps 1.<build>.<year>), commit, then push the
+# tag `v<version>`. This builds the signed Windows installer and publishes the release that the
+# in-app updater reads (releases/latest/download/latest.json), so it must not be a draft.
 on:
   push:
     tags: ["v*"]
@@ -14,6 +16,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Tag matches the stamped version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $v = (Get-Content apps/desktop/package.json | ConvertFrom-Json).version
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} != package version $v (run scripts/set-version.mjs)" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: pnpm/action-setup@v4
@@ -33,12 +41,20 @@ jobs:
           # Signs the installer for the in-app updater (minisign). Public key: tauri.conf.json.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Official cloud-sync backend baked into the app (Supabase URL + publishable key).
+          # Empty until the project exists: the app then offers "use my own server" only.
+          TUTIO_SUPABASE_URL: ${{ secrets.TUTIO_SUPABASE_URL }}
+          TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
         with:
           # latest.json is what installed apps poll to find new versions.
           includeUpdaterJson: true
           projectPath: apps/desktop
           tagName: ${{ github.ref_name }}
-          releaseName: "Tutio ${{ github.ref_name }}"
-          releaseBody: "Veja as notas abaixo. / See notes below."
-          releaseDraft: true
-          prerelease: true
+          releaseName: "Tutio ${{ github.ref_name }} (alpha)"
+          releaseBody: |
+            Windows installer: download **Tutio_*_x64-setup.exe** below and run it. Already installed? Tutio updates itself.
+            Instalador para Windows: baixe o **Tutio_*_x64-setup.exe** abaixo e execute. Já tem instalado? O Tutio se atualiza sozinho.
+
+            This is an alpha: expect rough edges and please report bugs in Issues.
+          releaseDraft: false
+          prerelease: false

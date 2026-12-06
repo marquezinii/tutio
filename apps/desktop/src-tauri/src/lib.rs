@@ -3,10 +3,17 @@
 mod commands;
 mod state;
 
+use std::sync::OnceLock;
+use std::time::Instant;
+
 use tauri::Manager;
+
+/// Process start, for the startup-time measurement reported by `app_ready`.
+pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    STARTED.get_or_init(Instant::now);
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("TUTIO_LOG")
@@ -19,6 +26,23 @@ pub fn run() {
         .setup(|app| {
             let state = state::AppState::init(app.handle())?;
             app.manage(state);
+            // Background sync: shortly after launch, then every two minutes while signed in.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                loop {
+                    let signed_in = handle
+                        .state::<state::AppState>()
+                        .sync_session
+                        .lock()
+                        .unwrap()
+                        .is_some();
+                    if signed_in {
+                        let _ = commands::run_sync(&handle).await;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -31,6 +55,10 @@ pub fn run() {
             commands::catalog,
             commands::meta,
             commands::streams,
+            commands::auto_sources,
+            commands::source_report,
+            commands::source_stats_clear,
+            commands::addons_editable,
             commands::search,
             commands::profiles_list,
             commands::profile_create,
@@ -48,6 +76,14 @@ pub fn run() {
             commands::import_stremio,
             commands::backup_export,
             commands::backup_import,
+            commands::app_ready,
+            commands::sync_status,
+            commands::sync_sign_up,
+            commands::sync_sign_in,
+            commands::sync_sign_out,
+            commands::sync_now,
+            commands::sync_delete_account,
+            commands::sync_configure,
             commands::update_check,
             commands::update_install,
             commands::progress_get,
@@ -65,6 +101,22 @@ pub fn run() {
         .expect("error while building Tutio")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                // Last chance to upload where the person stopped watching (bounded wait).
+                // Skipped when the token needs refreshing: cutting a refresh short at the
+                // deadline could leave a consumed token saved and sign the person out.
+                let signed_in = app
+                    .state::<state::AppState>()
+                    .sync_session
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|s| !s.needs_refresh());
+                if signed_in {
+                    let _ = tauri::async_runtime::block_on(tokio::time::timeout(
+                        std::time::Duration::from_secs(4),
+                        commands::run_sync(app),
+                    ));
+                }
                 // Tutio streams, it does not archive: drop torrents and their cache on exit.
                 let state = app.state::<state::AppState>();
                 if let Some(engine) = state.engine.get() {

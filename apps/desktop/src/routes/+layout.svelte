@@ -6,10 +6,11 @@
   import ProfileGate from "$lib/components/ProfileGate.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import UpdateDialog from "$lib/components/UpdateDialog.svelte";
-  import { api } from "$lib/api";
-  import { setLocale, systemLocale, LOCALES, type Locale } from "$lib/i18n/index.svelte";
+  import { api, listen } from "$lib/api";
+  import { setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
   import { startupCheck } from "$lib/updater.svelte";
+  import { loadSourcePrefs } from "$lib/playback.svelte";
 
   let { children } = $props();
 
@@ -20,6 +21,16 @@
 
   let localeReady = $state(false);
 
+  // The database seeds one profile called "Principal"; on first launch give it a name in
+  // the person's language and a friendly avatar.
+  async function nameDefaultProfile() {
+    const { profiles } = await api.profiles();
+    const first = profiles.find((p) => p.id === 1);
+    if (first && first.name === "Principal" && !first.avatar) {
+      await api.updateProfile(1, t("profile.default"), first.color, "fox");
+    }
+  }
+
   // First launch follows the system language (English when unsupported) and remembers it.
   async function initLocale() {
     try {
@@ -28,6 +39,7 @@
       const locale = known && saved ? saved : systemLocale();
       if (!known) await api.setSetting("language", locale);
       await setLocale(locale);
+      if (!known) await nameDefaultProfile();
     } catch {
       await setLocale(systemLocale()).catch(() => {});
     } finally {
@@ -36,9 +48,14 @@
   }
 
   $effect(() => {
-    initLocale();
-    loadProfiles();
+    api.appReady("ui");
+    initLocale().then(loadProfiles);
+    loadSourcePrefs();
+    const offSync = listen("sync-changed", () => loadProfiles());
     startupCheck();
+    return () => {
+      offSync.then((f) => f());
+    };
   });
   const ready = $derived(session.ready && localeReady);
   const showGate = $derived(ready && session.profiles.length > 1 && !session.chosen);

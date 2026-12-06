@@ -1,0 +1,42 @@
+name: Bug report / Relatar bug
+description: Something doesn't work as it should. / Algo não funciona como deveria.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping! Please **don't paste add-on URLs**: they often contain personal keys.
+        Obrigado por ajudar! Por favor **não cole URLs de addons**: elas costumam ter chaves pessoais.
+  - type: input
+    id: version
+    attributes:
+      label: Tutio version / Versão do Tutio
+      description: Settings → Updates / Configurações → Atualizações
+      placeholder: 1.1014854.2026
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows version / Versão do Windows
+      placeholder: Windows 11 24H2
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Passo a passo
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened? / O que você esperava e o que aconteceu?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshot or log (optional) / Captura ou log (opcional)

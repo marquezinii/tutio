@@ -1,61 +1,174 @@
 <p align="center">
-  <img src="assets/brand/tutio-logo-horizontal-bold.webp" alt="Tutio" width="420" />
+  <img src="assets/brand/tutio-logo-horizontal-bold.webp" alt="Tutio" width="380" />
+</p>
+
+<h3 align="center">Seus addons, simples como a Netflix.</h3>
+
+<p align="center">
+  Um media center leve e rápido para Windows, compatível com addons do Stremio.<br/>
+  Aperte <b>Assistir</b> e o Tutio encontra uma fonte que funciona. Sem lista de servidores, sem adivinhação.
 </p>
 
 <p align="center">
-  <b>Media center leve, rápido e estável, compatível com addons do Stremio.</b><br/>
-  <a href="README.md">Read in English</a>
+  <a href="https://github.com/marquezinii/tutio/releases/latest"><img alt="Última versão" src="https://img.shields.io/github/v/release/marquezinii/tutio?label=baixar&color=7c5cff&style=for-the-badge"></a>
+  <a href="https://github.com/marquezinii/tutio/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/marquezinii/tutio/total?color=2b2f3e&style=for-the-badge"></a>
+  <a href="LICENSE"><img alt="Licença GPL-3.0" src="https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-2b2f3e?style=for-the-badge"></a>
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2b2f3e?style=for-the-badge&logo=windows">
 </p>
 
----
+<p align="center">
+  <a href="README.md">English</a> · <b>Português (Brasil)</b>
+</p>
 
-> **Status: desenvolvimento inicial (M0).** Windows primeiro, suporte oficial a Linux planejado.
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Tela inicial do Tutio" width="900" />
+</p>
+
+> **Alfa.** O Tutio é novo e está evoluindo rápido. Ele já reproduz, retoma e sincroniza, mas
+> ainda pode ter arestas. Relatos de bugs são muito bem-vindos em [Issues](https://github.com/marquezinii/tutio/issues).
+
+## Baixar
+
+1. Baixe o **`Tutio_<versão>_x64-setup.exe`** na [última versão](https://github.com/marquezinii/tutio/releases/latest).
+2. Execute. Não precisa de administrador; instala para o seu usuário em poucos segundos.
+3. O Windows pode mostrar "O Windows protegeu o computador" porque o instalador é novo e ainda
+   não tem certificado pago de assinatura de código. Clique em **Mais informações → Executar assim mesmo**.
+
+Depois disso o Tutio se atualiza sozinho (Configurações → Atualizações). Windows 10 e 11, 64 bits.
 
 ## Por que o Tutio
 
-O app desktop do Stremio carrega um Chromium embutido, um shell Qt e um servidor Node.js
-separado. O Nuvio Desktop roda na JVM. O Tutio é um único processo nativo:
+**Ele simplesmente toca.** As pessoas instalam vários addons; uns têm o filme, outros não, uns
+estão lentos, outros quebrados hoje. O modo automático do Tutio consulta todos ao mesmo tempo,
+dá nota a cada link, começa pelo melhor e, se ele falhar ou demorar demais, pula para o próximo
+sem você perceber. Ele aprende quais addons funcionam de verdade na *sua* internet. E você ainda
+pode escolher na mão quando quiser.
 
-- **Shell:** Tauri 2 (usa o WebView2 do sistema, sem navegador embutido)
-- **Núcleo:** Rust (protocolo de addons, agregação, armazenamento local)
-- **Player:** libmpv renderizado nativamente sob a interface transparente (toca qualquer codec)
-- **Torrent:** librqbit no mesmo processo, só em localhost e com token por sessão
-- **Interface:** Svelte 5, animações na GPU e carregamento sob demanda
+**Configure uma vez para a família toda.** Quem cria a conta instala os addons; todos os perfis
+e todos os aparelhos conectados àquela conta recebem automaticamente. Os avós só escolhem o perfil
+e apertam Assistir. O dono pode travar os addons para ninguém bagunçar sem querer.
 
-Metas: instalador ≤ 45 MB, ≤ 150 MB de RAM em repouso, abertura ≤ 1 s, rolagem a 60 fps.
+**Volta exatamente de onde parou.** Pausou, fechou o app, acabou a luz: a posição é salva a cada
+poucos segundos e ao sair. Com a sincronização gratuita (opcional) ela vai junto para os seus
+outros aparelhos: começa no PC e termina em outro lugar.
 
-## Funcionalidades
+**Leve.** Um único processo nativo: sem navegador embutido, sem servidor Node, sem Java.
+Instalador de uns 35 MB, cerca de 160 MB de RAM navegando, e abre direto na tela inicial.
 
-- Protocolo de addons do Stremio v3: catálogos, metadados, streams e legendas. Qualquer addon pode ser instalado pela URL
-- Consultas paralelas com timeout por addon, então um addon quebrado nunca trava a interface
-- Streams HTTP e torrent (info hash + índice de arquivo, ou magnet), com seek
-- Continuar assistindo, biblioteca, marcar como visto e retomada de posição (SQLite local, funciona offline)
-- Perfis ("Quem está assistindo?"), cada um com biblioteca, progresso e vistos próprios
-- Importação em um clique do **Nuvio** (lê os dados locais, sem login) e do **Stremio** (addons e biblioteca da conta)
-- Addons podem ser desativados e reordenados; fileiras da tela inicial podem ser ocultadas
-- Preferências do player: idiomas de áudio e legenda, tamanho da legenda, decodificação por hardware
-- Exportar e restaurar todos os dados (backup em JSON): seus dados são portáveis
-- Até 8 perfis com avatares ilustrados inclusos
-- English, Português (Brasil), Español, Français e Deutsch; segue o idioma do sistema
-- Atualizações automáticas assinadas ("Atualizar automaticamente", ligado por padrão)
-- Player pensado para teclado: faixas de áudio e legenda, tela cheia, volume
+<p align="center">
+  <img src="docs/screenshots/detail.png" alt="Página do título" width="440" />
+  <img src="docs/screenshots/profiles.png" alt="Quem está assistindo" width="440" />
+</p>
 
-O Tutio vem **só com metadados** (Cinemeta). Ele não hospeda, indexa nem distribui conteúdo,
-e você é responsável pelos addons que instala.
+## Recursos
 
-## Compilando
+| | |
+|---|---|
+| **Fontes automáticas** | Ordena os links pela qualidade que você prefere (até 1080p por padrão, 4K ou economia de dados), seeders, seu idioma e o histórico de cada addon; pula falhas sozinho |
+| **Modo manual** | Prefere escolher? Todas as fontes, agrupadas por addon, a um clique |
+| **Perfis** | Até 8, cada um com biblioteca, progresso e marcações próprios; 28 avatares prontos, pessoas de todos os jeitos e bichinhos fofos |
+| **Continuar assistindo** | Um clique retoma no segundo exato, mesmo se o app foi fechado no meio do filme |
+| **Sincronização (opcional, grátis)** | Perfis, biblioteca, progresso, marcações e addons entre aparelhos. Privada, por diferenças, funciona offline primeiro |
+| **Addons da família** | Os addons são da conta; o dono pode travá-los |
+| **Importar** | Um clique a partir do **Nuvio** (lê os dados locais, sem login) e do **Stremio** (addons e biblioteca da conta) |
+| **Player** | mpv por dentro: todos os codecs, faixas de áudio e legenda, tamanho da legenda, decodificação por hardware, atalhos de teclado |
+| **Torrents** | Motor embutido no próprio app, com avanço e retrocesso; nada fica exposto fora do seu PC |
+| **Idiomas** | English, Português (Brasil), Español, Français, Deutsch; segue o idioma do sistema |
+| **Atualizações** | Atualização automática assinada, ligada por padrão; ou atualize quando quiser |
+| **Seus dados** | Exportação e restauração completas em JSON. Sem anúncios, sem rastreamento, sem telemetria |
+
+## Como o modo automático decide
+
+Para cada título, o Tutio consulta todos os seus addons ativos em paralelo e espera um pouco
+pelos lentos (nunca mais que alguns segundos). Cada link recebe uma nota:
+
+- **Imagem**: a resolução que você pediu ganha; gravações de cinema (CAM/TS) vão para o fim da fila.
+- **Saúde**: links diretos começam rápido; torrents ganham pontos por seeders e perdem quando estão mortos ou gigantes.
+- **Idioma**: versões dubladas ou com áudio duplo no idioma do app ganham bônus.
+- **Histórico**: taxa de sucesso e tempo até a imagem de cada addon *neste aparelho*, com
+  resultados antigos perdendo peso, para um addon consertado ter uma nova chance.
+
+O player tenta o melhor link. Sem imagem a tempo ou erro de reprodução? Ele registra a falha,
+guarda sua posição e passa para o próximo, alternando entre addons para que um addon quebrado
+não gaste todas as tentativas.
+
+## Roadmap
+
+| Status | Etapa |
+|:-:|---|
+| ✅ | **Windows alfa**: navegação, player, torrents, perfis, importação, sincronização, atualização automática, fontes automáticas |
+| 🔜 | **Linux** (AppImage/.deb/Flatpak), o mesmo app com os mesmos recursos |
+| 📺 | **TVs**: Android TV e Google TV (incluindo o Chromecast com Google TV), depois Samsung (Tizen) e LG (webOS). Interface pensada para controle remoto |
+| 📱 | **Celulares e tablets Android** |
+| 👪 | **Compartilhamento familiar entre contas**: parentes com conta própria herdam os seus addons |
+| 🎨 | Temas e selos para apoiadores (só cosméticos; nada é pago) |
+
+O núcleo (`crates/tutio-core`) é Rust puro, sem código de interface, feito para que os apps de
+TV e celular compartilhem o protocolo de addons, a escolha de fontes, o armazenamento e a sincronização.
+
+## Sobre o conteúdo
+
+O Tutio é um player. Ele vem **só com metadados** (o catálogo público Cinemeta: títulos,
+capas, sinopses) e **não hospeda, indexa, aponta para nem distribui nenhum vídeo**. O que você
+assiste vem de addons que **você** escolhe instalar; a responsabilidade por eles, e por
+respeitar as leis do seu país, é sua. O Tutio não fornece, recomenda nem apoia nenhum addon
+que dê acesso a conteúdo que você não tem direito de assistir. As capturas de tela deste README
+usam filmes abertos da Blender Foundation (CC-BY).
+
+## Privacidade
+
+- Tudo fica salvo primeiro no seu computador (SQLite na sua pasta de usuário) e funciona offline.
+- A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcações e URLs dos addons;
+  links de stream nunca saem do seu aparelho. Cada linha é protegida por segurança por usuário (RLS).
+- Apague sua conta na nuvem em Configurações quando quiser; isso apaga tudo que estava guardado nela.
+- Sem analytics, sem anúncios, sem rastreadores de terceiros.
+
+## Compilar o código
+
+Requisitos: Rust (stable), Node 22 com pnpm e, no Windows, o
+[WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (já vem no Windows 11).
 
 ```bash
 cd apps/desktop
 pnpm install
-pwsh ../../scripts/fetch-libmpv.ps1   # Windows: baixa o libmpv LGPL fixado
+pwsh ../../scripts/fetch-libmpv.ps1   # Windows: baixa a libmpv (LGPL) fixada
 pnpm tauri dev
 ```
 
-Builds de release (`pnpm tauri build`) também assinam os artefatos do atualizador, então
-precisam da chave privada no ambiente: `TAURI_SIGNING_PRIVATE_KEY` (caminho ou conteúdo). O CI
-lê do secret de mesmo nome no repositório; a chave pública fica no `tauri.conf.json`.
+Os crates do núcleo compilam e testam em qualquer sistema:
+
+```bash
+cargo test -p tutio-core -p tutio-stream -p tutio-player
+```
+
+<details>
+<summary>Versões e lançamentos</summary>
+
+As versões têm o formato `1.1014854.2026`: `1` é a geração, o número do meio é o build (minutos
+desde 2025, então sempre cresce e o atualizador sabe qual é a mais nova) e o final é o ano.
+
+```bash
+node scripts/set-version.mjs      # grava uma versão nova no Cargo.toml e no package.json
+git commit -am "Release 1.x.2026" && git tag v1.x.2026 && git push --follow-tags
+```
+
+A tag gera o instalador assinado e publica a versão com o `latest.json` que as cópias instaladas consultam.
+</details>
+
+<details>
+<summary>Sincronização no seu próprio servidor</summary>
+
+A sincronização roda em qualquer projeto Supabase, inclusive o gratuito: aplique
+`supabase/migrations/*.sql`, publique `supabase/functions/tutio-signup` e, no Tutio, abra
+Configurações → Sincronização → "Usar meu próprio servidor" e cole a URL e a chave pública (anon).
+</details>
+
+## Contribuir
+
+Issues e pull requests são bem-vindos, principalmente bugs com passo a passo, traduções e testes
+no Linux. Por favor, não abra issues pedindo ou compartilhando addons de conteúdo pirata.
 
 ## Licença
 
-[GPL-3.0-or-later](LICENSE).
+[GPL-3.0-or-later](LICENSE). A libmpv é usada sob LGPL; a librqbit sob Apache-2.0.
+O Tutio não tem relação com Stremio, Nuvio, Netflix ou Apple.

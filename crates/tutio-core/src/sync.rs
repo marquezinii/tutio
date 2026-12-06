@@ -1,0 +1,1529 @@
+//! Optional cloud sync (Supabase: GoTrue auth + PostgREST), local-first.
+//!
+//! One sync cycle:
+//! 1. **Pull** every table's rows whose server `synced_at` is past our cursor and apply
+//!    them when they are at least as new as the local row (last-writer-wins on
+//!    `updated_at`). Remote deletions arrive as rows with `deleted = true`.
+//! 2. **Push** rows marked `dirty` locally (plus deletion tombstones) as batched upserts.
+//! 3. Clear `dirty` only on rows that did not change while the push was in flight.
+//!
+//! Stream links (which can carry personal tokens) never leave the device.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+
+use crate::error::{Error, Result};
+use crate::store::{MAX_PROFILES, Store};
+
+const PAGE: usize = 1000;
+/// Pulls re-read this many seconds before the saved cursor: a server transaction that began
+/// earlier can commit after a later one was already pulled. Re-reads are recognised as repeats.
+const OVERLAP_SECS: i64 = 120;
+
+/// UTC timestamp `secs` in the RFC 3339 form PostgREST accepts.
+fn iso_from_secs(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Civil from days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}+00:00",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+/// Where the sync backend lives (the project URL and its public "anon"/publishable key).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Cloud {
+    pub url: String,
+    pub anon_key: String,
+}
+
+/// A signed-in account. Stored locally so the app stays signed in across launches.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub access_token: String,
+    pub refresh_token: String,
+    /// Unix seconds.
+    pub expires_at: i64,
+    pub user_id: String,
+    pub email: String,
+}
+
+impl Session {
+    pub fn needs_refresh(&self) -> bool {
+        self.expires_at - now() < 120
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncReport {
+    pub pulled: usize,
+    pub pushed: usize,
+}
+
+/// What the desktop shell must do with add-ons after a pull (installing needs the network
+/// and the add-on client, which live outside the store).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AddonChanges {
+    pub install: Vec<String>,
+}
+
+// ---- wire rows -------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProfileRow {
+    pub uid: String,
+    pub name: String,
+    pub color: String,
+    pub avatar: Option<String>,
+    pub position: i64,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LibraryRow {
+    pub profile_uid: String,
+    pub meta_id: String,
+    pub meta_type: String,
+    pub name: String,
+    pub poster: Option<String>,
+    pub added_at: i64,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProgressRow {
+    pub profile_uid: String,
+    pub video_id: String,
+    pub meta_id: String,
+    pub meta_type: String,
+    pub name: String,
+    pub poster: Option<String>,
+    pub background: Option<String>,
+    pub position_secs: f64,
+    pub duration_secs: f64,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WatchedRow {
+    pub profile_uid: String,
+    pub item_id: String,
+    pub meta_id: String,
+    pub meta_type: String,
+    pub name: String,
+    pub marked_at: i64,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AddonRow {
+    pub transport_url: String,
+    pub position: i64,
+    pub enabled: bool,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
+/// Settings under this prefix belong to the account and sync; all others stay on the device.
+pub const ACCOUNT_PREFIX: &str = "account.";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SettingRow {
+    pub key: String,
+    pub value: String,
+    pub updated_at: i64,
+}
+
+/// Everything waiting to be pushed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Outbox {
+    pub profiles: Vec<ProfileRow>,
+    pub library: Vec<LibraryRow>,
+    pub progress: Vec<ProgressRow>,
+    pub watched: Vec<WatchedRow>,
+    pub addons: Vec<AddonRow>,
+    pub settings: Vec<SettingRow>,
+}
+
+impl Outbox {
+    pub fn len(&self) -> usize {
+        self.profiles.len()
+            + self.library.len()
+            + self.progress.len()
+            + self.watched.len()
+            + self.addons.len()
+            + self.settings.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+// ---- store side ------------------------------------------------------------------
+
+impl Store {
+    #[cfg(test)]
+    fn uid_of(&self, profile_id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT uid FROM profiles WHERE id = ?1",
+                [profile_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// When this device deleted `key`, if it did (a pulled row older than that stays deleted).
+    fn stone_at(&self, profile: i64, kind: &str, key: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT deleted_at FROM tombstones WHERE profile_id = ?1 AND kind = ?2 AND item_key = ?3",
+                params![profile, kind, key],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// A pulled row is news only if it is newer than what we hold (ties: deletions win, an
+    /// identical live row is a repeat). Repeats are expected: pulls overlap on purpose.
+    fn is_news(local: Option<i64>, stone: Option<i64>, row_at: i64, deleted: bool) -> bool {
+        if stone.is_some_and(|at| at > row_at || (at == row_at && !deleted)) {
+            return false;
+        }
+        match local {
+            Some(at) => at < row_at || (at == row_at && deleted),
+            None => !deleted,
+        }
+    }
+
+    /// Tombstones whose item exists again (re-added here, or a newer copy pulled) must never
+    /// be pushed next to the live row: Postgres rejects an upsert touching one key twice.
+    fn prune_shadowed_tombstones(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "DELETE FROM tombstones WHERE kind = 'addon'
+               AND item_key IN (SELECT transport_url FROM addons);
+             DELETE FROM tombstones WHERE kind = 'profile'
+               AND item_key IN (SELECT uid FROM profiles);
+             DELETE FROM tombstones WHERE kind = 'library' AND EXISTS (SELECT 1 FROM library l
+               WHERE l.profile_id = tombstones.profile_id AND l.meta_id = tombstones.item_key);
+             DELETE FROM tombstones WHERE kind = 'progress' AND EXISTS (SELECT 1 FROM progress p
+               WHERE p.profile_id = tombstones.profile_id AND p.video_id = tombstones.item_key);
+             DELETE FROM tombstones WHERE kind = 'watched' AND EXISTS (SELECT 1 FROM watched w
+               WHERE w.profile_id = tombstones.profile_id AND w.item_id = tombstones.item_key);",
+        )?;
+        Ok(())
+    }
+
+    fn id_of(&self, uid: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT id FROM profiles WHERE uid = ?1", [uid], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Collect every locally changed row and deletion tombstone.
+    pub fn outbox(&self) -> Result<Outbox> {
+        self.prune_shadowed_tombstones()?;
+        let mut out = Outbox::default();
+        let uids: HashMap<i64, String> = {
+            let mut stmt = self.conn.prepare("SELECT id, uid FROM profiles")?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+
+        let mut stmt = self.conn.prepare(
+            "SELECT uid, name, color, avatar, position, updated_at FROM profiles WHERE dirty = 1",
+        )?;
+        out.profiles = stmt
+            .query_map([], |r| {
+                Ok(ProfileRow {
+                    uid: r.get(0)?,
+                    name: r.get(1)?,
+                    color: r.get(2)?,
+                    avatar: r.get(3)?,
+                    position: r.get(4)?,
+                    updated_at: r.get(5)?,
+                    deleted: false,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+
+        let mut stmt = self.conn.prepare(
+            "SELECT profile_id, meta_id, meta_type, name, poster, added_at, updated_at
+             FROM library WHERE dirty = 1",
+        )?;
+        let rows: Vec<(i64, LibraryRow)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    LibraryRow {
+                        profile_uid: String::new(),
+                        meta_id: r.get(1)?,
+                        meta_type: r.get(2)?,
+                        name: r.get(3)?,
+                        poster: r.get(4)?,
+                        added_at: r.get(5)?,
+                        updated_at: r.get(6)?,
+                        deleted: false,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        out.library = rows
+            .into_iter()
+            .filter_map(|(pid, mut row)| {
+                uids.get(&pid).map(|u| {
+                    row.profile_uid = u.clone();
+                    row
+                })
+            })
+            .collect();
+
+        let mut stmt = self.conn.prepare(
+            "SELECT profile_id, video_id, meta_id, meta_type, name, poster, background,
+                    position_secs, duration_secs, updated_at
+             FROM progress WHERE dirty = 1",
+        )?;
+        let rows: Vec<(i64, ProgressRow)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    ProgressRow {
+                        profile_uid: String::new(),
+                        video_id: r.get(1)?,
+                        meta_id: r.get(2)?,
+                        meta_type: r.get(3)?,
+                        name: r.get(4)?,
+                        poster: r.get(5)?,
+                        background: r.get(6)?,
+                        position_secs: r.get(7)?,
+                        duration_secs: r.get(8)?,
+                        updated_at: r.get(9)?,
+                        deleted: false,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        out.progress = rows
+            .into_iter()
+            .filter_map(|(pid, mut row)| {
+                uids.get(&pid).map(|u| {
+                    row.profile_uid = u.clone();
+                    row
+                })
+            })
+            .collect();
+
+        let mut stmt = self.conn.prepare(
+            "SELECT profile_id, item_id, meta_id, meta_type, name, marked_at FROM watched WHERE dirty = 1",
+        )?;
+        let rows: Vec<(i64, WatchedRow)> = stmt
+            .query_map([], |r| {
+                let marked: i64 = r.get(5)?;
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    WatchedRow {
+                        profile_uid: String::new(),
+                        item_id: r.get(1)?,
+                        meta_id: r.get(2)?,
+                        meta_type: r.get(3)?,
+                        name: r.get(4)?,
+                        marked_at: marked,
+                        updated_at: marked,
+                        deleted: false,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        out.watched = rows
+            .into_iter()
+            .filter_map(|(pid, mut row)| {
+                uids.get(&pid).map(|u| {
+                    row.profile_uid = u.clone();
+                    row
+                })
+            })
+            .collect();
+
+        let mut stmt = self.conn.prepare(
+            "SELECT transport_url, position, enabled, updated_at FROM addons WHERE dirty = 1",
+        )?;
+        out.addons = stmt
+            .query_map([], |r| {
+                Ok(AddonRow {
+                    transport_url: r.get(0)?,
+                    position: r.get(1)?,
+                    enabled: r.get(2)?,
+                    updated_at: r.get(3)?,
+                    deleted: false,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+
+        // Deletions become rows with `deleted = true` (other columns are placeholders).
+        let mut stmt = self.conn.prepare(
+            "SELECT profile_id, kind, item_key, deleted_at FROM tombstones WHERE dirty = 1",
+        )?;
+        let stones: Vec<(i64, String, String, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (pid, kind, key, at) in stones {
+            let uid = uids.get(&pid).cloned();
+            match (kind.as_str(), uid) {
+                ("profile", _) => out.profiles.push(ProfileRow {
+                    uid: key,
+                    name: "-".into(),
+                    color: "#000000".into(),
+                    avatar: None,
+                    position: 0,
+                    updated_at: at,
+                    deleted: true,
+                }),
+                ("addon", _) => out.addons.push(AddonRow {
+                    transport_url: key,
+                    position: 0,
+                    enabled: false,
+                    updated_at: at,
+                    deleted: true,
+                }),
+                ("library", Some(u)) => out.library.push(LibraryRow {
+                    profile_uid: u,
+                    meta_id: key,
+                    meta_type: String::new(),
+                    name: String::new(),
+                    poster: None,
+                    added_at: 0,
+                    updated_at: at,
+                    deleted: true,
+                }),
+                ("progress", Some(u)) => out.progress.push(ProgressRow {
+                    profile_uid: u,
+                    meta_id: String::new(),
+                    video_id: key,
+                    meta_type: String::new(),
+                    name: String::new(),
+                    poster: None,
+                    background: None,
+                    position_secs: 0.0,
+                    duration_secs: 0.0,
+                    updated_at: at,
+                    deleted: true,
+                }),
+                ("watched", Some(u)) => out.watched.push(WatchedRow {
+                    profile_uid: u,
+                    item_id: key,
+                    meta_id: String::new(),
+                    meta_type: String::new(),
+                    name: String::new(),
+                    marked_at: 0,
+                    updated_at: at,
+                    deleted: true,
+                }),
+                _ => {}
+            }
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT key, value, updated_at FROM settings WHERE dirty = 1 AND key LIKE 'account.%'",
+        )?;
+        out.settings = stmt
+            .query_map([], |r| {
+                Ok(SettingRow {
+                    key: r.get(0)?,
+                    value: r.get(1)?,
+                    updated_at: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(out)
+    }
+
+    /// Clear `dirty` on pushed rows that still hold the pushed version.
+    pub fn mark_pushed(&self, out: &Outbox) -> Result<()> {
+        let c = &self.conn;
+        for st in &out.settings {
+            c.execute(
+                "UPDATE settings SET dirty = 0 WHERE key = ?1 AND updated_at = ?2",
+                params![st.key, st.updated_at],
+            )?;
+        }
+        for p in &out.profiles {
+            if p.deleted {
+                c.execute(
+                    "UPDATE tombstones SET dirty = 0 WHERE profile_id = 0 AND kind = 'profile'
+                     AND item_key = ?1 AND deleted_at = ?2",
+                    params![p.uid, p.updated_at],
+                )?;
+            } else {
+                c.execute(
+                    "UPDATE profiles SET dirty = 0 WHERE uid = ?1 AND updated_at = ?2",
+                    params![p.uid, p.updated_at],
+                )?;
+            }
+        }
+        for a in &out.addons {
+            if a.deleted {
+                c.execute(
+                    "UPDATE tombstones SET dirty = 0 WHERE profile_id = 0 AND kind = 'addon'
+                     AND item_key = ?1 AND deleted_at = ?2",
+                    params![a.transport_url, a.updated_at],
+                )?;
+            } else {
+                c.execute(
+                    "UPDATE addons SET dirty = 0 WHERE transport_url = ?1 AND updated_at = ?2",
+                    params![a.transport_url, a.updated_at],
+                )?;
+            }
+        }
+        let clear_stone = |pid: i64, kind: &str, key: &str, at: i64| -> Result<()> {
+            c.execute(
+                "UPDATE tombstones SET dirty = 0 WHERE profile_id = ?1 AND kind = ?2
+                 AND item_key = ?3 AND deleted_at = ?4",
+                params![pid, kind, key, at],
+            )?;
+            Ok(())
+        };
+        for r in &out.library {
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            if r.deleted {
+                clear_stone(pid, "library", &r.meta_id, r.updated_at)?;
+            } else {
+                c.execute(
+                    "UPDATE library SET dirty = 0 WHERE profile_id = ?1 AND meta_id = ?2 AND updated_at = ?3",
+                    params![pid, r.meta_id, r.updated_at],
+                )?;
+            }
+        }
+        for r in &out.progress {
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            if r.deleted {
+                clear_stone(pid, "progress", &r.video_id, r.updated_at)?;
+            } else {
+                c.execute(
+                    "UPDATE progress SET dirty = 0 WHERE profile_id = ?1 AND video_id = ?2 AND updated_at = ?3",
+                    params![pid, r.video_id, r.updated_at],
+                )?;
+            }
+        }
+        for r in &out.watched {
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            if r.deleted {
+                clear_stone(pid, "watched", &r.item_id, r.updated_at)?;
+            } else {
+                c.execute(
+                    "UPDATE watched SET dirty = 0 WHERE profile_id = ?1 AND item_id = ?2 AND marked_at = ?3",
+                    params![pid, r.item_id, r.marked_at],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply pulled profiles. Unknown profiles are created (up to the limit).
+    pub fn apply_profiles(&self, rows: &[ProfileRow]) -> Result<usize> {
+        let mut n = 0;
+        for r in rows {
+            let local: Option<(i64, i64)> = self
+                .conn
+                .query_row(
+                    "SELECT id, updated_at FROM profiles WHERE uid = ?1",
+                    [&r.uid],
+                    |q| Ok((q.get(0)?, q.get(1)?)),
+                )
+                .optional()?;
+            let stone = self.stone_at(0, "profile", &r.uid)?;
+            if !Self::is_news(local.map(|(_, at)| at), stone, r.updated_at, r.deleted) {
+                continue;
+            }
+            match (local, r.deleted) {
+                (Some((id, _)), true) => {
+                    if self.profiles()?.len() > 1 {
+                        for table in ["library", "progress", "watched", "tombstones"] {
+                            self.conn.execute(
+                                &format!("DELETE FROM {table} WHERE profile_id = ?1"),
+                                [id],
+                            )?;
+                        }
+                        self.conn
+                            .execute("DELETE FROM profiles WHERE id = ?1", [id])?;
+                        n += 1;
+                    }
+                }
+                (Some((id, _)), false) => {
+                    self.conn.execute(
+                        "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4, position = ?5,
+                                updated_at = ?6, dirty = 0 WHERE id = ?1",
+                        params![id, r.name, r.color, r.avatar, r.position, r.updated_at],
+                    )?;
+                    n += 1;
+                }
+                (None, false) if self.profiles()?.len() < MAX_PROFILES => {
+                    self.conn.execute(
+                        "INSERT INTO profiles (uid, name, color, avatar, position, created_at, updated_at, dirty)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0)",
+                        params![r.uid, r.name, r.color, r.avatar, r.position, r.updated_at],
+                    )?;
+                    n += 1;
+                }
+                _ => {}
+            }
+        }
+        Ok(n)
+    }
+
+    pub fn apply_library(&self, rows: &[LibraryRow]) -> Result<usize> {
+        let mut n = 0;
+        for r in rows {
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            let local: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT updated_at FROM library WHERE profile_id = ?1 AND meta_id = ?2",
+                    params![pid, r.meta_id],
+                    |q| q.get(0),
+                )
+                .optional()?;
+            let stone = self.stone_at(pid, "library", &r.meta_id)?;
+            if !Self::is_news(local, stone, r.updated_at, r.deleted) {
+                continue;
+            }
+            if r.deleted {
+                n += self.conn.execute(
+                    "DELETE FROM library WHERE profile_id = ?1 AND meta_id = ?2",
+                    params![pid, r.meta_id],
+                )?;
+            } else {
+                self.conn.execute(
+                    "INSERT INTO library (profile_id, meta_id, meta_type, name, poster, added_at, updated_at, dirty)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+                     ON CONFLICT(profile_id, meta_id) DO UPDATE SET meta_type = excluded.meta_type,
+                       name = excluded.name, poster = excluded.poster, added_at = excluded.added_at,
+                       updated_at = excluded.updated_at, dirty = 0",
+                    params![pid, r.meta_id, r.meta_type, r.name, r.poster, r.added_at, r.updated_at],
+                )?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    pub fn apply_progress(&self, rows: &[ProgressRow]) -> Result<usize> {
+        let mut n = 0;
+        for r in rows {
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            let local: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT updated_at FROM progress WHERE profile_id = ?1 AND video_id = ?2",
+                    params![pid, r.video_id],
+                    |q| q.get(0),
+                )
+                .optional()?;
+            let stone = self.stone_at(pid, "progress", &r.video_id)?;
+            if !Self::is_news(local, stone, r.updated_at, r.deleted) {
+                continue;
+            }
+            if r.deleted {
+                n += self.conn.execute(
+                    "DELETE FROM progress WHERE profile_id = ?1 AND video_id = ?2",
+                    params![pid, r.video_id],
+                )?;
+            } else {
+                // The local stream link (if any) is kept: it never travels.
+                self.conn.execute(
+                    "INSERT INTO progress (profile_id, video_id, meta_id, meta_type, name, poster, background,
+                                           position_secs, duration_secs, updated_at, dirty)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)
+                     ON CONFLICT(profile_id, video_id) DO UPDATE SET meta_id = excluded.meta_id,
+                       meta_type = excluded.meta_type, name = excluded.name, poster = excluded.poster,
+                       background = excluded.background, position_secs = excluded.position_secs,
+                       duration_secs = excluded.duration_secs, updated_at = excluded.updated_at, dirty = 0",
+                    params![
+                        pid,
+                        r.video_id,
+                        r.meta_id,
+                        r.meta_type,
+                        r.name,
+                        r.poster,
+                        r.background,
+                        r.position_secs,
+                        r.duration_secs,
+                        r.updated_at
+                    ],
+                )?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    pub fn apply_watched(&self, rows: &[WatchedRow]) -> Result<usize> {
+        let mut n = 0;
+        for r in rows {
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            let local: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?2",
+                    params![pid, r.item_id],
+                    |q| q.get(0),
+                )
+                .optional()?;
+            let stone = self.stone_at(pid, "watched", &r.item_id)?;
+            if !Self::is_news(local, stone, r.updated_at, r.deleted) {
+                continue;
+            }
+            if r.deleted {
+                n += self.conn.execute(
+                    "DELETE FROM watched WHERE profile_id = ?1 AND item_id = ?2",
+                    params![pid, r.item_id],
+                )?;
+            } else {
+                self.conn.execute(
+                    "INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at, dirty)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
+                     ON CONFLICT(profile_id, item_id) DO UPDATE SET marked_at = excluded.marked_at, dirty = 0",
+                    params![pid, r.item_id, r.meta_id, r.meta_type, r.name, r.marked_at],
+                )?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Apply add-on order/toggles and removals; returns URLs that must be installed.
+    pub fn apply_addons(&self, rows: &[AddonRow]) -> Result<AddonChanges> {
+        let mut changes = AddonChanges::default();
+        for r in rows {
+            let local: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT updated_at FROM addons WHERE transport_url = ?1",
+                    [&r.transport_url],
+                    |q| q.get(0),
+                )
+                .optional()?;
+            let stone = self.stone_at(0, "addon", &r.transport_url)?;
+            if !Self::is_news(local, stone, r.updated_at, r.deleted) {
+                continue;
+            }
+            match local {
+                Some(_) if r.deleted => {
+                    self.conn.execute(
+                        "DELETE FROM addons WHERE transport_url = ?1",
+                        [&r.transport_url],
+                    )?;
+                }
+                Some(_) => {
+                    self.conn.execute(
+                        "UPDATE addons SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0
+                         WHERE transport_url = ?1",
+                        params![r.transport_url, r.position, r.enabled, r.updated_at],
+                    )?;
+                }
+                None if !r.deleted => changes.install.push(r.transport_url.clone()),
+                None => {}
+            }
+        }
+        Ok(changes)
+    }
+
+    /// Apply account settings from the cloud (newest wins).
+    pub fn apply_settings(&self, rows: &[SettingRow]) -> Result<usize> {
+        let mut n = 0;
+        for r in rows.iter().filter(|r| r.key.starts_with(ACCOUNT_PREFIX)) {
+            n += self.conn.execute(
+                "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, 0)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+                   updated_at = excluded.updated_at, dirty = 0
+                 WHERE excluded.updated_at > settings.updated_at",
+                params![r.key, r.value, r.updated_at],
+            )?;
+        }
+        Ok(n)
+    }
+
+    /// After installing an add-on that came from the cloud, adopt its synced flags.
+    pub fn adopt_synced_addon(&self, row: &AddonRow) -> Result<()> {
+        self.conn.execute(
+            "UPDATE addons SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0 WHERE transport_url = ?1",
+            params![row.transport_url, row.position, row.enabled, row.updated_at],
+        )?;
+        Ok(())
+    }
+
+    /// Mark everything as changed so a freshly signed-in device uploads its whole state.
+    pub fn mark_all_dirty(&self) -> Result<()> {
+        for table in [
+            "profiles",
+            "library",
+            "progress",
+            "watched",
+            "addons",
+            "tombstones",
+        ] {
+            self.conn
+                .execute(&format!("UPDATE {table} SET dirty = 1"), [])?;
+        }
+        self.conn.execute(
+            "UPDATE settings SET dirty = 1, updated_at = MAX(updated_at, 1)
+             WHERE key LIKE 'account.%'",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// True when this device holds nothing but the untouched default profile, i.e. a fresh
+    /// install that should adopt the account's profiles instead of adding its own.
+    pub fn is_pristine(&self) -> Result<bool> {
+        let profiles = self.profiles()?;
+        if profiles.len() != 1 {
+            return Ok(false);
+        }
+        let id = profiles[0].id;
+        let mut used = 0i64;
+        for table in ["library", "progress", "watched"] {
+            used += self.conn.query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE profile_id = ?1"),
+                [id],
+                |r| r.get::<_, i64>(0),
+            )?;
+        }
+        Ok(used == 0)
+    }
+
+    /// First sign-in on a device that already has history: a local profile named like one of
+    /// the account's (both "Ana") becomes that profile, keeping the newest copy of each item.
+    fn merge_same_name_profiles(&self, remote: &[ProfileRow]) -> Result<()> {
+        let live: Vec<&ProfileRow> = remote.iter().filter(|r| !r.deleted).collect();
+        for local in self.profiles()? {
+            if live.iter().any(|r| r.uid == local.uid) {
+                continue;
+            }
+            let Some(target) = live
+                .iter()
+                .find(|r| r.name.trim().eq_ignore_ascii_case(local.name.trim()))
+            else {
+                continue;
+            };
+            let Some(tid) = self.id_of(&target.uid)? else {
+                continue;
+            };
+            if tid == local.id {
+                continue;
+            }
+            let src = local.id;
+            for (table, key, at) in [
+                ("library", "meta_id", "updated_at"),
+                ("progress", "video_id", "updated_at"),
+                ("watched", "item_id", "marked_at"),
+            ] {
+                // Where both have the item, the newer copy survives.
+                self.conn.execute(
+                    &format!(
+                        "DELETE FROM {table} WHERE profile_id = ?1 AND EXISTS (
+                           SELECT 1 FROM {table} s WHERE s.profile_id = ?2
+                             AND s.{key} = {table}.{key} AND s.{at} > {table}.{at})"
+                    ),
+                    params![tid, src],
+                )?;
+                self.conn.execute(
+                    &format!(
+                        "UPDATE OR IGNORE {table} SET profile_id = ?1, dirty = 1 WHERE profile_id = ?2"
+                    ),
+                    params![tid, src],
+                )?;
+                self.conn
+                    .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [src])?;
+            }
+            self.conn.execute(
+                "UPDATE OR IGNORE tombstones SET profile_id = ?1 WHERE profile_id = ?2",
+                params![tid, src],
+            )?;
+            self.conn
+                .execute("DELETE FROM tombstones WHERE profile_id = ?1", [src])?;
+            self.conn
+                .execute("DELETE FROM profiles WHERE id = ?1", [src])?;
+        }
+        Ok(())
+    }
+
+    /// Drop the empty default profile once the account's profiles have arrived.
+    fn drop_pristine_default(&self, default_uid: &str) -> Result<()> {
+        if self.profiles()?.len() < 2 {
+            return Ok(());
+        }
+        if let Some(id) = self.id_of(default_uid)? {
+            self.conn
+                .execute("DELETE FROM profiles WHERE id = ?1", [id])?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn uid_for_test(&self, id: i64) -> String {
+        self.uid_of(id).unwrap().unwrap()
+    }
+}
+
+// ---- network side ----------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    refresh_token: String,
+    expires_in: i64,
+    user: TokenUser,
+}
+
+#[derive(Deserialize)]
+struct TokenUser {
+    id: String,
+    #[serde(default)]
+    email: Option<String>,
+}
+
+fn auth_error(body: &str) -> Error {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let msg = v
+        .get("error_code")
+        .or_else(|| v.get("code"))
+        .and_then(Value::as_str)
+        .map(|c| match c {
+            "invalid_credentials" => "sync_invalid_credentials".to_owned(),
+            "user_already_exists" | "email_exists" => "sync_email_taken".to_owned(),
+            "weak_password" => "sync_weak_password".to_owned(),
+            other => other.to_owned(),
+        })
+        .or_else(|| {
+            v.get("msg")
+                .or_else(|| v.get("error"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "sync_failed".into());
+    Error::Invalid(msg)
+}
+
+impl Cloud {
+    fn endpoint(&self, path: &str) -> String {
+        format!(
+            "{}/{}",
+            self.url.trim_end_matches('/'),
+            path.trim_start_matches('/')
+        )
+    }
+
+    async fn token(&self, http: &reqwest::Client, grant: &str, body: Value) -> Result<Session> {
+        let url = self.endpoint(&format!("auth/v1/token?grant_type={grant}"));
+        let res = http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| Error::Http(url.clone(), e))?;
+        let status = res.status();
+        let text = res.text().await.map_err(|e| Error::Http(url.clone(), e))?;
+        if !status.is_success() {
+            return Err(auth_error(&text));
+        }
+        let t: TokenResponse = serde_json::from_str(&text).map_err(|e| Error::Parse(url, e))?;
+        Ok(Session {
+            access_token: t.access_token,
+            refresh_token: t.refresh_token,
+            expires_at: now() + t.expires_in,
+            user_id: t.user.id,
+            email: t.user.email.unwrap_or_default(),
+        })
+    }
+
+    /// Create an account through the `tutio-signup` Edge Function (it confirms the address
+    /// server-side, so sign-up works without an email provider), then sign in.
+    pub async fn sign_up(
+        &self,
+        http: &reqwest::Client,
+        email: &str,
+        password: &str,
+    ) -> Result<Session> {
+        let url = self.endpoint("functions/v1/tutio-signup");
+        let res = http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .bearer_auth(&self.anon_key)
+            .json(&serde_json::json!({ "email": email, "password": password }))
+            .send()
+            .await
+            .map_err(|e| Error::Http(url.clone(), e))?;
+        if !res.status().is_success() {
+            let text = res.text().await.unwrap_or_default();
+            return Err(auth_error(&text));
+        }
+        self.sign_in(http, email, password).await
+    }
+
+    pub async fn sign_in(
+        &self,
+        http: &reqwest::Client,
+        email: &str,
+        password: &str,
+    ) -> Result<Session> {
+        self.token(
+            http,
+            "password",
+            serde_json::json!({ "email": email, "password": password }),
+        )
+        .await
+    }
+
+    pub async fn refresh(&self, http: &reqwest::Client, s: &Session) -> Result<Session> {
+        self.token(
+            http,
+            "refresh_token",
+            serde_json::json!({ "refresh_token": s.refresh_token }),
+        )
+        .await
+    }
+
+    pub async fn sign_out(&self, http: &reqwest::Client, s: &Session) {
+        let url = self.endpoint("auth/v1/logout");
+        let _ = http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .bearer_auth(&s.access_token)
+            .send()
+            .await;
+    }
+
+    /// Permanently delete the account and everything stored for it in the cloud.
+    pub async fn delete_account(&self, http: &reqwest::Client, s: &Session) -> Result<()> {
+        let url = self.endpoint("rest/v1/rpc/delete_my_account");
+        let res = http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .bearer_auth(&s.access_token)
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .map_err(|e| Error::Http(url.clone(), e))?;
+        if !res.status().is_success() {
+            return Err(Error::Status(url, res.status().as_u16()));
+        }
+        Ok(())
+    }
+
+    async fn pull<T: DeserializeOwned>(
+        &self,
+        http: &reqwest::Client,
+        s: &Session,
+        table: &str,
+        order_keys: &str,
+        cursor: &str,
+    ) -> Result<(Vec<T>, Option<String>)> {
+        let mut all = Vec::new();
+        let since = crate::import::iso8601_secs(cursor)
+            .map(|t| iso_from_secs(t - OVERLAP_SECS))
+            .unwrap_or_else(|| cursor.to_owned());
+        let enc: String = url::form_urlencoded::byte_serialize(since.as_bytes()).collect();
+        let mut last: Option<String> = None;
+        let mut offset = 0;
+        loop {
+            // Fixed lower bound + total order + offset: rows sharing one timestamp (a whole
+            // pushed batch does) can't fall between two pages.
+            let url = self.endpoint(&format!(
+                "rest/v1/{table}?select=*&synced_at=gt.{enc}&order=synced_at.asc,{order_keys}\
+                 &offset={offset}&limit={PAGE}"
+            ));
+            let res = http
+                .get(&url)
+                .header("apikey", &self.anon_key)
+                .bearer_auth(&s.access_token)
+                .send()
+                .await
+                .map_err(|e| Error::Http(url.clone(), e))?;
+            if !res.status().is_success() {
+                return Err(Error::Status(url, res.status().as_u16()));
+            }
+            let page: Vec<Value> = res.json().await.map_err(|e| Error::Http(url.clone(), e))?;
+            let count = page.len();
+            for v in page {
+                if let Some(at) = v.get("synced_at").and_then(Value::as_str)
+                    && last.as_deref().is_none_or(|l| at > l)
+                {
+                    last = Some(at.to_owned());
+                }
+                match serde_json::from_value::<T>(v) {
+                    Ok(row) => all.push(row),
+                    Err(e) => tracing::warn!(table, error = %e, "skipping unreadable cloud row"),
+                }
+            }
+            if count < PAGE {
+                break;
+            }
+            offset += count;
+        }
+        // Never move the cursor backwards (an overlap-only pull has nothing newer).
+        let last = last.filter(|l| l.as_str() > cursor);
+        Ok((all, last))
+    }
+
+    async fn push<T: Serialize>(
+        &self,
+        http: &reqwest::Client,
+        s: &Session,
+        table: &str,
+        rows: &[T],
+    ) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let url = self.endpoint(&format!("rest/v1/{table}"));
+        for chunk in rows.chunks(500) {
+            let res = http
+                .post(&url)
+                .header("apikey", &self.anon_key)
+                .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                .bearer_auth(&s.access_token)
+                .json(chunk)
+                .send()
+                .await
+                .map_err(|e| Error::Http(url.clone(), e))?;
+            if !res.status().is_success() {
+                let code = res.status().as_u16();
+                let body = res.text().await.unwrap_or_default();
+                tracing::warn!(table, code, %body, "sync push failed");
+                return Err(Error::Status(url.clone(), code));
+            }
+        }
+        Ok(())
+    }
+}
+
+const TABLES: [&str; 6] = [
+    "profiles", "addons", "library", "progress", "watched", "settings",
+];
+
+fn cursor_key(user: &str, table: &str) -> String {
+    format!("sync.cursor.{user}.{table}")
+}
+
+/// Run one pull-then-push cycle. The store lock is only held between network calls.
+pub async fn sync_once(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    store: &Mutex<Store>,
+) -> Result<(SyncReport, AddonChanges, Vec<AddonRow>)> {
+    let mut report = SyncReport::default();
+    let epoch = "1970-01-01T00:00:00+00:00".to_owned();
+    let cursor = |table: &str| -> String {
+        store
+            .lock()
+            .unwrap()
+            .setting(&cursor_key(&session.user_id, table))
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| epoch.clone())
+    };
+
+    // 1. pull (profiles first so the other tables can map profile uids)
+    let first_sync = cursor("profiles") == epoch;
+    let (profiles, c1) = cloud
+        .pull::<ProfileRow>(http, session, "profiles", "uid", &cursor("profiles"))
+        .await?;
+    let (addons, c2) = cloud
+        .pull::<AddonRow>(http, session, "addons", "transport_url", &cursor("addons"))
+        .await?;
+    let (library, c3) = cloud
+        .pull::<LibraryRow>(
+            http,
+            session,
+            "library",
+            "profile_uid,meta_id",
+            &cursor("library"),
+        )
+        .await?;
+    let (progress, c4) = cloud
+        .pull::<ProgressRow>(
+            http,
+            session,
+            "progress",
+            "profile_uid,video_id",
+            &cursor("progress"),
+        )
+        .await?;
+    let (watched, c5) = cloud
+        .pull::<WatchedRow>(
+            http,
+            session,
+            "watched",
+            "profile_uid,item_id",
+            &cursor("watched"),
+        )
+        .await?;
+    let (settings, c6) = cloud
+        .pull::<SettingRow>(http, session, "settings", "key", &cursor("settings"))
+        .await?;
+    let changes;
+    {
+        let st = store.lock().unwrap();
+        // First sign-in on this device: a fresh install adopts the account's profiles instead
+        // of adding an empty one, and a used one merges same-name profiles (no duplicates).
+        let pristine_uid = if first_sync && !profiles.is_empty() && st.is_pristine()? {
+            st.profiles()?.first().map(|p| p.uid.clone())
+        } else {
+            None
+        };
+        report.pulled += st.apply_profiles(&profiles)?;
+        if let Some(uid) = pristine_uid {
+            st.drop_pristine_default(&uid)?;
+        } else if first_sync {
+            st.merge_same_name_profiles(&profiles)?;
+        }
+        changes = st.apply_addons(&addons)?;
+        report.pulled += st.apply_library(&library)?;
+        report.pulled += st.apply_progress(&progress)?;
+        report.pulled += st.apply_watched(&watched)?;
+        report.pulled += st.apply_settings(&settings)?;
+        for (table, c) in TABLES.iter().zip([c1, c2, c3, c4, c5, c6]) {
+            if let Some(c) = c {
+                st.set_setting(&cursor_key(&session.user_id, table), &c)?;
+            }
+        }
+    }
+
+    // 2. push
+    // Each table on its own: one rejected batch must not stop the others from syncing.
+    let out = store.lock().unwrap().outbox()?;
+    let mut done = Outbox::default();
+    let mut failure = None;
+    macro_rules! push {
+        ($field:ident, $table:literal) => {
+            match cloud.push(http, session, $table, &out.$field).await {
+                Ok(()) => done.$field = out.$field.clone(),
+                Err(e) => {
+                    failure.get_or_insert(e);
+                }
+            }
+        };
+    }
+    push!(profiles, "profiles");
+    push!(addons, "addons");
+    push!(library, "library");
+    push!(progress, "progress");
+    push!(watched, "watched");
+    push!(settings, "settings");
+    report.pushed = done.len();
+    store.lock().unwrap().mark_pushed(&done)?;
+    if let Some(e) = failure {
+        return Err(e);
+    }
+
+    let wanted: Vec<AddonRow> = addons
+        .into_iter()
+        .filter(|a| changes.install.contains(&a.transport_url))
+        .collect();
+    Ok((report, changes, wanted))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{DEFAULT_PROFILE, Progress, WatchedItem};
+
+    fn progress(video: &str, pos: f64, at: i64) -> Progress {
+        Progress {
+            video_id: video.into(),
+            meta_id: "tt1".into(),
+            meta_type: "series".into(),
+            name: "One".into(),
+            poster: None,
+            background: None,
+            position_secs: pos,
+            duration_secs: 100.0,
+            updated_at: at,
+            stream: Some("{\"url\":\"secret\"}".into()),
+        }
+    }
+
+    #[test]
+    fn outbox_holds_changes_until_pushed_and_never_streams() {
+        let s = Store::open_in_memory().unwrap();
+        s.save_progress(DEFAULT_PROFILE, &progress("tt1:1:1", 30.0, 100))
+            .unwrap();
+        let out = s.outbox().unwrap();
+        assert_eq!(out.progress.len(), 1);
+        assert_eq!(out.profiles.len(), 1, "the default profile is new too");
+        assert!(!format!("{out:?}").contains("secret"));
+        s.mark_pushed(&out).unwrap();
+        assert!(s.outbox().unwrap().is_empty());
+        // A later change dirties the row again.
+        s.save_progress(DEFAULT_PROFILE, &progress("tt1:1:1", 40.0, 200))
+            .unwrap();
+        assert_eq!(s.outbox().unwrap().progress.len(), 1);
+    }
+
+    #[test]
+    fn two_devices_converge_with_last_writer_wins() {
+        let a = Store::open_in_memory().unwrap();
+        let b = Store::open_in_memory().unwrap();
+        // Device A owns the profile; B learns it from the cloud.
+        let out = a.outbox().unwrap();
+        b.apply_profiles(&out.profiles).unwrap();
+        let uid = a.uid_for_test(DEFAULT_PROFILE);
+        let b_pid = b.id_of(&uid).unwrap().unwrap();
+
+        a.save_progress(DEFAULT_PROFILE, &progress("tt1:1:1", 30.0, 100))
+            .unwrap();
+        b.apply_progress(&a.outbox().unwrap().progress).unwrap();
+        assert_eq!(
+            b.progress(b_pid, "tt1:1:1").unwrap().unwrap().position_secs,
+            30.0
+        );
+        assert!(
+            b.progress(b_pid, "tt1:1:1")
+                .unwrap()
+                .unwrap()
+                .stream
+                .is_none()
+        );
+
+        // An older write from A (offline device) does not overwrite B's newer position.
+        b.save_progress(b_pid, &progress("tt1:1:1", 80.0, 300))
+            .unwrap();
+        a.save_progress(DEFAULT_PROFILE, &progress("tt1:1:1", 50.0, 200))
+            .unwrap();
+        b.apply_progress(&a.outbox().unwrap().progress).unwrap();
+        assert_eq!(
+            b.progress(b_pid, "tt1:1:1").unwrap().unwrap().position_secs,
+            80.0
+        );
+
+        // Seen marks and their removal travel too.
+        a.set_watched(
+            DEFAULT_PROFILE,
+            &WatchedItem {
+                item_id: "tt9".into(),
+                meta_id: "tt9".into(),
+                meta_type: "movie".into(),
+                name: "Nine".into(),
+                marked_at: 400,
+            },
+        )
+        .unwrap();
+        b.apply_watched(&a.outbox().unwrap().watched).unwrap();
+        assert_eq!(b.watched_for(b_pid, "tt9").unwrap(), ["tt9"]);
+        a.unset_watched(DEFAULT_PROFILE, "tt9").unwrap();
+        let stones = a.outbox().unwrap().watched;
+        assert!(stones.iter().any(|w| w.deleted));
+        b.apply_watched(&stones).unwrap();
+        assert!(b.watched_for(b_pid, "tt9").unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleted_profiles_and_addons_propagate() {
+        let a = Store::open_in_memory().unwrap();
+        let b = Store::open_in_memory().unwrap();
+        let kid = a.create_profile("Kid", "#fff", None).unwrap();
+        // B is a fresh install: it adopts A's profiles and drops its own empty default.
+        assert!(b.is_pristine().unwrap());
+        let b_default = b.uid_for_test(DEFAULT_PROFILE);
+        b.apply_profiles(&a.outbox().unwrap().profiles).unwrap();
+        b.drop_pristine_default(&b_default).unwrap();
+        assert_eq!(b.profiles().unwrap().len(), 2);
+        a.mark_pushed(&a.outbox().unwrap()).unwrap();
+        a.delete_profile(kid.id).unwrap();
+        b.apply_profiles(&a.outbox().unwrap().profiles).unwrap();
+        assert_eq!(b.profiles().unwrap().len(), 1);
+
+        let changes = b
+            .apply_addons(&[AddonRow {
+                transport_url: "https://x/manifest.json".into(),
+                position: 0,
+                enabled: true,
+                updated_at: 1,
+                deleted: false,
+            }])
+            .unwrap();
+        assert_eq!(changes.install, ["https://x/manifest.json"]);
+    }
+
+    #[test]
+    fn account_settings_sync_but_device_settings_stay() {
+        let a = Store::open_in_memory().unwrap();
+        a.set_setting("language", "pt-BR").unwrap();
+        a.set_setting("account.addons_locked", "1").unwrap();
+        let out = a.outbox().unwrap();
+        assert_eq!(out.settings.len(), 1);
+        assert_eq!(out.settings[0].key, "account.addons_locked");
+        a.mark_pushed(&out).unwrap();
+        assert!(a.outbox().unwrap().settings.is_empty());
+
+        let b = Store::open_in_memory().unwrap();
+        assert_eq!(b.apply_settings(&out.settings).unwrap(), 1);
+        assert_eq!(
+            b.setting("account.addons_locked").unwrap().as_deref(),
+            Some("1")
+        );
+        let stale = SettingRow {
+            key: "account.addons_locked".into(),
+            value: "0".into(),
+            updated_at: 1,
+        };
+        assert_eq!(b.apply_settings(&[stale]).unwrap(), 0);
+        assert!(
+            b.outbox().unwrap().settings.is_empty(),
+            "applied rows are clean"
+        );
+    }
+
+    #[test]
+    fn timestamps_round_trip() {
+        let t = crate::import::iso8601_secs("2026-12-06T18:15:27.123+00:00").unwrap();
+        assert_eq!(iso_from_secs(t), "2026-12-06T18:15:27+00:00");
+        assert_eq!(iso_from_secs(0), "1970-01-01T00:00:00+00:00");
+        assert_eq!(
+            crate::import::iso8601_secs(&iso_from_secs(951_782_400)),
+            Some(951_782_400) // 2000-02-29
+        );
+    }
+
+    #[test]
+    fn deleted_here_stays_deleted_when_an_older_copy_arrives() {
+        let s = Store::open_in_memory().unwrap();
+        let uid = s.uid_for_test(DEFAULT_PROFILE);
+        s.add_to_library(DEFAULT_PROFILE, "tt9", "movie", "Nine", None)
+            .unwrap();
+        s.remove_from_library(DEFAULT_PROFILE, "tt9").unwrap();
+        let old = LibraryRow {
+            profile_uid: uid,
+            meta_id: "tt9".into(),
+            meta_type: "movie".into(),
+            name: "Nine".into(),
+            poster: None,
+            added_at: 1,
+            updated_at: 1,
+            deleted: false,
+        };
+        assert_eq!(s.apply_library(std::slice::from_ref(&old)).unwrap(), 0);
+        assert!(s.library(DEFAULT_PROFILE).unwrap().is_empty());
+        // An identical repeat (pulls overlap) is not news either.
+        let s2 = Store::open_in_memory().unwrap();
+        let mut row = old.clone();
+        row.profile_uid = s2.uid_for_test(DEFAULT_PROFILE);
+        assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 1);
+        assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 0);
+    }
+
+    #[test]
+    fn reinstalled_addon_is_not_pushed_as_deleted_too() {
+        let s = Store::open_in_memory().unwrap();
+        let addon: crate::Addon = serde_json::from_value(serde_json::json!({
+            "transportUrl": "https://a.example/manifest.json",
+            "manifest": { "id": "a", "version": "1.0.0", "name": "A", "resources": [], "types": [] }
+        }))
+        .unwrap();
+        s.upsert_addon(&addon).unwrap();
+        s.remove_addon(&addon.transport_url).unwrap();
+        s.upsert_addon(&addon).unwrap();
+        let out = s.outbox().unwrap();
+        let keys: Vec<_> = out
+            .addons
+            .iter()
+            .filter(|a| a.transport_url == addon.transport_url)
+            .collect();
+        assert_eq!(keys.len(), 1);
+        assert!(!keys[0].deleted);
+        // Same for library items re-added after a removal.
+        s.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "One", None)
+            .unwrap();
+        s.remove_from_library(DEFAULT_PROFILE, "tt1").unwrap();
+        s.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "One", None)
+            .unwrap();
+        assert_eq!(
+            s.outbox()
+                .unwrap()
+                .library
+                .iter()
+                .filter(|l| l.meta_id == "tt1")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn first_sign_in_merges_profiles_with_the_same_name() {
+        let s = Store::open_in_memory().unwrap();
+        let ana = s.create_profile("Ana", "#fff", None).unwrap();
+        s.add_to_library(ana.id, "tt1", "movie", "One", None)
+            .unwrap();
+        let remote = vec![ProfileRow {
+            uid: "remote-ana".into(),
+            name: "ana".into(),
+            color: "#000".into(),
+            avatar: None,
+            position: 1,
+            updated_at: 10,
+            deleted: false,
+        }];
+        s.apply_profiles(&remote).unwrap();
+        s.merge_same_name_profiles(&remote).unwrap();
+        let names: Vec<_> = s.profiles().unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(
+            names
+                .iter()
+                .filter(|n| n.eq_ignore_ascii_case("ana"))
+                .count(),
+            1
+        );
+        let merged = s.id_of("remote-ana").unwrap().unwrap();
+        assert_eq!(s.library(merged).unwrap().len(), 1);
+    }
+}

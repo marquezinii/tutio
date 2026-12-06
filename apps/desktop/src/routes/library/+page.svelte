@@ -7,7 +7,10 @@
   let items = $state<LibraryItem[] | null>(null);
   let filter = $state<"all" | "movie" | "series">("all");
   $effect(() => {
-    api.library().then((l) => (items = l));
+    api
+      .library()
+      .then((l) => (items = l))
+      .catch(() => (items = []));
   });
   const shown = $derived((items ?? []).filter((i) => filter === "all" || i.metaType === filter));
 </script>

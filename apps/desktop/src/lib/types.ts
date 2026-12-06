@@ -81,7 +81,7 @@ export interface Stream {
   };
 }
 
-export type AddonResult<T> = { addonId: string; addonName: string } & (
+export type AddonResult<T> = { addonId: string; addonName: string; addonUrl?: string } & (
   | { status: "ok"; data: T }
   | { status: "err"; message: string }
 );
@@ -96,6 +96,8 @@ export interface Progress {
   positionSecs: number;
   durationSecs: number;
   updatedAt: number;
+  /** JSON of the last stream played (local only), for one-click resume. */
+  stream?: string | null;
 }
 
 export interface LibraryItem {
@@ -150,14 +152,45 @@ export interface ImportReport {
   addonsFailed: string[];
 }
 
+export type SourceMode = "auto" | "manual";
+export type QualityPref = "best" | "fhd" | "hd";
+
 export interface PlayerPrefs {
   audioLangs?: string;
   subLangs?: string;
   subScale?: number;
   hwdec?: boolean;
+  /** How a source is chosen when the person presses Watch. Default: auto. */
+  sourceMode?: SourceMode;
+  /** Picture the automatic mode aims for. Default: fhd (up to 1080p). */
+  quality?: QualityPref;
+}
+
+/** A ranked stream from automatic mode. */
+export interface Candidate {
+  stream: Stream;
+  addonUrl: string;
+  addonName: string;
+  score: number;
+  resolution: number;
+}
+
+export interface AddonsAccess {
+  editable: boolean;
+  locked: boolean;
+  isOwner: boolean;
+  ownerName: string;
 }
 
 export interface HomePrefs {
   /** Catalog keys (`transportUrl|type|id`) hidden from the home screen. */
   hidden?: string[];
+}
+
+export interface SyncInfo {
+  available: boolean;
+  email?: string | null;
+  lastSync?: number | null;
+  error?: string | null;
+  customUrl?: string | null;
 }

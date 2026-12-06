@@ -12,7 +12,7 @@
 </script>
 
 {#if art}
-  <span class="avatar art" style:--c={art.bg} style:--s={`${size}px`} aria-hidden="true">
+  <span class="avatar art" class:person={art.id.startsWith("p-")} style:--c={art.bg} style:--s={`${size}px`} aria-hidden="true">
     <svg viewBox="0 0 100 100" width={size} height={size}>{@html art.svg}</svg>
   </span>
 {:else}
@@ -41,5 +41,9 @@
   .art svg {
     display: block;
     transform: translateY(6%) scale(0.92);
+  }
+  /* People are busts: sit them on the bottom edge and a little closer. */
+  .person svg {
+    transform: translateY(4%) scale(1.12);
   }
 </style>

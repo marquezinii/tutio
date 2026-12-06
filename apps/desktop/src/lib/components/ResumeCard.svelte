@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import type { Progress } from "$lib/types";
-  import { formatTime } from "$lib/playback.svelte";
+  import { formatTime, resume } from "$lib/playback.svelte";
   import Icon from "./Icon.svelte";
 
   let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
@@ -21,7 +21,15 @@
 </script>
 
 <div class="wrap">
-<a class="card" {href} title={item.name}>
+<a
+  class="card"
+  {href}
+  title={item.name}
+  onclick={(e) => {
+    // Netflix-style: one click resumes; without a saved source it opens the title page.
+    if (resume(item)) e.preventDefault();
+  }}
+>
   <div class="art">
     {#if art && !failed}
       <img src={art} alt="" loading="lazy" decoding="async" class:poster={!item.background} onerror={() => (failed = true)} />

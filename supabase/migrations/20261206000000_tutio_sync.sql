@@ -13,6 +13,7 @@ create table public.profiles (
   uid        text not null check (char_length(uid) between 1 and 64),
   name       text not null check (char_length(name) between 1 and 48),
   color      text not null default '#8CA0C8' check (char_length(color) <= 16),
+  avatar     text check (char_length(avatar) <= 32),
   position   integer not null default 0,
   updated_at bigint not null,
   deleted    boolean not null default false,
@@ -81,6 +82,7 @@ create table public.settings (
   key        text not null check (char_length(key) <= 64),
   value      text not null check (char_length(value) <= 8000),
   updated_at bigint not null,
+  deleted    boolean not null default false,
   synced_at  timestamptz not null default now(),
   primary key (user_id, key)
 );
@@ -100,7 +102,9 @@ begin
   if tg_op = 'UPDATE' and new.updated_at < old.updated_at then
     return null; -- stale write from a device that was offline: keep the newer row
   end if;
-  new.synced_at := now();
+  -- clock_timestamp(), not now(): every row of a batch gets its own instant, so pulls page
+  -- cleanly (now() would stamp a whole 500-row batch with one value).
+  new.synced_at := clock_timestamp();
   return new;
 end $$;
 
@@ -118,28 +122,64 @@ begin
   end loop;
 end $$;
 
--- Abuse guard for the free tier: cap rows per account and table.
+-- Abuse guard for the free tier: per-account caps on live rows (first trigger argument;
+-- profiles match the app's limit of 8) and on all rows including deletion markers (second),
+-- so tombstones of past items never block new ones but can't grow without bound either.
+-- AFTER INSERT on purpose: an upsert that updates an existing row never fires it, so
+-- accounts at the cap can still edit their data.
 create or replace function public.tutio_row_cap() returns trigger
 language plpgsql set search_path = '' as $$
-declare n integer;
+declare live integer; total integer;
 begin
-  execute format('select count(*) from public.%I where user_id = $1', tg_table_name)
-    into n using new.user_id;
-  if n >= 20000 then
+  execute format(
+    'select count(*) filter (where not deleted), count(*) from public.%I where user_id = $1',
+    tg_table_name) into live, total using new.user_id;
+  if live > tg_argv[0]::integer or total > tg_argv[1]::integer then
     raise exception 'row limit reached for %', tg_table_name using errcode = 'P0001';
   end if;
-  return new;
+  return null;
 end $$;
 
-do $$
-declare t text;
+create trigger profiles_cap after insert on public.profiles
+  for each row execute function public.tutio_row_cap(8, 200);
+create trigger addons_cap after insert on public.addons
+  for each row execute function public.tutio_row_cap(200, 2000);
+create trigger settings_cap after insert on public.settings
+  for each row execute function public.tutio_row_cap(100, 200);
+create trigger library_cap after insert on public.library
+  for each row execute function public.tutio_row_cap(20000, 60000);
+create trigger progress_cap after insert on public.progress
+  for each row execute function public.tutio_row_cap(20000, 60000);
+create trigger watched_cap after insert on public.watched
+  for each row execute function public.tutio_row_cap(20000, 60000);
+
+-- Sign-up throttle used by the tutio-signup function (service role only): per address and
+-- overall per day, so nobody can mass-create accounts and fill the free database.
+create table public.tutio_signup_log (
+  ip text not null,
+  at timestamptz not null default now()
+);
+create index tutio_signup_log_at on public.tutio_signup_log (at);
+alter table public.tutio_signup_log enable row level security; -- no policies: API can't reach it
+
+create or replace function public.tutio_signup_allowed(p_ip text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare per_hour integer; per_day integer; all_day integer;
 begin
-  foreach t in array array['library','progress','watched'] loop
-    execute format(
-      'create trigger %I_cap before insert on public.%I
-         for each row execute function public.tutio_row_cap()', t, t);
-  end loop;
+  delete from public.tutio_signup_log where at < now() - interval '2 days';
+  select count(*) filter (where ip = p_ip and at > now() - interval '1 hour'),
+         count(*) filter (where ip = p_ip),
+         count(*)
+    into per_hour, per_day, all_day
+    from public.tutio_signup_log where at > now() - interval '1 day';
+  if per_hour >= 3 or per_day >= 10 or all_day >= 500 then
+    return false;
+  end if;
+  insert into public.tutio_signup_log (ip) values (p_ip);
+  return true;
 end $$;
+revoke all on function public.tutio_signup_allowed(text) from public, anon, authenticated;
+grant execute on function public.tutio_signup_allowed(text) to service_role;
 
 -- "Delete my account" from inside the app (data cascades with auth.users).
 create or replace function public.delete_my_account() returns void

@@ -21,7 +21,7 @@
         "minHeight": 600,
         "center": true,
         "decorations": false,
-        "transparent": true,
+        "transparent": false,
         "shadow": true,
         "backgroundColor": "#0D1019",
         "visible": true
@@ -65,6 +65,9 @@
       },
       "nsis": {
         "installMode": "currentUser",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp",
+        "installerIcon": "icons/icon.ico",
         "languages": [
           "English",
           "PortugueseBR",

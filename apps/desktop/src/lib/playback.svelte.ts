@@ -1,16 +1,76 @@
-import type { MetaPreview, Stream, Video } from "./types";
-  import { t } from "./i18n/index.svelte";
+import { goto } from "$app/navigation";
+import { api } from "./api";
+import type { MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
+import { t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
 
-/** What the player page should play next. Set by the detail page before navigating. */
+/** What the player page should play next. Set before navigating to /player. */
 export interface PlaybackRequest {
-  stream: Stream;
+  /** A specific link (picked by hand or saved). Absent: automatic mode picks one. */
+  stream?: Stream;
+  /** Addon that served `stream`, so its result counts toward that addon's history. */
+  addonUrl?: string;
+  addonName?: string;
+  /** Start at 0 even if there is saved progress ("Watch" next to "Resume"). */
+  fromStart?: boolean;
   meta: MetaPreview;
   video?: Video;
   videoId: string;
 }
 
 export const playback = $state<{ request: PlaybackRequest | null }>({ request: null });
+
+/** Source choice mode, loaded at startup and changed in Settings. */
+export const sourcePrefs = $state<{ mode: SourceMode }>({ mode: "auto" });
+
+export async function loadSourcePrefs() {
+  const p = await api.playerPrefs().catch(() => null);
+  sourcePrefs.mode = p?.sourceMode === "manual" ? "manual" : "auto";
+}
+
+/** Same identity the backend uses (`stream_key`), to skip links already tried. */
+export function streamKey(s: Stream): string {
+  if (s.infoHash) return `${s.infoHash.toLowerCase()}:${s.fileIdx ?? 4294967295}`;
+  return s.url ?? "";
+}
+
+function episodeOf(videoId: string): Video | undefined {
+  const parts = videoId.split(":");
+  return parts.length >= 3
+    ? { id: videoId, season: Number(parts[parts.length - 2]), episode: Number(parts[parts.length - 1]) }
+    : undefined;
+}
+
+/** Start playing right away; the player finds the best source itself. */
+export function playAuto(meta: MetaPreview, videoId: string, video?: Video, fromStart = false) {
+  playback.request = { meta, video: video ?? episodeOf(videoId), videoId, fromStart };
+  goto("/player");
+}
+
+/**
+ * Resume a "continue watching" entry: with the link it was last played from, or (automatic
+ * mode, e.g. progress that came from another device) with the best source found now.
+ * Returns false when the caller should show the sources list instead.
+ */
+export function resume(p: Progress): boolean {
+  let stream: Stream | undefined;
+  if (p.stream) {
+    try {
+      stream = JSON.parse(p.stream) as Stream;
+    } catch {
+      stream = undefined;
+    }
+  }
+  if (!stream && sourcePrefs.mode !== "auto") return false;
+  playback.request = {
+    stream,
+    meta: { id: p.metaId, type: p.metaType, name: p.name, poster: p.poster, background: p.background, genres: [] },
+    video: episodeOf(p.videoId),
+    videoId: p.videoId,
+  };
+  goto("/player");
+  return true;
+}
 
 export function formatTime(secs: number | null | undefined): string {
   if (secs == null || !Number.isFinite(secs) || secs < 0) return "0:00";

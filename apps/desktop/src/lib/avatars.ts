@@ -15,7 +15,7 @@ const cheeks = (y = 62, dx = 24, c = "#ff8fa3") =>
 const smile = (y = 64, w = 7, c = "#151821") =>
   `<path d="M${50 - w} ${y}q${w} ${w * 0.9} ${w * 2} 0" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`;
 
-export const AVATARS: AvatarArt[] = [
+const ANIMALS: AvatarArt[] = [
   {
     id: "cat",
     bg: "#f2b880",
@@ -140,6 +140,11 @@ export const AVATARS: AvatarArt[] = [
       <circle cx="44" cy="62" r="1.8" fill="#2c6b48"/><circle cx="56" cy="62" r="1.8" fill="#2c6b48"/>${smile(70, 9)}`,
   },
 ];
+
+import { PEOPLE } from "./avatars-people";
+
+/** People first, then the animal friends. */
+export const AVATARS: AvatarArt[] = [...PEOPLE, ...ANIMALS];
 
 export function avatarArt(id: string | null | undefined): AvatarArt | undefined {
   return id ? AVATARS.find((a) => a.id === id) : undefined;

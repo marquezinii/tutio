@@ -250,6 +250,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
                     position_secs: pos / 1000.0,
                     duration_secs: dur / 1000.0,
                     updated_at: updated,
+                    stream: None,
                 });
             }
             if completed {
@@ -429,6 +430,7 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
                 position_secs: offset / 1000.0,
                 duration_secs: duration / 1000.0,
                 updated_at: last,
+                stream: None,
             });
         }
         let flagged = n(state, "flaggedWatched").unwrap_or(0.0) > 0.0;

@@ -1,0 +1,49 @@
+// Creates a Tutio account with the address already confirmed, so sign-up works without
+// an email provider (Supabase's built-in mailer only reaches the project's own team).
+// The app then signs in with the normal password grant.
+//
+// Trade-off: without email confirmation an address can be registered by someone who doesn't
+// own it. Once the project has a real SMTP provider, switch the app to the standard
+// `auth/v1/signup` flow with confirmation and retire this function.
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function reply(status: number, body: Record<string, unknown>) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return reply(405, { code: "method_not_allowed" });
+  let email = "";
+  let password = "";
+  try {
+    const body = await req.json();
+    email = String(body.email ?? "").trim().toLowerCase();
+    password = String(body.password ?? "");
+  } catch {
+    return reply(400, { code: "bad_request" });
+  }
+  if (!EMAIL.test(email) || email.length > 254) return reply(400, { code: "invalid_email" });
+  if (password.length < 8 || password.length > 128) return reply(400, { code: "weak_password" });
+
+  // Throttle per client address and per day (see tutio_signup_allowed in the migration).
+  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
+  const { data: allowed, error: limitError } = await admin.rpc("tutio_signup_allowed", { p_ip: ip });
+  if (limitError) return reply(503, { code: "signup_failed" });
+  if (!allowed) return reply(429, { code: "too_many_signups" });
+
+  const { error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  if (error) {
+    const taken = /already|exists|registered/i.test(error.message);
+    return reply(taken ? 409 : 400, { code: taken ? "email_exists" : "signup_failed" });
+  }
+  return reply(200, { ok: true });
+});

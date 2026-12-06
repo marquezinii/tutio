@@ -128,7 +128,12 @@
   }
   .bar.bare {
     padding-left: 0;
-    background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
+    /* Strong enough that the window buttons stay readable over bright video. */
+    background: linear-gradient(rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.3) 70%, transparent);
+  }
+  .bar.bare .controls button {
+    color: #fff;
+    filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.8));
   }
   .brand {
     display: flex;

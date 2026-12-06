@@ -32,11 +32,13 @@ pub async fn addons_list(state: Shared<'_>) -> CmdResult<Vec<Addon>> {
 
 #[tauri::command]
 pub async fn addon_install(state: Shared<'_>, url: String) -> CmdResult<Addon> {
+    state.check_addons_editable()?;
     state.install_addon(&url).await.map_err(err)
 }
 
 #[tauri::command]
 pub async fn addon_remove(state: Shared<'_>, transport_url: String) -> CmdResult<()> {
+    state.check_addons_editable()?;
     state
         .store
         .lock()
@@ -57,6 +59,7 @@ pub async fn addon_set_enabled(
     transport_url: String,
     enabled: bool,
 ) -> CmdResult<()> {
+    state.check_addons_editable()?;
     state
         .store
         .lock()
@@ -68,6 +71,7 @@ pub async fn addon_set_enabled(
 
 #[tauri::command]
 pub async fn addons_reorder(state: Shared<'_>, transport_urls: Vec<String>) -> CmdResult<()> {
+    state.check_addons_editable()?;
     state
         .store
         .lock()
@@ -77,6 +81,43 @@ pub async fn addons_reorder(state: Shared<'_>, transport_urls: Vec<String>) -> C
     state.reload_addons().await.map_err(err)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonsAccess {
+    /// This profile may install/remove/reorder addons.
+    editable: bool,
+    /// The owner turned on the family lock.
+    locked: bool,
+    is_owner: bool,
+    owner_name: String,
+}
+
+#[tauri::command]
+pub fn addons_editable(state: Shared<'_>) -> AddonsAccess {
+    let is_owner = state.is_owner_profile();
+    let (locked, owner_name) = {
+        let st = state.store.lock().unwrap();
+        let locked = st
+            .setting(crate::state::ADDONS_LOCKED)
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == "1");
+        let owner = st
+            .profiles()
+            .ok()
+            .and_then(|ps| ps.into_iter().min_by_key(|p| p.id))
+            .map(|p| p.name)
+            .unwrap_or_default();
+        (locked, owner)
+    };
+    AddonsAccess {
+        editable: !locked || is_owner,
+        locked,
+        is_owner,
+        owner_name,
+    }
+}
+
 // ---- browsing -----------------------------------------------------------------
 
 #[tauri::command]
@@ -84,8 +125,48 @@ pub async fn board(state: Shared<'_>) -> CmdResult<Vec<CatalogRef>> {
     Ok(aggregate::board_catalogs(&state.enabled_addons().await))
 }
 
+/// Serve the last good response at once and refresh it in the background when it is
+/// older than `max_age` seconds; fetch synchronously only when nothing is cached yet.
+/// This is what lets the home screen paint full rows the instant the app opens.
+async fn cached_json<T, F, Fut>(
+    app: &AppHandle,
+    key: String,
+    max_age: i64,
+    fetch: F,
+) -> anyhow::Result<T>
+where
+    T: Serialize + serde::de::DeserializeOwned + Send + 'static,
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = anyhow::Result<T>> + Send + 'static,
+{
+    let state = app.state::<crate::state::AppState>();
+    let hit = state.store.lock().unwrap().cache_get(&key).ok().flatten();
+    if let Some((json, age)) = hit
+        && let Ok(value) = serde_json::from_str::<T>(&json)
+    {
+        if age > max_age {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Ok(fresh) = fetch().await
+                    && let Ok(json) = serde_json::to_string(&fresh)
+                {
+                    let state = app.state::<crate::state::AppState>();
+                    let _ = state.store.lock().unwrap().cache_put(&key, &json);
+                }
+            });
+        }
+        return Ok(value);
+    }
+    let fresh = fetch().await?;
+    if let Ok(json) = serde_json::to_string(&fresh) {
+        let _ = state.store.lock().unwrap().cache_put(&key, &json);
+    }
+    Ok(fresh)
+}
+
 #[tauri::command]
 pub async fn catalog(
+    app: AppHandle,
     state: Shared<'_>,
     transport_url: String,
     kind: String,
@@ -101,26 +182,137 @@ pub async fn catalog(
         .find(|a| a.transport_url == transport_url)
         .cloned()
         .ok_or("addon is not installed")?;
-    let skip = skip.filter(|s| *s > 0).map(|s| s.to_string());
-    let mut extra: Vec<(&str, &str)> = Vec::new();
-    if let Some(g) = genre.as_deref() {
-        extra.push(("genre", g));
+    let skip = skip.filter(|s| *s > 0);
+    let key = format!(
+        "catalog|{transport_url}|{kind}|{id}|{}|{}",
+        skip.unwrap_or(0),
+        genre.as_deref().unwrap_or("")
+    );
+    let client = state.client.clone();
+    cached_json(&app, key, 15 * 60, move || async move {
+        let skip = skip.map(|s| s.to_string());
+        let mut extra: Vec<(&str, &str)> = Vec::new();
+        if let Some(g) = genre.as_deref() {
+            extra.push(("genre", g));
+        }
+        if let Some(s) = skip.as_deref() {
+            extra.push(("skip", s));
+        }
+        Ok(client.catalog(&addon, &kind, &id, &extra).await?)
+    })
+    .await
+    .map_err(err)
+}
+
+#[tauri::command]
+pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -> CmdResult<Meta> {
+    let addons = state.enabled_addons().await;
+    let order: Vec<&str> = addons.iter().map(|a| a.transport_url.as_str()).collect();
+    // The key includes the addon order so reordering add-ons changes which metadata wins.
+    let key = format!("meta|{kind}|{id}|{}", order.join(","));
+    let client = state.client.clone();
+    cached_json(&app, key, 6 * 3600, move || async move {
+        Ok(aggregate::first_meta(&client, &addons, &kind, &id).await?)
+    })
+    .await
+    .map_err(err)
+}
+
+/// Called by the UI once the home screen has painted: logs time since process start.
+#[tauri::command]
+pub fn app_ready(stage: String) {
+    let ms = crate::STARTED
+        .get()
+        .map(|t| t.elapsed().as_millis())
+        .unwrap_or(0);
+    tracing::info!(%stage, ms, "startup");
+    if let Some(path) = std::env::var_os("TUTIO_TRACE_STARTUP") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{stage} {ms}");
+        }
     }
-    if let Some(s) = skip.as_deref() {
-        extra.push(("skip", s));
+}
+
+/// Automatic mode: every addon's streams for `id`, ranked best-first for this person and
+/// device. Links in `exclude` (already tried) are left out.
+#[tauri::command]
+pub async fn auto_sources(
+    state: Shared<'_>,
+    kind: String,
+    id: String,
+    exclude: Option<Vec<String>>,
+) -> CmdResult<Vec<tutio_core::autopick::Candidate>> {
+    use std::time::Duration;
+    use tutio_core::autopick;
+    let addons = state.enabled_addons().await;
+    let found = autopick::gather(
+        &state.client,
+        &addons,
+        &kind,
+        &id,
+        Duration::from_millis(2500),
+        Duration::from_secs(12),
+    )
+    .await;
+    let quality = player_prefs(&state).quality.unwrap_or_default();
+    let (stats, language) = {
+        let st = state.store.lock().unwrap();
+        (
+            st.source_stats().unwrap_or_default(),
+            st.setting("language").ok().flatten().unwrap_or_default(),
+        )
+    };
+    let prefs = autopick::Prefs::for_language(quality, &language);
+    let exclude = exclude.unwrap_or_default();
+    Ok(autopick::rank(&found, &stats, &prefs)
+        .into_iter()
+        .filter(|c| !exclude.iter().any(|e| stream_key(&c.stream) == *e))
+        .take(12)
+        .collect())
+}
+
+/// Stable identity of a link, so the player can tell the backend which ones it already tried.
+fn stream_key(s: &Stream) -> String {
+    match s.source() {
+        StreamSource::Torrent {
+            info_hash,
+            file_idx,
+        } => format!(
+            "{}:{}",
+            info_hash.to_lowercase(),
+            file_idx.unwrap_or(u32::MAX)
+        ),
+        StreamSource::Magnet(m) | StreamSource::Http(m) => m.to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// The player reports how each attempt went; this is what makes automatic mode learn.
+#[tauri::command]
+pub fn source_report(state: Shared<'_>, addon_url: String, ok: bool, ms: u64) -> CmdResult<()> {
+    if addon_url.is_empty() {
+        return Ok(());
     }
     state
-        .client
-        .catalog(&addon, &kind, &id, &extra)
-        .await
+        .store
+        .lock()
+        .unwrap()
+        .record_source(&addon_url, ok, ms)
         .map_err(err)
 }
 
 #[tauri::command]
-pub async fn meta(state: Shared<'_>, kind: String, id: String) -> CmdResult<Meta> {
-    let addons = state.enabled_addons().await;
-    aggregate::first_meta(&state.client, &addons, &kind, &id)
-        .await
+pub fn source_stats_clear(state: Shared<'_>) -> CmdResult<()> {
+    state
+        .store
+        .lock()
+        .unwrap()
+        .clear_source_stats()
         .map_err(err)
 }
 
@@ -357,6 +549,10 @@ pub fn setting_get(state: Shared<'_>, key: String) -> CmdResult<Option<String>> 
 
 #[tauri::command]
 pub fn setting_set(state: Shared<'_>, key: String, value: String) -> CmdResult<()> {
+    // Account-wide choices (synced to the whole family) belong to the owner profile.
+    if key.starts_with(tutio_core::sync::ACCOUNT_PREFIX) && !state.is_owner_profile() {
+        return Err("owner_only".into());
+    }
     state
         .store
         .lock()
@@ -457,6 +653,10 @@ async fn apply_import(
         }
     }
 
+    // A locked family setup keeps its addons; the history still comes in.
+    if state.check_addons_editable().is_err() {
+        urls.clear();
+    }
     let installed: Vec<String> = state
         .addons
         .read()
@@ -568,7 +768,7 @@ pub async fn backup_import(
     {
         let store = state.store.lock().unwrap();
         for (k, v) in &backup.settings {
-            if k != "active_profile" {
+            if !tutio_core::store::is_device_secret(k) {
                 store.set_setting(k, v).map_err(err)?;
             }
         }
@@ -648,6 +848,19 @@ struct PlayerPrefs {
     sub_langs: Option<String>,
     sub_scale: Option<f64>,
     hwdec: Option<bool>,
+    quality: Option<tutio_core::autopick::Quality>,
+}
+
+fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
+    state
+        .store
+        .lock()
+        .unwrap()
+        .setting("player")
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default()
 }
 
 /// Audio/subtitle preference list that follows the app language when the person set none.
@@ -662,15 +875,7 @@ fn default_langs(language: &str) -> &'static str {
 }
 
 fn apply_player_prefs(state: &Shared<'_>, player: &tutio_player::Player) {
-    let prefs: PlayerPrefs = state
-        .store
-        .lock()
-        .unwrap()
-        .setting("player")
-        .ok()
-        .flatten()
-        .and_then(|v| serde_json::from_str(&v).ok())
-        .unwrap_or_default();
+    let prefs = player_prefs(state);
     let language = state
         .store
         .lock()
@@ -709,6 +914,8 @@ pub async fn play(
     state: Shared<'_>,
     request: PlayRequest,
 ) -> CmdResult<PlaybackInfo> {
+    use std::sync::atomic::Ordering;
+    let generation = state.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
     release_torrent(&state).await;
     let stream = &request.stream;
 
@@ -747,6 +954,17 @@ pub async fn play(
         StreamSource::External(url) => return Err(format!("external link: {url}")),
         StreamSource::Unsupported => return Err("no_playable_source".into()),
     };
+    if state.play_gen.load(Ordering::SeqCst) != generation {
+        // The player moved on while this source was connecting (skipped or stopped). The same
+        // torrent may be feeding the newer attempt (season packs), so leave that one open.
+        let in_use = state.active_torrent.lock().unwrap().clone();
+        if let (Some(hash), Some(engine)) = (&info_hash, state.engine.get())
+            && in_use.as_deref() != Some(hash.as_str())
+        {
+            let _ = engine.close(hash).await;
+        }
+        return Err("cancelled".into());
+    }
     *state.active_torrent.lock().unwrap() = info_hash.clone();
 
     let player = state.player(&app).map_err(err)?;
@@ -754,6 +972,9 @@ pub async fn play(
         .set_property("http-header-fields", &header_fields(stream))
         .map_err(err)?;
     apply_player_prefs(&state, &player);
+    // mpv carries `pause` over from the previous file (and keep-open pauses at the end), so a
+    // new title would otherwise open frozen on its first frame.
+    let _ = player.set_property("pause", "no");
     player.load(&url, request.resume_at).map_err(err)?;
     for sub in &stream.subtitles {
         let _ = player.command(&["sub-add", &sub.url, "auto", &sub.lang, &sub.lang]);
@@ -781,12 +1002,19 @@ pub fn player_set(app: AppHandle, state: Shared<'_>, name: String, value: String
 }
 
 #[tauri::command]
-pub async fn player_stop(state: Shared<'_>) -> CmdResult<()> {
+pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
+    state
+        .play_gen
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let player = state.player.lock().unwrap().clone();
     if let Some(player) = player {
         player.command(&["stop"]).map_err(err)?;
     }
     release_torrent(&state).await;
+    // Leaving the player is when "where I stopped" matters most to other devices.
+    if state.sync_session.lock().unwrap().is_some() {
+        spawn_sync(&app);
+    }
     Ok(())
 }
 
@@ -850,4 +1078,243 @@ pub async fn update_install(app: AppHandle, state: Shared<'_>) -> CmdResult<()> 
         .await
         .map_err(err)?;
     app.restart();
+}
+
+// ---- cloud sync -----------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncInfo {
+    /// A backend is configured (official build or self-hosted).
+    available: bool,
+    email: Option<String>,
+    last_sync: Option<i64>,
+    error: Option<String>,
+    /// Self-hosted backend URL, when one is set.
+    custom_url: Option<String>,
+}
+
+#[tauri::command]
+pub fn sync_status(state: Shared<'_>) -> SyncInfo {
+    // One lock at a time: holding several here could deadlock with `save_session`.
+    let status = state.sync_status.lock().unwrap().clone();
+    let available = state.cloud.lock().unwrap().is_some();
+    let email = state
+        .sync_session
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|s| s.email.clone());
+    let custom_url = state
+        .store
+        .lock()
+        .unwrap()
+        .setting("sync.url")
+        .ok()
+        .flatten()
+        .filter(|u| !u.is_empty());
+    SyncInfo {
+        available,
+        email,
+        last_sync: status.last_sync,
+        error: status.error,
+        custom_url,
+    }
+}
+
+fn save_session(state: &crate::state::AppState, session: Option<&tutio_core::sync::Session>) {
+    let store = state.store.lock().unwrap();
+    let value = session
+        .and_then(|s| serde_json::to_string(s).ok())
+        .unwrap_or_default();
+    let _ = store.set_setting("sync.session", &value);
+    *state.sync_session.lock().unwrap() = session.cloned();
+}
+
+/// One full sync cycle (refreshing the session if needed). Safe to call from anywhere:
+/// cycles are serialised and failures are recorded, never thrown at the UI loop.
+pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncReport> {
+    let state = app.state::<crate::state::AppState>();
+    let _guard = state.sync_lock.lock().await;
+    let cloud = state
+        .cloud
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("sync_unavailable"))?;
+    let mut session = state
+        .sync_session
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("sync_signed_out"))?;
+    let http = state.client.http().clone();
+    if session.needs_refresh() {
+        match cloud.refresh(&http, &session).await {
+            Ok(fresh) => {
+                session = fresh;
+                save_session(&state, Some(&session));
+            }
+            Err(e) => {
+                state.sync_status.lock().unwrap().error = Some(e.to_string());
+                return Err(e.into());
+            }
+        }
+    }
+    let result = tutio_core::sync::sync_once(&http, &cloud, &session, &state.store).await;
+    match result {
+        Ok((report, _changes, wanted)) => {
+            // Add-ons installed on another device: fetch their manifests here.
+            let mut installed = 0;
+            for row in &wanted {
+                if let Ok(addon) = state.client.install(&row.transport_url).await {
+                    let store = state.store.lock().unwrap();
+                    let _ = store.upsert_addon(&addon);
+                    let _ = store.adopt_synced_addon(row);
+                    installed += 1;
+                }
+            }
+            let _ = state.reload_addons().await;
+            let switched = state.ensure_active_profile();
+            {
+                let mut status = state.sync_status.lock().unwrap();
+                status.last_sync = Some(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or_default(),
+                );
+                status.error = None;
+            }
+            if report.pulled > 0 || installed > 0 || switched {
+                let _ = app.emit("sync-changed", report);
+            }
+            Ok(report)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "sync failed");
+            state.sync_status.lock().unwrap().error = Some(e.to_string());
+            Err(e.into())
+        }
+    }
+}
+
+/// Kick a sync in the background (after playback, sign-in, ...).
+pub fn spawn_sync(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = run_sync(&app).await;
+    });
+}
+
+async fn start_session(
+    app: &AppHandle,
+    state: &Shared<'_>,
+    session: tutio_core::sync::Session,
+) -> CmdResult<SyncInfo> {
+    // Upload everything this device has; the pull merges in what the account already holds.
+    state.store.lock().unwrap().mark_all_dirty().map_err(err)?;
+    save_session(state, Some(&session));
+    let _ = run_sync(app).await;
+    Ok(sync_status(state.clone()))
+}
+
+#[tauri::command]
+pub async fn sync_sign_up(
+    app: AppHandle,
+    state: Shared<'_>,
+    email: String,
+    password: String,
+) -> CmdResult<SyncInfo> {
+    let cloud = state
+        .cloud
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("sync_unavailable")?;
+    let http = state.client.http().clone();
+    let session = cloud
+        .sign_up(&http, email.trim(), &password)
+        .await
+        .map_err(err)?;
+    start_session(&app, &state, session).await
+}
+
+#[tauri::command]
+pub async fn sync_sign_in(
+    app: AppHandle,
+    state: Shared<'_>,
+    email: String,
+    password: String,
+) -> CmdResult<SyncInfo> {
+    let cloud = state
+        .cloud
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("sync_unavailable")?;
+    let http = state.client.http().clone();
+    let session = cloud
+        .sign_in(&http, email.trim(), &password)
+        .await
+        .map_err(err)?;
+    start_session(&app, &state, session).await
+}
+
+#[tauri::command]
+pub async fn sync_now(app: AppHandle) -> CmdResult<tutio_core::sync::SyncReport> {
+    run_sync(&app).await.map_err(err)
+}
+
+/// Stop syncing on this device. Local data stays; the account keeps its copy.
+#[tauri::command]
+pub async fn sync_sign_out(state: Shared<'_>) -> CmdResult<()> {
+    let cloud = state.cloud.lock().unwrap().clone();
+    let session = state.sync_session.lock().unwrap().clone();
+    if let (Some(c), Some(s)) = (cloud, session) {
+        c.sign_out(&state.client.http().clone(), &s).await;
+    }
+    save_session(&state, None);
+    *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
+    Ok(())
+}
+
+/// Delete the cloud account and its data. Local data on this device is kept.
+#[tauri::command]
+pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
+    let cloud = state
+        .cloud
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("sync_unavailable")?;
+    let session = state
+        .sync_session
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("sync_signed_out")?;
+    let http = state.client.http().clone();
+    let session = if session.needs_refresh() {
+        cloud.refresh(&http, &session).await.map_err(err)?
+    } else {
+        session
+    };
+    cloud.delete_account(&http, &session).await.map_err(err)?;
+    save_session(&state, None);
+    *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
+    Ok(())
+}
+
+/// Point sync at a self-hosted Supabase (empty values go back to the official backend).
+#[tauri::command]
+pub fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<SyncInfo> {
+    {
+        let store = state.store.lock().unwrap();
+        store.set_setting("sync.url", url.trim()).map_err(err)?;
+        store.set_setting("sync.key", key.trim()).map_err(err)?;
+        *state.cloud.lock().unwrap() = crate::state::cloud_config(&store);
+    }
+    save_session(&state, None);
+    Ok(sync_status(state))
 }

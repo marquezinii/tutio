@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  // Report the launch time once, the first time Home has its hero.
+  let reported = false;
+</script>
+
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { api, listen } from "$lib/api";
@@ -15,8 +20,8 @@
 
   async function load() {
     const [all, cw, home] = await Promise.all([
-      api.board(),
-      api.continueWatching(),
+      api.board().catch(() => [] as CatalogRef[]),
+      api.continueWatching().catch(() => [] as Progress[]),
       api.homePrefs().catch(() => ({ hidden: [] as string[] })),
     ]);
     const hidden = new Set(home.hidden ?? []);
@@ -29,6 +34,10 @@
       const wide = items.filter((m) => m.background).slice(0, 6);
       if (wide.length) {
         featured = wide;
+        if (!reported) {
+          reported = true;
+          requestAnimationFrame(() => api.appReady("home"));
+        }
         break;
       }
     }
@@ -54,8 +63,11 @@
     load();
     // The default addon is installed in the background on first launch.
     const off = listen("addons-changed", load);
+    // Another device changed progress, library or add-ons: refresh the rows.
+    const offSync = listen("sync-changed", load);
     return () => {
       off.then((f) => f());
+      offSync.then((f) => f());
     };
   });
 </script>

@@ -20,9 +20,17 @@
     i === index || i === (index + 1) % items.length || i === (index - 1 + items.length) % items.length;
 
   $effect(() => {
-    api.library().then((l) => {
-      saved = Object.fromEntries(l.map((x) => [x.metaId, true]));
-    });
+    api
+      .library()
+      .then((l) => {
+        saved = Object.fromEntries(l.map((x) => [x.metaId, true]));
+      })
+      .catch(() => {});
+  });
+
+  // A refresh (sync, add-on change) can shorten the list under the current slide.
+  $effect(() => {
+    if (index >= items.length && items.length) index = 0;
   });
 
   // Pause the rotation while the window is hidden, so it never burns cycles in the tray.

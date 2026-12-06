@@ -2,6 +2,9 @@ import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event";
 import type {
   Addon,
+  AddonsAccess,
+  Candidate,
+  SyncInfo,
   HomePrefs,
   ImportPreview,
   ImportReport,
@@ -93,6 +96,14 @@ export const api = {
   homePrefs: async () => JSON.parse((await invoke<string | null>("setting_get", { key: "home" })) ?? "{}") as HomePrefs,
   saveHomePrefs: (p: HomePrefs) => invoke<void>("setting_set", { key: "home", value: JSON.stringify(p) }),
 
+  syncStatus: () => invoke<SyncInfo>("sync_status"),
+  syncSignUp: (email: string, password: string) => invoke<SyncInfo>("sync_sign_up", { email, password }),
+  syncSignIn: (email: string, password: string) => invoke<SyncInfo>("sync_sign_in", { email, password }),
+  syncSignOut: () => invoke<void>("sync_sign_out"),
+  syncNow: () => invoke<{ pulled: number; pushed: number }>("sync_now"),
+  syncDeleteAccount: () => invoke<void>("sync_delete_account"),
+  syncConfigure: (url: string, key: string) => invoke<SyncInfo>("sync_configure", { url, key }),
+  appReady: (stage: string) => invoke<void>("app_ready", { stage }).catch(() => {}),
   updateCheck: () =>
     invoke<{ version: string; currentVersion: string; notes?: string | null } | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),
@@ -134,6 +145,13 @@ export const api = {
     channel.onmessage = onResult;
     return invoke<number>("streams", { kind: type, id, onResult: channel });
   },
+  /** Automatic mode: every addon's links for `id`, best first. */
+  autoSources: (type: string, id: string, exclude: string[] = []) =>
+    invoke<Candidate[]>("auto_sources", { kind: type, id, exclude }),
+  sourceReport: (addonUrl: string, ok: boolean, ms = 0) =>
+    invoke<void>("source_report", { addonUrl, ok, ms: Math.max(0, Math.round(ms)) }).catch(() => {}),
+  clearSourceStats: () => invoke<void>("source_stats_clear"),
+  addonsAccess: () => invoke<AddonsAccess>("addons_editable"),
   search: (query: string) =>
     invoke<{ catalog: CatalogRef; result: AddonResult<MetaPreview[]> }[]>("search", { query }),
 

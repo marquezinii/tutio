@@ -2,17 +2,32 @@
   import { errorText, t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
   import Icon from "$lib/components/Icon.svelte";
-  import type { Addon } from "$lib/types";
+  import type { Addon, AddonsAccess } from "$lib/types";
 
   let addons = $state<Addon[]>([]);
   let url = $state("");
   let busy = $state(false);
   let error = $state<string | null>(null);
+  let access = $state<AddonsAccess | null>(null);
+  // Removing needs a second click: the URL often holds a personal key that is hard to find again.
+  let armed = $state<string | null>(null);
+  const editable = $derived(access?.editable ?? true);
 
-  const load = () => api.addons().then((a) => (addons = a));
+  const load = () => api.addons().then((a) => (addons = a)).catch((e) => (error = String(e)));
   $effect(() => {
     load();
+    api.addonsAccess().then((a) => (access = a)).catch(() => {});
   });
+
+  async function attempt(work: () => Promise<unknown>) {
+    error = null;
+    try {
+      await work();
+    } catch (e) {
+      error = String(e);
+    }
+    await load();
+  }
 
   async function install(e: SubmitEvent) {
     e.preventDefault();
@@ -30,23 +45,27 @@
     }
   }
 
-  async function remove(a: Addon) {
-    await api.removeAddon(a.transportUrl);
-    await load();
+  function remove(a: Addon) {
+    if (armed !== a.transportUrl) {
+      armed = a.transportUrl;
+      return;
+    }
+    armed = null;
+    attempt(() => api.removeAddon(a.transportUrl));
   }
 
-  async function toggle(a: Addon) {
-    await api.setAddonEnabled(a.transportUrl, !a.enabled);
-    await load();
-  }
+  const toggle = (a: Addon) => attempt(() => api.setAddonEnabled(a.transportUrl, !a.enabled));
 
-  async function move(i: number, dir: -1 | 1) {
+  function move(i: number, dir: -1 | 1) {
     const j = i + dir;
     if (j < 0 || j >= addons.length) return;
     const next = [...addons];
     [next[i], next[j]] = [next[j], next[i]];
-    addons = next; // instant feedback, then persist
-    await api.reorderAddons(next.map((a) => a.transportUrl));
+    addons = next; // instant feedback, then persist (reloads the real order on failure)
+    api.reorderAddons(next.map((a) => a.transportUrl)).catch((e) => {
+      error = String(e);
+      load();
+    });
   }
 </script>
 
@@ -56,17 +75,22 @@
     {t("addons.lead")} <a class="inline" href="/import">{t("addons.importLink")}</a>
   </p>
 
+  {#if !editable && access}
+    <p class="locked"><Icon name="check" size={16} />{t("addons.lockedBy", { owner: access.ownerName })}</p>
+  {:else}
   <form onsubmit={install}>
-    <input class="field" placeholder="https://exemplo.com/manifest.json" bind:value={url} disabled={busy} />
+    <input class="field" placeholder="https://example.com/manifest.json" bind:value={url} disabled={busy} />
     <button class="btn primary" disabled={busy}>
       <Icon name="plus" size={18} />{busy ? t("addons.installing") : t("addons.install")}
     </button>
   </form>
-  {#if error}<p class="err">{errorText(error)}</p>{/if}
+  {/if}
+  {#if error}<p class="err" role="alert">{errorText(error)}</p>{/if}
 
   <ul>
     {#each addons as a, i (a.transportUrl)}
       <li class:off={!a.enabled}>
+        {#if editable}
         <div class="order">
           <button class="icon-btn mini" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t("addons.moveUp", { name: a.manifest.name })}>
             <Icon name="left" size={16} />
@@ -75,6 +99,7 @@
             <Icon name="right" size={16} />
           </button>
         </div>
+        {/if}
         <div class="logo">
           {#if a.manifest.logo}
             <img src={a.manifest.logo} alt="" loading="lazy" />
@@ -86,17 +111,26 @@
           <div class="name">{a.manifest.name} <span class="muted">v{a.manifest.version}</span></div>
           {#if a.manifest.description}<div class="muted desc">{a.manifest.description}</div>{/if}
           <div class="tags">
-            {#each a.manifest.types as t (t)}<span>{t}</span>{/each}
+            {#each a.manifest.types as ty (ty)}<span>{ty}</span>{/each}
             {#if a.manifest.behaviorHints.p2p}<span>p2p</span>{/if}
           </div>
         </div>
+        {#if editable}
         <label class="switch" title={a.enabled ? t("addons.enabled") : t("addons.disabled")}>
           <input type="checkbox" checked={a.enabled} onchange={() => toggle(a)} aria-label={t("addons.enable", { name: a.manifest.name })} />
           <span class="track" aria-hidden="true"></span>
         </label>
-        <button class="icon-btn" onclick={() => remove(a)} aria-label={t("addons.removeNamed", { name: a.manifest.name })} title={t("common.remove")}>
+        <button
+          class="icon-btn"
+          class:armed={armed === a.transportUrl}
+          onclick={() => remove(a)}
+          onblur={() => armed === a.transportUrl && (armed = null)}
+          aria-label={armed === a.transportUrl ? t("addons.confirmRemove", { name: a.manifest.name }) : t("addons.removeNamed", { name: a.manifest.name })}
+          title={armed === a.transportUrl ? t("addons.confirmRemove", { name: a.manifest.name }) : t("common.remove")}
+        >
           <Icon name="trash" size={18} />
         </button>
+        {/if}
       </li>
     {/each}
   </ul>
@@ -105,6 +139,20 @@
 <style>
   .addons {
     max-width: 900px;
+  }
+  .locked {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 16px;
+    border-radius: var(--radius-m);
+    background: var(--ink-2);
+    color: var(--slate);
+    margin: 0 0 20px;
+  }
+  .icon-btn.armed {
+    background: rgba(240, 122, 122, 0.2);
+    color: var(--danger);
   }
   .lead {
     margin: -12px 0 24px;
