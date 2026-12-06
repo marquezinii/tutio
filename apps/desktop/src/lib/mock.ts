@@ -164,6 +164,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return null;
     case "sync_status":
       return { available: true, email: settings.get("mock.email") ?? null, lastSync: null, error: null };
+    case "sync_request_reset":
+      return null;
+    case "sync_reset_password":
+      if (String(args.code).trim() !== "123456") throw new Error("sync_code_invalid");
+    // falls through: a right code signs in
     case "sync_sign_in":
     case "sync_sign_up":
       settings.set("mock.email", String(args.email));

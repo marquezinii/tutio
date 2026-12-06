@@ -4,6 +4,7 @@
   import { errorText, t } from "$lib/i18n/index.svelte";
   import { loadProfiles } from "$lib/session.svelte";
   import type { CatalogRef, MetaPreview } from "$lib/types";
+  import LegalNote from "./LegalNote.svelte";
   import ResetPassword from "./ResetPassword.svelte";
 
   /**
@@ -137,6 +138,7 @@
         />
         {#if step === "signUp"}<small>{t("sync.passwordHint")}</small>{/if}
         {#if error}<p class="err" role="alert">{error}</p>{/if}
+        {#if step === "signUp"}<LegalNote />{/if}
         <div class="actions">
           <button class="btn primary big" disabled={busy || !email || !password}>
             {busy ? t("sync.syncing") : step === "signIn" ? t("sync.signIn") : t("sync.signUp")}

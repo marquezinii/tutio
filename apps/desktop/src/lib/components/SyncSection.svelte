@@ -4,6 +4,7 @@
   import { loadProfiles } from "$lib/session.svelte";
   import type { SyncInfo } from "$lib/types";
   import Icon from "./Icon.svelte";
+  import LegalNote from "./LegalNote.svelte";
   import ResetPassword from "./ResetPassword.svelte";
 
   let info = $state<SyncInfo | null>(null);
@@ -149,6 +150,7 @@
       />
       {#if mode === "signUp"}<small class="muted">{t("sync.passwordHint")}</small>{/if}
       {#if error}<p class="err" role="alert">{error}</p>{/if}
+      {#if mode === "signUp"}<LegalNote />{/if}
       <div class="row">
         <button class="btn primary" disabled={busy || !email || !password}>
           {busy ? t("sync.syncing") : mode === "signIn" ? t("sync.signIn") : t("sync.signUp")}
