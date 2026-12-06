@@ -57,7 +57,7 @@ Instalador de uns 35 MB, cerca de 160 MB de RAM navegando, e abre direto na tela
 
 <p align="center">
   <img src="docs/screenshots/detail.png" alt="Página do título" width="440" />
-  <img src="docs/screenshots/profiles.png" alt="Quem está assistindo" width="440" />
+  <img src="docs/screenshots/player.png" alt="Player" width="440" />
 </p>
 
 ## Recursos

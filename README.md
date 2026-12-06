@@ -57,7 +57,7 @@ installer and around 160 MB of RAM while browsing, and it opens straight into yo
 
 <p align="center">
   <img src="docs/screenshots/detail.png" alt="Title page" width="440" />
-  <img src="docs/screenshots/profiles.png" alt="Who's watching" width="440" />
+  <img src="docs/screenshots/player.png" alt="Player" width="440" />
 </p>
 
 ## Features
