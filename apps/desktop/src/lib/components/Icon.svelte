@@ -1,0 +1,43 @@
+<script lang="ts">
+  // Minimal inline icon set (24px grid, stroke-based) — no icon font, no extra requests.
+  const paths: Record<string, string> = {
+    home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
+    search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm9 16-4.2-4.2",
+    library: "M5 4h4v16H5zM13 4l4 1 3 15-4 1z",
+    addons: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM16.5 13v7M13 16.5h7",
+    settings:
+      "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm8 3-2-1 .3-2.2-1.6-1.6L14.5 7.5 13.5 5.5h-3L9.5 7.5 7.3 7.2 5.7 8.8 6 11l-2 1 2 1-.3 2.2 1.6 1.6 2.2-.3 1 2h3l1-2 2.2.3 1.6-1.6L18 13z",
+    play: "M7 4.5v15l13-7.5z",
+    pause: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z",
+    back: "M15 5l-7 7 7 7",
+    close: "M6 6l12 12M18 6 6 18",
+    minimize: "M6 12h12",
+    maximize: "M6 6h12v12H6z",
+    plus: "M12 5v14M5 12h14",
+    check: "M5 12.5l4.5 4.5L19 7",
+    trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13",
+    volume: "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11",
+    mute: "M4 9v6h4l5 4V5L8 9zM16 9l5 6M21 9l-5 6",
+    fullscreen: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+    subtitles: "M3 6h18v12H3zM7 12h4M13 12h4M7 15h7",
+    forward: "M13 6l6 6-6 6M5 6l6 6-6 6",
+    rewind: "M11 6l-6 6 6 6M19 6l-6 6 6 6",
+    star: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z",
+    bolt: "M13 3 5 14h6l-1 7 8-11h-6z",
+  };
+  let { name, size = 20, fill = false }: { name: string; size?: number; fill?: boolean } = $props();
+</script>
+
+<svg
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill={fill ? "currentColor" : "none"}
+  stroke="currentColor"
+  stroke-width="1.8"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+>
+  <path d={paths[name] ?? ""} />
+</svg>

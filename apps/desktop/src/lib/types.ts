@@ -1,0 +1,118 @@
+// Mirrors of the Rust types in crates/tutio-core (serde camelCase).
+
+export interface Manifest {
+  id: string;
+  version: string;
+  name: string;
+  description?: string | null;
+  logo?: string | null;
+  types: string[];
+  catalogs: { type: string; id: string; name?: string | null }[];
+  behaviorHints: { adult: boolean; p2p: boolean; configurable: boolean };
+}
+
+export interface Addon {
+  transportUrl: string;
+  manifest: Manifest;
+}
+
+export interface CatalogRef {
+  transportUrl: string;
+  addonName: string;
+  type: string;
+  id: string;
+  name: string;
+}
+
+export interface MetaPreview {
+  id: string;
+  type: string;
+  name: string;
+  poster?: string | null;
+  posterShape?: string | null;
+  background?: string | null;
+  logo?: string | null;
+  description?: string | null;
+  releaseInfo?: string | null;
+  imdbRating?: string | null;
+  genres: string[];
+}
+
+export interface Video {
+  id: string;
+  title?: string | null;
+  released?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  thumbnail?: string | null;
+  overview?: string | null;
+}
+
+export interface Meta extends MetaPreview {
+  runtime?: string | null;
+  cast: string[];
+  director: string[];
+  videos: Video[];
+}
+
+export interface Subtitle {
+  id?: string | null;
+  url: string;
+  lang: string;
+}
+
+export interface Stream {
+  url?: string | null;
+  ytId?: string | null;
+  infoHash?: string | null;
+  fileIdx?: number | null;
+  externalUrl?: string | null;
+  name?: string | null;
+  title?: string | null;
+  description?: string | null;
+  sources: string[];
+  subtitles: Subtitle[];
+  behaviorHints: {
+    notWebReady: boolean;
+    bingeGroup?: string | null;
+    filename?: string | null;
+    videoSize?: number | null;
+  };
+}
+
+export type AddonResult<T> = { addonId: string; addonName: string } & (
+  | { status: "ok"; data: T }
+  | { status: "err"; message: string }
+);
+
+export interface Progress {
+  videoId: string;
+  metaId: string;
+  metaType: string;
+  name: string;
+  poster?: string | null;
+  positionSecs: number;
+  durationSecs: number;
+  updatedAt: number;
+}
+
+export interface LibraryItem {
+  metaId: string;
+  metaType: string;
+  name: string;
+  poster?: string | null;
+  addedAt: number;
+}
+
+export interface PlaybackInfo {
+  url: string;
+  infoHash?: string | null;
+  fileName?: string | null;
+}
+
+export type PlayerEvent =
+  | { type: "fileLoaded" }
+  | { type: "playbackRestart" }
+  | { type: "endFile"; reason: string; error?: string | null }
+  | { type: "property"; name: string; value: unknown }
+  | { type: "shutdown" };

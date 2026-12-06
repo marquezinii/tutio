@@ -1,0 +1,201 @@
+//! Minimal runtime binding to the libmpv client API (`client.h`, API v2).
+
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::path::PathBuf;
+
+use libloading::Library;
+
+use crate::{PlayerError, PlayerEvent, Result};
+
+#[repr(C)]
+pub struct RawHandle {
+    _private: [u8; 0],
+}
+
+#[derive(Clone, Copy)]
+pub struct MpvHandle(pub *mut RawHandle);
+
+#[derive(Debug, Clone, Copy)]
+#[repr(i32)]
+pub enum Format {
+    String = 1,
+    Flag = 3,
+    Int64 = 4,
+    Double = 5,
+}
+
+// Event ids from client.h.
+const EVENT_NONE: c_int = 0;
+const EVENT_SHUTDOWN: c_int = 1;
+const EVENT_END_FILE: c_int = 7;
+const EVENT_FILE_LOADED: c_int = 8;
+const EVENT_PLAYBACK_RESTART: c_int = 21;
+const EVENT_PROPERTY_CHANGE: c_int = 22;
+
+#[repr(C)]
+pub struct Event {
+    pub event_id: c_int,
+    pub error: c_int,
+    pub reply_userdata: u64,
+    pub data: *mut c_void,
+}
+
+#[repr(C)]
+struct EventProperty {
+    name: *const c_char,
+    format: c_int,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct EventEndFile {
+    reason: c_int,
+    error: c_int,
+    playlist_entry_id: i64,
+    playlist_insert_id: i64,
+    playlist_insert_num_entries: c_int,
+}
+
+type CreateFn = unsafe extern "C" fn() -> *mut RawHandle;
+type InitializeFn = unsafe extern "C" fn(*mut RawHandle) -> c_int;
+type TerminateDestroyFn = unsafe extern "C" fn(*mut RawHandle);
+type SetStringFn = unsafe extern "C" fn(*mut RawHandle, *const c_char, *const c_char) -> c_int;
+type CommandFn = unsafe extern "C" fn(*mut RawHandle, *const *const c_char) -> c_int;
+type GetStringFn = unsafe extern "C" fn(*mut RawHandle, *const c_char) -> *mut c_char;
+type FreeFn = unsafe extern "C" fn(*mut c_void);
+type ObserveFn = unsafe extern "C" fn(*mut RawHandle, u64, *const c_char, c_int) -> c_int;
+type WaitEventFn = unsafe extern "C" fn(*mut RawHandle, f64) -> *mut Event;
+type ErrorStringFn = unsafe extern "C" fn(c_int) -> *const c_char;
+
+pub struct Api {
+    pub path: PathBuf,
+    pub create: CreateFn,
+    pub initialize: InitializeFn,
+    pub terminate_destroy: TerminateDestroyFn,
+    pub set_option_string: SetStringFn,
+    pub set_property_string: SetStringFn,
+    pub command: CommandFn,
+    pub get_property_string: GetStringFn,
+    pub free: FreeFn,
+    pub observe_property: ObserveFn,
+    pub wait_event: WaitEventFn,
+    pub error_string: ErrorStringFn,
+    // Keeps the function pointers above valid; must be dropped last.
+    _lib: Library,
+}
+
+impl Api {
+    pub fn load(candidates: &[PathBuf]) -> Result<Self> {
+        for path in candidates {
+            // SAFETY: loading libmpv runs its initialisers, which have no
+            // preconditions beyond being loaded once per process.
+            let Ok(lib) = (unsafe { Library::new(path) }) else {
+                continue;
+            };
+            tracing::info!(path = %path.display(), "loaded libmpv");
+            return Self::from_library(path.clone(), lib);
+        }
+        Err(PlayerError::LibraryMissing(
+            candidates
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+        ))
+    }
+
+    fn from_library(path: PathBuf, lib: Library) -> Result<Self> {
+        macro_rules! sym {
+            ($name:literal) => {
+                // SAFETY: the symbol type matches the libmpv client.h prototype.
+                *unsafe { lib.get(concat!($name, "\0").as_bytes()) }
+                    .map_err(|_| PlayerError::Symbol($name))?
+            };
+        }
+        Ok(Self {
+            path,
+            create: sym!("mpv_create"),
+            initialize: sym!("mpv_initialize"),
+            terminate_destroy: sym!("mpv_terminate_destroy"),
+            set_option_string: sym!("mpv_set_option_string"),
+            set_property_string: sym!("mpv_set_property_string"),
+            command: sym!("mpv_command"),
+            get_property_string: sym!("mpv_get_property_string"),
+            free: sym!("mpv_free"),
+            observe_property: sym!("mpv_observe_property"),
+            wait_event: sym!("mpv_wait_event"),
+            error_string: sym!("mpv_error_string"),
+            _lib: lib,
+        })
+    }
+}
+
+fn end_reason(code: c_int) -> &'static str {
+    match code {
+        0 => "eof",
+        2 => "stop",
+        3 => "quit",
+        4 => "error",
+        5 => "redirect",
+        _ => "unknown",
+    }
+}
+
+/// Translate a raw mpv event into a [`PlayerEvent`]. Uninteresting events map to `None`.
+pub fn decode_event(api: &Api, event: &Event) -> Option<PlayerEvent> {
+    match event.event_id {
+        EVENT_NONE => None,
+        EVENT_SHUTDOWN => Some(PlayerEvent::Shutdown),
+        EVENT_FILE_LOADED => Some(PlayerEvent::FileLoaded),
+        EVENT_PLAYBACK_RESTART => Some(PlayerEvent::PlaybackRestart),
+        EVENT_END_FILE if !event.data.is_null() => {
+            // SAFETY: for END_FILE, `data` points to an mpv_event_end_file.
+            let end = unsafe { &*(event.data as *const EventEndFile) };
+            let error = (end.reason == 4).then(|| {
+                // SAFETY: mpv_error_string returns a static string.
+                unsafe { CStr::from_ptr((api.error_string)(end.error)) }
+                    .to_string_lossy()
+                    .into_owned()
+            });
+            Some(PlayerEvent::EndFile {
+                reason: end_reason(end.reason).to_owned(),
+                error,
+            })
+        }
+        EVENT_PROPERTY_CHANGE if !event.data.is_null() => {
+            // SAFETY: for PROPERTY_CHANGE, `data` points to an mpv_event_property.
+            let prop = unsafe { &*(event.data as *const EventProperty) };
+            // SAFETY: property names are valid NUL-terminated strings.
+            let name = unsafe { CStr::from_ptr(prop.name) }
+                .to_string_lossy()
+                .into_owned();
+            // SAFETY: `data` matches `format` per the client API contract.
+            let value = unsafe { decode_value(prop.format, prop.data) };
+            Some(PlayerEvent::Property { name, value })
+        }
+        _ => None,
+    }
+}
+
+unsafe fn decode_value(format: c_int, data: *mut c_void) -> serde_json::Value {
+    use serde_json::Value;
+    if data.is_null() {
+        return Value::Null;
+    }
+    // SAFETY (all arms): the caller guarantees `data` points to a value of `format`.
+    unsafe {
+        match format {
+            1 => {
+                let s = CStr::from_ptr(*(data as *const *const c_char)).to_string_lossy();
+                // track-list and friends arrive as JSON strings; pass structured data through.
+                serde_json::from_str(&s).unwrap_or_else(|_| Value::String(s.into_owned()))
+            }
+            3 => Value::Bool(*(data as *const c_int) != 0),
+            4 => Value::from(*(data as *const i64)),
+            5 => serde_json::Number::from_f64(*(data as *const f64))
+                .map(Value::Number)
+                .unwrap_or(Value::Null),
+            _ => Value::Null,
+        }
+    }
+}

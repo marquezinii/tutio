@@ -1,0 +1,261 @@
+//! Installed addons and the HTTP client that talks to them.
+
+use std::time::Duration;
+
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use crate::error::{Error, Result};
+use crate::types::{
+    CatalogResponse, Manifest, ManifestResource, Meta, MetaPreview, MetaResponse, Stream,
+    StreamsResponse, Subtitle, SubtitlesResponse,
+};
+
+/// The default metadata addon. Tutio ships with metadata only, never with stream sources.
+pub const CINEMETA_URL: &str = "https://v3-cinemeta.strem.io/manifest.json";
+
+/// Same set as JavaScript's `encodeURIComponent`, which is what addon SDKs expect.
+const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
+
+fn enc(s: &str) -> String {
+    utf8_percent_encode(s, URI_COMPONENT).to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Addon {
+    /// The URL of the addon's `manifest.json`.
+    pub transport_url: String,
+    pub manifest: Manifest,
+}
+
+/// Resources a client can request from an addon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resource {
+    Meta,
+    Stream,
+    Subtitles,
+}
+
+impl Resource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Meta => "meta",
+            Self::Stream => "stream",
+            Self::Subtitles => "subtitles",
+        }
+    }
+}
+
+impl Addon {
+    /// Base URL with `/manifest.json` stripped.
+    pub fn base_url(&self) -> &str {
+        base_url(&self.transport_url)
+    }
+
+    /// Whether this addon can answer `resource` for an item of `kind` with `id`.
+    pub fn supports(&self, resource: Resource, kind: &str, id: &str) -> bool {
+        let m = &self.manifest;
+        let Some(res) = m.resources.iter().find(|r| r.name() == resource.as_str()) else {
+            return false;
+        };
+        let (types, prefixes) = match res {
+            ManifestResource::Short(_) => (Some(&m.types), m.id_prefixes.as_ref()),
+            ManifestResource::Full {
+                types, id_prefixes, ..
+            } => (
+                types.as_ref().or(Some(&m.types)),
+                id_prefixes.as_ref().or(m.id_prefixes.as_ref()),
+            ),
+        };
+        let type_ok = types.is_none_or(|t| t.iter().any(|t| t == kind));
+        let prefix_ok = prefixes.is_none_or(|p| p.iter().any(|p| id.starts_with(p.as_str())));
+        type_ok && prefix_ok
+    }
+
+    pub fn has_catalog(&self, kind: &str, id: &str) -> bool {
+        self.manifest
+            .catalogs
+            .iter()
+            .any(|c| c.kind == kind && c.id == id)
+    }
+
+    fn resource_url(&self, resource: &str, kind: &str, id: &str, extra: &[(&str, &str)]) -> String {
+        let mut url = format!("{}/{}/{}/{}", self.base_url(), resource, enc(kind), enc(id));
+        if !extra.is_empty() {
+            let joined = extra
+                .iter()
+                .map(|(k, v)| format!("{}={}", enc(k), enc(v)))
+                .collect::<Vec<_>>()
+                .join("&");
+            url.push('/');
+            url.push_str(&joined);
+        }
+        url.push_str(".json");
+        url
+    }
+}
+
+pub(crate) fn base_url(transport_url: &str) -> &str {
+    transport_url
+        .trim_end_matches('/')
+        .trim_end_matches("/manifest.json")
+        .trim_end_matches('/')
+}
+
+/// HTTP client for the addon protocol. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct AddonClient {
+    http: reqwest::Client,
+}
+
+impl Default for AddonClient {
+    fn default() -> Self {
+        Self::new(Duration::from_secs(8))
+    }
+}
+
+impl AddonClient {
+    pub fn new(timeout: Duration) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(timeout)
+            .connect_timeout(Duration::from_secs(5))
+            .user_agent(concat!("Tutio/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("static reqwest configuration is valid");
+        Self { http }
+    }
+
+    async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
+        let res = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| Error::Http(url.to_owned(), e))?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err(Error::Status(url.to_owned(), status.as_u16()));
+        }
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| Error::Http(url.to_owned(), e))?;
+        serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
+    }
+
+    /// Fetch and validate a manifest, returning an installable [`Addon`].
+    pub async fn install(&self, transport_url: &str) -> Result<Addon> {
+        let transport_url = normalize_transport_url(transport_url)?;
+        let manifest: Manifest = self.get_json(&transport_url).await?;
+        Ok(Addon {
+            transport_url,
+            manifest,
+        })
+    }
+
+    pub async fn catalog(
+        &self,
+        addon: &Addon,
+        kind: &str,
+        id: &str,
+        extra: &[(&str, &str)],
+    ) -> Result<Vec<MetaPreview>> {
+        let url = addon.resource_url("catalog", kind, id, extra);
+        Ok(self.get_json::<CatalogResponse>(&url).await?.metas)
+    }
+
+    pub async fn meta(&self, addon: &Addon, kind: &str, id: &str) -> Result<Meta> {
+        let url = addon.resource_url("meta", kind, id, &[]);
+        Ok(self.get_json::<MetaResponse>(&url).await?.meta)
+    }
+
+    pub async fn streams(&self, addon: &Addon, kind: &str, id: &str) -> Result<Vec<Stream>> {
+        let url = addon.resource_url("stream", kind, id, &[]);
+        Ok(self.get_json::<StreamsResponse>(&url).await?.streams)
+    }
+
+    pub async fn subtitles(
+        &self,
+        addon: &Addon,
+        kind: &str,
+        id: &str,
+        extra: &[(&str, &str)],
+    ) -> Result<Vec<Subtitle>> {
+        let url = addon.resource_url("subtitles", kind, id, extra);
+        Ok(self.get_json::<SubtitlesResponse>(&url).await?.subtitles)
+    }
+}
+
+/// Accepts `stremio://`, missing `/manifest.json`, and surrounding whitespace.
+pub fn normalize_transport_url(input: &str) -> Result<String> {
+    let mut s = input.trim().to_owned();
+    if let Some(rest) = s.strip_prefix("stremio://") {
+        s = format!("https://{rest}");
+    }
+    if !s.ends_with("/manifest.json") {
+        s = format!("{}/manifest.json", s.trim_end_matches('/'));
+    }
+    let parsed = url::Url::parse(&s).map_err(|_| Error::InvalidUrl(input.to_owned()))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(Error::InvalidUrl(input.to_owned()));
+    }
+    Ok(parsed.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addon(manifest: &str) -> Addon {
+        Addon {
+            transport_url: "https://example.com/cfg/manifest.json".into(),
+            manifest: serde_json::from_str(manifest).unwrap(),
+        }
+    }
+
+    #[test]
+    fn builds_resource_urls_like_the_sdk() {
+        let a = addon(r#"{"id":"a","name":"A"}"#);
+        assert_eq!(
+            a.resource_url("catalog", "movie", "top", &[("search", "the office & co")]),
+            "https://example.com/cfg/catalog/movie/top/search=the%20office%20%26%20co.json"
+        );
+        assert_eq!(
+            a.resource_url("stream", "series", "tt0386676:1:2", &[]),
+            "https://example.com/cfg/stream/series/tt0386676%3A1%3A2.json"
+        );
+    }
+
+    #[test]
+    fn supports_respects_types_and_prefixes() {
+        let a = addon(
+            r#"{"id":"a","name":"A","types":["movie","series"],"idPrefixes":["tt"],
+                "resources":["meta",{"name":"stream","types":["movie"]}]}"#,
+        );
+        assert!(a.supports(Resource::Meta, "series", "tt1"));
+        assert!(!a.supports(Resource::Meta, "series", "kitsu:1"));
+        assert!(a.supports(Resource::Stream, "movie", "tt1"));
+        assert!(!a.supports(Resource::Stream, "series", "tt1"));
+        assert!(!a.supports(Resource::Subtitles, "movie", "tt1"));
+    }
+
+    #[test]
+    fn normalizes_transport_urls() {
+        assert_eq!(
+            normalize_transport_url(" stremio://addon.example/abc/ ").unwrap(),
+            "https://addon.example/abc/manifest.json"
+        );
+        assert!(normalize_transport_url("ftp://x/manifest.json").is_err());
+        assert!(normalize_transport_url("not a url").is_err());
+    }
+}
