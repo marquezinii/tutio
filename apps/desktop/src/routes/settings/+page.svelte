@@ -9,7 +9,9 @@
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
   import { PROFILE_COLORS, loadProfiles, session } from "$lib/session.svelte";
   import { autoUpdateEnabled, checkNow, setAutoUpdate } from "$lib/updater.svelte";
-  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode } from "$lib/types";
+  import { saveUi, ui, type PosterSize } from "$lib/ui.svelte";
+  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
+  import type { MessageKey } from "$lib/i18n/en";
 
   const MAX_PROFILES = 8;
 
@@ -22,6 +24,91 @@
   let autoUpdate = $state(true);
   let checking = $state(false);
   let access = $state<AddonsAccess | null>(null);
+  let activeSection = $state("perfis");
+
+  const SECTIONS: [string, MessageKey][] = [
+    ["perfis", "settings.profiles"],
+    ["conta", "settings.account"],
+    ["fontes", "settings.sources"],
+    ["reproducao", "settings.playback"],
+    ["legendas", "settings.subtitles"],
+    ["aparencia", "settings.appearance"],
+    ["inicio", "settings.home"],
+    ["idioma", "settings.language"],
+    ["atualizacoes", "settings.updates"],
+    ["dados", "settings.data"],
+    ["atalhos", "settings.shortcuts"],
+    ["sobre", "settings.aboutTitle"],
+  ];
+
+  // Highlight the section being read in the side menu.
+  $effect(() => {
+    const io = new IntersectionObserver(
+      (entries) => {
+        const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (top) activeSection = top.target.id;
+      },
+      { rootMargin: "-20% 0px -65% 0px" },
+    );
+    for (const [id] of SECTIONS) {
+      const el = document.getElementById(id);
+      if (el) io.observe(el);
+    }
+    return () => io.disconnect();
+  });
+
+  // Languages offered for audio and subtitles; English is always the fallback.
+  const LANGS: [string, string][] = [
+    ["pt-BR,pt,por,pob", "Português (Brasil)"],
+    ["pt-PT,pt,por", "Português (Portugal)"],
+    ["en,eng", "English"],
+    ["es,spa,es-419", "Español"],
+    ["fr,fre,fra", "Français"],
+    ["de,ger,deu", "Deutsch"],
+    ["it,ita", "Italiano"],
+    ["ja,jpn", "日本語"],
+    ["ko,kor", "한국어"],
+    ["zh,chi,zho", "中文"],
+  ];
+  const withFallback = (codes: string) => (codes.includes("en,eng") ? codes : `${codes},en,eng`);
+  const langValue = (v: string | undefined) => (v ? (LANGS.find(([codes]) => withFallback(codes) === v)?.[0] ?? v) : "");
+  const isKnownLang = (v: string | undefined) => !v || LANGS.some(([codes]) => withFallback(codes) === v);
+
+  async function setLang(field: "audioLangs" | "subLangs", e: Event) {
+    const v = (e.currentTarget as HTMLSelectElement).value;
+    prefs[field] = v ? withFallback(v) : "";
+    await savePrefs();
+  }
+
+  async function setPref<K extends keyof PlayerPrefs>(k: K, v: PlayerPrefs[K]) {
+    prefs[k] = v;
+    await savePrefs();
+  }
+
+  const SUB_COLORS: [string, MessageKey][] = [
+    ["#FFFFFF", "settings.colorWhite"],
+    ["#FFE14D", "settings.colorYellow"],
+    ["#7FE3FF", "settings.colorCyan"],
+    ["#9BF59B", "settings.colorGreen"],
+  ];
+
+  async function clearCache() {
+    const n = await api.clearCache().catch(() => 0);
+    flash(t("settings.cacheCleared", { n }));
+  }
+
+  let clearArmed = $state(false);
+  async function clearContinue() {
+    if (!clearArmed) {
+      clearArmed = true;
+      setTimeout(() => (clearArmed = false), 4000);
+      return;
+    }
+    clearArmed = false;
+    const list = await api.continueWatching().catch(() => []);
+    for (const p of list) await api.removeProgress(p.metaId).catch(() => {});
+    flash(t("settings.continueCleared", { n: list.length }));
+  }
 
   // Profile editor: null = closed, 0 = new profile.
   let editing = $state<number | null>(null);
@@ -35,7 +122,25 @@
     getVersion()
       .then((v) => (version = v))
       .catch(() => {});
-    api.playerPrefs().then((p) => (prefs = { hwdec: true, subScale: 1, ...p })).catch(() => {});
+    api
+      .playerPrefs()
+      .then(
+        (p) =>
+          (prefs = {
+            hwdec: true,
+            subScale: 1,
+            subColor: "#FFFFFF",
+            subStyle: "outline",
+            subPos: 100,
+            volume: 100,
+            seekStep: 10,
+            autoNext: true,
+            torrents: "allow",
+            maxSizeGb: 0,
+            ...p,
+          }),
+      )
+      .catch(() => {});
     api.homePrefs().then((h) => (hidden = h.hidden ?? [])).catch(() => {});
     api.board().then((b) => (catalogs = b)).catch(() => {});
     autoUpdateEnabled().then((v) => (autoUpdate = v)).catch(() => {});
@@ -179,6 +284,14 @@
 <div class="page settings">
   <h1 class="page-title">{t("settings.title")}</h1>
 
+  <div class="layout">
+  <nav class="side" aria-label={t("settings.title")}>
+    {#each SECTIONS as [id, label] (id)}
+      <a href={`#${id}`} class:active={activeSection === id} aria-current={activeSection === id ? "true" : undefined}>{t(label)}</a>
+    {/each}
+  </nav>
+
+  <div class="sections">
   <section id="perfis">
     <header>
       <h2>{t("settings.profiles")}</h2>
@@ -204,7 +317,8 @@
         </div>
         <div class="fields">
           <label for="pname">{t("settings.name")}</label>
-          <input id="pname" class="field" bind:value={draftName} maxlength="24" placeholder={t("settings.namePlaceholder")} />
+          <input id="pname" class="field" bind:value={draftName} maxlength="24" placeholder={t("settings.namePlaceholder")}
+            onkeydown={(e) => e.key === "Enter" && draftName.trim() && saveProfile()} />
 
           <span class="lbl">{t("settings.avatar")}</span>
           <div class="avatars" role="radiogroup" aria-label={t("settings.avatar")}>
@@ -264,9 +378,9 @@
     {/if}
   </section>
 
-  <SyncSection />
+  <div id="conta" class="anchor"><SyncSection /></div>
 
-  <section>
+  <section id="idioma">
     <header>
       <h2>{t("settings.language")}</h2>
       <p>{t("settings.languageText")}</p>
@@ -278,7 +392,7 @@
     </select>
   </section>
 
-  <section>
+  <section id="atualizacoes">
     <header>
       <h2>{t("settings.updates")}</h2>
     </header>
@@ -319,6 +433,25 @@
         <option value="best">{t("settings.qualityBest")}</option>
         <option value="hd">{t("settings.qualityHd")}</option>
       </select>
+      <label for="torrents">{t("settings.torrents")}</label>
+      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)}>
+        <option value="allow">{t("settings.torrentsAllow")}</option>
+        <option value="avoid">{t("settings.torrentsAvoid")}</option>
+        <option value="never">{t("settings.torrentsNever")}</option>
+      </select>
+      <label for="maxsize">{t("settings.maxSize")}</label>
+      <select id="maxsize" class="field select" value={String(prefs.maxSizeGb ?? 0)} onchange={(e) => setPref("maxSizeGb", Number(e.currentTarget.value))}>
+        <option value="0">{t("settings.noLimit")}</option>
+        {#each [2, 4, 8, 15, 25, 40] as gb (gb)}<option value={String(gb)}>{t("settings.upToGb", { n: gb })}</option>{/each}
+      </select>
+      <label for="exclude">{t("settings.excludeWords")}</label>
+      <input id="exclude" class="field" bind:value={prefs.excludeWords} onchange={savePrefs} placeholder={t("settings.excludeWordsPlaceholder")} />
+      <span class="grid-label">{t("settings.hideCam")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={prefs.hideCam ?? false} onchange={(e) => setPref("hideCam", e.currentTarget.checked)} aria-label={t("settings.hideCam")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("settings.hideCamHint")}</span>
+      </label>
     </div>
     <div class="row top">
       <button class="btn small" onclick={clearSourceHistory}>{t("settings.clearSourceHistory")}</button>
@@ -326,21 +459,51 @@
     </div>
   </section>
 
-  <section>
+  <section id="reproducao">
     <header>
       <h2>{t("settings.playback")}</h2>
       <p>{t("settings.playbackText")}</p>
     </header>
     <div class="grid">
-      <label for="alang">{t("settings.audioLangs")}</label>
-      <input id="alang" class="field" bind:value={prefs.audioLangs} onchange={savePrefs} placeholder="pt-BR,pt,por,en" />
-      <label for="slang">{t("settings.subLangs")}</label>
-      <input id="slang" class="field" bind:value={prefs.subLangs} onchange={savePrefs} placeholder="pt-BR,pt,por,en" />
-      <label for="sscale">{t("settings.subSize")}</label>
+      <label for="alang">{t("settings.audioLang")}</label>
+      <select id="alang" class="field select" value={langValue(prefs.audioLangs)} onchange={(e) => setLang("audioLangs", e)}>
+        <option value="">{t("settings.langApp")}</option>
+        {#each LANGS as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
+        {#if !isKnownLang(prefs.audioLangs)}<option value={prefs.audioLangs}>{prefs.audioLangs}</option>{/if}
+      </select>
+
+      <span class="grid-label">{t("settings.autoNext")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={prefs.autoNext !== false} onchange={(e) => setPref("autoNext", e.currentTarget.checked)} aria-label={t("settings.autoNext")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("settings.autoNextHint")}</span>
+      </label>
+
+      <span class="grid-label">{t("settings.startFullscreen")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={prefs.startFullscreen ?? false} onchange={(e) => setPref("startFullscreen", e.currentTarget.checked)} aria-label={t("settings.startFullscreen")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("settings.startFullscreenHint")}</span>
+      </label>
+
+      <label for="seekstep">{t("settings.seekStep")}</label>
+      <select id="seekstep" class="field select" value={String(prefs.seekStep ?? 10)} onchange={(e) => setPref("seekStep", Number(e.currentTarget.value))}>
+        {#each [5, 10, 15, 30] as n (n)}<option value={String(n)}>{t("settings.seconds", { n })}</option>{/each}
+      </select>
+
+      <label for="volume">{t("settings.startVolume")}</label>
       <div class="range">
-        <input id="sscale" type="range" min="0.6" max="2" step="0.1" bind:value={prefs.subScale} onchange={savePrefs} />
-        <span>{Math.round((prefs.subScale ?? 1) * 100)}%</span>
+        <input id="volume" type="range" min="10" max="130" step="5" bind:value={prefs.volume} onchange={savePrefs} />
+        <span>{prefs.volume ?? 100}%</span>
       </div>
+
+      <span class="grid-label">{t("settings.normalize")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={prefs.normalize ?? false} onchange={(e) => setPref("normalize", e.currentTarget.checked)} aria-label={t("settings.normalize")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("settings.normalizeHint")}</span>
+      </label>
+
       <span class="grid-label">{t("settings.hwdec")}</span>
       <label class="switch">
         <input type="checkbox" bind:checked={prefs.hwdec} onchange={savePrefs} aria-label={t("settings.hwdec")} />
@@ -350,11 +513,119 @@
     </div>
   </section>
 
-  <section>
+  <section id="legendas">
+    <header>
+      <h2>{t("settings.subtitles")}</h2>
+      <p>{t("settings.subtitlesText")}</p>
+    </header>
+    <div class="sub-preview" aria-hidden="true">
+      <span
+        class:shadow={prefs.subStyle === "shadow"}
+        class:box={prefs.subStyle === "box"}
+        style:color={prefs.subColor ?? "#FFFFFF"}
+        style:font-size={`${Math.round(22 * (prefs.subScale ?? 1))}px`}
+        style:font-weight={prefs.subBold ? 750 : 550}
+        style:bottom={`${(100 - (prefs.subPos ?? 100)) * 1.4 + 12}px`}
+      >{t("settings.subSample")}</span>
+    </div>
+    <div class="grid">
+      <span class="grid-label">{t("settings.subsOff")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={prefs.subsOff ?? false} onchange={(e) => setPref("subsOff", e.currentTarget.checked)} aria-label={t("settings.subsOff")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("settings.subsOffHint")}</span>
+      </label>
+
+      <label for="slang">{t("settings.subLang")}</label>
+      <select id="slang" class="field select" value={langValue(prefs.subLangs)} onchange={(e) => setLang("subLangs", e)} disabled={prefs.subsOff}>
+        <option value="">{t("settings.langApp")}</option>
+        {#each LANGS as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
+        {#if !isKnownLang(prefs.subLangs)}<option value={prefs.subLangs}>{prefs.subLangs}</option>{/if}
+      </select>
+
+      <label for="sscale">{t("settings.subSize")}</label>
+      <div class="range">
+        <input id="sscale" type="range" min="0.6" max="2" step="0.1" bind:value={prefs.subScale} onchange={savePrefs} />
+        <span>{Math.round((prefs.subScale ?? 1) * 100)}%</span>
+      </div>
+
+      <span class="grid-label">{t("settings.subColor")}</span>
+      <div class="swatch-row" role="radiogroup" aria-label={t("settings.subColor")}>
+        {#each SUB_COLORS as [c, label] (c)}
+          <button role="radio" aria-checked={(prefs.subColor ?? "#FFFFFF") === c} class:on={(prefs.subColor ?? "#FFFFFF") === c} style:background={c} title={t(label)} aria-label={t(label)} onclick={() => setPref("subColor", c)}></button>
+        {/each}
+      </div>
+
+      <label for="sstyle">{t("settings.subStyle")}</label>
+      <select id="sstyle" class="field select" value={prefs.subStyle ?? "outline"} onchange={(e) => setPref("subStyle", e.currentTarget.value as SubStyle)}>
+        <option value="outline">{t("settings.subStyleOutline")}</option>
+        <option value="shadow">{t("settings.subStyleShadow")}</option>
+        <option value="box">{t("settings.subStyleBox")}</option>
+      </select>
+
+      <label for="spos">{t("settings.subPos")}</label>
+      <div class="range">
+        <input id="spos" type="range" min="70" max="100" step="1" bind:value={prefs.subPos} onchange={savePrefs} />
+        <span>{(prefs.subPos ?? 100) >= 100 ? t("settings.subPosBottom") : `${100 - (prefs.subPos ?? 100)}`}</span>
+      </div>
+
+      <span class="grid-label">{t("settings.subBold")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={prefs.subBold ?? false} onchange={(e) => setPref("subBold", e.currentTarget.checked)} aria-label={t("settings.subBold")} />
+        <span class="track" aria-hidden="true"></span>
+      </label>
+    </div>
+  </section>
+
+  <section id="aparencia">
+    <header>
+      <h2>{t("settings.appearance")}</h2>
+      <p>{t("settings.appearanceText")}</p>
+    </header>
+    <div class="grid">
+      <span class="grid-label">{t("settings.posterSize")}</span>
+      <div class="seg" role="radiogroup" aria-label={t("settings.posterSize")}>
+        {#each [["small", "settings.sizeSmall"], ["medium", "settings.sizeMedium"], ["large", "settings.sizeLarge"]] as [v, label] (v)}
+          <button role="radio" aria-checked={ui.posterSize === v} class:on={ui.posterSize === v} onclick={() => saveUi({ posterSize: v as PosterSize })}>{t(label as MessageKey)}</button>
+        {/each}
+      </div>
+
+      <span class="grid-label">{t("settings.heroAutoplay")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={ui.heroAutoplay} onchange={(e) => saveUi({ heroAutoplay: e.currentTarget.checked })} aria-label={t("settings.heroAutoplay")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("settings.heroAutoplayHint")}</span>
+      </label>
+
+      <span class="grid-label">{t("settings.reduceMotion")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={ui.reduceMotion} onchange={(e) => saveUi({ reduceMotion: e.currentTarget.checked })} aria-label={t("settings.reduceMotion")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("settings.reduceMotionHint")}</span>
+      </label>
+    </div>
+  </section>
+
+  <section id="inicio">
     <header>
       <h2>{t("settings.home")}</h2>
       <p>{t("settings.homeText")}</p>
     </header>
+    <label class="switch spaced">
+      <input type="checkbox" checked={ui.showContinue} onchange={(e) => saveUi({ showContinue: e.currentTarget.checked })} />
+      <span class="track" aria-hidden="true"></span>
+      <span class="row-name">{t("settings.showContinue")}<small>{t("settings.showContinueHint")}</small></span>
+    </label>
+    <label class="switch spaced">
+      <input type="checkbox" checked={ui.showReleases} onchange={(e) => saveUi({ showReleases: e.currentTarget.checked })} />
+      <span class="track" aria-hidden="true"></span>
+      <span class="row-name">{t("settings.showReleases")}<small>{t("settings.showReleasesHint")}</small></span>
+    </label>
+    <label class="switch spaced">
+      <input type="checkbox" checked={ui.showGenres} onchange={(e) => saveUi({ showGenres: e.currentTarget.checked })} />
+      <span class="track" aria-hidden="true"></span>
+      <span class="row-name">{t("settings.showGenres")}<small>{t("settings.showGenresHint")}</small></span>
+    </label>
     {#if catalogs.length}
       <ul class="rows">
         {#each catalogs as c (key(c))}
@@ -372,7 +643,7 @@
     {/if}
   </section>
 
-  <section>
+  <section id="dados">
     <header>
       <h2>{t("settings.data")}</h2>
       <p>{t("settings.dataText")}</p>
@@ -385,13 +656,28 @@
         <input type="file" accept="application/json,.json" onchange={importBackup} disabled={backupBusy} />
       </label>
     </div>
+    <div class="maint">
+      <div>
+        <b>{t("settings.clearCache")}</b>
+        <small>{t("settings.clearCacheHint")}</small>
+      </div>
+      <button class="btn small" onclick={clearCache}>{t("common.clear")}</button>
+    </div>
+    <div class="maint">
+      <div>
+        <b>{t("settings.clearContinue")}</b>
+        <small>{t("settings.clearContinueHint")}</small>
+      </div>
+      <button class="btn small danger" class:armed={clearArmed} onclick={clearContinue}>{clearArmed ? t("settings.confirmClear") : t("common.clear")}</button>
+    </div>
   </section>
 
-  <section>
+  <section id="atalhos">
     <header><h2>{t("settings.shortcuts")}</h2></header>
     <dl>
       <dt>{t("shortcut.space")}</dt><dd>{t("shortcut.spaceDo")}</dd>
-      <dt>← / →</dt><dd>{t("shortcut.arrowsDo")}</dd>
+      <dt>← / →</dt><dd>{t("shortcut.arrowsStep", { n: prefs.seekStep ?? 10 })}</dd>
+      <dt>Shift + ← / →</dt><dd>{t("shortcut.arrowsBig")}</dd>
       <dt>↑ / ↓</dt><dd>{t("shortcut.volumeDo")}</dd>
       <dt>M</dt><dd>{t("shortcut.muteDo")}</dd>
       <dt>{t("shortcut.full")}</dt><dd>{t("shortcut.fullDo")}</dd>
@@ -399,21 +685,159 @@
     </dl>
   </section>
 
-  <section class="about">
+  <section class="about" id="sobre">
     <img src="/brand/mark-dark-bg.png" alt="" width="52" height="52" />
     <div>
       <h2>Tutio {version}</h2>
       <p>{t("settings.about")}</p>
       <p class="small">{t("settings.license")}</p>
+      <div class="row wrap links">
+        <a class="btn small" href="https://github.com/marquezinii/tutio" target="_blank" rel="noreferrer">{t("settings.sourceCode")}</a>
+        <a class="btn small" href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>
+        <a class="btn small" href="https://github.com/marquezinii/tutio/releases" target="_blank" rel="noreferrer">{t("settings.whatsNew")}</a>
+      </div>
     </div>
   </section>
+  </div>
+  </div>
 </div>
 
 {#if note}<div class="toast" role="status">{note}</div>{/if}
 
 <style>
   .settings {
-    max-width: 900px;
+    max-width: 1160px;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  .side {
+    position: sticky;
+    top: calc(var(--topbar-h) + 16px);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .side a {
+    padding: 9px 14px;
+    border-radius: var(--radius-m);
+    color: var(--slate-2);
+    font-weight: 600;
+    font-size: 14.5px;
+    transition:
+      background var(--t-fast),
+      color var(--t-fast);
+  }
+  .side a:hover {
+    color: var(--snow);
+    background: var(--ink-2);
+  }
+  .side a.active {
+    color: var(--snow);
+    background: var(--ink-3);
+  }
+  .anchor {
+    scroll-margin-top: calc(var(--topbar-h) + 16px);
+  }
+  @media (max-width: 900px) {
+    .layout {
+      grid-template-columns: 1fr;
+    }
+    .side {
+      display: none;
+    }
+  }
+  .sub-preview {
+    position: relative;
+    height: 150px;
+    margin-bottom: 20px;
+    border-radius: var(--radius-m);
+    overflow: hidden;
+    background:
+      linear-gradient(180deg, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, 0.35)),
+      linear-gradient(135deg, #3b4a6b, #1d2433 60%, #2c2a3f);
+  }
+  .sub-preview span {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    line-height: 1.25;
+    padding: 2px 8px;
+    text-shadow:
+      -1.5px -1.5px 0 #000,
+      1.5px -1.5px 0 #000,
+      -1.5px 1.5px 0 #000,
+      1.5px 1.5px 0 #000;
+  }
+  .sub-preview span.shadow {
+    text-shadow: 2px 3px 4px rgba(0, 0, 0, 0.85);
+  }
+  .sub-preview span.box {
+    text-shadow: none;
+    background: rgba(0, 0, 0, 0.7);
+    border-radius: 4px;
+  }
+  .swatch-row {
+    display: flex;
+    gap: 10px;
+  }
+  .swatch-row button {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3);
+  }
+  .swatch-row button.on {
+    border-color: var(--snow);
+    outline: 2px solid var(--ink-2);
+    outline-offset: -4px;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 4px;
+    gap: 4px;
+    border-radius: 999px;
+    background: var(--ink-3);
+    justify-self: start;
+  }
+  .seg button {
+    padding: 7px 16px;
+    border-radius: 999px;
+    color: var(--slate-2);
+    font-weight: 650;
+    font-size: 14px;
+  }
+  .seg button.on {
+    background: var(--snow);
+    color: var(--ink);
+  }
+  .spaced {
+    margin-bottom: 16px;
+  }
+  .maint {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .maint div {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .maint small {
+    color: var(--slate-2);
+    font-size: 13px;
+  }
+  .links {
+    margin-top: 12px;
   }
   .modes {
     display: grid;

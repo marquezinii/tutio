@@ -6,7 +6,9 @@
   import PosterCard from "./PosterCard.svelte";
   import Shelf from "./Shelf.svelte";
 
-  let { catalog }: { catalog: CatalogRef } = $props();
+  // `genre` filters the catalog (e.g. Cinemeta "New" for this year); `title` overrides its name.
+  // `note` replaces the small type label next to the title ("" hides it).
+  let { catalog, genre, title, note }: { catalog: CatalogRef; genre?: string; title?: string; note?: string } = $props();
 
   let items = $state<MetaPreview[] | null>(null);
   let error = $state<string | null>(null);
@@ -19,7 +21,7 @@
         if (entries.some((e) => e.isIntersecting)) {
           io.disconnect();
           api
-            .catalog(catalog)
+            .catalog(catalog, 0, genre)
             .then((r) => (items = r))
             .catch((e) => (error = String(e)));
         }
@@ -33,7 +35,7 @@
 
 <div bind:this={sentinel}>
   {#if !(items && items.length === 0)}
-    <Shelf title={catalog.name} note={typeLabel(catalog.type)}>
+    <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)}>
       {#if items}
         {#each items as meta (meta.id)}
           <PosterCard {meta} />

@@ -6,11 +6,13 @@
   import ProfileGate from "$lib/components/ProfileGate.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import UpdateDialog from "$lib/components/UpdateDialog.svelte";
+  import Welcome from "$lib/components/Welcome.svelte";
   import { api, listen } from "$lib/api";
   import { setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
   import { startupCheck } from "$lib/updater.svelte";
   import { loadSourcePrefs } from "$lib/playback.svelte";
+  import { loadUi } from "$lib/ui.svelte";
 
   let { children } = $props();
 
@@ -20,6 +22,16 @@
   const solid = $derived(scrollY > 24);
 
   let localeReady = $state(false);
+  // First launch shows the welcome (sign in, create an account or continue without one).
+  let welcome = $state<boolean | null>(null);
+
+  async function checkWelcome() {
+    const [done, sync] = await Promise.all([
+      api.setting("welcome_done").catch(() => "1"),
+      api.syncStatus().catch(() => null),
+    ]);
+    welcome = !done && !sync?.email;
+  }
 
   // The database seeds one profile called "Principal"; on first launch give it a name in
   // the person's language and a friendly avatar.
@@ -50,14 +62,16 @@
   $effect(() => {
     api.appReady("ui");
     initLocale().then(loadProfiles);
+    checkWelcome();
     loadSourcePrefs();
+    loadUi();
     const offSync = listen("sync-changed", () => loadProfiles());
     startupCheck();
     return () => {
       offSync.then((f) => f());
     };
   });
-  const ready = $derived(session.ready && localeReady);
+  const ready = $derived(session.ready && localeReady && welcome !== null);
   const showGate = $derived(ready && session.profiles.length > 1 && !session.chosen);
 
   // Quick cross-fade between pages (View Transitions API, GPU-composited).
@@ -76,11 +90,16 @@
 <svelte:window bind:scrollY />
 
 {#if isPlayer}
-  {@render children()}
+  <!-- Keyed by URL: "next episode" navigates to a new ?v= and gets a fresh player. -->
+  {#key page.url.search}
+    {@render children()}
+  {/key}
 {:else if ready}
-  <TitleBar {solid} />
+  <TitleBar {solid} bare={!!welcome} />
   <UpdateDialog />
-  {#if showGate}
+  {#if welcome}
+    <Welcome ondone={() => (welcome = false)} />
+  {:else if showGate}
     <ProfileGate />
   {:else}
     <!-- Keyed by profile so every page reloads its data after a switch. -->

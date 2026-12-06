@@ -35,6 +35,8 @@
     try {
       info = mode === "signIn" ? await api.syncSignIn(email, password) : await api.syncSignUp(email, password);
       password = "";
+      // Whoever has an account comes back to sign in, not to create another one.
+      mode = "signIn";
       await loadProfiles();
     } catch (err) {
       error = errorText(err);

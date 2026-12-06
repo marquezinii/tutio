@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{OnceCell, RwLock};
 use tutio_core::store::DEFAULT_PROFILE;
-use tutio_core::{Addon, AddonClient, CINEMETA_URL, Store};
+use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store};
 use tutio_player::{Player, PlayerOptions, default_library_candidates};
 use tutio_stream::StreamEngine;
 
@@ -130,15 +130,37 @@ impl AppState {
             lib_dirs,
         };
 
-        if first_run {
+        // The same starting set as Stremio: catalog/metadata and subtitles. Copies installed
+        // before subtitles were supported get OpenSubtitles once; removing it later sticks.
+        const SUBS_OFFERED: &str = "defaults.opensubtitles";
+        let offered = state
+            .store
+            .lock()
+            .unwrap()
+            .setting(SUBS_OFFERED)
+            .ok()
+            .flatten()
+            .is_some();
+        let defaults: Vec<&'static str> = match (first_run, offered) {
+            (true, _) => vec![CINEMETA_URL, OPENSUBTITLES_URL],
+            (false, false) => vec![OPENSUBTITLES_URL],
+            (false, true) => vec![],
+        };
+        if !defaults.is_empty() {
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
-                match state.install_addon(CINEMETA_URL).await {
-                    Ok(_) => {
-                        let _ = handle.emit("addons-changed", ());
+                for url in defaults {
+                    match state.install_addon(url).await {
+                        Ok(_) => {
+                            // Marked only once it worked, so an offline first launch tries again.
+                            if url == OPENSUBTITLES_URL {
+                                let _ = state.store.lock().unwrap().set_setting(SUBS_OFFERED, "1");
+                            }
+                            let _ = handle.emit("addons-changed", ());
+                        }
+                        Err(e) => tracing::warn!(error = %e, url, "could not install default addon"),
                     }
-                    Err(e) => tracing::warn!(error = %e, "could not install default addon"),
                 }
             });
         }

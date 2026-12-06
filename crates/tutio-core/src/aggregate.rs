@@ -66,6 +66,66 @@ pub struct CatalogRef {
     pub name: String,
 }
 
+/// A catalog the Explore page can browse: optionally filtered by genre (or year) and paged.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoverCatalog {
+    pub transport_url: String,
+    pub addon_name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    /// Values the addon accepts for `genre` (genres, or years for "New" catalogs).
+    pub genres: Vec<String>,
+    /// The catalog only answers with a genre picked (e.g. Cinemeta's "New" by year).
+    pub genre_required: bool,
+    /// The catalog accepts `skip`, so the page can keep loading as the person scrolls.
+    pub paged: bool,
+}
+
+/// Every catalog the Explore page can show: browsable ones plus those whose only required
+/// extra is `genre`. Catalogs that need ids or a search query are left out.
+pub fn discover_catalogs(addons: &[Addon]) -> Vec<DiscoverCatalog> {
+    addons
+        .iter()
+        .flat_map(|a| {
+            a.manifest.catalogs.iter().filter_map(move |c| {
+                let required: Vec<&str> = c
+                    .extra
+                    .iter()
+                    .filter(|e| e.is_required)
+                    .map(|e| e.name.as_str())
+                    .chain(c.extra_required.iter().map(String::as_str))
+                    .collect();
+                if required.iter().any(|r| *r != "genre") {
+                    return None;
+                }
+                let genres = c
+                    .extra
+                    .iter()
+                    .find(|e| e.name == "genre")
+                    .and_then(|e| e.options.clone())
+                    .unwrap_or_default();
+                let genre_required = !required.is_empty();
+                if genre_required && genres.is_empty() {
+                    return None;
+                }
+                Some(DiscoverCatalog {
+                    transport_url: a.transport_url.clone(),
+                    addon_name: a.manifest.name.clone(),
+                    kind: c.kind.clone(),
+                    id: c.id.clone(),
+                    name: c.name.clone().unwrap_or_else(|| c.id.clone()),
+                    genres,
+                    genre_required,
+                    paged: c.supports_extra("skip"),
+                })
+            })
+        })
+        .collect()
+}
+
 /// Every catalog that needs no extra parameters, in addon order.
 pub fn board_catalogs(addons: &[Addon]) -> Vec<CatalogRef> {
     addons

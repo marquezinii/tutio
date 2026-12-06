@@ -19,7 +19,7 @@
 
   const nav = [
     { href: "/", label: () => t("nav.home") },
-    { href: "/search", label: () => t("nav.search") },
+    { href: "/discover", label: () => t("nav.discover") },
     { href: "/library", label: () => t("nav.library") },
     { href: "/addons", label: () => t("nav.addons") },
   ];

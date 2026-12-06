@@ -11,7 +11,7 @@ const get = async <T>(url: string): Promise<T> => {
   return r.json() as Promise<T>;
 };
 
-type RawCatalog = Manifest["catalogs"][number] & { extra?: { name: string; isRequired?: boolean }[] };
+type RawCatalog = Manifest["catalogs"][number] & { extra?: { name: string; isRequired?: boolean; options?: string[] }[] };
 let addons: Promise<Addon[]> | null = null;
 const loadAddons = () =>
   (addons ??= get<Manifest>(CINEMETA).then((manifest) => [{ transportUrl: CINEMETA, manifest, enabled: true }]));
@@ -45,8 +45,26 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return list;
     case "board":
       return board(list);
+    case "discover_catalogs":
+      return list.flatMap((a) =>
+        (a.manifest.catalogs as (RawCatalog & { extra?: { name: string; isRequired?: boolean; options?: string[] }[] })[])
+          .filter((c) => !(c.extra ?? []).some((e) => e.isRequired && e.name !== "genre"))
+          .map((c) => ({
+            transportUrl: a.transportUrl,
+            addonName: a.manifest.name,
+            type: c.type,
+            id: c.id,
+            name: c.name ?? c.id,
+            genres: (c.extra ?? []).find((e) => e.name === "genre")?.options ?? [],
+            genreRequired: (c.extra ?? []).some((e) => e.isRequired),
+            paged: (c.extra ?? []).some((e) => e.name === "skip"),
+          })),
+      );
+    case "cache_clear":
+      return 0;
     case "catalog": {
-      const skip = args.skip ? `/skip=${args.skip}` : "";
+      const parts = [args.genre ? `genre=${encodeURIComponent(String(args.genre))}` : "", args.skip ? `skip=${args.skip}` : ""].filter(Boolean);
+      const skip = parts.length ? `/${parts.join("&")}` : "";
       const r = await get<{ metas: MetaPreview[] }>(`${base(String(args.transportUrl))}/catalog/${args.kind}/${args.id}${skip}.json`);
       return r.metas.map(normalize);
     }

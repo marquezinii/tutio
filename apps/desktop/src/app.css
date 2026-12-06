@@ -210,6 +210,12 @@ img {
   display: none;
 }
 
+.btn.small {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13.5px;
+}
+
 /* Poster grid shared by search and library. */
 .poster-grid {
   display: grid;
@@ -248,6 +254,16 @@ img {
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Settings → Appearance → Reduce motion, for people whose system setting is off. */
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+  scroll-behavior: auto !important;
 }
 
 @media (prefers-reduced-transparency: reduce) {

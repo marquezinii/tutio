@@ -4,29 +4,77 @@
 </script>
 
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
+  import { locale, t } from "$lib/i18n/index.svelte";
+  import { genreLabel } from "$lib/genres";
+  import { typeLabel } from "$lib/playback.svelte";
   import { api, listen } from "$lib/api";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Hero from "$lib/components/Hero.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import ResumeCard from "$lib/components/ResumeCard.svelte";
   import Shelf from "$lib/components/Shelf.svelte";
-  import type { CatalogRef, MetaPreview, Progress } from "$lib/types";
+  import type { CatalogRef, DiscoverCatalog, MetaPreview, Progress } from "$lib/types";
+  import { ui } from "$lib/ui.svelte";
 
   let catalogs = $state<CatalogRef[] | null>(null);
+  let discovered = $state<DiscoverCatalog[]>([]);
+  // Rebuilt when settings (genres, releases) or the language change.
+  const rows = $derived(buildRows(catalogs ?? [], discovered));
+  const year = String(new Date().getFullYear());
+
+  type Row = { key: string; catalog: CatalogRef; genre?: string; title?: string; note?: string };
+  const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
+  const MOVIE_GENRES = ["Action", "Comedy", "Horror", "Animation", "Sci-Fi", "Thriller", "Romance", "Documentary", "Family"];
+  const SERIES_GENRES = ["Crime", "Comedy", "Animation", "Documentary", "Reality-TV"];
+
+  /**
+   * Cinemeta's three lists (Popular, New by year, Featured) become the rows people expect
+   * from a streaming app: new and popular movies and series, top rated, then genres.
+   * Other add-ons keep their own rows, in add-on order.
+   */
+  function buildRows(board: CatalogRef[], discover: DiscoverCatalog[]): Row[] {
+    const out: Row[] = [];
+    const find = (type: string, id: string) => discover.find((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
+    const visible = (type: string, id: string) => board.some((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
+    const add = (c: DiscoverCatalog | undefined, title: string, genre?: string, note = "") => {
+      if (c && (!genre || c.genres.includes(genre))) out.push({ key: `${c.type}|${c.id}|${genre ?? ""}`, catalog: c, genre, title, note });
+    };
+    let cinemetaDone = false;
+    for (const c of board) {
+      if (c.transportUrl !== CINEMETA) {
+        out.push({ key: `${c.transportUrl}|${c.type}|${c.id}`, catalog: c });
+        continue;
+      }
+      if (cinemetaDone) continue;
+      cinemetaDone = true;
+      if (ui.showReleases) add(find("movie", "year"), t("home.newMovies", { year }), year);
+      if (visible("movie", "top")) add(find("movie", "top"), t("home.popularMovies"));
+      if (ui.showReleases) add(find("series", "year"), t("home.newSeries", { year }), year);
+      if (visible("series", "top")) add(find("series", "top"), t("home.popularSeries"));
+      if (visible("movie", "imdbRating")) add(find("movie", "imdbRating"), t("home.topMovies"));
+      if (visible("series", "imdbRating")) add(find("series", "imdbRating"), t("home.topSeries"));
+      if (ui.showGenres) {
+        for (const g of MOVIE_GENRES) add(find("movie", "top"), genreLabel(g, locale()), g, typeLabel("movie"));
+        for (const g of SERIES_GENRES) add(find("series", "top"), genreLabel(g, locale()), g, typeLabel("series"));
+      }
+    }
+    return out;
+  }
   let resume = $state<Progress[]>([]);
   let featured = $state<MetaPreview[]>([]);
   let importHint = $state(false);
 
   async function load() {
-    const [all, cw, home] = await Promise.all([
+    const [all, cw, home, discover] = await Promise.all([
       api.board().catch(() => [] as CatalogRef[]),
       api.continueWatching().catch(() => [] as Progress[]),
       api.homePrefs().catch(() => ({ hidden: [] as string[] })),
+      api.discoverCatalogs().catch(() => [] as DiscoverCatalog[]),
     ]);
     const hidden = new Set(home.hidden ?? []);
     const board = all.filter((c) => !hidden.has(`${c.transportUrl}|${c.type}|${c.id}`));
     catalogs = board;
+    discovered = discover;
     resume = cw;
     // The hero shows the top of the first catalog that has wide artwork.
     for (const c of board.slice(0, 3)) {
@@ -96,7 +144,7 @@
         <button class="icon-btn" onclick={dismissHint} aria-label={t("common.dismiss")}><Icon name="close" size={18} /></button>
       </aside>
     {/if}
-    {#if resume.length}
+    {#if resume.length && ui.showContinue}
       <Shelf title={t("home.continue")} tall>
         {#each resume as p (p.videoId)}
           <ResumeCard item={p} onremove={() => api.removeProgress(p.metaId).then(load)} />
@@ -104,8 +152,8 @@
       </Shelf>
     {/if}
 
-    {#each catalogs ?? [] as catalog (`${catalog.transportUrl}|${catalog.type}|${catalog.id}`)}
-      <CatalogRow {catalog} />
+    {#each rows as row (row.key)}
+      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} />
     {/each}
   </div>
 {/if}

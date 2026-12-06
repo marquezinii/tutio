@@ -52,6 +52,8 @@ pub fn run() {
             commands::addon_set_enabled,
             commands::addons_reorder,
             commands::board,
+            commands::discover_catalogs,
+            commands::cache_clear,
             commands::catalog,
             commands::meta,
             commands::streams,

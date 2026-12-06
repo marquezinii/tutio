@@ -48,12 +48,16 @@ pode escolher na mão quando quiser.
 e todos os aparelhos conectados àquela conta recebem automaticamente. Os avós só escolhem o perfil
 e apertam Assistir. O dono pode travar os addons para ninguém bagunçar sem querer.
 
+<p align="center">
+  <img src="docs/screenshots/profiles.png" alt="Quem está assistindo? com perfis da família" width="640" />
+</p>
+
 **Volta exatamente de onde parou.** Pausou, fechou o app, acabou a luz: a posição é salva a cada
 poucos segundos e ao sair. Com a sincronização gratuita (opcional) ela vai junto para os seus
 outros aparelhos: começa no PC e termina em outro lugar.
 
 **Leve.** Um único processo nativo: sem navegador embutido, sem servidor Node, sem Java.
-Instalador de uns 35 MB, cerca de 160 MB de RAM navegando, e abre direto na tela inicial.
+Instalador de uns 35 MB, cerca de 200 MB de RAM navegando, e a tela inicial aparece em menos de um segundo.
 
 <p align="center">
   <img src="docs/screenshots/detail.png" alt="Página do título" width="440" />
@@ -65,13 +69,15 @@ Instalador de uns 35 MB, cerca de 160 MB de RAM navegando, e abre direto na tela
 | | |
 |---|---|
 | **Fontes automáticas** | Ordena os links pela qualidade que você prefere (até 1080p por padrão, 4K ou economia de dados), seeders, seu idioma e o histórico de cada addon; pula falhas sozinho |
+| **Explorar** | Todo o catálogo dos seus addons (o Cinemeta traz o catálogo de filmes e séries do IMDb) por popularidade, ano de lançamento ou nota, com filtro de gênero, rolagem infinita e capas nítidas |
 | **Modo manual** | Prefere escolher? Todas as fontes, agrupadas por addon, a um clique |
 | **Perfis** | Até 8, cada um com biblioteca, progresso e marcações próprios; 28 avatares prontos, pessoas de todos os jeitos e bichinhos fofos |
 | **Continuar assistindo** | Um clique retoma no segundo exato, mesmo se o app foi fechado no meio do filme |
-| **Sincronização (opcional, grátis)** | Perfis, biblioteca, progresso, marcações e addons entre aparelhos. Privada, por diferenças, funciona offline primeiro |
+| **Sincronização (opcional, grátis)** | Perfis, biblioteca, progresso, marcações e addons entre aparelhos. Privada, por diferenças, funciona offline primeiro. A primeira tela oferece *Entrar*, *Criar conta* ou *Continuar sem conta* |
 | **Addons da família** | Os addons são da conta; o dono pode travá-los |
 | **Importar** | Um clique a partir do **Nuvio** (lê os dados locais, sem login) e do **Stremio** (addons e biblioteca da conta) |
-| **Player** | mpv por dentro: todos os codecs, faixas de áudio e legenda, tamanho da legenda, decodificação por hardware, atalhos de teclado |
+| **Player** | mpv por dentro: todos os codecs, 4K/HDR com decodificação por hardware, faixas de áudio e legenda, próximo episódio sozinho, atalhos de teclado |
+| **Configurações** | Idioma, tamanho, cor, estilo e posição da legenda com prévia ao vivo; volume inicial, equalização de volume, tempo do pulo, tela cheia; filtros de fonte (tamanho máximo, torrents, palavras a evitar, sem gravações de cinema); tamanho das capas e animações |
 | **Torrents** | Motor embutido no próprio app, com avanço e retrocesso; nada fica exposto fora do seu PC |
 | **Idiomas** | English, Português (Brasil), Español, Français, Deutsch; segue o idioma do sistema |
 | **Atualizações** | Atualização automática assinada, ligada por padrão; ou atualize quando quiser |

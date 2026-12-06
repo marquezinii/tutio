@@ -883,6 +883,11 @@ impl Store {
         Ok(())
     }
 
+    /// Forget every cached catalog and title page (they are fetched again on demand).
+    pub fn cache_clear(&self) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM cache", [])?)
+    }
+
     pub fn cache_prune(&self, max_age_secs: i64) -> Result<usize> {
         Ok(self.conn.execute(
             "DELETE FROM cache WHERE fetched_at < ?1",

@@ -1,0 +1,75 @@
+import { api } from "./api";
+
+export type PosterSize = "small" | "medium" | "large";
+
+/** Look-and-feel preferences, saved per device under the `ui` setting. */
+export interface UiPrefs {
+  posterSize: PosterSize;
+  /** The home hero moves to the next title by itself. */
+  heroAutoplay: boolean;
+  /** Fewer transitions and no moving hero, on top of the system setting. */
+  reduceMotion: boolean;
+  /** Show the "Continue watching" row on the home screen. */
+  showContinue: boolean;
+  /** "New in <year>" rows for movies and series. */
+  showReleases: boolean;
+  /** One row per popular genre (Action, Comedy…). */
+  showGenres: boolean;
+}
+
+const DEFAULTS: UiPrefs = {
+  posterSize: "medium",
+  heroAutoplay: true,
+  reduceMotion: false,
+  showContinue: true,
+  showReleases: true,
+  showGenres: true,
+};
+
+export const ui = $state<UiPrefs>({ ...DEFAULTS });
+
+const POSTER_W: Record<PosterSize, string> = {
+  small: "clamp(118px, 9vw, 150px)",
+  medium: "clamp(140px, 11vw, 186px)",
+  large: "clamp(170px, 14vw, 236px)",
+};
+
+function apply() {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  root.style.setProperty("--poster-w", POSTER_W[ui.posterSize] ?? POSTER_W.medium);
+  root.classList.toggle("reduce-motion", ui.reduceMotion);
+}
+
+export async function loadUi() {
+  try {
+    const raw = await api.setting("ui");
+    Object.assign(ui, DEFAULTS, raw ? (JSON.parse(raw) as Partial<UiPrefs>) : {});
+  } catch {
+    // Defaults are fine.
+  }
+  apply();
+}
+
+export async function saveUi(patch: Partial<UiPrefs>) {
+  Object.assign(ui, patch);
+  apply();
+  await api.setSetting("ui", JSON.stringify(ui));
+}
+
+/** True when motion should be kept to a minimum (system setting or Tutio's own). */
+export function calm(): boolean {
+  const system = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return system || ui.reduceMotion;
+}
+
+/**
+ * Sharper posters on high-density screens (and with large posters): metahub URLs carry their
+ * size in the path (`/poster/small/…`), so ask for the next size up instead of upscaling.
+ */
+export function sharper(url: string | null | undefined): string | undefined {
+  if (!url) return undefined;
+  const dense = typeof devicePixelRatio !== "undefined" && devicePixelRatio >= 1.5;
+  if (!url.includes("metahub.space") || !(dense || ui.posterSize === "large")) return url;
+  return url.replace("/poster/small/", "/poster/medium/");
+}

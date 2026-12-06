@@ -48,12 +48,16 @@ add-ons; every profile and every device signed in to that account gets them auto
 Grandparents just pick their profile and press Watch. The owner can lock add-ons so nobody
 breaks the setup by accident.
 
+<p align="center">
+  <img src="docs/screenshots/profiles.png" alt="Who's watching? with family profiles" width="640" />
+</p>
+
 **Picks up exactly where you stopped.** Pause, close the app, pull the plug: your position is
 saved every few seconds and on exit. With the optional free sync it follows you to your other
 devices, so you can start on the PC and finish somewhere else.
 
 **Light.** One native process: no bundled browser, no Node server, no Java. About a 35 MB
-installer and around 160 MB of RAM while browsing, and it opens straight into your home screen.
+installer and around 200 MB of RAM while browsing, and the home screen is up in under a second.
 
 <p align="center">
   <img src="docs/screenshots/detail.png" alt="Title page" width="440" />
@@ -65,13 +69,15 @@ installer and around 160 MB of RAM while browsing, and it opens straight into yo
 | | |
 |---|---|
 | **Automatic sources** | Ranks links by the quality you prefer (up to 1080p by default, 4K or data saver), seeders, your language and each add-on's track record; skips failures by itself |
+| **Explore** | The whole catalog of your add-ons (Cinemeta brings the IMDb catalog of movies and series) by popularity, release year or rating, filtered by genre, with endless scrolling and sharp posters |
 | **Manual mode** | Prefer choosing? Every source, grouped by add-on, one click away |
 | **Profiles** | Up to 8, each with its own library, progress and seen marks; 28 built-in avatars, people of every look and cute animals |
 | **Continue watching** | One click resumes at the exact second, even after closing the app mid-film |
-| **Cloud sync (optional, free)** | Profiles, library, progress, seen marks and add-ons across devices. Private, delta-based, works offline first |
+| **Cloud sync (optional, free)** | Profiles, library, progress, seen marks and add-ons across devices. Private, delta-based, works offline first. The first screen offers *Sign in*, *Create account* or *Continue without an account* |
 | **Family add-ons** | Add-ons belong to the account; the owner can lock them |
 | **Import** | One click from **Nuvio** (reads its local data, no login) and **Stremio** (account add-ons and library) |
-| **Player** | mpv inside: every codec, audio and subtitle tracks, subtitle size, hardware decoding, keyboard shortcuts |
+| **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, next episode by itself, keyboard shortcuts |
+| **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, volume levelling, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
 | **Torrents** | Built-in, in-process engine with seeking; nothing exposed beyond your PC |
 | **Languages** | English, Português (Brasil), Español, Français, Deutsch; follows your system |
 | **Updates** | Signed automatic updates, on by default; or update when you choose |

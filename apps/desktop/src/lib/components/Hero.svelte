@@ -2,6 +2,7 @@
   import { t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
   import type { MetaPreview } from "$lib/types";
+  import { calm, ui } from "$lib/ui.svelte";
   import Icon from "./Icon.svelte";
 
   let { items }: { items: MetaPreview[] } = $props();
@@ -12,8 +13,8 @@
   let loaded = $state<Record<string, boolean>>({});
   let saved = $state<Record<string, boolean>>({});
   let logoFailed = $state<Record<string, boolean>>({});
-  const reduceMotion =
-    typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Rotation stops with reduced motion or when the person turned it off in Settings.
+  const rotate = $derived(!calm() && ui.heroAutoplay);
 
   const current = $derived(items[index]);
   const near = (i: number) =>
@@ -117,7 +118,7 @@
             aria-current={i === index}
             onclick={() => go(i)}
           >
-            {#if i === index && !reduceMotion}
+            {#if i === index && rotate}
               <span
                 class="fill"
                 style:animation-duration={`${SLIDE_MS}ms`}

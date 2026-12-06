@@ -3,6 +3,7 @@
   import { api } from "$lib/api";
   import Icon from "$lib/components/Icon.svelte";
   import type { Addon, AddonsAccess } from "$lib/types";
+  import type { MessageKey } from "$lib/i18n/en";
 
   let addons = $state<Addon[]>([]);
   let url = $state("");
@@ -52,6 +53,21 @@
     }
     armed = null;
     attempt(() => api.removeAddon(a.transportUrl));
+  }
+
+  // Free add-ons with no pirated content: catalogs, subtitles, public-domain films.
+  const RECOMMENDED: { url: string; name: string; text: MessageKey }[] = [
+    { url: "https://v3-cinemeta.strem.io/manifest.json", name: "Cinemeta", text: "addons.recCinemeta" },
+    { url: "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", name: "Streaming Catalogs", text: "addons.recStreaming" },
+    { url: "https://opensubtitles-v3.strem.io/manifest.json", name: "OpenSubtitles", text: "addons.recSubtitles" },
+    { url: "https://caching.stremio.net/publicdomainmovies.now.sh/manifest.json", name: "Public Domain Movies", text: "addons.recPublicDomain" },
+  ];
+  const suggestions = $derived(RECOMMENDED.filter((r) => !addons.some((a) => a.transportUrl === r.url)));
+  let adding = $state<string | null>(null);
+  async function addRecommended(r: (typeof RECOMMENDED)[number]) {
+    adding = r.url;
+    await attempt(() => api.installAddon(r.url));
+    adding = null;
   }
 
   const toggle = (a: Addon) => attempt(() => api.setAddonEnabled(a.transportUrl, !a.enabled));
@@ -134,9 +150,59 @@
       </li>
     {/each}
   </ul>
+
+  {#if editable && suggestions.length}
+    <section class="rec">
+      <h2>{t("addons.recommended")}</h2>
+      <p class="muted">{t("addons.recommendedText")}</p>
+      <div class="rec-grid">
+        {#each suggestions as r (r.url)}
+          <div class="rec-card">
+            <b>{r.name}</b>
+            <span class="muted">{t(r.text)}</span>
+            <button class="btn small" onclick={() => addRecommended(r)} disabled={adding !== null}>
+              <Icon name="plus" size={16} />{adding === r.url ? t("addons.installing") : t("addons.install")}
+            </button>
+          </div>
+        {/each}
+      </div>
+    </section>
+  {/if}
 </div>
 
 <style>
+  .rec {
+    margin-top: 36px;
+  }
+  .rec h2 {
+    font-size: 20px;
+  }
+  .rec > p {
+    margin: 4px 0 16px;
+    font-size: 14px;
+  }
+  .rec-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 12px;
+  }
+  .rec-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 16px;
+    border-radius: var(--radius-m);
+    background: var(--ink-2);
+  }
+  .rec-card span {
+    flex: 1;
+    font-size: 13.5px;
+    line-height: 1.4;
+  }
+  .rec-card .btn {
+    align-self: flex-start;
+    margin-top: 6px;
+  }
   .addons {
     max-width: 900px;
   }

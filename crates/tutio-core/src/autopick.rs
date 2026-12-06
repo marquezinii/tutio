@@ -32,11 +32,30 @@ pub enum Quality {
     Hd,
 }
 
+/// Whether torrents may be tried. Default: yes, scored on health like any other link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TorrentPolicy {
+    #[default]
+    Allow,
+    /// Direct links first; torrents only when nothing direct exists.
+    Avoid,
+    /// Never use torrents.
+    Never,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Prefs {
     pub quality: Quality,
     /// Lower-case markers that mean "in my language" (e.g. `dublado`, `pt-br`, `🇧🇷`).
     pub lang_markers: Vec<String>,
+    pub torrents: TorrentPolicy,
+    /// Skip files known to be bigger than this many GB.
+    pub max_size_gb: Option<f64>,
+    /// Drop cinema recordings (CAM/TS/screener) instead of only ranking them last.
+    pub hide_low_quality: bool,
+    /// Lower-case words that rule a link out (e.g. `3d`, `hdr10+`).
+    pub exclude_words: Vec<String>,
 }
 
 impl Prefs {
@@ -71,6 +90,7 @@ impl Prefs {
         Self {
             quality,
             lang_markers: markers.iter().map(|s| s.to_string()).collect(),
+            ..Self::default()
         }
     }
 }
@@ -242,9 +262,30 @@ pub fn score(
     }
     let t = traits(s);
     let text = label(s);
+    if t.torrent && prefs.torrents == TorrentPolicy::Never {
+        return None;
+    }
+    if t.low_quality && prefs.hide_low_quality {
+        return None;
+    }
+    if let (Some(max), Some(gb)) = (prefs.max_size_gb, t.size_gb)
+        && gb > max
+    {
+        return None;
+    }
+    if prefs
+        .exclude_words
+        .iter()
+        .any(|w| !w.is_empty() && has_word(&text, w))
+    {
+        return None;
+    }
     let mut points = quality_points(prefs.quality, t.resolution);
     if t.low_quality {
         points -= 60.0;
+    }
+    if t.torrent && prefs.torrents == TorrentPolicy::Avoid {
+        points -= 45.0;
     }
     if t.torrent {
         match t.seeders {
@@ -419,6 +460,31 @@ mod tests {
             streams,
             elapsed_ms: 100,
         }
+    }
+
+    #[test]
+    fn filters_follow_the_preferences() {
+        let big = torrent("Movie 2160p REMUX\n👤 300 💾 62 GB", "a");
+        let cam = http("Site\nMovie HDCAM 1080p", "https://x/cam.mp4");
+        let threed = http("Site\nMovie 1080p 3D SBS", "https://x/3d.mp4");
+        let fine = http("Site\nMovie 1080p", "https://x/ok.mp4");
+        let mut p = Prefs::default();
+        assert!(score(&big, 0, 0, None, &p).is_some());
+        p.max_size_gb = Some(20.0);
+        assert!(score(&big, 0, 0, None, &p).is_none());
+        p.max_size_gb = None;
+        p.torrents = TorrentPolicy::Never;
+        assert!(score(&big, 0, 0, None, &p).is_none());
+        p.hide_low_quality = true;
+        assert!(score(&cam, 0, 0, None, &p).is_none());
+        p.exclude_words = vec!["3d".into()];
+        assert!(score(&threed, 0, 0, None, &p).is_none());
+        assert!(score(&fine, 0, 0, None, &p).is_some());
+        // Avoid keeps torrents as a last resort below any direct link.
+        let small = torrent("Movie 1080p\n👤 900 💾 2 GB", "b");
+        p = Prefs { torrents: TorrentPolicy::Avoid, ..Prefs::default() };
+        let worst_http = http("Site\nMovie 480p", "https://x/sd.mp4");
+        assert!(score(&small, 0, 0, None, &p) < score(&worst_http, 0, 0, None, &p));
     }
 
     #[test]

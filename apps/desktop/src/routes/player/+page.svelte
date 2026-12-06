@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { errorText, t } from "$lib/i18n/index.svelte";
+  import { errorText, locale, t } from "$lib/i18n/index.svelte";
+  import { trackLabel } from "$lib/langs";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
@@ -7,7 +8,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { formatTime, playback, streamKey } from "$lib/playback.svelte";
-  import type { Candidate, PlayerEvent } from "$lib/types";
+  import type { Candidate, PlayerEvent, PlayerPrefs, Video } from "$lib/types";
 
   interface Track {
     id: number;
@@ -34,6 +35,12 @@
   let peers = $state<string | null>(null);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSaved = 0;
+  // Preferences from Settings → Playback.
+  let step = $state(10);
+  let autoNext = true;
+  // "Up next" card at the end of an episode: counts down, then plays the next one.
+  let upNext = $state<{ video: Video; secs: number } | null>(null);
+  let upNextTimer: ReturnType<typeof setInterval> | undefined;
 
   // ---- source attempts ------------------------------------------------------------
   // Automatic mode: links are tried best-first; one that errors or shows no picture in time
@@ -61,9 +68,16 @@
         : request.meta.name
       : "",
   );
-  const sourceLabel = $derived(
-    current?.addonName ? `${current.addonName}${current.resolution ? ` · ${current.resolution === 2160 ? "4K" : `${current.resolution}p`}` : ""}` : "",
-  );
+  const sourceLabel = $derived.by(() => {
+    if (!current) return "";
+    // Resumed links carry no addon name: fall back to the link's own label ("Addon\n720p").
+    const lines = (current.stream.name ?? "").split("\n").map((l) => l.trim());
+    const name = current.addonName || lines[0];
+    const res = current.resolution
+      ? current.resolution === 2160 ? "4K" : `${current.resolution}p`
+      : lines.slice(1).join(" ");
+    return [name, res].filter(Boolean).join(" · ");
+  });
 
   const isTorrent = (c: Candidate) => !!c.stream.infoHash || !!c.stream.url?.startsWith("magnet:");
 
@@ -98,7 +112,7 @@
     message = mine > 1 ? t("player.tryingNext", { n: mine }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
     arm(isTorrent(c) ? 40_000 : 25_000);
     try {
-      await api.play(c.stream, resumeAt);
+      await api.play(c.stream, resumeAt, request.meta.type, request.videoId);
       if (mine !== attempt || exiting) return;
       attemptLive = true;
       status = "buffering";
@@ -204,8 +218,7 @@
         if (e.reason === "error") {
           failed(t("player.failed", { error: e.error ?? t("player.unknownError") }));
         } else if (e.reason === "eof" && gotPicture) {
-          saveProgress(true);
-          exit();
+          ended();
         }
         break;
       case "property":
@@ -241,13 +254,78 @@
             break;
           case "eof-reached":
             // keep-open=yes means mpv pauses on the last frame instead of sending end-file.
-            if (e.value === true && status !== "error" && gotPicture) {
-              saveProgress(true);
-              exit();
-            }
+            if (e.value === true && status !== "error" && gotPicture) ended();
+            // Seeking back from the end (← during the countdown) means "keep watching".
+            else if (e.value === false && ending) resumeAfterEnd();
             break;
         }
     }
+  }
+
+  /** The title finished: offer the next episode, or leave. */
+  let ending = false;
+  // Bumped when the end is undone, so a slow ended() from before stops where it is.
+  let endSeq = 0;
+  async function ended() {
+    // mpv reports the end twice (eof-reached and end-file).
+    if (ending || exiting) return;
+    ending = true;
+    const seq = ++endSeq;
+    await saveProgress(true);
+    const following = autoNext ? await nextVideo().catch(() => null) : null;
+    if (seq !== endSeq) return;
+    if (!following || exiting) {
+      exit();
+      return;
+    }
+    showUi = true;
+    upNext = { video: following, secs: 8 };
+    upNextTimer = setInterval(() => {
+      if (!upNext) return;
+      if (upNext.secs <= 1) playNext(upNext.video);
+      else upNext = { ...upNext, secs: upNext.secs - 1 };
+    }, 1000);
+  }
+
+  async function nextVideo(): Promise<Video | null> {
+    if (!request?.video) return null;
+    const meta = await api.meta(request.meta.type, request.meta.id);
+    const ordered = [...(meta.videos ?? [])]
+      .filter((v) => (v.season ?? 0) > 0)
+      .sort((a, b) => (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0));
+    const i = ordered.findIndex((v) => v.id === request.videoId);
+    return i >= 0 ? (ordered[i + 1] ?? null) : null;
+  }
+
+  function resumeAfterEnd() {
+    endSeq++;
+    ending = false;
+    clearInterval(upNextTimer);
+    upNext = null;
+  }
+
+  function cancelUpNext() {
+    clearInterval(upNextTimer);
+    upNext = null;
+    exit();
+  }
+
+  /** Same window, next episode: the player page is keyed by URL, so this starts it fresh. */
+  async function playNext(v: Video) {
+    if (!request || exiting) return;
+    clearInterval(upNextTimer);
+    upNext = null;
+    exiting = true;
+    clearTimeout(watchdog);
+    await api.playerStop().catch(() => {});
+    if (!fallback) {
+      // Manual mode: let the person pick the next episode's source.
+      if (fullscreen) await win.setFullscreen(false).catch(() => {});
+      goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}?video=${encodeURIComponent(v.id)}&pick=1`, { replaceState: true });
+      return;
+    }
+    playback.request = { meta: request.meta, video: v, videoId: v.id, fromStart: true };
+    goto(`/player?v=${encodeURIComponent(v.id)}`, { replaceState: true });
   }
 
   let exiting = false;
@@ -266,6 +344,7 @@
     if (!request) return;
     exiting = true;
     clearTimeout(watchdog);
+    await saveProgress(true);
     await api.playerStop().catch(() => {});
     if (fullscreen) await win.setFullscreen(false).catch(() => {});
     const q = request.video ? `?video=${encodeURIComponent(request.videoId)}&pick=1` : "?pick=1";
@@ -301,10 +380,10 @@
         togglePause();
         break;
       case "ArrowRight":
-        seek(e.shiftKey ? 60 : 10);
+        seek(e.shiftKey ? 60 : step);
         break;
       case "ArrowLeft":
-        seek(e.shiftKey ? -60 : -10);
+        seek(e.shiftKey ? -60 : -step);
         break;
       case "ArrowUp":
         api.playerSet("volume", Math.min(130, volume + 5));
@@ -348,11 +427,17 @@
 
     (async () => {
       const [prefs, saved] = await Promise.all([
-        api.playerPrefs().catch(() => ({}) as { sourceMode?: string }),
+        api.playerPrefs().catch(() => ({}) as PlayerPrefs),
         api.progress(request.videoId).catch(() => null),
       ]);
       fallback = prefs.sourceMode !== "manual";
+      step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
+      autoNext = prefs.autoNext !== false;
       fullscreen = inTauri ? await win.isFullscreen().catch(() => false) : false;
+      if (inTauri && prefs.startFullscreen && !fullscreen) {
+        await win.setFullscreen(true).catch(() => {});
+        fullscreen = true;
+      }
       const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < 0.92;
       resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
       if (request.stream) {
@@ -373,6 +458,7 @@
       clearTimeout(watchdog);
       hideVideo();
       clearInterval(statsTimer);
+      clearInterval(upNextTimer);
       clearTimeout(hideTimer);
       unlisten.then((f) => f());
       unclose.then((f) => f());
@@ -384,7 +470,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="player" class:hide-cursor={!showUi} onmousemove={poke} ondblclick={toggleFullscreen}>
-  <div class="ui" class:visible={showUi || status !== "playing"}>
+  <div class="ui" class:visible={showUi || status !== "playing" || upNext}>
     {#if !fullscreen}<TitleBar bare />{/if}
 
     <div class="top">
@@ -413,6 +499,17 @@
       {/if}
     </div>
 
+    {#if upNext}
+      <div class="up-next" role="dialog" aria-label={t("player.upNext")}>
+        <small>{t("player.upNextIn", { n: upNext.secs })}</small>
+        <b>{t("detail.watchEpisode", { s: upNext.video.season ?? 0, e: upNext.video.episode ?? 0 })}{upNext.video.title ? ` · ${upNext.video.title}` : ""}</b>
+        <div class="up-actions">
+          <button class="btn primary small" onclick={() => upNext && playNext(upNext.video)}><Icon name="play" size={16} fill />{t("player.playNow")}</button>
+          <button class="btn small" onclick={cancelUpNext}>{t("common.cancel")}</button>
+        </div>
+      </div>
+    {/if}
+
     <div class="bottom">
       <div class="timeline">
         <span>{formatTime(time)}</span>
@@ -420,11 +517,11 @@
         <span>{formatTime(duration)}</span>
       </div>
       <div class="bar">
-        <button onclick={() => seek(-10)} aria-label={t("player.rewind")}><Icon name="rewind" /></button>
+        <button onclick={() => seek(-step)} aria-label={t("player.rewind")} title={t("player.rewindN", { n: step })}><Icon name="rewind" /></button>
         <button class="play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")}>
           <Icon name={paused ? "play" : "pause"} size={26} fill />
         </button>
-        <button onclick={() => seek(10)} aria-label={t("player.forward")}><Icon name="forward" /></button>
+        <button onclick={() => seek(step)} aria-label={t("player.forward")} title={t("player.forwardN", { n: step })}><Icon name="forward" /></button>
         <div class="vol">
           <button onclick={() => api.playerCommand("cycle", "mute")} aria-label={t("player.mute")}>
             <Icon name={muted || volume === 0 ? "mute" : "volume"} />
@@ -432,6 +529,9 @@
           <input type="range" min="0" max="130" value={volume} oninput={setVolume} aria-label={t("player.volume")} />
         </div>
         <div class="spacer"></div>
+        <button onclick={otherSource} aria-label={t("player.otherSource")} title={t("player.otherSource")}>
+          <Icon name="sources" /><span class="lbl">{t("player.sources")}</span>
+        </button>
         <div class="menu-wrap">
           <button onclick={() => (menu = menu === "audio" ? null : "audio")} aria-label={t("player.audio")}>
             <Icon name="volume" /><span class="lbl">{t("player.audio")}</span>
@@ -440,7 +540,7 @@
             <div class="menu">
               {#each audioTracks as tr (tr.id)}
                 <button class:sel={tr.selected} onclick={() => selectTrack("aid", tr.id)}>
-                  {tr.title ?? tr.lang ?? t("player.track", { n: tr.id })}{tr.lang && tr.title ? ` (${tr.lang})` : ""}
+                  {trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
                 </button>
               {:else}<p class="muted">{t("player.noTracks")}</p>{/each}
             </div>
@@ -455,7 +555,7 @@
               <button class:sel={!subTracks.some((tr) => tr.selected)} onclick={() => selectTrack("sid", "no")}>{t("player.subsOff")}</button>
               {#each subTracks as tr (tr.id)}
                 <button class:sel={tr.selected} onclick={() => selectTrack("sid", tr.id)}>
-                  {tr.title ?? tr.lang ?? t("player.subtitle", { n: tr.id })}{tr.lang && tr.title ? ` (${tr.lang})` : ""}
+                  {trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
                 </button>
               {/each}
             </div>
@@ -540,6 +640,31 @@
     to {
       transform: rotate(360deg);
     }
+  }
+  .up-next {
+    position: absolute;
+    right: 40px;
+    bottom: 132px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 380px;
+    padding: 18px 20px;
+    border-radius: var(--radius-l, 16px);
+    background: rgba(13, 16, 25, 0.88);
+    backdrop-filter: blur(16px);
+    pointer-events: auto;
+  }
+  .up-next small {
+    color: var(--slate-2);
+  }
+  .up-next b {
+    font-size: 17px;
+  }
+  .up-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
   }
   .err-actions {
     display: flex;

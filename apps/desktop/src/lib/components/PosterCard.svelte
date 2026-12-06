@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { MetaPreview } from "$lib/types";
+  import { sharper } from "$lib/ui.svelte";
 
   let { meta, href }: { meta: MetaPreview; href?: string } = $props();
   let loaded = $state(false);
@@ -12,7 +13,7 @@
   <div class="art" class:skeleton={!loaded && !failed && meta.poster}>
     {#if meta.poster && !failed}
       <img
-        src={meta.poster}
+        src={sharper(meta.poster)}
         alt=""
         loading="lazy"
         decoding="async"

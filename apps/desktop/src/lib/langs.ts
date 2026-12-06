@@ -1,0 +1,31 @@
+/** Track languages from files and add-ons come as "eng", "pob", "pt-BR"…: show them by name. */
+const ALIASES: Record<string, string> = {
+  eng: "en", por: "pt", pob: "pt-BR", pb: "pt-BR", spa: "es", spl: "es-419", spn: "es-419",
+  fre: "fr", fra: "fr", ger: "de", deu: "de", ita: "it", jpn: "ja", kor: "ko", chi: "zh",
+  zho: "zh", rus: "ru", dut: "nl", nld: "nl", pol: "pl", tur: "tr", ara: "ar", ind: "id",
+  hin: "hi", swe: "sv", nor: "no", dan: "da", fin: "fi", gre: "el", ell: "el", heb: "he",
+  hun: "hu", cze: "cs", ces: "cs", rum: "ro", ron: "ro", tha: "th", vie: "vi", ukr: "uk",
+};
+
+export function languageName(code: string | undefined | null, locale: string): string | null {
+  if (!code) return null;
+  const raw = code.trim();
+  // "und" (undetermined) and friends say nothing: let the title or "Track N" speak.
+  if (!raw || ["und", "unk", "mul", "zxx", "root"].includes(raw.toLowerCase())) return null;
+  const tag = ALIASES[raw.toLowerCase()] ?? raw;
+  try {
+    const name = new Intl.DisplayNames([locale], { type: "language" }).of(tag);
+    if (name && name.toLowerCase() !== tag.toLowerCase()) return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
+  } catch {
+    // Not a language tag ("und", free text): fall through.
+  }
+  return raw;
+}
+
+/** "English", "English · SDH", "Português (Brasil) · OpenSubtitles". */
+export function trackLabel(track: { title?: string | null; lang?: string | null }, locale: string, fallback: string): string {
+  const name = languageName(track.lang, locale);
+  const title = track.title?.trim();
+  if (name && title && title.toLowerCase() !== (track.lang ?? "").toLowerCase() && title !== name) return `${name} · ${title}`;
+  return name ?? title ?? fallback;
+}

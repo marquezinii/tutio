@@ -1,0 +1,302 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { api } from "$lib/api";
+  import PosterCard from "$lib/components/PosterCard.svelte";
+  import { genreLabel } from "$lib/genres";
+  import { locale, t } from "$lib/i18n/index.svelte";
+  import { typeLabel } from "$lib/playback.svelte";
+  import type { DiscoverCatalog, MetaPreview } from "$lib/types";
+
+  const SAVED = "tutio.discover";
+  type Choice = { type: string; catalog: string; genre: string };
+
+  let catalogs = $state<DiscoverCatalog[] | null>(null);
+  let choice = $state<Choice>({ type: "movie", catalog: "", genre: "" });
+  let items = $state<MetaPreview[]>([]);
+  let loading = $state(false);
+  let done = $state(false);
+  let failed = $state(false);
+  let sentinel = $state<HTMLElement | undefined>();
+  // Bumped on every new selection so late pages from an old one are dropped.
+  let generation = 0;
+  // Items the add-on has sent so far (before removing repeats): the next page's `skip`.
+  let offset = 0;
+
+  const keyOf = (c: DiscoverCatalog) => `${c.transportUrl}|${c.id}`;
+  const types = $derived([...new Set((catalogs ?? []).map((c) => c.type))].sort((a, b) => rank(a) - rank(b)));
+  const forType = $derived((catalogs ?? []).filter((c) => c.type === choice.type));
+  const current = $derived(forType.find((c) => keyOf(c) === choice.catalog) ?? forType[0]);
+  const multiAddon = $derived(new Set(forType.map((c) => c.transportUrl)).size > 1);
+
+  function rank(type: string) {
+    const i = ["movie", "series", "anime", "channel", "tv"].indexOf(type);
+    return i < 0 ? 99 : i;
+  }
+
+  $effect(() => {
+    api
+      .discoverCatalogs()
+      .then((list) => {
+        catalogs = list;
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(SAVED) ?? "null") as Choice | null;
+          if (saved && list.some((c) => c.type === saved.type)) choice = saved;
+          else if (list.length && !list.some((c) => c.type === choice.type)) choice = { type: list[0].type, catalog: "", genre: "" };
+        } catch {
+          // Keep the defaults.
+        }
+      })
+      .catch(() => (catalogs = []));
+  });
+
+  // A required genre (years in "New") always needs a value: default to the first option.
+  const genre = $derived(
+    current?.genreRequired && !current.genres.includes(choice.genre) ? (current.genres[0] ?? "") : choice.genre,
+  );
+
+  // Any change of type, catalog or genre starts the grid over.
+  $effect(() => {
+    const c = current;
+    const g = genre;
+    const saved = JSON.stringify(choice);
+    if (!c) return;
+    // Everything below only reacts to the selection, not to the grid it fills.
+    untrack(() => {
+      sessionStorage.setItem(SAVED, saved);
+      generation++;
+      offset = 0;
+      items = [];
+      done = false;
+      failed = false;
+      loading = false;
+      loadMore(c, g);
+    });
+  });
+
+  async function loadMore(c = current, g = genre) {
+    // After a failure only the Retry button asks again (no request loop while offline).
+    if (!c || loading || done || failed) return;
+    const gen = generation;
+    loading = true;
+    try {
+      const page = await api.catalog(c, offset, g || undefined);
+      if (gen !== generation) return;
+      offset += page.length;
+      const seen = new Set(items.map((m) => m.id));
+      const fresh = page.filter((m) => !seen.has(m.id));
+      items = [...items, ...fresh];
+      // Catalogs without paging answer once; an empty or repeated page means the end.
+      if (!c.paged || fresh.length === 0) done = true;
+    } catch {
+      if (gen === generation) failed = true;
+    } finally {
+      if (gen === generation) {
+        loading = false;
+        // The observer only fires on changes: if the end of the grid is still in reach
+        // (tall window, short page), keep going.
+        setTimeout(() => {
+          if (sentinel && sentinel.getBoundingClientRect().top < innerHeight + 1200) loadMore();
+        }, 50);
+      }
+    }
+  }
+
+  // Load the next page a screen before the end of the grid.
+  $effect(() => {
+    if (!sentinel) return;
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && loadMore(), {
+      rootMargin: "1200px 0px",
+    });
+    io.observe(sentinel);
+    // Backup for when the observer is throttled (e.g. a fast scroll to the bottom).
+    let queued = false;
+    const onScroll = () => {
+      if (queued) return;
+      queued = true;
+      setTimeout(() => {
+        queued = false;
+        if (sentinel && sentinel.getBoundingClientRect().top < innerHeight + 1200) loadMore();
+      }, 150);
+    };
+    addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      io.disconnect();
+      removeEventListener("scroll", onScroll);
+    };
+  });
+
+  function pickType(type: string) {
+    choice = { type, catalog: "", genre: "" };
+  }
+  function pickCatalog(c: DiscoverCatalog) {
+    choice = { ...choice, catalog: keyOf(c), genre: c.genres.includes(choice.genre) ? choice.genre : "" };
+  }
+  function pickGenre(g: string) {
+    choice = { ...choice, genre: g };
+  }
+</script>
+
+<div class="page">
+  <div class="head">
+    <h1 class="page-title">{t("discover.title")}</h1>
+    {#if types.length > 1}
+      <div class="tabs" role="tablist" aria-label={t("discover.type")}>
+        {#each types as type (type)}
+          <button role="tab" aria-selected={choice.type === type} class:active={choice.type === type} onclick={() => pickType(type)}>
+            {typeLabel(type)}
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+
+  {#if catalogs === null}
+    <div class="poster-grid">
+      {#each Array(18) as _, i (i)}<div class="ph skeleton"></div>{/each}
+    </div>
+  {:else if catalogs.length === 0}
+    <div class="empty">
+      <h2>{t("discover.none")}</h2>
+      <p class="muted">{t("discover.noneText")}</p>
+      <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
+    </div>
+  {:else}
+    {#if forType.length > 1}
+      <div class="sorts" role="tablist" aria-label={t("discover.list")}>
+        {#each forType as c (keyOf(c))}
+          <button role="tab" aria-selected={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
+            {c.name}{#if multiAddon}<small>{c.addonName}</small>{/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if current && current.genres.length}
+      <div class="chips scroll-x" role="listbox" aria-label={current.genreRequired ? t("discover.year") : t("discover.genre")}>
+        {#if !current.genreRequired}
+          <button role="option" aria-selected={genre === ""} class:active={genre === ""} onclick={() => pickGenre("")}>{t("discover.all")}</button>
+        {/if}
+        {#each current.genres as g (g)}
+          <button role="option" aria-selected={genre === g} class:active={genre === g} onclick={() => pickGenre(g)}>
+            {genreLabel(g, locale())}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    <div class="poster-grid">
+      {#each items as meta (meta.id)}
+        <PosterCard {meta} />
+      {/each}
+      {#if loading}
+        {#each Array(items.length ? 6 : 18) as _, i (i)}<div class="ph skeleton"></div>{/each}
+      {/if}
+    </div>
+
+    {#if failed}
+      <div class="end">
+        <p class="muted">{t("row.failed", { addon: current?.addonName ?? "" })}</p>
+        <button class="btn" onclick={() => { failed = false; loadMore(); }}>{t("common.retry")}</button>
+      </div>
+    {:else if done && items.length === 0}
+      <p class="muted end">{t("discover.empty")}</p>
+    {:else if done}
+      <p class="muted small end">{t("discover.end", { n: items.length })}</p>
+    {/if}
+    <div bind:this={sentinel} class="sentinel" aria-hidden="true"></div>
+  {/if}
+</div>
+
+<style>
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    margin-bottom: 18px;
+  }
+  .head .page-title {
+    margin: 0;
+  }
+  .tabs,
+  .sorts {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tabs button,
+  .sorts button,
+  .chips button {
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--ink-3);
+    color: var(--slate-2);
+    font-weight: 650;
+    white-space: nowrap;
+    transition:
+      background var(--t-fast),
+      color var(--t-fast);
+  }
+  .tabs button:hover,
+  .sorts button:hover,
+  .chips button:hover {
+    color: var(--snow);
+  }
+  .tabs button.active,
+  .sorts button.active,
+  .chips button.active {
+    background: var(--snow);
+    color: var(--ink);
+  }
+  .sorts {
+    margin-bottom: 14px;
+  }
+  .sorts small {
+    margin-left: 6px;
+    font-weight: 500;
+    opacity: 0.7;
+  }
+  .chips {
+    display: flex;
+    gap: 8px;
+    margin: 0 0 26px;
+    padding-bottom: 2px;
+  }
+  .chips button {
+    padding: 6px 14px;
+    font-size: 14px;
+    background: transparent;
+    border: 1px solid var(--ink-3);
+  }
+  .chips button.active {
+    border-color: var(--snow);
+  }
+  .ph {
+    aspect-ratio: 2 / 3;
+    border-radius: var(--radius-m);
+  }
+  .end {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    justify-content: center;
+    padding: 36px 0 12px;
+    text-align: center;
+  }
+  .sentinel {
+    height: 1px;
+  }
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 48px 0;
+  }
+  .empty h2 {
+    font-size: 24px;
+  }
+  .empty p {
+    margin: 0 0 8px;
+    max-width: 52ch;
+  }
+</style>

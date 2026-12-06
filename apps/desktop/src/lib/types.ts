@@ -25,6 +25,13 @@ export interface CatalogRef {
   name: string;
 }
 
+/** A catalog the Explore page can browse, with its genre (or year) filter. */
+export interface DiscoverCatalog extends CatalogRef {
+  genres: string[];
+  genreRequired: boolean;
+  paged: boolean;
+}
+
 export interface MetaPreview {
   id: string;
   type: string;
@@ -155,11 +162,38 @@ export interface ImportReport {
 export type SourceMode = "auto" | "manual";
 export type QualityPref = "best" | "fhd" | "hd";
 
+export type TorrentPolicy = "allow" | "avoid" | "never";
+export type SubStyle = "outline" | "shadow" | "box";
+
 export interface PlayerPrefs {
   audioLangs?: string;
   subLangs?: string;
+  /** Start every title with subtitles off. */
+  subsOff?: boolean;
   subScale?: number;
+  subColor?: string;
+  subStyle?: SubStyle;
+  /** Vertical position, 100 = bottom. */
+  subPos?: number;
+  subBold?: boolean;
   hwdec?: boolean;
+  /** Volume each title starts at (0-130). */
+  volume?: number;
+  /** Even out loud and quiet scenes. */
+  normalize?: boolean;
+  /** Seconds the arrow keys and skip buttons jump. Default 10. */
+  seekStep?: number;
+  /** Open the player in full screen. */
+  startFullscreen?: boolean;
+  /** Play the next episode when one ends. Default on. */
+  autoNext?: boolean;
+  torrents?: TorrentPolicy;
+  /** Skip files bigger than this (GB); 0 or missing = no limit. */
+  maxSizeGb?: number;
+  /** Drop CAM/TS recordings entirely. */
+  hideCam?: boolean;
+  /** Comma-separated words that rule a link out. */
+  excludeWords?: string;
   /** How a source is chosen when the person presses Watch. Default: auto. */
   sourceMode?: SourceMode;
   /** Picture the automatic mode aims for. Default: fhd (up to 1080p). */

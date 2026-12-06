@@ -13,6 +13,7 @@ import type {
   WatchedItem,
   AddonResult,
   CatalogRef,
+  DiscoverCatalog,
   LibraryItem,
   Meta,
   MetaPreview,
@@ -128,15 +129,22 @@ export const api = {
   },
 
   board: () => invoke<CatalogRef[]>("board"),
-  catalog: (c: CatalogRef, skip = 0) =>
-    cached(`cat:${c.transportUrl}:${c.type}:${c.id}:${skip}`, 15 * MIN, () =>
+  discoverCatalogs: () => invoke<DiscoverCatalog[]>("discover_catalogs"),
+  catalog: (c: CatalogRef, skip = 0, genre?: string) =>
+    cached(`cat:${c.transportUrl}:${c.type}:${c.id}:${skip}:${genre ?? ""}`, 15 * MIN, () =>
       invoke<MetaPreview[]>("catalog", {
         transportUrl: c.transportUrl,
         kind: c.type,
         id: c.id,
         skip,
+        genre: genre || null,
       }),
     ),
+  /** Forget cached catalogs and title pages (memory and disk). */
+  clearCache: () => {
+    cache.clear();
+    return invoke<number>("cache_clear");
+  },
   meta: (type: string, id: string) =>
     cached(`meta:${type}:${id}`, 30 * MIN, () => invoke<Meta>("meta", { kind: type, id })),
   streams: (type: string, id: string, onResult: (r: AddonResult<Stream[]>) => void) => {
@@ -168,8 +176,8 @@ export const api = {
     }),
   removeFromLibrary: (metaId: string) => invoke<void>("library_remove", { metaId }),
 
-  play: (stream: Stream, resumeAt?: number) =>
-    invoke<PlaybackInfo>("play", { request: { stream, resumeAt: resumeAt ?? null } }),
+  play: (stream: Stream, resumeAt?: number, kind?: string, videoId?: string) =>
+    invoke<PlaybackInfo>("play", { request: { stream, resumeAt: resumeAt ?? null, kind: kind ?? null, videoId: videoId ?? null } }),
   playerCommand: (...args: (string | number)[]) =>
     invoke<void>("player_command", { args: args.map(String) }),
   playerSet: (name: string, value: string | number | boolean) =>

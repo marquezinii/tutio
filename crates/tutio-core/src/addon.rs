@@ -13,6 +13,8 @@ use crate::types::{
 
 /// The default metadata addon. Tutio ships with metadata only, never with stream sources.
 pub const CINEMETA_URL: &str = "https://v3-cinemeta.strem.io/manifest.json";
+/// Subtitles for movies and series (installed with Cinemeta on first launch, as in Stremio).
+pub const OPENSUBTITLES_URL: &str = "https://opensubtitles-v3.strem.io/manifest.json";
 
 /// Same set as JavaScript's `encodeURIComponent`, which is what addon SDKs expect.
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC

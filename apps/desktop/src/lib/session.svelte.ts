@@ -21,6 +21,9 @@ export async function loadProfiles() {
     const { profiles, active } = await api.profiles();
     session.profiles = profiles;
     session.active = active;
+    // A lone profile is already "chosen": adding a second one mid-session must not throw
+    // the person out to "who's watching?". The question comes back on the next launch.
+    if (profiles.length <= 1) markChosen();
   } finally {
     // Never leave the app blank: pages work with the default profile if this fails.
     session.ready = true;

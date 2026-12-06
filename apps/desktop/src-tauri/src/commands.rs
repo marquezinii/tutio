@@ -125,6 +125,18 @@ pub async fn board(state: Shared<'_>) -> CmdResult<Vec<CatalogRef>> {
     Ok(aggregate::board_catalogs(&state.enabled_addons().await))
 }
 
+/// Catalogs for the Explore page (genre/year filters, endless scrolling).
+#[tauri::command]
+pub async fn discover_catalogs(state: Shared<'_>) -> CmdResult<Vec<aggregate::DiscoverCatalog>> {
+    Ok(aggregate::discover_catalogs(&state.enabled_addons().await))
+}
+
+/// Settings → Data: drop cached catalogs and title pages so they are fetched fresh.
+#[tauri::command]
+pub fn cache_clear(state: Shared<'_>) -> CmdResult<usize> {
+    state.store.lock().unwrap().cache_clear().map_err(err)
+}
+
 /// Serve the last good response at once and refresh it in the background when it is
 /// older than `max_age` seconds; fetch synchronously only when nothing is cached yet.
 /// This is what lets the home screen paint full rows the instant the app opens.
@@ -259,7 +271,7 @@ pub async fn auto_sources(
         Duration::from_secs(12),
     )
     .await;
-    let quality = player_prefs(&state).quality.unwrap_or_default();
+    let pp = player_prefs(&state);
     let (stats, language) = {
         let st = state.store.lock().unwrap();
         (
@@ -267,7 +279,17 @@ pub async fn auto_sources(
             st.setting("language").ok().flatten().unwrap_or_default(),
         )
     };
-    let prefs = autopick::Prefs::for_language(quality, &language);
+    let mut prefs = autopick::Prefs::for_language(pp.quality.unwrap_or_default(), &language);
+    prefs.torrents = pp.torrents.unwrap_or_default();
+    prefs.max_size_gb = pp.max_size_gb.filter(|g| *g > 0.0);
+    prefs.hide_low_quality = pp.hide_cam.unwrap_or(false);
+    prefs.exclude_words = pp
+        .exclude_words
+        .unwrap_or_default()
+        .split(',')
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
     let exclude = exclude.unwrap_or_default();
     Ok(autopick::rank(&found, &stats, &prefs)
         .into_iter()
@@ -800,6 +822,11 @@ pub async fn backup_import(
 pub struct PlayRequest {
     stream: Stream,
     resume_at: Option<f64>,
+    /// Content type and video id, so subtitle addons (OpenSubtitles…) can be asked too.
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    video_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -846,9 +873,27 @@ fn header_fields(stream: &Stream) -> String {
 struct PlayerPrefs {
     audio_langs: Option<String>,
     sub_langs: Option<String>,
+    /// Start every title with subtitles off (the person can still turn them on).
+    subs_off: Option<bool>,
     sub_scale: Option<f64>,
+    /// `#RRGGBB`.
+    sub_color: Option<String>,
+    /// `outline` (default), `shadow` or `box`.
+    sub_style: Option<String>,
+    /// Vertical position, 100 = bottom edge.
+    sub_pos: Option<u32>,
+    sub_bold: Option<bool>,
     hwdec: Option<bool>,
+    /// Volume each title starts at (0-130).
+    volume: Option<u32>,
+    /// Even out loud explosions and quiet dialogue.
+    normalize: Option<bool>,
     quality: Option<tutio_core::autopick::Quality>,
+    torrents: Option<tutio_core::autopick::TorrentPolicy>,
+    max_size_gb: Option<f64>,
+    hide_cam: Option<bool>,
+    /// Comma-separated words that rule a link out.
+    exclude_words: Option<String>,
 }
 
 fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
@@ -866,7 +911,7 @@ fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
 /// Audio/subtitle preference list that follows the app language when the person set none.
 fn default_langs(language: &str) -> &'static str {
     match language {
-        "pt-BR" => "pt-BR,pt,por,en,eng",
+        "pt-BR" => "pt-BR,pt,por,pob,en,eng",
         "es" => "es,spa,en,eng",
         "fr" => "fr,fre,fra,en,eng",
         "de" => "de,ger,deu,en,eng",
@@ -874,7 +919,8 @@ fn default_langs(language: &str) -> &'static str {
     }
 }
 
-fn apply_player_prefs(state: &Shared<'_>, player: &tutio_player::Player) {
+/// `fresh`: the player was just created, so this is the first title of the session.
+fn apply_player_prefs(state: &Shared<'_>, player: &tutio_player::Player, fresh: bool) {
     let prefs = player_prefs(state);
     let language = state
         .store
@@ -900,12 +946,59 @@ fn apply_player_prefs(state: &Shared<'_>, player: &tutio_player::Player) {
         "slang",
         subs.as_deref().map(str::trim).unwrap_or(default_langs),
     );
-    if let Some(scale) = prefs.sub_scale {
-        set("sub-scale", &format!("{:.2}", scale.clamp(0.5, 2.5)));
+    // Explicit "auto" undoes a previous title's "subtitles off".
+    set("sid", if prefs.subs_off == Some(true) { "no" } else { "auto" });
+    // A track picked by hand in the last title must not carry over (it may not even exist here).
+    set("aid", "auto");
+    set(
+        "sub-scale",
+        &format!("{:.2}", prefs.sub_scale.unwrap_or(1.0).clamp(0.5, 2.5)),
+    );
+    let color = prefs
+        .sub_color
+        .filter(|c| c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit()))
+        .unwrap_or_else(|| "#FFFFFF".into());
+    set("sub-color", &color);
+    set("sub-bold", if prefs.sub_bold == Some(true) { "yes" } else { "no" });
+    set("sub-pos", &prefs.sub_pos.unwrap_or(100).clamp(50, 100).to_string());
+    match prefs.sub_style.as_deref() {
+    // Every branch sets every property, so one style never leaks into the next.
+        Some("box") => {
+            set("sub-border-style", "background-box");
+            set("sub-back-color", "#B0000000");
+            set("sub-border-size", "3");
+            set("sub-shadow-offset", "0");
+            set("sub-shadow-color", "#00000000");
+        }
+        Some("shadow") => {
+            set("sub-border-style", "outline-and-shadow");
+            set("sub-back-color", "#00000000");
+            set("sub-border-size", "0");
+            set("sub-shadow-offset", "3");
+            set("sub-shadow-color", "#C0000000");
+        }
+        _ => {
+            set("sub-border-style", "outline-and-shadow");
+            set("sub-back-color", "#00000000");
+            set("sub-border-size", "3");
+            set("sub-shadow-offset", "1");
+            set("sub-shadow-color", "#80000000");
+        }
     }
-    if let Some(hw) = prefs.hwdec {
-        set("hwdec", if hw { "auto-safe" } else { "no" });
+    set("hwdec", if prefs.hwdec == Some(false) { "no" } else { "auto-safe" });
+    // The starting volume applies once per session; after that the volume the person set in
+    // the player carries on to the next episode and to source switches.
+    if let (true, Some(v)) = (fresh, prefs.volume) {
+        set("volume", &v.min(130).to_string());
     }
+    set(
+        "af",
+        if prefs.normalize == Some(true) {
+            "lavfi=[dynaudnorm=f=150:g=15:p=0.6]"
+        } else {
+            ""
+        },
+    );
 }
 
 #[tauri::command]
@@ -967,11 +1060,12 @@ pub async fn play(
     }
     *state.active_torrent.lock().unwrap() = info_hash.clone();
 
+    let fresh = state.player.lock().unwrap().is_none();
     let player = state.player(&app).map_err(err)?;
     player
         .set_property("http-header-fields", &header_fields(stream))
         .map_err(err)?;
-    apply_player_prefs(&state, &player);
+    apply_player_prefs(&state, &player, fresh);
     // mpv carries `pause` over from the previous file (and keep-open pauses at the end), so a
     // new title would otherwise open frozen on its first frame.
     let _ = player.set_property("pause", "no");
@@ -979,11 +1073,169 @@ pub async fn play(
     for sub in &stream.subtitles {
         let _ = player.command(&["sub-add", &sub.url, "auto", &sub.lang, &sub.lang]);
     }
+    if let (Some(kind), Some(video_id)) = (request.kind.clone(), request.video_id.clone()) {
+        let handle = app.clone();
+        let name = file_name.clone();
+        tauri::async_runtime::spawn(async move {
+            add_addon_subtitles(handle, generation, kind, video_id, name).await;
+        });
+    }
     Ok(PlaybackInfo {
         url,
         info_hash,
         file_name,
     })
+}
+
+/// Subtitles from subtitle addons (OpenSubtitles and others), added while the video already
+/// plays so a slow addon never delays the picture. The person's subtitle languages come
+/// first; one of those is switched on when the video has no subtitle selected.
+async fn add_addon_subtitles(
+    app: AppHandle,
+    generation: u64,
+    kind: String,
+    video_id: String,
+    file_name: Option<String>,
+) {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    use tutio_core::Resource;
+
+    let state = app.state::<crate::state::AppState>();
+    let addons: Vec<Addon> = state
+        .enabled_addons()
+        .await
+        .into_iter()
+        .filter(|a| a.supports(Resource::Subtitles, &kind, &video_id))
+        .collect();
+    if addons.is_empty() {
+        return;
+    }
+    let prefs = player_prefs(&state);
+    let language = state
+        .store
+        .lock()
+        .unwrap()
+        .setting("language")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let wanted: Vec<String> = prefs
+        .sub_langs
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| default_langs(&language).to_owned())
+        .split(',')
+        .map(|l| l.trim().to_lowercase())
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    // `sub-add` needs the file loaded; torrents can take a while to start.
+    let Ok(player) = state.player(&app) else { return };
+    let mut loaded = false;
+    for _ in 0..120 {
+        if state.play_gen.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        if player.get_property("duration").ok().flatten().is_some() {
+            loaded = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    if !loaded {
+        return;
+    }
+    // What mpv chose on its own (embedded tracks). If this changes while the addons answer,
+    // the person picked something in the menu and their choice stands.
+    let sid_at_load = player.get_property("sid").ok().flatten();
+
+    let client = state.client.clone();
+    let extra: Vec<(&str, &str)> = file_name
+        .as_deref()
+        .map(|f| vec![("filename", f)])
+        .unwrap_or_default();
+    let answers = futures::future::join_all(addons.iter().map(|a| {
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            client.subtitles(a, &kind, &video_id, &extra),
+        )
+    }))
+    .await;
+    let mut seen = std::collections::HashSet::new();
+    // Each subtitle keeps the name of the add-on it came from, shown in the player menu.
+    let mut subs: Vec<(usize, &str, tutio_core::types::Subtitle)> = answers
+        .into_iter()
+        .zip(addons.iter())
+        .filter_map(|(r, a)| Some((a.manifest.name.as_str(), r.ok()?.ok()?)))
+        .flat_map(|(name, list)| list.into_iter().map(move |s| (name, s)))
+        .filter(|(_, s)| seen.insert(s.url.clone()))
+        .map(|(name, s)| {
+            let rank = wanted
+                .iter()
+                .position(|w| *w == s.lang.to_lowercase())
+                .unwrap_or(usize::MAX);
+            (rank, name, s)
+        })
+        .collect();
+    subs.sort_by_key(|(rank, _, _)| *rank);
+    // A few per language is plenty; hundreds would only clutter the menu.
+    let mut per_lang: std::collections::HashMap<String, usize> = Default::default();
+    subs.retain(|(_, _, s)| {
+        let n = per_lang.entry(s.lang.to_lowercase()).or_default();
+        *n += 1;
+        *n <= 3
+    });
+    subs.truncate(24);
+    if subs.is_empty() || state.play_gen.load(Ordering::SeqCst) != generation {
+        return;
+    }
+
+    let sid_now = player.get_property("sid").ok().flatten();
+    let untouched = sid_now == sid_at_load;
+    let none_selected = matches!(sid_now.as_deref(), None | Some("no") | Some("auto"));
+    // No subtitles needed when the audio is already in that language (English film, English
+    // speaker). Untagged audio is usually English.
+    let audio = player
+        .get_property("current-tracks/audio/lang")
+        .ok()
+        .flatten()
+        .map(|l| base_lang(&l))
+        .unwrap_or_else(|| "en".into());
+    let mut select = prefs.subs_off != Some(true) && untouched && none_selected;
+    for (rank, addon_name, s) in &subs {
+        let flag = if select && *rank != usize::MAX && base_lang(&s.lang) != audio {
+            select = false;
+            "select"
+        } else {
+            "auto"
+        };
+        let _ = player.command(&["sub-add", &s.url, flag, addon_name, &s.lang]);
+    }
+}
+
+/// "eng", "en-US" and "en" are the same language; so are "por", "pob" and "pt-BR".
+fn base_lang(code: &str) -> String {
+    let c = code.trim().to_lowercase();
+    let head = c.split(['-', '_']).next().unwrap_or("");
+    let two = match head {
+        "eng" => "en",
+        "por" | "pob" | "pb" => "pt",
+        "spa" | "spl" | "spn" => "es",
+        "fre" | "fra" => "fr",
+        "ger" | "deu" => "de",
+        "ita" => "it",
+        "jpn" => "ja",
+        "kor" => "ko",
+        "chi" | "zho" => "zh",
+        "rus" => "ru",
+        "dut" | "nld" => "nl",
+        "pol" => "pl",
+        "tur" => "tr",
+        "ara" => "ar",
+        other => other,
+    };
+    two.to_owned()
 }
 
 #[tauri::command]
