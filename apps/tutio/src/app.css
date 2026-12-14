@@ -46,6 +46,8 @@ html.mobile {
 }
 html.mobile body {
   overscroll-behavior-y: none;
+  /* Nothing may widen the page: on a phone that would zoom the whole app out. */
+  overflow-x: clip;
 }
 
 *,
@@ -238,6 +240,14 @@ img {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--poster-w), 1fr));
   gap: 28px 16px;
+}
+/* Phones: three posters a row, each filling its column. */
+html.mobile .poster-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px 10px;
+}
+html.mobile .poster-grid > * {
+  --w: 100%;
 }
 
 /* Shimmer moves a pseudo-element with transform so it stays on the GPU compositor

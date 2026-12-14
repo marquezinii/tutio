@@ -877,4 +877,58 @@
       max-height: none;
     }
   }
+  /* Phone: artwork on top, everything else in one full-width column. */
+  :global(html.mobile) .top {
+    min-height: min(86vh, 720px);
+  }
+  :global(html.mobile) .shade {
+    background:
+      linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.82) 38%, rgba(13, 16, 25, 0.2) 70%, rgba(8, 10, 16, 0.5) 100%);
+  }
+  :global(html.mobile) .copy {
+    width: 100%;
+    padding: calc(var(--topbar-h) + 56px) var(--gutter) 28px;
+  }
+  :global(html.mobile) .back {
+    top: calc(var(--topbar-h) + 4px);
+  }
+  :global(html.mobile) .logo {
+    max-width: 78%;
+    max-height: 96px;
+  }
+  :global(html.mobile) .desc {
+    font-size: 14.5px;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+  }
+  :global(html.mobile) .actions {
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 20px;
+  }
+  :global(html.mobile) .actions .btn {
+    height: 44px;
+    padding: 0 18px;
+  }
+  /* The main action takes the whole row; the rest share the next one. */
+  :global(html.mobile) .actions .btn:first-child {
+    flex: 1 0 100%;
+    justify-content: center;
+  }
+  :global(html.mobile) .below {
+    gap: 28px;
+    padding: 0 var(--gutter) 40px;
+  }
+  :global(html.mobile) .below.series {
+    grid-template-columns: 1fr;
+  }
+  :global(html.mobile) .auto-card {
+    flex-wrap: wrap;
+  }
+  :global(html.mobile) .stream {
+    grid-template-columns: 26px 1fr;
+  }
+  :global(html.mobile) .s-info {
+    grid-column: 2;
+  }
 </style>
