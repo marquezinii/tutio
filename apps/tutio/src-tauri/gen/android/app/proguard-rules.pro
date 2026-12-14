@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# rustls-platform-verifier: called from Rust through JNI, so R8 cannot see the uses.
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
+# PlayerPlugin commands are found by reflection (@Command).
+-keep class app.tutio.android.PlayerPlugin { *; }

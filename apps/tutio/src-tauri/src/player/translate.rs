@@ -1,0 +1,271 @@
+//! The player page and the commands speak mpv's vocabulary (`set_property("pause", "yes")`,
+//! `command(["seek", "10", "relative"])`). On Android the video comes from Media3 instead, so
+//! this module turns that vocabulary into the small set of calls the Kotlin `PlayerPlugin`
+//! understands. Pure functions: tested on any platform.
+
+use serde_json::{Value, json};
+
+/// One call to the Android player plugin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub method: &'static str,
+    pub payload: Value,
+}
+
+fn call(method: &'static str, payload: Value) -> Option<Call> {
+    Some(Call { method, payload })
+}
+
+fn yes(v: &str) -> bool {
+    matches!(v, "yes" | "true" | "1")
+}
+
+/// `aid`/`sid` values: `no` turns the track type off, `auto` lets the player choose,
+/// a number picks that track (mpv numbering: 1-based per type).
+fn track(kind: &str, value: &str) -> Option<Call> {
+    let id = match value {
+        "no" | "false" => Value::Null,
+        "auto" => json!(-1),
+        n => json!(n.parse::<i64>().ok()?),
+    };
+    call("selectTrack", json!({ "kind": kind, "id": id }))
+}
+
+/// Subtitle look: each mpv property becomes one key of a partial style the plugin merges.
+fn sub_style(name: &str, value: &str) -> Option<Call> {
+    let (key, v) = match name {
+        "sub-scale" => ("scale", json!(value.parse::<f64>().ok()?)),
+        "sub-color" => ("color", json!(value)),
+        "sub-bold" => ("bold", json!(yes(value))),
+        "sub-pos" => ("position", json!(value.parse::<f64>().ok()?)),
+        "sub-margin-y" => ("marginY", json!(value.parse::<f64>().ok()?)),
+        "sub-back-color" => ("backColor", json!(value)),
+        "sub-border-size" => ("borderSize", json!(value.parse::<f64>().ok()?)),
+        "sub-shadow-offset" => ("shadowOffset", json!(value.parse::<f64>().ok()?)),
+        _ => return None,
+    };
+    call("subStyle", json!({ key: v }))
+}
+
+/// Translates `set_property(name, value)`. `None`: nothing to do on Android (mpv-only knobs
+/// such as `hwdec` or audio filters).
+pub fn set(name: &str, value: &str) -> Option<Call> {
+    match name {
+        "pause" => call("pause", json!({ "paused": yes(value) })),
+        "volume" => call("volume", json!({ "volume": value.parse::<f64>().ok()? })),
+        "mute" => call("mute", json!({ "muted": yes(value) })),
+        "speed" => call("speed", json!({ "speed": value.parse::<f64>().ok()? })),
+        "time-pos" => call(
+            "seek",
+            json!({ "seconds": value.parse::<f64>().ok()?, "relative": false }),
+        ),
+        "aid" => track("audio", value),
+        "sid" => track("sub", value),
+        // Android only: the player screen goes landscape without system bars; brightness
+        // follows the swipe gesture (-1 = system setting).
+        "fullscreen" => call("fullscreen", json!({ "on": yes(value) })),
+        "brightness" => call("brightness", json!({ "value": value.parse::<f64>().ok()? })),
+        "alang" => call("languages", json!({ "audio": value })),
+        "slang" => call("languages", json!({ "subs": value })),
+        _ if name.starts_with("sub-") => sub_style(name, value),
+        _ => None,
+    }
+}
+
+/// Translates `command(args)`.
+pub fn command(args: &[&str]) -> Option<Call> {
+    match args {
+        ["cycle", "pause"] => call("togglePause", json!({})),
+        ["cycle", "mute"] => call("toggleMute", json!({})),
+        ["seek", secs, rest @ ..] => {
+            let relative = !matches!(rest.first(), Some(&"absolute"));
+            call(
+                "seek",
+                json!({ "seconds": secs.parse::<f64>().ok()?, "relative": relative }),
+            )
+        }
+        ["sub-add", url, rest @ ..] => call(
+            "addSubtitle",
+            json!({
+                "url": url,
+                "select": rest.first() == Some(&"select"),
+                "title": rest.get(1).copied().unwrap_or(""),
+                "lang": rest.get(2).copied().unwrap_or(""),
+            }),
+        ),
+        ["stop"] => call("stop", json!({})),
+        _ => None,
+    }
+}
+
+/// mpv's `http-header-fields` list (`Name: value,Other: v\,with comma`) as a map.
+pub fn headers(fields: &str) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    let mut item = String::new();
+    let mut chars = fields.chars().peekable();
+    let mut push = |item: &mut String| {
+        if let Some((k, v)) = item.split_once(':') {
+            let k = k.trim();
+            if !k.is_empty() {
+                out.insert(k.to_owned(), json!(v.trim()));
+            }
+        }
+        item.clear();
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&',') => item.push(chars.next().unwrap()),
+            ',' => push(&mut item),
+            c => item.push(c),
+        }
+    }
+    push(&mut item);
+    out
+}
+
+/// What `get_property(name)` reads from the plugin's `state` answer, in mpv's string form.
+pub fn read(state: &Value, name: &str) -> Option<String> {
+    let v = match name {
+        "duration" => state.get("duration")?,
+        "time-pos" => state.get("position")?,
+        "aid" => state.get("aid")?,
+        "sid" => state.get("sid")?,
+        "current-tracks/audio/lang" => state.get("audioLang")?,
+        _ => return None,
+    };
+    match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(if *b { "yes" } else { "no" }.into()),
+        other => Some(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seek_absolute() {
+        assert_eq!(
+            command(&["seek", "42.5", "absolute"]),
+            call("seek", json!({ "seconds": 42.5, "relative": false }))
+        );
+    }
+
+    #[test]
+    fn seek_relative() {
+        assert_eq!(
+            command(&["seek", "-10", "relative"]),
+            call("seek", json!({ "seconds": -10.0, "relative": true }))
+        );
+        assert_eq!(
+            command(&["seek", "5"]).unwrap().payload["relative"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn pause_yes_no() {
+        assert_eq!(
+            set("pause", "yes").unwrap().payload,
+            json!({ "paused": true })
+        );
+        assert_eq!(
+            set("pause", "no").unwrap().payload,
+            json!({ "paused": false })
+        );
+        assert_eq!(command(&["cycle", "pause"]).unwrap().method, "togglePause");
+    }
+
+    #[test]
+    fn sid_no_disables_text() {
+        assert_eq!(
+            set("sid", "no"),
+            call("selectTrack", json!({ "kind": "sub", "id": null }))
+        );
+        assert_eq!(set("sid", "auto").unwrap().payload["id"], json!(-1));
+        assert_eq!(
+            set("aid", "2").unwrap().payload,
+            json!({ "kind": "audio", "id": 2 })
+        );
+        assert_eq!(set("aid", "x"), None);
+    }
+
+    #[test]
+    fn sub_add_keeps_lang_and_title() {
+        assert_eq!(
+            command(&[
+                "sub-add",
+                "https://s/x.srt",
+                "select",
+                "OpenSubtitles",
+                "pob"
+            ]),
+            call(
+                "addSubtitle",
+                json!({ "url": "https://s/x.srt", "select": true, "title": "OpenSubtitles", "lang": "pob" })
+            )
+        );
+        assert_eq!(
+            command(&["sub-add", "https://s/y.srt"]).unwrap().payload["select"],
+            json!(false)
+        );
+    }
+
+    #[test]
+    fn android_screen_controls() {
+        assert_eq!(
+            set("fullscreen", "yes").unwrap().payload,
+            json!({ "on": true })
+        );
+        assert_eq!(
+            set("brightness", "-1").unwrap().payload,
+            json!({ "value": -1.0 })
+        );
+    }
+
+    #[test]
+    fn unknown_property_ignored() {
+        assert_eq!(set("hwdec", "auto-safe"), None);
+        assert_eq!(set("af", ""), None);
+        assert_eq!(set("sub-border-style", "background-box"), None);
+        assert_eq!(command(&["frame-step"]), None);
+    }
+
+    #[test]
+    fn subtitle_style_is_partial() {
+        assert_eq!(
+            set("sub-scale", "1.30").unwrap().payload,
+            json!({ "scale": 1.3 })
+        );
+        assert_eq!(
+            set("sub-color", "#FFFF00").unwrap().payload,
+            json!({ "color": "#FFFF00" })
+        );
+        assert_eq!(
+            set("sub-margin-y", "120").unwrap().payload,
+            json!({ "marginY": 120.0 })
+        );
+    }
+
+    #[test]
+    fn header_list_with_escaped_commas() {
+        let h = headers(r"User-Agent: Tutio/1,Referer: https://a.b/?x=1\,2");
+        assert_eq!(h["User-Agent"], json!("Tutio/1"));
+        assert_eq!(h["Referer"], json!("https://a.b/?x=1,2"));
+        assert!(headers("").is_empty());
+    }
+
+    #[test]
+    fn state_reads_in_mpv_form() {
+        let s = json!({ "duration": 5400.5, "sid": "no", "aid": 1, "audioLang": "en", "position": null });
+        assert_eq!(read(&s, "duration").as_deref(), Some("5400.5"));
+        assert_eq!(read(&s, "sid").as_deref(), Some("no"));
+        assert_eq!(read(&s, "aid").as_deref(), Some("1"));
+        assert_eq!(read(&s, "current-tracks/audio/lang").as_deref(), Some("en"));
+        assert_eq!(read(&s, "time-pos"), None);
+        assert_eq!(read(&s, "volume"), None);
+    }
+}

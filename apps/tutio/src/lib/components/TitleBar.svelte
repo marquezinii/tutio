@@ -4,6 +4,7 @@
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
   import { inTauri } from "$lib/api";
+  import { isMobile } from "$lib/platform";
   import { activeProfile, session, switchProfile } from "$lib/session.svelte";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
@@ -38,8 +39,15 @@
     href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href);
 </script>
 
-<header class="bar" class:solid class:bare data-tauri-drag-region>
-  {#if !bare}
+<header class="bar" class:solid class:bare class:mobile={isMobile} data-tauri-drag-region>
+  {#if !bare && isMobile}
+    <!-- Phone: brand, search and profile; the sections live in the bottom bar. -->
+    <a class="brand" href="/" aria-label={t("nav.homeLink")}>
+      <img src="/brand/mark-dark-bg.png" alt="" width="26" height="26" />
+      <span>Tutio</span>
+    </a>
+    <div class="spacer"></div>
+  {:else if !bare}
     <a class="brand" href="/" aria-label={t("nav.homeLink")}>
       <img src="/brand/mark-dark-bg.png" alt="" width="26" height="26" />
       <span>Tutio</span>
@@ -91,11 +99,18 @@
   {:else}
     <div class="spacer" data-tauri-drag-region></div>
   {/if}
+  {#if isMobile && me && !bare}
+    <a class="me" href="/settings#perfis" aria-label={t("profile.current", { name: me.name })}>
+      <Avatar name={me.name} color={me.color} avatar={me.avatar} size={30} />
+    </a>
+  {/if}
+  {#if !isMobile}
   <div class="controls">
     <button aria-label={t("win.minimize")} onclick={() => win?.minimize()}><Icon name="minimize" size={16} /></button>
     <button aria-label={t("win.maximize")} onclick={() => win?.toggleMaximize()}><Icon name="maximize" size={13} /></button>
     <button class="close" aria-label={t("win.close")} onclick={() => win?.close()}><Icon name="close" size={16} /></button>
   </div>
+  {/if}
 </header>
 
 <style>
@@ -274,7 +289,26 @@
     background: #c42b1c;
     color: #fff;
   }
+  .bar.mobile {
+    height: var(--topbar-h);
+    padding: var(--safe-top) 12px 0 var(--gutter);
+    gap: 4px;
+  }
+  .bar.mobile .brand span {
+    display: inline;
+    margin-left: 2px;
+    font-family: var(--font-display);
+    font-size: 19px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .bar.mobile .me {
+    margin-left: 4px;
+  }
   @media (max-width: 1040px) {
+    .bar.mobile .brand span {
+      display: inline;
+    }
     nav a {
       padding: 8px 10px;
     }

@@ -282,4 +282,59 @@
       background: var(--snow);
     }
   }
+  /* Phone: centred poster-style hero, copy at the bottom, dots underneath. */
+  :global(html.mobile) .hero {
+    height: min(74vh, 620px);
+  }
+  :global(html.mobile) .shade {
+    background:
+      linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.72) 30%, transparent 62%),
+      linear-gradient(to bottom, rgba(8, 10, 16, 0.55) 0%, transparent calc(var(--topbar-h) + 40px));
+  }
+  :global(html.mobile) .copy {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0 var(--gutter) 40px;
+    text-align: center;
+  }
+  :global(html.mobile) .logo {
+    max-width: 72%;
+    max-height: 104px;
+    object-position: center bottom;
+  }
+  :global(html.mobile) .fallback-title {
+    font-size: 34px;
+  }
+  :global(html.mobile) .facts {
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 12px;
+    margin-top: 14px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  :global(html.mobile) .desc {
+    display: none;
+  }
+  :global(html.mobile) .actions {
+    width: 100%;
+    max-width: 380px;
+    margin-top: 18px;
+    gap: 10px;
+  }
+  :global(html.mobile) .actions .btn {
+    flex: 1;
+    height: 44px;
+    padding: 0 14px;
+    justify-content: center;
+  }
+  :global(html.mobile) .dots {
+    right: auto;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    gap: 6px;
+  }
 </style>

@@ -1,0 +1,84 @@
+<script lang="ts">
+  import { page } from "$app/state";
+  import { t } from "$lib/i18n/index.svelte";
+  import Icon from "./Icon.svelte";
+
+  /** Phone navigation: five destinations within thumb reach (Android app). */
+  const items = [
+    { href: "/", icon: "home", label: () => t("nav.home") },
+    { href: "/discover", icon: "compass", label: () => t("nav.discover") },
+    { href: "/search", icon: "search", label: () => t("nav.search") },
+    { href: "/library", icon: "library", label: () => t("nav.library") },
+    { href: "/settings", icon: "settings", label: () => t("nav.settings") },
+  ];
+  const isActive = (href: string) =>
+    href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href);
+</script>
+
+<nav class="bottom" aria-label={t("nav.main")}>
+  {#each items as item (item.href)}
+    {@const on = isActive(item.href)}
+    <a href={item.href} class:on aria-current={on ? "page" : undefined}>
+      <span class="pill"><Icon name={item.icon} size={22} /></span>
+      <span class="label">{item.label()}</span>
+    </a>
+  {/each}
+</nav>
+
+<style>
+  .bottom {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    padding: 6px 6px calc(6px + var(--safe-bottom));
+    background: rgba(13, 16, 25, 0.86);
+    backdrop-filter: blur(22px) saturate(170%);
+    box-shadow: 0 -1px 0 var(--line);
+  }
+  a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 0;
+    color: var(--slate);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    -webkit-tap-highlight-color: transparent;
+    transition: color var(--t-fast);
+  }
+  .pill {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 30px;
+    border-radius: 999px;
+    transition:
+      background var(--t-med) var(--ease-out),
+      transform var(--t-fast) var(--ease-out);
+  }
+  a:active .pill {
+    transform: scale(0.92);
+  }
+  a.on {
+    color: var(--snow);
+  }
+  a.on .pill {
+    background: rgba(245, 245, 245, 0.14);
+  }
+  .label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .bottom {
+      background: var(--ink);
+      backdrop-filter: none;
+    }
+  }
+</style>

@@ -4,7 +4,9 @@
   import { onNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import ProfileGate from "$lib/components/ProfileGate.svelte";
+  import BottomNav from "$lib/components/BottomNav.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
+  import { isAndroid, isMobile } from "$lib/platform";
   import UpdateDialog from "$lib/components/UpdateDialog.svelte";
   import Welcome from "$lib/components/Welcome.svelte";
   import { api, listen } from "$lib/api";
@@ -59,6 +61,15 @@
     }
   }
 
+  if (isMobile && typeof document !== "undefined") document.documentElement.classList.add("mobile");
+  // Edge to edge on Android: the system bars' real sizes (the page can reload, so ask each time).
+  if (isAndroid) {
+    api.deviceInsets().then(({ top, bottom }) => {
+      document.documentElement.style.setProperty("--safe-top", `${top}px`);
+      document.documentElement.style.setProperty("--safe-bottom", `${bottom}px`);
+    }).catch(() => {});
+  }
+
   $effect(() => {
     api.appReady("ui");
     initLocale().then(loadProfiles);
@@ -108,12 +119,14 @@
         {@render children()}
       </main>
     {/key}
+    {#if isMobile}<BottomNav />{/if}
   {/if}
 {/if}
 
 <style>
   main {
     min-height: 100vh;
+    padding-bottom: var(--bottomnav-h);
   }
   :global(::view-transition-old(root)),
   :global(::view-transition-new(root)) {

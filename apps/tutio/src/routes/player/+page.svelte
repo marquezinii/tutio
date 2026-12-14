@@ -5,6 +5,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
   import { api, inTauri, listen } from "$lib/api";
+  import { isAndroid, isMobile } from "$lib/platform";
   import Icon from "$lib/components/Icon.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { formatTime, playback, streamKey } from "$lib/playback.svelte";
@@ -20,6 +21,9 @@
 
   const request = playback.request;
   const win = getCurrentWindow();
+  // Android: the player plugin turns the screen landscape and hides the system bars.
+  const setFull = (on: boolean) => (isAndroid ? api.playerSet("fullscreen", on) : win.setFullscreen(on));
+  const isFull = () => (isAndroid ? Promise.resolve(fullscreen) : win.isFullscreen());
 
   let status = $state<"opening" | "buffering" | "playing" | "error">("opening");
   let message = $state(t("player.preparing"));
@@ -201,13 +205,13 @@
     document.documentElement.classList.add("playing");
     // The window itself is opaque (it paints instantly at launch); only the WebView turns
     // see-through so mpv, drawing in the same window underneath, becomes visible.
-    if (inTauri) getCurrentWebview().setBackgroundColor({ red: 0, green: 0, blue: 0, alpha: 0 }).catch(() => {});
+    if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 0, green: 0, blue: 0, alpha: 0 }).catch(() => {});
   }
 
   function hideVideo() {
     videoVisible = false;
     document.documentElement.classList.remove("playing");
-    if (inTauri) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
+    if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
   }
 
   const FILE_PROPS = ["time-pos", "duration", "paused-for-cache", "eof-reached", "track-list"];
@@ -326,7 +330,7 @@
     await api.playerStop().catch(() => {});
     if (!fallback) {
       // Manual mode: let the person pick the next episode's source.
-      if (fullscreen) await win.setFullscreen(false).catch(() => {});
+      if (fullscreen) await setFull(false).catch(() => {});
       goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}?video=${encodeURIComponent(v.id)}&pick=1`, { replaceState: true });
       return;
     }
@@ -341,7 +345,7 @@
     clearTimeout(watchdog);
     await saveProgress(true);
     await api.playerStop().catch(() => {});
-    if (fullscreen) await win.setFullscreen(false);
+    if (fullscreen) await setFull(false);
     history.length > 1 ? history.back() : goto("/");
   }
 
@@ -352,7 +356,7 @@
     clearTimeout(watchdog);
     await saveProgress(true);
     await api.playerStop().catch(() => {});
-    if (fullscreen) await win.setFullscreen(false).catch(() => {});
+    if (fullscreen) await setFull(false).catch(() => {});
     const q = request.video ? `?video=${encodeURIComponent(request.videoId)}&pick=1` : "?pick=1";
     goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}${q}`, { replaceState: true });
   }
@@ -360,8 +364,8 @@
   const togglePause = () => api.playerCommand("cycle", "pause");
   const seek = (secs: number) => api.playerCommand("seek", secs, "relative");
   async function toggleFullscreen() {
-    fullscreen = !(await win.isFullscreen());
-    await win.setFullscreen(fullscreen);
+    fullscreen = !(await isFull());
+    await setFull(fullscreen);
   }
   function scrub(e: Event) {
     const v = Number((e.currentTarget as HTMLInputElement).value);
@@ -373,6 +377,69 @@
   function selectTrack(kind: "aid" | "sid", id: number | "no") {
     api.playerSet(kind, String(id));
     menu = null;
+  }
+
+  // ---- phone gestures ------------------------------------------------------------
+  // Tap: show/hide controls. Double tap: left third back, right third forward, middle pause.
+  // Vertical drag: left half brightness, right half volume.
+  let lastTap = 0;
+  let tapTimer: ReturnType<typeof setTimeout> | undefined;
+  let drag: { x: number; y: number; left: boolean; base: number; moved: boolean } | null = null;
+  let brightness = 0.5;
+  let hint = $state<{ icon: string; text: string } | null>(null);
+  let hintTimer: ReturnType<typeof setTimeout> | undefined;
+  function flash(icon: string, text: string) {
+    hint = { icon, text };
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => (hint = null), 700);
+  }
+  function touchDown(e: PointerEvent) {
+    const left = e.clientX < innerWidth / 2;
+    drag = { x: e.clientX, y: e.clientY, left, base: left ? brightness : volume, moved: false };
+  }
+  function touchMove(e: PointerEvent) {
+    if (!drag) return;
+    const dy = drag.y - e.clientY;
+    if (!drag.moved && (Math.abs(dy) < 14 || Math.abs(e.clientX - drag.x) > Math.abs(dy))) return;
+    drag.moved = true;
+    const delta = dy / (innerHeight * 0.6);
+    if (drag.left) {
+      brightness = Math.min(1, Math.max(0.02, drag.base + delta));
+      api.playerSet("brightness", brightness.toFixed(2));
+      flash("star", `${Math.round(brightness * 100)}%`);
+    } else {
+      const v = Math.round(Math.min(100, Math.max(0, drag.base + delta * 100)));
+      api.playerSet("volume", v);
+      flash(v === 0 ? "mute" : "volume", `${v}%`);
+    }
+  }
+  function touchUp(e: PointerEvent) {
+    const was = drag;
+    drag = null;
+    if (!was || was.moved || status === "error") return;
+    const now = Date.now();
+    if (now - lastTap < 280) {
+      clearTimeout(tapTimer);
+      lastTap = 0;
+      const x = e.clientX / innerWidth;
+      if (x < 0.35) {
+        seek(-step);
+        flash("rewind", `-${step}s`);
+      } else if (x > 0.65) {
+        seek(step);
+        flash("forward", `+${step}s`);
+      } else togglePause();
+      poke();
+      return;
+    }
+    lastTap = now;
+    tapTimer = setTimeout(() => {
+      if (showUi && !paused) {
+        clearTimeout(hideTimer);
+        showUi = false;
+        menu = null;
+      } else poke();
+    }, 280);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -418,7 +485,7 @@
     }
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
-    const unclose = inTauri ? win.onCloseRequested(async () => saveProgress(true)) : Promise.resolve(() => {});
+    const unclose = inTauri && !isAndroid ? win.onCloseRequested(async () => saveProgress(true)) : Promise.resolve(() => {});
     const statsTimer = setInterval(async () => {
       if (!current || !isTorrent(current)) {
         peers = null;
@@ -439,9 +506,9 @@
       fallback = prefs.sourceMode !== "manual";
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
-      fullscreen = inTauri ? await win.isFullscreen().catch(() => false) : false;
-      if (inTauri && prefs.startFullscreen && !fullscreen) {
-        await win.setFullscreen(true).catch(() => {});
+      fullscreen = inTauri ? await isFull().catch(() => false) : false;
+      if (inTauri && (prefs.startFullscreen || isAndroid) && !fullscreen) {
+        await setFull(true).catch(() => {});
         fullscreen = true;
       }
       const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < 0.92;
@@ -458,7 +525,7 @@
       if (!exiting) {
         saveProgress(true);
         api.playerStop().catch(() => {});
-        if (fullscreen) win.setFullscreen(false).catch(() => {});
+        if (fullscreen) setFull(false).catch(() => {});
       }
       exiting = true;
       clearTimeout(watchdog);
@@ -466,6 +533,8 @@
       clearInterval(statsTimer);
       clearInterval(upNextTimer);
       clearTimeout(hideTimer);
+      clearTimeout(tapTimer);
+      if (isAndroid) api.playerSet("brightness", -1).catch(() => {});
       unlisten.then((f) => f());
       unclose.then((f) => f());
     };
@@ -475,9 +544,14 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="player" class:hide-cursor={!showUi} onmousemove={poke} ondblclick={toggleFullscreen}>
+<div class="player" class:mobile={isMobile} class:hide-cursor={!showUi} onmousemove={isMobile ? undefined : poke} ondblclick={isMobile ? undefined : toggleFullscreen}>
+  {#if isMobile}
+    <!-- Gesture surface under the controls: taps, double taps and vertical drags. -->
+    <div class="gestures" onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (drag = null)}></div>
+    {#if hint}<div class="hint"><Icon name={hint.icon} size={22} /><span>{hint.text}</span></div>{/if}
+  {/if}
   <div class="ui" class:visible={showUi || status !== "playing" || upNext}>
-    {#if !fullscreen}<TitleBar bare />{/if}
+    {#if !fullscreen && !isMobile}<TitleBar bare />{/if}
 
     <div class="top">
       <button class="round" onclick={exit} aria-label={t("common.back")}><Icon name="back" /></button>
@@ -487,7 +561,7 @@
     </div>
 
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="center" onclick={() => status !== "error" && togglePause()}>
+    <div class="center" onclick={() => !isMobile && status !== "error" && togglePause()}>
       {#if status === "opening" || status === "buffering"}
         <div class="spinner" aria-label={message}></div>
         <p>{message}</p>
@@ -528,12 +602,14 @@
           <Icon name={paused ? "play" : "pause"} size={26} fill />
         </button>
         <button onclick={() => seek(step)} aria-label={t("player.forward")} title={t("player.forwardN", { n: step })}><Icon name="forward" /></button>
+        {#if !isMobile}
         <div class="vol">
           <button onclick={() => api.playerCommand("cycle", "mute")} aria-label={t("player.mute")}>
             <Icon name={muted || volume === 0 ? "mute" : "volume"} />
           </button>
           <input type="range" min="0" max="130" value={volume} oninput={setVolume} aria-label={t("player.volume")} />
         </div>
+        {/if}
         <div class="spacer"></div>
         <button onclick={otherSource} aria-label={t("player.otherSource")} title={t("player.otherSource")}>
           <Icon name="sources" /><span class="lbl">{t("player.sources")}</span>
@@ -567,7 +643,7 @@
             </div>
           {/if}
         </div>
-        <button onclick={toggleFullscreen} aria-label={t("player.fullscreen")}><Icon name="fullscreen" /></button>
+        {#if !isMobile}<button onclick={toggleFullscreen} aria-label={t("player.fullscreen")}><Icon name="fullscreen" /></button>{/if}
       </div>
     </div>
   </div>
@@ -784,5 +860,49 @@
   .menu p {
     padding: 8px 12px;
     margin: 0;
+  }
+  /* Phone: touch layer below the controls; the controls themselves stay tappable. */
+  .gestures {
+    position: absolute;
+    inset: 0;
+    touch-action: none;
+  }
+  .player.mobile .ui {
+    pointer-events: none;
+  }
+  .player.mobile .ui.visible .top,
+  .player.mobile .ui.visible .bottom,
+  .player.mobile .ui.visible .up-next,
+  .player.mobile .ui .err-actions {
+    pointer-events: auto;
+  }
+  .player.mobile .top {
+    padding: max(14px, var(--safe-top)) max(18px, env(safe-area-inset-left)) 0;
+  }
+  .player.mobile .bottom {
+    padding: 28px max(18px, env(safe-area-inset-right)) max(14px, var(--safe-bottom));
+  }
+  .player.mobile .lbl {
+    display: none;
+  }
+  .player.mobile .bar button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .hint {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-radius: 999px;
+    background: rgba(13, 16, 25, 0.72);
+    backdrop-filter: blur(12px);
+    font-weight: 650;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
   }
 </style>

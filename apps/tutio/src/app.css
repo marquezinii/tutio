@@ -28,7 +28,24 @@
   --t-med: 280ms;
   --t-slow: 700ms;
 
+  /* System bars (Android edge-to-edge). The app sets these from the real insets. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --bottomnav-h: 0px;
+
   color-scheme: dark;
+}
+
+/* Phone (Android app): tighter rhythm, smaller posters, room for the bottom bar. */
+html.mobile {
+  --topbar-h: calc(54px + var(--safe-top));
+  --bottomnav-h: calc(62px + var(--safe-bottom));
+  --gutter: 16px;
+  --poster-w: 116px;
+  -webkit-tap-highlight-color: transparent;
+}
+html.mobile body {
+  overscroll-behavior-y: none;
 }
 
 *,

@@ -921,7 +921,7 @@ fn default_langs(language: &str) -> &'static str {
 }
 
 /// `fresh`: the player was just created, so this is the first title of the session.
-fn apply_player_prefs(state: &Shared<'_>, player: &tutio_player::Player, fresh: bool) {
+fn apply_player_prefs(state: &Shared<'_>, player: &crate::player::Player, fresh: bool) {
     let prefs = player_prefs(state);
     let language = state
         .store
@@ -1175,7 +1175,12 @@ async fn add_addon_subtitles(
         if state.play_gen.load(Ordering::SeqCst) != generation {
             return;
         }
-        if player.get_property("duration").ok().flatten().is_some() {
+        if crate::player::get(&player, "duration")
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+        {
             loaded = true;
             break;
         }
@@ -1186,7 +1191,7 @@ async fn add_addon_subtitles(
     }
     // What mpv chose on its own (embedded tracks). If this changes while the addons answer,
     // the person picked something in the menu and their choice stands.
-    let sid_at_load = player.get_property("sid").ok().flatten();
+    let sid_at_load = crate::player::get(&player, "sid").await.ok().flatten();
 
     let client = state.client.clone();
     let extra: Vec<(&str, &str)> = file_name
@@ -1229,13 +1234,13 @@ async fn add_addon_subtitles(
         return;
     }
 
-    let sid_now = player.get_property("sid").ok().flatten();
+    let sid_now = crate::player::get(&player, "sid").await.ok().flatten();
     let untouched = sid_now == sid_at_load;
     let none_selected = matches!(sid_now.as_deref(), None | Some("no") | Some("auto"));
     // No subtitles needed when the audio is already in that language (English film, English
     // speaker). Untagged audio is usually English.
-    let audio = player
-        .get_property("current-tracks/audio/lang")
+    let audio = crate::player::get(&player, "current-tracks/audio/lang")
+        .await
         .ok()
         .flatten()
         .map(|l| base_lang(&l))
@@ -1306,6 +1311,20 @@ pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
         spawn_sync(&app);
     }
     Ok(())
+}
+
+/// Where the phone's status and navigation bars are, so the page can lay out edge to edge.
+#[tauri::command]
+pub async fn device_insets(app: AppHandle) -> serde_json::Value {
+    #[cfg(mobile)]
+    {
+        crate::player::insets(&app).await
+    }
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        serde_json::json!({ "top": 0, "bottom": 0 })
+    }
 }
 
 #[tauri::command]

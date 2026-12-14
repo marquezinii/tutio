@@ -1,6 +1,7 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event";
 import { locale } from "./i18n/index.svelte";
+import { isAndroid } from "./platform";
 import type {
   Addon,
   AddonsAccess,
@@ -41,6 +42,15 @@ function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
 /** Subscribes to a backend event; a no-op outside the desktop app. */
 export function listen<T>(event: string, cb: EventCallback<T>): Promise<() => void> {
   if (!inTauri) return Promise.resolve(() => {});
+  if (isAndroid && event === "player") {
+    // Android's player plugin calls the page directly (no event bus round trip per tick).
+    const w = window as unknown as { __tutioPlayer?: (payload: T) => void };
+    const handler = (payload: T) => cb({ event, id: 0, payload });
+    w.__tutioPlayer = handler;
+    return Promise.resolve(() => {
+      if (w.__tutioPlayer === handler) delete w.__tutioPlayer;
+    });
+  }
   return tauriListen<T>(event, cb);
 }
 
@@ -192,5 +202,6 @@ export const api = {
       value: typeof value === "boolean" ? (value ? "yes" : "no") : String(value),
     }),
   playerStop: () => invoke<void>("player_stop"),
+  deviceInsets: () => invoke<{ top: number; bottom: number }>("device_insets"),
   torrentStats: () => invoke<Record<string, unknown> | null>("torrent_stats"),
 };

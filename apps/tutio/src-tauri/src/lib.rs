@@ -1,6 +1,7 @@
 //! Tutio desktop shell: wires the core crates to the Svelte UI through Tauri commands.
 
 mod commands;
+mod player;
 mod state;
 
 use std::sync::OnceLock;
@@ -10,6 +11,24 @@ use tauri::Manager;
 
 /// Process start, for the startup-time measurement reported by `app_ready`.
 pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// Gives rustls-platform-verifier the JVM and context, so HTTPS (addons, sync, trackers)
+/// trusts the same certificates as the rest of the phone. Without it every HTTPS call panics.
+#[cfg(target_os = "android")]
+fn init_tls() {
+    let ctx = ndk_context::android_context();
+    // SAFETY: ndk-context holds the process's JavaVM and the app context, set by the
+    // Android glue before our code runs; both outlive the app.
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let result: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
+        // SAFETY: a valid global reference to the context, see above.
+        let context = unsafe { jni::objects::JObject::from_raw(env, ctx.context().cast()) };
+        rustls_platform_verifier::android::init_with_env(env, context)
+    });
+    if let Err(e) = result {
+        tracing::error!(error = %e, "could not set up certificate checks");
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -21,9 +40,13 @@ pub fn run() {
         )
         .init();
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(mobile)]
+    let builder = builder.plugin(player::plugin());
+    builder
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            init_tls();
             let state = state::AppState::init(app.handle())?;
             app.manage(state);
             // Background sync: shortly after launch, then every two minutes while signed in.
@@ -100,6 +123,7 @@ pub fn run() {
             commands::player_set,
             commands::player_stop,
             commands::torrent_stats,
+            commands::device_insets,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tutio")

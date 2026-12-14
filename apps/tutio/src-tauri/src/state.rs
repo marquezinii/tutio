@@ -5,7 +5,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{OnceCell, RwLock};
 use tutio_core::store::DEFAULT_PROFILE;
 use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store};
-use tutio_player::{Player, PlayerOptions, default_library_candidates};
+#[cfg(desktop)]
+use tutio_player::{PlayerOptions, default_library_candidates};
+
+use crate::player::Player;
 use tutio_stream::StreamEngine;
 
 pub struct AppState {
@@ -262,6 +265,16 @@ impl AppState {
         if let Some(p) = slot.as_ref() {
             return Ok(p.clone());
         }
+        #[cfg(mobile)]
+        let player = Player::new(app)?;
+        #[cfg(desktop)]
+        let player = self.desktop_player(app)?;
+        *slot = Some(player.clone());
+        Ok(player)
+    }
+
+    #[cfg(desktop)]
+    fn desktop_player(&self, app: &AppHandle) -> anyhow::Result<Player> {
         let window = app
             .get_webview_window("main")
             .ok_or_else(|| anyhow::anyhow!("main window not found"))?;
@@ -283,7 +296,6 @@ impl AppState {
                 let _ = emitter.emit("player", &event);
             },
         )?;
-        *slot = Some(player.clone());
         Ok(player)
     }
 }

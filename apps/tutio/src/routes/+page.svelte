@@ -165,6 +165,10 @@
     margin-top: -56px;
     padding-bottom: 48px;
   }
+  :global(html.mobile) .rows {
+    margin-top: 8px;
+    padding-bottom: 24px;
+  }
   .hint {
     display: flex;
     align-items: center;
