@@ -20,9 +20,9 @@ const library = new Map<string, LibraryItem>();
 const watched = new Set<string>();
 const settings = new Map<string, string>();
 let profiles: Profile[] = [
-  { id: 1, uid: "a", name: "Felipe", color: "#8CB476", avatar: "fox", position: 0 },
-  { id: 2, uid: "b", name: "Ana", color: "#C88CB4", avatar: "rabbit", position: 1 },
-  { id: 3, uid: "c", name: "Clarissa", color: "#D4A65A", avatar: "panda", position: 2 },
+  { id: 1, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0 },
+  { id: 2, uid: "b", name: "Ana", color: "#C88CB4", avatar: "a14", position: 1 },
+  { id: 3, uid: "c", name: "Clarissa", color: "#D4A65A", avatar: "a29", position: 2 },
   { id: 4, uid: "d", name: "Nilson", color: "#6FB7B7", avatar: null, position: 3 },
 ];
 let active = 1;

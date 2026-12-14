@@ -183,7 +183,8 @@ pub struct Profile {
     pub uid: String,
     pub name: String,
     pub color: String,
-    /// Built-in avatar id (e.g. `fox`); `None` shows the initial on the colour.
+    /// Built-in avatar id (e.g. `a07`), or `initial` for the letter on the colour;
+    /// `None` lets the app draw one at random until somebody picks.
     #[serde(default)]
     pub avatar: Option<String>,
     pub position: i64,

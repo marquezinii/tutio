@@ -71,7 +71,7 @@ Instalador de uns 35 MB, cerca de 200 MB de RAM navegando, e a tela inicial apar
 | **Fontes automáticas** | Ordena os links pela qualidade que você prefere (até 1080p por padrão, 4K ou economia de dados), seeders, seu idioma e o histórico de cada addon; pula falhas sozinho |
 | **Explorar** | Todo o catálogo dos seus addons (o Cinemeta traz o catálogo de filmes e séries do IMDb) por popularidade, ano de lançamento ou nota, com filtro de gênero, rolagem infinita e capas nítidas |
 | **Modo manual** | Prefere escolher? Todas as fontes, agrupadas por addon, a um clique |
-| **Perfis** | Até 8, cada um com biblioteca, progresso e marcações próprios; 28 avatares prontos, pessoas de todos os jeitos e bichinhos fofos |
+| **Perfis** | Até 8, cada um com biblioteca, progresso e marcações próprios; 42 avatares ilustrados prontos, pessoas de todos os jeitos |
 | **Continuar assistindo** | Um clique retoma no segundo exato, mesmo se o app foi fechado no meio do filme |
 | **Sincronização (opcional, grátis)** | Perfis, biblioteca, progresso, marcações e addons entre aparelhos. Privada, por diferenças, funciona offline primeiro. A primeira tela oferece *Entrar*, *Criar conta* ou *Continuar sem conta* |
 | **Addons da família** | Os addons são da conta; o dono pode travá-los |

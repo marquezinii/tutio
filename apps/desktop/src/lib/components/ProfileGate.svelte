@@ -18,8 +18,8 @@
 <div class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
   <h1 id="gate-title">{t("profile.whoIsWatching")}</h1>
   <ul>
-    {#each session.profiles as p (p.id)}
-      <li>
+    {#each session.profiles as p, i (p.id)}
+      <li style:--i={i}>
         <button onclick={() => pick(p.id)}>
           <Avatar name={p.name} color={p.color} avatar={p.avatar} size={132} />
           <span>{p.name}</span>
@@ -72,10 +72,26 @@
     font-weight: 600;
     transition: color var(--t-fast);
   }
+  /* Profiles arrive one after the other. */
+  li {
+    animation: arrive 420ms var(--ease-out) both;
+    animation-delay: calc(var(--i) * 55ms + 80ms);
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: translateY(14px) scale(0.94);
+    }
+  }
   li button :global(.avatar) {
+    /* Each tile throws a glow of its own colour on the dark. */
+    box-shadow: 0 22px 46px -22px var(--c);
     transition:
       transform var(--t-med) var(--ease-out),
       box-shadow var(--t-med) var(--ease-out);
+  }
+  li button :global(.avatar img) {
+    transition: transform 420ms var(--ease-out);
   }
   li button:hover,
   li button:focus-visible {
@@ -84,7 +100,14 @@
   li button:hover :global(.avatar),
   li button:focus-visible :global(.avatar) {
     transform: scale(1.06);
-    box-shadow: 0 0 0 3px var(--snow);
+    box-shadow:
+      0 0 0 3px var(--snow),
+      0 26px 54px -20px var(--c);
+  }
+  /* The portrait leans in a little when you point at it. */
+  li button:hover :global(.avatar img),
+  li button:focus-visible :global(.avatar img) {
+    transform: scale(1.07);
   }
   li button:active :global(.avatar) {
     transform: scale(0.98);

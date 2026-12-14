@@ -34,12 +34,12 @@
   }
 
   // The database seeds one profile called "Principal"; on first launch give it a name in
-  // the person's language and a friendly avatar.
+  // the person's language. Its avatar is drawn at random until somebody picks one.
   async function nameDefaultProfile() {
     const { profiles } = await api.profiles();
     const first = profiles.find((p) => p.id === 1);
     if (first && first.name === "Principal" && !first.avatar) {
-      await api.updateProfile(1, t("profile.default"), first.color, "fox");
+      await api.updateProfile(1, t("profile.default"), first.color, null);
     }
   }
 

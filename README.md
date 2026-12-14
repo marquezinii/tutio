@@ -71,7 +71,7 @@ installer and around 200 MB of RAM while browsing, and the home screen is up in 
 | **Automatic sources** | Ranks links by the quality you prefer (up to 1080p by default, 4K or data saver), seeders, your language and each add-on's track record; skips failures by itself |
 | **Explore** | The whole catalog of your add-ons (Cinemeta brings the IMDb catalog of movies and series) by popularity, release year or rating, filtered by genre, with endless scrolling and sharp posters |
 | **Manual mode** | Prefer choosing? Every source, grouped by add-on, one click away |
-| **Profiles** | Up to 8, each with its own library, progress and seen marks; 28 built-in avatars, people of every look and cute animals |
+| **Profiles** | Up to 8, each with its own library, progress and seen marks; 42 built-in illustrated avatars, people of every look |
 | **Continue watching** | One click resumes at the exact second, even after closing the app mid-film |
 | **Cloud sync (optional, free)** | Profiles, library, progress, seen marks and add-ons across devices. Private, delta-based, works offline first. The first screen offers *Sign in*, *Create account* or *Continue without an account* |
 | **Family add-ons** | Add-ons belong to the account; the owner can lock them |

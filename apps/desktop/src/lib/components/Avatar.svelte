@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { avatarArt } from "$lib/avatars";
+  import { avatarArt, avatarSrc } from "$lib/avatars";
 
   let {
     name,
@@ -12,8 +12,8 @@
 </script>
 
 {#if art}
-  <span class="avatar art" class:person={art.id.startsWith("p-")} style:--c={art.bg} style:--s={`${size}px`} aria-hidden="true">
-    <svg viewBox="0 0 100 100" width={size} height={size}>{@html art.svg}</svg>
+  <span class="avatar art" style:--c={art.bg} style:--s={`${size}px`} aria-hidden="true">
+    <img src={avatarSrc(art.id, size)} width={size} height={size} alt="" draggable="false" decoding="async" />
   </span>
 {:else}
   <span class="avatar" style:--c={color} style:--s={`${size}px`} aria-hidden="true">{initial}</span>
@@ -21,6 +21,7 @@
 
 <style>
   .avatar {
+    position: relative;
     width: var(--s);
     height: var(--s);
     flex: 0 0 auto;
@@ -36,14 +37,22 @@
     line-height: 1;
   }
   .art {
-    background: radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--c) 100%, white 22%), var(--c) 70%);
+    background: var(--c);
   }
-  .art svg {
+  .art img {
     display: block;
-    transform: translateY(6%) scale(0.92);
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    user-select: none;
   }
-  /* People are busts: sit them on the bottom edge and a little closer. */
-  .person svg {
-    transform: translateY(4%) scale(1.12);
+  /* A hairline of light on the rim, like the edge of a glossy tile. */
+  .avatar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+    pointer-events: none;
   }
 </style>

@@ -138,6 +138,7 @@ export const en = {
   "settings.name": "Name",
   "settings.namePlaceholder": "Profile name",
   "settings.avatar": "Avatar",
+  "settings.avatarN": "Avatar {n}",
   "settings.initial": "Initial",
   "settings.color": "Color",
   "settings.createProfile": "Create profile",

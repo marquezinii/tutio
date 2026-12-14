@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { profileAvatar } from "./avatars";
 import type { Profile } from "./types";
 
 /** Who is using the app right now. Shared by the top bar, the profile gate and pages. */
@@ -19,7 +20,8 @@ export function activeProfile(): Profile | undefined {
 export async function loadProfiles() {
   try {
     const { profiles, active } = await api.profiles();
-    session.profiles = profiles;
+    // Nobody is left with a bare letter: a profile without an avatar of its own gets one.
+    session.profiles = profiles.map((p) => ({ ...p, avatar: profileAvatar(p.avatar, p.uid || String(p.id)) }));
     session.active = active;
     // A lone profile is already "chosen": adding a second one mid-session must not throw
     // the person out to "who's watching?". The question comes back on the next launch.

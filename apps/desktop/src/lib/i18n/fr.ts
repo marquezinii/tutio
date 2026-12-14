@@ -130,6 +130,7 @@ export default {
   "settings.name": "Nom",
   "settings.namePlaceholder": "Nom du profil",
   "settings.avatar": "Avatar",
+  "settings.avatarN": "Avatar {n}",
   "settings.initial": "Initiale",
   "settings.color": "Couleur",
   "settings.createProfile": "Créer le profil",

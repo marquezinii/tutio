@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
   import { api } from "$lib/api";
-  import { AVATARS } from "$lib/avatars";
+  import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import SyncSection from "$lib/components/SyncSection.svelte";
@@ -116,7 +116,7 @@
   let editing = $state<number | null>(null);
   let draftName = $state("");
   let draftColor = $state(PROFILE_COLORS[0]);
-  let draftAvatar = $state<string | null>(null);
+  let draftAvatar = $state<string>(INITIAL_AVATAR);
   let profileError = $state<string | null>(null);
   let armed = $state(false);
 
@@ -216,13 +216,21 @@
     }
   }
 
+  /** A new profile starts on an avatar nobody at home is using yet. */
+  function suggestAvatar(): string {
+    const taken = new Set(session.profiles.map((p) => p.avatar));
+    const free = AVATARS.filter((a) => !taken.has(a.id));
+    const pool = free.length ? free : AVATARS;
+    return pool[Math.floor(Math.random() * pool.length)].id;
+  }
+
   function edit(p: Profile | null) {
     profileError = null;
     armed = false;
     editing = p ? p.id : 0;
     draftName = p?.name ?? "";
     draftColor = p?.color ?? PROFILE_COLORS[session.profiles.length % PROFILE_COLORS.length];
-    draftAvatar = p ? (p.avatar ?? null) : AVATARS[session.profiles.length % AVATARS.length].id;
+    draftAvatar = p?.avatar ?? suggestAvatar();
   }
 
   async function saveProfile() {
@@ -324,17 +332,18 @@
 
           <span class="lbl">{t("settings.avatar")}</span>
           <div class="avatars" role="radiogroup" aria-label={t("settings.avatar")}>
-            {#each AVATARS as a (a.id)}
-              <button role="radio" aria-checked={draftAvatar === a.id} aria-label={a.id} class:on={draftAvatar === a.id} onclick={() => (draftAvatar = a.id)}>
-                <Avatar name={draftName || "?"} color={draftColor} avatar={a.id} size={52} />
+            {#each AVATARS as a, i (a.id)}
+              {@const label = t("settings.avatarN", { n: i + 1 })}
+              <button role="radio" aria-checked={draftAvatar === a.id} aria-label={label} title={label} class:on={draftAvatar === a.id} onclick={() => (draftAvatar = a.id)}>
+                <Avatar name={draftName || "?"} color={draftColor} avatar={a.id} size={60} />
               </button>
             {/each}
-            <button role="radio" aria-checked={draftAvatar === null} class:on={draftAvatar === null} onclick={() => (draftAvatar = null)} title={t("settings.initial")} aria-label={t("settings.initial")}>
-              <Avatar name={draftName || "?"} color={draftColor} size={52} />
+            <button role="radio" aria-checked={draftAvatar === INITIAL_AVATAR} class:on={draftAvatar === INITIAL_AVATAR} onclick={() => (draftAvatar = INITIAL_AVATAR)} title={t("settings.initial")} aria-label={t("settings.initial")}>
+              <Avatar name={draftName || "?"} color={draftColor} size={60} />
             </button>
           </div>
 
-          {#if draftAvatar === null}
+          {#if draftAvatar === INITIAL_AVATAR}
             <span class="lbl">{t("settings.color")}</span>
             <div class="swatches" role="radiogroup" aria-label={t("settings.color")}>
               {#each PROFILE_COLORS as c (c)}
@@ -1000,23 +1009,23 @@
   .avatars {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
   }
   .avatars button {
-    padding: 3px;
-    border-radius: 18px;
+    padding: 4px;
+    border-radius: 23px;
     transition:
       transform var(--t-fast) var(--ease-out),
       box-shadow var(--t-fast);
   }
   .avatars button:hover {
-    transform: translateY(-2px);
+    transform: translateY(-2px) scale(1.04);
   }
   .avatars button:active {
     transform: scale(0.94);
   }
   .avatars button.on {
-    box-shadow: 0 0 0 2px var(--snow);
+    box-shadow: 0 0 0 2.5px var(--snow);
   }
   .swatches {
     display: flex;
