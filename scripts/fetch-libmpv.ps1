@@ -1,4 +1,4 @@
-# Downloads the pinned LGPL libmpv build for Windows into apps/desktop/src-tauri/lib.
+# Downloads the pinned LGPL libmpv build for Windows into apps/tutio/src-tauri/lib.
 # Used by CI and by developers on Windows:  pwsh scripts/fetch-libmpv.ps1
 $ErrorActionPreference = "Stop"
 
@@ -7,7 +7,7 @@ $Asset  = "mpv-dev-lgpl-x86_64-20261206-git-2a106158fb.7z"
 $Sha256 = "d547484c5f86b6e5382f15f6e4721464ad8c353b909d9ec262066acbfc36440d"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Dest = Join-Path $Root "apps/desktop/src-tauri/lib"
+$Dest = Join-Path $Root "apps/tutio/src-tauri/lib"
 $Dll  = Join-Path $Dest "libmpv-2.dll"
 if (Test-Path $Dll) { Write-Host "libmpv already present: $Dll"; exit 0 }
 

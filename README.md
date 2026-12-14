@@ -135,7 +135,7 @@ Requirements: Rust (stable), Node 22 with pnpm, and on Windows the
 [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11).
 
 ```bash
-cd apps/desktop
+cd apps/tutio
 pnpm install
 pwsh ../../scripts/fetch-libmpv.ps1   # Windows: downloads the pinned LGPL libmpv
 pnpm tauri dev
@@ -154,7 +154,7 @@ cargo test -p tutio-core -p tutio-stream -p tutio-player
 crates/tutio-core     add-on protocol, aggregation, automatic source ranking, SQLite store, sync
 crates/tutio-stream   torrent engine + local HTTP range server (librqbit)
 crates/tutio-player   libmpv runtime binding (dynamic loading)
-apps/desktop          Tauri 2 shell + Svelte 5 UI
+apps/tutio          Tauri 2 shell + Svelte 5 UI
 supabase/             optional cloud sync: schema with RLS, sign-up function
 assets/brand          official branding
 scripts/              release helpers (version stamp, libmpv, installer art)

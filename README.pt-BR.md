@@ -135,7 +135,7 @@ Requisitos: Rust (stable), Node 22 com pnpm e, no Windows, o
 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (já vem no Windows 11).
 
 ```bash
-cd apps/desktop
+cd apps/tutio
 pnpm install
 pwsh ../../scripts/fetch-libmpv.ps1   # Windows: baixa a libmpv (LGPL) fixada
 pnpm tauri dev

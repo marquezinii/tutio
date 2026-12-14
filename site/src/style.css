@@ -1,4 +1,4 @@
-/* tutio.tv: same tokens as the app (apps/desktop/src/app.css). The chrome stays
+/* tutio.tv: same tokens as the app (apps/tutio/src/app.css). The chrome stays
    monochrome; every colour on the page comes from the app's own artwork. */
 @font-face {
   font-family: "Outfit";

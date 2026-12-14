@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/desktop/src-tauri"]
+members = ["crates/*", "apps/tutio/src-tauri"]
 # The desktop shell needs WebView system libraries; core crates build anywhere.
 default-members = ["crates/*"]
 
