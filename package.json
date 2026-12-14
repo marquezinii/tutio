@@ -1,0 +1,16 @@
+{
+  "name": "tutio",
+  "version": "1.1015050.2026",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "dev": "pnpm --filter @tutio/desktop dev",
+    "build": "pnpm --filter @tutio/desktop build",
+    "android:dev": "pnpm --filter @tutio/android dev",
+    "android:build": "pnpm --filter @tutio/android build",
+    "ui:dev": "pnpm --filter @tutio/ui dev",
+    "check": "pnpm --filter @tutio/ui check",
+    "version:set": "node scripts/set-version.mjs"
+  }
+}

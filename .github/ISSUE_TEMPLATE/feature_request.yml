@@ -12,3 +12,12 @@ body:
     id: why
     attributes:
       label: Why? What are you trying to do? / Por quê? O que você está tentando fazer?
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where? / Onde?
+      options:
+        - Everywhere / Em todo lugar
+        - Windows
+        - Android (phone / celular)
+        - TV

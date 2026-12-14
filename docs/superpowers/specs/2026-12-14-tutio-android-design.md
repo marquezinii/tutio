@@ -224,3 +224,21 @@ assinatura para pegar quebra cedo.
 
 Estrutura exata do plugin Kotlin, nomes dos comandos, formato interno das mensagens player↔núcleo,
 limite padrão do cache de torrent, intervalo exato do sync periódico, detalhes das animações.
+
+## Atualização (14/12/2026): monorepo separado por plataforma
+
+A pedido do Felipe, para trabalhar em bugs de cada plataforma separadamente e facilitar
+contribuições externas, `apps/tutio` virou:
+
+- `packages/ui`: a interface Svelte (`@tutio/ui`), a mesma em todo app.
+- `crates/tutio-shell`: comandos Tauri, estado, sync e o trait `Player`; cada app chama
+  `tutio_shell::run(..., Platform { new_player, commands, handler, on_start })`.
+- `apps/desktop` (`tutio-desktop`, `app.tutio.desktop`): libmpv e atualizador assinado.
+- `apps/android` (`tutio-android`, `app.tutio.android`): plugin Kotlin com Media3,
+  `translate.rs` (testado em qualquer máquina), barras do sistema (`device_insets`).
+- `apps/tv`: só o README com o plano.
+- Ícones em `assets/app-icons`; workspace pnpm na raiz; CI com um job por área (só roda o que mudou);
+  `CONTRIBUTING.md`/`.pt-BR.md`, README por app, plataforma nos formulários de issue, template de PR.
+
+O spike do player passou no emulador: vídeo sob o WebView transparente, eventos via
+`evaluateJavascript` (não `addPluginListener`), plugin dentro do próprio app (não um crate em `plugins/`).

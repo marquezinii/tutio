@@ -1,0 +1,71 @@
+# Contributing to Tutio
+
+Thanks for helping! Tutio is one interface and one Rust core shared by several apps, so most
+changes touch a single folder. This page tells you which one.
+
+> Português: [CONTRIBUTING.pt-BR.md](CONTRIBUTING.pt-BR.md)
+
+## Where things live
+
+| You want to change… | Look in | Check it with |
+|---|---|---|
+| Screens, layout, texts, translations | `packages/ui` | `pnpm check`, `pnpm ui:dev` |
+| How add-ons, catalogs, sources, the library or sync work | `crates/tutio-core` | `cargo test -p tutio-core` |
+| Torrent streaming | `crates/tutio-stream` | `cargo test -p tutio-stream` |
+| Commands the UI calls, app state, background sync | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
+| Something only on Windows (video with libmpv, updater, installer, window) | `apps/desktop` | `pnpm dev` |
+| Something only on Android (video with Media3, system bars, back button) | `apps/android` | `pnpm android:dev` |
+| TVs | `apps/tv` (not started: open an issue first) | |
+| tutio.tv | `site` | `node site/build.mjs` |
+
+How the pieces fit:
+
+```
+packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-core, tutio-stream
+                                        ▲
+              apps/desktop ─────────────┤  each app adds its video player,
+              apps/android ─────────────┘  its own commands and plugins
+```
+
+- The UI is the same on every app. Phone-only styles hang off `html.mobile`, and
+  `$lib/platform` tells you where the page runs (`isAndroid`, `isMobile`).
+- The player page speaks mpv's vocabulary (`set_property`, `command`). Each app translates it to
+  its engine through the `Player` trait in `crates/tutio-shell/src/player.rs`, so source fallback,
+  subtitles, next episode and progress work everywhere without changes.
+- A command only one app has (the Windows updater, Android's system bars) lives in that app and
+  is registered through `tutio_shell::Platform`.
+
+## Getting set up
+
+Rust (stable), Node 22 and pnpm. Then, from the repository root:
+
+```bash
+pnpm install
+pnpm ui:dev        # the interface in your browser; add ?mobile to the URL for the phone layout
+pnpm dev           # the Windows app (run scripts/fetch-libmpv.ps1 once first)
+pnpm android:dev   # Android: see apps/android/README.md for the SDK, NDK and JDK 21
+```
+
+Most UI work can be done with `pnpm ui:dev` alone. Calls to the Rust side fail there, which
+is fine for layout work.
+
+## Before you open a pull request
+
+- One topic per pull request. A bug on Android and a new setting are two pull requests.
+- Run the checks for the folders you touched (table above). CI runs only the jobs for what
+  changed, so an Android fix doesn't wait for the Windows build.
+- Rust: `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`.
+- Texts the person sees go through `t("...")` in all five languages
+  (`packages/ui/src/lib/i18n`). English is enough to start; say so in the pull request.
+- Screenshots help a lot for anything visual, on a phone and on a computer if both changed.
+- Never commit add-on URLs with personal keys, signing keys or `.env` files.
+
+## Reporting bugs
+
+Use the issue form and pick the platform. Please don't paste add-on URLs: they often carry
+personal keys.
+
+## License
+
+By contributing you agree that your work is released under GPL-3.0-or-later, like the rest
+of Tutio.

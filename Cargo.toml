@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/tutio/src-tauri"]
-# The desktop shell needs WebView system libraries; core crates build anywhere.
-default-members = ["crates/*"]
+members = ["crates/*", "apps/desktop/src-tauri", "apps/android/src-tauri"]
+# The apps and tutio-shell need Tauri (WebView system libraries on Linux); these build anywhere.
+default-members = ["crates/tutio-core", "crates/tutio-stream", "crates/tutio-player"]
 
 [workspace.package]
 version = "1.1015050.2026"

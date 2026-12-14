@@ -1,0 +1,71 @@
+# Contribuindo com o Tutio
+
+Valeu por ajudar! O Tutio é uma interface e um núcleo em Rust compartilhados por vários apps,
+então a maioria das mudanças mexe numa pasta só. Esta página diz qual.
+
+> English: [CONTRIBUTING.md](CONTRIBUTING.md)
+
+## Onde fica cada coisa
+
+| Você quer mudar… | Procure em | Confira com |
+|---|---|---|
+| Telas, layout, textos, traduções | `packages/ui` | `pnpm check`, `pnpm ui:dev` |
+| Como funcionam addons, catálogos, fontes, biblioteca ou sincronização | `crates/tutio-core` | `cargo test -p tutio-core` |
+| Streaming de torrent | `crates/tutio-stream` | `cargo test -p tutio-stream` |
+| Comandos que a interface chama, estado do app, sync em segundo plano | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
+| Algo só do Windows (vídeo com libmpv, atualizador, instalador, janela) | `apps/desktop` | `pnpm dev` |
+| Algo só do Android (vídeo com Media3, barras do sistema, botão voltar) | `apps/android` | `pnpm android:dev` |
+| TVs | `apps/tv` (ainda não começou: abra uma issue antes) | |
+| tutio.tv | `site` | `node site/build.mjs` |
+
+Como as peças se encaixam:
+
+```
+packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-core, tutio-stream
+                                        ▲
+              apps/desktop ─────────────┤  cada app traz seu player de vídeo,
+              apps/android ─────────────┘  seus comandos e plugins
+```
+
+- A interface é a mesma em todo app. Estilos só de celular ficam sob `html.mobile`, e
+  `$lib/platform` diz onde a página está rodando (`isAndroid`, `isMobile`).
+- A tela do player fala o vocabulário do mpv (`set_property`, `command`). Cada app traduz isso
+  para o seu motor pelo trait `Player` em `crates/tutio-shell/src/player.rs`, então troca
+  automática de fonte, legendas, próximo episódio e progresso funcionam em todo lugar.
+- Um comando que só um app tem (o atualizador do Windows, as barras do Android) mora naquele
+  app e é registrado pelo `tutio_shell::Platform`.
+
+## Preparando o ambiente
+
+Rust (stable), Node 22 e pnpm. Depois, na raiz do repositório:
+
+```bash
+pnpm install
+pnpm ui:dev        # a interface no navegador; com ?mobile na URL vira o layout de celular
+pnpm dev           # o app de Windows (rode scripts/fetch-libmpv.ps1 uma vez antes)
+pnpm android:dev   # Android: veja apps/android/README.md (SDK, NDK e JDK 21)
+```
+
+Quase todo trabalho de interface dá para fazer só com `pnpm ui:dev`. As chamadas ao Rust
+falham ali, o que não atrapalha mexer em layout.
+
+## Antes de abrir um pull request
+
+- Um assunto por pull request. Um bug no Android e uma configuração nova são dois PRs.
+- Rode as verificações das pastas que você mexeu (tabela acima). O CI roda só os jobs do que
+  mudou, então uma correção no Android não espera o build do Windows.
+- Rust: `cargo fmt --all` e `cargo clippy --workspace --all-targets -- -D warnings`.
+- Textos que a pessoa vê passam por `t("...")` nas cinco línguas
+  (`packages/ui/src/lib/i18n`). Só inglês já serve para começar; avise no PR.
+- Capturas de tela ajudam muito em qualquer coisa visual, no celular e no computador se os dois mudaram.
+- Nunca suba URLs de addon com chaves pessoais, chaves de assinatura ou arquivos `.env`.
+
+## Relatando bugs
+
+Use o formulário de issue e escolha a plataforma. Por favor não cole URLs de addons: elas
+costumam ter chaves pessoais.
+
+## Licença
+
+Ao contribuir você concorda que seu trabalho é publicado sob GPL-3.0-or-later, como o resto
+do Tutio.

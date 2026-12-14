@@ -5,7 +5,7 @@
 import sys
 from PIL import Image, ImageDraw, ImageFilter
 root = sys.argv[1]
-out = root + "/apps/tutio/src-tauri/installer"
+out = root + "/apps/desktop/src-tauri/installer"
 INK = (13, 16, 25)
 mark = Image.open(root + "/assets/brand/tutio-mark-dark-bg.png").convert("RGBA")
 print("mark", mark.size)

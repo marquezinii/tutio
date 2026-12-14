@@ -15,11 +15,21 @@ body:
       placeholder: 1.1014854.2026
     validations:
       required: true
-  - type: input
-    id: os
+  - type: dropdown
+    id: platform
     attributes:
-      label: Windows version / Versão do Windows
-      placeholder: Windows 11 24H2
+      label: Where? / Onde?
+      options:
+        - Windows
+        - Android (phone / celular)
+        - Both / Os dois
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and system version / Aparelho e versão do sistema
+      placeholder: Windows 11 24H2 · Galaxy A54, Android 15
   - type: textarea
     id: steps
     attributes:

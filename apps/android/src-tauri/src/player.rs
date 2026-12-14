@@ -1,0 +1,127 @@
+//! Android player: forwards mpv-style calls to the Kotlin `PlayerPlugin` (Media3), in order.
+//! The plugin lives in `gen/android/app/src/main/java/app/tutio/android/PlayerPlugin.kt`.
+
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
+use tauri::{AppHandle, Manager, Wry};
+use tokio::sync::{mpsc, oneshot};
+
+use tutio_shell::{BoxFuture, SharedPlayer};
+
+use crate::translate::{self, Call};
+
+struct Handle(PluginHandle<Wry>);
+
+/// Registers the Kotlin plugin; its events reach the page as `plugin:tutio-player` `player`.
+pub fn plugin() -> TauriPlugin<Wry> {
+    Builder::new("tutio-player")
+        .setup(|app, api| {
+            let handle = api.register_android_plugin("app.tutio.android", "PlayerPlugin")?;
+            app.manage(Handle(handle));
+            Ok(())
+        })
+        .build()
+}
+
+/// Where the phone's status and navigation bars are (CSS px), so the page can lay out
+/// edge to edge. Asked by the page at startup, since it may reload.
+#[tauri::command]
+pub async fn device_insets(app: AppHandle) -> Value {
+    let handle = app.state::<Handle>().0.clone();
+    handle
+        .run_mobile_plugin_async::<Value>("insets", json!({}))
+        .await
+        .unwrap_or_else(|_| json!({ "top": 0, "bottom": 0 }))
+}
+
+pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
+    Ok(Arc::new(Player::new(app)?))
+}
+
+enum Job {
+    Call(Call),
+    State(oneshot::Sender<Value>),
+}
+
+/// Cheap to clone. Calls run one after another on a worker task, never on the caller's
+/// thread: Android runs plugin commands on the main thread, which must never wait on itself.
+pub struct Player {
+    tx: mpsc::UnboundedSender<Job>,
+    headers: Arc<Mutex<String>>,
+}
+
+impl Player {
+    pub fn new(app: &AppHandle) -> anyhow::Result<Self> {
+        let handle = app.state::<Handle>().0.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
+        tauri::async_runtime::spawn(async move {
+            while let Some(job) = rx.recv().await {
+                match job {
+                    Job::Call(c) => {
+                        if let Err(e) = handle
+                            .run_mobile_plugin_async::<Value>(c.method, c.payload)
+                            .await
+                        {
+                            tracing::warn!(method = c.method, error = %e, "player call failed");
+                        }
+                    }
+                    Job::State(reply) => {
+                        let state = handle
+                            .run_mobile_plugin_async::<Value>("state", json!({}))
+                            .await
+                            .unwrap_or(Value::Null);
+                        let _ = reply.send(state);
+                    }
+                }
+            }
+        });
+        Ok(Self {
+            tx,
+            headers: Arc::default(),
+        })
+    }
+
+    fn send(&self, call: Option<Call>) -> anyhow::Result<()> {
+        if let Some(call) = call {
+            self.tx
+                .send(Job::Call(call))
+                .map_err(|_| anyhow::anyhow!("player closed"))?;
+        }
+        Ok(())
+    }
+}
+
+impl tutio_shell::Player for Player {
+    fn set_property(&self, name: &str, value: &str) -> anyhow::Result<()> {
+        if name == "http-header-fields" {
+            // Sent with the next `load`, as mpv does.
+            *self.headers.lock().unwrap() = value.to_owned();
+            return Ok(());
+        }
+        self.send(translate::set(name, value))
+    }
+
+    fn command(&self, args: &[&str]) -> anyhow::Result<()> {
+        self.send(translate::command(args))
+    }
+
+    fn load(&self, url: &str, start_secs: Option<f64>) -> anyhow::Result<()> {
+        let headers = translate::headers(&self.headers.lock().unwrap());
+        self.send(Some(Call {
+            method: "open",
+            payload: json!({ "url": url, "headers": headers, "start": start_secs }),
+        }))
+    }
+
+    fn get<'a>(&'a self, name: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let (tx, rx) = oneshot::channel();
+            self.tx
+                .send(Job::State(tx))
+                .map_err(|_| anyhow::anyhow!("player closed"))?;
+            Ok(translate::read(&rx.await?, name))
+        })
+    }
+}

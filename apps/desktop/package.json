@@ -1,0 +1,16 @@
+{
+  "name": "@tutio/desktop",
+  "version": "1.1015050.2026",
+  "description": "Tutio for Windows",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

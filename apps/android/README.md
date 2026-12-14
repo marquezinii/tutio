@@ -1,0 +1,30 @@
+# Tutio for Android
+
+Phones (Samsung, Motorola, Xiaomi…), Android 7 and up. Same interface as the desktop
+(`packages/ui`), with the phone layout (`html.mobile`), and video from Media3/ExoPlayer drawn
+under a transparent WebView, so the player page and its controls are shared.
+
+What lives here, and only here:
+
+- `src-tauri/src/player.rs`: forwards player calls to the Kotlin plugin, in order, off the main thread.
+- `src-tauri/src/translate.rs`: mpv vocabulary → Media3 calls. Plain Rust, tested anywhere
+  (`cargo test -p tutio-android`).
+- `src-tauri/gen/android/app/src/main/java/app/tutio/android/PlayerPlugin.kt`: ExoPlayer,
+  subtitles, fullscreen/rotation, brightness, system bar sizes.
+- `src-tauri/gen/android/app/build.gradle.kts`: Media3 and ffmpeg audio dependencies.
+- `src-tauri/tauri.conf.json`: identifier `app.tutio.android`, `versionCode` (stamped by
+  `scripts/set-version.mjs`).
+
+## Setting up
+
+- JDK 21 (newer JDKs are too new for the Android Gradle plugin).
+- Android SDK with platform 36, build-tools 36 and NDK 30; `ANDROID_HOME` and `NDK_HOME` set.
+- Rust targets: `rustup target add aarch64-linux-android x86_64-linux-android`.
+
+```bash
+pnpm android:dev                                   # emulator or phone over USB
+pnpm --filter @tutio/android exec tauri android build --apk --debug --target x86_64   # emulator APK
+pnpm android:build                                 # arm64 APK for phones
+```
+
+Debugging the page: open `chrome://inspect` with the phone connected; the app's WebView is listed.

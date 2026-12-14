@@ -135,11 +135,14 @@ Requirements: Rust (stable), Node 22 with pnpm, and on Windows the
 [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11).
 
 ```bash
-cd apps/tutio
 pnpm install
-pwsh ../../scripts/fetch-libmpv.ps1   # Windows: downloads the pinned LGPL libmpv
-pnpm tauri dev
+pwsh scripts/fetch-libmpv.ps1   # Windows: downloads the pinned LGPL libmpv
+pnpm dev                        # desktop app
+pnpm android:dev                # Android (needs the SDK, NDK and JDK 21, see apps/android)
+pnpm ui:dev                     # just the interface, in a browser (add ?mobile for the phone layout)
 ```
+
+Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) says where each kind of change lives.
 
 The core crates build and test anywhere:
 
@@ -151,12 +154,17 @@ cargo test -p tutio-core -p tutio-stream -p tutio-player
 <summary>Repository layout</summary>
 
 ```
+apps/desktop          Windows app: libmpv video, signed self-updates, installer
+apps/android          Android phones: Media3 video (Kotlin), edge-to-edge layout
+apps/tv               TVs (planned)
+packages/ui           the interface (Svelte 5), the same on every app
+crates/tutio-shell    Tauri commands, app state and sync every app shares
 crates/tutio-core     add-on protocol, aggregation, automatic source ranking, SQLite store, sync
 crates/tutio-stream   torrent engine + local HTTP range server (librqbit)
 crates/tutio-player   libmpv runtime binding (dynamic loading)
-apps/tutio          Tauri 2 shell + Svelte 5 UI
 supabase/             optional cloud sync: schema with RLS, sign-up function
-assets/brand          official branding
+site/                 tutio.tv (Cloudflare Worker)
+assets/               branding and app icons
 scripts/              release helpers (version stamp, libmpv, installer art)
 ```
 </details>

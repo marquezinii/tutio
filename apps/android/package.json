@@ -1,0 +1,16 @@
+{
+  "name": "@tutio/android",
+  "version": "1.1015050.2026",
+  "description": "Tutio for Android phones",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri android dev",
+    "build": "tauri android build --apk --target aarch64"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

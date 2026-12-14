@@ -1,0 +1,25 @@
+[package]
+name = "tutio-desktop"
+description = "Tutio for Windows: libmpv video and signed self-updates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+# The `_lib` suffix keeps the lib name apart from the bin name (cargo#8519 on Windows).
+name = "tutio_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tutio-shell = { path = "../../../crates/tutio-shell" }
+tutio-player = { path = "../../../crates/tutio-player" }
+tauri = { version = "2", features = [] }
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+anyhow = "1.0.105"
+serde_json = "1"
