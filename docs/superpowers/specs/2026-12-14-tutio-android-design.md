@@ -242,3 +242,22 @@ contribuições externas, `apps/tutio` virou:
 
 O spike do player passou no emulador: vídeo sob o WebView transparente, eventos via
 `evaluateJavascript` (não `addPluginListener`), plugin dentro do próprio app (não um crate em `plugins/`).
+
+## Medições (14/12/2026, build de release no emulador)
+
+Emulador Pixel 7 / Android 16 x86_64 no PC de desenvolvimento. Não é um celular intermediário real:
+abertura e RAM precisam ser medidas de novo num aparelho (ver "Pendente").
+
+| Meta | Medido | Situação |
+|---|---|---|
+| APK arm64 ≤ 25 MB | **20,2 MB** (`Tutio_<versão>_arm64.apk`, assinado, R8 ligado; x86_64: 22,7 MB) | ✅ |
+| RAM na home ≤ 150 MB (app + WebView) | app 130–135 MB PSS + renderizador do WebView ~107 MB PSS ≈ **240 MB** | ❌ no emulador (GPU emulada por software infla o processo do app, onde roda a composição do WebView) |
+| Abertura a frio ≤ 1,5 s até a home interativa | Activity na tela em **0,3 s** (`am start -W`, splash escuro com o símbolo); home com pôsteres em ~2 s | ⚠️ medir num aparelho |
+| Primeiro frame de stream HTTP ≤ 2 s | stream http do add-on de teste começou na hora no release | ✅ (rede local) |
+
+Verificado no release: instalação limpa, splash escuro, home, busca, instalar add-on por URL, tocar
+stream http (Media3 com R8), torrent (no debug), atualização por cima com o instalador do Android.
+
+**Pendente (depende de um celular real):** repetir RAM e abertura num intermediário. Se a RAM passar
+de 150 MB lá também, os primeiros alvos são o tamanho das imagens do destaque e das fileiras (o
+WebView guarda as imagens decodificadas) e descarregar fileiras fora da tela.

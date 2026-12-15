@@ -1,0 +1,8 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Android 12+ splash: the adaptive icon (the Tutio mark) on the app's ink colour. -->
+    <style name="Theme.Tutio" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/tutio_ink</item>
+        <item name="android:windowSplashScreenBackground">@color/tutio_ink</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/tutio_ink</item>
+    </style>
+</resources>

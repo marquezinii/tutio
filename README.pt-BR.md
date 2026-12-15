@@ -36,6 +36,10 @@
 
 Depois disso o Tutio se atualiza sozinho (Configurações → Atualizações). Windows 10 e 11, 64 bits.
 
+**Celulares Android** (Android 7 ou mais novo, ARM 64 bits): abra a [última versão](https://github.com/marquezinii/tutio/releases/latest)
+no celular e toque em **`Tutio_<versão>_arm64.apk`**. O Tutio ainda não está na Play Store, então
+na primeira vez o Android pede para você permitir instalações pelo navegador. As atualizações chegam pelo próprio app.
+
 ## Por que o Tutio
 
 **Ele simplesmente toca.** As pessoas instalam vários addons; uns têm o filme, outros não, uns
@@ -105,7 +109,7 @@ não gaste todas as tentativas.
 | ✅ | **Windows alfa**: navegação, player, torrents, perfis, importação, sincronização, atualização automática, fontes automáticas |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), o mesmo app com os mesmos recursos |
 | 📺 | **TVs**: Android TV e Google TV (incluindo o Chromecast com Google TV), depois Samsung (Tizen) e LG (webOS). Interface pensada para controle remoto |
-| 📱 | **Celulares e tablets Android** |
+| 🧪 | **Celulares Android**: o mesmo app, vídeo com Media3, se atualiza sozinho sem loja |
 | 👪 | **Compartilhamento familiar entre contas**: parentes com conta própria herdam os seus addons |
 | 🎨 | Temas e selos para apoiadores (só cosméticos; nada é pago) |
 

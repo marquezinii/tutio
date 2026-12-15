@@ -14,16 +14,38 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// Release signing. keystore.properties (gitignored) holds storeFile, password and keyAlias:
+// locally it points at %USERPROFILE%\.tauri\tutio-android.jks, in CI the release job writes it
+// from secrets. Without it the release APK comes out unsigned (PR builds).
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
 android {
     compileSdk = 37
     namespace = "app.tutio.android"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "false"
+        // Plain http stays allowed in release: torrents play from the app's own server at
+        // http://127.0.0.1, and many add-on and IPTV streams are http. Media3 obeys this flag.
+        manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "app.tutio.android"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    if (keystoreProperties.containsKey("storeFile")) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("password")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("password")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -39,6 +61,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             optimization {
                enable = true
             }

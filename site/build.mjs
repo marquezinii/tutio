@@ -15,15 +15,16 @@ const L = {
   "pt-BR": {
     base: "/",
     other: { href: "/en/", label: "English", lang: "en" },
-    title: "Tutio: filmes e séries dos seus add-ons, num app leve para Windows",
+    title: "Tutio: filmes e séries dos seus add-ons, num app leve para Windows e Android",
     description:
-      "O Tutio junta filmes e séries dos seus add-ons num app leve e bonito para Windows. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
+      "O Tutio junta filmes e séries dos seus add-ons num app leve e bonito para Windows e Android. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
     nav: { features: "Recursos", faq: "Perguntas", download: "Baixar" },
     h1: "Seu cinema em casa, sem bagunça.",
-    lead: "O Tutio junta os filmes e séries dos seus add-ons num app leve para Windows. Ele escolhe a melhor fonte sozinho, lembra onde cada pessoa parou e não tem um anúncio sequer.",
+    lead: "O Tutio junta os filmes e séries dos seus add-ons num app leve para Windows e celulares Android. Ele escolhe a melhor fonte sozinho, lembra onde cada pessoa parou e não tem um anúncio sequer.",
     download: "Baixar para Windows",
+    android: "Baixar para Android",
     github: "Ver o código",
-    meta: "Grátis e de código aberto, para Windows 10 e 11 (64 bits).",
+    meta: "Grátis e de código aberto, para Windows 10 e 11 (64 bits) e Android 7 ou mais novo. No Android, permita a instalação quando o celular pedir: o app não está na Play Store.",
     version: "Versão",
     shotAlt: "Tela inicial do Tutio, com um filme em destaque e a fileira Continuar assistindo",
     features: [
@@ -91,15 +92,16 @@ const L = {
   en: {
     base: "/en/",
     other: { href: "/", label: "Português", lang: "pt-BR" },
-    title: "Tutio: films and series from your add-ons, in a light app for Windows",
+    title: "Tutio: films and series from your add-ons, in a light app for Windows and Android",
     description:
-      "Tutio brings films and series from your add-ons together in a light, good-looking Windows app. It picks the best source on its own, has a profile for everyone at home and shows no ads. Free and open source.",
+      "Tutio brings films and series from your add-ons together in a light, good-looking app for Windows and Android. It picks the best source on its own, has a profile for everyone at home and shows no ads. Free and open source.",
     nav: { features: "Features", faq: "FAQ", download: "Download" },
     h1: "Your home cinema, minus the mess.",
-    lead: "Tutio brings the films and series from your add-ons together in a light app for Windows. It picks the best source on its own, remembers where everyone stopped and doesn't show a single ad.",
+    lead: "Tutio brings the films and series from your add-ons together in a light app for Windows and Android phones. It picks the best source on its own, remembers where everyone stopped and doesn't show a single ad.",
     download: "Download for Windows",
+    android: "Download for Android",
     github: "View the code",
-    meta: "Free and open source, for Windows 10 and 11 (64-bit).",
+    meta: "Free and open source, for Windows 10 and 11 (64-bit) and Android 7 or newer. On Android, allow the install when your phone asks: the app isn't on the Play Store.",
     version: "Version",
     shotAlt: "Tutio's home screen, with a featured film and the Continue watching row",
     features: [
@@ -378,6 +380,7 @@ function home(lang) {
   const t = L[lang];
   const cta = `<div class="cta">
       <a class="btn primary" href="/download">${DL_ICON}${t.download}</a>
+      <a class="btn" href="/download/android">${DL_ICON}${t.android}</a>
       <a class="btn" href="${GITHUB}">${t.github}</a>
     </div>`;
   const body = `

@@ -36,6 +36,10 @@
 
 Tutio updates itself after that (Settings → Updates). Windows 10 and 11, 64-bit.
 
+**Android phones** (Android 7 or newer, 64-bit ARM): open the [latest release](https://github.com/marquezinii/tutio/releases/latest)
+on your phone and tap **`Tutio_<version>_arm64.apk`**. Tutio isn't on the Play Store yet, so
+Android asks you to allow installs from your browser the first time. Updates arrive inside the app.
+
 ## Why Tutio
 
 **It just plays.** People install several add-ons; some have the title, some don't, some are
@@ -105,7 +109,7 @@ broken add-on can't burn every try.
 | ✅ | **Windows alpha**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), same app and features |
 | 📺 | **TVs**: Android TV and Google TV (including Chromecast with Google TV), then Samsung (Tizen) and LG (webOS). Remote-first interface |
-| 📱 | **Android phones and tablets** |
+| 🧪 | **Android phones**: same app, Media3 video, updates itself without a store |
 | 👪 | **Family sharing across accounts**: let relatives with their own accounts inherit your add-ons |
 | 🎨 | Supporter themes and badges (cosmetic only; nothing is ever paywalled) |
 
