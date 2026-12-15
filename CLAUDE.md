@@ -22,7 +22,7 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
 - Never create `v*` tags, never run `scripts/set-version.mjs` to commit a version, never edit
   version numbers by hand: CI stamps them. Only merge `dev` into `main` when the maintainer
   asks for a release.
-- Rules live in `scripts/release-plan.mjs` (tests: `node --test scripts/`). Adding a platform:
+- Rules live in `scripts/release-plan.mjs` (tests: `node --test scripts/release-plan.test.mjs`). Adding a platform:
   see the end of docs/releasing.md.
 
 ## Checks before committing
@@ -30,7 +30,7 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
 - Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`.
 - UI: `pnpm check` (0 errors). Texts go through `t("…")` in all five languages.
-- Scripts or workflows: `node --test scripts/`, and lint workflows with actionlint when changed.
+- Scripts or workflows: `node --test scripts/release-plan.test.mjs`, and lint workflows with actionlint when changed.
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Android

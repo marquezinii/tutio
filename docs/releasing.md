@@ -46,7 +46,7 @@ After a release, bring `dev` up to date if `main` got anything `dev` doesn't hav
 | `packages/ui/`, `crates/tutio-core/`, `crates/tutio-shell/`, `crates/tutio-stream/`, `assets/app-icons/`, `Cargo.toml`, `Cargo.lock`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` | every app |
 | anything else (any `.md`, even inside an app's folder; `site/`, `.github/`, `scripts/`, `supabase/`) | nothing |
 
-The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/`).
+The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/release-plan.test.mjs`).
 
 ## How the Release workflow works
 

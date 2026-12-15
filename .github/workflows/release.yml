@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - run: node --test scripts/
+      - run: node --test scripts/release-plan.test.mjs
       - name: Last published release
         id: base
         env:
