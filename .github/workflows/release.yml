@@ -27,6 +27,10 @@ on:
         description: Ship the Android app
         type: boolean
         default: false
+      dry-run:
+        description: Build and check everything, then delete the draft instead of publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -183,6 +187,7 @@ jobs:
     steps:
       - name: Carry over the feeds of apps that did not ship, then publish
         env:
+          DRY_RUN: ${{ inputs.dry-run }}
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
@@ -196,4 +201,10 @@ jobs:
               gh release upload "$TAG" -R "${{ github.repository }}" "carry/$feed"
             fi
           done
+          gh release view "$TAG" -R "${{ github.repository }}" --json assets -q '.assets[] | "\(.name)  \(.size)"'
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: every build worked; deleting the draft."
+            gh release delete "$TAG" -R "${{ github.repository }}" --yes
+            exit 0
+          fi
           gh release edit "$TAG" -R "${{ github.repository }}" --draft=false --latest
