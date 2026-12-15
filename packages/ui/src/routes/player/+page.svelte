@@ -160,9 +160,10 @@
   }
 
   // Subtitles step up above the control bar while it is on screen, and back down after.
+  // On phones the bar (seek row + big buttons) takes a larger share of the screen.
   $effect(() => {
     const up = showUi;
-    if (inTauri) api.playerSet("sub-margin-y", up ? 120 : 22).catch(() => {});
+    if (inTauri) api.playerSet("sub-margin-y", up ? (isMobile ? 210 : 120) : 22).catch(() => {});
   });
 
   function poke() {

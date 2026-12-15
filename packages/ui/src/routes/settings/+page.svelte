@@ -8,6 +8,7 @@
   import { LOCALES, errorText, locale, setLocale, t, type Locale } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
   import { PROFILE_COLORS, loadProfiles, session } from "$lib/session.svelte";
+  import { isAndroid, isMobile } from "$lib/platform";
   import { autoUpdateEnabled, checkNow, setAutoUpdate } from "$lib/updater.svelte";
   import { saveUi, ui, type PosterSize } from "$lib/ui.svelte";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
@@ -37,7 +38,8 @@
     ["idioma", "settings.language"],
     ["atualizacoes", "settings.updates"],
     ["dados", "settings.data"],
-    ["atalhos", "settings.shortcuts"],
+    // Keyboard shortcuts only mean something where there is a keyboard.
+    ...(isAndroid ? [] : [["atalhos", "settings.shortcuts"] as [string, MessageKey]]),
     ["sobre", "settings.aboutTitle"],
   ];
 
@@ -302,6 +304,16 @@
   </nav>
 
   <div class="sections">
+  {#if isMobile}
+    <!-- Phones have no top bar link to Add-ons: it starts here. -->
+    <section id="complementos">
+      <header>
+        <h2>{t("nav.addons")}</h2>
+        <p>{t("settings.addonsText")}</p>
+      </header>
+      <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
+    </section>
+  {/if}
   <section id="perfis">
     <header>
       <h2>{t("settings.profiles")}</h2>
@@ -683,6 +695,7 @@
     </div>
   </section>
 
+  {#if !isAndroid}
   <section id="atalhos">
     <header><h2>{t("settings.shortcuts")}</h2></header>
     <dl>
@@ -695,6 +708,7 @@
       <dt>Esc</dt><dd>{t("shortcut.escDo")}</dd>
     </dl>
   </section>
+  {/if}
 
   <section class="about" id="sobre">
     <img src="/brand/mark-dark-bg.png" alt="" width="52" height="52" />
