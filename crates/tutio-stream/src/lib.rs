@@ -30,6 +30,16 @@ use tokio_util::io::ReaderStream;
 /// How long to wait for a torrent's metadata before giving up.
 const METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Free space a stream must leave on the disk. Phones are often nearly full, and filling one
+/// up breaks the rest of the system; a source that doesn't fit is skipped like a dead one.
+const DISK_RESERVE: u64 = 1 << 30;
+
+/// Whether a file of `len` bytes can be streamed with `available` bytes free on the disk.
+fn fits_on_disk(len: u64, available: u64) -> bool {
+    len.checked_add(DISK_RESERVE)
+        .is_some_and(|need| need <= available)
+}
+
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "wmv", "flv", "mpg", "mpeg",
 ];
@@ -123,6 +133,16 @@ impl StreamEngine {
             cache_dir.clone(),
             SessionOptions {
                 client_name_and_version: Some(format!("Tutio {}", env!("CARGO_PKG_VERSION"))),
+                // The DHT remembers good nodes between runs (faster peer discovery). Its file
+                // sits next to the cache, in the app's own folder: librqbit's default is an OS
+                // config folder that doesn't exist on Android.
+                dht: Some(librqbit::DhtSessionConfig {
+                    persistence: Some(librqbit::dht::DhtPersistenceConfig {
+                        config_filename: Some(cache_dir.with_file_name("dht.json")),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
         )
@@ -192,6 +212,16 @@ impl StreamEngine {
             Some(i) => bail!("file index {i} out of range ({} files)", files.len()),
             None => pick_video_file(&files).context("torrent has no files")?,
         };
+
+        // Checked before any byte is written. When the disk can't be read, try anyway.
+        if let Ok(available) = fs4::available_space(&self.cache_dir) {
+            let len = files[file_idx].1;
+            if !fits_on_disk(len, available) {
+                tracing::warn!(len, available, "not enough free space for this torrent");
+                session.delete(handle.id().into(), true).await.ok();
+                bail!("no_space");
+            }
+        }
 
         handle
             .wait_until_initialized()
@@ -373,6 +403,15 @@ async fn stream_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_a_reserve_free() {
+        let gb = 1u64 << 30;
+        assert!(fits_on_disk(2 * gb, 4 * gb));
+        assert!(fits_on_disk(3 * gb, 4 * gb));
+        assert!(!fits_on_disk(3 * gb + 1, 4 * gb));
+        assert!(!fits_on_disk(u64::MAX, u64::MAX));
+    }
 
     fn range(v: &str, len: u64) -> Option<(u64, u64)> {
         let mut h = HeaderMap::new();

@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
+fs4 = "1.1.1"
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 rand = "0.10.4"
 serde = { version = "1.0.229", features = ["derive"] }
