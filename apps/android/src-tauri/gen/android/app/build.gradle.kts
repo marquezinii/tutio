@@ -30,6 +30,7 @@ android {
     defaultConfig {
         // Plain http stays allowed in release: torrents play from the app's own server at
         // http://127.0.0.1, and many add-on and IPTV streams are http. Media3 obeys this flag.
+        // res/xml/network_security_config.xml must agree: it takes precedence on Android 7+.
         manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "app.tutio.android"
         minSdk = 24

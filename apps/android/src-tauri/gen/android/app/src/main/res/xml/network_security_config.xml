@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Replaces the file rustls-platform-verifier's library manifest points at (same name, so the
+     app's copy wins). Its base config forbids plain http, which broke add-on streams and
+     subtitles served over http (Media3 obeys this policy). Tutio plays whatever URL an add-on
+     gives, and torrents from its own server at http://127.0.0.1, so http stays allowed; the
+     verifier's certificate-revocation fetches over http keep working too. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true">
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>
