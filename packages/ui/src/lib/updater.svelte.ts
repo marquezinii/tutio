@@ -3,6 +3,7 @@
 //  * If one exists, offer it: "Update now" downloads, installs and restarts; the X defers it.
 //  * A deferred update is applied by itself on the next launch, before the app is used.
 import { api, inTauri, listen } from "./api";
+import { isAndroid } from "./platform";
 
 export interface UpdateInfo {
   version: string;
@@ -15,7 +16,11 @@ export const updater = $state<{
   installing: boolean;
   progress: number | null;
   error: string | null;
-}>({ offer: null, installing: false, progress: null, error: null });
+  /** Android: the system installer is open and waits for the person to confirm. */
+  handedOff: boolean;
+  /** Why the last "Update now" didn't finish; the offer stays up to try again. */
+  problem: string | null;
+}>({ offer: null, installing: false, progress: null, error: null, handedOff: false, problem: null });
 
 const AUTO_KEY = "auto_update";
 const DEFERRED_KEY = "update_deferred";
@@ -38,7 +43,8 @@ export async function startupCheck() {
       if (deferred) await api.setSetting(DEFERRED_KEY, "");
       return;
     }
-    if (deferred) {
+    // On Android installing always needs a tap in the system's window, so it is offered again.
+    if (deferred && !isAndroid) {
       // The person said "not now" last time: this launch opens already updated.
       await install();
     } else {
@@ -59,10 +65,12 @@ export async function checkNow(): Promise<boolean> {
 export async function deferOffer() {
   const offer = updater.offer;
   updater.offer = null;
+  updater.problem = null;
   if (offer && (await autoUpdateEnabled())) await api.setSetting(DEFERRED_KEY, offer.version);
 }
 
 export async function install() {
+  const offer = updater.offer;
   updater.offer = null;
   updater.installing = true;
   updater.error = null;
@@ -73,10 +81,20 @@ export async function install() {
   });
   try {
     await api.setSetting(DEFERRED_KEY, "");
-    await api.updateInstall(); // restarts the app on success
-  } catch (e) {
-    updater.error = String(e);
+    await api.updateInstall(); // desktop: restarts the app on success
+    // Android: returns once the system installer is open; it replaces the app on confirm.
     updater.installing = false;
+    updater.handedOff = true;
+  } catch (e) {
+    updater.installing = false;
+    // Keep the offer up so the person can try again (after allowing installs on Android,
+    // or once the connection is back).
+    if (offer) {
+      updater.offer = offer;
+      updater.problem = String(e);
+    } else {
+      updater.error = String(e);
+    }
   } finally {
     off();
   }

@@ -297,6 +297,9 @@ export const en = {
   "update.downloading": "Downloading {pct}%",
   "update.restarting": "Restarting…",
   "update.failed": "The update didn't finish: {error}",
+  "update.confirmAndroid": "Tap “Update” in the Android window to finish. Tutio reopens updated.",
+  "update.opening": "Opening the Android installer…",
+  "update.versionAndroid": "Version {version} is ready. Android will ask you to confirm the install.",
 
   // backend error codes
   "err.nuvio_not_found": "Nuvio wasn't found on this computer.",
@@ -307,6 +310,10 @@ export const en = {
   "err.youtube_unsupported": "YouTube streams aren't supported yet.",
   "err.no_playable_source": "This stream has no playable source.",
   "err.no_peers": "No peers answered. The torrent may be dead.",
+  "err.no_space": "Not enough free space on this device for this source.",
+  "err.update_corrupt": "The download arrived damaged and was discarded. Try again in a moment.",
+  "err.update_download": "The download was interrupted. Check your connection and try again.",
+  "err.install_permission": "Android needs your OK first: turn on “Allow from this source” for Tutio in the screen that opened, then tap Update now again.",
   "player.finding": "Finding the best source…",
   "player.tryingNext": "That source didn't work. Trying another… ({n})",
   "player.timeout": "The source took too long to start.",

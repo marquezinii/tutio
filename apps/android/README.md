@@ -12,6 +12,11 @@ What lives here, and only here:
 - `src-tauri/gen/android/app/src/main/java/app/tutio/android/PlayerPlugin.kt`: ExoPlayer,
   subtitles, fullscreen/rotation, brightness, system bar sizes.
 - `src-tauri/gen/android/app/build.gradle.kts`: Media3 and ffmpeg audio dependencies.
+- Launcher icons: `uv run scripts/android-icons.py .` redraws every `mipmap-*` from `assets/brand`.
+- `src-tauri/src/update.rs` + `updater.rs` + `UpdatePlugin.kt`: self-updates without a store. The
+  release publishes `latest-android.json` (`version`, `versionCode`, `url`, `sha256`, `notes`); the
+  app downloads the APK, checks the hash and hands it to the system installer. Debug builds can
+  point at a test feed: setting `update.feed` (e.g. `http://10.0.2.2:7000/latest-android.json`).
 - `src-tauri/tauri.conf.json`: identifier `app.tutio.android`, `versionCode` (stamped by
   `scripts/set-version.mjs`).
 

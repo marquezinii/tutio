@@ -1,6 +1,7 @@
 <script lang="ts">
   import { errorText, t } from "$lib/i18n/index.svelte";
   import { deferOffer, install, updater } from "$lib/updater.svelte";
+  import { isAndroid } from "$lib/platform";
   import Icon from "./Icon.svelte";
 
   function onKey(e: KeyboardEvent) {
@@ -20,7 +21,7 @@
     <p class="muted">
       {updater.progress === null || updater.progress < 100
         ? t("update.downloading", { pct: updater.progress ?? 0 })
-        : t("update.restarting")}
+        : t(isAndroid ? "update.opening" : "update.restarting")}
     </p>
   </div>
 {:else if updater.offer}
@@ -31,13 +32,28 @@
     <img src="/brand/mark-dark-bg.png" alt="" width="44" height="44" />
     <div class="text">
       <h2 id="upd-title">{t("update.available")}</h2>
-      <p id="upd-text">{t("update.version", { version: updater.offer.version })}</p>
-      <p class="hint">{t("update.laterHint")}</p>
+      {#if updater.problem?.includes("install_permission")}
+        <p id="upd-text">{t("err.install_permission")}</p>
+      {:else if updater.problem}
+        <p id="upd-text" class="problem">{t("update.failed", { error: errorText(updater.problem) })}</p>
+      {:else}
+        <p id="upd-text">{t(isAndroid ? "update.versionAndroid" : "update.version", { version: updater.offer.version })}</p>
+      {/if}
+      {#if !isAndroid}<p class="hint">{t("update.laterHint")}</p>{/if}
       <div class="actions">
         <button class="btn primary" onclick={install}><Icon name="check" size={18} />{t("update.now")}</button>
         <button class="btn" onclick={deferOffer}>{t("update.later")}</button>
       </div>
     </div>
+  </div>
+{/if}
+
+{#if updater.handedOff}
+  <div class="card" role="status">
+    <button class="icon-btn close" onclick={() => (updater.handedOff = false)} aria-label={t("common.dismiss")}>
+      <Icon name="close" size={18} />
+    </button>
+    <p>{t("update.confirmAndroid")}</p>
   </div>
 {/if}
 
@@ -113,6 +129,9 @@
   .error {
     align-items: center;
   }
+  .problem {
+    color: var(--danger);
+  }
   .error p {
     margin: 0;
     padding-right: 28px;
@@ -160,5 +179,12 @@
   .overlay p {
     margin: 0;
     font-variant-numeric: tabular-nums;
+  }
+  /* Phones: above the bottom navigation, full width. */
+  :global(html.mobile) .card {
+    right: 12px;
+    left: 12px;
+    width: auto;
+    bottom: calc(var(--bottomnav-h) + 12px);
   }
 </style>

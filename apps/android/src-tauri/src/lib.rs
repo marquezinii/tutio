@@ -1,13 +1,16 @@
 //! Tutio for Android phones: Media3 for video (Kotlin `PlayerPlugin`), edge-to-edge layout.
 //! Everything else the app does lives in `crates/tutio-shell` and `packages/ui`.
 //!
-//! `translate` is plain Rust and its tests run on any machine (`cargo test -p tutio-android`);
+//! `translate` and `update` are plain Rust, and their tests run on any machine (`cargo test -p tutio-android`);
 //! the rest only builds for Android.
 
 pub mod translate;
+pub mod update;
 
 #[cfg(target_os = "android")]
 mod player;
+#[cfg(target_os = "android")]
+mod updater;
 
 /// Gives rustls-platform-verifier the JVM and context, so HTTPS (addons, sync, trackers)
 /// trusts the same certificates as the rest of the phone. Without it every HTTPS call panics.
@@ -31,14 +34,20 @@ fn init_tls(_: &tauri::AppHandle) {
 #[tauri::mobile_entry_point]
 pub fn run() {
     tutio_shell::init_logging();
-    let builder = tauri::Builder::default().plugin(player::plugin());
+    let builder = tauri::Builder::default()
+        .plugin(player::plugin())
+        .plugin(updater::plugin());
     tutio_shell::run(
         builder,
         tauri::generate_context!(),
         tutio_shell::Platform {
             new_player: Box::new(player::create),
-            commands: &["device_insets"],
-            handler: Box::new(tauri::generate_handler![player::device_insets]),
+            commands: &["device_insets", "update_check", "update_install"],
+            handler: Box::new(tauri::generate_handler![
+                player::device_insets,
+                updater::update_check,
+                updater::update_install
+            ]),
             on_start: init_tls,
         },
     );
