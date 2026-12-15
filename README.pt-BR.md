@@ -179,12 +179,10 @@ scripts/              ajudantes de lançamento (versão, libmpv, arte do instala
 As versões têm o formato `1.1014854.2026`: `1` é a geração, o número do meio é o build (minutos
 desde 2025, então sempre cresce e o atualizador sabe qual é a mais nova) e o final é o ano.
 
-```bash
-node scripts/set-version.mjs      # grava uma versão nova no Cargo.toml e no package.json
-git commit -am "Release 1.x.2026" && git tag v1.x.2026 && git push --follow-tags
-```
-
-A tag gera o instalador assinado e publica a versão com o `latest.json` que as cópias instaladas consultam.
+O trabalho acontece na branch `dev`; o merge na `main` publica uma versão sozinho, só dos apps
+que mudaram (Windows, Android ou os dois). Etiquetas no pull request (`release:desktop`,
+`release:android`, `sem-release`) mudam isso. Ninguém cria tag nem grava versão à mão: veja
+[docs/releasing.md](docs/releasing.md).
 </details>
 
 <details>

@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// Decides which platforms a release ships (used by .github/workflows/release.yml).
+//
+// In order, the first rule that says something wins:
+//   1. Manual run (workflow_dispatch): the platforms ticked in the form.
+//   2. "[skip release]" in the merge/commit message, or the PR label `sem-release`: nothing.
+//   3. PR labels `release:desktop`, `release:android`, `release:tv`: exactly those.
+//   4. Otherwise the files changed since the last release: each app ships when its own folder
+//      changed, and every app ships when shared code changed (UI, Rust crates, lockfiles).
+// Docs (any .md), the site, CI files and the like never ship anything by themselves.
+//
+//   node scripts/release-plan.mjs --base v1.2.2026 [--labels "a,b"] [--message "…"] [--manual "desktop,android"]
+// Prints `key=value` lines (desktop/android/tv=true|false, any=true|false, why=…) for $GITHUB_OUTPUT.
+import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const PLATFORMS = ["desktop", "android", "tv"];
+
+// Paths that belong to one app only.
+const OWN = {
+  desktop: ["apps/desktop/", "crates/tutio-player/", "scripts/fetch-libmpv.ps1"],
+  android: ["apps/android/"],
+  tv: ["apps/tv/"],
+};
+// Paths every app is built from.
+const SHARED = [
+  "packages/ui/",
+  "crates/tutio-core/",
+  "crates/tutio-shell/",
+  "crates/tutio-stream/",
+  "assets/app-icons/",
+  "Cargo.toml",
+  "Cargo.lock",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+];
+
+const under = (file, prefixes) => prefixes.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
+
+/** Platforms touched by a list of changed files (repo-relative, forward slashes). */
+export function fromFiles(files) {
+  const out = new Set();
+  for (const f of files) {
+    // Docs never change an app, even inside its folder (apps/android/README.md).
+    if (f.endsWith(".md")) continue;
+    if (under(f, SHARED)) PLATFORMS.forEach((p) => out.add(p));
+    for (const p of PLATFORMS) if (under(f, OWN[p])) out.add(p);
+  }
+  return out;
+}
+
+/**
+ * The whole decision. `buildable` lists the platforms the release workflow can build today
+ * (the TV app has no build yet, so it is dropped with a note rather than failing the run).
+ * When the TV app gets a release job, add "tv" to the default here.
+ */
+export function plan({ files = [], labels = [], message = "", manual = null, buildable = ["desktop", "android"] }) {
+  let chosen;
+  let why;
+  if (manual) {
+    chosen = new Set(manual);
+    why = "manual run";
+  } else if (/\[skip release\]/i.test(message) || labels.includes("sem-release")) {
+    chosen = new Set();
+    why = labels.includes("sem-release") ? "label sem-release" : "[skip release] in the message";
+  } else if (labels.some((l) => l.startsWith("release:"))) {
+    chosen = new Set(labels.filter((l) => l.startsWith("release:")).map((l) => l.slice(8)));
+    why = `labels ${labels.filter((l) => l.startsWith("release:")).join(", ")}`;
+  } else {
+    chosen = fromFiles(files);
+    why = chosen.size ? "files changed since the last release" : "nothing an app is built from changed";
+  }
+  const result = Object.fromEntries(PLATFORMS.map((p) => [p, chosen.has(p) && buildable.includes(p)]));
+  const dropped = [...chosen].filter((p) => !buildable.includes(p));
+  if (dropped.length) why += ` (no build yet for: ${dropped.join(", ")})`;
+  return { ...result, any: PLATFORMS.some((p) => result[p]), why };
+}
+
+function arg(name) {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : undefined;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const base = arg("base");
+  const manualArg = arg("manual");
+  let files = [];
+  if (base) {
+    files = execFileSync("git", ["diff", "--name-only", `${base}...HEAD`], { cwd: root, encoding: "utf8" })
+      .split("\n")
+      .filter(Boolean);
+  } else {
+    // First release ever: everything is new.
+    files = ["Cargo.toml"];
+  }
+  const result = plan({
+    files,
+    labels: (arg("labels") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    message: arg("message") ?? "",
+    manual: manualArg === undefined ? null : manualArg.split(",").map((s) => s.trim()).filter(Boolean),
+  });
+  for (const [k, v] of Object.entries(result)) console.log(`${k}=${v}`);
+}

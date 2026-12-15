@@ -51,6 +51,8 @@ falham ali, o que não atrapalha mexer em layout.
 
 ## Antes de abrir um pull request
 
+- Abra contra a branch `dev`. A `main` é o que as pessoas usam: o merge nela publica uma versão
+  ([docs/releasing.md](docs/releasing.md)).
 - Um assunto por pull request. Um bug no Android e uma configuração nova são dois PRs.
 - Rode as verificações das pastas que você mexeu (tabela acima). O CI roda só os jobs do que
   mudou, então uma correção no Android não espera o build do Windows.

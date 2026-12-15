@@ -261,3 +261,11 @@ stream http (Media3 com R8), torrent (no debug), atualização por cima com o in
 **Pendente (depende de um celular real):** repetir RAM e abertura num intermediário. Se a RAM passar
 de 150 MB lá também, os primeiros alvos são o tamanho das imagens do destaque e das fileiras (o
 WebView guarda as imagens decodificadas) e descarregar fileiras fora da tela.
+
+Para medir: celular com depuração USB ligado ao PC e `scripts/android-measure.ps1` (abertura a frio
+média de 3 execuções e RAM da home = app + renderizador do WebView, comparadas com as metas).
+
+Pista já levantada (15/12): os fundos do Cinemeta (`images.metahub.space/background/medium/…`)
+são 1920×1080, ~8 MB cada depois de decodificados, e são usados também nos cartões de "Continuar
+assistindo", que têm ~250 px de largura no celular. O tamanho `small` é 480×270. Trocar para
+`small` nesses cartões (só no celular) é o primeiro corte se a medição no aparelho passar da meta.

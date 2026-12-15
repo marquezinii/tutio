@@ -17,8 +17,8 @@ What lives here, and only here:
   release publishes `latest-android.json` (`version`, `versionCode`, `url`, `sha256`, `notes`); the
   app downloads the APK, checks the hash and hands it to the system installer. Debug builds can
   point at a test feed: setting `update.feed` (e.g. `http://10.0.2.2:7000/latest-android.json`).
-- `src-tauri/tauri.conf.json`: identifier `app.tutio.android`, `versionCode` (stamped by
-  `scripts/set-version.mjs`).
+- `src-tauri/tauri.conf.json`: identifier `app.tutio.android`, `versionCode` (stamped in CI by
+  `scripts/set-version.mjs`; releases and `dev` builds are described in `docs/releasing.md`).
 
 ## Setting up
 

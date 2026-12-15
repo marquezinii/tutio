@@ -180,14 +180,10 @@ Versions look like `1.1014854.2026`: `1` is the generation, the middle number is
 (minutes since 2025, so it always grows and the updater can tell which is newer) and the last
 part is the year.
 
-```bash
-node scripts/set-version.mjs      # stamps a fresh version into Cargo.toml and package.json
-git commit -am "Release 1.x.2026" && git tag v1.x.2026 && git push --follow-tags
-```
-
-The tag builds the signed installer and publishes the release with the `latest.json` that
-installed copies poll. Signing needs `TAURI_SIGNING_PRIVATE_KEY` (repository secret); the
-public key is in `tauri.conf.json`.
+Work happens on the `dev` branch; merging into `main` publishes a release by itself, with only
+the apps that changed (Windows, Android or both). Pull request labels (`release:desktop`,
+`release:android`, `sem-release`) override that. Nobody tags or stamps versions by hand: see
+[docs/releasing.md](docs/releasing.md).
 </details>
 
 <details>

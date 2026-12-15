@@ -1,0 +1,96 @@
+# Branches and releases
+
+> **Resumo (pt-BR).** Trabalhe na branch `dev`. Cada push nela roda o CI e deixa um APK de
+> teste para baixar (aba Actions › execução › Artifacts). Quando estiver bom, abra um Pull
+> Request de `dev` para `main` e faça o merge: o GitHub publica sozinho uma versão nova só dos
+> apps que mudaram. Para escolher na mão, ponha etiquetas no PR: `release:desktop`,
+> `release:android`, `release:tv` ou `sem-release` (entra na `main` sem publicar nada).
+> Ninguém cria tag nem roda `set-version` à mão.
+
+## The two branches
+
+| Branch | What it is | What GitHub does on every push |
+|---|---|---|
+| `dev` | Work in progress: every round of changes lands here | CI (tests, lint, builds). The Android job leaves a **signed APK** under the run's *Artifacts*, installable over the public app |
+| `main` | What people have | CI, then **Release** (below) |
+
+Day to day:
+
+```bash
+git switch dev
+# …work, commit, push as often as you like…
+git push
+```
+
+When `dev` is ready, open a pull request from `dev` into `main`
+(`gh pr create --base main --head dev --fill`) and merge it. That merge is the release.
+Pushing straight to `main` also releases, so small fixes can go either way.
+
+After a release, bring `dev` up to date if `main` got anything `dev` doesn't have:
+`git switch dev && git merge main && git push`.
+
+## What a release ships
+
+`scripts/release-plan.mjs` decides, first rule that applies wins:
+
+1. **Manual run** (Actions › Release › *Run workflow*): the apps ticked in the form.
+2. **`[skip release]`** in the merge message, or the PR label **`sem-release`**: nothing.
+3. PR labels **`release:desktop`**, **`release:android`**, **`release:tv`**: exactly those.
+4. Otherwise **the files changed since the last release**:
+
+| Changed | Ships |
+|---|---|
+| `apps/desktop/`, `crates/tutio-player/`, `scripts/fetch-libmpv.ps1` | Windows |
+| `apps/android/` | Android |
+| `apps/tv/` | TV (once it has a release job; until then it is listed as skipped) |
+| `packages/ui/`, `crates/tutio-core/`, `crates/tutio-shell/`, `crates/tutio-stream/`, `assets/app-icons/`, `Cargo.toml`, `Cargo.lock`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` | every app |
+| anything else (any `.md`, even inside an app's folder; `site/`, `.github/`, `scripts/`, `supabase/`) | nothing |
+
+The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/`).
+
+## How the Release workflow works
+
+`.github/workflows/release.yml`, on every push to `main`:
+
+1. **plan**: runs the rules above, picks the version (`scripts/set-version.mjs`:
+   `1.<minutes since 2025-01-01 UTC>.<year>`, always growing, so updaters can tell which is
+   newer) and opens a **draft** release `v<version>` with notes for what ships.
+2. **windows** (if Windows ships): stamps the version, builds and signs the installer
+   (`TAURI_SIGNING_PRIVATE_KEY`), writes `latest.json` (`scripts/desktop-feed.mjs`) and uploads
+   the installer, its `.sig` and the feed.
+3. **android** (if Android ships): `.github/actions/android-apk` stamps the version (the build
+   number becomes the `versionCode`), builds and signs the arm64 APK, then
+   `scripts/android-feed.mjs` writes `latest-android.json` (version, URL, SHA-256).
+4. **publish**: every feed that didn't ship is copied from the previous release, unchanged,
+   then the draft is published and marked *Latest*.
+
+Why step 4 matters: installed apps poll `releases/latest/download/latest.json` (Windows) and
+`latest-android.json` (Android), and tutio.tv's `/download` routes read the same feeds. A release
+that ships only Android still carries the Windows feed from before, which points at the old
+installer with the old version, so PCs see nothing new and phones update.
+
+If any build fails, nothing is published: only a draft is left behind (delete it from the
+Releases page, fix, push again). Each app's installer only holds that app: the Windows setup
+bundles libmpv and nothing from Android, and the APK holds nothing from Windows.
+
+The version numbers in the repository's `Cargo.toml` and `package.json` files are only for
+local builds. Releases (and `dev` APKs) stamp their own version in CI and never commit it back.
+
+## Secrets the workflows use
+
+| Secret | For |
+|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`) |
+| `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key |
+| `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
+
+The keys themselves live outside the repository (the maintainer keeps them backed up). Losing
+the Windows key stops installed PCs from updating; losing the Android key means phones have to
+uninstall and reinstall.
+
+## Adding the TV app later
+
+1. Build it in `apps/tv` like the other apps.
+2. Add a `tv` job to `release.yml` that uploads its package and a feed, and add the feed's name
+   to the loop in `publish`.
+3. Add `"tv"` to the default `buildable` list in `scripts/release-plan.mjs` and update its test.

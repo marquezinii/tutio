@@ -51,6 +51,8 @@ is fine for layout work.
 
 ## Before you open a pull request
 
+- Open it against the `dev` branch. `main` is what people have: merging into it publishes a
+  release ([docs/releasing.md](docs/releasing.md)).
 - One topic per pull request. A bug on Android and a new setting are two pull requests.
 - Run the checks for the folders you touched (table above). CI runs only the jobs for what
   changed, so an Android fix doesn't wait for the Windows build.

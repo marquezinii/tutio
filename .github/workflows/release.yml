@@ -1,28 +1,121 @@
 name: Release
 
-# Release flow: `node scripts/set-version.mjs` (stamps 1.<build>.<year>), commit, then push the
-# tag `v<version>`. This builds the signed Windows installer and publishes the release that the
-# in-app updater reads (releases/latest/download/latest.json), so it must not be a draft. The
-# android job then adds the signed APK and latest-android.json to the same release.
+# Public releases happen by themselves: merging into `main` (normally a PR from `dev`) publishes
+# a new version of every app that changed. Nobody tags or stamps anything by hand.
+#
+#   plan     decides which apps ship (scripts/release-plan.mjs: PR labels, "[skip release]",
+#            else the files changed since the last release), picks the version
+#            (1.<minutes since 2025>.<year>) and opens a draft release.
+#   windows  builds + signs the installer and its updater feed (latest.json), if desktop ships.
+#   android  builds + signs the APK and its updater feed (latest-android.json), if android ships.
+#   publish  carries over the previous release's feed for every app that did not ship (so its
+#            installed copies keep seeing their current version as the newest), then publishes.
+#
+# Installed apps read releases/latest/download/<feed>, so every published release must carry
+# both feeds. Nothing is public until `publish`: a failed build leaves only a draft behind.
+# Full guide: docs/releasing.md.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      desktop:
+        description: Ship the Windows app
+        type: boolean
+        default: false
+      android:
+        description: Ship the Android app
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  pull-requests: read
+
+# One release at a time, never cancelled halfway.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.plan.outputs.desktop }}
+      android: ${{ steps.plan.outputs.android }}
+      any: ${{ steps.plan.outputs.any }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      previous: ${{ steps.base.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: node --test scripts/
+      - name: Last published release
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev="$(gh release view --json tagName -q .tagName 2>/dev/null || true)"
+          echo "previous=$prev" >> "$GITHUB_OUTPUT"
+          echo "Last release: ${prev:-none}"
+      - name: What ships
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+          PREVIOUS: ${{ steps.base.outputs.previous }}
+        run: |
+          args=()
+          [ -n "$PREVIOUS" ] && args+=(--base "$PREVIOUS")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            manual=""
+            [ "${{ inputs.desktop }}" = "true" ] && manual="desktop"
+            [ "${{ inputs.android }}" = "true" ] && manual="${manual:+$manual,}android"
+            args+=(--manual "$manual")
+          else
+            # Labels of the pull request this push merged, if any.
+            labels="$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
+              -q '[.[0].labels[]?.name] | join(",")' 2>/dev/null || true)"
+            args+=(--labels "$labels" --message "$MESSAGE")
+          fi
+          node scripts/release-plan.mjs "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+      - name: Version
+        id: version
+        if: steps.plan.outputs.any == 'true'
+        run: |
+          v="$(node scripts/set-version.mjs | tail -1)"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+      - name: Draft release
+        if: steps.plan.outputs.any == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          {
+            [ "${{ steps.plan.outputs.desktop }}" = "true" ] && printf '%s\n%s\n\n' \
+              "Windows: download **Tutio_${TAG#v}_x64-setup.exe** below and run it. Already installed? Tutio updates itself." \
+              "Windows: baixe o **Tutio_${TAG#v}_x64-setup.exe** abaixo e execute. Já tem instalado? O Tutio se atualiza sozinho."
+            [ "${{ steps.plan.outputs.android }}" = "true" ] && printf '%s\n%s\n\n' \
+              "Android (phones): download **Tutio_${TAG#v}_arm64.apk** below and open it. Already installed? Tutio updates itself." \
+              "Android (celulares): baixe o **Tutio_${TAG#v}_arm64.apk** abaixo e abra. Já tem instalado? O Tutio se atualiza sozinho."
+            [ "${{ steps.plan.outputs.desktop }}" != "true" ] && printf '%s\n\n' \
+              "Windows: no changes in this release, the current installer is at https://tutio.tv/download. / Sem mudanças nesta versão."
+            [ "${{ steps.plan.outputs.android }}" != "true" ] && printf '%s\n\n' \
+              "Android: no changes in this release, the current APK is at https://tutio.tv/download/android. / Sem mudanças nesta versão."
+            echo "This is an alpha: expect rough edges and please report bugs in Issues."
+          } > notes.md
+          gh release create "$TAG" --draft --target "${{ github.sha }}" \
+            --title "Tutio $TAG (alpha)" --notes-file notes.md
+
   windows:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Tag matches the stamped version
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: pwsh
-        run: |
-          $v = (Get-Content package.json | ConvertFrom-Json).version
-          if ("v$v" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} != package version $v (run scripts/set-version.mjs)" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: pnpm/action-setup@v4
@@ -31,85 +124,76 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/set-version.mjs "${{ needs.plan.outputs.version }}"
       - run: pwsh scripts/fetch-libmpv.ps1
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build and sign the installer
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signs the installer for the in-app updater (minisign). Public key: apps/desktop/src-tauri/tauri.conf.json.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Official cloud-sync backend baked into the app (Supabase URL + publishable key).
-          # Empty until the project exists: the app then offers "use my own server" only.
           TUTIO_SUPABASE_URL: ${{ secrets.TUTIO_SUPABASE_URL }}
           TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
-        with:
-          # latest.json is what installed apps poll to find new versions.
-          includeUpdaterJson: true
-          projectPath: apps/desktop
-          tagName: ${{ github.ref_name }}
-          releaseName: "Tutio ${{ github.ref_name }} (alpha)"
-          releaseBody: |
-            Windows installer: download **Tutio_*_x64-setup.exe** below and run it. Already installed? Tutio updates itself.
-            Instalador para Windows: baixe o **Tutio_*_x64-setup.exe** abaixo e execute. Já tem instalado? O Tutio se atualiza sozinho.
+        run: pnpm --filter @tutio/desktop exec tauri build --ci
+      - name: Upload installer and feed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          exe="target/release/bundle/nsis/Tutio_${TAG#v}_x64-setup.exe"
+          node scripts/desktop-feed.mjs "$exe" latest.json \
+            "https://github.com/${{ github.repository }}/releases/download/$TAG/$(basename "$exe")"
+          gh release upload "$TAG" "$exe" "$exe.sig" latest.json --clobber
 
-            This is an alpha: expect rough edges and please report bugs in Issues.
-          releaseDraft: false
-          prerelease: false
-
-  # The phone app. Runs after the Windows job, which creates the release, and adds the signed
-  # APK plus latest-android.json (the feed installed phones poll) to it.
   android:
-    needs: windows
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - id: build
+        uses: ./.github/actions/android-apk
         with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # Gradle signs the release APK when keystore.properties exists (see app/build.gradle.kts).
-      - name: Signing key
+          version: ${{ needs.plan.outputs.version }}
+          keystore-b64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
+          supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
+          supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
+      - name: Upload APK and feed
         env:
-          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          APK: ${{ steps.build.outputs.apk }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_B64" ]; then echo "::error::ANDROID_KEYSTORE_B64 secret missing"; exit 1; fi
-          echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tutio-android.jks"
-          printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$RUNNER_TEMP/tutio-android.jks" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" \
-            > apps/android/src-tauri/gen/android/keystore.properties
-      # The runner's newest NDK. It's a machine variable, so read it in the shell: the
-      # workflow `env` context doesn't see those.
-      - run: |
-          export NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
-        env:
-          TUTIO_SUPABASE_URL: ${{ secrets.TUTIO_SUPABASE_URL }}
-          TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
-      - name: Upload APK and feed to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          version="${TAG#v}"
-          apk="Tutio_${version}_arm64.apk"
-          cp apps/android/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$apk"
-          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          "$apksigner" verify --print-certs "$apk" | head -3
-          node scripts/android-feed.mjs "$apk" latest-android.json \
-            "https://github.com/${{ github.repository }}/releases/download/$TAG/$apk"
-          gh release upload "$TAG" "$apk" latest-android.json --clobber
-          gh release edit "$TAG" --notes "$(gh release view "$TAG" --json body -q .body)
+          if [ "${{ steps.build.outputs.signed }}" != "true" ]; then echo "::error::APK is not signed (ANDROID_KEYSTORE_B64 secret missing?)"; exit 1; fi
+          node scripts/android-feed.mjs "$APK" latest-android.json \
+            "https://github.com/${{ github.repository }}/releases/download/$TAG/$APK"
+          gh release upload "$TAG" "$APK" latest-android.json --clobber
 
-          Android (phones): download **$apk** below and open it. Already installed? Tutio updates itself.
-          Android (celulares): baixe o **$apk** abaixo e abra. Já tem instalado? O Tutio se atualiza sozinho."
+  publish:
+    needs: [plan, windows, android]
+    # Runs when every app that was meant to ship built (skipped jobs are fine, failed ones are not).
+    if: >-
+      always() && needs.plan.outputs.any == 'true'
+      && needs.plan.result == 'success'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Carry over the feeds of apps that did not ship, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          have="$(gh release view "$TAG" -R "${{ github.repository }}" --json assets -q '.assets[].name')"
+          for feed in latest.json latest-android.json; do
+            if ! grep -qx "$feed" <<< "$have"; then
+              if [ -z "$PREVIOUS" ]; then echo "::error::$feed missing and no earlier release to take it from"; exit 1; fi
+              echo "Carrying $feed over from $PREVIOUS"
+              gh release download "$PREVIOUS" -R "${{ github.repository }}" -p "$feed" -D carry
+              gh release upload "$TAG" -R "${{ github.repository }}" "carry/$feed"
+            fi
+          done
+          gh release edit "$TAG" -R "${{ github.repository }}" --draft=false --latest

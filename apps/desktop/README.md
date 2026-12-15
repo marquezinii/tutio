@@ -19,5 +19,5 @@ pnpm dev                        # from the repository root
 pnpm build                      # installer in target/release/bundle/nsis
 ```
 
-Releases: tag `v<version>` after `node scripts/set-version.mjs`; `.github/workflows/release.yml`
-builds and signs the installer.
+Releases: merging into `main` builds and signs the installer when something the Windows app is
+built from changed (`.github/workflows/release.yml`, see `docs/releasing.md`).
