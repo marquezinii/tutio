@@ -29,7 +29,8 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
 
 - Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`.
-- UI: `pnpm check` (0 errors). Texts go through `t("…")` in all five languages.
+- UI: `pnpm check` (0 errors). Texts go through `t("…")` in all five languages:
+  `node --test scripts/i18n.test.mjs` (same keys and placeholders everywhere).
 - Scripts or workflows: `node --test scripts/release-plan.test.mjs`, and lint workflows with actionlint when changed.
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 

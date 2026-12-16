@@ -59,6 +59,7 @@ is fine for layout work.
 - Rust: `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`.
 - Texts the person sees go through `t("...")` in all five languages
   (`packages/ui/src/lib/i18n`). English is enough to start; say so in the pull request.
+  `node --test scripts/i18n.test.mjs` lists missing texts and `{placeholders}` that differ.
 - Screenshots help a lot for anything visual, on a phone and on a computer if both changed.
 - Never commit add-on URLs with personal keys, signing keys or `.env` files.
 

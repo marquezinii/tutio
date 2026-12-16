@@ -59,6 +59,7 @@ falham ali, o que não atrapalha mexer em layout.
 - Rust: `cargo fmt --all` e `cargo clippy --workspace --all-targets -- -D warnings`.
 - Textos que a pessoa vê passam por `t("...")` nas cinco línguas
   (`packages/ui/src/lib/i18n`). Só inglês já serve para começar; avise no PR.
+  `node --test scripts/i18n.test.mjs` lista textos faltando e `{placeholders}` diferentes.
 - Capturas de tela ajudam muito em qualquer coisa visual, no celular e no computador se os dois mudaram.
 - Nunca suba URLs de addon com chaves pessoais, chaves de assinatura ou arquivos `.env`.
 
