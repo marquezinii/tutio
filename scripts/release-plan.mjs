@@ -25,8 +25,8 @@ const OWN = {
   android: ["apps/android/"],
   tv: ["apps/tv/"],
 };
-// Paths every app is built from.
-const SHARED = [
+// Paths every app is built from (CI's path filters must cover them: release-plan.test.mjs).
+export const SHARED = [
   "packages/ui/",
   "crates/tutio-core/",
   "crates/tutio-shell/",

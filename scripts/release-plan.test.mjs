@@ -1,7 +1,7 @@
 // node --test scripts/release-plan.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { plan } from "./release-plan.mjs";
+import { SHARED, plan } from "./release-plan.mjs";
 
 const ships = (r) => ["desktop", "android", "tv"].filter((p) => r[p]);
 
@@ -54,4 +54,33 @@ test("each app counts its changes from the release that last shipped it", () => 
   // Shared code counts for every app whose base it falls after.
   const s = plan({ files: { desktop: ["Cargo.lock"], android: [], tv: [] } });
   assert.deepEqual(ships(s), ["desktop"]);
+});
+
+// The release waits for CI on the commit it ships. If CI's path filters miss a file every app
+// is built from, an app could be released without its build ever having run.
+test("ci_filters_cover_every_shared_path", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const lines = ci.split(/\r?\n/);
+  const block = (name) => {
+    const start = lines.findIndex(
+      (l) => l.startsWith("            ") && (l.trim() === `${name}:` || l.trim().startsWith(`${name}: &`)),
+    );
+    assert.ok(start >= 0, `no ${name} filter in ci.yml`);
+    const out = [];
+    for (const l of lines.slice(start + 1)) {
+      const m = l.match(/^\s+- (.+)$/);
+      if (!m) break;
+      out.push(m[1].trim());
+    }
+    // `*shared` pulls in the anchored list.
+    return out.flatMap((g) => (g === "*shared" ? block("shared") : [g]));
+  };
+  const covers = (globs, entry) =>
+    globs.some((g) => (g.endsWith("/**") ? entry.startsWith(g.slice(0, -2)) : g === entry || g === `${entry}**`));
+  for (const app of ["desktop", "android"]) {
+    const globs = block(app);
+    const missing = SHARED.filter((p) => !covers(globs, p));
+    assert.deepEqual(missing, [], `${app} filter misses ${missing.join(", ")}`);
+  }
 });
