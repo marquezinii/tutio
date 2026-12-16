@@ -155,7 +155,7 @@ impl AddonClient {
             .get(url)
             .send()
             .await
-            .map_err(|e| Error::Http(url.to_owned(), e))?;
+            .map_err(|e| Error::http(url.to_owned(), e))?;
         let status = res.status();
         if !status.is_success() {
             return Err(Error::Status(url.to_owned(), status.as_u16()));
@@ -163,7 +163,7 @@ impl AddonClient {
         let bytes = res
             .bytes()
             .await
-            .map_err(|e| Error::Http(url.to_owned(), e))?;
+            .map_err(|e| Error::http(url.to_owned(), e))?;
         serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
     }
 

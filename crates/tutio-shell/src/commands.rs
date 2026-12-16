@@ -702,7 +702,7 @@ async fn apply_import(
                 report.addons_added += 1;
             }
             Err(e) => {
-                tracing::warn!(%url, error = %e, "imported addon could not be installed");
+                tracing::warn!(url = %tutio_core::error::redact(&url), error = %e, "imported addon could not be installed");
                 report.addons_failed.push(addon_label(url));
             }
         }

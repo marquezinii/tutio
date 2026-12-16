@@ -438,7 +438,9 @@ impl Store {
                     manifest,
                     enabled,
                 }),
-                Err(e) => tracing::warn!(%transport_url, error = %e, "skipping corrupt addon row"),
+                Err(e) => {
+                    tracing::warn!(url = %crate::error::redact(&transport_url), error = %e, "skipping corrupt addon row")
+                }
             }
         }
         Ok(out)

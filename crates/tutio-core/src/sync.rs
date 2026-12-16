@@ -1016,9 +1016,9 @@ impl Cloud {
             .json(&body)
             .send()
             .await
-            .map_err(|e| Error::Http(url.clone(), e))?;
+            .map_err(|e| Error::http(url.clone(), e))?;
         let status = res.status();
-        let text = res.text().await.map_err(|e| Error::Http(url.clone(), e))?;
+        let text = res.text().await.map_err(|e| Error::http(url.clone(), e))?;
         if !status.is_success() {
             return Err(auth_error(&text));
         }
@@ -1042,7 +1042,7 @@ impl Cloud {
             .json(&serde_json::json!({ "email": email, "password": password, "locale": locale }))
             .send()
             .await
-            .map_err(|e| Error::Http(url.clone(), e))?;
+            .map_err(|e| Error::http(url.clone(), e))?;
         if !res.status().is_success() {
             let text = res.text().await.unwrap_or_default();
             return Err(auth_error(&text));
@@ -1074,7 +1074,7 @@ impl Cloud {
             .json(&serde_json::json!({ "email": email }))
             .send()
             .await
-            .map_err(|e| Error::Http(url.clone(), e))?;
+            .map_err(|e| Error::http(url.clone(), e))?;
         if !res.status().is_success() {
             let text = res.text().await.unwrap_or_default();
             return Err(auth_error(&text));
@@ -1101,7 +1101,7 @@ impl Cloud {
             .json(&serde_json::json!({ "password": new_password }))
             .send()
             .await
-            .map_err(|e| Error::Http(url.clone(), e))?;
+            .map_err(|e| Error::http(url.clone(), e))?;
         if !res.status().is_success() {
             let text = res.text().await.unwrap_or_default();
             // Typing the old password again is fine: the code already proved who this is.
@@ -1138,9 +1138,9 @@ impl Cloud {
             .json(&serde_json::json!({ "type": kind, "email": email, "token": code }))
             .send()
             .await
-            .map_err(|e| Error::Http(url.clone(), e))?;
+            .map_err(|e| Error::http(url.clone(), e))?;
         let status = res.status();
-        let text = res.text().await.map_err(|e| Error::Http(url.clone(), e))?;
+        let text = res.text().await.map_err(|e| Error::http(url.clone(), e))?;
         if !status.is_success() {
             return Err(auth_error(&text));
         }
@@ -1178,7 +1178,7 @@ impl Cloud {
             .json(&serde_json::json!({}))
             .send()
             .await
-            .map_err(|e| Error::Http(url.clone(), e))?;
+            .map_err(|e| Error::http(url.clone(), e))?;
         if !res.status().is_success() {
             return Err(Error::Status(url, res.status().as_u16()));
         }
@@ -1213,11 +1213,11 @@ impl Cloud {
                 .bearer_auth(&s.access_token)
                 .send()
                 .await
-                .map_err(|e| Error::Http(url.clone(), e))?;
+                .map_err(|e| Error::http(url.clone(), e))?;
             if !res.status().is_success() {
                 return Err(Error::Status(url, res.status().as_u16()));
             }
-            let page: Vec<Value> = res.json().await.map_err(|e| Error::Http(url.clone(), e))?;
+            let page: Vec<Value> = res.json().await.map_err(|e| Error::http(url.clone(), e))?;
             let count = page.len();
             for v in page {
                 if let Some(at) = v.get("synced_at").and_then(Value::as_str)
@@ -1260,7 +1260,7 @@ impl Cloud {
                 .json(chunk)
                 .send()
                 .await
-                .map_err(|e| Error::Http(url.clone(), e))?;
+                .map_err(|e| Error::http(url.clone(), e))?;
             if !res.status().is_success() {
                 let code = res.status().as_u16();
                 let body = res.text().await.unwrap_or_default();

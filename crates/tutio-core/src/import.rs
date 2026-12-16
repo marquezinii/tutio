@@ -326,8 +326,8 @@ async fn stremio_call(http: &reqwest::Client, method: &str, body: Value) -> Resu
         .json(&body)
         .send()
         .await
-        .map_err(|e| Error::Http(url.clone(), e))?;
-    let env: ApiEnvelope = res.json().await.map_err(|e| Error::Http(url.clone(), e))?;
+        .map_err(|e| Error::http(url.clone(), e))?;
+    let env: ApiEnvelope = res.json().await.map_err(|e| Error::http(url.clone(), e))?;
     if let Some(err) = env.error {
         let msg = err
             .get("message")

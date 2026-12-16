@@ -6,17 +6,75 @@
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
-/// Deserialize a list, silently dropping items that do not match `T`.
+/// Deserialize a list, silently dropping items that do not match `T`. A lone value counts as
+/// a list of one (`"genres": "Drama"`), and `null` or anything else as an empty list.
 pub(crate) fn lenient_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: DeserializeOwned,
 {
-    let raw = Option::<Vec<serde_json::Value>>::deserialize(deserializer)?.unwrap_or_default();
-    Ok(raw
-        .into_iter()
-        .filter_map(|v| serde_json::from_value(v).ok())
-        .collect())
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect(),
+        serde_json::Value::Null => Vec::new(),
+        one => serde_json::from_value(one).ok().into_iter().collect(),
+    })
+}
+
+/// Optional text: a string (empty counts as missing) or a number; `null`, objects and lists
+/// are taken as missing instead of failing the whole item.
+fn text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    })
+}
+
+/// Text that must be there but may come as `null`.
+fn text_or_empty<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(text(deserializer)?.unwrap_or_default())
+}
+
+/// `true`/`false`, `"true"`, `1`: anything else is `false`.
+fn flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Bool(b) => b,
+        serde_json::Value::String(s) => s.eq_ignore_ascii_case("true") || s == "1",
+        serde_json::Value::Number(n) => n.as_u64() == Some(1),
+        _ => false,
+    })
+}
+
+/// A nested object that falls back to its default when it doesn't parse.
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    Ok(serde_json::from_value(serde_json::Value::deserialize(deserializer)?).unwrap_or_default())
+}
+
+fn u64_lenient<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Number(n) => n.as_u64().or_else(|| n.as_f64().map(|f| f as u64)),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    })
 }
 
 /// Accept a string or a number (some addons send `imdbRating` / `season` as either).
@@ -153,17 +211,17 @@ pub struct MetaPreview {
     pub id: String,
     #[serde(rename = "type")]
     pub kind: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_empty")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub poster: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub poster_shape: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub background: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub logo: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub description: Option<String>,
     #[serde(default, deserialize_with = "string_or_number")]
     pub release_info: Option<String>,
@@ -209,11 +267,11 @@ pub struct Video {
 #[serde(rename_all = "camelCase")]
 struct VideoRaw {
     id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     title: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     released: Option<String>,
     #[serde(default, deserialize_with = "u32_lenient")]
     season: Option<u32>,
@@ -221,11 +279,11 @@ struct VideoRaw {
     episode: Option<u32>,
     #[serde(default, deserialize_with = "u32_lenient")]
     number: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     thumbnail: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     overview: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     description: Option<String>,
 }
 
@@ -247,28 +305,28 @@ impl From<VideoRaw> for Video {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Stream {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub yt_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub info_hash: Option<String>,
     #[serde(default, deserialize_with = "u32_lenient")]
     pub file_idx: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub external_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub title: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub description: Option<String>,
     /// Extra trackers / DHT hints for torrent streams (`tracker:<url>`, `dht:<hash>`).
     #[serde(default, deserialize_with = "lenient_vec")]
     pub sources: Vec<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub subtitles: Vec<Subtitle>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub behavior_hints: StreamBehaviorHints,
 }
 
@@ -312,13 +370,13 @@ pub enum StreamSource<'a> {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamBehaviorHints {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flag")]
     pub not_web_ready: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub binge_group: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub filename: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "u64_lenient")]
     pub video_size: Option<u64>,
     #[serde(default)]
     pub proxy_headers: Option<serde_json::Value>,
@@ -327,10 +385,10 @@ pub struct StreamBehaviorHints {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Subtitle {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub id: Option<String>,
     pub url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_empty")]
     pub lang: String,
 }
 
@@ -442,5 +500,40 @@ mod tests {
                 .unwrap();
         assert_eq!(v.title.as_deref(), Some("Pilot"));
         assert_eq!(v.episode, Some(2));
+    }
+
+    #[test]
+    fn odd_fields_do_not_drop_the_item() {
+        let raw = serde_json::json!({ "metas": [
+            { "id": "tt1", "type": "movie", "name": null, "poster": 123,
+              "genres": "Drama", "description": { "en": "x" }, "releaseInfo": 1999 },
+            { "id": "tt2", "type": "movie", "name": "Two", "genres": null, "logo": "" }
+        ]});
+        let r: CatalogResponse = serde_json::from_value(raw).unwrap();
+        assert_eq!(r.metas.len(), 2);
+        assert_eq!(r.metas[0].name, "");
+        assert_eq!(r.metas[0].poster.as_deref(), Some("123"));
+        assert_eq!(r.metas[0].genres, vec!["Drama".to_string()]);
+        assert_eq!(r.metas[0].description, None);
+        assert_eq!(r.metas[0].release_info.as_deref(), Some("1999"));
+        assert!(r.metas[1].genres.is_empty());
+        assert_eq!(r.metas[1].logo, None);
+
+        let s: Stream = serde_json::from_value(serde_json::json!({
+            "url": "https://cdn.example/f.mkv", "title": null, "sources": "tracker:udp://t",
+            "behaviorHints": { "notWebReady": "true", "videoSize": "123", "filename": 5 },
+            "subtitles": { "url": "https://s.example/a.srt", "lang": null }
+        }))
+        .unwrap();
+        assert!(s.behavior_hints.not_web_ready);
+        assert_eq!(s.behavior_hints.video_size, Some(123));
+        assert_eq!(s.sources, vec!["tracker:udp://t".to_string()]);
+        assert_eq!(s.subtitles.len(), 1);
+        assert_eq!(s.subtitles[0].lang, "");
+        let s: Stream = serde_json::from_value(serde_json::json!({
+            "infoHash": "abc", "behaviorHints": "oops"
+        }))
+        .unwrap();
+        assert!(!s.behavior_hints.not_web_ready);
     }
 }
