@@ -301,6 +301,7 @@ Até ele responder, o plano segue o padrão indicado em cada uma.
    da Play). Padrão: fora do roadmap até ele pedir.
 4. **Ordem das TVs.** Padrão: Android TV primeiro (mesmo app, só manifesto e foco), Tizen/webOS
    depois.
+   **Resposta do Felipe (2026-12-17): TV não é agora.** A fase 3 fica parada até ele pedir.
 5. **Configurações do GitHub** (só ele pode mudar): ruleset na `main` exigindo CI verde,
    Dependabot alerts, secret scanning, push protection, relato privado de vulnerabilidade,
    "Actions podem aprovar PRs" desligado.
@@ -323,7 +324,7 @@ aguenta contas grandes. Plano: `docs/superpowers/plans/2026-12-16-fase-1-fundaco
 8. Acessibilidade: foco preso nos diálogos, menus com setas e Esc, plural com `Intl.PluralRules`.
 9. Docs: README (Android, RAM medida), FAQ do site, `SECURITY.md`, rollback em `releasing.md`.
 
-### Fase 3 — TV (desenho próprio antes do plano)
+### Fase 3 — TV (parada: o Felipe disse em 2026-12-17 que TV não é agora)
 Modo `isTV`, navegação espacial, escala 10 pés, manifesto leanback e banner, MediaSession, regra
 de disco para aparelhos pequenos. Precisa de um documento de design próprio com o Felipe
 (decisão 4).

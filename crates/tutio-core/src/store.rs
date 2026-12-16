@@ -161,6 +161,11 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE profiles ADD COLUMN in_cloud INTEGER NOT NULL DEFAULT 0;
 "#,
+    // v10: "continue watching" looks up each title's latest progress; without this index the
+    // home screen scanned the table once per title.
+    r#"
+    CREATE INDEX progress_meta ON progress(profile_id, meta_id, updated_at);
+"#,
 ];
 
 /// Same cap as the cloud schema: one account, up to eight people.
@@ -737,6 +742,30 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Forget the position of finished videos that also have a seen mark (their cloud copy
+    /// goes too): they never show in "continue watching" again, and progress would otherwise
+    /// only grow. Returns how many were dropped.
+    pub fn prune_finished_progress(&self) -> Result<usize> {
+        let done: Vec<(i64, String)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT profile_id, video_id FROM progress p
+                 WHERE duration_secs > 0 AND position_secs / duration_secs >= 0.92
+                   AND EXISTS (SELECT 1 FROM watched w
+                               WHERE w.profile_id = p.profile_id AND w.item_id = p.video_id)",
+            )?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        for (profile, video) in &done {
+            self.tombstone(*profile, "progress", video)?;
+            self.conn.execute(
+                "DELETE FROM progress WHERE profile_id = ?1 AND video_id = ?2",
+                params![profile, video],
+            )?;
+        }
+        Ok(done.len())
+    }
+
     /// Drop a title from "continue watching" without touching its seen marks.
     pub fn remove_progress(&self, profile: i64, meta_id: &str) -> Result<()> {
         let videos: Vec<String> = {
@@ -1104,6 +1133,63 @@ mod tests {
             got,
             [("c".into(), true), ("a".into(), true), ("b".into(), false)]
         );
+    }
+
+    /// Finished episodes that also carry a seen mark don't need their position any more:
+    /// pruning them keeps the progress table (and its cloud copy) from growing for good.
+    #[test]
+    fn finished_and_seen_progress_is_pruned() {
+        let s = Store::open_in_memory().unwrap();
+        let seen = |id: &str| WatchedItem {
+            item_id: id.into(),
+            meta_id: "tt1".into(),
+            meta_type: "series".into(),
+            name: "One".into(),
+            marked_at: 0,
+        };
+        s.save_progress(P, &progress("tt1:1:1", "tt1", 95.0))
+            .unwrap();
+        s.set_watched(P, &seen("tt1:1:1")).unwrap();
+        s.save_progress(P, &progress("tt1:1:2", "tt1", 95.0))
+            .unwrap();
+        // Finishing marks it seen; the person took the mark off again: keep the position.
+        s.unset_watched(P, "tt1:1:2").unwrap();
+        s.save_progress(P, &progress("tt1:1:3", "tt1", 50.0))
+            .unwrap();
+        s.set_watched(P, &seen("tt1:1:3")).unwrap();
+        assert_eq!(s.prune_finished_progress().unwrap(), 1);
+        let left: Vec<String> = s
+            .all_progress(P)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.video_id)
+            .collect();
+        assert_eq!(left.len(), 2);
+        assert!(!left.contains(&"tt1:1:1".to_string()));
+        let stones: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM tombstones WHERE kind = 'progress' AND item_key = 'tt1:1:1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stones, 1, "the cloud copy goes too");
+    }
+
+    #[test]
+    fn continue_watching_uses_an_index() {
+        let s = Store::open_in_memory().unwrap();
+        let plan: String = s
+            .conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT MAX(q.updated_at) FROM progress q
+                 WHERE q.profile_id = 1 AND q.meta_id = 'tt1'",
+                [],
+                |r| r.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("progress_meta"), "{plan}");
     }
 
     #[test]

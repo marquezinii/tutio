@@ -277,11 +277,7 @@ impl Store {
 
     /// When this device deleted `key`, if it did (a pulled row older than that stays deleted).
     fn stone_at(&self, profile: i64, kind: &str, key: &str) -> Result<Option<i64>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT deleted_at FROM tombstones WHERE profile_id = ?1 AND kind = ?2 AND item_key = ?3",
-                params![profile, kind, key],
+        Ok(self.conn.prepare_cached("SELECT deleted_at FROM tombstones WHERE profile_id = ?1 AND kind = ?2 AND item_key = ?3")?.query_row(params![profile, kind, key],
                 |r| r.get(0),
             )
             .optional()?)
@@ -323,9 +319,8 @@ impl Store {
     fn id_of(&self, uid: &str) -> Result<Option<i64>> {
         Ok(self
             .conn
-            .query_row("SELECT id FROM profiles WHERE uid = ?1", [uid], |r| {
-                r.get(0)
-            })
+            .prepare_cached("SELECT id FROM profiles WHERE uid = ?1")?
+            .query_row([uid], |r| r.get(0))
             .optional()?)
     }
 
@@ -342,11 +337,10 @@ impl Store {
         // The account takes at most MAX_PROFILES live profiles: profiles it doesn't have yet go
         // up only while there is room (first sign-in of a device with its own profiles). The
         // others, and their history, wait on this device instead of failing every push.
-        let in_cloud: usize = self.conn.query_row(
-            "SELECT COUNT(*) FROM profiles WHERE in_cloud = 1",
-            [],
-            |r| r.get::<_, i64>(0),
-        )? as usize;
+        let in_cloud: usize = self
+            .conn
+            .prepare_cached("SELECT COUNT(*) FROM profiles WHERE in_cloud = 1")?
+            .query_row([], |r| r.get::<_, i64>(0))? as usize;
         let mut room = MAX_PROFILES.saturating_sub(in_cloud);
         let mut held_back: Vec<String> = Vec::new();
         let mut stmt = self.conn.prepare(
@@ -671,11 +665,8 @@ impl Store {
         for r in ordered {
             let local: Option<(i64, i64, bool)> = self
                 .conn
-                .query_row(
-                    "SELECT id, updated_at, dirty FROM profiles WHERE uid = ?1",
-                    [&r.uid],
-                    |q| Ok((q.get(0)?, q.get(1)?, q.get(2)?)),
-                )
+                .prepare_cached("SELECT id, updated_at, dirty FROM profiles WHERE uid = ?1")?
+                .query_row([&r.uid], |q| Ok((q.get(0)?, q.get(1)?, q.get(2)?)))
                 .optional()?;
             let stone = self.stone_at(0, "profile", &r.uid)?;
             let local_at = local.map(|(_, at, dirty)| (at, dirty));
@@ -687,10 +678,11 @@ impl Store {
                     if self.profiles()?.len() <= 1 {
                         // A device can't be left without profiles: this one stays, and goes
                         // back to the account dated after the deletion, so both agree again.
-                        self.conn.execute(
-                            "UPDATE profiles SET updated_at = ?2, dirty = 1 WHERE id = ?1",
-                            params![id, r.updated_at + 1],
-                        )?;
+                        self.conn
+                            .prepare_cached(
+                                "UPDATE profiles SET updated_at = ?2, dirty = 1 WHERE id = ?1",
+                            )?
+                            .execute(params![id, r.updated_at + 1])?;
                     } else {
                         for table in ["library", "progress", "watched", "tombstones"] {
                             self.conn.execute(
@@ -704,21 +696,28 @@ impl Store {
                     }
                 }
                 (Some((id, _)), false) => {
-                    n += self.conn.execute(
-                        "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4, position = ?5,
+                    n += self
+                        .conn
+                        .prepare_cached(
+                            "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4, position = ?5,
                                 updated_at = ?6, dirty = 0, in_cloud = 1
                          WHERE id = ?1 AND NOT (name IS ?2 AND color IS ?3 AND avatar IS ?4
                            AND position IS ?5 AND updated_at IS ?6 AND dirty = 0)",
-                        params![id, r.name, r.color, r.avatar, r.position, r.updated_at],
-                    )?;
+                        )?
+                        .execute(params![
+                            id,
+                            r.name,
+                            r.color,
+                            r.avatar,
+                            r.position,
+                            r.updated_at
+                        ])?;
                 }
                 // The account's profiles always arrive, even past the cap on a device that had
                 // its own: same-name ones merge right after, the rest wait (see `outbox`).
                 (None, false) => {
-                    self.conn.execute(
-                        "INSERT INTO profiles (uid, name, color, avatar, position, created_at, updated_at, dirty, in_cloud)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1)",
-                        params![r.uid, r.name, r.color, r.avatar, r.position, r.updated_at],
+                    self.conn.prepare_cached("INSERT INTO profiles (uid, name, color, avatar, position, created_at, updated_at, dirty, in_cloud)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1)")?.execute(params![r.uid, r.name, r.color, r.avatar, r.position, r.updated_at],
                     )?;
                     n += 1;
                 }
@@ -736,32 +735,29 @@ impl Store {
             };
             let local: Option<(i64, bool)> = self
                 .conn
-                .query_row(
+                .prepare_cached(
                     "SELECT updated_at, dirty FROM library WHERE profile_id = ?1 AND meta_id = ?2",
-                    params![pid, r.meta_id],
-                    |q| Ok((q.get(0)?, q.get(1)?)),
-                )
+                )?
+                .query_row(params![pid, r.meta_id], |q| Ok((q.get(0)?, q.get(1)?)))
                 .optional()?;
             let stone = self.stone_at(pid, "library", &r.meta_id)?;
             if !Self::is_news(local, stone, r.updated_at, r.deleted) {
                 continue;
             }
             if r.deleted {
-                n += self.conn.execute(
-                    "DELETE FROM library WHERE profile_id = ?1 AND meta_id = ?2",
-                    params![pid, r.meta_id],
-                )?;
+                n += self
+                    .conn
+                    .prepare_cached("DELETE FROM library WHERE profile_id = ?1 AND meta_id = ?2")?
+                    .execute(params![pid, r.meta_id])?;
             } else {
-                n += self.conn.execute(
-                    "INSERT INTO library (profile_id, meta_id, meta_type, name, poster, added_at, updated_at, dirty)
+                n += self.conn.prepare_cached("INSERT INTO library (profile_id, meta_id, meta_type, name, poster, added_at, updated_at, dirty)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
                      ON CONFLICT(profile_id, meta_id) DO UPDATE SET meta_type = excluded.meta_type,
                        name = excluded.name, poster = excluded.poster, added_at = excluded.added_at,
                        updated_at = excluded.updated_at, dirty = 0
                      WHERE NOT (library.meta_type IS excluded.meta_type AND library.name IS excluded.name
                        AND library.poster IS excluded.poster AND library.added_at IS excluded.added_at
-                       AND library.updated_at IS excluded.updated_at AND library.dirty = 0)",
-                    params![pid, r.meta_id, r.meta_type, r.name, r.poster, r.added_at, r.updated_at],
+                       AND library.updated_at IS excluded.updated_at AND library.dirty = 0)")?.execute(params![pid, r.meta_id, r.meta_type, r.name, r.poster, r.added_at, r.updated_at],
                 )?;
             }
         }
@@ -774,11 +770,7 @@ impl Store {
             let Some(pid) = self.id_of(&r.profile_uid)? else {
                 continue;
             };
-            let local: Option<(i64, bool)> = self
-                .conn
-                .query_row(
-                    "SELECT updated_at, dirty FROM progress WHERE profile_id = ?1 AND video_id = ?2",
-                    params![pid, r.video_id],
+            let local: Option<(i64, bool)> = self.conn.prepare_cached("SELECT updated_at, dirty FROM progress WHERE profile_id = ?1 AND video_id = ?2")?.query_row(params![pid, r.video_id],
                     |q| Ok((q.get(0)?, q.get(1)?)),
                 )
                 .optional()?;
@@ -787,14 +779,13 @@ impl Store {
                 continue;
             }
             if r.deleted {
-                n += self.conn.execute(
-                    "DELETE FROM progress WHERE profile_id = ?1 AND video_id = ?2",
-                    params![pid, r.video_id],
-                )?;
+                n += self
+                    .conn
+                    .prepare_cached("DELETE FROM progress WHERE profile_id = ?1 AND video_id = ?2")?
+                    .execute(params![pid, r.video_id])?;
             } else {
                 // The local stream link (if any) is kept: it never travels.
-                n += self.conn.execute(
-                    "INSERT INTO progress (profile_id, video_id, meta_id, meta_type, name, poster, background,
+                n += self.conn.prepare_cached("INSERT INTO progress (profile_id, video_id, meta_id, meta_type, name, poster, background,
                                            position_secs, duration_secs, updated_at, dirty)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)
                      ON CONFLICT(profile_id, video_id) DO UPDATE SET meta_id = excluded.meta_id,
@@ -806,8 +797,7 @@ impl Store {
                        AND progress.background IS excluded.background
                        AND progress.position_secs IS excluded.position_secs
                        AND progress.duration_secs IS excluded.duration_secs
-                       AND progress.updated_at IS excluded.updated_at AND progress.dirty = 0)",
-                    params![
+                       AND progress.updated_at IS excluded.updated_at AND progress.dirty = 0)")?.execute(params![
                         pid,
                         r.video_id,
                         r.meta_id,
@@ -833,28 +823,25 @@ impl Store {
             };
             let local: Option<(i64, bool)> = self
                 .conn
-                .query_row(
+                .prepare_cached(
                     "SELECT marked_at, dirty FROM watched WHERE profile_id = ?1 AND item_id = ?2",
-                    params![pid, r.item_id],
-                    |q| Ok((q.get(0)?, q.get(1)?)),
-                )
+                )?
+                .query_row(params![pid, r.item_id], |q| Ok((q.get(0)?, q.get(1)?)))
                 .optional()?;
             let stone = self.stone_at(pid, "watched", &r.item_id)?;
             if !Self::is_news(local, stone, r.updated_at, r.deleted) {
                 continue;
             }
             if r.deleted {
-                n += self.conn.execute(
-                    "DELETE FROM watched WHERE profile_id = ?1 AND item_id = ?2",
-                    params![pid, r.item_id],
-                )?;
+                n += self
+                    .conn
+                    .prepare_cached("DELETE FROM watched WHERE profile_id = ?1 AND item_id = ?2")?
+                    .execute(params![pid, r.item_id])?;
             } else {
-                n += self.conn.execute(
-                    "INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at, dirty)
+                n += self.conn.prepare_cached("INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at, dirty)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
                      ON CONFLICT(profile_id, item_id) DO UPDATE SET marked_at = excluded.marked_at, dirty = 0
-                     WHERE NOT (watched.marked_at IS excluded.marked_at AND watched.dirty = 0)",
-                    params![pid, r.item_id, r.meta_id, r.meta_type, r.name, r.marked_at],
+                     WHERE NOT (watched.marked_at IS excluded.marked_at AND watched.dirty = 0)")?.execute(params![pid, r.item_id, r.meta_id, r.meta_type, r.name, r.marked_at],
                 )?;
             }
         }
@@ -867,11 +854,8 @@ impl Store {
         for r in rows {
             let local: Option<(i64, bool)> = self
                 .conn
-                .query_row(
-                    "SELECT updated_at, dirty FROM addons WHERE transport_url = ?1",
-                    [&r.transport_url],
-                    |q| Ok((q.get(0)?, q.get(1)?)),
-                )
+                .prepare_cached("SELECT updated_at, dirty FROM addons WHERE transport_url = ?1")?
+                .query_row([&r.transport_url], |q| Ok((q.get(0)?, q.get(1)?)))
                 .optional()?;
             let stone = self.stone_at(0, "addon", &r.transport_url)?;
             if !Self::is_news(local, stone, r.updated_at, r.deleted) {
@@ -879,17 +863,14 @@ impl Store {
             }
             match local {
                 Some(_) if r.deleted => {
-                    self.conn.execute(
-                        "DELETE FROM addons WHERE transport_url = ?1",
-                        [&r.transport_url],
-                    )?;
+                    self.conn
+                        .prepare_cached("DELETE FROM addons WHERE transport_url = ?1")?
+                        .execute([&r.transport_url])?;
                 }
                 Some(_) => {
-                    self.conn.execute(
-                        "UPDATE addons SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0
+                    self.conn.prepare_cached("UPDATE addons SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0
                          WHERE transport_url = ?1 AND NOT (position IS ?2 AND enabled IS ?3
-                           AND updated_at IS ?4 AND dirty = 0)",
-                        params![r.transport_url, r.position, r.enabled, r.updated_at],
+                           AND updated_at IS ?4 AND dirty = 0)")?.execute(params![r.transport_url, r.position, r.enabled, r.updated_at],
                     )?;
                 }
                 None if !r.deleted => changes.install.push(r.transport_url.clone()),
@@ -905,15 +886,17 @@ impl Store {
     pub fn apply_settings(&self, rows: &[SettingRow]) -> Result<usize> {
         let mut n = 0;
         for r in rows.iter().filter(|r| r.key.starts_with(ACCOUNT_PREFIX)) {
-            n += self.conn.execute(
-                "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, 0)
+            n += self
+                .conn
+                .prepare_cached(
+                    "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, 0)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value,
                    updated_at = excluded.updated_at, dirty = 0
                  WHERE excluded.updated_at > settings.updated_at
                     OR (excluded.updated_at = settings.updated_at AND settings.dirty = 0
                         AND settings.value IS NOT excluded.value)",
-                params![r.key, r.value, r.updated_at],
-            )?;
+                )?
+                .execute(params![r.key, r.value, r.updated_at])?;
         }
         Ok(n)
     }
@@ -1510,6 +1493,47 @@ impl Store {
     /// After a pull: give the account a main profile when it has none yet, or when its
     /// profile was deleted. Chosen from synced data only (position, then uid), so two devices
     /// doing this at once write the same answer.
+    /// Land one pull: every table, the cursors and the "joined" mark, in one transaction (it
+    /// lands whole or not at all, and SQLite writes it in one go instead of once per row).
+    pub fn apply_pull(
+        &self,
+        user_id: &str,
+        rows: &Outbox,
+        cursors: &[Option<String>; 6],
+        first_sync: bool,
+    ) -> Result<usize> {
+        let mut pulled = 0;
+        let tx = self.conn.unchecked_transaction()?;
+        // First sign-in on this device: a fresh install adopts the account's profiles instead
+        // of adding an empty one, and a used one merges same-name profiles (no duplicates).
+        let pristine_uid = if first_sync && !rows.profiles.is_empty() && self.is_pristine()? {
+            self.profiles()?.first().map(|p| p.uid.clone())
+        } else {
+            None
+        };
+        pulled += self.apply_profiles(&rows.profiles)?;
+        if let Some(uid) = pristine_uid {
+            self.drop_pristine_default(&uid)?;
+        } else if first_sync {
+            self.merge_same_name_profiles(&rows.profiles)?;
+        }
+        let changes = self.apply_addons(&rows.addons)?;
+        self.track_pending_addons(user_id, &rows.addons, &changes.install)?;
+        pulled += self.apply_library(&rows.library)?;
+        pulled += self.apply_progress(&rows.progress)?;
+        pulled += self.apply_watched(&rows.watched)?;
+        pulled += self.apply_settings(&rows.settings)?;
+        self.settle_owner()?;
+        for (table, c) in TABLES.iter().zip(cursors) {
+            if let Some(c) = c {
+                self.set_setting(&cursor_key(user_id, table), c)?;
+            }
+        }
+        self.set_setting(&format!("sync.joined.{user_id}"), "1")?;
+        tx.commit()?;
+        Ok(pulled)
+    }
+
     fn settle_owner(&self) -> Result<()> {
         if let Some(uid) = self.setting(OWNER_KEY)?
             && self.id_of(&uid)?.is_some()
@@ -1654,42 +1678,29 @@ pub async fn sync_once(
         .pull::<SettingRow>(http, session, "settings", "key", &cursor("settings"))
         .await?;
     {
-        let st = store.lock().unwrap();
-        // One transaction: a pull lands whole (cursors included) or not at all, and SQLite
-        // writes it in one go instead of syncing the disk once per row.
-        let tx = st.conn.unchecked_transaction()?;
-        // First sign-in on this device: a fresh install adopts the account's profiles instead
-        // of adding an empty one, and a used one merges same-name profiles (no duplicates).
-        let pristine_uid = if first_sync && !profiles.is_empty() && st.is_pristine()? {
-            st.profiles()?.first().map(|p| p.uid.clone())
-        } else {
-            None
+        let pulled = Outbox {
+            profiles,
+            addons,
+            library,
+            progress,
+            watched,
+            settings,
         };
-        report.pulled += st.apply_profiles(&profiles)?;
-        if let Some(uid) = pristine_uid {
-            st.drop_pristine_default(&uid)?;
-        } else if first_sync {
-            st.merge_same_name_profiles(&profiles)?;
-        }
-        let changes = st.apply_addons(&addons)?;
-        st.track_pending_addons(&session.user_id, &addons, &changes.install)?;
-        report.pulled += st.apply_library(&library)?;
-        report.pulled += st.apply_progress(&progress)?;
-        report.pulled += st.apply_watched(&watched)?;
-        report.pulled += st.apply_settings(&settings)?;
-        st.settle_owner()?;
-        for (table, c) in TABLES.iter().zip([c1, c2, c3, c4, c5, c6]) {
-            if let Some(c) = c {
-                st.set_setting(&cursor_key(&session.user_id, table), &c)?;
-            }
-        }
-        st.set_setting(&joined_key, "1")?;
-        tx.commit()?;
+        let cursors = [c1, c2, c3, c4, c5, c6];
+        report.pulled +=
+            store
+                .lock()
+                .unwrap()
+                .apply_pull(&session.user_id, &pulled, &cursors, first_sync)?;
     }
 
     // 2. push
     // Each table on its own: one rejected batch must not stop the others from syncing.
-    let out = store.lock().unwrap().outbox()?;
+    let out = {
+        let st = store.lock().unwrap();
+        st.prune_finished_progress()?;
+        st.outbox()?
+    };
     let mut done = Outbox::default();
     let mut failure = None;
     macro_rules! push {
@@ -1741,6 +1752,55 @@ mod tests {
             updated_at: at,
             stream: Some("{\"url\":\"secret\"}".into()),
         }
+    }
+
+    /// A sync that brings nothing must not hold the store for long: the app's commands wait
+    /// on the same lock. Measured at ~0.4 s for 19,000 rows before (release build).
+    #[test]
+    fn an_empty_pull_applies_quickly_on_a_big_store() {
+        let s = Store::open_in_memory().unwrap();
+        for i in 0..19_000 {
+            s.add_to_library(DEFAULT_PROFILE, &format!("tt{i:07}"), "movie", "Film", None)
+                .unwrap();
+        }
+        let out = s.outbox().unwrap();
+        s.mark_pushed(&out).unwrap();
+        s.apply_pull("user1", &Outbox::default(), &Default::default(), false)
+            .unwrap();
+        let t = std::time::Instant::now();
+        let pulled = s
+            .apply_pull("user1", &Outbox::default(), &Default::default(), false)
+            .unwrap();
+        let took = t.elapsed();
+        assert_eq!(pulled, 0);
+        assert!(took < std::time::Duration::from_millis(50), "{took:?}");
+    }
+
+    /// Every pull re-reads the last two minutes (OVERLAP_SECS), so right after a big push the
+    /// next sync gets its own rows back. Telling them apart must not hold the store for long.
+    #[test]
+    fn echoed_rows_apply_quickly_on_a_big_store() {
+        let s = Store::open_in_memory().unwrap();
+        for i in 0..19_000 {
+            s.add_to_library(DEFAULT_PROFILE, &format!("tt{i:07}"), "movie", "Film", None)
+                .unwrap();
+        }
+        let out = s.outbox().unwrap();
+        s.mark_pushed(&out).unwrap();
+        let echo = Outbox {
+            profiles: out.profiles.clone(),
+            library: out.library.clone(),
+            ..Outbox::default()
+        };
+        let t = std::time::Instant::now();
+        let pulled = s
+            .apply_pull("user1", &echo, &Default::default(), false)
+            .unwrap();
+        let took = t.elapsed();
+        assert_eq!(pulled, 0);
+        // 554 ms in a release build before statements were cached.
+        let limit = if cfg!(debug_assertions) { 500 } else { 150 };
+        assert!(took < std::time::Duration::from_millis(limit), "{took:?}");
     }
 
     #[test]
