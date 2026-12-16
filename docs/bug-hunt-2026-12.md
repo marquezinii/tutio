@@ -20,9 +20,10 @@ and ships with the next release. Two server-side pieces are ready but **not depl
 | Ties resolved differently on the server and the client | Both take the server's copy, and a deletion wins a tie (`598e9d7`, migration below) |
 | Tombstones were never purged | Purged after 180 days on devices and on the server (`598e9d7`, migration below) |
 | Joining an empty account repeated on every sync and could drop the device's profile | Joining is recorded once it succeeds (`7b10b1a`) |
+| Sign-out, account deletion and a server switch could race a sign-in saving its session | Sign-out and deletion already waited for the running sync; now a sign-in's last step and the server switch take the same lock, and a sign-in whose server changed meanwhile is refused |
 | A remote delete of a device's only profile was ignored | New profiles from the same pull land first; with none, the profile stays and goes back to the account newer than the deletion (`7b10b1a`) |
 | One sender could use up the day's global sign-ups | Limits per network (IPv4 /24, IPv6 /64) on top of per address; the global cap stays at 500 a day (`598e9d7`, `7b10b1a`, function below) |
-| Sign-up answered 409 for a taken email (anyone could check which emails use Tutio) | Sign-up emails a code and answers the same for a taken address, after the same minimum time, sending it nothing; the account exists only once the code is typed. The app's code screen tells people who already have an account to sign in or reset instead. The first password is set by the sign-up function, so a new account gets no "password changed" email. Live test on the local stack (`signing_up_never_tells_whether_an_address_is_taken`) |
+| Sign-up answered 409 for a taken email (anyone could check which emails use Tutio) | Sign-up emails a code and answers the same for a taken address, after the same minimum time, sending it nothing; the account exists only once the code is typed (`e2c13c1`). The app's code screen tells people who already have an account to sign in or reset instead. The first password is set by the sign-up function, so a new account gets no "password changed" email; that quiet path only works within minutes of the code, and a trigger closes it for good once any password is set (a reset, for example). Live test on the local stack (`signing_up_never_tells_whether_an_address_is_taken`) |
 
 ## Desktop, release and security
 
@@ -49,6 +50,7 @@ and ships with the next release. Two server-side pieces are ready but **not depl
 | Add-on errors carried personal keys into logs and the UI | Addresses are shown as scheme and host only (`59db388`, `e2710e0`) |
 | Subtitles could land on the previous file, and the "loaded" check read its duration | Added once mpv reports the new file (`c37386c`) |
 | A failed stop leaked the torrent | Released either way (`c37386c`) |
+| A stop arriving between a play's last check and its load left the video playing behind the person | The check and the load happen under one lock that stop also takes; a newer play still replaces the older one normally |
 | Cinemeta never installed if only it failed on first launch; removing every add-on brought them back | Each stock add-on is offered until it installs once; one the person removed stays removed (`c37386c`) |
 | An add-on URL with `?key=` got `/manifest.json` after the query | Added to the path (`c37386c`) |
 | Re-adding a switched-off add-on showed it on but saved it off | Switched on everywhere (`c37386c`) |
@@ -71,8 +73,9 @@ and ships with the next release. Two server-side pieces are ready but **not depl
   stack. Deploy the migration first (`npx supabase db push`), then the function
   (`npx supabase functions deploy tutio-signup`), which calls the migration's new limit check.
   The apps don't depend on either.
-- **Sign-up by emailed code:** the new `tutio-signup` and the `invite` email template
-  (`supabase/templates/invite.html`, in `config.jsonc`). It needs a real SMTP provider in
+- **Sign-up by emailed code:** the new `tutio-signup`, the `invite` email template
+  (`supabase/templates/invite.html`, in `config.jsonc`) and the migration
+  `20261216010000_signup_pending.sql` (goes with `db push`, before the function). It needs a real SMTP provider in
   production first (Resend, once tutio.tv exists): Supabase's built-in mailer only reaches the
   project's team. Order: release the apps (they understand both the old and the new answer),
   turn on SMTP, push the auth config (`npx supabase config push`), then deploy the function.

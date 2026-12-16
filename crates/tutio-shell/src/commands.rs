@@ -1241,10 +1241,19 @@ pub async fn play(
             (!parts.is_empty()).then(|| parts.join(" "))
         });
     apply_player_prefs(&state, &player, fresh, name.as_deref());
-    // mpv carries `pause` over from the previous file (and keep-open pauses at the end), so a
-    // new title would otherwise open frozen on its first frame.
-    let _ = player.set_property("pause", "no");
-    player.load(&url, request.resume_at).map_err(err)?;
+    {
+        // Still the current attempt? Checked together with the load, under the lock a stop
+        // also takes, so a stop can't land in between and leave this video playing after it.
+        // (A newer play swaps in its own torrent and releases this one.)
+        let _turn = state.play_lock.lock().unwrap();
+        if state.play_gen.load(Ordering::SeqCst) != generation {
+            return Err("cancelled".into());
+        }
+        // mpv carries `pause` over from the previous file (and keep-open pauses at the end),
+        // so a new title would otherwise open frozen on its first frame.
+        let _ = player.set_property("pause", "no");
+        player.load(&url, request.resume_at).map_err(err)?;
+    }
     // Subtitles go on once the new file is loaded: `loadfile` returns before that, and a
     // `sub-add` sent right away lands on the file being replaced and is lost with it.
     let stream_subs: Vec<(String, String)> = stream
@@ -1530,12 +1539,15 @@ pub fn player_set(app: AppHandle, state: Shared<'_>, name: String, value: String
 
 #[tauri::command]
 pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
-    state
-        .play_gen
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let player = state.player.lock().unwrap().clone();
     // The torrent is let go even if the player refuses to stop.
-    let stopped = player.map(|p| p.command(&["stop"]));
+    let stopped = {
+        let _turn = state.play_lock.lock().unwrap();
+        state
+            .play_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let player = state.player.lock().unwrap().clone();
+        player.map(|p| p.command(&["stop"]))
+    };
     release_torrent(&state).await;
     if let Some(Err(e)) = stopped {
         return Err(err(e));
@@ -1691,18 +1703,26 @@ pub fn spawn_sync(app: &AppHandle) {
 async fn start_session(
     app: &AppHandle,
     state: &Shared<'_>,
+    server: &tutio_core::sync::Cloud,
     session: tutio_core::sync::Session,
     locale: Option<&str>,
 ) -> CmdResult<SyncInfo> {
-    // Bind first: a lock guard in the `if let` would live across the await.
-    let cloud = state.cloud.lock().unwrap().clone();
-    if let (Some(locale), Some(cloud)) = (locale, cloud) {
+    if let Some(locale) = locale {
         let http = state.client.http().clone();
-        cloud.set_locale(&http, &session, locale).await;
+        server.set_locale(&http, &session, locale).await;
     }
-    // Upload everything this device has; the pull merges in what the account already holds.
-    state.store.lock().unwrap().mark_all_dirty().map_err(err)?;
-    save_session(state, Some(&session));
+    {
+        // Not while a sign-out, an account deletion or a server switch is running: those
+        // would clear this session or mix it with the other server's data.
+        let _guard = state.sync_lock.lock().await;
+        let current = state.cloud.lock().unwrap().as_ref().map(|c| c.url.clone());
+        if current.as_deref() != Some(server.url.as_str()) {
+            return Err("sync_unavailable".into());
+        }
+        // Upload everything this device has; the pull merges in what the account holds.
+        state.store.lock().unwrap().mark_all_dirty().map_err(err)?;
+        save_session(state, Some(&session));
+    }
     let _ = run_sync(app).await;
     Ok(sync_status(state.clone()))
 }
@@ -1740,7 +1760,9 @@ pub async fn sync_sign_up(
     match started {
         tutio_core::sync::SignUp::CodeSent => Ok(None),
         tutio_core::sync::SignUp::SignedIn(session) => {
-            start_session(&app, &state, session, None).await.map(Some)
+            start_session(&app, &state, &cloud, session, None)
+                .await
+                .map(Some)
         }
     }
 }
@@ -1766,7 +1788,7 @@ pub async fn sync_confirm_sign_up(
         .confirm_sign_up(&http, email.trim(), &code, &password)
         .await
         .map_err(err)?;
-    start_session(&app, &state, session, locale.as_deref()).await
+    start_session(&app, &state, &cloud, session, locale.as_deref()).await
 }
 
 #[tauri::command]
@@ -1788,7 +1810,7 @@ pub async fn sync_sign_in(
         .sign_in(&http, email.trim(), &password)
         .await
         .map_err(err)?;
-    start_session(&app, &state, session, locale.as_deref()).await
+    start_session(&app, &state, &cloud, session, locale.as_deref()).await
 }
 
 /// "Forgot password": email a one-time code to the address.
@@ -1831,7 +1853,7 @@ pub async fn sync_reset_password(
         .reset_password(&http, email.trim(), &code, &password)
         .await
         .map_err(err)?;
-    start_session(&app, &state, session, locale.as_deref()).await
+    start_session(&app, &state, &cloud, session, locale.as_deref()).await
 }
 
 #[tauri::command]
@@ -1919,19 +1941,22 @@ pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
 
 /// Point sync at a self-hosted Supabase (empty values go back to the official backend).
 #[tauri::command]
-pub fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<SyncInfo> {
-    // The data on this device belongs to the signed-in account; moving it to another server
-    // would copy it there. Sign out first (which clears it), then switch.
-    if state.sync_session.lock().unwrap().is_some() {
-        return Err("sync_sign_out_first".into());
-    }
+pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<SyncInfo> {
     {
+        // Not while a sign-in is saving its session (see start_session).
+        let _guard = state.sync_lock.lock().await;
+        // The data on this device belongs to the signed-in account; moving it to another
+        // server would copy it there. Sign out first (which clears it), then switch.
+        if state.sync_session.lock().unwrap().is_some() {
+            return Err("sync_sign_out_first".into());
+        }
         let store = state.store.lock().unwrap();
         store.set_setting("sync.url", url.trim()).map_err(err)?;
         store.set_setting("sync.key", key.trim()).map_err(err)?;
         *state.cloud.lock().unwrap() = crate::state::cloud_config(&store);
+        drop(store);
+        save_session(&state, None);
     }
-    save_session(&state, None);
     Ok(sync_status(state))
 }
 

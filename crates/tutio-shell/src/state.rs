@@ -31,6 +31,9 @@ pub struct AppState {
     /// Bumped by every play/stop, so a slow attempt that finishes after the player moved on
     /// (automatic mode skipping a source) is discarded instead of hijacking playback.
     pub play_gen: std::sync::atomic::AtomicU64,
+    /// Held while `play` checks it is still current and loads, and while `player_stop` moves
+    /// the generation on and stops: a stop can't fall between a play's check and its load.
+    pub play_lock: Mutex<()>,
     cache_dir: PathBuf,
 }
 
@@ -112,6 +115,7 @@ impl AppState {
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
             play_gen: Default::default(),
+            play_lock: Mutex::new(()),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             new_player,
         };

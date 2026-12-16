@@ -6,7 +6,8 @@
 //!     cargo test -p tutio-core --test live_sync -- --ignored --nocapture
 //!
 //! Sign-up emails a code: against the local stack it is read from Mailpit
-//! (`TUTIO_LIVE_MAIL`, default http://127.0.0.1:54324).
+//! (`TUTIO_LIVE_MAIL`, default http://127.0.0.1:54324). The server allows 3 sign-ups an hour
+//! per address; locally, empty `public.tutio_signup_log` between runs.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -180,6 +181,44 @@ async fn signing_up_never_tells_whether_an_address_is_taken() {
                 .await
                 .is_err()
         );
+        // A pending account that sets its password through "forgot password" instead is done
+        // with sign-up: the quiet path refuses it afterwards.
+        cloud
+            .request_password_reset(&http, &other)
+            .await
+            .expect("reset");
+        let reset_code = emailed_code(&http, &other).await;
+        let other_session = cloud
+            .reset_password(&http, &other, &reset_code, "via-reset-password")
+            .await
+            .expect("reset password");
+        let quiet = http
+            .post(format!("{}/functions/v1/tutio-signup", cloud.url))
+            .header("apikey", &cloud.anon_key)
+            .bearer_auth(&cloud.anon_key)
+            .json(&serde_json::json!({
+                "action": "finish",
+                "access_token": other_session.access_token,
+                "password": "quietly-changed",
+            }))
+            .send()
+            .await
+            .expect("finish after reset");
+        assert!(!quiet.status().is_success());
+        assert!(
+            cloud
+                .sign_in(&http, &other, "quietly-changed")
+                .await
+                .is_err()
+        );
+        cloud
+            .sign_in(&http, &other, "via-reset-password")
+            .await
+            .expect("reset password works");
+        cloud
+            .delete_account(&http, &other_session)
+            .await
+            .expect("delete other");
     }
     .await;
     cloud.delete_account(&http, &session).await.expect("delete");

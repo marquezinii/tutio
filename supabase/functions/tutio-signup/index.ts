@@ -95,12 +95,32 @@ function reply(status: number, body: Record<string, unknown>) {
   });
 }
 
-/** Sets the first password of an account that has just typed its code. */
+// How fresh the session and the confirmation must be for `finish`: it follows the code at once.
+const FINISH_WINDOW_S = 600;
+
+/** Seconds since the token was issued (getUser has already checked it is genuine). */
+function tokenAge(accessToken: string): number {
+  try {
+    const payload = JSON.parse(atob(accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return Date.now() / 1000 - Number(payload.iat);
+  } catch {
+    return Infinity;
+  }
+}
+
+/**
+ * Sets the first password of an account that has just typed its code. Only while the account
+ * is still finishing its sign-up (the flag goes away whenever a password is set, by a trigger;
+ * see the 20261216010000 migration), with a session from the last few minutes, for an address
+ * confirmed in that time. Anything else changes passwords the normal, notified way.
+ */
 async function finish(accessToken: string, password: string) {
   const { data, error } = await admin.auth.getUser(accessToken);
   const user = data?.user;
   if (error || !user) return reply(401, { code: "sync_code_invalid" });
-  if (user.app_metadata?.signup_pending !== true) return reply(409, { code: "signup_done" });
+  const confirmedAgo = (Date.now() - Date.parse(user.email_confirmed_at ?? "")) / 1000;
+  const fresh = tokenAge(accessToken) < FINISH_WINDOW_S && confirmedAgo < FINISH_WINDOW_S + 300;
+  if (user.app_metadata?.signup_pending !== true || !fresh) return reply(409, { code: "signup_done" });
   const { error: updateError } = await admin.auth.admin.updateUserById(user.id, {
     password,
     app_metadata: { signup_pending: false },
