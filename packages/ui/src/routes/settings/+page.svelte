@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
   import { api } from "$lib/api";
-  import { settledStore } from "$lib/prefs";
+  import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
   import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -19,7 +19,7 @@
   const MAX_PROFILES = 8;
 
   let version = $state("");
-  let prefs = $state<PlayerPrefs>({});
+  const prefs = playerPrefs;
   let hidden = $state<string[]>([]);
   let catalogs = $state<CatalogRef[]>([]);
   let note = $state<string | null>(null);
@@ -137,25 +137,7 @@
     getVersion()
       .then((v) => (version = v))
       .catch(() => {});
-    playerStore
-      .load()
-      .then(
-        (p) =>
-          (prefs = {
-            hwdec: true,
-            subScale: 1,
-            subColor: "#FFFFFF",
-            subStyle: "outline",
-            subPos: 100,
-            volume: 100,
-            seekStep: 10,
-            autoNext: true,
-            torrents: "allow",
-            maxSizeGb: 0,
-            ...p,
-          }),
-      )
-      .catch(() => {});
+    loadPlayerPrefs().catch(() => {});
     api.homePrefs().then((h) => (hidden = h.hidden ?? [])).catch(() => {});
     api.board().then((b) => (catalogs = b)).catch(() => {});
     autoUpdateEnabled().then((v) => (autoUpdate = v)).catch(() => {});
@@ -195,11 +177,8 @@
     noteTimer = setTimeout(() => (note = null), 3000);
   }
 
-  // Nothing is saved before the saved prefs are read: a quick tap would reset the others.
-  const playerStore = settledStore(api.playerPrefs, api.savePlayerPrefs);
-
   async function savePrefs() {
-    if (await playerStore.save(prefs)) flash(t("settings.playerSaved"));
+    if (await savePlayerPrefs()) flash(t("settings.playerSaved"));
   }
 
   const key = (c: CatalogRef) => `${c.transportUrl}|${c.type}|${c.id}`;

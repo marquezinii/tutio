@@ -1,0 +1,81 @@
+// The player's keyboard (and remote) shortcuts, as a table from key to action. The page
+// carries the actions out; keeping the decision here lets it be tested and reused.
+
+export type PlayerAction =
+  | { kind: "toggle" }
+  | { kind: "seek"; by: number }
+  | { kind: "jump"; fraction: number }
+  | { kind: "volume"; by: number }
+  | { kind: "mute" }
+  | { kind: "subtitles" }
+  | { kind: "speed"; by: 1 | -1 }
+  | { kind: "nextEpisode" }
+  | { kind: "fullscreen" }
+  | { kind: "closeMenu" }
+  | { kind: "back" };
+
+export interface KeyContext {
+  /** Seconds an arrow or J/L moves (Settings → seek step). */
+  step: number;
+  /** Length of the title in seconds; 0 while unknown. */
+  duration: number;
+  menuOpen: boolean;
+  fullscreen: boolean;
+  /** Focus is on a button: Space presses it. */
+  onButton: boolean;
+}
+
+export interface KeyLike {
+  key: string;
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+}
+
+export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | null {
+  // Ctrl+F, Alt+←… belong to the system and the window, not to the player.
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  // 1…9 jump to 10%…90% of the title, 0 back to the start (as on YouTube).
+  if (/^[0-9]$/.test(e.key)) return ctx.duration > 0 ? { kind: "jump", fraction: Number(e.key) / 10 } : null;
+  switch (e.key) {
+    case " ":
+      return ctx.onButton ? null : { kind: "toggle" };
+    case "k":
+    case "K":
+      return { kind: "toggle" };
+    case "ArrowRight":
+      return { kind: "seek", by: e.shiftKey ? 60 : ctx.step };
+    case "ArrowLeft":
+      return { kind: "seek", by: e.shiftKey ? -60 : -ctx.step };
+    case "l":
+    case "L":
+      return { kind: "seek", by: ctx.step };
+    case "j":
+    case "J":
+      return { kind: "seek", by: -ctx.step };
+    case "ArrowUp":
+      return { kind: "volume", by: 5 };
+    case "ArrowDown":
+      return { kind: "volume", by: -5 };
+    case "m":
+    case "M":
+      return { kind: "mute" };
+    case "c":
+    case "C":
+      return { kind: "subtitles" };
+    case ">":
+      return { kind: "speed", by: 1 };
+    case "<":
+      return { kind: "speed", by: -1 };
+    case "N":
+      return e.shiftKey ? { kind: "nextEpisode" } : null;
+    case "f":
+    case "F":
+      return { kind: "fullscreen" };
+    case "Escape":
+      if (ctx.menuOpen) return { kind: "closeMenu" };
+      return ctx.fullscreen ? { kind: "fullscreen" } : { kind: "back" };
+  }
+  return null;
+}

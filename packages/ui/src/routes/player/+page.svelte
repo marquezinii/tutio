@@ -11,12 +11,15 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
   import { api, inTauri, listen } from "$lib/api";
+  import { nextEpisode } from "$lib/episodes";
+  import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
+  import { playerKeyAction } from "$lib/player/keys";
   import { isAndroid, isMobile } from "$lib/platform";
   import Icon from "$lib/components/Icon.svelte";
   import Seekbar from "$lib/components/Seekbar.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { playback, streamKey } from "$lib/playback.svelte";
-  import type { Candidate, PlayerEvent, PlayerPrefs, Video } from "$lib/types";
+  import type { Candidate, PlayerEvent, Video } from "$lib/types";
 
   interface Track {
     id: number;
@@ -375,11 +378,7 @@
   async function nextVideo(): Promise<Video | null> {
     if (!request?.video) return null;
     const meta = await api.meta(request.meta.type, request.meta.id);
-    const ordered = [...(meta.videos ?? [])]
-      .filter((v) => (v.season ?? 0) > 0)
-      .sort((a, b) => (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0));
-    const i = ordered.findIndex((v) => v.id === request.videoId);
-    return i >= 0 ? (ordered[i + 1] ?? null) : null;
+    return nextEpisode(meta.videos ?? [], request.videoId) ?? null;
   }
 
   function resumeAfterEnd() {
@@ -594,70 +593,52 @@
 
   function onKey(e: KeyboardEvent) {
     poke();
-    // Ctrl+F, Alt+←… belong to the system and the window, not to the player.
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     // A focused slider would also move by itself; the player shortcut is the one that counts.
     if (e.target instanceof HTMLInputElement && e.key.startsWith("Arrow")) e.preventDefault();
-    // 1…9 jump to 10%…90% of the title, 0 back to the start (as on YouTube).
-    if (/^[0-9]$/.test(e.key) && duration > 0) {
-      api.playerCommand("seek", Number(e.key) * 10, "absolute-percent");
-      return;
-    }
-    switch (e.key) {
-      case " ":
-      case "k":
-      case "K":
+    const action = playerKeyAction(e, {
+      step,
+      duration,
+      menuOpen: !!menu,
+      fullscreen,
+      onButton: e.target instanceof HTMLButtonElement,
+    });
+    switch (action?.kind) {
+      case "toggle":
         e.preventDefault();
         togglePause();
         break;
-      case "ArrowRight":
-        seek(e.shiftKey ? 60 : step);
+      case "seek":
+        seek(action.by);
         break;
-      case "ArrowLeft":
-        seek(e.shiftKey ? -60 : -step);
+      case "jump":
+        api.playerCommand("seek", Math.round(action.fraction * 100), "absolute-percent");
         break;
-      case "l":
-      case "L":
-        seek(step);
-        break;
-      case "j":
-      case "J":
-        seek(-step);
-        break;
-      case "ArrowUp":
+      case "volume":
         e.preventDefault();
-        changeVolume(5);
+        changeVolume(action.by);
         break;
-      case "ArrowDown":
-        e.preventDefault();
-        changeVolume(-5);
-        break;
-      case "m":
-      case "M":
+      case "mute":
         api.playerCommand("cycle", "mute");
         flash(muted ? "volume" : "mute", muted ? `${volume}%` : t("player.mute"));
         break;
-      case "c":
-      case "C":
+      case "subtitles":
         toggleSubs();
         break;
-      case ">":
-        stepSpeed(1);
+      case "speed":
+        stepSpeed(action.by);
         break;
-      case "<":
-        stepSpeed(-1);
+      case "nextEpisode":
+        skipToNext();
         break;
-      case "N":
-        if (e.shiftKey) skipToNext();
-        break;
-      case "f":
-      case "F":
+      case "fullscreen":
         toggleFullscreen();
         break;
-      case "Escape":
-        if (menu) menu = null;
-        else if (fullscreen) toggleFullscreen();
-        else exit();
+      case "closeMenu":
+        menu = null;
+        break;
+      case "back":
+        exit();
         break;
     }
   }
@@ -684,7 +665,7 @@
 
     (async () => {
       const [prefs, saved] = await Promise.all([
-        api.playerPrefs().catch(() => ({}) as PlayerPrefs),
+        loadPlayerPrefs(),
         api.progress(request.videoId).catch(() => null),
       ]);
       fallback = prefs.sourceMode !== "manual";

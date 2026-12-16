@@ -2,6 +2,7 @@
   import { errorText, formatDate, locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
+  import { FINISHED, sortEpisodes } from "$lib/episodes";
   import { calm } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -39,7 +40,7 @@
     let stale = false;
     api.progress(videoId).then((p) => {
       // Automatic mode can resume even without a saved link (e.g. started on another device).
-      if (!stale && p && (p.stream || sourcePrefs.mode === "auto") && p.durationSecs > 0 && p.positionSecs / p.durationSecs < 0.92) resumable = p;
+      if (!stale && p && (p.stream || sourcePrefs.mode === "auto") && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
     }).catch(() => {});
     return () => {
       stale = true;
@@ -59,7 +60,7 @@
   /** Episodes in watching order: seasons 1, 2…, extras (season 0) last. */
   const ordered = $derived(
     meta
-      ? [...meta.videos].sort((a, b) => ((a.season || 999) - (b.season || 999)) || ((a.episode ?? 0) - (b.episode ?? 0)))
+      ? sortEpisodes(meta.videos)
       : [],
   );
   /**

@@ -1,5 +1,5 @@
 import { goto } from "$app/navigation";
-import { api } from "./api";
+import { loadPlayerPrefs } from "./playerPrefs.svelte";
 import type { MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
 import { t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
@@ -26,8 +26,8 @@ export const playback = $state<{ request: PlaybackRequest | null }>({ request: n
 export const sourcePrefs = $state<{ mode: SourceMode }>({ mode: "auto" });
 
 export async function loadSourcePrefs() {
-  const p = await api.playerPrefs().catch(() => null);
-  sourcePrefs.mode = p?.sourceMode === "manual" ? "manual" : "auto";
+  const p = await loadPlayerPrefs();
+  sourcePrefs.mode = p.sourceMode === "manual" ? "manual" : "auto";
 }
 
 /** Same identity the backend uses (`stream_key`), to skip links already tried. */
