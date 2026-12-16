@@ -104,14 +104,16 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
       val d = activity.resources.displayMetrics.density
-      val css = mapOf("top" to bars.top, "bottom" to bars.bottom, "left" to bars.left, "right" to bars.right)
+      // Edge to edge, the window no longer shrinks for the keyboard: shrink the page instead,
+      // so the field being typed in scrolls into view above it. The navigation bar is then
+      // under the keyboard, so the page needs no room for it.
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+      val bottom = if (ime > 0) 0 else bars.bottom
+      val css = mapOf("top" to bars.top, "bottom" to bottom, "left" to bars.left, "right" to bars.right)
       safeAreaJs = css.entries.joinToString(";") { (side, px) ->
         "document.documentElement.style.setProperty('--safe-$side','${px / d}px')"
       }
       pushSafeArea()
-      // Edge to edge, the window no longer shrinks for the keyboard: shrink the page instead,
-      // so the field being typed in scrolls into view above it.
-      val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
       (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
         if (lp.bottomMargin != ime) {
           lp.bottomMargin = ime
@@ -387,14 +389,21 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   }
 
-  /** HLS and DASH named in the address but not as its extension (`?format=m3u8`, `/hls/`). */
+  /**
+   * HLS or DASH named in the address but not as its extension: a query value
+   * (`?format=m3u8`, `?url=…/index.m3u8`) or a path segment (`/index.m3u8/token`). Folder
+   * names like `/hls/` say nothing: progressive files live under them too.
+   */
   private fun streamMime(url: String): String? {
-    val u = url.lowercase()
-    val path = Uri.parse(url).path?.lowercase() ?: ""
+    val uri = Uri.parse(url)
+    val path = uri.path?.lowercase() ?: ""
+    if (path.endsWith(".m3u8") || path.endsWith(".mpd")) return null // Media3 sees these itself
+    val parts = uri.pathSegments.map { it.lowercase() } +
+      uri.queryParameterNames.mapNotNull { uri.getQueryParameter(it)?.lowercase() }
+    fun names(ext: String) = parts.any { it == ext || it.endsWith(".$ext") }
     return when {
-      path.endsWith(".m3u8") || path.endsWith(".mpd") -> null // Media3 sees these itself
-      u.contains("m3u8") || u.contains("/hls/") -> MimeTypes.APPLICATION_M3U8
-      u.contains(".mpd") || u.contains("/dash/") -> MimeTypes.APPLICATION_MPD
+      names("m3u8") -> MimeTypes.APPLICATION_M3U8
+      names("mpd") -> MimeTypes.APPLICATION_MPD
       else -> null
     }
   }

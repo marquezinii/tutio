@@ -22,7 +22,7 @@ and ships with the next release. Two server-side pieces are ready but **not depl
 | Joining an empty account repeated on every sync and could drop the device's profile | Joining is recorded once it succeeds (`7b10b1a`) |
 | A remote delete of a device's only profile was ignored | New profiles from the same pull land first; with none, the profile stays and goes back to the account newer than the deletion (`7b10b1a`) |
 | One sender could use up the day's global sign-ups | Limits per network (IPv4 /24, IPv6 /64) on top of per address; the global cap stays at 500 a day (`598e9d7`, `7b10b1a`, function below) |
-| Sign-up answers 409 for a taken email | Kept on purpose: without email confirmation the address is the account, and saying "taken" is what lets a person know to sign in instead. The per-address and per-network limits keep it from being used to check emails in bulk |
+| Sign-up answers 409 for a taken email | Kept for now (Felipe's call to revisit): without email confirmation, "taken" is what tells a person to sign in instead. The limits make checking emails in bulk slow: per address and per network they rely on the address the platform reports (`cf-connecting-ip`, else the proxy's entry in `X-Forwarded-For`), and the global cap of 500 a day bounds the rest |
 
 ## Desktop, release and security
 

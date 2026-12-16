@@ -36,8 +36,8 @@ After a release, bring `dev` up to date if `main` got anything `dev` doesn't hav
 1. **Manual run** (Actions › Release › *Run workflow*): the apps ticked in the form. Tick
    *dry run* to build and check everything without publishing (the draft is deleted at the end):
    `gh workflow run release.yml -f desktop=true -f android=true -f dry-run=true`.
-2. **`[skip release]`** in the merge message or in the merged PR's title or text, or the PR
-   label **`sem-release`**: nothing.
+2. **`[skip release]`** in the merge message or in the merged PR's title, or the PR label
+   **`sem-release`**: nothing.
 3. PR labels **`release:desktop`**, **`release:android`**, **`release:tv`**: exactly those.
 4. Otherwise **the files changed since each app's last release** (the release its feed points
    at, so a release that shipped only Android doesn't hide earlier Windows changes):

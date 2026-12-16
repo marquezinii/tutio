@@ -146,11 +146,12 @@ jobs:
             [ "${{ inputs.android }}" = "true" ] && manual="${manual:+$manual,}android"
             args+=(--manual "$manual")
           else
-            # The pull request this push merged, if any: its labels, and its title and text,
-            # since a squash merge may leave "[skip release]" out of the commit message.
+            # The pull request this push merged, if any: its labels, and its title, since a
+            # squash merge may leave "[skip release]" out of the commit message. (Not its text:
+            # a description that merely mentions the token must not cancel a release.)
             pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls")"
             labels="$(jq -r '[.[0].labels[]?.name] | join(",")' <<< "$pr")"
-            text="$(jq -r '.[0] | if . then "\(.title)\n\(.body // "")" else "" end' <<< "$pr")"
+            text="$(jq -r '.[0].title // ""' <<< "$pr")"
             args+=(--labels "$labels" --message "$MESSAGE"$'\n'"$text")
           fi
           node scripts/release-plan.mjs "${args[@]}" | tee -a "$GITHUB_OUTPUT"
