@@ -80,6 +80,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::watched_set,
             commands::setting_get,
             commands::setting_set,
+            commands::subs_remember,
             commands::import_sources,
             commands::import_nuvio,
             commands::import_stremio,
@@ -142,30 +143,6 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         .build(context)
         .expect("error while building Tutio")
         .run(|app, event| {
-            // Phones rarely get a clean exit: the system freezes or kills a backgrounded app.
-            // So upload when Tutio leaves the screen, a moment after the player page has
-            // saved where the person stopped (it does so on the pause that leaving causes).
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            if let tauri::RunEvent::WindowEvent {
-                event: tauri::WindowEvent::Suspended,
-                ..
-            } = event
-            {
-                let signed_in = app
-                    .state::<state::AppState>()
-                    .sync_session
-                    .lock()
-                    .unwrap()
-                    .is_some();
-                if signed_in {
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                        let _ = commands::run_sync(&app).await;
-                    });
-                }
-                return;
-            }
             if let tauri::RunEvent::Exit = event {
                 // Last chance to upload where the person stopped watching (bounded wait).
                 // Skipped when the token needs refreshing: cutting a refresh short at the

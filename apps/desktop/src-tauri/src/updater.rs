@@ -28,7 +28,16 @@ pub async fn update_check(
     app: AppHandle,
     pending: State<'_, Pending>,
 ) -> Result<Option<UpdateInfo>, String> {
-    let update = app.updater().map_err(err)?.check().await.map_err(err)?;
+    // Without a limit a stalled download would leave "Updating Tutio..." up for good. Ten
+    // minutes per request still lets a slow line fetch the installer.
+    let update = app
+        .updater_builder()
+        .timeout(std::time::Duration::from_secs(600))
+        .build()
+        .map_err(err)?
+        .check()
+        .await
+        .map_err(err)?;
     let info = update.as_ref().map(|u| UpdateInfo {
         version: u.version.clone(),
         current_version: u.current_version.clone(),

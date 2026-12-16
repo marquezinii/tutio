@@ -49,6 +49,8 @@ export async function startupCheck() {
       await install();
     } else {
       updater.offer = info;
+      // Closing Tutio with the offer still up counts as "not now": the next launch updates.
+      if (!isAndroid) await api.setSetting(DEFERRED_KEY, info.version);
     }
   } catch (e) {
     console.warn("update check failed", e);
@@ -81,7 +83,9 @@ export async function install() {
   });
   try {
     await api.setSetting(DEFERRED_KEY, "");
-    await api.updateInstall(); // desktop: restarts the app on success
+    // The desktop installer closes Tutio without its usual exit, so upload first.
+    if (!isAndroid) await api.syncNow().catch(() => {});
+    await api.updateInstall(); // desktop: installs silently and reopens the app
     // Android: returns once the system installer is open; it replaces the app on confirm.
     updater.installing = false;
     updater.handedOff = true;

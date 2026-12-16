@@ -920,8 +920,87 @@ fn default_langs(language: &str) -> &'static str {
     }
 }
 
+/// What the active profile last did in the player's subtitle menu, Netflix-style: titles
+/// start the way it left them. `Off`, `On(lang)` (lang may be empty when the track had no
+/// language), or `Unset` when it never touched the menu (then the settings decide).
+#[derive(Debug, Clone, PartialEq)]
+enum SubsChoice {
+    Unset,
+    Off,
+    On(String),
+}
+
+fn subs_choice_key(profile: i64) -> String {
+    format!("subs.choice.{profile}")
+}
+
+fn subs_choice(state: &Shared<'_>) -> SubsChoice {
+    let key = subs_choice_key(state.profile());
+    match state.store.lock().unwrap().setting(&key).ok().flatten() {
+        None => SubsChoice::Unset,
+        Some(v) if v == "off" => SubsChoice::Off,
+        Some(v) => SubsChoice::On(v.strip_prefix("on:").unwrap_or("").to_owned()),
+    }
+}
+
+/// Remembers the subtitle choice made in the player for the active profile (`None` = off).
+#[tauri::command]
+pub fn subs_remember(state: Shared<'_>, lang: Option<String>) -> CmdResult<()> {
+    let value = match lang {
+        None => "off".to_owned(),
+        Some(l) => format!("on:{}", l.trim()),
+    };
+    state
+        .store
+        .lock()
+        .unwrap()
+        .set_setting(&subs_choice_key(state.profile()), &value)
+        .map_err(err)
+}
+
+/// Subtitle languages to try, the profile's last pick first.
+fn sub_langs_for(prefs: &PlayerPrefs, choice: &SubsChoice, language: &str) -> String {
+    let base = prefs
+        .sub_langs
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_langs(language));
+    match choice {
+        SubsChoice::On(l) if !l.is_empty() => format!("{l},{base}"),
+        _ => base.to_owned(),
+    }
+}
+
+/// Audio without a language tag is usually the original (often English), but Brazilian and
+/// Latin releases named "dublado", "dual" or "nacional" carry the local dub untagged: subtitles
+/// in that language would then sit on top of dialogue the person already understands.
+fn dubbed_hint(file_name: Option<&str>, language: &str) -> Option<String> {
+    let name = file_name?.to_lowercase();
+    let words: &[&str] = match base_lang(language).as_str() {
+        "pt" => &[
+            "dublado", "dublada", "dual", "nacional", "pt-br", "ptbr", "dub",
+        ],
+        "es" => &["latino", "castellano", "dual", "doblad"],
+        "fr" => &["vff", "vf2", "truefrench", "french"],
+        "de" => &["german", "deutsch"],
+        _ => &[],
+    };
+    let hit = words.iter().any(|w| {
+        name.split(|c: char| !c.is_alphanumeric() && c != '-')
+            .any(|token| token == *w || (w.len() > 4 && token.starts_with(*w)))
+    });
+    hit.then(|| base_lang(language))
+}
+
 /// `fresh`: the player was just created, so this is the first title of the session.
-fn apply_player_prefs(state: &Shared<'_>, player: &crate::player::SharedPlayer, fresh: bool) {
+/// `file_name`: the file (or the add-on's name for the link), used to tell a local dub apart.
+fn apply_player_prefs(
+    state: &Shared<'_>,
+    player: &crate::player::SharedPlayer,
+    fresh: bool,
+    file_name: Option<&str>,
+) {
     let prefs = player_prefs(state);
     let language = state
         .store
@@ -937,25 +1016,36 @@ fn apply_player_prefs(state: &Shared<'_>, player: &crate::player::SharedPlayer, 
         }
     };
     let default_langs = default_langs(&language);
-    let audio = prefs.audio_langs.filter(|s| !s.trim().is_empty());
+    let audio = prefs.audio_langs.clone().filter(|s| !s.trim().is_empty());
     set(
         "alang",
         audio.as_deref().map(str::trim).unwrap_or(default_langs),
     );
-    let subs = prefs.sub_langs.filter(|s| !s.trim().is_empty());
-    set(
-        "slang",
-        subs.as_deref().map(str::trim).unwrap_or(default_langs),
-    );
-    // Explicit "auto" undoes a previous title's "subtitles off".
-    set(
-        "sid",
-        if prefs.subs_off == Some(true) {
-            "no"
-        } else {
-            "auto"
-        },
-    );
+    let choice = subs_choice(state);
+    set("slang", &sub_langs_for(&prefs, &choice, &language));
+    // Explicit "auto" undoes a previous title's "subtitles off". The profile's own last choice
+    // wins over the setting; the setting decides until the profile picks something.
+    // A dub in the subtitle language (untagged audio, so mpv can't tell) needs no subtitles:
+    // otherwise mpv switches on the file's own subtitles in that language.
+    let dub = dubbed_hint(file_name, &language);
+    let off = match &choice {
+        SubsChoice::Off => true,
+        SubsChoice::On(l) => {
+            let wanted = if l.is_empty() {
+                base_lang(&language)
+            } else {
+                base_lang(l)
+            };
+            dub.as_deref() == Some(wanted.as_str())
+        }
+        SubsChoice::Unset => prefs.subs_off == Some(true) || dub.is_some(),
+    };
+    set("sid", if off { "no" } else { "auto" });
+    // mpv's default turns on subtitles even when they match the audio (English subtitles on
+    // an English film, Portuguese ones on a dub). Like Netflix, only forced ones (signs,
+    // foreign-language lines) show in that case.
+    #[cfg(not(target_os = "android"))]
+    set("subs-with-matching-audio", "forced");
     // A track picked by hand in the last title must not carry over (it may not even exist here).
     set("aid", "auto");
     set(
@@ -1092,7 +1182,18 @@ pub async fn play(
     player
         .set_property("http-header-fields", &header_fields(stream))
         .map_err(err)?;
-    apply_player_prefs(&state, &player, fresh);
+    // The file's name (or what the add-on calls the link) tells a local dub apart.
+    let name = file_name
+        .clone()
+        .or_else(|| stream.behavior_hints.filename.clone())
+        .or_else(|| {
+            let parts: Vec<&str> = [stream.name.as_deref(), stream.title.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            (!parts.is_empty()).then(|| parts.join(" "))
+        });
+    apply_player_prefs(&state, &player, fresh, name.as_deref());
     // mpv carries `pause` over from the previous file (and keep-open pauses at the end), so a
     // new title would otherwise open frozen on its first frame.
     let _ = player.set_property("pause", "no");
@@ -1102,7 +1203,7 @@ pub async fn play(
     }
     if let (Some(kind), Some(video_id)) = (request.kind.clone(), request.video_id.clone()) {
         let handle = app.clone();
-        let name = file_name.clone();
+        let name = name.clone();
         tauri::async_runtime::spawn(async move {
             add_addon_subtitles(handle, generation, kind, video_id, name).await;
         });
@@ -1147,11 +1248,8 @@ async fn add_addon_subtitles(
         .ok()
         .flatten()
         .unwrap_or_default();
-    let mut wanted: Vec<String> = prefs
-        .sub_langs
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| default_langs(&language).to_owned())
+    let choice = subs_choice(&state);
+    let mut wanted: Vec<String> = sub_langs_for(&prefs, &choice, &language)
         .split(',')
         .map(|l| l.trim().to_lowercase())
         .filter(|l| !l.is_empty())
@@ -1233,17 +1331,29 @@ async fn add_addon_subtitles(
     let untouched = sid_now == sid_at_load;
     let none_selected = matches!(sid_now.as_deref(), None | Some("no") | Some("auto"));
     // No subtitles needed when the audio is already in that language (English film, English
-    // speaker). Untagged audio is usually English.
+    // speaker). Untagged audio is usually the English original, unless the file is named as a
+    // local dub.
     let audio = player
         .get("current-tracks/audio/lang")
         .await
         .ok()
         .flatten()
+        .filter(|l| !l.trim().is_empty() && !matches!(l.trim(), "und" | "unknown"))
         .map(|l| base_lang(&l))
+        .or_else(|| dubbed_hint(file_name.as_deref(), &language))
         .unwrap_or_else(|| "en".into());
-    let mut select = prefs.subs_off != Some(true) && untouched && none_selected;
-    for (rank, addon_name, s) in &subs {
-        let flag = if select && *rank != usize::MAX && base_lang(&s.lang) != audio {
+    let wants_subs = match &choice {
+        SubsChoice::Off => false,
+        SubsChoice::On(_) => true,
+        SubsChoice::Unset => prefs.subs_off != Some(true),
+    };
+    let mut select = wants_subs && untouched && none_selected;
+    // Only the person's own language is switched on: English (the list's fallback) on a
+    // Portuguese dub would be noise.
+    let top = wanted.first().map(|w| base_lang(w));
+    for (_rank, addon_name, s) in &subs {
+        let lang = base_lang(&s.lang);
+        let flag = if select && Some(&lang) == top.as_ref() && lang != audio {
             select = false;
             "select"
         } else {
@@ -1558,9 +1668,26 @@ pub async fn sync_now(app: AppHandle) -> CmdResult<tutio_core::sync::SyncReport>
     run_sync(&app).await.map_err(err)
 }
 
-/// Stop syncing on this device. Local data stays; the account keeps its copy.
+/// Stop syncing on this device, like signing out of Netflix or Stremio: the account's profiles,
+/// library and history leave the device (the account keeps them), so the next account to sign
+/// in here starts clean. Pending changes are sent first; when that fails the call returns
+/// `sync_unsent` and the UI asks before calling again with `force`.
 #[tauri::command]
-pub async fn sync_sign_out(state: Shared<'_>) -> CmdResult<()> {
+pub async fn sync_sign_out(
+    app: AppHandle,
+    state: Shared<'_>,
+    default_name: Option<String>,
+    force: Option<bool>,
+) -> CmdResult<()> {
+    if state.sync_session.lock().unwrap().is_none() {
+        return Ok(());
+    }
+    let sent = tokio::time::timeout(std::time::Duration::from_secs(15), run_sync(&app)).await;
+    if !matches!(sent, Ok(Ok(_))) && force != Some(true) {
+        return Err("sync_unsent".into());
+    }
+    // No other sync may run while the account's data is being removed.
+    let _guard = state.sync_lock.lock().await;
     let cloud = state.cloud.lock().unwrap().clone();
     let session = state.sync_session.lock().unwrap().clone();
     if let (Some(c), Some(s)) = (cloud, session) {
@@ -1568,12 +1695,30 @@ pub async fn sync_sign_out(state: Shared<'_>) -> CmdResult<()> {
     }
     save_session(&state, None);
     *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
+    let name = default_name
+        .map(|n| n.trim().to_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Me".into());
+    state
+        .store
+        .lock()
+        .unwrap()
+        .forget_account(
+            &name,
+            &[tutio_core::CINEMETA_URL, tutio_core::OPENSUBTITLES_URL],
+        )
+        .map_err(err)?;
+    *state.profile.lock().unwrap() = tutio_core::store::DEFAULT_PROFILE;
+    let _ = state.reload_addons().await;
+    let _ = app.emit("addons-changed", ());
+    let _ = app.emit("sync-changed", ());
     Ok(())
 }
 
 /// Delete the cloud account and its data. Local data on this device is kept.
 #[tauri::command]
 pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
+    let _guard = state.sync_lock.lock().await;
     let cloud = state
         .cloud
         .lock()
@@ -1588,7 +1733,10 @@ pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
         .ok_or("sync_signed_out")?;
     let http = state.client.http().clone();
     let session = if session.needs_refresh() {
-        cloud.refresh(&http, &session).await.map_err(err)?
+        let fresh = cloud.refresh(&http, &session).await.map_err(err)?;
+        // The old refresh token is spent: keep the new one in case deleting fails.
+        save_session(&state, Some(&fresh));
+        fresh
     } else {
         session
     };
@@ -1601,6 +1749,11 @@ pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
 /// Point sync at a self-hosted Supabase (empty values go back to the official backend).
 #[tauri::command]
 pub fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<SyncInfo> {
+    // The data on this device belongs to the signed-in account; moving it to another server
+    // would copy it there. Sign out first (which clears it), then switch.
+    if state.sync_session.lock().unwrap().is_some() {
+        return Err("sync_sign_out_first".into());
+    }
     {
         let store = state.store.lock().unwrap();
         store.set_setting("sync.url", url.trim()).map_err(err)?;
@@ -1609,4 +1762,45 @@ pub fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<
     }
     save_session(&state, None);
     Ok(sync_status(state))
+}
+
+#[cfg(test)]
+mod subtitle_tests {
+    use super::*;
+
+    #[test]
+    fn dub_names_count_as_local_audio() {
+        assert_eq!(
+            dubbed_hint(Some("Filme.2024.1080p.DUBLADO.mkv"), "pt-BR").as_deref(),
+            Some("pt")
+        );
+        assert_eq!(
+            dubbed_hint(Some("Serie.S01E01.DUAL.Audio.mkv"), "pt-BR").as_deref(),
+            Some("pt")
+        );
+        assert_eq!(dubbed_hint(Some("Movie.2024.1080p.WEB.mkv"), "pt-BR"), None);
+        // "dub" only as a whole word: "Dubai" is not a dub.
+        assert_eq!(dubbed_hint(Some("Dubai.Nights.2024.mkv"), "pt-BR"), None);
+        assert_eq!(
+            dubbed_hint(Some("Pelicula.LATINO.mkv"), "es").as_deref(),
+            Some("es")
+        );
+        assert_eq!(dubbed_hint(None, "pt-BR"), None);
+        assert_eq!(dubbed_hint(Some("Movie.DUAL.mkv"), "en"), None);
+    }
+
+    #[test]
+    fn the_profiles_last_language_comes_first() {
+        let prefs = PlayerPrefs::default();
+        assert_eq!(sub_langs_for(&prefs, &SubsChoice::Unset, "en"), "en,eng");
+        assert_eq!(
+            sub_langs_for(&prefs, &SubsChoice::On("spa".into()), "en"),
+            "spa,en,eng"
+        );
+        assert_eq!(
+            sub_langs_for(&prefs, &SubsChoice::On(String::new()), "en"),
+            "en,eng"
+        );
+        assert_eq!(sub_langs_for(&prefs, &SubsChoice::Off, "en"), "en,eng");
+    }
 }

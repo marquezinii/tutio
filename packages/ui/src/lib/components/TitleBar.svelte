@@ -5,7 +5,7 @@
   import { goto } from "$app/navigation";
   import { inTauri } from "$lib/api";
   import { isMobile } from "$lib/platform";
-  import { activeProfile, session, switchProfile } from "$lib/session.svelte";
+  import { activeProfile, askWhoIsWatching, session, switchProfile } from "$lib/session.svelte";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
@@ -100,7 +100,18 @@
     <div class="spacer" data-tauri-drag-region></div>
   {/if}
   {#if isMobile && me && !bare}
-    <a class="me" href="/settings#perfis" aria-label={t("profile.current", { name: me.name })}>
+    <!-- Phones: the avatar switches profile ("who's watching?"); with one profile it opens settings. -->
+    <a
+      class="me"
+      href="/settings#perfis"
+      aria-label={t("profile.current", { name: me.name })}
+      onclick={(e) => {
+        if (session.profiles.length > 1) {
+          e.preventDefault();
+          askWhoIsWatching();
+        }
+      }}
+    >
       <Avatar name={me.name} color={me.color} avatar={me.avatar} size={30} />
     </a>
   {/if}

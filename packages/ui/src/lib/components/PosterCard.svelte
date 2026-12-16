@@ -1,25 +1,31 @@
 <script lang="ts">
   import type { MetaPreview } from "$lib/types";
-  import { sharper } from "$lib/ui.svelte";
+  import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
 
   let { meta, href }: { meta: MetaPreview; href?: string } = $props();
   let loaded = $state(false);
   let failed = $state(false);
+  let attempt = $state(0);
+  const sources = $derived(artCandidates(meta.poster, meta.id));
+  function retry() {
+    if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
+    else failed = true;
+  }
   const landscape = $derived(meta.posterShape === "landscape");
   const link = $derived(href ?? `/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
 <a class="card" class:landscape href={link} title={meta.name}>
-  <div class="art" class:skeleton={!loaded && !failed && meta.poster}>
-    {#if meta.poster && !failed}
+  <div class="art" class:skeleton={!loaded && !failed && sources.length > 0}>
+    {#if sources.length && !failed}
       <img
-        src={sharper(meta.poster)}
+        src={sources[attempt]}
         alt=""
         loading="lazy"
         decoding="async"
         class:visible={loaded}
         onload={() => (loaded = true)}
-        onerror={() => (failed = true)}
+        onerror={retry}
       />
     {:else}
       <span class="fallback">{meta.name}</span>

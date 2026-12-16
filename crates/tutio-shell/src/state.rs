@@ -140,6 +140,7 @@ impl AppState {
                 for url in defaults {
                     match state.install_addon(url).await {
                         Ok(_) => {
+                            let _ = state.store.lock().unwrap().mark_default_addon(url);
                             // Marked only once it worked, so an offline first launch tries again.
                             if url == OPENSUBTITLES_URL {
                                 let _ = state.store.lock().unwrap().set_setting(SUBS_OFFERED, "1");

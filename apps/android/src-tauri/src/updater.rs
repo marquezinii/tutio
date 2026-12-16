@@ -69,7 +69,7 @@ pub async fn update_check(
     }
     let current = app.package_info().version.to_string();
     let current_code = update::version_code(&current).unwrap_or(0);
-    let feed = update::fetch(&reqwest::Client::new(), &feed_url(&app))
+    let feed = update::fetch(&http(), &feed_url(&app))
         .await
         .map_err(err)?
         .filter(|f| update::newer(f, current_code));
@@ -111,7 +111,7 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
         .join("tutio.apk");
     let progress = app.clone();
     let apk = update::download_verified(
-        &reqwest::Client::new(),
+        &http(),
         &feed.url,
         &feed.sha256,
         &dest,
@@ -129,4 +129,14 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
         .await
         .map_err(err)?;
     Ok(())
+}
+
+/// A server that stops answering mid-download must not leave "Updating Tutio..." up for good:
+/// the error brings the offer back instead.
+fn http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap_or_default()
 }

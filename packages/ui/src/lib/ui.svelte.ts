@@ -73,3 +73,23 @@ export function sharper(url: string | null | undefined): string | undefined {
   if (!url.includes("metahub.space") || !(dense || ui.posterSize === "large")) return url;
   return url.replace("/poster/small/", "/poster/medium/");
 }
+
+/**
+ * Addresses to try for a piece of artwork, best first. metahub answers 404 for a moment while
+ * its cache fills (and busy connections drop the odd request), so a failed image gets the other
+ * size and then one plain retry before the card falls back to the title.
+ */
+export function artCandidates(url: string | null | undefined, id?: string): string[] {
+  // Some catalog items come without artwork; like Stremio, IMDb titles then use metahub's.
+  const first = sharper(url ?? (id && /^tt\d+$/.test(id) ? `https://images.metahub.space/poster/small/${id}/img` : null));
+  if (!first) return [];
+  const list = [first];
+  if (first.includes("metahub.space")) {
+    list.push(first.includes("/medium/") ? first.replace("/medium/", "/small/") : first.replace("/small/", "/medium/"));
+  }
+  list.push(`${first}${first.includes("?") ? "&" : "?"}retry=1`);
+  return [...new Set(list)];
+}
+
+/** Pause before trying the next address, so a cache that is filling has time to answer. */
+export const ART_RETRY_MS = 1500;

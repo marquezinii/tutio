@@ -66,7 +66,7 @@
     onfocusin={() => (paused = true)}
   >
     <div class="art" aria-hidden="true">
-      {#each items as m, i (m.id)}
+      {#each items as m, i (`${m.id}:${i}`)}
         {#if near(i) && m.background}
           <img
             src={m.background}
@@ -96,7 +96,7 @@
         <div class="facts">
           {#if current.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{current.imdbRating}</span>{/if}
           {#if year(current)}<span>{year(current)}</span>{/if}
-          {#each current.genres.slice(0, 2) as g (g)}<span class="genre">{g}</span>{/each}
+          {#each current.genres.slice(0, 2) as g, i (`${g}:${i}`)}<span class="genre">{g}</span>{/each}
         </div>
         {#if current.description}<p class="desc">{current.description}</p>{/if}
         <div class="actions">
@@ -111,7 +111,7 @@
 
     {#if items.length > 1}
       <div class="dots" class:paused>
-        {#each items as m, i (m.id)}
+        {#each items as m, i (`${m.id}:${i}`)}
           <button
             class:active={i === index}
             aria-label={t("hero.slide", { n: i + 1, name: m.name })}

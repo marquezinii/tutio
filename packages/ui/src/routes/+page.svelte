@@ -17,6 +17,8 @@
   import { ui } from "$lib/ui.svelte";
 
   let catalogs = $state<CatalogRef[] | null>(null);
+  // Rows the add-ons offer before the person hid some: none at all means "install one".
+  let offered = $state(0);
   let discovered = $state<DiscoverCatalog[]>([]);
   // Rebuilt when settings (genres, releases) or the language change.
   const rows = $derived(buildRows(catalogs ?? [], discovered));
@@ -74,6 +76,7 @@
     const hidden = new Set(home.hidden ?? []);
     const board = all.filter((c) => !hidden.has(`${c.transportUrl}|${c.type}|${c.id}`));
     catalogs = board;
+    offered = all.length;
     discovered = discover;
     resume = cw;
     // The hero shows the top of the first catalog that has wide artwork.
@@ -120,7 +123,7 @@
   });
 </script>
 
-{#if catalogs !== null && catalogs.length === 0}
+{#if catalogs !== null && offered === 0}
   <div class="welcome">
     <img src="/brand/mark-dark-bg.png" alt="" width="80" height="80" />
     <h1>{t("home.welcome")}</h1>
@@ -134,6 +137,9 @@
   <Hero items={featured} />
 
   <div class="rows">
+    {#if catalogs !== null && catalogs.length === 0}
+      <p class="muted all-hidden">{t("home.allHidden")} <a href="/settings#inicio">{t("home.showRows")}</a></p>
+    {/if}
     {#if importHint}
       <aside class="hint">
         <div>
@@ -152,13 +158,20 @@
       </Shelf>
     {/if}
 
-    {#each rows as row (row.key)}
+    {#each rows as row, i (`${row.key}:${i}`)}
       <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} />
     {/each}
   </div>
 {/if}
 
 <style>
+  .all-hidden {
+    padding: 0 var(--gutter);
+  }
+  .all-hidden a {
+    color: var(--snow);
+    text-decoration: underline;
+  }
   /* Rows tuck up under the hero's fade, like a billboard. */
   .rows {
     position: relative;

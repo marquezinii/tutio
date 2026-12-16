@@ -34,11 +34,17 @@ export function streamKey(s: Stream): string {
   return s.url ?? "";
 }
 
-function episodeOf(videoId: string): Video | undefined {
+/**
+ * Season and episode from an id like "tt0944947:2:5". Other add-ons use ids such as
+ * "kitsu:12345:5" (show, then episode), which are not seasons.
+ */
+export function episodeOf(videoId: string): Video | undefined {
   const parts = videoId.split(":");
-  return parts.length >= 3
-    ? { id: videoId, season: Number(parts[parts.length - 2]), episode: Number(parts[parts.length - 1]) }
-    : undefined;
+  if (parts.length < 3) return undefined;
+  const season = Number(parts[parts.length - 2]);
+  const episode = Number(parts[parts.length - 1]);
+  const plausible = Number.isInteger(season) && Number.isInteger(episode) && season >= 0 && season <= 100;
+  return plausible ? { id: videoId, season, episode } : undefined;
 }
 
 /** Start playing right away; the player finds the best source itself. */

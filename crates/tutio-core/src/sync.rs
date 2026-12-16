@@ -839,6 +839,37 @@ impl Store {
         Ok(used == 0)
     }
 
+    /// Signing out: everything that belongs to the account leaves this device, as on Netflix or
+    /// Stremio. The account keeps its copy; signing in again brings it back. Without this, the
+    /// next account signed in here would adopt (and upload) the previous one's profiles,
+    /// history and add-ons (which can carry personal keys). Leaves one fresh default profile
+    /// named `default_name` and the stock add-ons, so the device is "pristine" again.
+    pub fn forget_account(&self, default_name: &str, keep_addons: &[&str]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
+             DELETE FROM tombstones; DELETE FROM profiles;
+             DELETE FROM settings WHERE key LIKE 'sync.cursor.%' OR key LIKE 'account.%'
+               OR key LIKE 'subs.choice.%' OR key = 'active_profile';",
+        )?;
+        tx.execute(
+            "INSERT INTO profiles (id, name, color, position, created_at, updated_at)
+             VALUES (?1, ?2, '#8CA0C8', 0, strftime('%s','now'), strftime('%s','now'))",
+            rusqlite::params![crate::store::DEFAULT_PROFILE, default_name],
+        )?;
+        let keep = keep_addons
+            .iter()
+            .map(|u| format!("'{}'", u.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(",");
+        tx.execute_batch(&format!(
+            "DELETE FROM addons WHERE transport_url NOT IN ({keep});
+             UPDATE addons SET enabled = 1, dirty = 1, updated_at = 0;"
+        ))?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// First sign-in on a device that already has history: a local profile named like one of
     /// the account's (both "Ana") becomes that profile, keeping the newest copy of each item.
     fn merge_same_name_profiles(&self, remote: &[ProfileRow]) -> Result<()> {
@@ -1125,8 +1156,10 @@ impl Cloud {
         .await
     }
 
+    /// Ends this device's session only. GoTrue's default (`global`) revokes every device's
+    /// session, so signing out on the PC used to sign the phone out too.
     pub async fn sign_out(&self, http: &reqwest::Client, s: &Session) {
-        let url = self.endpoint("auth/v1/logout");
+        let url = self.endpoint("auth/v1/logout?scope=local");
         let _ = http
             .post(&url)
             .header("apikey", &self.anon_key)
@@ -1401,6 +1434,65 @@ mod tests {
         s.save_progress(DEFAULT_PROFILE, &progress("tt1:1:1", 40.0, 200))
             .unwrap();
         assert_eq!(s.outbox().unwrap().progress.len(), 1);
+    }
+
+    #[test]
+    fn signing_out_forgets_the_account_but_keeps_stock_addons() {
+        let s = Store::open_in_memory().unwrap();
+        let kids = s.create_profile("Kids", "#fff", None).unwrap();
+        s.save_progress(kids.id, &progress("tt1:1:1", 30.0, 100))
+            .unwrap();
+        s.add_to_library(DEFAULT_PROFILE, "tt9", "movie", "Nine", None)
+            .unwrap();
+        s.set_setting("sync.cursor.user1.profiles", "2026-01-01T00:00:00Z")
+            .unwrap();
+        s.set_setting("theme", "dark").unwrap();
+        for url in [
+            "https://a/manifest.json",
+            "https://mine/key=123/manifest.json",
+        ] {
+            s.upsert_addon(&crate::Addon {
+                transport_url: url.into(),
+                manifest: serde_json::from_value(serde_json::json!({"id": url, "name": url}))
+                    .unwrap(),
+                enabled: false,
+            })
+            .unwrap();
+        }
+
+        s.forget_account("Me", &["https://a/manifest.json"])
+            .unwrap();
+
+        let profiles = s.profiles().unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(
+            (profiles[0].id, profiles[0].name.as_str()),
+            (DEFAULT_PROFILE, "Me")
+        );
+        assert!(
+            s.is_pristine().unwrap(),
+            "the next account adopts its own profiles"
+        );
+        assert!(s.library(DEFAULT_PROFILE).unwrap().is_empty());
+        assert!(s.progress(kids.id, "tt1:1:1").unwrap().is_none());
+        let urls: Vec<String> = s
+            .addons()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.transport_url)
+            .collect();
+        assert_eq!(urls, ["https://a/manifest.json"]);
+        assert!(
+            s.setting("sync.cursor.user1.profiles").unwrap().is_none(),
+            "next sign-in pulls everything"
+        );
+        assert_eq!(
+            s.setting("theme").unwrap().as_deref(),
+            Some("dark"),
+            "device settings stay"
+        );
+        let out = s.outbox().unwrap();
+        assert!(out.library.is_empty() && out.progress.is_empty() && out.watched.is_empty());
     }
 
     #[test]

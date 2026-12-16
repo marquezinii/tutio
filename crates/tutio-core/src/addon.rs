@@ -186,12 +186,20 @@ impl AddonClient {
         extra: &[(&str, &str)],
     ) -> Result<Vec<MetaPreview>> {
         let url = addon.resource_url("catalog", kind, id, extra);
-        Ok(self.get_json::<CatalogResponse>(&url).await?.metas)
+        let mut metas = self.get_json::<CatalogResponse>(&url).await?.metas;
+        // Some add-ons list a title twice; the UI shows each once.
+        let mut seen = std::collections::HashSet::new();
+        metas.retain(|m| seen.insert(m.id.clone()));
+        Ok(metas)
     }
 
     pub async fn meta(&self, addon: &Addon, kind: &str, id: &str) -> Result<Meta> {
         let url = addon.resource_url("meta", kind, id, &[]);
-        Ok(self.get_json::<MetaResponse>(&url).await?.meta)
+        let mut meta = self.get_json::<MetaResponse>(&url).await?.meta;
+        // Repeated episode ids (seen in anime add-ons) would show the same episode twice.
+        let mut seen = std::collections::HashSet::new();
+        meta.videos.retain(|v| seen.insert(v.id.clone()));
+        Ok(meta)
     }
 
     pub async fn streams(&self, addon: &Addon, kind: &str, id: &str) -> Result<Vec<Stream>> {

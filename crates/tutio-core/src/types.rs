@@ -273,17 +273,19 @@ pub struct Stream {
 }
 
 impl Stream {
-    /// How the app has to handle this stream.
+    /// How the app has to handle this stream. A direct link wins over a torrent hash when an
+    /// add-on sends both (debrid services do), as in Stremio.
     pub fn source(&self) -> StreamSource<'_> {
-        if let Some(hash) = self.info_hash.as_deref().filter(|h| !h.is_empty()) {
+        let url = self.url.as_deref().filter(|u| !u.is_empty());
+        if let Some(url) = url.filter(|u| !u.starts_with("magnet:")) {
+            StreamSource::Http(url)
+        } else if let Some(hash) = self.info_hash.as_deref().filter(|h| !h.is_empty()) {
             StreamSource::Torrent {
                 info_hash: hash,
                 file_idx: self.file_idx,
             }
-        } else if let Some(url) = self.url.as_deref().filter(|u| u.starts_with("magnet:")) {
+        } else if let Some(url) = url {
             StreamSource::Magnet(url)
-        } else if let Some(url) = self.url.as_deref().filter(|u| !u.is_empty()) {
-            StreamSource::Http(url)
         } else if let Some(id) = self.yt_id.as_deref() {
             StreamSource::YouTube(id)
         } else if let Some(url) = self.external_url.as_deref() {
@@ -358,6 +360,25 @@ pub(crate) struct SubtitlesResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_direct_link_wins_over_a_torrent_hash() {
+        let s: Stream = serde_json::from_value(serde_json::json!({
+            "url": "https://debrid.example/file.mkv",
+            "infoHash": "08ada5a7a6183aae1e09d831df6748d566095a10"
+        }))
+        .unwrap();
+        assert_eq!(
+            s.source(),
+            StreamSource::Http("https://debrid.example/file.mkv")
+        );
+        let t: Stream = serde_json::from_value(serde_json::json!({
+            "url": "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10",
+            "infoHash": "08ada5a7a6183aae1e09d831df6748d566095a10"
+        }))
+        .unwrap();
+        assert!(matches!(t.source(), StreamSource::Torrent { .. }));
+    }
 
     #[test]
     fn parses_resources_in_both_shapes() {
