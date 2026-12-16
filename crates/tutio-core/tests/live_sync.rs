@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use tutio_core::Store;
+use tutio_core::store::{Progress, WatchedItem};
 use tutio_core::sync::{Cloud, Session, SignUp, sync_once};
 
 fn mail_url() -> String {
@@ -400,5 +401,208 @@ async fn paging_misses_nothing_while_another_device_writes() {
         .delete_account(&http, &session)
         .await
         .expect("delete account");
+    result
+}
+
+fn live() -> Option<Cloud> {
+    match (
+        std::env::var("TUTIO_LIVE_URL"),
+        std::env::var("TUTIO_LIVE_KEY"),
+    ) {
+        (Ok(url), Ok(key)) => Some(Cloud { url, anon_key: key }),
+        _ => {
+            eprintln!("TUTIO_LIVE_URL / TUTIO_LIVE_KEY not set: skipping");
+            None
+        }
+    }
+}
+
+fn nonce() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
+/// Rows of `table` the server still holds as live for one profile of this account.
+async fn live_rows(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    table: &str,
+    profile_uid: &str,
+) -> usize {
+    let rows: Vec<Value> = http
+        .get(format!(
+            "{}/rest/v1/{table}?profile_uid=eq.{profile_uid}&deleted=eq.false&select=profile_uid",
+            cloud.url
+        ))
+        .header("apikey", &cloud.anon_key)
+        .bearer_auth(&session.access_token)
+        .send()
+        .await
+        .expect("rest")
+        .json()
+        .await
+        .expect("rest json");
+    rows.len()
+}
+
+/// A profile deleted on one device takes its library, progress and watched rows with it on
+/// the server: left alive, they counted against the account's limits for good and every new
+/// device downloaded them only to throw them away.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn deleting_a_profile_deletes_its_rows_on_the_server() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-cascade-{n:x}@example.com");
+    let session = new_account(&cloud, &http, &email, &format!("pw-{n:x}-Live")).await;
+    let a = Mutex::new(Store::open_in_memory().unwrap());
+    let bia = {
+        let st = a.lock().unwrap();
+        let bia = st.create_profile("Bia", "#8CA0C8", None).unwrap();
+        for id in ["tt0000001", "tt0000002", "tt0000003"] {
+            st.add_to_library(bia.id, id, "movie", "Film", None)
+                .unwrap();
+        }
+        st.set_watched(
+            bia.id,
+            &WatchedItem {
+                item_id: "tt0000001".into(),
+                meta_id: "tt0000001".into(),
+                meta_type: "movie".into(),
+                name: "Film".into(),
+                marked_at: 0,
+            },
+        )
+        .unwrap();
+        st.save_progress(
+            bia.id,
+            &Progress {
+                video_id: "tt0000002".into(),
+                meta_id: "tt0000002".into(),
+                meta_type: "movie".into(),
+                name: "Film".into(),
+                poster: None,
+                background: None,
+                position_secs: 60.0,
+                duration_secs: 6000.0,
+                updated_at: 0,
+                stream: None,
+            },
+        )
+        .unwrap();
+        bia
+    };
+    let result = async {
+        sync_once(&http, &cloud, &session, &a).await.expect("push");
+        assert_eq!(
+            live_rows(&http, &cloud, &session, "library", &bia.uid).await,
+            3
+        );
+        assert_eq!(
+            live_rows(&http, &cloud, &session, "watched", &bia.uid).await,
+            1
+        );
+        assert_eq!(
+            live_rows(&http, &cloud, &session, "progress", &bia.uid).await,
+            1
+        );
+        a.lock().unwrap().delete_profile(bia.id).unwrap();
+        let out = sync_once(&http, &cloud, &session, &a)
+            .await
+            .expect("push delete");
+        assert!(out.push_error.is_none(), "{:?}", out.push_error);
+        for table in ["library", "watched", "progress"] {
+            assert_eq!(
+                live_rows(&http, &cloud, &session, table, &bia.uid).await,
+                0,
+                "{table} rows of the deleted profile are still live"
+            );
+        }
+    }
+    .await;
+    cloud.delete_account(&http, &session).await.expect("delete");
+    result
+}
+
+/// Sends library rows `from..to` of one profile the way the app pushes a batch (one upsert),
+/// and returns how long the server took.
+async fn push_library(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    profile_uid: &str,
+    from: usize,
+    to: usize,
+) -> Result<Duration, String> {
+    let rows: Vec<Value> = (from..to)
+        .map(|i| {
+            serde_json::json!({
+                "profile_uid": profile_uid, "meta_id": format!("tt{i:07}"), "meta_type": "movie",
+                "name": "Film", "added_at": 1, "updated_at": 1, "deleted": false,
+            })
+        })
+        .collect();
+    let t = Instant::now();
+    let res = http
+        .post(format!("{}/rest/v1/library", cloud.url))
+        .header("apikey", &cloud.anon_key)
+        .bearer_auth(&session.access_token)
+        .header("Prefer", "resolution=merge-duplicates,return=minimal")
+        .json(&rows)
+        .send()
+        .await
+        .expect("push");
+    let took = t.elapsed();
+    if res.status().is_success() {
+        Ok(took)
+    } else {
+        Err(res.text().await.unwrap_or_default())
+    }
+}
+
+/// The row limit is checked once per pushed batch: checked per row, every row of a 500-row
+/// batch counted the whole account, and near the limit one batch could outlast the server's
+/// statement timeout and stop that table from ever syncing again.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn a_push_near_the_cap_lands_quickly() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-cap-{n:x}@example.com");
+    let session = new_account(&cloud, &http, &email, &format!("pw-{n:x}-Live")).await;
+    let me = "cap-test-profile";
+    let result = async {
+        let small = push_library(&http, &cloud, &session, me, 0, 500)
+            .await
+            .unwrap();
+        for from in (500..19_000).step_by(500) {
+            push_library(&http, &cloud, &session, me, from, from + 500)
+                .await
+                .unwrap();
+        }
+        let near = push_library(&http, &cloud, &session, me, 19_000, 19_500)
+            .await
+            .unwrap();
+        eprintln!("500 rows on a new account: {small:?}; at 19,000 rows: {near:?}");
+        assert!(
+            near < small * 3 / 2 + Duration::from_millis(200),
+            "near the cap {near:?}, new account {small:?}"
+        );
+        // Updating rows already there never trips the limit; adding past it does.
+        push_library(&http, &cloud, &session, me, 0, 500)
+            .await
+            .unwrap();
+        let err = push_library(&http, &cloud, &session, me, 19_500, 20_500)
+            .await
+            .unwrap_err();
+        assert!(err.contains("row limit reached for library"), "{err}");
+    }
+    .await;
+    cloud.delete_account(&http, &session).await.expect("delete");
     result
 }
