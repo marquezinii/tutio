@@ -161,6 +161,15 @@ jobs:
       - run: node --test scripts/i18n.test.mjs
       - run: pnpm --filter @tutio/ui test
       - run: pnpm --filter @tutio/ui build
+      # Smoke flows in a real browser against the mock backend (packages/ui/e2e).
+      - run: pnpm --filter @tutio/ui exec playwright install --with-deps chromium
+      - run: pnpm --filter @tutio/ui e2e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: e2e-traces
+          path: packages/ui/test-results
+          retention-days: 7
 
   desktop:
     name: Desktop app (Windows)

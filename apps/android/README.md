@@ -46,3 +46,8 @@ Debugging the page: open `chrome://inspect` with the phone connected; the app's 
   screenshots or Maestro.
 - Emulator memory numbers are inflated (software GPU): measure on a real phone with
   `scripts/android-measure.ps1`.
+- Smoke flow (local, not in CI): with the app installed on a phone or emulator in English,
+  `maestro test apps/android/maestro/smoke.yaml` (from PowerShell after `. C:\Tools\env.ps1`)
+  goes launch → "Who's watching?" → home → search → a title → Watch → the player screen. It needs
+  the network (Cinemeta) but no stream add-on: the player saying no source was found counts.
+  The interface's own smoke flows run in CI with Playwright: `pnpm --filter @tutio/ui e2e`.

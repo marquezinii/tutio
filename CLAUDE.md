@@ -32,7 +32,9 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
   scripts/fetch-libmpv.ps1` once and `pnpm --filter @tutio/ui build` (the desktop app embeds
   `packages/ui/build`). `tests/live_sync.rs` is `#[ignore]`: run it with `-- --ignored` against
   the local stack (`npx supabase start`) when sync or `supabase/` changes.
-- UI: `pnpm check` (0 errors) and `pnpm test:ui` (vitest; tests sit next to the code as `*.test.ts`). Texts go through `t("…")` in all five languages:
+- UI: `pnpm check` (0 errors), `pnpm test:ui` (vitest; tests sit next to the code as `*.test.ts`)
+  and `pnpm --filter @tutio/ui e2e` (Playwright smoke flows over the mock; browsers from
+  `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version). Texts go through `t("…")` in all five languages:
   `node --test scripts/i18n.test.mjs` (same keys and placeholders everywhere).
 - Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n). Lint workflows
   with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
