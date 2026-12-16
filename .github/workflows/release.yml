@@ -83,8 +83,9 @@ jobs:
         run: |
           # Up to an hour: the Windows and Android builds are the slow part.
           for _ in $(seq 1 180); do
+            # main's own run: the same commit pushed to dev has a run of its own.
             runs="$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
-              --event push --json status,conclusion)"
+              --branch main --event push --json status,conclusion)"
             if [ "$(jq 'length' <<< "$runs")" -gt 0 ] && [ "$(jq '[.[] | select(.status != "completed")] | length' <<< "$runs")" = 0 ]; then
               conclusion="$(jq -r '.[0].conclusion' <<< "$runs")"
               case "$conclusion" in

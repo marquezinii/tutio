@@ -13,9 +13,10 @@ on:
 
 # A newer commit on a pull request replaces the older run. Pushes never cancel each other:
 # each run only checks what its own push changed, so a cancelled one would leave its changes
-# unchecked (and Release waits for CI on the commit it ships).
+# unchecked (and Release waits for CI on the commit it ships). The branch is part of the key:
+# the same commit pushed to `dev` after a release must not cancel its run on `main`.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: true
 
 env:
