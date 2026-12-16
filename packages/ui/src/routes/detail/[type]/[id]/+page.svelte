@@ -302,7 +302,7 @@
           {/if}
           </div>
           <ol>
-            {#each episodes as v (v.id)}
+            {#each episodes as v, i (`${v.id}:${i}`)}
               <li class="ep-row" class:seen={seen.has(v.id)}>
                 <button
                   class="seen-btn"
@@ -611,6 +611,13 @@
   .seen-btn:focus-visible,
   .ep-row.seen .seen-btn {
     opacity: 1;
+  }
+  /* Touch screens have no hover: the button is always shown (an invisible one gets tapped by
+     accident). */
+  @media (hover: none) {
+    .seen-btn {
+      opacity: 0.75;
+    }
   }
   .ep-row.seen .seen-btn {
     background: var(--snow);

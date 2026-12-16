@@ -85,7 +85,7 @@
           <li><b>{totals.library}</b><span>{t("import.inLibrary")}</span></li>
         </ul>
         <div class="people">
-          {#each nuvio as p (p.name)}
+          {#each nuvio as p, i (`${p.name}:${i}`)}
             <span class="person">{p.name}</span>
           {/each}
         </div>
@@ -140,7 +140,7 @@
     <section class="panel done" role="status">
       <h2>{t("import.done")}</h2>
       <ul class="lines">
-        {#each report.profiles as p (p.name)}
+        {#each report.profiles as p, i (`${p.name}:${i}`)}
           <li>
             <b>{p.name}</b>
             <span>{t("import.profileLine", { progress: p.progress, seen: p.watched, library: p.library })}</span>

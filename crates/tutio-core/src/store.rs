@@ -627,13 +627,17 @@ impl Store {
             .optional()?)
     }
 
-    /// Unfinished, not-marked-as-seen items, most recent first, one entry per title.
+    /// One entry per title, most recent first: the episode (or film) touched last, when it is
+    /// unfinished and not marked as seen. A finished episode doesn't send the card back to an
+    /// older one; the player queues the next episode instead (position 0).
     pub fn continue_watching(&self, profile: i64, limit: usize) -> Result<Vec<Progress>> {
         let mut stmt = self.conn.prepare(
             "SELECT video_id, meta_id, meta_type, name, poster, position_secs, duration_secs,
                     MAX(updated_at) AS updated_at, background, stream
              FROM progress p
              WHERE profile_id = ?1
+               AND updated_at = (SELECT MAX(q.updated_at) FROM progress q
+                                 WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)
                AND duration_secs > 0 AND position_secs / duration_secs < 0.92
                AND NOT EXISTS (SELECT 1 FROM watched w
                                WHERE w.profile_id = p.profile_id AND w.item_id = p.video_id)
@@ -1022,6 +1026,29 @@ mod tests {
         assert!(s.progress(P, "tt2").unwrap().unwrap().is_finished());
         // Finishing marks the video as seen.
         assert_eq!(s.watched_for(P, "tt2").unwrap(), ["tt2"]);
+    }
+
+    #[test]
+    fn continue_watching_follows_the_latest_episode() {
+        let s = Store::open_in_memory().unwrap();
+        let at = |video: &str, pos: f64, when: i64| Progress {
+            updated_at: when,
+            ..progress(video, "tt1", pos)
+        };
+        // Episode 2 left halfway long ago, then episodes 3 and 4 watched to the end.
+        s.save_progress(P, &at("tt1:1:2", 40.0, 1_000)).unwrap();
+        s.save_progress(P, &at("tt1:1:3", 98.0, 2_000)).unwrap();
+        s.save_progress(P, &at("tt1:1:4", 99.0, 3_000)).unwrap();
+        // The series is done for now: no jumping back to the old episode 2.
+        assert!(s.continue_watching(P, 10).unwrap().is_empty());
+        // The player queues the next episode (position 0) when one finishes.
+        s.save_progress(P, &at("tt1:1:5", 0.0, 3_000)).unwrap();
+        let items = s.continue_watching(P, 10).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].video_id, "tt1:1:5");
+        // Starting it moves the card along.
+        s.save_progress(P, &at("tt1:1:5", 20.0, 3_100)).unwrap();
+        assert_eq!(s.continue_watching(P, 10).unwrap()[0].position_secs, 20.0);
     }
 
     #[test]

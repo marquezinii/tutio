@@ -86,11 +86,11 @@
     <p class="muted hint">{t("search.none", { q: query.trim() })}</p>
   {/if}
 
-  {#each rows as r (`${r.catalog.transportUrl}|${r.catalog.type}|${r.catalog.id}`)}
+  {#each rows as r, i (`${r.catalog.transportUrl}|${r.catalog.type}|${r.catalog.id}|${i}`)}
     <section>
       <h2>{typeLabel(r.catalog.type)}<span class="note">{r.catalog.addonName}</span></h2>
       <div class="poster-grid">
-        {#each r.items as meta (meta.id)}
+        {#each r.items as meta, i (`${meta.id}:${i}`)}
           <PosterCard {meta} />
         {/each}
       </div>

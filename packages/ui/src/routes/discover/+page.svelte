@@ -141,7 +141,7 @@
     <h1 class="page-title">{t("discover.title")}</h1>
     {#if types.length > 1}
       <div class="tabs" role="tablist" aria-label={t("discover.type")}>
-        {#each types as type (type)}
+        {#each types as type, i (`${type}:${i}`)}
           <button role="tab" aria-selected={choice.type === type} class:active={choice.type === type} onclick={() => pickType(type)}>
             {typeLabel(type)}
           </button>
@@ -176,7 +176,7 @@
         {#if !current.genreRequired}
           <button role="option" aria-selected={genre === ""} class:active={genre === ""} onclick={() => pickGenre("")}>{t("discover.all")}</button>
         {/if}
-        {#each current.genres as g (g)}
+        {#each current.genres as g, i (`${g}:${i}`)}
           <button role="option" aria-selected={genre === g} class:active={genre === g} onclick={() => pickGenre(g)}>
             {genreLabel(g, locale())}
           </button>
@@ -185,7 +185,7 @@
     {/if}
 
     <div class="poster-grid">
-      {#each items as meta (meta.id)}
+      {#each items as meta, i (`${meta.id}:${i}`)}
         <PosterCard {meta} />
       {/each}
       {#if loading}

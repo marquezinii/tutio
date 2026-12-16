@@ -37,7 +37,7 @@
   {#if !(items && items.length === 0)}
     <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)}>
       {#if items}
-        {#each items as meta (meta.id)}
+        {#each items as meta, i (`${meta.id}:${i}`)}
           <PosterCard {meta} />
         {/each}
       {:else if error}

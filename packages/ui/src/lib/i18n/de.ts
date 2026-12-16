@@ -34,6 +34,10 @@ export default {
   "type.tv.one": "TV",
 
   "home.welcome": "Willkommen bei Tutio",
+
+  "home.allHidden": "Alle Reihen sind ausgeblendet.",
+
+  "home.showRows": "Reihen auswählen",
   "home.welcomeText": "Installiere ein Katalog-Add-on, um diese Seite mit Filmen und Serien zu füllen.",
   "home.installAddon": "Add-on installieren",
   "home.importOther": "Aus Nuvio oder Stremio importieren",
@@ -51,6 +55,8 @@ export default {
   "action.seen": "Gesehen",
   "row.failed": "Dieser Katalog von {addon} konnte nicht geladen werden.",
   "resume.left": "noch {time}",
+  "resume.upNext": "Nächste Folge",
+  "episode.short": "S{s} F{e}",
   "resume.remove": "{name} aus Weiterschauen entfernen",
   "resume.removeShort": "Aus dieser Reihe entfernen",
 
@@ -128,6 +134,7 @@ export default {
   "settings.profiles": "Profile",
   "settings.profilesText": "Bis zu {max} Personen, jede mit eigener Mediathek, eigenem Fortschritt und eigenen gesehenen Titeln.",
   "settings.inUse": "Aktiv",
+  "settings.useProfile": "Verwenden",
   "settings.edit": "Bearbeiten",
   "settings.name": "Name",
   "settings.namePlaceholder": "Profilname",
@@ -263,6 +270,10 @@ export default {
   "sync.now": "Jetzt synchronisieren",
   "sync.syncing": "Wird synchronisiert…",
   "sync.signOut": "Abmelden",
+  "sync.signOutHint": "Beim Abmelden werden die Profile, die Bibliothek und der Verlauf dieses Kontos von diesem Gerät entfernt. In deinem Konto bleiben sie erhalten.",
+  "sync.confirmSignOut": "Auf diesem Gerät abmelden",
+  "sync.signOutUnsent": "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, gehen sie verloren.",
+  "sync.signOutAnyway": "Trotzdem abmelden",
   "sync.deleteAccount": "Konto löschen",
   "sync.confirmDelete": "Mein Konto und die Cloud-Daten löschen",
   "sync.deleted": "Konto gelöscht. Deine Daten auf diesem Gerät bleiben erhalten.",
@@ -274,6 +285,8 @@ export default {
   "sync.justNow": "gerade eben",
   "sync.minutesAgo": "vor {n} Min.",
   "err.sync_invalid_credentials": "E-Mail oder Passwort ist falsch.",
+  "err.sync_unsent": "Einige Änderungen sind noch nicht in deinem Konto angekommen.",
+  "err.sync_sign_out_first": "Melde dich ab, bevor du den Server wechselst.",
   "err.sync_email_taken": "Mit dieser E-Mail gibt es schon ein Konto. Melde dich an.",
   "err.sync_weak_password": "Verwende ein Passwort mit mindestens 8 Zeichen.",
   "err.sync_code_invalid": "Der Code ist falsch oder abgelaufen. Fordere einen neuen an.",

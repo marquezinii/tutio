@@ -127,7 +127,7 @@
           <div class="name">{a.manifest.name} <span class="muted">v{a.manifest.version}</span></div>
           {#if a.manifest.description}<div class="muted desc">{a.manifest.description}</div>{/if}
           <div class="tags">
-            {#each a.manifest.types as ty (ty)}<span>{ty}</span>{/each}
+            {#each a.manifest.types as ty, i (`${ty}:${i}`)}<span>{ty}</span>{/each}
             {#if a.manifest.behaviorHints.p2p}<span>p2p</span>{/if}
           </div>
         </div>

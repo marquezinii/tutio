@@ -38,6 +38,12 @@ export async function switchProfile(id: number) {
   markChosen();
 }
 
+/** "Switch profile" on phones: back to "who's watching?", as Netflix does. */
+export function askWhoIsWatching() {
+  session.chosen = false;
+  sessionStorage.removeItem("tutio.profileChosen");
+}
+
 export function markChosen() {
   session.chosen = true;
   sessionStorage.setItem("tutio.profileChosen", "1");

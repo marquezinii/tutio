@@ -34,6 +34,10 @@ export default {
   "type.tv.one": "TV",
 
   "home.welcome": "Te damos la bienvenida a Tutio",
+
+  "home.allHidden": "Todas las filas están ocultas.",
+
+  "home.showRows": "Elegir filas",
   "home.welcomeText": "Instala un complemento de catálogo para llenar esta pantalla de películas y series.",
   "home.installAddon": "Instalar complemento",
   "home.importOther": "Importar desde Nuvio o Stremio",
@@ -51,6 +55,8 @@ export default {
   "action.seen": "Visto",
   "row.failed": "No se pudo cargar este catálogo de {addon}.",
   "resume.left": "quedan {time}",
+  "resume.upNext": "Siguiente episodio",
+  "episode.short": "T{s} E{e}",
   "resume.remove": "Quitar {name} de Seguir viendo",
   "resume.removeShort": "Quitar de esta fila",
 
@@ -128,6 +134,7 @@ export default {
   "settings.profiles": "Perfiles",
   "settings.profilesText": "Hasta {max} personas, cada una con su biblioteca, su progreso y lo que ya vio.",
   "settings.inUse": "En uso",
+  "settings.useProfile": "Usar",
   "settings.edit": "Editar",
   "settings.name": "Nombre",
   "settings.namePlaceholder": "Nombre del perfil",
@@ -263,6 +270,10 @@ export default {
   "sync.now": "Sincronizar ahora",
   "sync.syncing": "Sincronizando…",
   "sync.signOut": "Cerrar sesión",
+  "sync.signOutHint": "Al cerrar sesión, los perfiles, la biblioteca y el historial de esta cuenta se quitan de este dispositivo. Siguen en tu cuenta.",
+  "sync.confirmSignOut": "Cerrar sesión en este dispositivo",
+  "sync.signOutUnsent": "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, se pierden.",
+  "sync.signOutAnyway": "Cerrar sesión igualmente",
   "sync.deleteAccount": "Eliminar cuenta",
   "sync.confirmDelete": "Eliminar mi cuenta y los datos en la nube",
   "sync.deleted": "Cuenta eliminada. Se conservaron tus datos en este dispositivo.",
@@ -274,6 +285,8 @@ export default {
   "sync.justNow": "justo ahora",
   "sync.minutesAgo": "hace {n} min",
   "err.sync_invalid_credentials": "Correo o contraseña incorrectos.",
+  "err.sync_unsent": "Algunos cambios aún no llegaron a tu cuenta.",
+  "err.sync_sign_out_first": "Cierra sesión antes de cambiar el servidor.",
   "err.sync_email_taken": "Ya existe una cuenta con este correo. Inicia sesión.",
   "err.sync_weak_password": "Usa una contraseña de al menos 8 caracteres.",
   "err.sync_code_invalid": "El código es incorrecto o caducó. Pide uno nuevo.",

@@ -71,7 +71,7 @@
   const title = $derived(
     request
       ? request.video
-        ? `${request.meta.name} · T${request.video.season ?? 0}E${request.video.episode ?? 0}`
+        ? `${request.meta.name} · ${t("episode.short", { s: request.video.season ?? 0, e: request.video.episode ?? 0 })}`
         : request.meta.name
       : "",
   );
@@ -93,6 +93,10 @@
     watchdog = setTimeout(() => failed(t("player.timeout")), ms);
   }
 
+  // Why the last link failed: shown when it was the only one ("Finding the best source…"
+  // must not end up as the error text).
+  let lastFailure = "";
+
   async function next() {
     if (!request || exiting) return;
     clearTimeout(watchdog);
@@ -106,7 +110,7 @@
     const c = queue.shift();
     if (!c) {
       status = "error";
-      message = tried.length > 1 ? t("player.noneWorked", { n: tried.length }) : tried.length ? message : t("player.noSources");
+      message = tried.length > 1 ? t("player.noneWorked", { n: tried.length }) : tried.length ? lastFailure || message : t("player.noSources");
       return;
     }
     current = c;
@@ -132,9 +136,14 @@
     }
   }
 
+  // The watchdog and a late error from the same link must not both move on: that would skip
+  // a candidate and report the add-on twice.
+  let failedAttempt = -1;
   async function failed(reason: string) {
     clearTimeout(watchdog);
-    if (exiting || !request) return;
+    if (exiting || !request || failedAttempt === attempt) return;
+    failedAttempt = attempt;
+    lastFailure = reason;
     attemptLive = false;
     if (current) api.sourceReport(current.addonUrl, false);
     if (time > 1) resumeAt = time; // a link that died mid-film continues where it stopped
@@ -279,6 +288,32 @@
     }
   }
 
+  /**
+   * An episode was watched to the credits: "Continue watching" moves on to the next one (at
+   * the start), like Netflix and Stremio, instead of dropping the series.
+   */
+  let queued = false;
+  async function queueNext(known?: Video | null) {
+    if (queued || !request?.video || duration <= 0 || time / duration < 0.92) return;
+    queued = true;
+    const next = known !== undefined ? known : await nextVideo().catch(() => null);
+    if (!next || !request) return;
+    await api
+      .saveProgress({
+        videoId: next.id,
+        metaId: request.meta.id,
+        metaType: request.meta.type,
+        name: request.meta.name,
+        poster: request.meta.poster ?? null,
+        background: request.meta.background ?? null,
+        positionSecs: 0,
+        durationSecs: duration,
+        updatedAt: 0,
+        stream: null,
+      })
+      .catch(() => {});
+  }
+
   /** The title finished: offer the next episode, or leave. */
   let ending = false;
   // Bumped when the end is undone, so a slow ended() from before stops where it is.
@@ -289,8 +324,13 @@
     ending = true;
     const seq = ++endSeq;
     await saveProgress(true);
-    const following = autoNext ? await nextVideo().catch(() => null) : null;
+    const following = await nextVideo().catch(() => null);
+    await queueNext(following);
     if (seq !== endSeq) return;
+    if (!autoNext) {
+      exit();
+      return;
+    }
     if (!following || exiting) {
       exit();
       return;
@@ -351,8 +391,10 @@
     exiting = true;
     clearTimeout(watchdog);
     await saveProgress(true);
+    // Left during the credits: the next episode waits in "Continue watching".
+    await queueNext();
     await api.playerStop().catch(() => {});
-    if (fullscreen) await setFull(false);
+    if (fullscreen) await setFull(false).catch(() => {});
     history.length > 1 ? history.back() : goto("/");
   }
 
@@ -516,9 +558,15 @@
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
       fullscreen = inTauri ? await isFull().catch(() => false) : false;
+      if (exiting) return;
       if (inTauri && (prefs.startFullscreen || isAndroid) && !fullscreen) {
         await setFull(true).catch(() => {});
         fullscreen = true;
+        // Back was pressed while the window was going fullscreen.
+        if (exiting) {
+          await setFull(false).catch(() => {});
+          return;
+        }
       }
       const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < 0.92;
       resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;

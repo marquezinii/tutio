@@ -2,7 +2,12 @@
   import { t } from "$lib/i18n/index.svelte";
   import { goto } from "$app/navigation";
   import { markChosen, session, switchProfile } from "$lib/session.svelte";
+  import { isMobile } from "$lib/platform";
   import Avatar from "./Avatar.svelte";
+  import Icon from "./Icon.svelte";
+
+  const MAX_PROFILES = 8;
+  const size = isMobile ? 92 : 132;
 
   async function pick(id: number) {
     await switchProfile(id);
@@ -13,6 +18,11 @@
     markChosen();
     goto("/settings#perfis");
   }
+
+  function add() {
+    markChosen();
+    goto("/settings?new=1#perfis");
+  }
 </script>
 
 <div class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
@@ -21,11 +31,19 @@
     {#each session.profiles as p, i (p.id)}
       <li style:--i={i}>
         <button onclick={() => pick(p.id)}>
-          <Avatar name={p.name} color={p.color} avatar={p.avatar} size={132} />
+          <Avatar name={p.name} color={p.color} avatar={p.avatar} {size} />
           <span>{p.name}</span>
         </button>
       </li>
     {/each}
+    {#if session.profiles.length < MAX_PROFILES}
+      <li style:--i={session.profiles.length}>
+        <button class="add" onclick={add}>
+          <span class="plus" style:width="{size}px" style:height="{size}px"><Icon name="plus" size={Math.round(size / 3)} /></span>
+          <span>{t("settings.addProfile")}</span>
+        </button>
+      </li>
+    {/if}
   </ul>
   <button class="btn" onclick={manage}>{t("profile.manage")}</button>
 </div>
@@ -38,9 +56,11 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    /* "safe": with many profiles on a short screen the top stays reachable by scrolling. */
+    justify-content: safe center;
+    overflow-y: auto;
     gap: 40px;
-    padding: var(--topbar-h) var(--gutter) 40px;
+    padding: calc(var(--topbar-h) + var(--safe-top)) var(--gutter) calc(40px + var(--safe-bottom));
     background: radial-gradient(ellipse at 50% 30%, var(--ink-3), var(--ink) 70%);
     animation: in 320ms var(--ease-out) both;
   }
@@ -111,5 +131,28 @@
   }
   li button:active :global(.avatar) {
     transform: scale(0.98);
+  }
+  .plus {
+    display: grid;
+    place-items: center;
+    border-radius: 22%;
+    border: 2px dashed rgba(245, 245, 245, 0.25);
+    color: var(--slate-2);
+    transition:
+      border-color var(--t-fast),
+      color var(--t-fast),
+      transform var(--t-med) var(--ease-out);
+  }
+  .add:hover .plus,
+  .add:focus-visible .plus {
+    border-color: var(--snow);
+    color: var(--snow);
+    transform: scale(1.06);
+  }
+  :global(html.mobile) .gate {
+    gap: 28px;
+  }
+  :global(html.mobile) ul {
+    gap: 18px 22px;
   }
 </style>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import type { Progress } from "$lib/types";
-  import { formatTime, resume } from "$lib/playback.svelte";
+  import { episodeOf, formatTime, resume } from "$lib/playback.svelte";
   import Icon from "./Icon.svelte";
   import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
 
@@ -10,11 +10,13 @@
 
   const pct = $derived(Math.min(100, (item.positionSecs / item.durationSecs) * 100));
   const left = $derived(Math.max(0, item.durationSecs - item.positionSecs));
-  // "tt123:2:5" → "T2 · E5" style episode label for series.
+  // "tt123:2:5" → "T2 E5" (localised) for series episodes.
   const episode = $derived.by(() => {
-    const parts = item.videoId.split(":");
-    return parts.length >= 3 ? `T${parts[parts.length - 2]} E${parts[parts.length - 1]}` : null;
+    const v = episodeOf(item.videoId);
+    return v ? t("episode.short", { s: v.season ?? 0, e: v.episode ?? 0 }) : null;
   });
+  // Queued by the player after the previous episode ended: nothing watched yet.
+  const upNext = $derived(item.positionSecs <= 0);
   // The wide background first; the poster when the title has none (or it never loads).
   const wide = $derived(artCandidates(item.background));
   const sources = $derived([...wide, ...artCandidates(item.poster, item.metaId)]);
@@ -48,9 +50,9 @@
     <div class="play"><Icon name="tplay" size={22} fill /></div>
     <div class="meta">
       <span class="title">{item.name}</span>
-      <span class="sub">{#if episode}<b>{episode}</b>{/if}{t("resume.left", { time: formatTime(left) })}</span>
+      <span class="sub">{#if episode}<b>{episode}</b>{/if}{upNext ? t("resume.upNext") : t("resume.left", { time: formatTime(left) })}</span>
     </div>
-    <div class="bar"><div style:transform={`scaleX(${pct / 100})`}></div></div>
+    {#if !upNext}<div class="bar"><div style:transform={`scaleX(${pct / 100})`}></div></div>{/if}
   </div>
 </a>
 {#if onremove}
@@ -85,6 +87,12 @@
   .wrap:hover .remove,
   .remove:focus-visible {
     opacity: 1;
+  }
+  /* No hover on touch screens: shown, so it isn't removed by an unseen tap near the corner. */
+  @media (hover: none) {
+    .remove {
+      opacity: 0.85;
+    }
   }
   .remove:hover {
     background: var(--snow);

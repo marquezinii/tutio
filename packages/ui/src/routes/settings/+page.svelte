@@ -7,7 +7,8 @@
   import SyncSection from "$lib/components/SyncSection.svelte";
   import { LOCALES, errorText, locale, setLocale, t, type Locale } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
-  import { PROFILE_COLORS, loadProfiles, session } from "$lib/session.svelte";
+  import { PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
+  import { page } from "$app/state";
   import { isAndroid, isMobile } from "$lib/platform";
   import { autoUpdateEnabled, checkNow, setAutoUpdate } from "$lib/updater.svelte";
   import { saveUi, ui, type PosterSize } from "$lib/ui.svelte";
@@ -121,6 +122,15 @@
   let draftAvatar = $state<string>(INITIAL_AVATAR);
   let profileError = $state<string | null>(null);
   let armed = $state(false);
+
+  // "Add profile" from "who's watching?" opens the editor straight away.
+  let openedNew = false;
+  $effect(() => {
+    if (!openedNew && page.url.searchParams.get("new") === "1" && session.ready && session.profiles.length < MAX_PROFILES) {
+      openedNew = true;
+      edit(null);
+    }
+  });
 
   $effect(() => {
     getVersion()
@@ -327,6 +337,9 @@
             <b>{p.name}</b>
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
+          {#if p.id !== session.active}
+            <button class="btn small" onclick={() => switchProfile(p.id)}>{t("settings.useProfile")}</button>
+          {/if}
           <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
         </li>
       {/each}
