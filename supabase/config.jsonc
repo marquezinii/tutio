@@ -499,5 +499,37 @@
       // and column/key alignment. Set to "null" to emit raw, unformatted SQL.
       // "format_options": "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":180,\"commaStyle\":\"trailing\"}",
     }
+  },
+
+  // Production only (applied by `supabase config push` to this project; the local stack keeps
+  // Mailpit). Email goes through Resend on tutio.online. Its API key is the SMTP password and
+  // never lives in a file: export RESEND_API_KEY in the shell that runs the push.
+  "remotes": {
+    "production": {
+      "project_id": "ehrwblyhccstarumjtar",
+      "auth": {
+        "site_url": "https://tutio.online",
+        "additional_redirect_urls": [],
+        "rate_limit": {
+          // Resend's free plan sends 100 a day; codes need a few an hour at most per person.
+          "email_sent": 60
+        },
+        "email": {
+          "max_frequency": "30s",
+          "smtp": {
+            "enabled": true,
+            "host": "smtp.resend.com",
+            "port": 465,
+            "user": "resend",
+            "pass": "env(RESEND_API_KEY)",
+            "admin_email": "nao-responda@tutio.online",
+            "sender_name": "Tutio"
+          }
+        }
+      },
+      // The hosted pooler's own sizes, so a push leaves them alone.
+      "db": { "pooler": { "default_pool_size": 15, "max_client_conn": 200 } },
+      "storage": { "vector": { "enabled": false } }
+    }
   }
 }
