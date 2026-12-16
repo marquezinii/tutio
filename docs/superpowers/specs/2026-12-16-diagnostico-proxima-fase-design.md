@@ -87,80 +87,81 @@ Formato: **severidade** · onde · achado → correção · esforço (P/M/G).
 
 ### 4.1 Sync, servidor e núcleo (`tutio-core`, `supabase`)
 
-- **alta** ✔ · `supabase/migrations/20261206000000_tutio_sync.sql:143-154` e
+- **alta** ✔ `28bbda0` · `supabase/migrations/20261206000000_tutio_sync.sql:143-154` e
   `20261216000000_ties_purge_signup.sql:25-39` · `tutio_row_cap` é `after insert ... for each row`
   e, a cada linha, apaga tombstones velhos e faz `count(*)` sobre todas as linhas do usuário. Um
   push de 500 linhas numa conta com 20 mil são 500 varreduras. O primeiro sync depois de
   `mark_all_dirty` pode estourar o tempo limite e a tabela nunca mais sobe → trigger `for each
   statement` com `referencing new table`, purga e contagem uma vez por lote · M
-- **média** ✔ · `crates/tutio-core/src/store.rs:465-470` · Apagar um perfil apaga localmente os
+- **média** ✔ `28bbda0`, `d9987dd` · `crates/tutio-core/src/store.rs:465-470` · Apagar um perfil apaga localmente os
   filhos (library, progress, watched) e só manda tombstone do perfil. No servidor as linhas filhas
   ficam vivas para sempre: contam no teto de 20 mil e todo aparelho novo baixa e descarta →
   trigger no servidor que marca os filhos como `deleted` quando o perfil é marcado · P
-- **média** · `progress` e `watched` crescem sem poda; ao passar de 20 mil linhas vivas, o lote
+- **média** ✔ `06a1b26` · `progress` e `watched` crescem sem poda; ao passar de 20 mil linhas vivas, o lote
   inteiro é recusado e a tabela para de subir → podar progress terminado que já tem marca de
   visto · P-M
-- **média** · `sync_once` segura o `Mutex<Store>` durante toda a aplicação do pull, sem
+- **média** ✔ `06a1b26` · `sync_once` segura o `Mutex<Store>` durante toda a aplicação do pull, sem
   `prepare_cached`; os comandos da UI ficam esperando → statements em cache, `spawn_blocking` · P-M
-- **média** · `store.rs:721` `continue_watching` faz `MAX` correlacionado por `meta_id` sem índice
+- **média** ✔ `06a1b26` · `store.rs:721` `continue_watching` faz `MAX` correlacionado por `meta_id` sem índice
   que o cubra → índice `progress(profile_id, meta_id, updated_at)` · P
-- **média** ✔ · `crates/tutio-core/src/addon.rs:171` · Resposta de add-on lida inteira com
+- **média** ✔ `1c00498` · `crates/tutio-core/src/addon.rs:171` · Resposta de add-on lida inteira com
   `res.bytes()`, sem teto de tamanho; só o timeout de 8 s limita. Com `panic = "abort"`, uma
   alocação gigante fecha o app → recusar `Content-Length` grande e cortar a leitura em 16 MiB · P
 - **média** · Cota de e-mail compartilhada: o teto global é 500 cadastros/dia e a contagem por
   rede usa IPv6 /64, fácil de rodar. Se a cota do Resend acabar, a recuperação de senha de todo
   mundo para também (**a verificar**: a cota grátis atual do Resend) → captcha Turnstile no
   cadastro e na recuperação, teto global ≤ cota de e-mail, IPv6 por /48 · P-M
-- **baixa-média** · `supabase/config.jsonc:274` · `otp_expiry: 3600` com 6 dígitos vale em
+- **baixa-média** ✔ `1ed163c` · `supabase/config.jsonc:274` · `otp_expiry: 3600` com 6 dígitos vale em
   produção → 10 a 15 min · P
-- **média (privacidade)** · URLs de add-on com chaves de debrid sobem em texto puro para
+- **média (privacidade)** ✔ `93b405a` · URLs de add-on com chaves de debrid sobem em texto puro para
   `addons.transport_url`; a sessão fica em texto puro em `sync.session` → documentar agora,
-  avaliar o cofre do sistema depois · P/G
-- **baixa** · Divisão proposta de `sync.rs`: `wire` (1-262), `outbox` (265-660), `apply`
+  avaliar o cofre do sistema depois · P/G (documentado no README; o cofre fica para "Depois")
+- **baixa** ✔ `175828c`, `6080b00` · Divisão proposta de `sync.rs`: `wire` (1-262), `outbox` (265-660), `apply`
   (663-930), `account` (931-1076), `auth` (1080-1374), `rest` (1376-1474), `mod` (1476-1724), com
   os testes indo junto. `store.rs`: `migrations`, `model`, um arquivo por tabela. Cinco blocos
   quase iguais em `apply_*` pedem um enum `Kind` · M
-- **baixa** · Testes que faltam: paginação keyset, cursor, falha parcial do push e os ramos de
+- **baixa** ✔ `912eedf` · Testes que faltam: paginação keyset, cursor, falha parcial do push e os ramos de
   `sync_once` só existem em `live_sync.rs` (`#[ignore]`, nunca rodam no CI). `wiremock` já é
   dependência de dev → testes offline · M
-- **baixa (latente)** · rustls compila com `ring` e `aws-lc-rs` e ninguém chama
+- **baixa (latente)** ✔ `38a78fc` · rustls compila com `ring` e `aws-lc-rs` e ninguém chama
   `install_default`. Hoje o reqwest escolhe o provedor; uma chamada sem provedor vira pânico e
   abort → fixar um provedor · P
-- **a verificar** · o player não define `ytdl=no`; confirmar o padrão do libmpv usado.
+- **a verificar** ✔ `93b405a` · o player não define `ytdl=no`; confirmar o padrão do libmpv usado.
+  (Agora define `ytdl=no`.)
 - **Itens da lista "Left as they are" (todos continuam valendo)**: corrida de open/close de
   torrent (`tutio-stream/src/lib.rs:286-292`, `350-367`, P); motor de torrent desligado depois de
   instalador que falha (`shutdown()` é terminal, M); add-on sincronizado com URL não normalizada
-  (normalizar em `apply_addons`, P).
+  (normalizar em `apply_addons`, P). ✔ `eeece61` (as duas do torrent), `80564d8` (URL).
 
 ### 4.2 Shell, desktop e Android (`tutio-shell`, `apps/*`)
 
-- **alta** ✔ · `crates/tutio-shell/src/commands.rs:944-955` · `player_prefs` faz
+- **alta** ✔ `7be1b97` · `crates/tutio-shell/src/commands.rs:944-955` · `player_prefs` faz
   `serde_json::from_str(..).ok().unwrap_or_default()`. Um campo com tipo inesperado faz **todas**
   as preferências voltarem ao padrão, sem log (volume, legendas, política de torrent, qualidade)
   → ler campo a campo, tolerando o que não entende, e logar o erro · P
-- **média** ✔ · `commands.rs:595-611` · `setting_get`/`setting_set` aceitam qualquer chave: a
+- **média** ✔ `e2ba878` · `commands.rs:595-611` · `setting_get`/`setting_set` aceitam qualquer chave: a
   página lê `sync.session` (token de atualização) e grava `sync.url`, `sync.key` e
   `active_profile` sem passar pelas regras de `sync_configure` e `profile_switch`. A UI não usa
   isso e não há `{@html}`, então o risco é baixo hoje → recusar chaves de `is_device_secret` · P
-- **média** ✔ · `apps/desktop/src-tauri/src/updater.rs:60-78` · `take()` tira o update pendente
+- **média** ✔ `b675bd8` · `apps/desktop/src-tauri/src/updater.rs:60-78` · `take()` tira o update pendente
   antes do download; uma falha de rede não o devolve e "tentar de novo" dá `no_pending_update` →
   devolver ao `Pending` em erro · P
-- **média** · `crates/tutio-shell/src/lib.rs:117,148` · Se `AppState::init` falhar (banco
+- **média** ✔ `cb172ef` · `crates/tutio-shell/src/lib.rs:117,148` · Se `AppState::init` falhar (banco
   corrompido, disco cheio), o `expect` aborta e o app fecha sem aviso em toda abertura → diálogo
   nativo com o erro e caminho de recuperação · P-M
 - **média** · `PlayerPlugin.kt:452-456` · Cada leva de legendas de add-on recria a source do
   ExoPlayer e rebufferiza no meio do filme → anexar legendas antes do `prepare` · M
-- **média** · `AndroidManifest.xml:10` · `allowBackup="false"` não cobre a transferência entre
+- **média** ✔ `681ea09` · `AndroidManifest.xml:10` · `allowBackup="false"` não cobre a transferência entre
   aparelhos no Android 12+; o token de sync pode migrar → `dataExtractionRules` excluindo tudo · P
-- **baixa** · `file_paths.xml:3` `external-path "."` expõe o armazenamento externo inteiro ao
+- **baixa** ✔ `38a78fc` · `file_paths.xml:3` `external-path "."` expõe o armazenamento externo inteiro ao
   FileProvider. O arquivo vem do modelo do Tauri e o `RustWebChromeClient` gerado usa esse
   caminho no seletor de arquivos (`getExternalFilesDir(PICTURES)`) → restringir a esse diretório
   sem quebrar o seletor; conferir num aparelho · P
 - **baixa** · Os `build.rs` não definem `AppManifest`, então os ~58 comandos ficam todos
   disponíveis para a janela → allowlist · M
-- **baixa** · Sync a cada 120 s continua com o app em segundo plano no Android; o ticker do player
+- **baixa** ✔ `cb172ef` · Sync a cada 120 s continua com o app em segundo plano no Android; o ticker do player
   manda eventos a cada 500 ms mesmo pausado · P
-- **baixa** · Divisão proposta de `commands.rs` em `commands/{addons, browse, app, profiles,
+- **baixa** ✔ `b4687ee` · Divisão proposta de `commands.rs` em `commands/{addons, browse, app, profiles,
   library, settings, backup, playback/{prefs, play, subtitles, guards}, sync}` usando as divisões
   de seção que já existem; `apply_player_prefs` vira função pura testável · M
 - **baixa** · Duplicação: limpeza "parar player + desligar torrent" (desktop `updater.rs:83-89` e
@@ -168,34 +169,34 @@ Formato: **severidade** · onde · achado → correção · esforço (P/M/G).
   iguais · P
 - **"Left as they are"**: `profile_update` sem checagem de dono (`commands.rs:432`, P);
   `dubbed_hint` com "french" (`commands.rs:1030`, P); `configChanges` sem
-  `fontWeightAdjust|grammaticalGender` (P). Todos continuam valendo.
-- **a verificar**: alinhamento de 16 KB no APK **arm64** do CI (o x86_64 local está ok) e versão
+  `fontWeightAdjustment|grammaticalGender` (P). ✔ `cb172ef` (dono e dublagem), `681ea09` (configChanges).
+- **a verificar** ✔ `684770a`: alinhamento de 16 KB no APK **arm64** do CI (o x86_64 local está ok) e versão
   do NDK, que hoje é "a mais nova" e não fixa.
 
 ### 4.3 Interface (`packages/ui`)
 
-- **alta** · Nenhum teste. Primeiros testes de maior valor são funções puras: `streamKey` (precisa
+- **alta** ✔ `54ba7ac` · Nenhum teste. Primeiros testes de maior valor são funções puras: `streamKey` (precisa
   bater com o `u32::MAX` do Rust), `episodeOf`, `formatTime`, `artCandidates`, `matchLocale`,
   `errorText`, `t` com placeholders, `buildRows` → vitest · P
-- **média** · `lib/types.ts`/`lib/api.ts` espelham o Rust à mão, com os nomes dos comandos como
+- **média** ✔ `a368dcd` · `lib/types.ts`/`lib/api.ts` espelham o Rust à mão, com os nomes dos comandos como
   strings soltas. Já há divergência (`proxyHeaders`, `trailerStreams`, `configurationRequired`) e
   o `mock.ts` não cobre 14 comandos → mapa tipado `{comando: {args, retorno}}` em `invoke`
   primeiro (P); gerar tipos com ts-rs depois (M)
-- **média** · `lib/i18n/index.svelte.ts:71` `formatDate` sem `timeZone: "UTC"`: uma data à
+- **média** ✔ `11ddcd7` · `lib/i18n/index.svelte.ts:71` `formatDate` sem `timeZone: "UTC"`: uma data à
   meia-noite UTC aparece um dia antes no Brasil (**a verificar** o formato que o Cinemeta manda) · P
-- **média** · Sem plural: "(s)" em `en.ts:183,235` e "1 titles" → `Intl.PluralRules` · M
-- **média** · `search/+page.svelte:78-82`: sem rede ou com todos os add-ons falhando, a busca diz
+- **média** ✔ `ff8eada` · Sem plural: "(s)" em `en.ts:183,235` e "1 titles" → `Intl.PluralRules` · M
+- **média** ✔ `11ddcd7` · `search/+page.svelte:78-82`: sem rede ou com todos os add-ons falhando, a busca diz
   "nada encontrado" (mesma classe de bug corrigida na lista de add-ons) · P
-- **média** · `lib/api.ts:58-68` `cached()` nunca remove entradas vencidas; o Explorar cresce sem
+- **média** ✔ `11ddcd7` · `lib/api.ts:58-68` `cached()` nunca remove entradas vencidas; o Explorar cresce sem
   virtualização nem `content-visibility` → LRU com teto, `content-visibility` · P-M
-- **média (acessibilidade)** · Diálogos com `aria-modal` sem prender o foco (`ProfileGate`,
+- **média (acessibilidade)** ✔ `ff8eada`, `fca5c43` · Diálogos com `aria-modal` sem prender o foco (`ProfileGate`,
   `Welcome`, `UpdateDialog`); `role="menu"` sem setas nem Esc (`TitleBar:84`); Espaço no player
   bloqueia botões (`player:607`) · P-M
-- **baixa** · `settings` começa com prefs `{}`; uma mudança antes de carregar grava por cima de
+- **baixa** ✔ `11ddcd7` · `settings` começa com prefs `{}`; uma mudança antes de carregar grava por cima de
   tudo · P
-- **baixa** · Gêneros crus em inglês no `Hero` e no detalhe; `episodeOf("kitsu:42:5")` vira T42 E5;
+- **baixa** ✔ `11ddcd7`, `54ba7ac` · Gêneros crus em inglês no `Hero` e no detalhe; `episodeOf("kitsu:42:5")` vira T42 E5;
   View Transitions ignoram "movimento reduzido" · P
-- **Estrutura**: `settings` → um componente por seção + `ProfileEditor`; `player` →
+- **Estrutura** (parcial ✔ `fca5c43`: `episodes.ts`, `keys.ts`, store `playerPrefs`; os componentes por seção ficam para depois): `settings` → um componente por seção + `ProfileEditor`; `player` →
   `lib/player/attempts.ts`, `keys.ts`, `TrackMenu`, `UpNext`, `Gestures`; `detail` →
   `EpisodeList`, `SourceList`, `lib/episodes.ts` (a lógica de próximo episódio está duplicada no
   player). Preferências do player carregadas em três lugares → um store `playerPrefs` · G
@@ -204,21 +205,21 @@ Formato: **severidade** · onde · achado → correção · esforço (P/M/G).
 
 ### 4.4 CI, release, site e repositório
 
-- **alta** ✔ · `.github/workflows/ci.yml:86,116` · `scripts/i18n.test.mjs` não roda no CI, embora
+- **alta** ✔ `71dd179` · `.github/workflows/ci.yml:86,116` · `scripts/i18n.test.mjs` não roda no CI, embora
   o `CLAUDE.md` exija. `node site/build.mjs` também não → incluir · P
-- **alta** ✔ · `ci.yml:142-169` · O job Android só roda `cargo test -p tutio-android`: sem `fmt`,
+- **alta** ✔ `71dd179` · `ci.yml:142-169` · O job Android só roda `cargo test -p tutio-android`: sem `fmt`,
   sem clippy no app Android nem nos trechos `cfg(target_os = "android")` do shell · P
-- **alta** ✔ · Actions de terceiros fixadas por tag (`dorny/paths-filter@v3`,
+- **alta** ✔ `989d8db` · Actions de terceiros fixadas por tag (`dorny/paths-filter@v3`,
   `Swatinem/rust-cache@v2`, `pnpm/action-setup@v4`) e `dtolnay/rust-toolchain@stable` (branch)
   rodam nos jobs com `TAURI_SIGNING_PRIVATE_KEY` e o keystore → fixar por SHA,
   `persist-credentials: false` no checkout do release · P
-- **média** ✔ · `ci.yml` só limita permissões no job `changes` (linha 29); os outros jobs herdam o
+- **média** ✔ `71dd179` · `ci.yml` só limita permissões no job `changes` (linha 29); os outros jobs herdam o
   padrão do repositório (**a verificar** se o padrão é escrita) → `permissions: contents: read` no
   topo · P
-- **média** · Filtros de caminho do CI não batem com a lista `SHARED` de `release-plan.mjs:29-40`
+- **média** ✔ `d7119f7` · Filtros de caminho do CI não batem com a lista `SHARED` de `release-plan.mjs:29-40`
   (`assets/app-icons/**`, `package.json`, `pnpm-workspace.yaml`): o portão "CI passou" do release
   pode aprovar um app cujo build não rodou → derivar da mesma lista e testar · P
-- **média** · Chave minisign do updater lida do commit (`scripts/desktop-feed.mjs:17`), não fixada
+- **média** ✔ `7387ce3`, `1ed163c` · Chave minisign do updater lida do commit (`scripts/desktop-feed.mjs:17`), não fixada
   no workflow como o certificado do APK ("Left as they are", continua valendo) → pubkey no `env`
   de `release.yml` · P
 - **média** · Todo push no `dev` assina o APK com a chave de produção: qualquer artefato de dev é
@@ -226,24 +227,24 @@ Formato: **severidade** · onde · achado → correção · esforço (P/M/G).
 - **média** · Sem Dependabot/Renovate, `cargo-deny`, `cargo audit` ou `pnpm audit`. Estado de
   alertas, secret scanning, branch protection e relato privado de vulnerabilidade no GitHub **a
   verificar** pelo Felipe nas configurações · P-M
-- **alta (licença)** · O instalador leva o `libmpv` (LGPL, com FFmpeg) sem o texto da licença,
+- **alta (licença)** ✔ `0200760` · O instalador leva o `libmpv` (LGPL, com FFmpeg) sem o texto da licença,
   sem o LICENSE do Tutio e sem avisos das crates MIT/Apache; o APK leva o decodificador ffmpeg do
   Media3 (**a verificar** a licença desse pacote) → `THIRD_PARTY_NOTICES` gerado (`cargo-about`,
   `pnpm licenses`) e exposto em Configurações › Sobre · M
-- **média** · Sem plano de rollback documentado (o updater nunca faz downgrade: só dá para
+- **média** ✔ `1ed163c` · Sem plano de rollback documentado (o updater nunca faz downgrade: só dá para
   consertar para a frente) → seção "Se uma release sair quebrada" em `docs/releasing.md` · P
-- **média** · Medição: `scripts/android-measure.ps1` mede o primeiro quadro, não a home
+- **média** ✔ `684770a` · Medição: `scripts/android-measure.ps1` mede o primeiro quadro, não a home
   interativa (o app já loga `startup stage=home ms=…`); o CI não mede tamanho de APK (meta 25 MB)
   nem de instalador (meta 45 MB) → ler a linha do logcat; trava de tamanho no CI · P
-- **baixa** ✔ · Site: `/download/` e `/download/android/` (com barra final) dão 404 em produção;
+- **baixa** ✔ `d8a6998` · Site: `/download/` e `/download/android/` (com barra final) dão 404 em produção;
   os links que o site usa, sem barra, funcionam → incluir as duas formas em `run_worker_first` · P
-- **baixa** · Site sem HSTS e com `'unsafe-inline'` em `script-src`; FAQ ainda diz "só Windows" ·
+- **baixa** ✔ `1ed163c` · Site sem HSTS e com `'unsafe-inline'` em `script-src`; FAQ ainda diz "só Windows" ·
   P
-- **Docs fora de sincronia**: README diz "for Windows" com badge só de Windows e "~200 MB de RAM"
+- **Docs fora de sincronia** ✔ `1ed163c`: README diz "for Windows" com badge só de Windows e "~200 MB de RAM"
   (meta ≤150 MB); roadmap mostra o Android como experimental; a spec e o plano do Android estavam
   como rascunho e citam `apps/tutio`, que nunca existiu (corrigido neste commit com uma nota no
   topo) · P
-- **Higiene**: sem `SECURITY.md`, sem changelog (notas de release não listam mudanças), modelo de
+- **Higiene** ✔ `1ed163c`: sem `SECURITY.md`, sem changelog (notas de release não listam mudanças), modelo de
   PR sem `site`/`supabase`/CI · P
 
 ### 4.5 Prontidão para TV
