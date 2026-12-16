@@ -1,0 +1,110 @@
+//! The active profile's library, playback positions and seen marks.
+
+use tutio_core::store::{LibraryItem, Progress, WatchedItem};
+
+use super::{CmdResult, err};
+use crate::state::Shared;
+// ---- library, progress & seen marks -------------------------------------------
+
+#[tauri::command]
+pub fn continue_watching(state: Shared<'_>) -> CmdResult<Vec<Progress>> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .continue_watching(p, 20)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn progress_get(state: Shared<'_>, video_id: String) -> CmdResult<Option<Progress>> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .progress(p, &video_id)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn progress_save(state: Shared<'_>, progress: Progress) -> CmdResult<()> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .save_progress(p, &progress)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn progress_remove(state: Shared<'_>, meta_id: String) -> CmdResult<()> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .remove_progress(p, &meta_id)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn library_list(state: Shared<'_>) -> CmdResult<Vec<LibraryItem>> {
+    let p = state.profile();
+    state.store.lock().unwrap().library(p).map_err(err)
+}
+
+#[tauri::command]
+pub fn library_add(
+    state: Shared<'_>,
+    meta_id: String,
+    meta_type: String,
+    name: String,
+    poster: Option<String>,
+) -> CmdResult<()> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .add_to_library(p, &meta_id, &meta_type, &name, poster.as_deref())
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn library_remove(state: Shared<'_>, meta_id: String) -> CmdResult<()> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .remove_from_library(p, &meta_id)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn watched_for(state: Shared<'_>, meta_id: String) -> CmdResult<Vec<String>> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .watched_for(p, &meta_id)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn watched_set(state: Shared<'_>, items: Vec<WatchedItem>, seen: bool) -> CmdResult<()> {
+    let p = state.profile();
+    let store = state.store.lock().unwrap();
+    for item in &items {
+        if seen {
+            store.set_watched(p, item).map_err(err)?;
+        } else {
+            store.unset_watched(p, &item.item_id).map_err(err)?;
+        }
+    }
+    Ok(())
+}

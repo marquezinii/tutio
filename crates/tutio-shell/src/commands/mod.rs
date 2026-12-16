@@ -1,0 +1,18 @@
+//! Tauri commands exposed to the UI. Errors cross the IPC boundary as strings.
+
+pub mod addons;
+pub mod app;
+pub mod backup;
+pub mod browse;
+pub mod library;
+pub mod playback;
+pub mod profiles;
+pub mod settings;
+pub mod sync;
+use std::fmt::Display;
+
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl Display) -> String {
+    format!("{e:#}")
+}

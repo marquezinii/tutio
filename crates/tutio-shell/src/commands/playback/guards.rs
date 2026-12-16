@@ -1,0 +1,68 @@
+//! What the page may ask of the player: the commands and properties its controls use, and
+//! web addresses only.
+/// The page may only ask the player for what its controls do. mpv itself can run programs
+/// (`run`, `subprocess`), load scripts or read files, so nothing else goes through.
+pub(super) fn allowed_command(args: &[&str]) -> bool {
+    let number = |v: &str| v.parse::<f64>().is_ok_and(f64::is_finite);
+    match args {
+        ["cycle", "pause" | "mute"] | ["stop"] => true,
+        ["seek", amount] => number(amount),
+        ["seek", amount, "relative" | "absolute" | "absolute-percent"] => number(amount),
+        _ => false,
+    }
+}
+
+/// Properties the page may set; the rest (scripts, input, network options...) stay Tutio's.
+pub(super) fn allowed_property(name: &str) -> bool {
+    matches!(
+        name,
+        "volume"
+            | "mute"
+            | "pause"
+            | "speed"
+            | "aid"
+            | "sid"
+            | "fullscreen"
+            | "brightness"
+            | "sub-margin-y"
+            | "time-pos"
+    )
+}
+
+/// Only web addresses reach the player. A `file:` path or a Windows share (`\\host\share`)
+/// from an add-on would make the system open local files or connect to a remote SMB server
+/// (and hand it the Windows password hash).
+pub(super) fn web_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_page_only_gets_the_player_commands_it_uses() {
+        assert!(allowed_command(&["cycle", "pause"]));
+        assert!(allowed_command(&["seek", "-10", "relative"]));
+        assert!(allowed_command(&["seek", "1234.5", "absolute"]));
+        assert!(allowed_command(&["stop"]));
+        assert!(!allowed_command(&["run", "cmd.exe"]));
+        assert!(!allowed_command(&["subprocess", "calc"]));
+        assert!(!allowed_command(&["loadfile", "C:/Windows/win.ini"]));
+        assert!(!allowed_command(&["seek", "NaN", "absolute"]));
+        assert!(!allowed_command(&["seek", "10", "exact; run x"]));
+        assert!(allowed_property("volume"));
+        assert!(!allowed_property("scripts"));
+        assert!(!allowed_property("input-ipc-server"));
+    }
+
+    #[test]
+    fn only_web_addresses_reach_the_player() {
+        assert!(web_url("https://debrid.example/f.mkv"));
+        assert!(web_url("HTTP://127.0.0.1:1234/x"));
+        assert!(!web_url("\\\\evil.example\\share\\x.mkv"));
+        assert!(!web_url("file:///C:/Windows/win.ini"));
+        assert!(!web_url("smb://host/x"));
+        assert!(!web_url("C:/Users/x.mkv"));
+    }
+}
