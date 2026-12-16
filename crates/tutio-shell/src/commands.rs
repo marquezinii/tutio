@@ -994,7 +994,13 @@ fn dubbed_hint(file_name: Option<&str>, language: &str) -> Option<String> {
 }
 
 /// `fresh`: the player was just created, so this is the first title of the session.
-fn apply_player_prefs(state: &Shared<'_>, player: &crate::player::SharedPlayer, fresh: bool) {
+/// `file_name`: the file (or the add-on's name for the link), used to tell a local dub apart.
+fn apply_player_prefs(
+    state: &Shared<'_>,
+    player: &crate::player::SharedPlayer,
+    fresh: bool,
+    file_name: Option<&str>,
+) {
     let prefs = player_prefs(state);
     let language = state
         .store
@@ -1019,10 +1025,20 @@ fn apply_player_prefs(state: &Shared<'_>, player: &crate::player::SharedPlayer, 
     set("slang", &sub_langs_for(&prefs, &choice, &language));
     // Explicit "auto" undoes a previous title's "subtitles off". The profile's own last choice
     // wins over the setting; the setting decides until the profile picks something.
+    // A dub in the subtitle language (untagged audio, so mpv can't tell) needs no subtitles:
+    // otherwise mpv switches on the file's own subtitles in that language.
+    let dub = dubbed_hint(file_name, &language);
     let off = match &choice {
         SubsChoice::Off => true,
-        SubsChoice::On(_) => false,
-        SubsChoice::Unset => prefs.subs_off == Some(true),
+        SubsChoice::On(l) => {
+            let wanted = if l.is_empty() {
+                base_lang(&language)
+            } else {
+                base_lang(l)
+            };
+            dub.as_deref() == Some(wanted.as_str())
+        }
+        SubsChoice::Unset => prefs.subs_off == Some(true) || dub.is_some(),
     };
     set("sid", if off { "no" } else { "auto" });
     // mpv's default turns on subtitles even when they match the audio (English subtitles on
@@ -1166,7 +1182,18 @@ pub async fn play(
     player
         .set_property("http-header-fields", &header_fields(stream))
         .map_err(err)?;
-    apply_player_prefs(&state, &player, fresh);
+    // The file's name (or what the add-on calls the link) tells a local dub apart.
+    let name = file_name
+        .clone()
+        .or_else(|| stream.behavior_hints.filename.clone())
+        .or_else(|| {
+            let parts: Vec<&str> = [stream.name.as_deref(), stream.title.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            (!parts.is_empty()).then(|| parts.join(" "))
+        });
+    apply_player_prefs(&state, &player, fresh, name.as_deref());
     // mpv carries `pause` over from the previous file (and keep-open pauses at the end), so a
     // new title would otherwise open frozen on its first frame.
     let _ = player.set_property("pause", "no");
@@ -1176,17 +1203,7 @@ pub async fn play(
     }
     if let (Some(kind), Some(video_id)) = (request.kind.clone(), request.video_id.clone()) {
         let handle = app.clone();
-        // The file's name (or what the add-on calls the link) tells a local dub apart.
-        let name = file_name
-            .clone()
-            .or_else(|| stream.behavior_hints.filename.clone())
-            .or_else(|| {
-                let parts: Vec<&str> = [stream.name.as_deref(), stream.title.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .collect();
-                (!parts.is_empty()).then(|| parts.join(" "))
-            });
+        let name = name.clone();
         tauri::async_runtime::spawn(async move {
             add_addon_subtitles(handle, generation, kind, video_id, name).await;
         });
@@ -1331,8 +1348,12 @@ async fn add_addon_subtitles(
         SubsChoice::Unset => prefs.subs_off != Some(true),
     };
     let mut select = wants_subs && untouched && none_selected;
-    for (rank, addon_name, s) in &subs {
-        let flag = if select && *rank != usize::MAX && base_lang(&s.lang) != audio {
+    // Only the person's own language is switched on: English (the list's fallback) on a
+    // Portuguese dub would be noise.
+    let top = wanted.first().map(|w| base_lang(w));
+    for (_rank, addon_name, s) in &subs {
+        let lang = base_lang(&s.lang);
+        let flag = if select && Some(&lang) == top.as_ref() && lang != audio {
             select = false;
             "select"
         } else {

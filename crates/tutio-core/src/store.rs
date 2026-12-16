@@ -458,6 +458,16 @@ impl Store {
         self.clear_tombstone(0, "addon", &addon.transport_url)
     }
 
+    /// An add-on Tutio installed by itself (Cinemeta, OpenSubtitles) carries no decision of the
+    /// person's: dated 0, it loses to whatever the account says (removed, disabled, moved).
+    pub fn mark_default_addon(&self, transport_url: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE addons SET updated_at = 0 WHERE transport_url = ?1",
+            [transport_url],
+        )?;
+        Ok(())
+    }
+
     pub fn remove_addon(&self, transport_url: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM addons WHERE transport_url = ?1",

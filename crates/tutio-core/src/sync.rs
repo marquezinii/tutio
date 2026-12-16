@@ -850,7 +850,7 @@ impl Store {
             "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
              DELETE FROM tombstones; DELETE FROM profiles;
              DELETE FROM settings WHERE key LIKE 'sync.cursor.%' OR key LIKE 'account.%'
-               OR key = 'active_profile';",
+               OR key LIKE 'subs.choice.%' OR key = 'active_profile';",
         )?;
         tx.execute(
             "INSERT INTO profiles (id, name, color, position, created_at, updated_at)

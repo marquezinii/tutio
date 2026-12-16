@@ -162,9 +162,17 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  private var ended = false
+
   private val listener = object : Player.Listener {
     override fun onPlaybackStateChanged(state: Int) {
       val p = player ?: return
+      // Seeking back from the end ("next episode in 8 s") means "keep watching": tell the page,
+      // as mpv does with eof-reached=false.
+      if (ended && state != Player.STATE_ENDED && state != Player.STATE_IDLE) {
+        ended = false
+        property("eof-reached", false)
+      }
       when (state) {
         Player.STATE_BUFFERING -> property("paused-for-cache", p.playWhenReady)
         Player.STATE_READY -> {
@@ -176,6 +184,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
           property("paused-for-cache", false)
         }
         Player.STATE_ENDED -> {
+          ended = true
           property("eof-reached", true)
           endFile("eof")
         }
@@ -354,12 +363,15 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
   private fun prepare(startMs: Long, playWhenReady: Boolean) {
     val p = player ?: return
     val u = url ?: return
+    // Media3 sets User-Agent after the request headers, so an add-on's own one (some servers
+    // check it) has to go through setUserAgent or it is replaced.
+    val agent = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
     val http = DefaultHttpDataSource.Factory()
-      .setUserAgent("Tutio")
+      .setUserAgent(agent ?: "Tutio")
       .setAllowCrossProtocolRedirects(true)
       .setConnectTimeoutMs(15_000)
       .setReadTimeoutMs(20_000)
-      .setDefaultRequestProperties(headers)
+      .setDefaultRequestProperties(headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
     val item = MediaItem.Builder().setUri(u).setSubtitleConfigurations(sideSubs.toList()).build()
     p.setMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(http).createMediaSource(item), startMs)
     p.prepare()
@@ -386,6 +398,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       sideSubs.clear()
       wantSub = null
       loadedSent = false
+      ended = false
       lastDuration = -1.0
       main.removeCallbacks(rebuild)
       val start = args.optDouble("start", 0.0).let { if (it.isNaN()) 0.0 else it }

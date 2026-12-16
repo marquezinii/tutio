@@ -49,6 +49,8 @@ export async function startupCheck() {
       await install();
     } else {
       updater.offer = info;
+      // Closing Tutio with the offer still up counts as "not now": the next launch updates.
+      if (!isAndroid) await api.setSetting(DEFERRED_KEY, info.version);
     }
   } catch (e) {
     console.warn("update check failed", e);

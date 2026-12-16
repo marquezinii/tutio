@@ -391,9 +391,10 @@
     exiting = true;
     clearTimeout(watchdog);
     await saveProgress(true);
-    // Left during the credits: the next episode waits in "Continue watching".
-    await queueNext();
     await api.playerStop().catch(() => {});
+    // Left during the credits: the next episode waits in "Continue watching". Not awaited:
+    // looking it up can take a moment and Back must not wait for it.
+    queueNext();
     if (fullscreen) await setFull(false).catch(() => {});
     history.length > 1 ? history.back() : goto("/");
   }
