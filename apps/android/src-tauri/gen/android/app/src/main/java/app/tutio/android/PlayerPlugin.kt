@@ -84,11 +84,16 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
   // Subtitle look, merged from the page's partial updates (mpv property names translated in Rust).
   private val subStyle = JSONObject()
 
+  // A frame was drawn (or data is ready) for the current file. Until then the position is
+  // only where playback was asked to start: reporting it would tell the page the picture
+  // arrived, which stops its watchdog from moving on from a dead link.
+  private var started = false
+
   private val ticker = object : Runnable {
     override fun run() {
       val p = player ?: return
       if (p.playbackState != Player.STATE_IDLE) {
-        property("time-pos", p.currentPosition / 1000.0)
+        if (started || p.playbackState == Player.STATE_READY) property("time-pos", p.currentPosition / 1000.0)
         property("demuxer-cache-time", p.bufferedPosition / 1000.0)
         sendDuration()
       }
@@ -213,7 +218,10 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       }
     }
 
-    override fun onRenderedFirstFrame() = event("playbackRestart")
+    override fun onRenderedFirstFrame() {
+      started = true
+      event("playbackRestart")
+    }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
       property("pause", !playWhenReady)
@@ -461,6 +469,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       wantSub = null
       forcedMime = null
       loadedSent = false
+      started = false
       ended = false
       lastDuration = -1.0
       main.removeCallbacks(rebuild)
@@ -512,6 +521,14 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       val secs = args.optDouble("seconds", 0.0)
       val base = if (args.optBoolean("relative")) p.currentPosition else 0L
       var target = base + (secs * 1000).toLong()
+      // "percent": a share of the title (keys 0-9); unknown length, nothing to aim at.
+      if (args.has("percent")) {
+        if (p.duration == C.TIME_UNSET) {
+          invoke.resolve()
+          return
+        }
+        target = (p.duration * args.optDouble("percent", 0.0).coerceIn(0.0, 100.0) / 100.0).toLong()
+      }
       if (p.duration != C.TIME_UNSET) target = target.coerceAtMost(p.duration)
       p.seekTo(target.coerceAtLeast(0))
     }

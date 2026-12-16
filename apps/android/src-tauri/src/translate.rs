@@ -77,6 +77,11 @@ pub fn command(args: &[&str]) -> Option<Call> {
     match args {
         ["cycle", "pause"] => call("togglePause", json!({})),
         ["cycle", "mute"] => call("toggleMute", json!({})),
+        // 0-9 on a keyboard: a share of the title, which the plugin turns into a position.
+        ["seek", pct, "absolute-percent"] => call(
+            "seek",
+            json!({ "percent": pct.parse::<f64>().ok()?, "relative": false }),
+        ),
         ["seek", secs, rest @ ..] => {
             let relative = !matches!(rest.first(), Some(&"absolute"));
             call(
@@ -151,6 +156,14 @@ mod tests {
         assert_eq!(
             command(&["seek", "42.5", "absolute"]),
             call("seek", json!({ "seconds": 42.5, "relative": false }))
+        );
+    }
+
+    #[test]
+    fn seek_to_a_share_of_the_title() {
+        assert_eq!(
+            command(&["seek", "50", "absolute-percent"]),
+            call("seek", json!({ "percent": 50.0, "relative": false }))
         );
     }
 

@@ -63,9 +63,19 @@ pub async fn update_check(
     app: AppHandle,
     pending: State<'_, Pending>,
 ) -> Result<Option<UpdateInfo>, String> {
-    // An APK left from an earlier update (installed or abandoned) only takes space.
+    // An APK left from an earlier update (installed or abandoned) only takes space. Not a
+    // fresh one: the system installer may still be open on it (the person came back to check
+    // again), and deleting it would make Install fail with "problem parsing the package".
     if let Ok(dir) = app.path().app_cache_dir() {
-        tokio::fs::remove_dir_all(dir.join("updates")).await.ok();
+        let updates = dir.join("updates");
+        let stale = tokio::fs::metadata(updates.join("tutio.apk"))
+            .await
+            .and_then(|m| m.modified())
+            .map(|at| at.elapsed().unwrap_or_default() > std::time::Duration::from_secs(3600))
+            .unwrap_or(true);
+        if stale {
+            tokio::fs::remove_dir_all(updates).await.ok();
+        }
     }
     let current = app.package_info().version.to_string();
     let current_code = update::version_code(&current).unwrap_or(0);
