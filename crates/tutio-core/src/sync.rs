@@ -196,6 +196,69 @@ impl Outbox {
 
 // ---- store side ------------------------------------------------------------------
 
+/// Cut `s` to at most `max` characters (the server counts characters, not bytes).
+fn clip(s: &mut String, max: usize) {
+    if let Some((i, _)) = s.char_indices().nth(max) {
+        s.truncate(i);
+    }
+}
+
+fn fits(s: &str, max: usize) -> bool {
+    s.chars().count() <= max
+}
+
+/// Keep every row within the server's column limits (supabase/migrations). One row the
+/// server rejects fails its whole batch, so the table would never sync again. Texts are
+/// shortened, links too long to be useful are dropped, and rows whose key itself is too long
+/// stay on this device only.
+fn fit_for_cloud(out: &mut Outbox) {
+    let link = |l: &mut Option<String>| {
+        if l.as_deref().is_some_and(|v| !fits(v, 1000)) {
+            *l = None;
+        }
+    };
+    let amount = |v: f64| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+    out.profiles
+        .retain(|p| !p.uid.is_empty() && fits(&p.uid, 64));
+    for p in &mut out.profiles {
+        clip(&mut p.name, 48);
+        if p.name.trim().is_empty() {
+            p.name = "-".into();
+        }
+        if !fits(&p.color, 16) {
+            p.color = "#8CA0C8".into();
+        }
+        if p.avatar.as_deref().is_some_and(|a| !fits(a, 32)) {
+            p.avatar = None;
+        }
+    }
+    out.library.retain(|r| fits(&r.meta_id, 200));
+    for r in &mut out.library {
+        clip(&mut r.meta_type, 32);
+        clip(&mut r.name, 300);
+        link(&mut r.poster);
+    }
+    out.progress
+        .retain(|r| fits(&r.video_id, 200) && fits(&r.meta_id, 200));
+    for r in &mut out.progress {
+        clip(&mut r.meta_type, 32);
+        clip(&mut r.name, 300);
+        link(&mut r.poster);
+        link(&mut r.background);
+        r.position_secs = amount(r.position_secs);
+        r.duration_secs = amount(r.duration_secs);
+    }
+    out.watched
+        .retain(|r| fits(&r.item_id, 200) && fits(&r.meta_id, 200));
+    for r in &mut out.watched {
+        clip(&mut r.meta_type, 32);
+        clip(&mut r.name, 300);
+    }
+    out.addons.retain(|a| fits(&a.transport_url, 2000));
+    out.settings
+        .retain(|s| fits(&s.key, 64) && fits(&s.value, 8000));
+}
+
 impl Store {
     #[cfg(test)]
     fn uid_of(&self, profile_id: i64) -> Result<Option<String>> {
@@ -473,6 +536,7 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        fit_for_cloud(&mut out);
         Ok(out)
     }
 
@@ -1816,6 +1880,32 @@ mod tests {
         let left = st.outbox().unwrap().profiles;
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].name, "B");
+    }
+
+    #[test]
+    fn rows_the_server_would_reject_are_fitted_or_kept_home() {
+        let st = Store::open_in_memory().unwrap();
+        let long_name = "Á".repeat(60);
+        st.update_profile(DEFAULT_PROFILE, &long_name, "#000000", None)
+            .unwrap();
+        st.add_to_library(DEFAULT_PROFILE, &"t".repeat(201), "movie", "Long id", None)
+            .unwrap();
+        st.add_to_library(
+            DEFAULT_PROFILE,
+            "tt1",
+            "movie",
+            &"N".repeat(400),
+            Some(&format!("https://img.example/{}", "p".repeat(1200))),
+        )
+        .unwrap();
+        st.save_progress(DEFAULT_PROFILE, &progress("tt1", -5.0, 0))
+            .unwrap();
+        let out = st.outbox().unwrap();
+        assert_eq!(out.profiles[0].name.chars().count(), 48);
+        assert_eq!(out.library.len(), 1);
+        assert_eq!(out.library[0].name.chars().count(), 300);
+        assert_eq!(out.library[0].poster, None);
+        assert_eq!(out.progress[0].position_secs, 0.0);
     }
 
     #[test]
