@@ -158,6 +158,9 @@ pub struct AddonRow {
 /// Settings under this prefix belong to the account and sync; all others stay on the device.
 pub const ACCOUNT_PREFIX: &str = "account.";
 
+/// The profile (uid) that manages the family's add-ons, synced so every device agrees.
+pub const OWNER_KEY: &str = "account.owner";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SettingRow {
     pub key: String,
@@ -1288,6 +1291,47 @@ fn pending_key(user: &str) -> String {
 }
 
 impl Store {
+    /// The main profile: the account's choice when this device has that profile, else the
+    /// first one (lowest position, then oldest), which is also what a new account records.
+    pub fn owner_profile_id(&self) -> Result<Option<i64>> {
+        if let Some(uid) = self.setting(OWNER_KEY)?
+            && let Some(id) = self.id_of(&uid)?
+        {
+            return Ok(Some(id));
+        }
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM profiles ORDER BY position, id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// After a pull: give the account a main profile when it has none yet, or when its
+    /// profile was deleted. Chosen from synced data only (position, then uid), so two devices
+    /// doing this at once write the same answer.
+    fn settle_owner(&self) -> Result<()> {
+        if let Some(uid) = self.setting(OWNER_KEY)?
+            && self.id_of(&uid)?.is_some()
+        {
+            return Ok(());
+        }
+        let first: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT uid FROM profiles ORDER BY position, uid LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(uid) = first {
+            self.set_setting(OWNER_KEY, &uid)?;
+        }
+        Ok(())
+    }
+
     pub fn pending_addons(&self, user: &str) -> Result<Vec<AddonRow>> {
         Ok(self
             .setting(&pending_key(user))?
@@ -1429,6 +1473,7 @@ pub async fn sync_once(
         report.pulled += st.apply_progress(&progress)?;
         report.pulled += st.apply_watched(&watched)?;
         report.pulled += st.apply_settings(&settings)?;
+        st.settle_owner()?;
         for (table, c) in TABLES.iter().zip([c1, c2, c3, c4, c5, c6]) {
             if let Some(c) = c {
                 st.set_setting(&cursor_key(&session.user_id, table), &c)?;
@@ -1707,6 +1752,27 @@ mod tests {
         st.drop_pending_addon("u", &left[0].transport_url).unwrap();
         assert!(st.pending_addons("u").unwrap().is_empty());
         assert!(st.setting("sync.pending_addons.u").unwrap().is_none());
+    }
+
+    #[test]
+    fn every_device_agrees_on_the_main_profile() {
+        let a = Store::open_in_memory().unwrap();
+        a.create_profile("Ana", "#8CA0C8", None).unwrap();
+        a.create_profile("Leo", "#8CA0C8", None).unwrap();
+        a.settle_owner().unwrap();
+        let owner = a.setting(OWNER_KEY).unwrap().unwrap();
+        assert_eq!(owner, a.uid_for_test(DEFAULT_PROFILE));
+
+        // Device B gets the same profiles in another order, so its local ids differ.
+        let b = Store::open_in_memory().unwrap();
+        let mut rows = a.outbox().unwrap().profiles;
+        rows.reverse();
+        b.apply_profiles(&rows).unwrap();
+        b.apply_settings(&a.outbox().unwrap().settings).unwrap();
+        b.settle_owner().unwrap();
+        let on_b = b.owner_profile_id().unwrap().unwrap();
+        assert_eq!(b.uid_for_test(on_b), owner);
+        assert_ne!(on_b, b.profiles().unwrap().iter().map(|p| p.id).min().unwrap());
     }
 
     #[test]

@@ -90,31 +90,34 @@ pub struct AddonsAccess {
     locked: bool,
     is_owner: bool,
     owner_name: String,
+    owner_id: Option<i64>,
 }
 
 #[tauri::command]
 pub fn addons_editable(state: Shared<'_>) -> AddonsAccess {
     let is_owner = state.is_owner_profile();
-    let (locked, owner_name) = {
+    let (locked, owner_name, owner_id) = {
         let st = state.store.lock().unwrap();
         let locked = st
             .setting(crate::state::ADDONS_LOCKED)
             .ok()
             .flatten()
             .is_some_and(|v| v == "1");
+        let owner_id = st.owner_profile_id().ok().flatten();
         let owner = st
             .profiles()
             .ok()
-            .and_then(|ps| ps.into_iter().min_by_key(|p| p.id))
+            .and_then(|ps| ps.into_iter().find(|p| Some(p.id) == owner_id))
             .map(|p| p.name)
             .unwrap_or_default();
-        (locked, owner)
+        (locked, owner, owner_id)
     };
     AddonsAccess {
         editable: !locked || is_owner,
         locked,
         is_owner,
         owner_name,
+        owner_id,
     }
 }
 
@@ -432,7 +435,20 @@ pub fn profile_update(
 
 #[tauri::command]
 pub fn profile_delete(state: Shared<'_>, id: i64) -> CmdResult<()> {
+    let is_owner = state.is_owner_profile();
     let store = state.store.lock().unwrap();
+    // As on Netflix, the main profile stays: it holds the family's add-on setup.
+    if store.owner_profile_id().map_err(err)? == Some(id) {
+        return Err("main_profile".into());
+    }
+    // With the family setup locked, only the main profile removes other people's profiles.
+    let locked = store
+        .setting(crate::state::ADDONS_LOCKED)
+        .map_err(err)?
+        .is_some_and(|v| v == "1");
+    if locked && !is_owner && *state.profile.lock().unwrap() != id {
+        return Err("owner_only".into());
+    }
     store.delete_profile(id).map_err(err)?;
     let mut active = state.profile.lock().unwrap();
     if *active == id {
@@ -788,9 +804,13 @@ pub async fn backup_import(
         return Err("backup_wrong_format".into());
     }
     {
+        // Account-wide choices (the family lock, the main profile) are the main profile's to
+        // restore, as when set by hand.
+        let owner = state.is_owner_profile();
         let store = state.store.lock().unwrap();
         for (k, v) in &backup.settings {
-            if !tutio_core::store::is_device_secret(k) {
+            let account = k.starts_with(tutio_core::sync::ACCOUNT_PREFIX);
+            if !tutio_core::store::is_device_secret(k) && (owner || !account) {
                 store.set_setting(k, v).map_err(err)?;
             }
         }

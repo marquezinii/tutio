@@ -360,6 +360,7 @@ export const en = {
   "addons.confirmRemove": "Press again to remove {name}",
   "err.addons_locked": "Only the main profile can change add-ons.",
   "err.owner_only": "Only the main profile can change this.",
+  "err.main_profile": "The main profile can't be deleted: it holds the family's add-ons.",
   "err.sync_failed": "Sync couldn't finish. It will try again shortly.",
   "err.no_pending_update": "There's no update waiting to be installed.",
   "err.too_many_signups": "Too many accounts were created from this connection. Try again in an hour.",

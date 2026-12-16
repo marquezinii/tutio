@@ -88,7 +88,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "source_stats_clear":
       return null;
     case "addons_editable":
-      return { editable: true, locked: false, isOwner: true, ownerName: "Principal" };
+      return { editable: true, locked: false, isOwner: true, ownerName: "Principal", ownerId: 1 };
     case "search": {
       const q = encodeURIComponent(String(args.query));
       const rows = await Promise.all(

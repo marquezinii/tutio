@@ -214,6 +214,7 @@ export interface AddonsAccess {
   locked: boolean;
   isOwner: boolean;
   ownerName: string;
+  ownerId: number | null;
 }
 
 export interface HomePrefs {

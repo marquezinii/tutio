@@ -383,7 +383,7 @@
               {editing === 0 ? t("settings.createProfile") : t("common.save")}
             </button>
             <button class="btn" onclick={() => (editing = null)}>{t("common.cancel")}</button>
-            {#if editingProfile && session.profiles.length > 1}
+            {#if editingProfile && session.profiles.length > 1 && editingProfile.id !== access?.ownerId}
               <button class="btn danger" class:armed onclick={() => removeProfile(editingProfile)}>
                 <Icon name="trash" size={16} />{armed ? t("settings.confirmDelete", { name: editingProfile.name }) : t("settings.deleteProfile")}
               </button>

@@ -351,6 +351,7 @@ export default {
   "addons.confirmRemove": "Appuyez encore pour retirer {name}",
   "err.addons_locked": "Seul le profil principal peut modifier les modules.",
   "err.owner_only": "Seul le profil principal peut modifier ceci.",
+  "err.main_profile": "Le profil principal ne peut pas être supprimé : il garde les modules de la famille.",
   "err.sync_failed": "La synchronisation n'a pas pu se terminer. Nouvel essai sous peu.",
   "err.no_pending_update": "Aucune mise à jour n'attend d'être installée.",
   "err.too_many_signups": "Trop de comptes ont été créés depuis cette connexion. Réessayez dans une heure.",

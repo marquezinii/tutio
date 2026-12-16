@@ -178,13 +178,13 @@ impl AppState {
         true
     }
 
-    /// The account owner is the oldest profile; it manages addons for the family.
+    /// The main profile manages add-ons for the family (the same one on every device).
     pub fn is_owner_profile(&self) -> bool {
         let active = *self.profile.lock().unwrap();
         let st = self.store.lock().unwrap();
-        st.profiles()
+        st.owner_profile_id()
             .ok()
-            .and_then(|ps| ps.iter().map(|p| p.id).min())
+            .flatten()
             .is_none_or(|owner| owner == active)
     }
 

@@ -351,6 +351,7 @@ export default {
   "addons.confirmRemove": "Pulsa otra vez para quitar {name}",
   "err.addons_locked": "Solo el perfil principal puede cambiar los complementos.",
   "err.owner_only": "Solo el perfil principal puede cambiar esto.",
+  "err.main_profile": "El perfil principal no se puede eliminar: guarda los complementos de la familia.",
   "err.sync_failed": "La sincronización no pudo terminar. Lo volverá a intentar en breve.",
   "err.no_pending_update": "No hay ninguna actualización pendiente de instalar.",
   "err.too_many_signups": "Se crearon demasiadas cuentas desde esta conexión. Inténtalo de nuevo en una hora.",

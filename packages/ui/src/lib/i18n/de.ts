@@ -351,6 +351,7 @@ export default {
   "addons.confirmRemove": "Erneut drücken, um {name} zu entfernen",
   "err.addons_locked": "Nur das Hauptprofil kann Add-ons ändern.",
   "err.owner_only": "Nur das Hauptprofil kann das ändern.",
+  "err.main_profile": "Das Hauptprofil kann nicht gelöscht werden: Es verwaltet die Add-ons der Familie.",
   "err.sync_failed": "Die Synchronisierung wurde nicht abgeschlossen. Sie versucht es gleich erneut.",
   "err.no_pending_update": "Es wartet kein Update auf die Installation.",
   "err.too_many_signups": "Von dieser Verbindung wurden zu viele Konten erstellt. Versuche es in einer Stunde erneut.",

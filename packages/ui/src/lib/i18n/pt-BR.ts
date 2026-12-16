@@ -351,6 +351,7 @@ export default {
   "addons.confirmRemove": "Toque de novo para remover {name}",
   "err.addons_locked": "Só o perfil principal pode mudar os addons.",
   "err.owner_only": "Só o perfil principal pode mudar isso.",
+  "err.main_profile": "O perfil principal não pode ser excluído: ele guarda os addons da família.",
   "err.sync_failed": "A sincronização não terminou. Ela tenta de novo daqui a pouco.",
   "err.no_pending_update": "Não há atualização esperando para ser instalada.",
   "err.too_many_signups": "Muitas contas foram criadas a partir desta conexão. Tente de novo daqui a uma hora.",
