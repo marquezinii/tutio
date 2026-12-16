@@ -899,7 +899,9 @@ impl Store {
         Ok(changes)
     }
 
-    /// Apply account settings from the cloud (newest wins).
+    /// Apply account settings from the cloud (newest wins). Ties follow the server, as for
+    /// the other tables (see `is_news`): two devices setting the family lock in the same
+    /// second end up with the value the server kept, unless ours is still to be sent.
     pub fn apply_settings(&self, rows: &[SettingRow]) -> Result<usize> {
         let mut n = 0;
         for r in rows.iter().filter(|r| r.key.starts_with(ACCOUNT_PREFIX)) {
@@ -907,7 +909,9 @@ impl Store {
                 "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, 0)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value,
                    updated_at = excluded.updated_at, dirty = 0
-                 WHERE excluded.updated_at > settings.updated_at",
+                 WHERE excluded.updated_at > settings.updated_at
+                    OR (excluded.updated_at = settings.updated_at AND settings.dirty = 0
+                        AND settings.value IS NOT excluded.value)",
                 params![r.key, r.value, r.updated_at],
             )?;
         }
@@ -2103,6 +2107,25 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_tie_follows_the_server() {
+        let s = Store::open_in_memory().unwrap();
+        let row = |value: &str| SettingRow {
+            key: "account.addons_locked".into(),
+            value: value.into(),
+            updated_at: 100,
+        };
+        assert_eq!(s.apply_settings(&[row("1")]).unwrap(), 1);
+        // Another device wrote "0" in the same second and the server kept it.
+        assert_eq!(s.apply_settings(&[row("0")]).unwrap(), 1);
+        assert_eq!(
+            s.setting("account.addons_locked").unwrap().as_deref(),
+            Some("0")
+        );
+        // A repeat changes nothing.
+        assert_eq!(s.apply_settings(&[row("0")]).unwrap(), 0);
+    }
+
+    #[test]
     fn ties_follow_the_server_and_repeats_change_nothing() {
         let st = Store::open_in_memory().unwrap();
         let uid = st.uid_for_test(DEFAULT_PROFILE);
@@ -2205,6 +2228,40 @@ mod tests {
         row.profile_uid = s2.uid_for_test(DEFAULT_PROFILE);
         assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 1);
         assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 0);
+    }
+
+    #[test]
+    fn an_addon_switched_twice_in_one_second_still_sends_the_second_change() {
+        let s = Store::open_in_memory().unwrap();
+        let addon: crate::Addon = serde_json::from_value(serde_json::json!({
+            "transportUrl": "https://a.example/manifest.json",
+            "manifest": { "id": "a", "version": "1.0.0", "name": "A", "resources": [], "types": [] }
+        }))
+        .unwrap();
+        s.upsert_addon(&addon).unwrap();
+        s.set_addon_enabled(&addon.transport_url, false).unwrap();
+        let first = s.outbox().unwrap();
+        s.set_addon_enabled(&addon.transport_url, true).unwrap();
+        s.mark_pushed(&first).unwrap();
+        let left = s.outbox().unwrap().addons;
+        assert!(
+            left.iter()
+                .any(|a| a.transport_url == addon.transport_url && a.enabled),
+            "switching it back on was lost: {left:?}"
+        );
+        // Dated after a row from a device whose clock runs ahead.
+        let ahead = now() + 3_600;
+        s.apply_addons(&[AddonRow {
+            transport_url: addon.transport_url.clone(),
+            position: 0,
+            enabled: true,
+            updated_at: ahead,
+            deleted: false,
+        }])
+        .unwrap();
+        s.set_addon_enabled(&addon.transport_url, false).unwrap();
+        let out = s.outbox().unwrap().addons;
+        assert!(out.iter().any(|a| !a.enabled && a.updated_at > ahead));
     }
 
     #[test]

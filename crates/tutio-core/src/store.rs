@@ -510,7 +510,7 @@ impl Store {
         self.conn.execute(
             "INSERT INTO addons (transport_url, position, manifest, enabled, updated_at)
              VALUES (?1, (SELECT COALESCE(MAX(position) + 1, 0) FROM addons), ?2, ?3,
-                     MAX(strftime('%s','now'), COALESCE((SELECT deleted_at + 1 FROM tombstones
+                     MAX(CAST(strftime('%s','now') AS INTEGER), COALESCE((SELECT deleted_at + 1 FROM tombstones
                        WHERE profile_id = 0 AND kind = 'addon' AND item_key = ?1), 0)))
              ON CONFLICT(transport_url) DO UPDATE SET manifest = excluded.manifest",
             params![addon.transport_url, manifest, addon.enabled],
@@ -551,7 +551,7 @@ impl Store {
     pub fn set_addon_enabled(&self, transport_url: &str, enabled: bool) -> Result<()> {
         self.conn.execute(
             "UPDATE addons SET enabled = ?2,
-               updated_at = MAX(strftime('%s','now'), updated_at + 1), dirty = 1
+               updated_at = MAX(CAST(strftime('%s','now') AS INTEGER), updated_at + 1), dirty = 1
              WHERE transport_url = ?1",
             params![transport_url, enabled],
         )?;
@@ -565,7 +565,7 @@ impl Store {
         for (i, url) in ordered.iter().enumerate() {
             tx.execute(
                 "UPDATE addons SET position = ?2,
-                   updated_at = MAX(strftime('%s','now'), updated_at + 1), dirty = 1
+                   updated_at = MAX(CAST(strftime('%s','now') AS INTEGER), updated_at + 1), dirty = 1
                  WHERE transport_url = ?1",
                 params![url, i as i64],
             )?;

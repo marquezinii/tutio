@@ -50,14 +50,19 @@ impl ImportedProfile {
     }
 }
 
-/// `tt123:1:2` → `tt123`; ids whose prefix contains a colon (`tmdb:42`, `kitsu:1:3`)
-/// keep everything before the season/episode pair.
+/// `tt123:1:2` → `tt123`; ids whose prefix contains a colon (`tmdb:42:1:2`) keep everything
+/// before the season/episode pair. Anime ids have no season: `kitsu:1376:12` (show, then
+/// episode) → `kitsu:1376`.
 pub fn meta_id_of(video_id: &str, kind: &str) -> String {
     if kind == "movie" {
         return video_id.to_owned();
     }
     let parts: Vec<&str> = video_id.split(':').collect();
     let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
+    if parts.len() == 3 && word(parts[0]) && numeric(parts[2]) {
+        return parts[..2].join(":");
+    }
     if parts.len() >= 3 && numeric(parts[parts.len() - 1]) && numeric(parts[parts.len() - 2]) {
         parts[..parts.len() - 2].join(":")
     } else {
@@ -127,7 +132,24 @@ fn unescape(s: &str) -> String {
         match chars.next() {
             Some('u') => {
                 let hex: String = chars.by_ref().take(4).collect();
-                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                let unit = u32::from_str_radix(&hex, 16).ok();
+                // Java writes characters beyond U+FFFF (emoji) as two escapes, a surrogate
+                // pair: `\uD83C\uDFAC` is one character.
+                if let Some(high @ 0xD800..=0xDBFF) = unit {
+                    let mut ahead = chars.clone();
+                    if ahead.next() == Some('\\') && ahead.next() == Some('u') {
+                        let low: String = ahead.by_ref().take(4).collect();
+                        if let Ok(low @ 0xDC00..=0xDFFF) = u32::from_str_radix(&low, 16)
+                            && let Some(ch) =
+                                char::from_u32(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00))
+                        {
+                            out.push(ch);
+                            chars = ahead;
+                            continue;
+                        }
+                    }
+                }
+                match unit.and_then(char::from_u32) {
                     Some(ch) => out.push(ch),
                     None => out.push_str(&hex),
                 }
@@ -473,9 +495,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn java_escapes_for_emoji_become_one_character() {
+        assert_eq!(unescape(r"Ana \uD83C\uDFAC"), "Ana \u{1F3AC}");
+        assert_eq!(unescape(r"Jos\u00e9"), "José");
+        // A lone half of a pair can't be shown: kept as written, as before.
+        assert_eq!(unescape(r"x\uD83Cy"), "xD83Cy");
+    }
+
+    #[test]
     fn meta_ids_from_video_ids() {
         assert_eq!(meta_id_of("tt1:2:3", "series"), "tt1");
         assert_eq!(meta_id_of("kitsu:44:1:5", "series"), "kitsu:44");
+        assert_eq!(meta_id_of("kitsu:1376:12", "series"), "kitsu:1376");
+        assert_eq!(meta_id_of("tt0944947:2:5", "series"), "tt0944947");
+        assert_eq!(meta_id_of("tmdb:42:1:2", "series"), "tmdb:42");
         assert_eq!(meta_id_of("tmdb:42", "movie"), "tmdb:42");
         assert_eq!(meta_id_of("tt9", "series"), "tt9");
     }

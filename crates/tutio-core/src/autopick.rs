@@ -176,28 +176,38 @@ fn has_word(text: &str, word: &str) -> bool {
 
 pub fn traits(s: &Stream) -> Traits {
     let text = label(s);
-    let resolution = if ["2160p", "4k", "uhd"].iter().any(|w| has_word(&text, w)) {
+    // A pixel count says what the file is; "4K" can be the source ("4K Remastered 1080p").
+    let resolution = if has_word(&text, "2160p") {
         2160
     } else if has_word(&text, "1440p") {
         1440
-    } else if has_word(&text, "1080p") || has_word(&text, "fhd") {
+    } else if has_word(&text, "1080p") {
         1080
     } else if has_word(&text, "720p") {
         720
-    } else if ["480p", "576p", "360p", "sd"]
-        .iter()
-        .any(|w| has_word(&text, w))
-    {
+    } else if ["480p", "576p", "360p"].iter().any(|w| has_word(&text, w)) {
+        480
+    } else if ["4k", "uhd"].iter().any(|w| has_word(&text, w)) {
+        2160
+    } else if has_word(&text, "fhd") {
+        1080
+    } else if has_word(&text, "sd") {
         480
     } else {
         0
     };
+    // `.ts` at the end of a file name is a container (MPEG-TS), not a telesync.
+    let tags = text
+        .split(|c: char| c.is_whitespace())
+        .map(|w| w.strip_suffix(".ts").unwrap_or(w))
+        .collect::<Vec<_>>()
+        .join(" ");
     let low_quality = [
         "cam", "camrip", "hdcam", "ts", "hdts", "telesync", "tsrip", "telecine", "tc", "screener",
         "scr", "hdtc",
     ]
     .iter()
-    .any(|w| has_word(&text, w));
+    .any(|w| has_word(&tags, w));
     let seeders = number_after(&text, "👤")
         .or_else(|| number_after(&text, "seeders"))
         .or_else(|| number_after(&text, "seeds"))
@@ -359,8 +369,20 @@ pub fn rank(found: &[Found], stats: &HashMap<String, AddonStat>, prefs: &Prefs) 
         }
     }
     pool.sort_by(|a, b| b.score.total_cmp(&a.score));
+    // "Avoid torrents": every direct link first, however low its score; torrents only after.
+    if prefs.torrents == TorrentPolicy::Avoid {
+        let (direct, torrents): (Vec<_>, Vec<_>) =
+            pool.into_iter().partition(|c| !traits(&c.stream).torrent);
+        let mut out = spread(direct);
+        out.extend(spread(torrents));
+        return out;
+    }
+    spread(pool)
+}
 
-    // Greedy re-order: each pick pays a small penalty per earlier pick from the same addon.
+/// Greedy re-order of a list sorted best first: each pick pays a small penalty per earlier
+/// pick from the same addon, so one addon's links don't fill every attempt.
+fn spread(mut pool: Vec<Candidate>) -> Vec<Candidate> {
     let mut picked: HashMap<String, u32> = HashMap::new();
     let mut out = Vec::with_capacity(pool.len());
     while !pool.is_empty() {
@@ -488,6 +510,15 @@ mod tests {
         };
         let worst_http = http("Site\nMovie 480p", "https://x/sd.mp4");
         assert!(score(&small, 0, 0, None, &p) < score(&worst_http, 0, 0, None, &p));
+        // Even a dubbed, well-seeded torrent the person's language bonus lifts.
+        p.lang_markers = vec!["dublado".into()];
+        let dubbed = torrent("Movie 1080p Dublado\n👤 500", "c");
+        let ranked = rank(
+            &[found("a", 0, vec![dubbed, worst_http.clone()])],
+            &HashMap::new(),
+            &p,
+        );
+        assert!(!traits(&ranked[0].stream).torrent);
     }
 
     #[test]
@@ -505,6 +536,14 @@ mod tests {
         // "ts" inside a word is not a telesync.
         assert!(!traits(&http("Shorts 4K", "https://x/1")).low_quality);
         assert_eq!(traits(&http("Shorts 4K", "https://x/1")).resolution, 2160);
+        // The file's own resolution beats where it came from.
+        assert_eq!(
+            traits(&http("Movie 4K Remastered 1080p", "https://x/2")).resolution,
+            1080
+        );
+        // A .ts file is a container, not a telesync; a TS release still is.
+        assert!(!traits(&http("Site\nEpisode.01.ts", "https://x/3")).low_quality);
+        assert!(traits(&http("Movie.2024.TS.x264", "https://x/4")).low_quality);
     }
 
     #[test]

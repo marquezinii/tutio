@@ -110,12 +110,20 @@ impl Addon {
             url.push_str(&joined);
         }
         url.push_str(".json");
+        // A configured add-on's query (`?key=...`) goes with every request, at the end.
+        if let Some((_, query)) = self.transport_url.split_once('?') {
+            url.push('?');
+            url.push_str(query);
+        }
         url
     }
 }
 
+/// The add-on's address without `/manifest.json` and without its query.
 pub(crate) fn base_url(transport_url: &str) -> &str {
     transport_url
+        .split_once('?')
+        .map_or(transport_url, |(path, _)| path)
         .trim_end_matches('/')
         .trim_end_matches("/manifest.json")
         .trim_end_matches('/')
@@ -230,9 +238,11 @@ pub fn normalize_transport_url(input: &str) -> Result<String> {
         return Err(Error::InvalidUrl(input.to_owned()));
     }
     // The manifest name goes on the path; a query (?key=...) stays where it is.
-    if !parsed.path().ends_with("/manifest.json") {
-        let path = format!("{}/manifest.json", parsed.path().trim_end_matches('/'));
+    let path = parsed.path().trim_end_matches('/').to_owned();
+    if path.ends_with("/manifest.json") {
         parsed.set_path(&path);
+    } else {
+        parsed.set_path(&format!("{path}/manifest.json"));
     }
     Ok(parsed.to_string())
 }
@@ -276,6 +286,23 @@ mod tests {
     }
 
     #[test]
+    fn a_configured_addon_keeps_its_query_on_every_request() {
+        let mut a = addon(
+            r#"{"id":"x","version":"1","name":"X","resources":["stream"],"types":["movie"]}"#,
+        );
+        a.transport_url = normalize_transport_url("https://addon.example/cfg?key=1").unwrap();
+        assert_eq!(a.base_url(), "https://addon.example/cfg");
+        assert_eq!(
+            a.resource_url("stream", "movie", "tt1", &[]),
+            "https://addon.example/cfg/stream/movie/tt1.json?key=1"
+        );
+        assert_eq!(
+            a.resource_url("catalog", "movie", "top", &[("skip", "20")]),
+            "https://addon.example/cfg/catalog/movie/top/skip=20.json?key=1"
+        );
+    }
+
+    #[test]
     fn normalizes_transport_urls() {
         assert_eq!(
             normalize_transport_url(" stremio://addon.example/abc/ ").unwrap(),
@@ -288,6 +315,10 @@ mod tests {
         assert_eq!(
             normalize_transport_url("https://addon.example/cfg/manifest.json?key=1").unwrap(),
             "https://addon.example/cfg/manifest.json?key=1"
+        );
+        assert_eq!(
+            normalize_transport_url("https://addon.example/manifest.json/").unwrap(),
+            "https://addon.example/manifest.json"
         );
         assert!(normalize_transport_url("ftp://x/manifest.json").is_err());
         assert!(normalize_transport_url("not a url").is_err());
