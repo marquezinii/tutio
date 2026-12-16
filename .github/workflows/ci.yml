@@ -11,8 +11,11 @@ on:
     branches: [main, dev]
   pull_request:
 
+# A newer commit on a pull request replaces the older run. Pushes never cancel each other:
+# each run only checks what its own push changed, so a cancelled one would leave its changes
+# unchecked (and Release waits for CI on the commit it ships).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 env:
