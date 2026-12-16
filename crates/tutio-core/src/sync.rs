@@ -21,6 +21,9 @@ use crate::error::{Error, Result};
 use crate::store::{MAX_PROFILES, Store};
 
 const PAGE: usize = 1000;
+
+/// How long deletion markers are kept, here and on the server.
+const TOMBSTONE_DAYS: i64 = 180;
 /// Pulls re-read this many seconds before the saved cursor: a server transaction that began
 /// earlier can commit after a later one was already pulled. Re-reads are recognised as repeats.
 const OVERLAP_SECS: i64 = 120;
@@ -284,14 +287,17 @@ impl Store {
             .optional()?)
     }
 
-    /// A pulled row is news only if it is newer than what we hold (ties: deletions win, an
-    /// identical live row is a repeat). Repeats are expected: pulls overlap on purpose.
-    fn is_news(local: Option<i64>, stone: Option<i64>, row_at: i64, deleted: bool) -> bool {
+    /// A pulled row is news only if it is newer than what we hold. Ties follow the server
+    /// (supabase/migrations: deletions win, otherwise the copy the server kept): a tie with a
+    /// local change still to send keeps ours, which the server then settles; otherwise the
+    /// server's copy is taken. Repeats of our own rows (pulls overlap on purpose) write
+    /// nothing: the apply statements only touch rows whose content differs.
+    fn is_news(local: Option<(i64, bool)>, stone: Option<i64>, row_at: i64, deleted: bool) -> bool {
         if stone.is_some_and(|at| at > row_at || (at == row_at && !deleted)) {
             return false;
         }
         match local {
-            Some(at) => at < row_at || (at == row_at && deleted),
+            Some((at, dirty)) => at < row_at || (at == row_at && (deleted || !dirty)),
             None => !deleted,
         }
     }
@@ -657,19 +663,20 @@ impl Store {
     pub fn apply_profiles(&self, rows: &[ProfileRow]) -> Result<usize> {
         let mut n = 0;
         for r in rows {
-            let local: Option<(i64, i64)> = self
+            let local: Option<(i64, i64, bool)> = self
                 .conn
                 .query_row(
-                    "SELECT id, updated_at FROM profiles WHERE uid = ?1",
+                    "SELECT id, updated_at, dirty FROM profiles WHERE uid = ?1",
                     [&r.uid],
-                    |q| Ok((q.get(0)?, q.get(1)?)),
+                    |q| Ok((q.get(0)?, q.get(1)?, q.get(2)?)),
                 )
                 .optional()?;
             let stone = self.stone_at(0, "profile", &r.uid)?;
-            if !Self::is_news(local.map(|(_, at)| at), stone, r.updated_at, r.deleted) {
+            let local_at = local.map(|(_, at, dirty)| (at, dirty));
+            if !Self::is_news(local_at, stone, r.updated_at, r.deleted) {
                 continue;
             }
-            match (local, r.deleted) {
+            match (local.map(|(id, ..)| (id, ())), r.deleted) {
                 (Some((id, _)), true) => {
                     if self.profiles()?.len() > 1 {
                         for table in ["library", "progress", "watched", "tombstones"] {
@@ -684,12 +691,13 @@ impl Store {
                     }
                 }
                 (Some((id, _)), false) => {
-                    self.conn.execute(
+                    n += self.conn.execute(
                         "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4, position = ?5,
-                                updated_at = ?6, dirty = 0, in_cloud = 1 WHERE id = ?1",
+                                updated_at = ?6, dirty = 0, in_cloud = 1
+                         WHERE id = ?1 AND NOT (name IS ?2 AND color IS ?3 AND avatar IS ?4
+                           AND position IS ?5 AND updated_at IS ?6 AND dirty = 0)",
                         params![id, r.name, r.color, r.avatar, r.position, r.updated_at],
                     )?;
-                    n += 1;
                 }
                 // The account's profiles always arrive, even past the cap on a device that had
                 // its own: same-name ones merge right after, the rest wait (see `outbox`).
@@ -713,12 +721,12 @@ impl Store {
             let Some(pid) = self.id_of(&r.profile_uid)? else {
                 continue;
             };
-            let local: Option<i64> = self
+            let local: Option<(i64, bool)> = self
                 .conn
                 .query_row(
-                    "SELECT updated_at FROM library WHERE profile_id = ?1 AND meta_id = ?2",
+                    "SELECT updated_at, dirty FROM library WHERE profile_id = ?1 AND meta_id = ?2",
                     params![pid, r.meta_id],
-                    |q| q.get(0),
+                    |q| Ok((q.get(0)?, q.get(1)?)),
                 )
                 .optional()?;
             let stone = self.stone_at(pid, "library", &r.meta_id)?;
@@ -731,15 +739,17 @@ impl Store {
                     params![pid, r.meta_id],
                 )?;
             } else {
-                self.conn.execute(
+                n += self.conn.execute(
                     "INSERT INTO library (profile_id, meta_id, meta_type, name, poster, added_at, updated_at, dirty)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
                      ON CONFLICT(profile_id, meta_id) DO UPDATE SET meta_type = excluded.meta_type,
                        name = excluded.name, poster = excluded.poster, added_at = excluded.added_at,
-                       updated_at = excluded.updated_at, dirty = 0",
+                       updated_at = excluded.updated_at, dirty = 0
+                     WHERE NOT (library.meta_type IS excluded.meta_type AND library.name IS excluded.name
+                       AND library.poster IS excluded.poster AND library.added_at IS excluded.added_at
+                       AND library.updated_at IS excluded.updated_at AND library.dirty = 0)",
                     params![pid, r.meta_id, r.meta_type, r.name, r.poster, r.added_at, r.updated_at],
                 )?;
-                n += 1;
             }
         }
         Ok(n)
@@ -751,12 +761,12 @@ impl Store {
             let Some(pid) = self.id_of(&r.profile_uid)? else {
                 continue;
             };
-            let local: Option<i64> = self
+            let local: Option<(i64, bool)> = self
                 .conn
                 .query_row(
-                    "SELECT updated_at FROM progress WHERE profile_id = ?1 AND video_id = ?2",
+                    "SELECT updated_at, dirty FROM progress WHERE profile_id = ?1 AND video_id = ?2",
                     params![pid, r.video_id],
-                    |q| q.get(0),
+                    |q| Ok((q.get(0)?, q.get(1)?)),
                 )
                 .optional()?;
             let stone = self.stone_at(pid, "progress", &r.video_id)?;
@@ -770,14 +780,20 @@ impl Store {
                 )?;
             } else {
                 // The local stream link (if any) is kept: it never travels.
-                self.conn.execute(
+                n += self.conn.execute(
                     "INSERT INTO progress (profile_id, video_id, meta_id, meta_type, name, poster, background,
                                            position_secs, duration_secs, updated_at, dirty)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)
                      ON CONFLICT(profile_id, video_id) DO UPDATE SET meta_id = excluded.meta_id,
                        meta_type = excluded.meta_type, name = excluded.name, poster = excluded.poster,
                        background = excluded.background, position_secs = excluded.position_secs,
-                       duration_secs = excluded.duration_secs, updated_at = excluded.updated_at, dirty = 0",
+                       duration_secs = excluded.duration_secs, updated_at = excluded.updated_at, dirty = 0
+                     WHERE NOT (progress.meta_id IS excluded.meta_id AND progress.meta_type IS excluded.meta_type
+                       AND progress.name IS excluded.name AND progress.poster IS excluded.poster
+                       AND progress.background IS excluded.background
+                       AND progress.position_secs IS excluded.position_secs
+                       AND progress.duration_secs IS excluded.duration_secs
+                       AND progress.updated_at IS excluded.updated_at AND progress.dirty = 0)",
                     params![
                         pid,
                         r.video_id,
@@ -791,7 +807,6 @@ impl Store {
                         r.updated_at
                     ],
                 )?;
-                n += 1;
             }
         }
         Ok(n)
@@ -803,12 +818,12 @@ impl Store {
             let Some(pid) = self.id_of(&r.profile_uid)? else {
                 continue;
             };
-            let local: Option<i64> = self
+            let local: Option<(i64, bool)> = self
                 .conn
                 .query_row(
-                    "SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?2",
+                    "SELECT marked_at, dirty FROM watched WHERE profile_id = ?1 AND item_id = ?2",
                     params![pid, r.item_id],
-                    |q| q.get(0),
+                    |q| Ok((q.get(0)?, q.get(1)?)),
                 )
                 .optional()?;
             let stone = self.stone_at(pid, "watched", &r.item_id)?;
@@ -821,13 +836,13 @@ impl Store {
                     params![pid, r.item_id],
                 )?;
             } else {
-                self.conn.execute(
+                n += self.conn.execute(
                     "INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at, dirty)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
-                     ON CONFLICT(profile_id, item_id) DO UPDATE SET marked_at = excluded.marked_at, dirty = 0",
+                     ON CONFLICT(profile_id, item_id) DO UPDATE SET marked_at = excluded.marked_at, dirty = 0
+                     WHERE NOT (watched.marked_at IS excluded.marked_at AND watched.dirty = 0)",
                     params![pid, r.item_id, r.meta_id, r.meta_type, r.name, r.marked_at],
                 )?;
-                n += 1;
             }
         }
         Ok(n)
@@ -837,12 +852,12 @@ impl Store {
     pub fn apply_addons(&self, rows: &[AddonRow]) -> Result<AddonChanges> {
         let mut changes = AddonChanges::default();
         for r in rows {
-            let local: Option<i64> = self
+            let local: Option<(i64, bool)> = self
                 .conn
                 .query_row(
-                    "SELECT updated_at FROM addons WHERE transport_url = ?1",
+                    "SELECT updated_at, dirty FROM addons WHERE transport_url = ?1",
                     [&r.transport_url],
-                    |q| q.get(0),
+                    |q| Ok((q.get(0)?, q.get(1)?)),
                 )
                 .optional()?;
             let stone = self.stone_at(0, "addon", &r.transport_url)?;
@@ -859,7 +874,8 @@ impl Store {
                 Some(_) => {
                     self.conn.execute(
                         "UPDATE addons SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0
-                         WHERE transport_url = ?1",
+                         WHERE transport_url = ?1 AND NOT (position IS ?2 AND enabled IS ?3
+                           AND updated_at IS ?4 AND dirty = 0)",
                         params![r.transport_url, r.position, r.enabled, r.updated_at],
                     )?;
                 }
@@ -1292,15 +1308,18 @@ impl Cloud {
         let since = crate::import::iso8601_secs(cursor)
             .map(|t| iso_from_secs(t - OVERLAP_SECS))
             .unwrap_or_else(|| cursor.to_owned());
-        let enc: String = url::form_urlencoded::byte_serialize(since.as_bytes()).collect();
+        let enc =
+            |t: &str| -> String { url::form_urlencoded::byte_serialize(t.as_bytes()).collect() };
+        // Keyset paging: each page starts at the newest `synced_at` read so far, skipping the
+        // rows already read at exactly that instant. Offsets over the whole range would shift
+        // (and skip a row) whenever another device writes while this one is paging.
+        let mut lower = format!("gt.{}", enc(&since));
+        let mut skip = 0usize;
         let mut last: Option<String> = None;
-        let mut offset = 0;
         loop {
-            // Fixed lower bound + total order + offset: rows sharing one timestamp (a whole
-            // pushed batch does) can't fall between two pages.
             let url = self.endpoint(&format!(
-                "rest/v1/{table}?select=*&synced_at=gt.{enc}&order=synced_at.asc,{order_keys}\
-                 &offset={offset}&limit={PAGE}"
+                "rest/v1/{table}?select=*&synced_at={lower}&order=synced_at.asc,{order_keys}\
+                 &offset={skip}&limit={PAGE}"
             ));
             let res = http
                 .get(&url)
@@ -1315,10 +1334,15 @@ impl Cloud {
             let page: Vec<Value> = res.json().await.map_err(|e| Error::http(url.clone(), e))?;
             let count = page.len();
             for v in page {
-                if let Some(at) = v.get("synced_at").and_then(Value::as_str)
-                    && last.as_deref().is_none_or(|l| at > l)
-                {
-                    last = Some(at.to_owned());
+                if let Some(at) = v.get("synced_at").and_then(Value::as_str) {
+                    match last.as_deref() {
+                        Some(l) if at == l => skip += 1,
+                        Some(l) if at < l => {}
+                        _ => {
+                            last = Some(at.to_owned());
+                            skip = 1;
+                        }
+                    }
                 }
                 match serde_json::from_value::<T>(v) {
                     Ok(row) => all.push(row),
@@ -1328,7 +1352,12 @@ impl Cloud {
             if count < PAGE {
                 break;
             }
-            offset += count;
+            // A full page all at one instant keeps the same lower bound and moves on by the
+            // offset alone.
+            match &last {
+                Some(l) => lower = format!("gte.{}", enc(l)),
+                None => break,
+            }
         }
         // Never move the cursor backwards (an overlap-only pull has nothing newer).
         let last = last.filter(|l| l.as_str() > cursor);
@@ -1598,6 +1627,11 @@ pub async fn sync_once(
     report.pushed = done.len();
     let st = store.lock().unwrap();
     st.mark_pushed(&done)?;
+    // Sent deletions older than the server keeps them (see the 20261216 migration).
+    st.conn.execute(
+        "DELETE FROM tombstones WHERE dirty = 0 AND deleted_at < ?1",
+        [now() - TOMBSTONE_DAYS * 86_400],
+    )?;
     Ok(SyncOutcome {
         report,
         install: st.pending_addons(&session.user_id)?,
@@ -1986,6 +2020,34 @@ mod tests {
         device.mark_pushed(&out).unwrap();
         assert!(device.outbox().unwrap().profiles.is_empty());
         assert_eq!(device.profiles().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn ties_follow_the_server_and_repeats_change_nothing() {
+        let st = Store::open_in_memory().unwrap();
+        let uid = st.uid_for_test(DEFAULT_PROFILE);
+        let row = |name: &str| LibraryRow {
+            profile_uid: uid.clone(),
+            meta_id: "tt1".into(),
+            meta_type: "movie".into(),
+            name: name.into(),
+            poster: None,
+            added_at: 100,
+            updated_at: 100,
+            deleted: false,
+        };
+        assert_eq!(st.apply_library(&[row("Ours")]).unwrap(), 1);
+        // Our own row coming back in the overlap: nothing to do, nothing to announce.
+        assert_eq!(st.apply_library(&[row("Ours")]).unwrap(), 0);
+        // Another device wrote the same instant and the server kept its copy: take it.
+        assert_eq!(st.apply_library(&[row("Theirs")]).unwrap(), 1);
+        assert_eq!(st.library(DEFAULT_PROFILE).unwrap()[0].name, "Theirs");
+        // A local change still to send keeps ours until the server settles it.
+        st.conn
+            .execute("UPDATE library SET name = 'Mine', dirty = 1", [])
+            .unwrap();
+        assert_eq!(st.apply_library(&[row("Theirs")]).unwrap(), 0);
+        assert_eq!(st.library(DEFAULT_PROFILE).unwrap()[0].name, "Mine");
     }
 
     #[test]

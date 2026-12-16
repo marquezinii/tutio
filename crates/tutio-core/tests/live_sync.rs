@@ -98,3 +98,99 @@ async fn account_and_sync_round_trip() {
     );
     result
 }
+
+/// A device reading a long history while another keeps rewriting its oldest rows gets every
+/// row: those rewrites move rows to the end of the cloud's order, which made offset paging
+/// skip the rows that slid into their place.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn paging_misses_nothing_while_another_device_writes() {
+    let (Ok(url), Ok(key)) = (
+        std::env::var("TUTIO_LIVE_URL"),
+        std::env::var("TUTIO_LIVE_KEY"),
+    ) else {
+        eprintln!("TUTIO_LIVE_URL / TUTIO_LIVE_KEY not set: skipping");
+        return;
+    };
+    let cloud = Cloud { url, anon_key: key };
+    let http = reqwest::Client::new();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let email = format!("tutio-paging-{nonce:x}@example.com");
+    let password = format!("pw-{nonce:x}-Live");
+    const ROWS: usize = 3_000;
+
+    let a = Mutex::new(Store::open_in_memory().unwrap());
+    let session = cloud
+        .sign_up(&http, &email, &password, "en")
+        .await
+        .expect("sign up");
+    {
+        let st = a.lock().unwrap();
+        let me = st.profiles().unwrap()[0].id;
+        for i in 0..ROWS {
+            st.add_to_library(me, &format!("tt{i:07}"), "movie", "Film", None)
+                .unwrap();
+        }
+    }
+    sync_once(&http, &cloud, &session, &a).await.expect("push");
+
+    let result = async {
+        // Device C holds the same rows and keeps rewriting the oldest ones.
+        let c = Mutex::new(Store::open_in_memory().unwrap());
+        sync_once(&http, &cloud, &session, &c)
+            .await
+            .expect("pull C");
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let writer = async {
+            let mut round = 0;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                {
+                    let st = c.lock().unwrap();
+                    let me = st.profiles().unwrap()[0].id;
+                    for i in 0..40 {
+                        st.add_to_library(
+                            me,
+                            &format!("tt{i:07}"),
+                            "movie",
+                            &format!("Film {round}"),
+                            None,
+                        )
+                        .unwrap();
+                    }
+                }
+                sync_once(&http, &cloud, &session, &c)
+                    .await
+                    .expect("push C");
+                round += 1;
+            }
+            round
+        };
+        let readers = async {
+            let mut counts = Vec::new();
+            for _ in 0..5 {
+                let b = Mutex::new(Store::open_in_memory().unwrap());
+                sync_once(&http, &cloud, &session, &b)
+                    .await
+                    .expect("pull B");
+                let st = b.lock().unwrap();
+                let me = st.profiles().unwrap()[0].id;
+                counts.push(st.library(me).unwrap().len());
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            counts
+        };
+        let (rounds, counts) = tokio::join!(writer, readers);
+        eprintln!("writer rounds: {rounds}, rows seen by each fresh device: {counts:?}");
+        assert!(counts.iter().all(|&n| n == ROWS), "{counts:?}");
+    }
+    .await;
+
+    cloud
+        .delete_account(&http, &session)
+        .await
+        .expect("delete account");
+    result
+}

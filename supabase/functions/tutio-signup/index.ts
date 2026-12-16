@@ -25,6 +25,20 @@ function clientIp(req: Request): string {
   return chain.at(-1) ?? "unknown";
 }
 
+// The network an address belongs to: IPv4 /24, IPv6 /64. Limits per network stop one host
+// with many addresses from using up the day's sign-ups for everyone.
+function network(ip: string): string {
+  if (ip.includes(".") && !ip.includes(":")) return ip.split(".").slice(0, 3).join(".") + ".0/24";
+  if (ip.includes(":")) {
+    const [head, tail = ""] = ip.split("::");
+    const left = head ? head.split(":") : [];
+    const right = tail ? tail.split(":") : [];
+    const groups = ip.includes("::") ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right] : left;
+    return groups.slice(0, 4).join(":") + "::/64";
+  }
+  return ip;
+}
+
 function reply(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), {
     status,
@@ -50,7 +64,7 @@ Deno.serve(async (req) => {
 
   // Throttle per client address and per day (see tutio_signup_allowed in the migration).
   const ip = clientIp(req);
-  const { data: allowed, error: limitError } = await admin.rpc("tutio_signup_allowed", { p_ip: ip });
+  const { data: allowed, error: limitError } = await admin.rpc("tutio_signup_allowed", { p_ip: ip, p_net: network(ip) });
   if (limitError) return reply(503, { code: "signup_failed" });
   if (!allowed) return reply(429, { code: "too_many_signups" });
 
