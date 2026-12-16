@@ -37,6 +37,8 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
 - Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n). Lint workflows
   with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
   (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.
+- A dependency added, removed or bumped (Cargo, the UI's pnpm deps, Android Gradle): regenerate
+  `node scripts/third-party-notices.mjs` (CI fails on a stale `THIRD_PARTY_NOTICES.md`).
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Deploys outside CI (ask the maintainer first)

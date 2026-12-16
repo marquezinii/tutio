@@ -457,6 +457,7 @@ export const en = {
   "settings.sourceCode": "Source code",
   "settings.reportBug": "Report a problem",
   "settings.whatsNew": "What's new",
+  "settings.notices": "Third-party notices",
   "shortcut.arrowsStep": "Back or forward {n} s",
   "shortcut.arrowsBig": "Back or forward 60 s",
   "home.newReleases": "New in {year}",

@@ -448,6 +448,7 @@ export default {
   "settings.sourceCode": "Quellcode",
   "settings.reportBug": "Problem melden",
   "settings.whatsNew": "Neuigkeiten",
+  "settings.notices": "Hinweise zu Drittanbietern",
   "shortcut.arrowsStep": "{n} s zurück oder vor",
   "shortcut.arrowsBig": "60 s zurück oder vor",
   "home.newReleases": "Neu in {year}",

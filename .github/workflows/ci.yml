@@ -50,6 +50,12 @@ jobs:
               - scripts/**
               - .github/**
               - site/**
+              # What THIRD_PARTY_NOTICES.md is generated from.
+              - THIRD_PARTY_NOTICES.md
+              - Cargo.lock
+              - pnpm-lock.yaml
+              - packages/ui/package.json
+              - apps/android/src-tauri/gen/android/app/build.gradle.kts
             shared: &shared
               - Cargo.toml
               - Cargo.lock
@@ -97,6 +103,17 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: node --test "scripts/*.test.mjs"
       - run: node site/build.mjs
+      # The notices list every crate and package the apps ship: regenerated, they must match.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/third-party-notices.mjs --check
       # actionlint at a fixed version, checked against its published SHA-256 before it runs.
       - name: actionlint
         env:

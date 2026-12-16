@@ -25,4 +25,6 @@ if ($Actual -ne $Sha256) { throw "Checksum mismatch for $Asset (got $Actual)" }
 
 & 7z e $Archive "libmpv-2.dll" "-o$Dest" -y | Out-Null
 if (-not (Test-Path $Dll)) { throw "libmpv-2.dll not found in archive" }
+# Keep the archive's licence texts next to the DLL: everything in lib/ ships with the app.
+& 7z e $Archive "-o$Dest" "-ir!*LICENSE*" "-ir!*COPYING*" -y | Out-Null
 Write-Host "libmpv ready: $Dll"
