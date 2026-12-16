@@ -49,22 +49,42 @@ create trigger watched_cap after insert on public.watched
 -- 2. A deleted profile takes its library, progress and watched rows with it. The app deletes
 --    them locally and only sends the profile's deletion marker, so on the server they stayed
 --    live for good: counted against the cap, downloaded and thrown away by every new device.
---    The rows get a deletion marker with the profile's stamp, unless one was changed later
---    (a deletion wins a tie, as everywhere else). Runs as the caller: row security applies.
+--    Every row of the profile gets a deletion marker, whatever its date (a device may have
+--    written one after the deletion, while the deleting device was offline): the app drops
+--    them all too. Runs as the caller: row security applies.
 create or replace function public.tutio_profile_cascade() returns trigger
 language plpgsql set search_path = '' as $$
 begin
-  update public.library set deleted = true, updated_at = new.updated_at
-    where user_id = new.user_id and profile_uid = new.uid and not deleted
-      and updated_at <= new.updated_at;
-  update public.progress set deleted = true, updated_at = new.updated_at
-    where user_id = new.user_id and profile_uid = new.uid and not deleted
-      and updated_at <= new.updated_at;
-  update public.watched set deleted = true, updated_at = new.updated_at
-    where user_id = new.user_id and profile_uid = new.uid and not deleted
-      and updated_at <= new.updated_at;
+  update public.library set deleted = true, updated_at = greatest(updated_at, new.updated_at)
+    where user_id = new.user_id and profile_uid = new.uid and not deleted;
+  update public.progress set deleted = true, updated_at = greatest(updated_at, new.updated_at)
+    where user_id = new.user_id and profile_uid = new.uid and not deleted;
+  update public.watched set deleted = true, updated_at = greatest(updated_at, new.updated_at)
+    where user_id = new.user_id and profile_uid = new.uid and not deleted;
   return null;
 end $$;
 
 create trigger profiles_cascade after insert or update of deleted on public.profiles
   for each row when (new.deleted) execute function public.tutio_profile_cascade();
+
+-- 3. A row that reaches the server for a profile it already holds as deleted (a device that
+--    wrote it between its pull and its push) is stored as deleted.
+create or replace function public.tutio_profile_gone() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if not new.deleted and exists (
+    select 1 from public.profiles
+    where user_id = new.user_id and uid = new.profile_uid and deleted
+  ) then
+    new.deleted := true;
+  end if;
+  return new;
+end $$;
+
+-- Named to sort before the <table>_touch triggers (BEFORE triggers run in name order).
+create trigger library_gone before insert or update on public.library
+  for each row execute function public.tutio_profile_gone();
+create trigger progress_gone before insert or update on public.progress
+  for each row execute function public.tutio_profile_gone();
+create trigger watched_gone before insert or update on public.watched
+  for each row execute function public.tutio_profile_gone();

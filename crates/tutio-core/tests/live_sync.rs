@@ -606,3 +606,80 @@ async fn a_push_near_the_cap_lands_quickly() {
     cloud.delete_account(&http, &session).await.expect("delete");
     result
 }
+
+/// A profile deleted on a device that was offline still takes rows another device wrote for it
+/// in the meantime (newer than the deletion), and rows that reach the server for a profile it
+/// already deleted arrive deleted. The app drops all of a deleted profile's rows whatever their
+/// dates; the server must not keep any of them live.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn rows_written_around_a_profile_deletion_go_too() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-orphan-{n:x}@example.com");
+    let password = format!("pw-{n:x}-Live");
+    let session = new_account(&cloud, &http, &email, &password).await;
+    let a = Mutex::new(Store::open_in_memory().unwrap());
+    let bia = a
+        .lock()
+        .unwrap()
+        .create_profile("Bia", "#8CA0C8", None)
+        .unwrap();
+    {
+        let st = a.lock().unwrap();
+        for i in 0..3_000 {
+            st.add_to_library(bia.id, &format!("tt{i:07}"), "movie", "Film", None)
+                .unwrap();
+        }
+    }
+    let result = async {
+        sync_once(&http, &cloud, &session, &a)
+            .await
+            .expect("push A");
+        // Device B has the profile too.
+        let b = Mutex::new(Store::open_in_memory().unwrap());
+        sync_once(&http, &cloud, &session, &b)
+            .await
+            .expect("pull B");
+        // A deletes the profile while offline; afterwards B saves one more film for it.
+        a.lock().unwrap().delete_profile(bia.id).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        {
+            let st = b.lock().unwrap();
+            let bid = st
+                .profiles()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.uid == bia.uid)
+                .unwrap()
+                .id;
+            st.add_to_library(bid, "tt9999999", "movie", "Later", None)
+                .unwrap();
+        }
+        sync_once(&http, &cloud, &session, &b)
+            .await
+            .expect("push B");
+        let t = Instant::now();
+        let out = sync_once(&http, &cloud, &session, &a)
+            .await
+            .expect("push A's deletion");
+        assert!(out.push_error.is_none(), "{:?}", out.push_error);
+        eprintln!("deleting a profile with 3,001 rows: {:?}", t.elapsed());
+        assert_eq!(
+            live_rows(&http, &cloud, &session, "library", &bia.uid).await,
+            0
+        );
+        // A row that arrives after the deletion (a device between its pull and its push).
+        push_library(&http, &cloud, &session, &bia.uid, 5_000, 5_001)
+            .await
+            .unwrap();
+        assert_eq!(
+            live_rows(&http, &cloud, &session, "library", &bia.uid).await,
+            0
+        );
+    }
+    .await;
+    cloud.delete_account(&http, &session).await.expect("delete");
+    result
+}
