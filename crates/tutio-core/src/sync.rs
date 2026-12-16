@@ -1156,8 +1156,10 @@ impl Cloud {
         .await
     }
 
+    /// Ends this device's session only. GoTrue's default (`global`) revokes every device's
+    /// session, so signing out on the PC used to sign the phone out too.
     pub async fn sign_out(&self, http: &reqwest::Client, s: &Session) {
-        let url = self.endpoint("auth/v1/logout");
+        let url = self.endpoint("auth/v1/logout?scope=local");
         let _ = http
             .post(&url)
             .header("apikey", &self.anon_key)
