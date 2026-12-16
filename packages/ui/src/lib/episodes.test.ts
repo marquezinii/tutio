@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FINISHED, nextEpisode, sortEpisodes } from "./episodes";
+import { FINISHED, nextEpisode, resumeEpisode, sortEpisodes } from "./episodes";
 import type { Video } from "./types";
 
 const ep = (season: number | null, episode: number | null): Video => ({ id: `tt1:${season}:${episode}`, season, episode });
@@ -22,5 +22,27 @@ describe("episodes", () => {
     expect(nextEpisode([ep(1, 1), ep(1, 2)], "tt1:1:2")).toBeUndefined();
     expect(nextEpisode([ep(1, 1)], "unknown")).toBeUndefined();
     expect(FINISHED).toBe(0.92);
+  });
+
+  // Some anime add-ons list episodes without seasons (kitsu ids): they still follow each other.
+  it("episodes_without_seasons_still_have_a_next", () => {
+    const kitsu = (n: number): Video => ({ id: `kitsu:42:${n}`, episode: n });
+    const videos = [kitsu(3), kitsu(1), kitsu(2)];
+    expect(nextEpisode(videos, "kitsu:42:1")?.id).toBe("kitsu:42:2");
+    expect(nextEpisode(videos, "kitsu:42:3")).toBeUndefined();
+    expect(resumeEpisode(videos, new Set(["kitsu:42:1"]))?.id).toBe("kitsu:42:2");
+  });
+
+  // Where the title page's Watch starts: after the last seen episode, skipping seen ones.
+  it("resume_starts_after_the_last_seen_episode", () => {
+    const videos = [ep(1, 1), ep(1, 2), ep(1, 3), ep(2, 1), ep(0, 1)];
+    expect(resumeEpisode(videos, new Set())?.id).toBe("tt1:1:1");
+    // Season 1 episode 3 marked, an early one never was: no going back to the start.
+    expect(resumeEpisode(videos, new Set(["tt1:1:3"]))?.id).toBe("tt1:2:1");
+    // A gap after the current one is skipped.
+    expect(resumeEpisode(videos, new Set(["tt1:1:1", "tt1:1:2"]))?.id).toBe("tt1:1:3");
+    // Everything seen: start over at S1 E1, not at the extra.
+    expect(resumeEpisode(videos, new Set(["tt1:1:1", "tt1:1:2", "tt1:1:3", "tt1:2:1"]))?.id).toBe("tt1:1:1");
+    expect(resumeEpisode([], new Set())).toBeUndefined();
   });
 });

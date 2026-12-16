@@ -2,7 +2,7 @@
   import { errorText, formatDate, locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
-  import { FINISHED, sortEpisodes } from "$lib/episodes";
+  import { FINISHED, resumeEpisode, sortEpisodes } from "$lib/episodes";
   import { calm } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -63,22 +63,10 @@
       ? sortEpisodes(meta.videos)
       : [],
   );
-  /**
-   * Episode "Watch" starts in automatic mode: the selected one, else the one after the last
-   * seen (someone who marked season 3 doesn't start over at S1 E1 because an early episode
-   * was never marked), else the first not yet seen. A finished series starts over at S1 E1
-   * rather than at an unwatched extra.
-   */
+  /** Episode "Watch" starts in automatic mode: the selected one, else where to resume. */
   const nextEpisode = $derived.by(() => {
     if (!meta || !isSeries) return null;
-    if (selected) return selected;
-    const main = ordered.filter((v) => (v.season ?? 0) > 0);
-    let last = -1;
-    main.forEach((v, i) => {
-      if (seen.has(v.id)) last = i;
-    });
-    const unseen = (v: Video) => !seen.has(v.id);
-    return main.slice(last + 1).find(unseen) ?? main.find(unseen) ?? main[0] ?? ordered.find(unseen) ?? ordered[0] ?? null;
+    return selected ?? resumeEpisode(meta.videos, seen) ?? null;
   });
   // The season tab was picked by hand: loading what was watched must not move it.
   let seasonPicked = false;

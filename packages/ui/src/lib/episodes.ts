@@ -11,9 +11,39 @@ export function sortEpisodes(videos: Video[]): Video[] {
   return [...videos].sort((a, b) => rank(a) - rank(b) || (a.episode ?? 0) - (b.episode ?? 0));
 }
 
-/** The episode after `currentId` in the series itself; extras never come next. */
+/**
+ * The series' own episodes in order, extras left out. Some add-ons (anime, kitsu ids) give no
+ * seasons at all: then every video is an episode.
+ */
+function seriesEpisodes(videos: Video[]): Video[] {
+  const sorted = sortEpisodes(videos);
+  const own = sorted.filter(main);
+  return own.length ? own : sorted;
+}
+
+/**
+ * What the player offers after `currentId`: the episode right after it in the series; extras
+ * never come next. Seen marks don't matter here (someone rewatching keeps going in order).
+ */
 export function nextEpisode(videos: Video[], currentId: string): Video | undefined {
-  const ordered = sortEpisodes(videos).filter(main);
+  const ordered = seriesEpisodes(videos);
   const i = ordered.findIndex((v) => v.id === currentId);
   return i >= 0 ? ordered[i + 1] : undefined;
+}
+
+/**
+ * Where the title page's Watch starts: the first unseen episode after the last seen one
+ * (someone who marked season 3 doesn't start over at S1 E1 because an early episode was never
+ * marked), else the first unseen one; a finished series starts over at S1 E1 rather than at an
+ * unwatched extra.
+ */
+export function resumeEpisode(videos: Video[], seen: Set<string>): Video | undefined {
+  const all = sortEpisodes(videos);
+  const own = seriesEpisodes(videos);
+  const unseen = (v: Video) => !seen.has(v.id);
+  let last = -1;
+  own.forEach((v, i) => {
+    if (seen.has(v.id)) last = i;
+  });
+  return own.slice(last + 1).find(unseen) ?? own.find(unseen) ?? own[0] ?? all.find(unseen) ?? all[0];
 }
