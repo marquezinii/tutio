@@ -1113,6 +1113,16 @@ fn auth_error(body: &str) -> Error {
     Error::Invalid(msg)
 }
 
+/// What a sign-up request led to.
+#[derive(Debug)]
+pub enum SignUp {
+    /// A code was emailed (or, for an address that already has an account, nothing was, and
+    /// the answer is the same): `confirm_sign_up` with it finishes the account.
+    CodeSent,
+    /// Older servers create the account at once: already signed in.
+    SignedIn(Session),
+}
+
 fn session_from(url: &str, body: &str) -> Result<Session> {
     let t: TokenResponse =
         serde_json::from_str(body).map_err(|e| Error::Parse(url.to_owned(), e))?;
@@ -1151,15 +1161,17 @@ impl Cloud {
         session_from(&url, &text)
     }
 
-    /// Create an account through the `tutio-signup` Edge Function (it confirms the address
-    /// server-side, so sign-up works without an email provider), then sign in.
+    /// Start an account through the `tutio-signup` Edge Function. It emails a code (see
+    /// `confirm_sign_up`) and answers the same whether or not the address already has an
+    /// account. Servers from before the code step create the account at once; then this signs
+    /// in and returns the session.
     pub async fn sign_up(
         &self,
         http: &reqwest::Client,
         email: &str,
         password: &str,
         locale: &str,
-    ) -> Result<Session> {
+    ) -> Result<SignUp> {
         let url = self.endpoint("functions/v1/tutio-signup");
         let res = http
             .post(&url)
@@ -1169,11 +1181,47 @@ impl Cloud {
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
+        let status = res.status();
+        let text = res.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(auth_error(&text));
+        }
+        let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if answer.get("confirm").and_then(Value::as_bool) == Some(true) {
+            return Ok(SignUp::CodeSent);
+        }
+        Ok(SignUp::SignedIn(self.sign_in(http, email, password).await?))
+    }
+
+    /// Finish a sign-up with the emailed code: signs in and sets the chosen password.
+    pub async fn confirm_sign_up(
+        &self,
+        http: &reqwest::Client,
+        email: &str,
+        code: &str,
+        password: &str,
+    ) -> Result<Session> {
+        let session = self.verify_code(http, email, code.trim(), "invite").await?;
+        // The sign-up function sets the first password (the user endpoint would email
+        // "your password was changed" to a brand-new account).
+        let url = self.endpoint("functions/v1/tutio-signup");
+        let res = http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .bearer_auth(&self.anon_key)
+            .json(&serde_json::json!({
+                "action": "finish",
+                "access_token": session.access_token,
+                "password": password,
+            }))
+            .send()
+            .await
+            .map_err(|e| Error::http(url.clone(), e))?;
         if !res.status().is_success() {
             let text = res.text().await.unwrap_or_default();
             return Err(auth_error(&text));
         }
-        self.sign_in(http, email, password).await
+        Ok(session)
     }
 
     pub async fn sign_in(
@@ -1219,12 +1267,22 @@ impl Cloud {
         let session = self
             .verify_code(http, email, code.trim(), "recovery")
             .await?;
+        self.set_password(http, &session, new_password).await?;
+        Ok(session)
+    }
+
+    async fn set_password(
+        &self,
+        http: &reqwest::Client,
+        s: &Session,
+        password: &str,
+    ) -> Result<()> {
         let url = self.endpoint("auth/v1/user");
         let res = http
             .put(&url)
             .header("apikey", &self.anon_key)
-            .bearer_auth(&session.access_token)
-            .json(&serde_json::json!({ "password": new_password }))
+            .bearer_auth(&s.access_token)
+            .json(&serde_json::json!({ "password": password }))
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
@@ -1235,7 +1293,7 @@ impl Cloud {
                 return Err(auth_error(&text));
             }
         }
-        Ok(session)
+        Ok(())
     }
 
     /// Remember the app language on the account, so emails arrive in it. Best effort.

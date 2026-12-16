@@ -5,10 +5,11 @@
   import type { SyncInfo } from "$lib/types";
   import Icon from "./Icon.svelte";
   import LegalNote from "./LegalNote.svelte";
+  import ConfirmSignUp from "./ConfirmSignUp.svelte";
   import ResetPassword from "./ResetPassword.svelte";
 
   let info = $state<SyncInfo | null>(null);
-  let mode = $state<"signIn" | "signUp" | "reset">("signIn");
+  let mode = $state<"signIn" | "signUp" | "reset" | "confirm">("signIn");
   let email = $state("");
   let password = $state("");
   let busy = $state(false);
@@ -38,7 +39,17 @@
     busy = true;
     error = null;
     try {
-      info = mode === "signIn" ? await api.syncSignIn(email, password) : await api.syncSignUp(email, password);
+      if (mode === "signUp") {
+        const signedIn = await api.syncSignUp(email, password);
+        // A code was emailed: the account is made once it's typed in (the password waits).
+        if (!signedIn) {
+          mode = "confirm";
+          return;
+        }
+        info = signedIn;
+      } else {
+        info = await api.syncSignIn(email, password);
+      }
       password = "";
       // Whoever has an account comes back to sign in, not to create another one.
       mode = "signIn";
@@ -153,6 +164,18 @@
         <Icon name="trash" size={14} />{armed ? t("sync.confirmDelete") : t("sync.deleteAccount")}
       </button>
     </div>
+  {:else if info && mode === "confirm"}
+    <ConfirmSignUp
+      {email}
+      {password}
+      ondone={async () => {
+        password = "";
+        mode = "signIn";
+        await refresh();
+        await loadProfiles();
+      }}
+      onback={() => ((mode = "signUp"), (error = null))}
+    />
   {:else if info && mode === "reset"}
     <ResetPassword
       bind:email

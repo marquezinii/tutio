@@ -1,10 +1,19 @@
-// Creates a Tutio account with the address already confirmed, so sign-up works without
-// an email provider (Supabase's built-in mailer only reaches the project's own team).
-// The app then signs in with the normal password grant.
+// Starts a Tutio account: emails a one-time code (Supabase's invite email, branded in
+// supabase/templates/invite.html) that the app trades for a session, then sets the password,
+// the same way "forgot password" works. Direct sign-ups stay off; accounts come only from here.
 //
-// Trade-off: without email confirmation an address can be registered by someone who doesn't
-// own it. Once the project has a real SMTP provider, switch the app to the standard
-// `auth/v1/signup` flow with confirmation and retire this function.
+// The answer never says whether the address already has an account (that would let anyone
+// check which emails use Tutio): a taken address gets the same "code sent" answer, after the
+// same minimum time, and simply no email. The app tells people who already have an account to
+// sign in or reset their password instead.
+//
+// The password is set here once the code is in ({ action: "finish" }), not through the user
+// endpoint: that one emails "your password was changed", which a brand-new account shouldn't get.
+// Only an account still finishing its sign-up (a flag in app_metadata, which users can't edit)
+// may do it; later changes go through the normal, notified path.
+//
+// Needs a real SMTP provider (the built-in mailer only reaches the project's team). The app
+// also understands the old answer ({ ok: true } without `confirm`, account ready to sign in).
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -71,6 +80,14 @@ function network(raw: string): string {
   return g.slice(0, 4).join(":") + "::/64";
 }
 
+// Sending an email takes longer than finding the address taken: answer no sooner than this
+// (plus a little noise), so the time it takes says nothing either.
+const MIN_MS = 2500;
+async function settle(started: number) {
+  const wait = MIN_MS + Math.random() * 500 - (Date.now() - started);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+}
+
 function reply(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), {
     status,
@@ -78,21 +95,40 @@ function reply(status: number, body: Record<string, unknown>) {
   });
 }
 
+/** Sets the first password of an account that has just typed its code. */
+async function finish(accessToken: string, password: string) {
+  const { data, error } = await admin.auth.getUser(accessToken);
+  const user = data?.user;
+  if (error || !user) return reply(401, { code: "sync_code_invalid" });
+  if (user.app_metadata?.signup_pending !== true) return reply(409, { code: "signup_done" });
+  const { error: updateError } = await admin.auth.admin.updateUserById(user.id, {
+    password,
+    app_metadata: { signup_pending: false },
+  });
+  if (updateError) return reply(400, { code: "signup_failed" });
+  return reply(200, { ok: true });
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return reply(405, { code: "method_not_allowed" });
   let email = "";
   let password = "";
   let locale = "en";
+  let action = "";
+  let accessToken = "";
   try {
     const body = await req.json();
+    action = String(body.action ?? "");
+    accessToken = String(body.access_token ?? "");
     email = String(body.email ?? "").trim().toLowerCase();
     password = String(body.password ?? "");
     if (LOCALES.has(String(body.locale))) locale = String(body.locale);
   } catch {
     return reply(400, { code: "bad_request" });
   }
-  if (!EMAIL.test(email) || email.length > 254) return reply(400, { code: "invalid_email" });
   if (password.length < 8 || password.length > 128) return reply(400, { code: "weak_password" });
+  if (action === "finish") return finish(accessToken, password);
+  if (!EMAIL.test(email) || email.length > 254) return reply(400, { code: "invalid_email" });
 
   // Throttle per client address and per day (see tutio_signup_allowed in the migration).
   const ip = clientIp(req);
@@ -100,15 +136,21 @@ Deno.serve(async (req) => {
   if (limitError) return reply(503, { code: "signup_failed" });
   if (!allowed) return reply(429, { code: "too_many_signups" });
 
-  const { error } = await admin.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: { locale },
-  });
-  if (error) {
-    const taken = /already|exists|registered/i.test(error.message);
-    return reply(taken ? 409 : 400, { code: taken ? "email_exists" : "signup_failed" });
+  // From here on every outcome looks the same from outside, timing included.
+  const started = Date.now();
+  const { data: invited, error } = await admin.auth.admin.inviteUserByEmail(email, { data: { locale } });
+  if (invited?.user) {
+    await admin.auth.admin.updateUserById(invited.user.id, { app_metadata: { signup_pending: true } });
   }
-  return reply(200, { ok: true });
+  if (error) {
+    // A taken address lands here, and so does a failure to send; neither is shown, but a
+    // failure that isn't about the address is logged for the project.
+    if (!/already|exists|registered/i.test(error.message)) console.error("invite failed:", error.message);
+    if ((error as { status?: number }).status && (error as { status: number }).status >= 500) {
+      await settle(started);
+      return reply(503, { code: "signup_failed" });
+    }
+  }
+  await settle(started);
+  return reply(200, { ok: true, confirm: true });
 });

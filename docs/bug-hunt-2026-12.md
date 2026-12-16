@@ -22,7 +22,7 @@ and ships with the next release. Two server-side pieces are ready but **not depl
 | Joining an empty account repeated on every sync and could drop the device's profile | Joining is recorded once it succeeds (`7b10b1a`) |
 | A remote delete of a device's only profile was ignored | New profiles from the same pull land first; with none, the profile stays and goes back to the account newer than the deletion (`7b10b1a`) |
 | One sender could use up the day's global sign-ups | Limits per network (IPv4 /24, IPv6 /64) on top of per address; the global cap stays at 500 a day (`598e9d7`, `7b10b1a`, function below) |
-| Sign-up answers 409 for a taken email | Kept for now (Felipe's call to revisit): without email confirmation, "taken" is what tells a person to sign in instead. The limits make checking emails in bulk slow: per address and per network they rely on the address the platform reports (`cf-connecting-ip`, else the proxy's entry in `X-Forwarded-For`), and the global cap of 500 a day bounds the rest |
+| Sign-up answered 409 for a taken email (anyone could check which emails use Tutio) | Sign-up emails a code and answers the same for a taken address, after the same minimum time, sending it nothing; the account exists only once the code is typed. The app's code screen tells people who already have an account to sign in or reset instead. The first password is set by the sign-up function, so a new account gets no "password changed" email. Live test on the local stack (`signing_up_never_tells_whether_an_address_is_taken`) |
 
 ## Desktop, release and security
 
@@ -71,4 +71,11 @@ and ships with the next release. Two server-side pieces are ready but **not depl
   stack. Deploy the migration first (`npx supabase db push`), then the function
   (`npx supabase functions deploy tutio-signup`), which calls the migration's new limit check.
   The apps don't depend on either.
+- **Sign-up by emailed code:** the new `tutio-signup` and the `invite` email template
+  (`supabase/templates/invite.html`, in `config.jsonc`). It needs a real SMTP provider in
+  production first (Resend, once tutio.tv exists): Supabase's built-in mailer only reaches the
+  project's team. Order: release the apps (they understand both the old and the new answer),
+  turn on SMTP, push the auth config (`npx supabase config push`), then deploy the function.
+  App versions from before this change can't finish a sign-up against the new function, but
+  installed apps update themselves first.
 - **Site:** `site/worker.js`. Deploy with `npx wrangler deploy` in `site/`.

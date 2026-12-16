@@ -259,6 +259,8 @@ export const en = {
   "reset.resend": "Send another code",
   "reset.resent": "New code sent.",
   "reset.back": "Back to sign in",
+  "signup.sentTo": "We sent a code to {email} to finish your account. It's valid for one hour; check the spam folder too.",
+  "signup.already": "Already have an account with this email? Then no code is sent: sign in, or use “Forgot your password?”.",
   "sync.title": "Account and sync",
   "sync.text": "Optional. Sign in to keep where you stopped, your library and profiles in step across your devices. Tutio works fully without an account.",
   "sync.unavailable": "Cloud sync isn't set up in this build yet. You can still use a backup file to move your data.",

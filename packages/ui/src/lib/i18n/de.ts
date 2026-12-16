@@ -251,6 +251,8 @@ export default {
   "reset.resend": "Neuen Code senden",
   "reset.resent": "Neuer Code gesendet.",
   "reset.back": "Zurück zur Anmeldung",
+  "signup.sentTo": "Wir haben einen Code an {email} geschickt, um dein Konto fertigzustellen. Er gilt eine Stunde; schau auch im Spam-Ordner nach.",
+  "signup.already": "Du hast schon ein Konto mit dieser E-Mail? Dann kommt kein Code: Melde dich an oder nutze „Passwort vergessen?“.",
   "sync.title": "Konto und Synchronisierung",
   "sync.text": "Optional. Melde dich an, damit Fortschritt, Mediathek und Profile auf all deinen Geräten gleich bleiben. Tutio funktioniert vollständig ohne Konto.",
   "sync.unavailable": "Die Cloud-Synchronisierung ist in dieser Version noch nicht eingerichtet. Du kannst deine Daten per Backup-Datei übertragen.",

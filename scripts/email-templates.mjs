@@ -6,6 +6,39 @@ import { writeFileSync } from "node:fs";
 const LANGS = ["pt-BR", "es", "fr", "de"]; // English is the fallback branch
 
 const COPY = {
+  // Sign-up: the account is created only once this code is typed in the app.
+  invite: {
+    en: {
+      title: "Your code to create your Tutio account",
+      intro: "Someone (hopefully you) is creating a Tutio account with {{ .Email }}. Type this code in the app to finish:",
+      expiry: "The code works for one hour.",
+      ignore: "Didn't ask for it? Ignore this email: no account is created without the code.",
+    },
+    "pt-BR": {
+      title: "Seu código para criar a conta do Tutio",
+      intro: "Alguém (esperamos que você) está criando uma conta do Tutio com {{ .Email }}. Digite este código no app para concluir:",
+      expiry: "O código vale por uma hora.",
+      ignore: "Não foi você? Ignore este e-mail: nenhuma conta é criada sem o código.",
+    },
+    es: {
+      title: "Tu código para crear tu cuenta de Tutio",
+      intro: "Alguien (esperamos que tú) está creando una cuenta de Tutio con {{ .Email }}. Escribe este código en la app para terminar:",
+      expiry: "El código vale por una hora.",
+      ignore: "¿No lo pediste? Ignora este correo: no se crea ninguna cuenta sin el código.",
+    },
+    fr: {
+      title: "Votre code pour créer votre compte Tutio",
+      intro: "Quelqu'un (vous, espérons-le) crée un compte Tutio avec {{ .Email }}. Saisissez ce code dans l'application pour terminer :",
+      expiry: "Le code est valable une heure.",
+      ignore: "Ce n'était pas vous ? Ignorez cet e-mail : aucun compte n'est créé sans le code.",
+    },
+    de: {
+      title: "Dein Code für dein Tutio-Konto",
+      intro: "Jemand (hoffentlich du) erstellt ein Tutio-Konto mit {{ .Email }}. Gib diesen Code in der App ein, um fertig zu werden:",
+      expiry: "Der Code gilt eine Stunde.",
+      ignore: "Das warst nicht du? Ignoriere diese E-Mail: Ohne den Code wird kein Konto erstellt.",
+    },
+  },
   recovery: {
     en: {
       title: "Your code to set a new password",
@@ -117,6 +150,7 @@ function build(kind, withCode) {
 `;
 }
 
+writeFileSync("supabase/templates/invite.html", build("invite", true));
 writeFileSync("supabase/templates/recovery.html", build("recovery", true));
 writeFileSync("supabase/templates/password_changed.html", build("password_changed", false));
 console.log("supabase/templates: recovery.html, password_changed.html");

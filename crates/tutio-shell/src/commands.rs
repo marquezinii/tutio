@@ -1707,11 +1707,51 @@ async fn start_session(
     Ok(sync_status(state.clone()))
 }
 
+/// Start an account. `None`: a code was emailed, finish with `sync_confirm_sign_up` (the
+/// answer is the same when the address already has an account, and then no email comes).
+/// `Some`: an older server made the account at once and this device is signed in.
 #[tauri::command]
 pub async fn sync_sign_up(
     app: AppHandle,
     state: Shared<'_>,
     email: String,
+    password: String,
+    locale: Option<String>,
+) -> CmdResult<Option<SyncInfo>> {
+    if password.chars().count() < 8 {
+        return Err("sync_weak_password".into());
+    }
+    let cloud = state
+        .cloud
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("sync_unavailable")?;
+    let http = state.client.http().clone();
+    let started = cloud
+        .sign_up(
+            &http,
+            email.trim(),
+            &password,
+            locale.as_deref().unwrap_or("en"),
+        )
+        .await
+        .map_err(err)?;
+    match started {
+        tutio_core::sync::SignUp::CodeSent => Ok(None),
+        tutio_core::sync::SignUp::SignedIn(session) => {
+            start_session(&app, &state, session, None).await.map(Some)
+        }
+    }
+}
+
+/// Finish an account with the emailed code and the password chosen at sign-up.
+#[tauri::command]
+pub async fn sync_confirm_sign_up(
+    app: AppHandle,
+    state: Shared<'_>,
+    email: String,
+    code: String,
     password: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
@@ -1723,15 +1763,10 @@ pub async fn sync_sign_up(
         .ok_or("sync_unavailable")?;
     let http = state.client.http().clone();
     let session = cloud
-        .sign_up(
-            &http,
-            email.trim(),
-            &password,
-            locale.as_deref().unwrap_or("en"),
-        )
+        .confirm_sign_up(&http, email.trim(), &code, &password)
         .await
         .map_err(err)?;
-    start_session(&app, &state, session, None).await
+    start_session(&app, &state, session, locale.as_deref()).await
 }
 
 #[tauri::command]

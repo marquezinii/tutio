@@ -251,6 +251,8 @@ export default {
   "reset.resend": "Envoyer un autre code",
   "reset.resent": "Nouveau code envoyé.",
   "reset.back": "Retour à la connexion",
+  "signup.sentTo": "Nous avons envoyé un code à {email} pour terminer votre compte. Il est valable une heure ; regardez aussi dans les spams.",
+  "signup.already": "Vous avez déjà un compte avec cet e-mail ? Alors aucun code n'est envoyé : connectez-vous, ou utilisez « Mot de passe oublié ? ».",
   "sync.title": "Compte et synchronisation",
   "sync.text": "Facultatif. Connectez-vous pour retrouver où vous en étiez, votre bibliothèque et vos profils sur tous vos appareils. Tutio fonctionne entièrement sans compte.",
   "sync.unavailable": "La synchronisation n'est pas encore configurée dans cette version. Vous pouvez utiliser une sauvegarde pour transférer vos données.",

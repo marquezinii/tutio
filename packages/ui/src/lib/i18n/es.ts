@@ -251,6 +251,8 @@ export default {
   "reset.resend": "Enviar otro código",
   "reset.resent": "Código nuevo enviado.",
   "reset.back": "Volver a iniciar sesión",
+  "signup.sentTo": "Enviamos un código a {email} para terminar tu cuenta. Vale por una hora; revisa también la carpeta de spam.",
+  "signup.already": "¿Ya tienes una cuenta con este correo? Entonces no se envía ningún código: inicia sesión o usa “¿Olvidaste tu contraseña?”.",
   "sync.title": "Cuenta y sincronización",
   "sync.text": "Opcional. Inicia sesión para mantener dónde te quedaste, tu biblioteca y tus perfiles iguales en todos tus dispositivos. Tutio funciona completo sin cuenta.",
   "sync.unavailable": "La sincronización en la nube aún no está configurada en esta versión. Puedes usar una copia de seguridad para mover tus datos.",

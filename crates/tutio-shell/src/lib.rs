@@ -90,6 +90,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::open_link,
             commands::sync_status,
             commands::sync_sign_up,
+            commands::sync_confirm_sign_up,
             commands::sync_sign_in,
             commands::sync_request_reset,
             commands::sync_reset_password,

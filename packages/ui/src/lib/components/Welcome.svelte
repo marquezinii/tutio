@@ -5,6 +5,7 @@
   import { loadProfiles } from "$lib/session.svelte";
   import type { CatalogRef, MetaPreview } from "$lib/types";
   import LegalNote from "./LegalNote.svelte";
+  import ConfirmSignUp from "./ConfirmSignUp.svelte";
   import ResetPassword from "./ResetPassword.svelte";
 
   /**
@@ -14,7 +15,7 @@
   let { ondone }: { ondone: () => void } = $props();
 
   let available = $state(true);
-  let step = $state<"choose" | "signIn" | "signUp" | "reset">("choose");
+  let step = $state<"choose" | "signIn" | "signUp" | "reset" | "confirm">("choose");
   let email = $state("");
   let password = $state("");
   let busy = $state(false);
@@ -67,7 +68,11 @@
     error = null;
     try {
       if (step === "signIn") await api.syncSignIn(email, password);
-      else await api.syncSignUp(email, password);
+      else if (!(await api.syncSignUp(email, password))) {
+        // A code was emailed: the account is made once it's typed in.
+        step = "confirm";
+        return;
+      }
       password = "";
       // The account may bring profiles from another computer ("who's watching?" follows).
       await loadProfiles();
@@ -108,6 +113,20 @@
       {/if}
 
       <button class="link import" onclick={() => finish("/import")}>{t("welcome.import")}</button>
+    {:else if step === "confirm"}
+      <h1 id="welcome-title">{t("welcome.createTitle")}</h1>
+      <div class="reset">
+        <ConfirmSignUp
+          {email}
+          {password}
+          ondone={async () => {
+            password = "";
+            await loadProfiles();
+            await finish();
+          }}
+          onback={() => ((step = "signUp"), (error = null))}
+        />
+      </div>
     {:else if step === "reset"}
       <h1 id="welcome-title">{t("reset.title")}</h1>
       <div class="reset">

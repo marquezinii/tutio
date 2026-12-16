@@ -111,8 +111,11 @@ export const api = {
   saveHomePrefs: (p: HomePrefs) => invoke<void>("setting_set", { key: "home", value: JSON.stringify(p) }),
 
   syncStatus: () => invoke<SyncInfo>("sync_status"),
+  /** `null`: a code was emailed, finish with syncConfirmSignUp. Older servers sign in at once. */
   syncSignUp: (email: string, password: string) =>
-    invoke<SyncInfo>("sync_sign_up", { email, password, locale: locale() }),
+    invoke<SyncInfo | null>("sync_sign_up", { email, password, locale: locale() }),
+  syncConfirmSignUp: (email: string, code: string, password: string) =>
+    invoke<SyncInfo>("sync_confirm_sign_up", { email, code, password, locale: locale() }),
   syncSignIn: (email: string, password: string) =>
     invoke<SyncInfo>("sync_sign_in", { email, password, locale: locale() }),
   syncRequestReset: (email: string) => invoke<void>("sync_request_reset", { email }),

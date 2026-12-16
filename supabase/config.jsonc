@@ -287,6 +287,10 @@
       // Branded templates, one file per email with every app language inside (built by
       // scripts/email-templates.mjs; the language comes from user_metadata.locale).
       "template": {
+        "invite": {
+          "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Seu código do Tutio: {{ .Token }}{{ else if eq $l \"es\" }}Tu código de Tutio: {{ .Token }}{{ else if eq $l \"fr\" }}Votre code Tutio : {{ .Token }}{{ else if eq $l \"de\" }}Dein Tutio-Code: {{ .Token }}{{ else }}Your Tutio code: {{ .Token }}{{ end }}",
+          "content_path": "./supabase/templates/invite.html"
+        },
         "recovery": {
           "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Seu código do Tutio: {{ .Token }}{{ else if eq $l \"es\" }}Tu código de Tutio: {{ .Token }}{{ else if eq $l \"fr\" }}Votre code Tutio : {{ .Token }}{{ else if eq $l \"de\" }}Dein Tutio-Code: {{ .Token }}{{ else }}Your Tutio code: {{ .Token }}{{ end }}",
           "content_path": "./supabase/templates/recovery.html"
