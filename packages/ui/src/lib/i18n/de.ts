@@ -77,11 +77,13 @@ export default {
   "detail.pickEpisode": "Wähle eine Folge, um zu sehen, wo du sie ansehen kannst.",
   "detail.addonFailed": "Dieses Add-on hat nicht geantwortet: {error}",
   "detail.noSources": "Keines deiner Add-ons hat Quellen für diesen Titel.",
+  "detail.sourcesFailed": "Keines deiner Add-ons hat geantwortet. Prüfe deine Verbindung und öffne den Titel erneut.",
   "detail.manageAddons": "Add-ons verwalten",
 
   "search.placeholder": "Filme, Serien, Personen…",
   "search.hint": "Gib den Namen eines Films oder einer Serie ein. Die Suche fragt alle installierten Katalog-Add-ons ab.",
   "search.none": "Keine Treffer für „{q}“. Prüfe die Schreibweise oder versuche einen anderen Namen.",
+  "search.failed": "Deine Add-ons waren nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
 
   "library.title": "Mediathek",
   "library.all": "Alle",

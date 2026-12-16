@@ -3,22 +3,25 @@
 
   // Kept at module level so coming back from a title keeps the query and results; per profile,
   // so the next person doesn't find the last one's search.
-  const memo = { profile: 0, query: "", rows: [] as { catalog: CatalogRef; items: MetaPreview[] }[], searched: false };
+  const memo = { profile: 0, query: "", rows: [] as { catalog: CatalogRef; items: MetaPreview[] }[], searched: false, failed: false };
 </script>
 
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
+  import { outcome } from "$lib/outcome";
   import Icon from "$lib/components/Icon.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import { typeLabel } from "$lib/playback.svelte";
   import { session } from "$lib/session.svelte";
 
-  if (memo.profile !== session.active) Object.assign(memo, { profile: session.active, query: "", rows: [], searched: false });
+  if (memo.profile !== session.active) Object.assign(memo, { profile: session.active, query: "", rows: [], searched: false, failed: false });
   let query = $state(memo.query);
   let rows = $state(memo.rows);
   let busy = $state(false);
   let searched = $state(memo.searched);
+  // Every add-on failed (or the search itself did): not the same as "nothing found".
+  let failed = $state(memo.failed);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let input: HTMLInputElement;
@@ -75,9 +78,10 @@
       return;
     }
     busy = true;
-    const res = await api.search(q).catch(() => []);
+    const res = await api.search(q).catch(() => null);
     if (mine !== seq) return; // a newer search started meanwhile
-    rows = memo.rows = res
+    failed = memo.failed = res === null || outcome(res.map((r) => r.result)) === "failed";
+    rows = memo.rows = (res ?? [])
       .filter((r) => r.result.status === "ok" && r.result.data.length > 0)
       .map((r) => ({ catalog: r.catalog, items: r.result.status === "ok" ? r.result.data : [] }));
     busy = false;
@@ -133,7 +137,7 @@
   {:else if !searched && !busy}
     <p class="muted hint">{t("search.hint")}</p>
   {:else if searched && !busy && rows.length === 0}
-    <p class="muted hint">{t("search.none", { q: query.trim() })}</p>
+    <p class="muted hint" role="status">{failed ? t("search.failed") : t("search.none", { q: query.trim() })}</p>
   {/if}
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

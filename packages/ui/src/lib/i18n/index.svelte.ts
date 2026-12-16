@@ -67,7 +67,11 @@ export function errorText(e: unknown): string {
   return key && key in en ? t(key) : raw;
 }
 
-/** `Intl` date in the current language. */
+/**
+ * `Intl` date in the current language. Add-ons send release days as midnight UTC, which
+ * west of Greenwich is still the evening before: those are shown as the day they name.
+ */
 export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions) {
-  return new Date(iso).toLocaleDateString(state.locale, opts);
+  const dayOnly = /T00:00(:00(\.0+)?)?(Z|[+-]00:?00)$/.test(iso) || /^\d{4}-\d{2}-\d{2}$/.test(iso);
+  return new Date(iso).toLocaleDateString(state.locale, dayOnly ? { ...opts, timeZone: "UTC" } : opts);
 }

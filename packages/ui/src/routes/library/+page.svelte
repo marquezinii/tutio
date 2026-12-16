@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
+  import { locale, t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
   import Icon from "$lib/components/Icon.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
@@ -29,7 +29,7 @@
   const ORDER = ["movie", "series", "anime", "channel", "tv"];
   const rank = (type: string) => (ORDER.includes(type) ? ORDER.indexOf(type) : 99);
   const kinds = $derived([...new Set((items ?? []).map((i) => i.metaType))].sort((a, b) => rank(a) - rank(b)));
-  const collator = $derived(new Intl.Collator(undefined, { sensitivity: "base", numeric: true }));
+  const collator = $derived(new Intl.Collator(locale(), { sensitivity: "base", numeric: true }));
   const shown = $derived.by(() => {
     const q = query.trim().toLocaleLowerCase();
     const list = (items ?? []).filter(

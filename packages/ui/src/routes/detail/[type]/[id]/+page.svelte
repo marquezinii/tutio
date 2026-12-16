@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { errorText, formatDate, t } from "$lib/i18n/index.svelte";
+  import { errorText, formatDate, locale, t } from "$lib/i18n/index.svelte";
+  import { genreLabel } from "$lib/genres";
+  import { outcome } from "$lib/outcome";
+  import { calm } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "$lib/api";
@@ -49,6 +52,9 @@
   const episodes = $derived(meta ? meta.videos.filter((v) => (v.season ?? 0) === season) : []);
   const isSeries = $derived(!!meta && meta.videos.length > 0 && type !== "movie");
   const streamCount = $derived(groups.reduce((n, g) => n + g.streams.length, 0));
+  const sourcesFailed = $derived(
+    outcome(groups.map((g) => (g.error ? { status: "err" as const } : { status: "ok" as const, data: g.streams }))) === "failed",
+  );
   const year = $derived(meta?.releaseInfo?.split(/[–-]/)[0]);
   /** Episodes in watching order: seasons 1, 2…, extras (season 0) last. */
   const ordered = $derived(
@@ -184,7 +190,7 @@
       const first = episodes[0] ?? meta.videos[0];
       if (first) selectEpisode(first);
     }
-    sourcesEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+    sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" });
   }
 
   function openManual() {
@@ -192,7 +198,7 @@
     manualOpen = true;
     if (!isSeries) loadStreams(meta.id);
     else if (selected) loadStreams(selected.id);
-    requestAnimationFrame(() => sourcesEl?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    requestAnimationFrame(() => sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" }));
   }
 
   function play(stream: Stream, addonUrl?: string, addonName?: string) {
@@ -334,7 +340,7 @@
           {#if meta.runtime}<span>{meta.runtime}</span>{/if}
           <span class="kind">{typeLabelOne(type)}</span>
         </div>
-        {#if meta.genres.length}<p class="genres">{meta.genres.slice(0, 4).join(", ")}</p>{/if}
+        {#if meta.genres.length}<p class="genres">{meta.genres.slice(0, 4).map((g) => genreLabel(g, locale())).join(", ")}</p>{/if}
         {#if meta.description}<p class="desc">{meta.description}</p>{/if}
         <div class="actions">
           {#if resumable}
@@ -476,7 +482,7 @@
               <div class="stream-ph skeleton"></div>
             {:else if streamCount === 0}
               <div class="empty">
-                <p>{t("detail.noSources")}</p>
+                <p role="status">{sourcesFailed ? t("detail.sourcesFailed") : t("detail.noSources")}</p>
                 <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
               </div>
             {/if}

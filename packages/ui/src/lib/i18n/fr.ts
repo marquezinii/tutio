@@ -77,11 +77,13 @@ export default {
   "detail.pickEpisode": "Choisissez un épisode pour voir où le regarder.",
   "detail.addonFailed": "Cette extension n'a pas répondu : {error}",
   "detail.noSources": "Aucune de vos extensions n'a de source pour ce titre.",
+  "detail.sourcesFailed": "Aucune de vos extensions n'a répondu. Vérifiez votre connexion et rouvrez le titre.",
   "detail.manageAddons": "Gérer les extensions",
 
   "search.placeholder": "Films, séries, personnes…",
   "search.hint": "Tapez le nom d'un film ou d'une série. La recherche interroge toutes vos extensions de catalogue.",
   "search.none": "Aucun résultat pour « {q} ». Vérifiez l'orthographe ou essayez un autre nom.",
+  "search.failed": "Impossible de joindre vos extensions. Vérifiez votre connexion et réessayez.",
 
   "library.title": "Bibliothèque",
   "library.all": "Tout",

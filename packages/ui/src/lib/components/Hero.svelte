@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
+  import { locale, t } from "$lib/i18n/index.svelte";
+  import { genreLabel } from "$lib/genres";
   import { api } from "$lib/api";
   import type { MetaPreview } from "$lib/types";
   import { calm, ui } from "$lib/ui.svelte";
@@ -99,7 +100,7 @@
         <div class="facts">
           {#if current.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{current.imdbRating}</span>{/if}
           {#if year(current)}<span>{year(current)}</span>{/if}
-          {#each current.genres.slice(0, 2) as g, i (`${g}:${i}`)}<span class="genre">{g}</span>{/each}
+          {#each current.genres.slice(0, 2) as g, i (`${g}:${i}`)}<span class="genre">{genreLabel(g, locale())}</span>{/each}
         </div>
         {#if current.description}<p class="desc">{current.description}</p>{/if}
         <div class="actions">

@@ -77,11 +77,13 @@ export default {
   "detail.pickEpisode": "Elige un episodio para ver dónde mirarlo.",
   "detail.addonFailed": "Este complemento no respondió: {error}",
   "detail.noSources": "Ninguno de tus complementos tiene fuentes para este título.",
+  "detail.sourcesFailed": "Ninguno de tus complementos respondió. Revisa tu conexión y vuelve a abrir el título.",
   "detail.manageAddons": "Administrar complementos",
 
   "search.placeholder": "Películas, series, personas…",
   "search.hint": "Escribe el nombre de una película o serie. La búsqueda consulta todos tus complementos de catálogo.",
   "search.none": "No hay resultados para «{q}». Revisa la ortografía o prueba otro nombre.",
+  "search.failed": "No se pudo contactar con tus complementos. Revisa tu conexión e inténtalo de nuevo.",
 
   "library.title": "Biblioteca",
   "library.all": "Todo",

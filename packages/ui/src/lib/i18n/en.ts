@@ -78,12 +78,14 @@ export const en = {
   "detail.pickEpisode": "Choose an episode to see where to watch it.",
   "detail.addonFailed": "This add-on didn't answer: {error}",
   "detail.noSources": "None of your installed add-ons has sources for this title.",
+  "detail.sourcesFailed": "None of your add-ons answered. Check your connection and open the title again.",
   "detail.manageAddons": "Manage add-ons",
 
   // search
   "search.placeholder": "Movies, series, people…",
   "search.hint": "Type the name of a movie or series. Search asks every installed catalog add-on.",
   "search.none": "Nothing found for “{q}”. Check the spelling or try another name.",
+  "search.failed": "Your add-ons couldn't be reached. Check your connection and try again.",
 
   // library
   "library.title": "Library",

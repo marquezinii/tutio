@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
   import { api } from "$lib/api";
+  import { settledStore } from "$lib/prefs";
   import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -136,8 +137,8 @@
     getVersion()
       .then((v) => (version = v))
       .catch(() => {});
-    api
-      .playerPrefs()
+    playerStore
+      .load()
       .then(
         (p) =>
           (prefs = {
@@ -194,9 +195,11 @@
     noteTimer = setTimeout(() => (note = null), 3000);
   }
 
+  // Nothing is saved before the saved prefs are read: a quick tap would reset the others.
+  const playerStore = settledStore(api.playerPrefs, api.savePlayerPrefs);
+
   async function savePrefs() {
-    await api.savePlayerPrefs(prefs);
-    flash(t("settings.playerSaved"));
+    if (await playerStore.save(prefs)) flash(t("settings.playerSaved"));
   }
 
   const key = (c: CatalogRef) => `${c.transportUrl}|${c.type}|${c.id}`;

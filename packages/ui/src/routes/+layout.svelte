@@ -14,7 +14,7 @@
   import { loadProfiles, session } from "$lib/session.svelte";
   import { startupCheck } from "$lib/updater.svelte";
   import { loadSourcePrefs } from "$lib/playback.svelte";
-  import { loadUi } from "$lib/ui.svelte";
+  import { calm, loadUi } from "$lib/ui.svelte";
 
   let { children } = $props();
 
@@ -133,7 +133,7 @@
 
   // Quick cross-fade between pages (View Transitions API, GPU-composited).
   onNavigate((navigation) => {
-    if (!document.startViewTransition || navigation.to?.url.pathname.startsWith("/player")) return;
+    if (!document.startViewTransition || calm() || navigation.to?.url.pathname.startsWith("/player")) return;
     if (navigation.from?.url.pathname.startsWith("/player")) return;
     // Same page, new address (Explore dropping a link's filters): nothing to fade.
     if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;

@@ -2,6 +2,7 @@ import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event";
 import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
+import { cacheClear, cached } from "./cache";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
 import type {
   Addon,
@@ -56,38 +57,25 @@ export function listen<T>(event: string, cb: EventCallback<T>): Promise<() => vo
   return tauriListen<T>(event, cb);
 }
 
-// Small in-memory cache so moving between pages feels instant.
-const cache = new Map<string, { at: number; value: Promise<unknown> }>();
-function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < ttlMs) return hit.value as Promise<T>;
-  const value = load().catch((e) => {
-    cache.delete(key);
-    throw e;
-  });
-  cache.set(key, { at: Date.now(), value });
-  return value;
-}
-
 const MIN = 60_000;
 
 export const api = {
   addons: () => invoke("addons_list"),
   installAddon: (url: string) => {
-    cache.clear();
+    cacheClear();
     return invoke("addon_install", { url });
   },
   removeAddon: (transportUrl: string) => {
-    cache.clear();
+    cacheClear();
     return invoke("addon_remove", { transportUrl });
   },
 
   setAddonEnabled: (transportUrl: string, enabled: boolean) => {
-    cache.clear();
+    cacheClear();
     return invoke("addon_set_enabled", { transportUrl, enabled });
   },
   reorderAddons: (transportUrls: string[]) => {
-    cache.clear();
+    cacheClear();
     return invoke("addons_reorder", { transportUrls });
   },
 
@@ -137,11 +125,11 @@ export const api = {
 
   importSources: () => invoke("import_sources"),
   importNuvio: (separate: boolean) => {
-    cache.clear();
+    cacheClear();
     return invoke("import_nuvio", { separate });
   },
   importStremio: (login: { email?: string; password?: string; authKey?: string }) => {
-    cache.clear();
+    cacheClear();
     return invoke("import_stremio", {
       email: login.email ?? null,
       password: login.password ?? null,
@@ -150,7 +138,7 @@ export const api = {
   },
   exportBackup: () => invoke("backup_export"),
   importBackup: (json: string) => {
-    cache.clear();
+    cacheClear();
     return invoke("backup_import", { json });
   },
 
@@ -168,7 +156,7 @@ export const api = {
     ),
   /** Forget cached catalogs and title pages (memory and disk). */
   clearCache: () => {
-    cache.clear();
+    cacheClear();
     return invoke("cache_clear");
   },
   meta: (type: string, id: string) =>

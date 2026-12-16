@@ -77,11 +77,13 @@ export default {
   "detail.pickEpisode": "Escolha um episódio para ver de onde assistir.",
   "detail.addonFailed": "Este addon não respondeu: {error}",
   "detail.noSources": "Nenhum addon instalado tem fontes para este título.",
+  "detail.sourcesFailed": "Nenhum dos seus add-ons respondeu. Confira sua conexão e abra o título de novo.",
   "detail.manageAddons": "Gerenciar addons",
 
   "search.placeholder": "Filmes, séries, pessoas…",
   "search.hint": "Digite o nome de um filme ou série. A busca consulta todos os addons de catálogo instalados.",
   "search.none": "Nada encontrado para “{q}”. Confira a grafia ou tente outro nome.",
+  "search.failed": "Não deu para falar com seus add-ons. Confira sua conexão e tente de novo.",
 
   "library.title": "Biblioteca",
   "library.all": "Tudo",
