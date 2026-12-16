@@ -103,6 +103,8 @@ export const api = {
 
   setting: (key: string) => invoke<string | null>("setting_get", { key }),
   setSetting: (key: string, value: string) => invoke<void>("setting_set", { key, value }),
+  /** The subtitle choice the active profile made in the player: `null` = off, `""` = on (no language known). */
+  rememberSubtitles: (lang: string | null) => invoke<void>("subs_remember", { lang }),
   playerPrefs: async () => JSON.parse((await invoke<string | null>("setting_get", { key: "player" })) ?? "{}") as PlayerPrefs,
   savePlayerPrefs: (p: PlayerPrefs) => invoke<void>("setting_set", { key: "player", value: JSON.stringify(p) }),
   homePrefs: async () => JSON.parse((await invoke<string | null>("setting_get", { key: "home" })) ?? "{}") as HomePrefs,

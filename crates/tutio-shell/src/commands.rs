@@ -920,6 +920,79 @@ fn default_langs(language: &str) -> &'static str {
     }
 }
 
+/// What the active profile last did in the player's subtitle menu, Netflix-style: titles
+/// start the way it left them. `Off`, `On(lang)` (lang may be empty when the track had no
+/// language), or `Unset` when it never touched the menu (then the settings decide).
+#[derive(Debug, Clone, PartialEq)]
+enum SubsChoice {
+    Unset,
+    Off,
+    On(String),
+}
+
+fn subs_choice_key(profile: i64) -> String {
+    format!("subs.choice.{profile}")
+}
+
+fn subs_choice(state: &Shared<'_>) -> SubsChoice {
+    let key = subs_choice_key(state.profile());
+    match state.store.lock().unwrap().setting(&key).ok().flatten() {
+        None => SubsChoice::Unset,
+        Some(v) if v == "off" => SubsChoice::Off,
+        Some(v) => SubsChoice::On(v.strip_prefix("on:").unwrap_or("").to_owned()),
+    }
+}
+
+/// Remembers the subtitle choice made in the player for the active profile (`None` = off).
+#[tauri::command]
+pub fn subs_remember(state: Shared<'_>, lang: Option<String>) -> CmdResult<()> {
+    let value = match lang {
+        None => "off".to_owned(),
+        Some(l) => format!("on:{}", l.trim()),
+    };
+    state
+        .store
+        .lock()
+        .unwrap()
+        .set_setting(&subs_choice_key(state.profile()), &value)
+        .map_err(err)
+}
+
+/// Subtitle languages to try, the profile's last pick first.
+fn sub_langs_for(prefs: &PlayerPrefs, choice: &SubsChoice, language: &str) -> String {
+    let base = prefs
+        .sub_langs
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_langs(language));
+    match choice {
+        SubsChoice::On(l) if !l.is_empty() => format!("{l},{base}"),
+        _ => base.to_owned(),
+    }
+}
+
+/// Audio without a language tag is usually the original (often English), but Brazilian and
+/// Latin releases named "dublado", "dual" or "nacional" carry the local dub untagged: subtitles
+/// in that language would then sit on top of dialogue the person already understands.
+fn dubbed_hint(file_name: Option<&str>, language: &str) -> Option<String> {
+    let name = file_name?.to_lowercase();
+    let words: &[&str] = match base_lang(language).as_str() {
+        "pt" => &[
+            "dublado", "dublada", "dual", "nacional", "pt-br", "ptbr", "dub",
+        ],
+        "es" => &["latino", "castellano", "dual", "doblad"],
+        "fr" => &["vff", "vf2", "truefrench", "french"],
+        "de" => &["german", "deutsch"],
+        _ => &[],
+    };
+    let hit = words.iter().any(|w| {
+        name.split(|c: char| !c.is_alphanumeric() && c != '-')
+            .any(|token| token == *w || (w.len() > 4 && token.starts_with(*w)))
+    });
+    hit.then(|| base_lang(language))
+}
+
 /// `fresh`: the player was just created, so this is the first title of the session.
 fn apply_player_prefs(state: &Shared<'_>, player: &crate::player::SharedPlayer, fresh: bool) {
     let prefs = player_prefs(state);
@@ -937,25 +1010,26 @@ fn apply_player_prefs(state: &Shared<'_>, player: &crate::player::SharedPlayer, 
         }
     };
     let default_langs = default_langs(&language);
-    let audio = prefs.audio_langs.filter(|s| !s.trim().is_empty());
+    let audio = prefs.audio_langs.clone().filter(|s| !s.trim().is_empty());
     set(
         "alang",
         audio.as_deref().map(str::trim).unwrap_or(default_langs),
     );
-    let subs = prefs.sub_langs.filter(|s| !s.trim().is_empty());
-    set(
-        "slang",
-        subs.as_deref().map(str::trim).unwrap_or(default_langs),
-    );
-    // Explicit "auto" undoes a previous title's "subtitles off".
-    set(
-        "sid",
-        if prefs.subs_off == Some(true) {
-            "no"
-        } else {
-            "auto"
-        },
-    );
+    let choice = subs_choice(state);
+    set("slang", &sub_langs_for(&prefs, &choice, &language));
+    // Explicit "auto" undoes a previous title's "subtitles off". The profile's own last choice
+    // wins over the setting; the setting decides until the profile picks something.
+    let off = match &choice {
+        SubsChoice::Off => true,
+        SubsChoice::On(_) => false,
+        SubsChoice::Unset => prefs.subs_off == Some(true),
+    };
+    set("sid", if off { "no" } else { "auto" });
+    // mpv's default turns on subtitles even when they match the audio (English subtitles on
+    // an English film, Portuguese ones on a dub). Like Netflix, only forced ones (signs,
+    // foreign-language lines) show in that case.
+    #[cfg(not(target_os = "android"))]
+    set("subs-with-matching-audio", "forced");
     // A track picked by hand in the last title must not carry over (it may not even exist here).
     set("aid", "auto");
     set(
@@ -1102,7 +1176,17 @@ pub async fn play(
     }
     if let (Some(kind), Some(video_id)) = (request.kind.clone(), request.video_id.clone()) {
         let handle = app.clone();
-        let name = file_name.clone();
+        // The file's name (or what the add-on calls the link) tells a local dub apart.
+        let name = file_name
+            .clone()
+            .or_else(|| stream.behavior_hints.filename.clone())
+            .or_else(|| {
+                let parts: Vec<&str> = [stream.name.as_deref(), stream.title.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                (!parts.is_empty()).then(|| parts.join(" "))
+            });
         tauri::async_runtime::spawn(async move {
             add_addon_subtitles(handle, generation, kind, video_id, name).await;
         });
@@ -1147,11 +1231,8 @@ async fn add_addon_subtitles(
         .ok()
         .flatten()
         .unwrap_or_default();
-    let mut wanted: Vec<String> = prefs
-        .sub_langs
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| default_langs(&language).to_owned())
+    let choice = subs_choice(&state);
+    let mut wanted: Vec<String> = sub_langs_for(&prefs, &choice, &language)
         .split(',')
         .map(|l| l.trim().to_lowercase())
         .filter(|l| !l.is_empty())
@@ -1233,15 +1314,23 @@ async fn add_addon_subtitles(
     let untouched = sid_now == sid_at_load;
     let none_selected = matches!(sid_now.as_deref(), None | Some("no") | Some("auto"));
     // No subtitles needed when the audio is already in that language (English film, English
-    // speaker). Untagged audio is usually English.
+    // speaker). Untagged audio is usually the English original, unless the file is named as a
+    // local dub.
     let audio = player
         .get("current-tracks/audio/lang")
         .await
         .ok()
         .flatten()
+        .filter(|l| !l.trim().is_empty() && !matches!(l.trim(), "und" | "unknown"))
         .map(|l| base_lang(&l))
+        .or_else(|| dubbed_hint(file_name.as_deref(), &language))
         .unwrap_or_else(|| "en".into());
-    let mut select = prefs.subs_off != Some(true) && untouched && none_selected;
+    let wants_subs = match &choice {
+        SubsChoice::Off => false,
+        SubsChoice::On(_) => true,
+        SubsChoice::Unset => prefs.subs_off != Some(true),
+    };
+    let mut select = wants_subs && untouched && none_selected;
     for (rank, addon_name, s) in &subs {
         let flag = if select && *rank != usize::MAX && base_lang(&s.lang) != audio {
             select = false;
@@ -1609,4 +1698,45 @@ pub fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<
     }
     save_session(&state, None);
     Ok(sync_status(state))
+}
+
+#[cfg(test)]
+mod subtitle_tests {
+    use super::*;
+
+    #[test]
+    fn dub_names_count_as_local_audio() {
+        assert_eq!(
+            dubbed_hint(Some("Filme.2024.1080p.DUBLADO.mkv"), "pt-BR").as_deref(),
+            Some("pt")
+        );
+        assert_eq!(
+            dubbed_hint(Some("Serie.S01E01.DUAL.Audio.mkv"), "pt-BR").as_deref(),
+            Some("pt")
+        );
+        assert_eq!(dubbed_hint(Some("Movie.2024.1080p.WEB.mkv"), "pt-BR"), None);
+        // "dub" only as a whole word: "Dubai" is not a dub.
+        assert_eq!(dubbed_hint(Some("Dubai.Nights.2024.mkv"), "pt-BR"), None);
+        assert_eq!(
+            dubbed_hint(Some("Pelicula.LATINO.mkv"), "es").as_deref(),
+            Some("es")
+        );
+        assert_eq!(dubbed_hint(None, "pt-BR"), None);
+        assert_eq!(dubbed_hint(Some("Movie.DUAL.mkv"), "en"), None);
+    }
+
+    #[test]
+    fn the_profiles_last_language_comes_first() {
+        let prefs = PlayerPrefs::default();
+        assert_eq!(sub_langs_for(&prefs, &SubsChoice::Unset, "en"), "en,eng");
+        assert_eq!(
+            sub_langs_for(&prefs, &SubsChoice::On("spa".into()), "en"),
+            "spa,en,eng"
+        );
+        assert_eq!(
+            sub_langs_for(&prefs, &SubsChoice::On(String::new()), "en"),
+            "en,eng"
+        );
+        assert_eq!(sub_langs_for(&prefs, &SubsChoice::Off, "en"), "en,eng");
+    }
 }

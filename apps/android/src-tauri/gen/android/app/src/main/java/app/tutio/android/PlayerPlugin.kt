@@ -28,6 +28,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -68,6 +69,8 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
   private val sideSubs = mutableListOf<MediaItem.SubtitleConfiguration>()
   /** Language/label of a side-loaded subtitle to switch on once the tracks are known. */
   private var wantSub: Pair<String, String>? = null
+  // True while subtitles follow the automatic choice (`sid=auto`), false once a track was picked.
+  private var autoSub = true
   private var loadedSent = false
   private var lastDuration = -1.0
   private var volume = 100.0
@@ -81,6 +84,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       val p = player ?: return
       if (p.playbackState != Player.STATE_IDLE) {
         property("time-pos", p.currentPosition / 1000.0)
+        property("demuxer-cache-time", p.bufferedPosition / 1000.0)
         sendDuration()
       }
       main.postDelayed(this, 500)
@@ -189,6 +193,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onTracksChanged(tracks: Tracks) {
       applyWantedSub(tracks)
+      if (dropMatchingSubs(tracks)) return
       sendTracks(tracks)
     }
 
@@ -244,14 +249,43 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     property("sid", sid)
   }
 
+  /** "spa", "es-ES" and "es" are one language; so are "por", "pob" and "pt-BR". */
+  private fun baseLang(l: String?): String? {
+    if (l.isNullOrBlank()) return null
+    val n = (Util.normalizeLanguageCode(l) ?: l).lowercase().substringBefore('-').substringBefore('_')
+    return if (n == "pob" || n == "pb") "pt" else n
+  }
+
+  /**
+   * Like mpv's `subs-with-matching-audio=forced` on desktop: an automatically chosen subtitle
+   * in the language already spoken (English subtitles on an English film, Portuguese ones on
+   * a dub) is switched off unless it is a forced track. Returns true when it changed the
+   * selection (a new onTracksChanged follows).
+   */
+  private fun dropMatchingSubs(tracks: Tracks): Boolean {
+    if (!autoSub) return false
+    val p = player ?: return false
+    val audio = numbered(tracks, C.TRACK_TYPE_AUDIO).firstOrNull { it.group.isTrackSelected(it.index) }
+      ?.let { baseLang(it.group.getTrackFormat(it.index).language) } ?: return false
+    val text = numbered(tracks, C.TRACK_TYPE_TEXT).firstOrNull { it.group.isTrackSelected(it.index) }
+      ?.let { it.group.getTrackFormat(it.index) } ?: return false
+    if (text.selectionFlags and C.SELECTION_FLAG_FORCED != 0 || baseLang(text.language) != audio) return false
+    autoSub = false
+    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+      .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+      .build()
+    return true
+  }
+
   private fun applyWantedSub(tracks: Tracks) {
     val (lang, label) = wantSub ?: return
     val p = player ?: return
     val ref = numbered(tracks, C.TRACK_TYPE_TEXT).firstOrNull {
       val f = it.group.getTrackFormat(it.index)
-      f.label == label && (lang.isEmpty() || f.language?.startsWith(lang.take(2)) == true)
+      f.label == label && (lang.isEmpty() || baseLang(f.language) == baseLang(lang))
     } ?: return
     wantSub = null
+    autoSub = false
     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
       .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
       .setOverrideForType(TrackSelectionOverride(ref.group.mediaTrackGroup, ref.index))
@@ -460,9 +494,11 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       val type = if (args.getString("kind") == "audio") C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
       val b = p.trackSelectionParameters.buildUpon()
       if (args.isNull("id")) {
+        if (type == C.TRACK_TYPE_TEXT) autoSub = false
         b.setTrackTypeDisabled(type, true)
       } else {
         val id = args.getInt("id")
+        if (type == C.TRACK_TYPE_TEXT) autoSub = id <= 0
         b.setTrackTypeDisabled(type, false).clearOverridesOfType(type)
         if (id > 0) {
           numbered(p.currentTracks, type).getOrNull(id - 1)?.let {

@@ -78,8 +78,21 @@
     loadUi();
     const offSync = listen("sync-changed", () => loadProfiles());
     startupCheck();
+    // Leaving the app (Home on a phone, minimising on a PC) uploads where the person stopped, and
+    // coming back pulls what other devices did meanwhile. Phones rarely get a clean exit: the
+    // system freezes a backgrounded app. The short wait lets the player save its position first
+    // (it does so on the pause that leaving causes). Not signed in: sync_now fails, ignored.
+    let leaving: ReturnType<typeof setTimeout> | undefined;
+    const onVisibility = () => {
+      clearTimeout(leaving);
+      const delay = document.hidden ? 1500 : 0;
+      leaving = setTimeout(() => api.syncNow().catch(() => {}), delay);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       offSync.then((f) => f());
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearTimeout(leaving);
     };
   });
   const ready = $derived(session.ready && localeReady && welcome !== null);

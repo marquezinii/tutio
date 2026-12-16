@@ -157,6 +157,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "setting_set":
       settings.set(String(args.key), String(args.value));
       return null;
+    case "subs_remember":
+      return null;
     case "addon_set_enabled":
       for (const a of list) if (a.transportUrl === args.transportUrl) a.enabled = Boolean(args.enabled);
       return null;
