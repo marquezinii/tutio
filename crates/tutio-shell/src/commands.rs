@@ -1130,7 +1130,10 @@ pub async fn play(
     let stream = &request.stream;
 
     let (url, info_hash, file_name) = match stream.source() {
-        StreamSource::Http(url) => (url.to_owned(), None, stream.behavior_hints.filename.clone()),
+        StreamSource::Http(url) if web_url(url) => {
+            (url.to_owned(), None, stream.behavior_hints.filename.clone())
+        }
+        StreamSource::Http(_) => return Err("no_playable_source".into()),
         StreamSource::Torrent {
             info_hash,
             file_idx,
@@ -1198,7 +1201,7 @@ pub async fn play(
     // new title would otherwise open frozen on its first frame.
     let _ = player.set_property("pause", "no");
     player.load(&url, request.resume_at).map_err(err)?;
-    for sub in &stream.subtitles {
+    for sub in stream.subtitles.iter().filter(|s| web_url(&s.url)) {
         let _ = player.command(&["sub-add", &sub.url, "auto", &sub.lang, &sub.lang]);
     }
     if let (Some(kind), Some(video_id)) = (request.kind.clone(), request.video_id.clone()) {
@@ -1305,7 +1308,7 @@ async fn add_addon_subtitles(
         .zip(addons.iter())
         .filter_map(|(r, a)| Some((a.manifest.name.as_str(), r.ok()?.ok()?)))
         .flat_map(|(name, list)| list.into_iter().map(move |s| (name, s)))
-        .filter(|(_, s)| seen.insert(s.url.clone()))
+        .filter(|(_, s)| web_url(&s.url) && seen.insert(s.url.clone()))
         .map(|(name, s)| {
             let rank = wanted
                 .iter()
@@ -1390,11 +1393,54 @@ fn base_lang(code: &str) -> String {
 #[tauri::command]
 pub fn player_command(app: AppHandle, state: Shared<'_>, args: Vec<String>) -> CmdResult<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if !allowed_command(&args) {
+        return Err("player_command_refused".into());
+    }
     state.player(&app).map_err(err)?.command(&args).map_err(err)
+}
+
+/// The page may only ask the player for what its controls do. mpv itself can run programs
+/// (`run`, `subprocess`), load scripts or read files, so nothing else goes through.
+fn allowed_command(args: &[&str]) -> bool {
+    let number = |v: &str| v.parse::<f64>().is_ok_and(f64::is_finite);
+    match args {
+        ["cycle", "pause" | "mute"] | ["stop"] => true,
+        ["seek", amount] => number(amount),
+        ["seek", amount, "relative" | "absolute" | "absolute-percent"] => number(amount),
+        _ => false,
+    }
+}
+
+/// Properties the page may set; the rest (scripts, input, network options...) stay Tutio's.
+fn allowed_property(name: &str) -> bool {
+    matches!(
+        name,
+        "volume"
+            | "mute"
+            | "pause"
+            | "speed"
+            | "aid"
+            | "sid"
+            | "fullscreen"
+            | "brightness"
+            | "sub-margin-y"
+            | "time-pos"
+    )
+}
+
+/// Only web addresses reach the player. A `file:` path or a Windows share (`\\host\share`)
+/// from an add-on would make the system open local files or connect to a remote SMB server
+/// (and hand it the Windows password hash).
+fn web_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
 #[tauri::command]
 pub fn player_set(app: AppHandle, state: Shared<'_>, name: String, value: String) -> CmdResult<()> {
+    if !allowed_property(&name) {
+        return Err("player_command_refused".into());
+    }
     state
         .player(&app)
         .map_err(err)?
@@ -1767,6 +1813,32 @@ pub fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<
 #[cfg(test)]
 mod subtitle_tests {
     use super::*;
+
+    #[test]
+    fn the_page_only_gets_the_player_commands_it_uses() {
+        assert!(allowed_command(&["cycle", "pause"]));
+        assert!(allowed_command(&["seek", "-10", "relative"]));
+        assert!(allowed_command(&["seek", "1234.5", "absolute"]));
+        assert!(allowed_command(&["stop"]));
+        assert!(!allowed_command(&["run", "cmd.exe"]));
+        assert!(!allowed_command(&["subprocess", "calc"]));
+        assert!(!allowed_command(&["loadfile", "C:/Windows/win.ini"]));
+        assert!(!allowed_command(&["seek", "NaN", "absolute"]));
+        assert!(!allowed_command(&["seek", "10", "exact; run x"]));
+        assert!(allowed_property("volume"));
+        assert!(!allowed_property("scripts"));
+        assert!(!allowed_property("input-ipc-server"));
+    }
+
+    #[test]
+    fn only_web_addresses_reach_the_player() {
+        assert!(web_url("https://debrid.example/f.mkv"));
+        assert!(web_url("HTTP://127.0.0.1:1234/x"));
+        assert!(!web_url("\\\\evil.example\\share\\x.mkv"));
+        assert!(!web_url("file:///C:/Windows/win.ini"));
+        assert!(!web_url("smb://host/x"));
+        assert!(!web_url("C:/Users/x.mkv"));
+    }
 
     #[test]
     fn dub_names_count_as_local_audio() {
