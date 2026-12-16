@@ -7,6 +7,15 @@
 > `release:android`, `release:tv` ou `sem-release` (entra na `main` sem publicar nada).
 > Ninguém cria tag nem roda `set-version` à mão.
 
+## Pending after the next release
+
+The next release needs one manual step after the apps are published. Delete this section once it's done.
+
+- **Deploy the sign-up by emailed code:** run `npx supabase functions deploy tutio-signup --no-verify-jwt`, ideally a day or so after the release.
+  - Apps from before `e2c13c1` can't finish a sign-up against it, so it can't go before the apps.
+  - Nothing in CI deploys Supabase functions.
+  - Everything it needs is already in production: the migration, Resend SMTP and the templates.
+
 ## The two branches
 
 | Branch | What it is | What GitHub does on every push |
