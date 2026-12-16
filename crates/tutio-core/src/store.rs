@@ -156,6 +156,11 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE settings ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE settings ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;
 "#,
+    // v9: whether the account in the cloud already has this profile. The server takes at most
+    // 8 live profiles, so new ones only go up while there is room.
+    r#"
+    ALTER TABLE profiles ADD COLUMN in_cloud INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// Same cap as the cloud schema: one account, up to eight people.

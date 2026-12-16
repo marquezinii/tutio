@@ -333,22 +333,44 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?
         };
 
+        // The account takes at most MAX_PROFILES live profiles: profiles it doesn't have yet go
+        // up only while there is room (first sign-in of a device with its own profiles). The
+        // others, and their history, wait on this device instead of failing every push.
+        let in_cloud: usize = self.conn.query_row(
+            "SELECT COUNT(*) FROM profiles WHERE in_cloud = 1",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as usize;
+        let mut room = MAX_PROFILES.saturating_sub(in_cloud);
+        let mut held_back: Vec<String> = Vec::new();
         let mut stmt = self.conn.prepare(
-            "SELECT uid, name, color, avatar, position, updated_at FROM profiles WHERE dirty = 1",
+            "SELECT uid, name, color, avatar, position, updated_at, in_cloud FROM profiles
+             WHERE dirty = 1 ORDER BY position, id",
         )?;
-        out.profiles = stmt
+        let rows: Vec<(ProfileRow, bool)> = stmt
             .query_map([], |r| {
-                Ok(ProfileRow {
-                    uid: r.get(0)?,
-                    name: r.get(1)?,
-                    color: r.get(2)?,
-                    avatar: r.get(3)?,
-                    position: r.get(4)?,
-                    updated_at: r.get(5)?,
-                    deleted: false,
-                })
+                Ok((
+                    ProfileRow {
+                        uid: r.get(0)?,
+                        name: r.get(1)?,
+                        color: r.get(2)?,
+                        avatar: r.get(3)?,
+                        position: r.get(4)?,
+                        updated_at: r.get(5)?,
+                        deleted: false,
+                    },
+                    r.get(6)?,
+                ))
             })?
             .collect::<rusqlite::Result<_>>()?;
+        for (row, known) in rows {
+            if known || room > 0 {
+                room -= usize::from(!known);
+                out.profiles.push(row);
+            } else {
+                held_back.push(row.uid);
+            }
+        }
 
         let mut stmt = self.conn.prepare(
             "SELECT profile_id, meta_id, meta_type, name, poster, added_at, updated_at
@@ -536,6 +558,9 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        out.library.retain(|r| !held_back.contains(&r.profile_uid));
+        out.progress.retain(|r| !held_back.contains(&r.profile_uid));
+        out.watched.retain(|r| !held_back.contains(&r.profile_uid));
         fit_for_cloud(&mut out);
         Ok(out)
     }
@@ -557,6 +582,7 @@ impl Store {
                     params![p.uid, p.updated_at],
                 )?;
             } else {
+                c.execute("UPDATE profiles SET in_cloud = 1 WHERE uid = ?1", [&p.uid])?;
                 c.execute(
                     "UPDATE profiles SET dirty = 0 WHERE uid = ?1 AND updated_at = ?2",
                     params![p.uid, p.updated_at],
@@ -660,15 +686,17 @@ impl Store {
                 (Some((id, _)), false) => {
                     self.conn.execute(
                         "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4, position = ?5,
-                                updated_at = ?6, dirty = 0 WHERE id = ?1",
+                                updated_at = ?6, dirty = 0, in_cloud = 1 WHERE id = ?1",
                         params![id, r.name, r.color, r.avatar, r.position, r.updated_at],
                     )?;
                     n += 1;
                 }
-                (None, false) if self.profiles()?.len() < MAX_PROFILES => {
+                // The account's profiles always arrive, even past the cap on a device that had
+                // its own: same-name ones merge right after, the rest wait (see `outbox`).
+                (None, false) => {
                     self.conn.execute(
-                        "INSERT INTO profiles (uid, name, color, avatar, position, created_at, updated_at, dirty)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0)",
+                        "INSERT INTO profiles (uid, name, color, avatar, position, created_at, updated_at, dirty, in_cloud)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1)",
                         params![r.uid, r.name, r.color, r.avatar, r.position, r.updated_at],
                     )?;
                     n += 1;
@@ -1906,6 +1934,58 @@ mod tests {
         assert_eq!(out.library[0].name.chars().count(), 300);
         assert_eq!(out.library[0].poster, None);
         assert_eq!(out.progress[0].position_secs, 0.0);
+    }
+
+    #[test]
+    fn a_device_with_its_own_profiles_joins_without_passing_the_cap() {
+        // The account has 5 profiles; this device has 6 of its own, one named like the
+        // account's "Ana".
+        let account = Store::open_in_memory().unwrap();
+        account
+            .update_profile(DEFAULT_PROFILE, "Ana", "#8CA0C8", None)
+            .unwrap();
+        for n in ["B1", "B2", "B3", "B4"] {
+            account.create_profile(n, "#8CA0C8", None).unwrap();
+        }
+        let remote = account.outbox().unwrap().profiles;
+
+        let device = Store::open_in_memory().unwrap();
+        device
+            .update_profile(DEFAULT_PROFILE, "ana", "#8CA0C8", None)
+            .unwrap();
+        device
+            .add_to_library(DEFAULT_PROFILE, "tt1", "movie", "Kept", None)
+            .unwrap();
+        for n in ["L1", "L2", "L3", "L4", "L5"] {
+            device.create_profile(n, "#8CA0C8", None).unwrap();
+        }
+        device.mark_all_dirty().unwrap();
+        device.apply_profiles(&remote).unwrap();
+        device.merge_same_name_profiles(&remote).unwrap();
+        // Nothing of the account was dropped; "ana" merged into "Ana" with her library.
+        let names: Vec<String> = device
+            .profiles()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names.len(), 10);
+        for n in ["Ana", "B1", "B2", "B3", "B4"] {
+            assert!(names.iter().any(|x| x == n), "{n} missing");
+        }
+        let ana_uid = remote.iter().find(|r| r.name == "Ana").unwrap().uid.clone();
+        let out = device.outbox().unwrap();
+        assert!(out.library.iter().any(|r| r.profile_uid == ana_uid));
+        // Only 3 of the 5 new profiles fit on the account: the others wait here.
+        let new: Vec<_> = out
+            .profiles
+            .iter()
+            .filter(|p| !remote.iter().any(|r| r.uid == p.uid))
+            .collect();
+        assert_eq!(new.len(), 3);
+        device.mark_pushed(&out).unwrap();
+        assert!(device.outbox().unwrap().profiles.is_empty());
+        assert_eq!(device.profiles().unwrap().len(), 10);
     }
 
     #[test]
