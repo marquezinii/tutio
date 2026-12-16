@@ -434,15 +434,25 @@
     flash("subtitles", trackLabel(pick, locale(), t("player.subtitle", { n: pick.id })));
   }
 
-  /** Mouse wheel over the picture: volume (a menu's own list still scrolls). */
+  /**
+   * Mouse wheel over the picture: 5% per notch (a menu's own list still scrolls). Touchpads
+   * send many small steps per swipe, so the distance adds up to whole notches first.
+   */
+  let wheel = 0;
   function onWheel(e: WheelEvent) {
-    if ((e.target as Element | null)?.closest?.(".menu") || e.deltaY === 0) return;
+    if ((e.target as Element | null)?.closest?.(".menu")) return;
     poke();
-    changeVolume(e.deltaY < 0 ? 5 : -5);
+    wheel += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    const notches = Math.trunc(wheel / 100);
+    if (!notches) return;
+    wheel -= notches * 100;
+    changeVolume(-notches * 5);
   }
 
   function changeVolume(delta: number) {
     const v = Math.min(130, Math.max(0, volume + delta));
+    // Ahead of the player's own report, so quick steps add up instead of repeating one value.
+    volume = v;
     api.playerSet("volume", v);
     flash(v === 0 ? "mute" : "volume", `${v}%`);
   }

@@ -483,4 +483,6 @@ export default {
   "shortcut.subsDo": "Untertitel ein oder aus",
   "shortcut.nextDo": "Nächste Folge",
   "shortcut.searchDo": "Suchen (außerhalb des Players)",
+  "addons.configure": "Einrichten",
+  "addons.configureHint": "Öffnet die Einstellungen des Add-ons im Browser. Die neue Adresse, die es dir gibt, hier installieren.",
 } satisfies Messages;

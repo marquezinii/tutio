@@ -75,12 +75,14 @@
   if (typeof document !== "undefined") document.addEventListener("click", openOutside);
 
   // "/" or Ctrl+K (Ctrl+F too: the WebView's find bar is no use here) opens search from anywhere
-  // but the player; on the search page it focuses the box.
+  // but the player and text fields; on the search page it focuses the box.
   function searchShortcut(e: KeyboardEvent) {
     if (e.defaultPrevented || !ready || welcome || showGate || page.url.pathname.startsWith("/player")) return;
     const typing = (e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
+    // Not while typing: an add-on address or a profile name half written would be lost.
+    if (typing) return;
     const combo = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K" || e.key === "f" || e.key === "F");
-    const slash = e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey;
+    const slash = e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
     if (!combo && !slash) return;
     e.preventDefault();
     if (page.url.pathname.startsWith("/search")) {

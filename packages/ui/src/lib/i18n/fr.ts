@@ -483,4 +483,6 @@ export default {
   "shortcut.subsDo": "Activer ou désactiver les sous-titres",
   "shortcut.nextDo": "Épisode suivant",
   "shortcut.searchDo": "Rechercher (hors du lecteur)",
+  "addons.configure": "Configurer",
+  "addons.configureHint": "Ouvre les réglages de l'extension dans le navigateur. Installez ici la nouvelle adresse qu'elle vous donne.",
 } satisfies Messages;

@@ -33,9 +33,13 @@
     }
   }
   let recent = $state<string[]>(readRecent());
-  function remember(q: string) {
-    const same = (a: string) => a.toLocaleLowerCase() === q.toLocaleLowerCase();
-    recent = [q, ...recent.filter((r) => !same(r))].slice(0, MAX_RECENT);
+  // Only a search the person meant (Enter, a recent chip, opening a result) is kept, and it
+  // replaces what led up to it ("break" before "breaking bad").
+  function remember(raw: string) {
+    const q = raw.trim();
+    if (!q) return;
+    const lower = q.toLocaleLowerCase();
+    recent = [q, ...recent.filter((r) => !lower.startsWith(r.toLocaleLowerCase()))].slice(0, MAX_RECENT);
     localStorage.setItem(recentKey(), JSON.stringify(recent));
   }
   function forget(q?: string) {
@@ -45,7 +49,7 @@
   function searchFor(q: string) {
     query = q;
     clearTimeout(timer);
-    run();
+    run(true);
   }
 
   $effect(() => {
@@ -58,7 +62,7 @@
     timer = setTimeout(run, 300); // debounce typing
   }
 
-  async function run() {
+  async function run(deliberate = false) {
     const q = query.trim();
     const mine = ++seq;
     memo.query = query;
@@ -76,7 +80,7 @@
       .map((r) => ({ catalog: r.catalog, items: r.result.status === "ok" ? r.result.data : [] }));
     busy = false;
     searched = memo.searched = true;
-    if (rows.length) remember(q);
+    if (deliberate && rows.length) remember(q);
   }
 
   function clear() {
@@ -98,7 +102,7 @@
       onkeydown={(e) => {
         if (e.key === "Enter") {
           clearTimeout(timer);
-          run();
+          run(true);
         } else if (e.key === "Escape" && query) {
           clear();
         }
@@ -130,6 +134,8 @@
     <p class="muted hint">{t("search.none", { q: query.trim() })}</p>
   {/if}
 
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="results" onclick={(e) => (e.target as Element).closest?.("a") && remember(query)}>
   {#each rows as r, i (`${r.catalog.transportUrl}|${r.catalog.type}|${r.catalog.id}|${i}`)}
     <section>
       <h2>{typeLabel(r.catalog.type)}<span class="note">{r.catalog.addonName}</span></h2>
@@ -140,6 +146,7 @@
       </div>
     </section>
   {/each}
+  </div>
 </div>
 
 <style>

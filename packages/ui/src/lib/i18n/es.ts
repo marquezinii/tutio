@@ -483,4 +483,6 @@ export default {
   "shortcut.subsDo": "Activar o desactivar subtítulos",
   "shortcut.nextDo": "Siguiente episodio",
   "shortcut.searchDo": "Buscar (fuera del reproductor)",
+  "addons.configure": "Configurar",
+  "addons.configureHint": "Abre los ajustes del complemento en el navegador. Instala aquí la nueva dirección que te dé.",
 } satisfies Messages;

@@ -483,4 +483,6 @@ export default {
   "shortcut.subsDo": "Ligar ou desligar legendas",
   "shortcut.nextDo": "Próximo episódio",
   "shortcut.searchDo": "Buscar (fora do player)",
+  "addons.configure": "Configurar",
+  "addons.configureHint": "Abre as configurações do add-on no navegador. Instale aqui o novo endereço que ele gerar.",
 } satisfies Messages;

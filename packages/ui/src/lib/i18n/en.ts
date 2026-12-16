@@ -492,6 +492,8 @@ export const en = {
   "shortcut.subsDo": "Subtitles on or off",
   "shortcut.nextDo": "Next episode",
   "shortcut.searchDo": "Search (outside the player)",
+  "addons.configure": "Configure",
+  "addons.configureHint": "Opens the add-on's settings in your browser. Install the new address it gives you here.",
 } as const;
 
 export type MessageKey = keyof typeof en;
