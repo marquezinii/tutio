@@ -25,18 +25,50 @@ function clientIp(req: Request): string {
   return chain.at(-1) ?? "unknown";
 }
 
-// The network an address belongs to: IPv4 /24, IPv6 /64. Limits per network stop one host
-// with many addresses from using up the day's sign-ups for everyone.
-function network(ip: string): string {
-  if (ip.includes(".") && !ip.includes(":")) return ip.split(".").slice(0, 3).join(".") + ".0/24";
-  if (ip.includes(":")) {
-    const [head, tail = ""] = ip.split("::");
-    const left = head ? head.split(":") : [];
-    const right = tail ? tail.split(":") : [];
-    const groups = ip.includes("::") ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right] : left;
-    return groups.slice(0, 4).join(":") + "::/64";
+// The network an address belongs to: IPv4 /24, IPv6 /64 (IPv4-mapped IPv6 counts as the
+// IPv4 address). Limits per network stop one host with many addresses from using up the
+// day's sign-ups for everyone. Anything that doesn't parse cleanly is its own bucket.
+const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+function v4Net(ip: string): string | null {
+  const m = V4.exec(ip);
+  if (!m || m.slice(1).some((o) => Number(o) > 255)) return null;
+  return `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}.0/24`;
+}
+function v6Groups(ip: string): string[] | null {
+  if (!/^[0-9a-f:.]+$/.test(ip) || ip.split("::").length > 2) return null;
+  let tail4: string[] = [];
+  const lastColon = ip.lastIndexOf(":");
+  if (ip.slice(lastColon + 1).includes(".")) {
+    // Embedded IPv4 (::ffff:1.2.3.4): two groups.
+    const m = V4.exec(ip.slice(lastColon + 1));
+    if (!m) return null;
+    const b = m.slice(1).map(Number);
+    if (b.some((o) => o > 255)) return null;
+    tail4 = [((b[0] << 8) | b[1]).toString(16), ((b[2] << 8) | b[3]).toString(16)];
+    ip = ip.slice(0, lastColon + 1) + "0";
   }
-  return ip;
+  const [head, tail] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail === undefined ? [] : tail ? tail.split(":") : [];
+  if (tail4.length) right.splice(right.length - 1, 1, ...tail4);
+  const missing = 8 - left.length - right.length;
+  if (tail === undefined ? missing !== 0 : missing < 1) return null;
+  const groups = [...left, ...Array(Math.max(missing, 0)).fill("0"), ...right];
+  if (groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.map((g) => parseInt(g, 16).toString(16));
+}
+function network(raw: string): string {
+  const ip = raw.trim().toLowerCase();
+  const v4 = v4Net(ip);
+  if (v4) return v4;
+  const g = v6Groups(ip);
+  if (!g) return `ip:${ip}`;
+  // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible addresses are IPv4 hosts.
+  if (g.slice(0, 5).every((x) => x === "0") && (g[5] === "ffff" || g[5] === "0")) {
+    const n = (parseInt(g[6], 16) << 16) | parseInt(g[7], 16);
+    return v4Net([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."))!;
+  }
+  return g.slice(0, 4).join(":") + "::/64";
 }
 
 function reply(status: number, body: Record<string, unknown>) {

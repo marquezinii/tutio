@@ -39,7 +39,8 @@ begin
 end $$;
 
 -- 3. Sign-up throttle by network as well as by address: one network (an IPv4 /24, an IPv6
---    /64) could rotate addresses and use up the day's global allowance for everyone.
+--    /64) could rotate addresses and use up the day's global allowance for everyone. The
+--    global cap stays at 500 a day.
 alter table public.tutio_signup_log add column if not exists net text not null default '';
 create index if not exists tutio_signup_log_net on public.tutio_signup_log (net, at);
 
@@ -54,7 +55,7 @@ begin
          count(*)
     into per_hour, per_day, net_day, all_day
     from public.tutio_signup_log where at > now() - interval '1 day';
-  if per_hour >= 3 or per_day >= 10 or net_day >= 30 or all_day >= 2000 then
+  if per_hour >= 3 or per_day >= 10 or net_day >= 30 or all_day >= 500 then
     return false;
   end if;
   insert into public.tutio_signup_log (ip, net) values (p_ip, p_net);

@@ -662,7 +662,13 @@ impl Store {
     /// Apply pulled profiles. Unknown profiles are created (up to the limit).
     pub fn apply_profiles(&self, rows: &[ProfileRow]) -> Result<usize> {
         let mut n = 0;
-        for r in rows {
+        // New and changed profiles first: a deletion of this device's only profile can then
+        // see the profiles that replace it in the same pull.
+        let ordered = rows
+            .iter()
+            .filter(|r| !r.deleted)
+            .chain(rows.iter().filter(|r| r.deleted));
+        for r in ordered {
             let local: Option<(i64, i64, bool)> = self
                 .conn
                 .query_row(
@@ -678,7 +684,14 @@ impl Store {
             }
             match (local.map(|(id, ..)| (id, ())), r.deleted) {
                 (Some((id, _)), true) => {
-                    if self.profiles()?.len() > 1 {
+                    if self.profiles()?.len() <= 1 {
+                        // A device can't be left without profiles: this one stays, and goes
+                        // back to the account dated after the deletion, so both agree again.
+                        self.conn.execute(
+                            "UPDATE profiles SET updated_at = ?2, dirty = 1 WHERE id = ?1",
+                            params![id, r.updated_at + 1],
+                        )?;
+                    } else {
                         for table in ["library", "progress", "watched", "tombstones"] {
                             self.conn.execute(
                                 &format!("DELETE FROM {table} WHERE profile_id = ?1"),
@@ -960,7 +973,8 @@ impl Store {
         tx.execute_batch(
             "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
              DELETE FROM tombstones; DELETE FROM profiles;
-             DELETE FROM settings WHERE key LIKE 'sync.cursor.%' OR key LIKE 'sync.pending_addons.%' OR key LIKE 'account.%'
+             DELETE FROM settings WHERE key LIKE 'sync.cursor.%' OR key LIKE 'sync.pending_addons.%'
+               OR key LIKE 'sync.joined.%' OR key LIKE 'account.%'
                OR key LIKE 'subs.choice.%' OR key = 'active_profile';",
         )?;
         tx.execute(
@@ -1042,10 +1056,11 @@ impl Store {
         if self.profiles()?.len() < 2 {
             return Ok(());
         }
-        if let Some(id) = self.id_of(default_uid)? {
-            self.conn
-                .execute("DELETE FROM profiles WHERE id = ?1", [id])?;
-        }
+        // Once the account has it, it is one of the account's profiles: leave it.
+        self.conn.execute(
+            "DELETE FROM profiles WHERE uid = ?1 AND in_cloud = 0",
+            [default_uid],
+        )?;
         Ok(())
     }
 
@@ -1533,7 +1548,13 @@ pub async fn sync_once(
     };
 
     // 1. pull (profiles first so the other tables can map profile uids)
-    let first_sync = cursor("profiles") == epoch;
+    // The first sync of this device with this account: recorded once it succeeds, not read
+    // off the cursor, which stays at the start while the account is still empty (and would
+    // run the joining steps again on every sync).
+    let joined_key = format!("sync.joined.{}", session.user_id);
+    // Devices that synced before this marker existed have a cursor past the start.
+    let first_sync =
+        store.lock().unwrap().setting(&joined_key)?.is_none() && cursor("profiles") == epoch;
     let (profiles, c1) = cloud
         .pull::<ProfileRow>(http, session, "profiles", "uid", &cursor("profiles"))
         .await?;
@@ -1600,6 +1621,7 @@ pub async fn sync_once(
                 st.set_setting(&cursor_key(&session.user_id, table), &c)?;
             }
         }
+        st.set_setting(&joined_key, "1")?;
         tx.commit()?;
     }
 
@@ -2048,6 +2070,45 @@ mod tests {
             .unwrap();
         assert_eq!(st.apply_library(&[row("Theirs")]).unwrap(), 0);
         assert_eq!(st.library(DEFAULT_PROFILE).unwrap()[0].name, "Mine");
+    }
+
+    #[test]
+    fn the_account_deleting_this_devices_only_profile_keeps_it_in_step() {
+        let st = Store::open_in_memory().unwrap();
+        let uid = st.uid_for_test(DEFAULT_PROFILE);
+        let t = now() + 100;
+        let gone = ProfileRow {
+            uid: uid.clone(),
+            name: "-".into(),
+            color: "#000000".into(),
+            avatar: None,
+            position: 0,
+            updated_at: t,
+            deleted: true,
+        };
+        // Deleted, with nothing to replace it: it stays and goes back newer than the deletion.
+        st.apply_profiles(std::slice::from_ref(&gone)).unwrap();
+        let out = st.outbox().unwrap();
+        assert_eq!(out.profiles.len(), 1);
+        assert!(out.profiles[0].updated_at > t && !out.profiles[0].deleted);
+        // Deleted while the account added another one in the same pull (listed after the
+        // deletion): the new one arrives first, then the old one goes.
+        let other = ProfileRow {
+            uid: "other".into(),
+            name: "Ana".into(),
+            color: "#8CA0C8".into(),
+            avatar: None,
+            position: 1,
+            updated_at: t + 1,
+            deleted: false,
+        };
+        let gone = ProfileRow {
+            updated_at: t + 2,
+            ..gone
+        };
+        st.apply_profiles(&[gone, other]).unwrap();
+        let names: Vec<String> = st.profiles().unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, vec!["Ana".to_string()]);
     }
 
     #[test]
