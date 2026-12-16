@@ -849,7 +849,7 @@ impl Store {
         tx.execute_batch(
             "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
              DELETE FROM tombstones; DELETE FROM profiles;
-             DELETE FROM settings WHERE key LIKE 'sync.cursor.%' OR key LIKE 'account.%'
+             DELETE FROM settings WHERE key LIKE 'sync.cursor.%' OR key LIKE 'sync.pending_addons.%' OR key LIKE 'account.%'
                OR key LIKE 'subs.choice.%' OR key = 'active_profile';",
         )?;
         tx.execute(
@@ -1280,13 +1280,81 @@ fn cursor_key(user: &str, table: &str) -> String {
     format!("sync.cursor.{user}.{table}")
 }
 
+/// Add-ons installed on another device that this one still has to fetch. Kept on the device
+/// (written with the cursor that moved past them), so a failed install or push retries on the
+/// next sync instead of depending on the pull overlap.
+fn pending_key(user: &str) -> String {
+    format!("sync.pending_addons.{user}")
+}
+
+impl Store {
+    pub fn pending_addons(&self, user: &str) -> Result<Vec<AddonRow>> {
+        Ok(self
+            .setting(&pending_key(user))?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default())
+    }
+
+    fn set_pending_addons(&self, user: &str, rows: &[AddonRow]) -> Result<()> {
+        if rows.is_empty() {
+            self.conn
+                .execute("DELETE FROM settings WHERE key = ?1", [pending_key(user)])?;
+            Ok(())
+        } else {
+            self.set_setting(&pending_key(user), &serde_json::to_string(rows)?)
+        }
+    }
+
+    /// An add-on from the cloud was installed here (or can't be: it was removed meanwhile).
+    pub fn drop_pending_addon(&self, user: &str, url: &str) -> Result<()> {
+        let mut rows = self.pending_addons(user)?;
+        rows.retain(|r| r.transport_url != url);
+        self.set_pending_addons(user, &rows)
+    }
+
+    /// Fold a pull's add-on rows into the pending list: new installs join it, rows deleted
+    /// or already installed here leave it. Rows come oldest first, so the last one wins.
+    fn track_pending_addons(
+        &self,
+        user: &str,
+        pulled: &[AddonRow],
+        install: &[String],
+    ) -> Result<()> {
+        let mut rows = self.pending_addons(user)?;
+        for r in pulled {
+            rows.retain(|p| p.transport_url != r.transport_url);
+            if !r.deleted && install.contains(&r.transport_url) {
+                rows.push(r.clone());
+            }
+        }
+        let installed: Vec<String> = {
+            let mut stmt = self.conn.prepare("SELECT transport_url FROM addons")?;
+            stmt.query_map([], |q| q.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        rows.retain(|r| !installed.contains(&r.transport_url));
+        self.set_pending_addons(user, &rows)
+    }
+}
+
+/// What one sync did, and what the shell still has to do.
+#[derive(Debug)]
+pub struct SyncOutcome {
+    pub report: SyncReport,
+    /// Add-ons to fetch and install here (adopt their synced flags after installing).
+    pub install: Vec<AddonRow>,
+    /// A push that failed after the pull was applied: the pulled data and `install` still
+    /// count, the unsent changes go out next time.
+    pub push_error: Option<Error>,
+}
+
 /// Run one pull-then-push cycle. The store lock is only held between network calls.
 pub async fn sync_once(
     http: &reqwest::Client,
     cloud: &Cloud,
     session: &Session,
     store: &Mutex<Store>,
-) -> Result<(SyncReport, AddonChanges, Vec<AddonRow>)> {
+) -> Result<SyncOutcome> {
     let mut report = SyncReport::default();
     let epoch = "1970-01-01T00:00:00+00:00".to_owned();
     let cursor = |table: &str| -> String {
@@ -1337,9 +1405,11 @@ pub async fn sync_once(
     let (settings, c6) = cloud
         .pull::<SettingRow>(http, session, "settings", "key", &cursor("settings"))
         .await?;
-    let changes;
     {
         let st = store.lock().unwrap();
+        // One transaction: a pull lands whole (cursors included) or not at all, and SQLite
+        // writes it in one go instead of syncing the disk once per row.
+        let tx = st.conn.unchecked_transaction()?;
         // First sign-in on this device: a fresh install adopts the account's profiles instead
         // of adding an empty one, and a used one merges same-name profiles (no duplicates).
         let pristine_uid = if first_sync && !profiles.is_empty() && st.is_pristine()? {
@@ -1353,7 +1423,8 @@ pub async fn sync_once(
         } else if first_sync {
             st.merge_same_name_profiles(&profiles)?;
         }
-        changes = st.apply_addons(&addons)?;
+        let changes = st.apply_addons(&addons)?;
+        st.track_pending_addons(&session.user_id, &addons, &changes.install)?;
         report.pulled += st.apply_library(&library)?;
         report.pulled += st.apply_progress(&progress)?;
         report.pulled += st.apply_watched(&watched)?;
@@ -1363,6 +1434,7 @@ pub async fn sync_once(
                 st.set_setting(&cursor_key(&session.user_id, table), &c)?;
             }
         }
+        tx.commit()?;
     }
 
     // 2. push
@@ -1387,16 +1459,13 @@ pub async fn sync_once(
     push!(watched, "watched");
     push!(settings, "settings");
     report.pushed = done.len();
-    store.lock().unwrap().mark_pushed(&done)?;
-    if let Some(e) = failure {
-        return Err(e);
-    }
-
-    let wanted: Vec<AddonRow> = addons
-        .into_iter()
-        .filter(|a| changes.install.contains(&a.transport_url))
-        .collect();
-    Ok((report, changes, wanted))
+    let st = store.lock().unwrap();
+    st.mark_pushed(&done)?;
+    Ok(SyncOutcome {
+        report,
+        install: st.pending_addons(&session.user_id)?,
+        push_error: failure,
+    })
 }
 
 #[cfg(test)]
@@ -1607,6 +1676,37 @@ mod tests {
             b.outbox().unwrap().settings.is_empty(),
             "applied rows are clean"
         );
+    }
+
+    #[test]
+    fn addons_from_other_devices_stay_pending_until_installed() {
+        let st = Store::open_in_memory().unwrap();
+        let row = |url: &str, at, deleted| AddonRow {
+            transport_url: url.into(),
+            position: 0,
+            enabled: true,
+            updated_at: at,
+            deleted,
+        };
+        let pulled = [
+            row("https://a.example/manifest.json", 10, false),
+            row("https://b.example/manifest.json", 10, false),
+        ];
+        let changes = st.apply_addons(&pulled).unwrap();
+        st.track_pending_addons("u", &pulled, &changes.install)
+            .unwrap();
+        assert_eq!(st.pending_addons("u").unwrap().len(), 2);
+        // A failed install leaves it pending; a later pull without it changes nothing.
+        st.track_pending_addons("u", &[], &[]).unwrap();
+        assert_eq!(st.pending_addons("u").unwrap().len(), 2);
+        // Removed on the other device before this one got to it.
+        let gone = [row("https://b.example/manifest.json", 20, true)];
+        st.track_pending_addons("u", &gone, &[]).unwrap();
+        let left = st.pending_addons("u").unwrap();
+        assert_eq!(left.len(), 1);
+        st.drop_pending_addon("u", &left[0].transport_url).unwrap();
+        assert!(st.pending_addons("u").unwrap().is_empty());
+        assert!(st.setting("sync.pending_addons.u").unwrap().is_none());
     }
 
     #[test]

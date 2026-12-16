@@ -1567,14 +1567,17 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
     }
     let result = tutio_core::sync::sync_once(&http, &cloud, &session, &state.store).await;
     match result {
-        Ok((report, _changes, wanted)) => {
-            // Add-ons installed on another device: fetch their manifests here.
+        Ok(outcome) => {
+            let report = outcome.report;
+            // Add-ons installed on another device: fetch their manifests here. One that
+            // fails stays pending and is tried again on the next sync.
             let mut installed = 0;
-            for row in &wanted {
+            for row in &outcome.install {
                 if let Ok(addon) = state.client.install(&row.transport_url).await {
                     let store = state.store.lock().unwrap();
                     let _ = store.upsert_addon(&addon);
                     let _ = store.adopt_synced_addon(row);
+                    let _ = store.drop_pending_addon(&session.user_id, &row.transport_url);
                     installed += 1;
                 }
             }
@@ -1592,6 +1595,11 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
             }
             if report.pulled > 0 || installed > 0 || switched {
                 let _ = app.emit("sync-changed", report);
+            }
+            if let Some(e) = outcome.push_error {
+                tracing::warn!(error = %e, "sync push failed");
+                state.sync_status.lock().unwrap().error = Some(e.to_string());
+                return Err(e.into());
             }
             Ok(report)
         }

@@ -44,9 +44,10 @@ async fn account_and_sync_round_trip() {
             .unwrap();
     }
     let result = async {
-        let (pushed, _, _) = sync_once(&http, &cloud, &session_a, &a)
+        let pushed = sync_once(&http, &cloud, &session_a, &a)
             .await
-            .expect("sync A");
+            .expect("sync A")
+            .report;
         eprintln!("device A: {pushed:?}");
 
         // Device B: same account on a fresh install sees the profile and the film.
@@ -55,9 +56,10 @@ async fn account_and_sync_round_trip() {
             .sign_in(&http, &email, &password)
             .await
             .expect("sign in");
-        let (pulled, _, _) = sync_once(&http, &cloud, &session_b, &b)
+        let pulled = sync_once(&http, &cloud, &session_b, &b)
             .await
-            .expect("sync B");
+            .expect("sync B")
+            .report;
         eprintln!("device B: {pulled:?}");
         let library = {
             let store = b.lock().unwrap();

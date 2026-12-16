@@ -65,7 +65,10 @@ async fn main() {
         )
         .unwrap();
     }
-    let (r, _, _) = sync_once(&http, &cloud, &sa, &a).await.expect("sync A");
+    let r = sync_once(&http, &cloud, &sa, &a)
+        .await
+        .expect("sync A")
+        .report;
     println!("A pushed {} rows", r.pushed);
     assert!(r.pushed >= 5);
 
@@ -75,7 +78,10 @@ async fn main() {
         .sign_in(&http, &email, password)
         .await
         .expect("sign in");
-    let (r, _, _) = sync_once(&http, &cloud, &sb, &b).await.expect("sync B");
+    let r = sync_once(&http, &cloud, &sb, &b)
+        .await
+        .expect("sync B")
+        .report;
     println!("B pulled {} rows", r.pulled);
     let (b_main, names) = {
         let st = b.lock().unwrap();
