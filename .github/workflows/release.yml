@@ -192,7 +192,8 @@ jobs:
               [ "$ships" = "true" ] || continue
               [ -n "$base" ] || continue
               mapfile -t paths < <(node scripts/release-plan.mjs --paths "$app")
-              changes="$(git log --no-merges --format='- %s' "$base..HEAD" -- "${paths[@]}" ':!*.md' | head -40)"
+              # -n, not `| head`: under pipefail, head closing the pipe early fails the step.
+              changes="$(git log -n 40 --no-merges --format='- %s' "$base..HEAD" -- "${paths[@]}" ':!*.md')"
               [ -n "$changes" ] || continue
               name="$([ "$app" = desktop ] && echo Windows || echo Android)"
               printf '### %s: changes since %s / mudanças desde %s\n\n%s\n\n' "$name" "$base" "$base" "$changes"
