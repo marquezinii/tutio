@@ -118,7 +118,8 @@ export const api = {
   syncRequestReset: (email: string) => invoke<void>("sync_request_reset", { email }),
   syncResetPassword: (email: string, code: string, password: string) =>
     invoke<SyncInfo>("sync_reset_password", { email, code, password, locale: locale() }),
-  syncSignOut: () => invoke<void>("sync_sign_out"),
+  /** `defaultName`: the profile left on the device. Throws `sync_unsent` unless `force`. */
+  syncSignOut: (defaultName: string, force = false) => invoke<void>("sync_sign_out", { defaultName, force }),
   syncNow: () => invoke<{ pulled: number; pushed: number }>("sync_now"),
   syncDeleteAccount: () => invoke<void>("sync_delete_account"),
   syncConfigure: (url: string, key: string) => invoke<SyncInfo>("sync_configure", { url, key }),

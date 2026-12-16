@@ -15,13 +15,16 @@
   let error = $state<string | null>(null);
   let note = $state<string | null>(null);
   let armed = $state(false);
+  // Sign out: first click explains what leaves the device; "unsent" when changes didn't upload.
+  let leaving = $state<"ask" | "unsent" | null>(null);
   let showServer = $state(false);
   let serverUrl = $state("");
   let serverKey = $state("");
 
   async function refresh() {
     info = await api.syncStatus().catch(() => null);
-    serverUrl = info?.customUrl ?? "";
+    // Not while the person is typing a server address.
+    if (!showServer) serverUrl = info?.customUrl ?? "";
   }
 
   $effect(() => {
@@ -62,9 +65,24 @@
   }
 
   async function signOut() {
-    await api.syncSignOut();
-    armed = false;
-    await refresh();
+    if (!leaving) {
+      leaving = "ask";
+      return;
+    }
+    busy = true;
+    error = null;
+    try {
+      await api.syncSignOut(t("profile.default"), leaving === "unsent");
+      leaving = null;
+      armed = false;
+      await loadProfiles();
+    } catch (err) {
+      if (String(err).includes("sync_unsent")) leaving = "unsent";
+      else error = errorText(err);
+    } finally {
+      busy = false;
+      await refresh();
+    }
   }
 
   async function deleteAccount() {
@@ -86,9 +104,14 @@
   }
 
   async function saveServer() {
-    info = await api.syncConfigure(serverUrl, serverKey);
-    serverKey = "";
-    showServer = false;
+    error = null;
+    try {
+      info = await api.syncConfigure(serverUrl, serverKey);
+      serverKey = "";
+      showServer = false;
+    } catch (err) {
+      error = errorText(err);
+    }
   }
 
   function ago(ts: number | null | undefined): string {
@@ -118,8 +141,14 @@
       </button>
     </div>
     {#if error}<p class="err" role="alert">{error}</p>{/if}
+    {#if leaving}
+      <p class="muted small" role="alert">{leaving === "unsent" ? t("sync.signOutUnsent") : t("sync.signOutHint")}</p>
+    {/if}
     <div class="row">
-      <button class="btn small" onclick={signOut}>{t("sync.signOut")}</button>
+      <button class="btn small" class:armed={!!leaving} onclick={signOut} disabled={busy}>
+        {leaving === "unsent" ? t("sync.signOutAnyway") : leaving ? t("sync.confirmSignOut") : t("sync.signOut")}
+      </button>
+      {#if leaving}<button class="btn small" onclick={() => (leaving = null)}>{t("common.cancel")}</button>{/if}
       <button class="btn small danger" class:armed onclick={deleteAccount} disabled={busy}>
         <Icon name="trash" size={14} />{armed ? t("sync.confirmDelete") : t("sync.deleteAccount")}
       </button>

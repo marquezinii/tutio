@@ -1647,9 +1647,26 @@ pub async fn sync_now(app: AppHandle) -> CmdResult<tutio_core::sync::SyncReport>
     run_sync(&app).await.map_err(err)
 }
 
-/// Stop syncing on this device. Local data stays; the account keeps its copy.
+/// Stop syncing on this device, like signing out of Netflix or Stremio: the account's profiles,
+/// library and history leave the device (the account keeps them), so the next account to sign
+/// in here starts clean. Pending changes are sent first; when that fails the call returns
+/// `sync_unsent` and the UI asks before calling again with `force`.
 #[tauri::command]
-pub async fn sync_sign_out(state: Shared<'_>) -> CmdResult<()> {
+pub async fn sync_sign_out(
+    app: AppHandle,
+    state: Shared<'_>,
+    default_name: Option<String>,
+    force: Option<bool>,
+) -> CmdResult<()> {
+    if state.sync_session.lock().unwrap().is_none() {
+        return Ok(());
+    }
+    let sent = tokio::time::timeout(std::time::Duration::from_secs(15), run_sync(&app)).await;
+    if !matches!(sent, Ok(Ok(_))) && force != Some(true) {
+        return Err("sync_unsent".into());
+    }
+    // No other sync may run while the account's data is being removed.
+    let _guard = state.sync_lock.lock().await;
     let cloud = state.cloud.lock().unwrap().clone();
     let session = state.sync_session.lock().unwrap().clone();
     if let (Some(c), Some(s)) = (cloud, session) {
@@ -1657,12 +1674,30 @@ pub async fn sync_sign_out(state: Shared<'_>) -> CmdResult<()> {
     }
     save_session(&state, None);
     *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
+    let name = default_name
+        .map(|n| n.trim().to_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Me".into());
+    state
+        .store
+        .lock()
+        .unwrap()
+        .forget_account(
+            &name,
+            &[tutio_core::CINEMETA_URL, tutio_core::OPENSUBTITLES_URL],
+        )
+        .map_err(err)?;
+    *state.profile.lock().unwrap() = tutio_core::store::DEFAULT_PROFILE;
+    let _ = state.reload_addons().await;
+    let _ = app.emit("addons-changed", ());
+    let _ = app.emit("sync-changed", ());
     Ok(())
 }
 
 /// Delete the cloud account and its data. Local data on this device is kept.
 #[tauri::command]
 pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
+    let _guard = state.sync_lock.lock().await;
     let cloud = state
         .cloud
         .lock()
@@ -1677,7 +1712,10 @@ pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
         .ok_or("sync_signed_out")?;
     let http = state.client.http().clone();
     let session = if session.needs_refresh() {
-        cloud.refresh(&http, &session).await.map_err(err)?
+        let fresh = cloud.refresh(&http, &session).await.map_err(err)?;
+        // The old refresh token is spent: keep the new one in case deleting fails.
+        save_session(&state, Some(&fresh));
+        fresh
     } else {
         session
     };
@@ -1690,6 +1728,11 @@ pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
 /// Point sync at a self-hosted Supabase (empty values go back to the official backend).
 #[tauri::command]
 pub fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<SyncInfo> {
+    // The data on this device belongs to the signed-in account; moving it to another server
+    // would copy it there. Sign out first (which clears it), then switch.
+    if state.sync_session.lock().unwrap().is_some() {
+        return Err("sync_sign_out_first".into());
+    }
     {
         let store = state.store.lock().unwrap();
         store.set_setting("sync.url", url.trim()).map_err(err)?;
