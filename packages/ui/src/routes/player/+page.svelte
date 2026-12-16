@@ -37,7 +37,17 @@
   let muted = $state(false);
   let tracks = $state<Track[]>([]);
   let showUi = $state(true);
-  let menu = $state<"audio" | "sub" | null>(null);
+  let menu = $state<"audio" | "sub" | "speed" | null>(null);
+  // The player engine keeps its speed between files, so every title sets it: 1×, or the
+  // previous episode's speed when "next episode" carried it over. Only this page changes it,
+  // so the engine's own "speed" reports are not followed (the previous page's reset to 1×
+  // could arrive after this one started).
+  const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  let speed = $state(request?.speed ?? 1);
+  // The episode after this one (series only), for the "Next episode" button and Shift+N.
+  let following = $state<Video | null>(null);
+  // Last subtitle track that was on, so C can switch subtitles back on.
+  let lastSub: number | null = null;
   let fullscreen = $state(false);
   let peers = $state<string | null>(null);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
@@ -126,6 +136,7 @@
       await api.play(c.stream, resumeAt, request.meta.type, request.videoId);
       if (mine !== attempt || exiting) return;
       attemptLive = true;
+      api.playerSet("speed", speed).catch(() => {});
       status = "buffering";
       message = t("player.loading");
       // Connected; now the first picture has to arrive.
@@ -277,6 +288,7 @@
             break;
           case "track-list":
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];
+            lastSub = tracks.find((tr) => tr.type === "sub" && tr.selected)?.id ?? lastSub;
             break;
           case "eof-reached":
             // keep-open=yes means mpv pauses on the last frame instead of sending end-file.
@@ -381,8 +393,58 @@
       goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}?video=${encodeURIComponent(v.id)}&pick=1`, { replaceState: true });
       return;
     }
-    playback.request = { meta: request.meta, video: v, videoId: v.id, fromStart: true };
+    playback.request = { meta: request.meta, video: v, videoId: v.id, fromStart: true, speed };
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replaceState: true });
+  }
+
+  /** "Next episode" before the credits: this one keeps its place in the history. */
+  async function skipToNext() {
+    if (!following || exiting) return;
+    await saveProgress(true);
+    playNext(following);
+  }
+
+  function setSpeed(v: number) {
+    speed = v;
+    menu = null;
+    api.playerSet("speed", v).catch(() => {});
+    flash("speed", `${v}×`);
+  }
+
+  function stepSpeed(dir: -1 | 1) {
+    const i = SPEEDS.findIndex((s) => s >= speed - 0.01);
+    const at = i < 0 ? SPEEDS.length - 1 : i;
+    setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, at + dir))]);
+  }
+
+  /** C: subtitles off, or back on with the last track used (else the first one). */
+  function toggleSubs() {
+    const on = subTracks.find((tr) => tr.selected);
+    if (on) {
+      selectTrack("sid", "no");
+      flash("subtitles", t("player.subsOff"));
+      return;
+    }
+    const pick = subTracks.find((tr) => tr.id === lastSub) ?? subTracks[0];
+    if (!pick) {
+      flash("subtitles", t("player.noTracks"));
+      return;
+    }
+    selectTrack("sid", pick.id);
+    flash("subtitles", trackLabel(pick, locale(), t("player.subtitle", { n: pick.id })));
+  }
+
+  /** Mouse wheel over the picture: volume (a menu's own list still scrolls). */
+  function onWheel(e: WheelEvent) {
+    if ((e.target as Element | null)?.closest?.(".menu") || e.deltaY === 0) return;
+    poke();
+    changeVolume(e.deltaY < 0 ? 5 : -5);
+  }
+
+  function changeVolume(delta: number) {
+    const v = Math.min(130, Math.max(0, volume + delta));
+    api.playerSet("volume", v);
+    flash(v === 0 ? "mute" : "volume", `${v}%`);
   }
 
   let exiting = false;
@@ -426,6 +488,7 @@
     // Like Netflix: the profile's next titles start the way it left subtitles (off, or on in
     // that language) instead of switching them back on by themselves.
     if (kind === "sid") {
+      if (id !== "no") lastSub = id;
       const lang = id === "no" ? null : (subTracks.find((tr) => tr.id === id)?.lang ?? "");
       api.rememberSubtitles(lang).catch(() => {});
     }
@@ -496,11 +559,19 @@
 
   function onKey(e: KeyboardEvent) {
     poke();
+    // Ctrl+F, Alt+←… belong to the system and the window, not to the player.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     // A focused slider would also move by itself; the player shortcut is the one that counts.
     if (e.target instanceof HTMLInputElement && e.key.startsWith("Arrow")) e.preventDefault();
+    // 1…9 jump to 10%…90% of the title, 0 back to the start (as on YouTube).
+    if (/^[0-9]$/.test(e.key) && duration > 0) {
+      api.playerCommand("seek", Number(e.key) * 10, "absolute-percent");
+      return;
+    }
     switch (e.key) {
       case " ":
       case "k":
+      case "K":
         e.preventDefault();
         togglePause();
         break;
@@ -510,16 +581,42 @@
       case "ArrowLeft":
         seek(e.shiftKey ? -60 : -step);
         break;
+      case "l":
+      case "L":
+        seek(step);
+        break;
+      case "j":
+      case "J":
+        seek(-step);
+        break;
       case "ArrowUp":
-        api.playerSet("volume", Math.min(130, volume + 5));
+        e.preventDefault();
+        changeVolume(5);
         break;
       case "ArrowDown":
-        api.playerSet("volume", Math.max(0, volume - 5));
+        e.preventDefault();
+        changeVolume(-5);
         break;
       case "m":
+      case "M":
         api.playerCommand("cycle", "mute");
+        flash(muted ? "volume" : "mute", muted ? `${volume}%` : t("player.mute"));
+        break;
+      case "c":
+      case "C":
+        toggleSubs();
+        break;
+      case ">":
+        stepSpeed(1);
+        break;
+      case "<":
+        stepSpeed(-1);
+        break;
+      case "N":
+        if (e.shiftKey) skipToNext();
         break;
       case "f":
+      case "F":
         toggleFullscreen();
         break;
       case "Escape":
@@ -571,6 +668,7 @@
       }
       const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < 0.92;
       resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
+      if (request.video) nextVideo().then((v) => (following = v)).catch(() => {});
       if (request.stream) {
         queue = [{ stream: request.stream, addonUrl: request.addonUrl ?? "", addonName: request.addonName ?? "", score: 0, resolution: 0 }];
       }
@@ -593,6 +691,8 @@
       clearTimeout(hideTimer);
       clearTimeout(tapTimer);
       if (isAndroid) api.playerSet("brightness", -1).catch(() => {});
+      // The engine outlives the page: a title started from a menu must not inherit 1.5×.
+      if (speed !== 1) api.playerSet("speed", 1).catch(() => {});
       unlisten.then((f) => f());
       unclose.then((f) => f());
     };
@@ -602,12 +702,19 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="player" class:mobile={isMobile} class:hide-cursor={!showUi} onmousemove={isMobile ? undefined : poke} ondblclick={isMobile ? undefined : toggleFullscreen}>
+<div
+  class="player"
+  class:mobile={isMobile}
+  class:hide-cursor={!showUi}
+  onmousemove={isMobile ? undefined : poke}
+  ondblclick={isMobile ? undefined : toggleFullscreen}
+  onwheel={isMobile ? undefined : onWheel}
+>
   {#if isMobile}
     <!-- Gesture surface under the controls: taps, double taps and vertical drags. -->
     <div class="gestures" onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (drag = null)}></div>
-    {#if hint}<div class="hint"><Icon name={hint.icon} size={22} /><span>{hint.text}</span></div>{/if}
   {/if}
+  {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={22} /><span>{hint.text}</span></div>{/if}
   <div class="ui" class:visible={showUi || status !== "playing" || upNext}>
     {#if !fullscreen && !isMobile}<TitleBar bare />{/if}
 
@@ -651,11 +758,16 @@
     <div class="bottom">
       <Seekbar {time} {duration} {buffered} onseek={(s) => api.playerCommand("seek", s, "absolute")} />
       <div class="bar">
-        <button onclick={() => seek(-step)} aria-label={t("player.rewind")} title={t("player.rewindN", { n: step })}><Icon name="rewind" /></button>
+        <button onclick={() => seek(-step)} aria-label={t("player.rewindN", { n: step })} title={t("player.rewindN", { n: step })}><Icon name="rewind" /></button>
         <button class="play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")}>
           <Icon name={paused ? "play" : "pause"} size={26} fill />
         </button>
-        <button onclick={() => seek(step)} aria-label={t("player.forward")} title={t("player.forwardN", { n: step })}><Icon name="forward" /></button>
+        <button onclick={() => seek(step)} aria-label={t("player.forwardN", { n: step })} title={t("player.forwardN", { n: step })}><Icon name="forward" /></button>
+        {#if following}
+          <button onclick={skipToNext} aria-label={t("player.nextEpisode")} title={t("detail.watchEpisode", { s: following.season ?? 0, e: following.episode ?? 0 })}>
+            <Icon name="next" /><span class="lbl">{t("player.nextEpisode")}</span>
+          </button>
+        {/if}
         {#if !isMobile}
         <div class="vol">
           <button onclick={() => api.playerCommand("cycle", "mute")} aria-label={t("player.mute")}>
@@ -668,6 +780,20 @@
         <button onclick={otherSource} aria-label={t("player.otherSource")} title={t("player.otherSource")}>
           <Icon name="sources" /><span class="lbl">{t("player.sources")}</span>
         </button>
+        <div class="menu-wrap">
+          <button onclick={() => (menu = menu === "speed" ? null : "speed")} aria-label={t("player.speed")} aria-expanded={menu === "speed"}>
+            <Icon name="speed" /><span class="lbl">{speed === 1 ? t("player.speed") : `${speed}×`}</span>
+          </button>
+          {#if menu === "speed"}
+            <div class="menu narrow">
+              {#each SPEEDS as s (s)}
+                <button class:sel={Math.abs(speed - s) < 0.01} onclick={() => setSpeed(s)}>
+                  {s === 1 ? t("player.speedNormal") : `${s}×`}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
         <div class="menu-wrap">
           <button onclick={() => (menu = menu === "audio" ? null : "audio")} aria-label={t("player.audio")}>
             <Icon name="volume" /><span class="lbl">{t("player.audio")}</span>
@@ -889,6 +1015,9 @@
     background: rgba(20, 24, 36, 0.92);
     backdrop-filter: blur(16px);
     box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  }
+  .menu.narrow {
+    min-width: 120px;
   }
   .menu button {
     width: 100%;

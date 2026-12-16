@@ -9,7 +9,8 @@
     note,
     children,
     tall = false,
-  }: { title: string; note?: string; children: Snippet; tall?: boolean } = $props();
+    more,
+  }: { title: string; note?: string; children: Snippet; tall?: boolean; more?: string } = $props();
 
   let scroller: HTMLElement;
   let canBack = $state(false);
@@ -40,7 +41,10 @@
 </script>
 
 <section class="shelf" class:tall>
-  <h2>{title}{#if note}<span class="note">{note}</span>{/if}</h2>
+  <h2>
+    {title}{#if note}<span class="note">{note}</span>{/if}
+    {#if more}<a class="more" href={more} aria-label={t("row.seeAllNamed", { name: title })}>{t("row.seeAll")}<Icon name="right" size={14} /></a>{/if}
+  </h2>
   <div class="track">
     <button class="edge back" class:on={canBack} onclick={() => page(-1)} aria-label={t("common.previous")} tabindex="-1">
       <Icon name="left" size={30} />
@@ -74,6 +78,22 @@
     font-weight: 500;
     letter-spacing: 0;
     color: var(--slate);
+  }
+  .more {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    font-family: var(--font-ui);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--slate);
+    transition: color var(--t-fast);
+  }
+  .more:hover,
+  .more:focus-visible {
+    color: var(--snow);
   }
   .track {
     position: relative;

@@ -713,12 +713,17 @@
     <header><h2>{t("settings.shortcuts")}</h2></header>
     <dl>
       <dt>{t("shortcut.space")}</dt><dd>{t("shortcut.spaceDo")}</dd>
-      <dt>← / →</dt><dd>{t("shortcut.arrowsStep", { n: prefs.seekStep ?? 10 })}</dd>
+      <dt>← / → · J / L</dt><dd>{t("shortcut.arrowsStep", { n: prefs.seekStep ?? 10 })}</dd>
       <dt>Shift + ← / →</dt><dd>{t("shortcut.arrowsBig")}</dd>
-      <dt>↑ / ↓</dt><dd>{t("shortcut.volumeDo")}</dd>
+      <dt>0 – 9</dt><dd>{t("shortcut.percentDo")}</dd>
+      <dt>↑ / ↓ · {t("shortcut.wheel")}</dt><dd>{t("shortcut.volumeDo")}</dd>
       <dt>M</dt><dd>{t("shortcut.muteDo")}</dd>
+      <dt>C</dt><dd>{t("shortcut.subsDo")}</dd>
+      <dt>&lt; / &gt;</dt><dd>{t("shortcut.speedDo")}</dd>
+      <dt>Shift + N</dt><dd>{t("shortcut.nextDo")}</dd>
       <dt>{t("shortcut.full")}</dt><dd>{t("shortcut.fullDo")}</dd>
       <dt>Esc</dt><dd>{t("shortcut.escDo")}</dd>
+      <dt>/ · Ctrl + K</dt><dd>{t("shortcut.searchDo")}</dd>
     </dl>
   </section>
   {/if}
@@ -1241,27 +1246,6 @@
   .err {
     color: var(--danger);
     margin: 0;
-  }
-  .toast {
-    position: fixed;
-    left: 50%;
-    bottom: 28px;
-    z-index: 60;
-    max-width: min(640px, 90vw);
-    padding: 12px 20px;
-    border-radius: 999px;
-    background: rgba(245, 245, 245, 0.95);
-    color: var(--ink);
-    font-weight: 600;
-    transform: translateX(-50%);
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
-    animation: toast 220ms var(--ease-out) both;
-  }
-  @keyframes toast {
-    from {
-      opacity: 0;
-      transform: translate(-50%, 10px);
-    }
   }
   @media (max-width: 760px) {
     .editor {

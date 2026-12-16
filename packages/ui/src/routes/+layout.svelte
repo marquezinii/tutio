@@ -1,7 +1,7 @@
 <script lang="ts">
   import "@fontsource-variable/outfit";
   import "../app.css";
-  import { onNavigate } from "$app/navigation";
+  import { goto, onNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import ProfileGate from "$lib/components/ProfileGate.svelte";
   import BottomNav from "$lib/components/BottomNav.svelte";
@@ -73,6 +73,23 @@
     api.openLink(a.href).catch(() => {});
   }
   if (typeof document !== "undefined") document.addEventListener("click", openOutside);
+
+  // "/" or Ctrl+K (Ctrl+F too: the WebView's find bar is no use here) opens search from anywhere
+  // but the player; on the search page it focuses the box.
+  function searchShortcut(e: KeyboardEvent) {
+    if (e.defaultPrevented || !ready || welcome || showGate || page.url.pathname.startsWith("/player")) return;
+    const typing = (e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
+    const combo = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K" || e.key === "f" || e.key === "F");
+    const slash = e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (!combo && !slash) return;
+    e.preventDefault();
+    if (page.url.pathname.startsWith("/search")) {
+      const box = document.querySelector<HTMLInputElement>("main input");
+      box?.focus();
+      box?.select();
+    } else goto("/search");
+  }
+  if (typeof document !== "undefined") document.addEventListener("keydown", searchShortcut);
   // Edge to edge on Android: the system bars' real sizes (the page can reload, so ask each time).
   if (isAndroid) {
     api.deviceInsets().then(({ top, bottom, left = 0, right = 0 }) => {

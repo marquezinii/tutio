@@ -1,5 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { replaceState } from "$app/navigation";
+  import { page } from "$app/state";
   import { api } from "$lib/api";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import { genreLabel } from "$lib/genres";
@@ -39,7 +41,12 @@
       .then((list) => {
         catalogs = list;
         try {
-          const saved = JSON.parse(sessionStorage.getItem(SAVED) ?? "null") as Choice | null;
+          // "See all" on a home row links here with the row's catalog and genre.
+          const q = page.url.searchParams;
+          const linked: Choice | null = q.get("type")
+            ? { type: q.get("type") ?? "", catalog: q.get("catalog") ?? "", genre: q.get("genre") ?? "" }
+            : null;
+          const saved = linked ?? (JSON.parse(sessionStorage.getItem(SAVED) ?? "null") as Choice | null);
           if (saved && list.some((c) => c.type === saved.type)) choice = saved;
           else if (list.length && !list.some((c) => c.type === choice.type)) choice = { type: list[0].type, catalog: "", genre: "" };
         } catch {
@@ -63,6 +70,14 @@
     // Everything below only reacts to the selection, not to the grid it fills.
     untrack(() => {
       sessionStorage.setItem(SAVED, saved);
+      // Back from a title returns to this choice, not to the one a "See all" link carried.
+      if (page.url.searchParams.has("type")) {
+        try {
+          replaceState("/discover", {});
+        } catch {
+          // Router not ready yet: the link's choice is the current one anyway.
+        }
+      }
       generation++;
       offset = 0;
       items = [];

@@ -1,30 +1,83 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
+  import Icon from "$lib/components/Icon.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
+  import { typeLabel } from "$lib/playback.svelte";
   import type { LibraryItem } from "$lib/types";
 
+  type Sort = "recent" | "oldest" | "name";
+  const SORT_KEY = "tutio.librarySort";
+  const SORTS: Sort[] = ["recent", "oldest", "name"];
+
   let items = $state<LibraryItem[] | null>(null);
-  let filter = $state<"all" | "movie" | "series">("all");
+  let filter = $state("all");
+  let query = $state("");
+  let sort = $state<Sort>(
+    typeof localStorage !== "undefined" && SORTS.includes(localStorage.getItem(SORT_KEY) as Sort)
+      ? (localStorage.getItem(SORT_KEY) as Sort)
+      : "recent",
+  );
   $effect(() => {
     api
       .library()
       .then((l) => (items = l))
       .catch(() => (items = []));
   });
-  const shown = $derived((items ?? []).filter((i) => filter === "all" || i.metaType === filter));
+
+  // One chip per kind actually in the library (add-ons bring anime, channels…), movies first.
+  const ORDER = ["movie", "series", "anime", "channel", "tv"];
+  const rank = (type: string) => (ORDER.includes(type) ? ORDER.indexOf(type) : 99);
+  const kinds = $derived([...new Set((items ?? []).map((i) => i.metaType))].sort((a, b) => rank(a) - rank(b)));
+  const collator = $derived(new Intl.Collator(undefined, { sensitivity: "base", numeric: true }));
+  const shown = $derived.by(() => {
+    const q = query.trim().toLocaleLowerCase();
+    const list = (items ?? []).filter(
+      (i) => (filter === "all" || i.metaType === filter) && (!q || i.name.toLocaleLowerCase().includes(q)),
+    );
+    if (sort === "name") return list.sort((a, b) => collator.compare(a.name, b.name));
+    return list.sort((a, b) => (sort === "oldest" ? a.addedAt - b.addedAt : b.addedAt - a.addedAt));
+  });
+
+  function setSort(e: Event) {
+    sort = (e.currentTarget as HTMLSelectElement).value as Sort;
+    localStorage.setItem(SORT_KEY, sort);
+  }
 </script>
 
 <div class="page">
   <div class="head">
     <h1 class="page-title">{t("library.title")}</h1>
     {#if items && items.length}
-      <div class="filters" role="tablist" aria-label={t("library.filter")}>
-        {#each [["all", t("library.all")], ["movie", t("type.movie")], ["series", t("type.series")]] as [key, label] (key)}
-          <button role="tab" aria-selected={filter === key} class:active={filter === key} onclick={() => (filter = key as typeof filter)}>
-            {label}
-          </button>
-        {/each}
+      {#if kinds.length > 1}
+        <div class="filters" role="tablist" aria-label={t("library.filter")}>
+          {#each ["all", ...kinds] as key (key)}
+            <button role="tab" aria-selected={filter === key} class:active={filter === key} onclick={() => (filter = key)}>
+              {key === "all" ? t("library.all") : typeLabel(key)}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <div class="tools">
+        {#if items.length > 12}
+          <label class="find">
+            <Icon name="search" size={16} />
+            <input
+              bind:value={query}
+              placeholder={t("library.find")}
+              aria-label={t("library.find")}
+              onkeydown={(e) => e.key === "Escape" && (query = "")}
+            />
+          </label>
+        {/if}
+        <label class="sort">
+          <Icon name="sort" size={16} />
+          <select value={sort} onchange={setSort} aria-label={t("library.sort")}>
+            <option value="recent">{t("library.sortRecent")}</option>
+            <option value="oldest">{t("library.sortOldest")}</option>
+            <option value="name">{t("library.sortName")}</option>
+          </select>
+        </label>
       </div>
     {/if}
   </div>
@@ -42,6 +95,8 @@
           <PosterCard meta={{ id: it.metaId, type: it.metaType, name: it.name, poster: it.poster, genres: [] }} />
         {/each}
       </div>
+    {:else if query.trim()}
+      <p class="muted">{t("search.none", { q: query.trim() })}</p>
     {:else}
       <p class="muted">{t("library.noneInCategory")}</p>
     {/if}
@@ -51,8 +106,9 @@
 <style>
   .head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 24px;
+    gap: 14px 24px;
     margin-bottom: 24px;
   }
   .head .page-title {
@@ -60,6 +116,7 @@
   }
   .filters {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
   .filters button {
@@ -78,6 +135,57 @@
   .filters button.active {
     background: var(--snow);
     color: var(--ink);
+  }
+  .tools {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .find,
+  .sort {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: var(--ink-2);
+    border: 1px solid var(--line);
+    color: var(--slate);
+  }
+  .find:focus-within,
+  .sort:focus-within {
+    border-color: rgba(245, 245, 245, 0.3);
+    color: var(--snow);
+  }
+  .find input,
+  .sort select {
+    border: 0;
+    outline: none;
+    background: none;
+    color: var(--snow);
+    font: inherit;
+    font-size: 14px;
+  }
+  .find input {
+    width: 160px;
+  }
+  .sort select {
+    cursor: pointer;
+  }
+  .sort option {
+    background: var(--ink-2);
+  }
+  :global(html.mobile) .tools {
+    width: 100%;
+    margin-left: 0;
+  }
+  :global(html.mobile) .find {
+    flex: 1;
+  }
+  :global(html.mobile) .find input {
+    width: 100%;
+    min-width: 0;
   }
   .empty {
     display: flex;

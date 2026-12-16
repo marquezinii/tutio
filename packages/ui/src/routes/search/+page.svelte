@@ -11,6 +11,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import { typeLabel } from "$lib/playback.svelte";
+  import { session } from "$lib/session.svelte";
 
   let query = $state(memo.query);
   let rows = $state(memo.rows);
@@ -19,6 +20,33 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let input: HTMLInputElement;
+
+  // Recent searches on this device, per profile (newest first), offered while the box is empty.
+  const recentKey = () => `tutio.recentSearches.${session.active}`;
+  const MAX_RECENT = 8;
+  function readRecent(): string[] {
+    try {
+      const list = JSON.parse(localStorage.getItem(recentKey()) ?? "[]");
+      return Array.isArray(list) ? list.filter((q) => typeof q === "string").slice(0, MAX_RECENT) : [];
+    } catch {
+      return [];
+    }
+  }
+  let recent = $state<string[]>(readRecent());
+  function remember(q: string) {
+    const same = (a: string) => a.toLocaleLowerCase() === q.toLocaleLowerCase();
+    recent = [q, ...recent.filter((r) => !same(r))].slice(0, MAX_RECENT);
+    localStorage.setItem(recentKey(), JSON.stringify(recent));
+  }
+  function forget(q?: string) {
+    recent = q === undefined ? [] : recent.filter((r) => r !== q);
+    localStorage.setItem(recentKey(), JSON.stringify(recent));
+  }
+  function searchFor(q: string) {
+    query = q;
+    clearTimeout(timer);
+    run();
+  }
 
   $effect(() => {
     input.focus();
@@ -48,6 +76,7 @@
       .map((r) => ({ catalog: r.catalog, items: r.result.status === "ok" ? r.result.data : [] }));
     busy = false;
     searched = memo.searched = true;
+    if (rows.length) remember(q);
   }
 
   function clear() {
@@ -80,7 +109,22 @@
     {/if}
   </div>
 
-  {#if !searched && !busy}
+  {#if !searched && !busy && !query.trim() && recent.length}
+    <section class="recent" aria-label={t("search.recent")}>
+      <h2 class="recent-title">
+        {t("search.recent")}
+        <button class="link" onclick={() => forget()}>{t("search.clearRecent")}</button>
+      </h2>
+      <ul>
+        {#each recent as q (q)}
+          <li>
+            <button class="chip" onclick={() => searchFor(q)}><Icon name="history" size={15} />{q}</button>
+            <button class="icon-btn mini" onclick={() => forget(q)} aria-label={t("search.forget", { q })}><Icon name="close" size={14} /></button>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {:else if !searched && !busy}
     <p class="muted hint">{t("search.hint")}</p>
   {:else if searched && !busy && rows.length === 0}
     <p class="muted hint">{t("search.none", { q: query.trim() })}</p>
@@ -159,6 +203,57 @@
   }
   section {
     margin-top: 40px;
+  }
+  .recent {
+    margin-top: 28px;
+    max-width: 760px;
+  }
+  .recent-title {
+    font-size: 15px;
+    font-family: var(--font-ui);
+    letter-spacing: 0;
+    color: var(--slate);
+    margin-bottom: 12px;
+  }
+  .link {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--slate-2);
+    text-decoration: underline;
+  }
+  .link:hover {
+    color: var(--snow);
+  }
+  .recent ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .recent li {
+    display: flex;
+    align-items: center;
+    border-radius: 999px;
+    background: var(--ink-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 6px 8px 14px;
+    font-weight: 600;
+    color: var(--slate-2);
+  }
+  .chip:hover {
+    color: var(--snow);
+  }
+  .recent .mini {
+    width: 28px;
+    height: 28px;
+    margin-right: 4px;
   }
   h2 {
     display: flex;

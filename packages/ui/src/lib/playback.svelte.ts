@@ -13,6 +13,8 @@ export interface PlaybackRequest {
   addonName?: string;
   /** Start at 0 even if there is saved progress ("Watch" next to "Resume"). */
   fromStart?: boolean;
+  /** Playback speed carried over from the previous episode (binge at 1.25×). Default 1. */
+  speed?: number;
   meta: MetaPreview;
   video?: Video;
   videoId: string;
@@ -90,12 +92,15 @@ export function formatTime(secs: number | null | undefined): string {
 
 const KNOWN_TYPES = ["movie", "series", "channel", "tv"] as const;
 
-/** Plural label for a content type ("Movies"); unknown addon types show as-is. */
+/** An add-on's own type ("anime", "podcasts") as a label: "Anime". */
+const capitalized = (type: string) => type.charAt(0).toLocaleUpperCase() + type.slice(1);
+
+/** Plural label for a content type ("Movies"); unknown addon types show as they come, capitalized. */
 export function typeLabel(type: string): string {
-  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}` as MessageKey) : type;
+  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}` as MessageKey) : capitalized(type);
 }
 
 /** Singular label for a content type ("Movie"). */
 export function typeLabelOne(type: string): string {
-  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}.one` as MessageKey) : type;
+  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}.one` as MessageKey) : capitalized(type);
 }

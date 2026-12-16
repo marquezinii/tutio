@@ -8,7 +8,14 @@
 
   // `genre` filters the catalog (e.g. Cinemeta "New" for this year); `title` overrides its name.
   // `note` replaces the small type label next to the title ("" hides it).
-  let { catalog, genre, title, note }: { catalog: CatalogRef; genre?: string; title?: string; note?: string } = $props();
+  // `more`: where "See all" goes (the Explore page on this catalog and genre).
+  let {
+    catalog,
+    genre,
+    title,
+    note,
+    more,
+  }: { catalog: CatalogRef; genre?: string; title?: string; note?: string; more?: string } = $props();
 
   let items = $state<MetaPreview[] | null>(null);
   let error = $state<string | null>(null);
@@ -35,7 +42,7 @@
 
 <div bind:this={sentinel}>
   {#if !(items && items.length === 0)}
-    <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)}>
+    <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined}>
       {#if items}
         {#each items as meta, i (`${meta.id}:${i}`)}
           <PosterCard {meta} />

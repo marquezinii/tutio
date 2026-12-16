@@ -240,6 +240,32 @@ img {
   font-size: 13.5px;
 }
 
+/* A short confirmation at the bottom of the screen ("Saved", "Link copied"). */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 60;
+  max-width: min(640px, 90vw);
+  padding: 12px 20px;
+  border-radius: 999px;
+  background: rgba(245, 245, 245, 0.95);
+  color: var(--ink);
+  font-weight: 600;
+  transform: translateX(-50%);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
+  animation: toast 220ms var(--ease-out) both;
+}
+html.mobile .toast {
+  bottom: calc(var(--bottomnav-h) + 16px);
+}
+@keyframes toast {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+}
+
 /* Poster grid shared by search and library. */
 .poster-grid {
   display: grid;
