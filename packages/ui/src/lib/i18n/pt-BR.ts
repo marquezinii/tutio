@@ -104,6 +104,8 @@ export default {
   "player.failed": "Não foi possível reproduzir: {error}",
   "player.unknownError": "erro desconhecido",
   "player.position": "Posição",
+  "player.showTotal": "Mostrar duração total",
+  "player.showRemaining": "Mostrar tempo restante",
   "player.rewind": "Voltar 10 segundos",
   "player.forward": "Avançar 10 segundos",
   "player.play": "Reproduzir",

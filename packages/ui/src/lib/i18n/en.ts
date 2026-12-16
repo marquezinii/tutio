@@ -111,6 +111,8 @@ export const en = {
   "player.failed": "Couldn't play this: {error}",
   "player.unknownError": "unknown error",
   "player.position": "Position",
+  "player.showTotal": "Show total length",
+  "player.showRemaining": "Show time left",
   "player.rewind": "Back 10 seconds",
   "player.forward": "Forward 10 seconds",
   "player.play": "Play",

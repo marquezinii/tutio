@@ -104,6 +104,8 @@ export default {
   "player.failed": "Lecture impossible : {error}",
   "player.unknownError": "erreur inconnue",
   "player.position": "Position",
+  "player.showTotal": "Afficher la durée totale",
+  "player.showRemaining": "Afficher le temps restant",
   "player.rewind": "Reculer de 10 secondes",
   "player.forward": "Avancer de 10 secondes",
   "player.play": "Lire",

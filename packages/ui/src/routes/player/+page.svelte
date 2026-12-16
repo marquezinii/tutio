@@ -7,8 +7,9 @@
   import { api, inTauri, listen } from "$lib/api";
   import { isAndroid, isMobile } from "$lib/platform";
   import Icon from "$lib/components/Icon.svelte";
+  import Seekbar from "$lib/components/Seekbar.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
-  import { formatTime, playback, streamKey } from "$lib/playback.svelte";
+  import { playback, streamKey } from "$lib/playback.svelte";
   import type { Candidate, PlayerEvent, PlayerPrefs, Video } from "$lib/types";
 
   interface Track {
@@ -29,6 +30,8 @@
   let message = $state(t("player.preparing"));
   let time = $state(0);
   let duration = $state(0);
+  // How far the player has loaded ahead (seconds into the video).
+  let buffered = $state(0);
   let paused = $state(false);
   let volume = $state(100);
   let muted = $state(false);
@@ -215,7 +218,7 @@
     if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
   }
 
-  const FILE_PROPS = ["time-pos", "duration", "paused-for-cache", "eof-reached", "track-list"];
+  const FILE_PROPS = ["time-pos", "duration", "demuxer-cache-time", "paused-for-cache", "eof-reached", "track-list"];
   function onEvent(e: PlayerEvent) {
     const aboutFile = e.type !== "property" || FILE_PROPS.includes(e.name);
     if (aboutFile && !attemptLive) return;
@@ -243,6 +246,9 @@
             break;
           case "duration":
             if (typeof e.value === "number") duration = e.value;
+            break;
+          case "demuxer-cache-time":
+            buffered = typeof e.value === "number" ? e.value : 0;
             break;
           case "pause":
             paused = !!e.value;
@@ -368,16 +374,18 @@
     fullscreen = !(await isFull());
     await setFull(fullscreen);
   }
-  function scrub(e: Event) {
-    const v = Number((e.currentTarget as HTMLInputElement).value);
-    api.playerCommand("seek", v, "absolute");
-  }
   function setVolume(e: Event) {
     api.playerSet("volume", Number((e.currentTarget as HTMLInputElement).value));
   }
   function selectTrack(kind: "aid" | "sid", id: number | "no") {
     api.playerSet(kind, String(id));
     menu = null;
+    // Like Netflix: the profile's next titles start the way it left subtitles (off, or on in
+    // that language) instead of switching them back on by themselves.
+    if (kind === "sid") {
+      const lang = id === "no" ? null : (subTracks.find((tr) => tr.id === id)?.lang ?? "");
+      api.rememberSubtitles(lang).catch(() => {});
+    }
   }
 
   // ---- phone gestures ------------------------------------------------------------
@@ -592,11 +600,7 @@
     {/if}
 
     <div class="bottom">
-      <div class="timeline">
-        <span>{formatTime(time)}</span>
-        <input type="range" min="0" max={duration || 0} step="1" value={time} oninput={scrub} aria-label={t("player.position")} />
-        <span>{formatTime(duration)}</span>
-      </div>
+      <Seekbar {time} {duration} {buffered} onseek={(s) => api.playerCommand("seek", s, "absolute")} />
       <div class="bar">
         <button onclick={() => seek(-step)} aria-label={t("player.rewind")} title={t("player.rewindN", { n: step })}><Icon name="rewind" /></button>
         <button class="play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")}>
@@ -761,17 +765,6 @@
   .bottom {
     padding: 40px 28px 22px;
     background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
-  }
-  .timeline {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    font-variant-numeric: tabular-nums;
-    font-size: 13px;
-    color: var(--slate-2);
-  }
-  .timeline input {
-    flex: 1;
   }
   input[type="range"] {
     appearance: none;
