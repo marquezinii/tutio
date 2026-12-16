@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  // The player engine keeps volume and mute from one title to the next, but only reports them
+  // when they change: the next page starts from what the last one saw.
+  const engine = { volume: 100, muted: false };
+</script>
+
 <script lang="ts">
   import { errorText, locale, t } from "$lib/i18n/index.svelte";
   import { trackLabel } from "$lib/langs";
@@ -33,8 +39,8 @@
   // How far the player has loaded ahead (seconds into the video).
   let buffered = $state(0);
   let paused = $state(false);
-  let volume = $state(100);
-  let muted = $state(false);
+  let volume = $state(engine.volume);
+  let muted = $state(engine.muted);
   let tracks = $state<Track[]>([]);
   let showUi = $state(true);
   let menu = $state<"audio" | "sub" | "speed" | null>(null);
@@ -126,6 +132,9 @@
     current = c;
     tried.push(streamKey(c.stream));
     const mine = ++attempt;
+    // The previous link's tracks (and its last subtitle) mean nothing for this one.
+    tracks = [];
+    lastSub = null;
     gotPicture = false;
     attemptLive = false;
     attemptStart = Date.now();
@@ -158,15 +167,17 @@
     attemptLive = false;
     if (current) api.sourceReport(current.addonUrl, false);
     if (time > 1) resumeAt = time; // a link that died mid-film continues where it stopped
-    if (fallback) {
+    // A play still connecting (a slow torrent the watchdog gave up on) must not come back:
+    // it would play behind the error screen, or be credited after being blamed. A full stop
+    // cancels it in the backend and lets its torrent go; `attempt` drops its late answer here.
+    attempt++;
+    if (fallback) message = reason;
+    else {
+      status = "error";
       message = reason;
-      // Silence the failed link before the next one starts, so its late events can't land on it.
-      await api.playerCommand("stop").catch(() => {});
-      next();
-      return;
     }
-    status = "error";
-    message = reason;
+    await api.playerStop().catch(() => {});
+    if (fallback && !exiting) next();
   }
 
   function pictureArrived() {
@@ -281,10 +292,10 @@
             if (status !== "error" && gotPicture && typeof e.value === "boolean") status = e.value ? "buffering" : "playing";
             break;
           case "volume":
-            volume = Math.round((e.value as number) ?? 100);
+            volume = engine.volume = Math.round((e.value as number) ?? 100);
             break;
           case "mute":
-            muted = !!e.value;
+            muted = engine.muted = !!e.value;
             break;
           case "track-list":
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];
@@ -310,6 +321,9 @@
     queued = true;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
     if (!next || !request) return;
+    // Already started (watched ahead, then back to this one's ending): keep its place.
+    const started = await api.progress(next.id).catch(() => null);
+    if (started && started.positionSecs > 0) return;
     await api
       .saveProgress({
         videoId: next.id,
@@ -337,6 +351,8 @@
     const seq = ++endSeq;
     await saveProgress(true);
     const following = await nextVideo().catch(() => null);
+    // Seeking back during the countdown undoes the end: nothing is queued then.
+    if (seq !== endSeq) return;
     await queueNext(following);
     if (seq !== endSeq) return;
     if (!autoNext) {
@@ -386,13 +402,16 @@
     upNext = null;
     exiting = true;
     clearTimeout(watchdog);
-    await api.playerStop().catch(() => {});
     if (!fallback) {
       // Manual mode: let the person pick the next episode's source.
+      await api.playerStop().catch(() => {});
       if (fullscreen) await setFull(false).catch(() => {});
       goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}?video=${encodeURIComponent(v.id)}&pick=1`, { replaceState: true });
       return;
     }
+    // Paused, not stopped: stopping would close the torrent, and the next episode of the same
+    // season pack would fetch it all again. The next play swaps it (or releases it).
+    await api.playerSet("pause", true).catch(() => {});
     playback.request = { meta: request.meta, video: v, videoId: v.id, fromStart: true, speed };
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replaceState: true });
   }
@@ -434,6 +453,12 @@
     flash("subtitles", trackLabel(pick, locale(), t("player.subtitle", { n: pick.id })));
   }
 
+  /** Double click on the picture: full screen. Not on a control (two quick +10 s clicks). */
+  function onDoubleClick(e: MouseEvent) {
+    if ((e.target as Element | null)?.closest?.("button, input, [role=slider], .menu, .up-next, .bottom, .top")) return;
+    toggleFullscreen();
+  }
+
   /**
    * Mouse wheel over the picture: 5% per notch (a menu's own list still scrolls). Touchpads
    * send many small steps per swipe, so the distance adds up to whole notches first.
@@ -452,7 +477,7 @@
   function changeVolume(delta: number) {
     const v = Math.min(130, Math.max(0, volume + delta));
     // Ahead of the player's own report, so quick steps add up instead of repeating one value.
-    volume = v;
+    volume = engine.volume = v;
     api.playerSet("volume", v);
     flash(v === 0 ? "mute" : "volume", `${v}%`);
   }
@@ -690,6 +715,7 @@
       // Left without the back button (mouse back key, Alt+←): still save, stop and restore.
       if (!exiting) {
         saveProgress(true);
+        queueNext();
         api.playerStop().catch(() => {});
         if (fullscreen) setFull(false).catch(() => {});
       }
@@ -717,7 +743,7 @@
   class:mobile={isMobile}
   class:hide-cursor={!showUi}
   onmousemove={isMobile ? undefined : poke}
-  ondblclick={isMobile ? undefined : toggleFullscreen}
+  ondblclick={isMobile ? undefined : onDoubleClick}
   onwheel={isMobile ? undefined : onWheel}
 >
   {#if isMobile}
