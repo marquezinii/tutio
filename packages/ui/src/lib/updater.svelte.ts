@@ -81,7 +81,9 @@ export async function install() {
   });
   try {
     await api.setSetting(DEFERRED_KEY, "");
-    await api.updateInstall(); // desktop: restarts the app on success
+    // The desktop installer closes Tutio without its usual exit, so upload first.
+    if (!isAndroid) await api.syncNow().catch(() => {});
+    await api.updateInstall(); // desktop: installs silently and reopens the app
     // Android: returns once the system installer is open; it replaces the app on confirm.
     updater.installing = false;
     updater.handedOff = true;
