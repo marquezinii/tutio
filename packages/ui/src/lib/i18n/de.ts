@@ -355,6 +355,7 @@ export default {
   "err.owner_only": "Nur das Hauptprofil kann das ändern.",
   "err.main_profile": "Das Hauptprofil kann nicht gelöscht werden: Es verwaltet die Add-ons der Familie.",
   "err.sync_failed": "Die Synchronisierung wurde nicht abgeschlossen. Sie versucht es gleich erneut.",
+  "err.sync_full": "Dein Konto hat sein Speicherlimit erreicht, daher bleiben einige Änderungen nur auf diesem Gerät. Entferne aus Bibliothek oder Verlauf, was du nicht mehr brauchst.",
   "err.no_pending_update": "Es wartet kein Update auf die Installation.",
   "err.too_many_signups": "Von dieser Verbindung wurden zu viele Konten erstellt. Versuche es in einer Stunde erneut.",
   "common.retry": "Erneut versuchen",

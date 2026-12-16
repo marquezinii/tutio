@@ -355,6 +355,7 @@ export default {
   "err.owner_only": "Solo el perfil principal puede cambiar esto.",
   "err.main_profile": "El perfil principal no se puede eliminar: guarda los complementos de la familia.",
   "err.sync_failed": "La sincronización no pudo terminar. Lo volverá a intentar en breve.",
+  "err.sync_full": "Tu cuenta llegó a su límite de almacenamiento, así que algunos cambios quedan solo en este dispositivo. Quita de tu biblioteca o historial lo que ya no necesites.",
   "err.no_pending_update": "No hay ninguna actualización pendiente de instalar.",
   "err.too_many_signups": "Se crearon demasiadas cuentas desde esta conexión. Inténtalo de nuevo en una hora.",
   "common.retry": "Reintentar",

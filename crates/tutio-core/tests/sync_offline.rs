@@ -1,0 +1,225 @@
+//! The network half of sync against a small fake of the backend's REST API (PostgREST): keyset
+//! paging, cursors and pushes that fail for one table. No live server needed.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use tutio_core::Store;
+use tutio_core::sync::{Cloud, Session, sync_once};
+use wiremock::matchers::path_regex;
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+const USER: &str = "user1";
+
+/// Rows per table, each with its `synced_at`, served the way PostgREST answers the app's
+/// `synced_at=gt.X|gte.X&order=synced_at.asc,…&offset=&limit=` queries.
+#[derive(Default)]
+struct Backend {
+    rows: Vec<(String, Value)>,
+    refuse: HashSet<String>,
+    clock: u64,
+}
+
+impl Backend {
+    fn stamp(&mut self) -> String {
+        self.clock += 1;
+        let s = self.clock;
+        format!(
+            "2026-12-17T10:{:02}:{:02}.{:06}+00:00",
+            s / 60 % 60,
+            s % 60,
+            s
+        )
+    }
+
+    fn add(&mut self, table: &str, mut row: Value) {
+        let at = self.stamp();
+        row["synced_at"] = json!(at);
+        self.rows.push((table.to_owned(), row));
+    }
+
+    fn count(&self, table: &str) -> usize {
+        self.rows.iter().filter(|(t, _)| t == table).count()
+    }
+}
+
+#[derive(Clone)]
+struct Fake(Arc<Mutex<Backend>>);
+
+impl Respond for Fake {
+    fn respond(&self, req: &Request) -> ResponseTemplate {
+        let table = req.url.path().trim_start_matches("/rest/v1/").to_owned();
+        let mut db = self.0.lock().unwrap();
+        if req.method.as_str() == "POST" {
+            if db.refuse.contains(&table) {
+                return ResponseTemplate::new(400)
+                    .set_body_string(format!(r#"{{"message":"row limit reached for {table}"}}"#));
+            }
+            let rows: Vec<Value> = serde_json::from_slice(&req.body).unwrap();
+            for r in rows {
+                db.add(&table, r);
+            }
+            return ResponseTemplate::new(201);
+        }
+        let q: Vec<(String, String)> = req.url.query_pairs().into_owned().collect();
+        let get = |k: &str| q.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let bound = get("synced_at").unwrap_or_default();
+        let (op, at) = bound.split_once('.').unwrap();
+        let offset: usize = get("offset").unwrap_or_default().parse().unwrap_or(0);
+        let limit: usize = get("limit").unwrap_or_default().parse().unwrap_or(1000);
+        let mut page: Vec<&Value> = db
+            .rows
+            .iter()
+            .filter(|(t, _)| *t == table)
+            .map(|(_, r)| r)
+            .filter(|r| {
+                let s = r["synced_at"].as_str().unwrap();
+                if op == "gte" { s >= at } else { s > at }
+            })
+            .collect();
+        page.sort_by(|a, b| a["synced_at"].as_str().cmp(&b["synced_at"].as_str()));
+        let page: Vec<&Value> = page.into_iter().skip(offset).take(limit).collect();
+        ResponseTemplate::new(200).set_body_json(page)
+    }
+}
+
+async fn backend() -> (MockServer, Arc<Mutex<Backend>>, Cloud, Session) {
+    let server = MockServer::start().await;
+    let db = Arc::new(Mutex::new(Backend::default()));
+    Mock::given(path_regex(r"^/rest/v1/\w+$"))
+        .respond_with(Fake(db.clone()))
+        .mount(&server)
+        .await;
+    let cloud = Cloud {
+        url: server.uri(),
+        anon_key: "anon".into(),
+    };
+    let session = Session {
+        access_token: "token".into(),
+        refresh_token: "refresh".into(),
+        expires_at: i64::MAX / 2,
+        user_id: USER.into(),
+        email: "me@example.com".into(),
+    };
+    (server, db, cloud, session)
+}
+
+fn profile_row(uid: &str) -> Value {
+    json!({"uid": uid, "name": "Ana", "color": "#8CA0C8", "avatar": null, "position": 0,
+           "updated_at": 1, "deleted": false})
+}
+
+fn library_row(profile: &str, i: usize) -> Value {
+    json!({"profile_uid": profile, "meta_id": format!("tt{i:07}"), "meta_type": "movie",
+           "name": "Film", "poster": null, "added_at": 1, "updated_at": 1, "deleted": false})
+}
+
+#[tokio::test]
+async fn pull_pages_until_a_short_page() {
+    let (_server, db, cloud, session) = backend().await;
+    {
+        let mut db = db.lock().unwrap();
+        db.add("profiles", profile_row("p-ana"));
+        for i in 0..2_300 {
+            db.add("library", library_row("p-ana", i));
+        }
+    }
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    assert!(out.push_error.is_none(), "{:?}", out.push_error);
+    let st = store.lock().unwrap();
+    let profiles = st.profiles().unwrap();
+    assert_eq!(
+        profiles.len(),
+        1,
+        "a fresh install adopts the account's profile"
+    );
+    assert_eq!(st.library(profiles[0].id).unwrap().len(), 2_300);
+    let last = db
+        .lock()
+        .unwrap()
+        .rows
+        .iter()
+        .rfind(|(t, _)| t == "library")
+        .unwrap()
+        .1["synced_at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        st.setting(&format!("sync.cursor.{USER}.library")).unwrap(),
+        Some(last)
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_table_does_not_stop_the_others() {
+    let (_server, db, cloud, session) = backend().await;
+    db.lock().unwrap().refuse.insert("library".into());
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    {
+        let st = store.lock().unwrap();
+        let me = st.profiles().unwrap()[0].id;
+        st.add_to_library(me, "tt0000001", "movie", "Film", None)
+            .unwrap();
+        st.save_progress(
+            me,
+            &tutio_core::store::Progress {
+                video_id: "tt0000002".into(),
+                meta_id: "tt0000002".into(),
+                meta_type: "movie".into(),
+                name: "Other".into(),
+                poster: None,
+                background: None,
+                position_secs: 10.0,
+                duration_secs: 100.0,
+                updated_at: 0,
+                stream: None,
+            },
+        )
+        .unwrap();
+    }
+    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    let refused = out
+        .push_error
+        .expect("the library push was refused")
+        .to_string();
+    assert!(refused.contains("sync_full"), "{refused}");
+    let db = db.lock().unwrap();
+    assert_eq!(db.count("profiles"), 1, "profiles still went up");
+    assert_eq!(db.count("progress"), 1, "progress still went up");
+    assert_eq!(db.count("library"), 0);
+    let left = store.lock().unwrap().outbox().unwrap();
+    assert_eq!(
+        left.library.len(),
+        1,
+        "the refused rows wait for the next sync"
+    );
+    assert!(left.profiles.is_empty(), "the profile was marked as sent");
+    assert!(left.progress.is_empty(), "the progress was marked as sent");
+}
+
+#[tokio::test]
+async fn cursors_never_move_back() {
+    let (_server, db, cloud, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    sync_once(&http, &cloud, &session, &store).await.unwrap();
+    let key = format!("sync.cursor.{USER}.library");
+    // The device already read past this point; the server now holds a row a little older
+    // (inside the overlap every pull re-reads).
+    let me = db.lock().unwrap().rows[0].1["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db.lock().unwrap().add("library", library_row(&me, 1));
+    let ahead = "2026-12-17T10:00:59.999999+00:00".to_owned();
+    store.lock().unwrap().set_setting(&key, &ahead).unwrap();
+    sync_once(&http, &cloud, &session, &store).await.unwrap();
+    assert_eq!(store.lock().unwrap().setting(&key).unwrap(), Some(ahead));
+}

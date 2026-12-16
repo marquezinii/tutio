@@ -1449,6 +1449,10 @@ impl Cloud {
                 let code = res.status().as_u16();
                 let body = res.text().await.unwrap_or_default();
                 tracing::warn!(table, code, %body, "sync push failed");
+                // The account's row cap (supabase/migrations): a code the app can explain.
+                if body.contains("row limit reached") {
+                    return Err(Error::Invalid("sync_full".into()));
+                }
                 return Err(Error::Status(url.clone(), code));
             }
         }

@@ -355,6 +355,7 @@ export default {
   "err.owner_only": "Só o perfil principal pode mudar isso.",
   "err.main_profile": "O perfil principal não pode ser excluído: ele guarda os addons da família.",
   "err.sync_failed": "A sincronização não terminou. Ela tenta de novo daqui a pouco.",
+  "err.sync_full": "Sua conta chegou ao limite de armazenamento, então algumas mudanças ficaram só neste aparelho. Tire da biblioteca ou do histórico o que você não precisa mais.",
   "err.no_pending_update": "Não há atualização esperando para ser instalada.",
   "err.too_many_signups": "Muitas contas foram criadas a partir desta conexão. Tente de novo daqui a uma hora.",
   "common.retry": "Tentar de novo",
