@@ -917,29 +917,64 @@ fn header_fields(stream: &Stream) -> String {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct PlayerPrefs {
+    #[serde(deserialize_with = "lenient")]
     audio_langs: Option<String>,
+    #[serde(deserialize_with = "lenient")]
     sub_langs: Option<String>,
     /// Start every title with subtitles off (the person can still turn them on).
+    #[serde(deserialize_with = "lenient")]
     subs_off: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
     sub_scale: Option<f64>,
     /// `#RRGGBB`.
+    #[serde(deserialize_with = "lenient")]
     sub_color: Option<String>,
     /// `outline` (default), `shadow` or `box`.
+    #[serde(deserialize_with = "lenient")]
     sub_style: Option<String>,
     /// Vertical position, 100 = bottom edge.
+    #[serde(deserialize_with = "lenient")]
     sub_pos: Option<u32>,
+    #[serde(deserialize_with = "lenient")]
     sub_bold: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
     hwdec: Option<bool>,
     /// Volume each title starts at (0-130).
+    #[serde(deserialize_with = "lenient")]
     volume: Option<u32>,
     /// Even out loud explosions and quiet dialogue.
+    #[serde(deserialize_with = "lenient")]
     normalize: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
     quality: Option<tutio_core::autopick::Quality>,
+    #[serde(deserialize_with = "lenient")]
     torrents: Option<tutio_core::autopick::TorrentPolicy>,
+    #[serde(deserialize_with = "lenient")]
     max_size_gb: Option<f64>,
+    #[serde(deserialize_with = "lenient")]
     hide_cam: Option<bool>,
     /// Comma-separated words that rule a link out.
+    #[serde(deserialize_with = "lenient")]
     exclude_words: Option<String>,
+}
+
+/// A field saved with another type (an older or newer app wrote it) reads as unset, so one bad
+/// value doesn't reset every other preference.
+fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+/// Never fails: unreadable fields fall back one by one, broken JSON gives the defaults (logged).
+fn parse_player_prefs(json: &str) -> PlayerPrefs {
+    serde_json::from_str(json).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "player preferences unreadable, using defaults");
+        PlayerPrefs::default()
+    })
 }
 
 fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
@@ -950,7 +985,7 @@ fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
         .setting("player")
         .ok()
         .flatten()
-        .and_then(|v| serde_json::from_str(&v).ok())
+        .map(|v| parse_player_prefs(&v))
         .unwrap_or_default()
 }
 
@@ -1994,6 +2029,30 @@ pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdR
 #[cfg(test)]
 mod subtitle_tests {
     use super::*;
+
+    #[test]
+    fn a_wrong_field_keeps_the_other_player_prefs() {
+        let p =
+            parse_player_prefs(r#"{"volume":"loud","subScale":1.5,"quality":"8k","subsOff":true}"#);
+        assert_eq!(p.volume, None);
+        assert_eq!(p.sub_scale, Some(1.5));
+        assert!(p.quality.is_none());
+        assert_eq!(p.subs_off, Some(true));
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let p = parse_player_prefs(r#"{"newThing":1,"hwdec":false}"#);
+        assert_eq!(p.hwdec, Some(false));
+    }
+
+    #[test]
+    fn broken_json_gives_defaults() {
+        let p = parse_player_prefs("{");
+        assert_eq!(p.volume, None);
+        assert_eq!(p.hwdec, None);
+        assert!(p.quality.is_none());
+    }
 
     #[test]
     fn the_page_only_gets_the_player_commands_it_uses() {
