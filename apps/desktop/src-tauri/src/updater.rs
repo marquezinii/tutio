@@ -86,6 +86,10 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
     if let Some(engine) = state.engine.get() {
         engine.shutdown().await;
     }
-    update.install(bytes).map_err(err)?;
+    if let Err(e) = update.install(bytes) {
+        // Offered again, so Install can be tried once more without a new check.
+        *pending.0.lock().unwrap() = Some(update);
+        return Err(err(e));
+    }
     app.restart();
 }

@@ -663,14 +663,26 @@ async fn apply_import(
                     .find(|p| p.name.eq_ignore_ascii_case(&person.data.name))
                 {
                     Some(p) => p.id,
-                    None if store.profiles()?.len() == 1 && store.library(active)?.is_empty() => {
-                        // A fresh install: adopt the first imported person as the main profile.
+                    // A fresh install (one profile, nothing watched, listed or saved): adopt the
+                    // first imported person as the main profile. A profile with a history of
+                    // its own keeps its name, and the person gets a profile of their own.
+                    None if store.is_pristine()? => {
                         let color = person
                             .data
                             .color
                             .clone()
                             .unwrap_or_else(|| "#8CA0C8".into());
-                        store.update_profile(active, &person.data.name, &color, None)?;
+                        let avatar = store
+                            .profiles()?
+                            .into_iter()
+                            .find(|p| p.id == active)
+                            .and_then(|p| p.avatar);
+                        store.update_profile(
+                            active,
+                            &person.data.name,
+                            &color,
+                            avatar.as_deref(),
+                        )?;
                         active
                     }
                     None => {
@@ -821,7 +833,10 @@ pub async fn backup_import(
         let store = state.store.lock().unwrap();
         for (k, v) in &backup.settings {
             let account = k.starts_with(tutio_core::sync::ACCOUNT_PREFIX);
-            if !tutio_core::store::is_device_secret(k) && (owner || !account) {
+            // `subs.choice.<id>` is keyed by this device's profile ids, which mean other
+            // people on another device.
+            let per_profile = k.starts_with("subs.choice.");
+            if !tutio_core::store::is_device_secret(k) && !per_profile && (owner || !account) {
                 store.set_setting(k, v).map_err(err)?;
             }
         }
@@ -1024,12 +1039,14 @@ fn dubbed_hint(file_name: Option<&str>, language: &str) -> Option<String> {
     hit.then(|| base_lang(language))
 }
 
-/// `fresh`: the player was just created, so this is the first title of the session.
+/// Whether this session already started a title at the volume chosen in Settings.
+static STARTING_VOLUME_SET: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// `file_name`: the file (or the add-on's name for the link), used to tell a local dub apart.
 fn apply_player_prefs(
     state: &Shared<'_>,
     player: &crate::player::SharedPlayer,
-    fresh: bool,
     file_name: Option<&str>,
 ) {
     let prefs = player_prefs(state);
@@ -1135,8 +1152,11 @@ fn apply_player_prefs(
         },
     );
     // The starting volume applies once per session; after that the volume the person set in
-    // the player carries on to the next episode and to source switches.
-    if let (true, Some(v)) = (fresh, prefs.volume) {
+    // the player carries on to the next episode and to source switches. Counted per session,
+    // not per player: the page creates the player (subtitle margin) before the first play.
+    if let Some(v) = prefs.volume
+        && !STARTING_VOLUME_SET.swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
         set("volume", &v.min(130).to_string());
     }
     set(
@@ -1224,11 +1244,7 @@ pub async fn play(
         return Err("cancelled".into());
     }
 
-    let fresh = state.player.lock().unwrap().is_none();
     let player = state.player(&app).map_err(err)?;
-    player
-        .set_property("http-header-fields", &header_fields(stream))
-        .map_err(err)?;
     // The file's name (or what the add-on calls the link) tells a local dub apart.
     let name = file_name
         .clone()
@@ -1240,7 +1256,7 @@ pub async fn play(
                 .collect();
             (!parts.is_empty()).then(|| parts.join(" "))
         });
-    apply_player_prefs(&state, &player, fresh, name.as_deref());
+    apply_player_prefs(&state, &player, name.as_deref());
     {
         // Still the current attempt? Checked together with the load, under the lock a stop
         // also takes, so a stop can't land in between and leave this video playing after it.
@@ -1249,6 +1265,11 @@ pub async fn play(
         if state.play_gen.load(Ordering::SeqCst) != generation {
             return Err("cancelled".into());
         }
+        // The add-on's headers (often a debrid key) go with this file only. Set under the
+        // lock: other add-ons' subtitles clear them under it too (see add_addon_subtitles).
+        player
+            .set_property("http-header-fields", &header_fields(stream))
+            .map_err(err)?;
         // mpv carries `pause` over from the previous file (and keep-open pauses at the end),
         // so a new title would otherwise open frozen on its first frame.
         let _ = player.set_property("pause", "no");
@@ -1442,6 +1463,16 @@ async fn add_addon_subtitles(
     let mut select = wants_subs && untouched && none_selected;
     // Only the person's own language is switched on: English (the list's fallback) on a
     // Portuguese dub would be noise.
+    // mpv sends its `http-header-fields` with every request, subtitles included: the video
+    // add-on's headers (a debrid key, a cookie) must not reach other add-ons' servers. The
+    // video is already open with them, so they go now, unless a newer play has started.
+    {
+        let _turn = state.play_lock.lock().unwrap();
+        if state.play_gen.load(std::sync::atomic::Ordering::SeqCst) != generation {
+            return;
+        }
+        let _ = player.set_property("http-header-fields", "");
+    }
     let top = wanted.first().map(|w| base_lang(w));
     for (_rank, addon_name, s) in &subs {
         let lang = base_lang(&s.lang);

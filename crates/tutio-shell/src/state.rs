@@ -150,7 +150,14 @@ impl AppState {
         if !defaults.is_empty() {
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
-                let state = handle.state::<AppState>();
+                // This runs before setup hands the state to Tauri (`manage` comes after `init`
+                // returns); `state()` would panic, and with panic=abort close the app.
+                let state = loop {
+                    if let Some(state) = handle.try_state::<AppState>() {
+                        break state;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                };
                 for url in defaults {
                     match state.install_addon(url).await {
                         Ok(_) => {
