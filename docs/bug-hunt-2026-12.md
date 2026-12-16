@@ -1,68 +1,74 @@
-# Bug hunt, December 2026: what is still open
+# Bug hunt, December 2026
 
 A six-part review (shell, sync, desktop/CI, torrents and add-on core, UI, Android) ran on
-2026-12-15. The findings below were **not** fixed in the release that followed; everything else
-it found was fixed and tested there (see the merge of `dev` into `main` after `ea628d1`).
-Severity is the reviewer's; "uncertain" means it was read in the code, not reproduced.
+2026-12-15. Most of what it found was fixed in the release that followed (the merge of `dev`
+into `main` after `ea628d1`). This page tracks the rest, which was fixed on `dev` on 2026-12-16
+and ships with the next release. Two server-side pieces are ready but **not deployed yet**
+(see the end).
 
 ## Sync and accounts
 
-- **Add-on owner differs per device (high).** The family's add-on owner is "the profile with the
-  lowest local id", which is not the same profile on every device. Give the owner a synced
-  marker (the account's first profile uid) instead. `profile_delete` and `backup_import` should
-  check the owner too.
-- **Pending add-on installs can be lost.** A failed push skips the steps after the pull; an add-on
-  installed on another device then only survives through the 120 s pull overlap.
-- **Server limits can block a table for good.** Rows that break a server `CHECK` (long names,
-  for example) fail every push; clamp fields before sending.
-- **The 8-profile cap on first sync drops a profile** when the device and the account together
-  have more than 8.
-- **Clock skew.** Stamp writes with `max(now, existing + 1)` so a device whose clock runs behind
-  can still win with a newer change.
-- **Offset paging can skip rows** while other devices write; use keyset paging.
-- Lower: a toggle made in the same second as a push is marked as sent; a remote delete of the
-  last profile is ignored; ties resolve differently on the server and the client; tombstones
-  are never purged; sign-up answers 409 for a taken email (reveals which emails exist); the
-  global sign-up cap can be used up by one sender.
+| Finding | Fix |
+|---|---|
+| The add-on owner was "lowest local id", not the same profile on every device | One main profile for the whole account, a synced setting (`account.owner`); it can't be deleted, and only it imports account settings from a backup (`8f519e3`) |
+| A failed push skipped the steps after the pull, losing add-ons installed elsewhere | A pull lands whole in one transaction; add-ons from other devices wait in a per-account list until installed (`cc7bb62`) |
+| Rows breaking a server limit blocked a table for good | Fields are fitted to the server's limits before sending; rows whose key is too long stay on the device (`72b64ae`) |
+| The 8-profile cap dropped a profile on first sync | The account's profiles always arrive; the device's own extras wait until there is room (`b4f1a34`) |
+| Clock skew: a device whose clock runs behind lost with newer changes | Writes are stamped `max(now, previous + 1)`, deletions too (`b514f62`) |
+| Offset paging skipped rows while other devices wrote | Keyset paging; a live test with 5 devices writing 3000 rows misses none (it missed 40 before) (`598e9d7`) |
+| A toggle in the same second as a push was marked as sent | Covered by the stamps above: a later change always carries a newer stamp than what was sent |
+| Ties resolved differently on the server and the client | Both take the server's copy, and a deletion wins a tie (`598e9d7`, migration below) |
+| Tombstones were never purged | Purged after 180 days on devices and on the server (`598e9d7`, migration below) |
+| Joining an empty account repeated on every sync and could drop the device's profile | Joining is recorded once it succeeds (`7b10b1a`) |
+| A remote delete of a device's only profile was ignored | New profiles from the same pull land first; with none, the profile stays and goes back to the account newer than the deletion (`7b10b1a`) |
+| One sender could use up the day's global sign-ups | Limits per network (IPv4 /24, IPv6 /64) on top of per address; the global cap stays at 500 a day (`598e9d7`, `7b10b1a`, function below) |
+| Sign-up answers 409 for a taken email | Kept on purpose: without email confirmation the address is the account, and saying "taken" is what lets a person know to sign in instead. The per-address and per-network limits keep it from being used to check emails in bulk |
 
 ## Desktop, release and security
 
-- **Player command allowlist (security).** `player_command` passes any mpv command from the page,
-  including `run`/`subprocess`. Allow only the commands the UI uses.
-- **Stream and subtitle URL schemes (security).** A `\\server\share` or `file:` URL from an add-on
-  makes Windows try SMB (NTLM hash leak). Accept only http(s)/magnet/the local torrent server.
-- **Release hardening.** Change detection should compare against each app's own last release;
-  re-running an old release run can publish an older Latest; pin the signing identity (APK
-  certificate SHA, minisign verify of the exe) in the workflow; make the release wait for CI;
-  treat `gh` API errors as errors; `set -o pipefail` in the plan step; a dry run's concurrency
-  group can cancel a real release; restrict `workflow_dispatch` to `main`; squash merges lose
-  `[skip release]`; use `--no-renames`.
-- **Site Worker.** No try/catch around the GitHub fetch; `cacheTtl` also caches 404s;
-  `/download/` with a trailing slash.
+| Finding | Fix |
+|---|---|
+| `player_command` passed any mpv command from the page | Only the commands and properties the UI uses (`be620c7`) |
+| `\\server\share` and `file:` URLs from add-ons (NTLM leak) | Streams and subtitles must be http(s) (`be620c7`) |
+| Release: change detection, stale re-runs, signing identity, waiting for CI, `gh` errors, pipefail, dry-run concurrency, dispatch on `main`, squash merges and `[skip release]`, renames | All in `ae72841`: per-app base from each app's feed; only the tip of `main` releases and an older version is never published over a newer one; the installer's minisign signature and the APK certificate are checked against pinned keys; the release waits for CI; `gh` failures stop the run; bash with pipefail; dry runs queue apart; `--no-renames`. See docs/releasing.md |
+| Pushes to `dev` cancelled each other's CI, so a cancelled push was never checked | Pushes never cancel each other (`b937fe1`) |
+| Installing an update skipped the exit cleanup (torrent cache left behind) | Playback stops and the torrent engine shuts down before the installer runs (`3ced91d`) |
+| Site Worker: no try/catch, 404s cached, `/download/` | Fixed, and downloads only redirect to this project's release files (`1e57afd`, not deployed) |
 
-## Torrents and add-ons
+## Player, torrents and add-ons
 
-- **Wrong file in season packs.** Without `fileIdx` the largest video plays; use
-  `behaviorHints.filename` / `fileMustInclude`, and respect a magnet's `so=`.
-- **Two attempts on the same torrent can close each other's** (refcount per hash).
-- **A failed `open()` leaves the torrent in the session**, and the no-space path deletes a
-  torrent another attempt may be using (delete only what this call added).
-- **Range requests:** multi-range and unknown units get 416 instead of a full 200.
-- **Lenient parsing:** a scalar where a list is expected, or an explicit `null`, still drops the
-  whole item.
-- **Add-on errors can carry personal keys** (debrid tokens in URLs) into logs and the UI; redact.
-- Uncertain: eight live HTTP readers can starve librqbit's write semaphore; re-opening a torrent
-  already in the session waits for metadata again.
+| Finding | Fix |
+|---|---|
+| Wrong file in season packs | The stream's file name, then the episode (S01E02, 1x02, …), then the largest video; a magnet's `so=` is honoured (`8abee63`) |
+| Two attempts on the same torrent closed each other's | Reference count per torrent (`8abee63`) |
+| A failed `open()` left the torrent behind, or deleted one in use | Only what this call added is removed, and only if nothing else holds it (`8abee63`) |
+| Multi-range and unknown units got 416 | They get the whole file (200) (`8abee63`) |
+| Eight live readers could starve librqbit's writes (reproduced: reads hung) | At most 4 streams; a new one closes the oldest. A real libmpv playback with 8 seeks back and forth resumed in 3.5 to 10 s each, with no early end |
+| Re-opening a torrent already in the session waited for metadata again | Skipped (`8abee63`) |
+| A scalar or `null` where a list is expected dropped the whole item | Read leniently (`59db388`) |
+| Add-on errors carried personal keys into logs and the UI | Addresses are shown as scheme and host only (`59db388`, `e2710e0`) |
+| Subtitles could land on the previous file, and the "loaded" check read its duration | Added once mpv reports the new file (`c37386c`) |
+| A failed stop leaked the torrent | Released either way (`c37386c`) |
+| Cinemeta never installed if only it failed on first launch; removing every add-on brought them back | Each stock add-on is offered until it installs once; one the person removed stays removed (`c37386c`) |
+| An add-on URL with `?key=` got `/manifest.json` after the query | Added to the path (`c37386c`) |
+| Re-adding a switched-off add-on showed it on but saved it off | Switched on everywhere (`c37386c`) |
 
-## Android
+## Android and interface
 
-- **Audio can start in the background** when `open` arrives after `onPause` (switching apps while
-  a source resolves).
-- **The screen stays on while paused** (tie `FLAG_KEEP_SCREEN_ON` to playing).
-- Uncertain: `configChanges` lacks `density|fontScale|...` (changing the font size recreates the
-  activity and stops playback); left/right and keyboard insets aren't passed to the page; HLS
-  without `.m3u8` and DASH don't play.
+| Finding | Fix |
+|---|---|
+| Audio could start in the background | Nothing starts playing while the app is in the background (`a14551b`) |
+| The screen stayed on while paused | Only while playing (`a14551b`) |
+| `configChanges` lacked density, font scale, … | Added (`a14551b`) |
+| Left/right and keyboard insets | Passed to the page (`--safe-left/right`), and the page shrinks for the keyboard (`a14551b`) |
+| HLS without `.m3u8`, DASH | Hints in the address, a retry as HLS, and the DASH module (`a14551b`) |
+| `target="_blank"` links did nothing on Android | Opened in the system browser (opener plugin, https only) (`a14551b`) |
 
-## Interface
+## Ready, not deployed
 
-- External links (`target="_blank"`) may open inside the app's WebView on Android.
+- **Supabase:** migration `supabase/migrations/20261216000000_ties_purge_signup.sql` (ties,
+  180-day purge, per-network sign-up limits) and the `tutio-signup` function. Tested on the local
+  stack. Deploy the migration first (`npx supabase db push`), then the function
+  (`npx supabase functions deploy tutio-signup`), which calls the migration's new limit check.
+  The apps don't depend on either.
+- **Site:** `site/worker.js`. Deploy with `npx wrangler deploy` in `site/`.
