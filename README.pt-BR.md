@@ -167,7 +167,7 @@ crates/tutio-core     protocolo de addons, agregação, ranking de fontes, banco
 crates/tutio-stream   motor de torrent + servidor HTTP local (librqbit)
 crates/tutio-player   ligação com a libmpv (carregada em tempo de execução)
 supabase/             sincronização opcional: esquema com RLS, função de cadastro
-site/                 tutio.tv (Cloudflare Worker)
+site/                 tutio.online (Cloudflare Worker)
 assets/               marca e ícones do app
 scripts/              ajudantes de lançamento (versão, libmpv, arte do instalador)
 ```

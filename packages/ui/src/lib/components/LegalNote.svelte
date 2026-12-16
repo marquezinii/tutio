@@ -2,10 +2,10 @@
   import { locale, t } from "$lib/i18n/index.svelte";
 
   // "By creating an account you agree to the Terms and the Privacy policy", with links to
-  // tutio.tv in the reader's language (word order differs, so the sentence is split here).
+  // tutio.online in the reader's language (word order differs, so the sentence is split here).
   const pt = $derived(locale() === "pt-BR");
-  const terms = $derived(pt ? "https://tutio.tv/termos" : "https://tutio.tv/en/terms");
-  const privacy = $derived(pt ? "https://tutio.tv/privacidade" : "https://tutio.tv/en/privacy");
+  const terms = $derived(pt ? "https://tutio.online/termos" : "https://tutio.online/en/terms");
+  const privacy = $derived(pt ? "https://tutio.online/privacidade" : "https://tutio.online/en/privacy");
   const parts = $derived(t("sync.agree").split(/(\{terms\}|\{privacy\})/));
 </script>
 

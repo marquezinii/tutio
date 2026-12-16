@@ -1,4 +1,4 @@
-// Builds tutio.tv into site/dist: Portuguese at /, English at /en/.
+// Builds tutio.online into site/dist: Portuguese at /, English at /en/.
 // Run: node site/build.mjs   (deploy: cd site && npx wrangler deploy)
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
-const SITE = "https://tutio.tv";
+const SITE = "https://tutio.online";
 const GITHUB = "https://github.com/marquezinii/tutio";
-const CONTACT = "contato@tutio.tv";
+const CONTACT = "contato@tutio.online";
 const UPDATED = { "pt-BR": "6 de dezembro de 2026", en: "December 6, 2026" };
 
 const L = {
@@ -173,11 +173,11 @@ const LEGAL = {
     privacy: {
       title: "Política de privacidade",
       body: `
-<p>Esta política explica quais dados o Tutio usa, para quê e como você controla tudo. Ela vale para o app Tutio, para a conta de sincronização e para o site tutio.tv.</p>
+<p>Esta política explica quais dados o Tutio usa, para quê e como você controla tudo. Ela vale para o app Tutio, para a conta de sincronização e para o site tutio.online.</p>
 <h2>Quem cuida dos seus dados</h2>
 <p>O Tutio é um projeto de código aberto mantido por um desenvolvedor independente no Brasil, que é o controlador dos dados para fins da Lei Geral de Proteção de Dados (LGPD). Contato e encarregado: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Sem conta</h2>
-<p>Sem conta, nada do que você faz no Tutio sai do seu computador. O app conversa apenas com os add-ons que você instalou (que recebem pedidos do seu computador, como qualquer site) e verifica se há atualizações em tutio.tv e no GitHub.</p>
+<p>Sem conta, nada do que você faz no Tutio sai do seu computador. O app conversa apenas com os add-ons que você instalou (que recebem pedidos do seu computador, como qualquer site) e verifica se há atualizações em tutio.online e no GitHub.</p>
 <h2>Com conta</h2>
 <p>Se você criar uma conta, guardamos:</p>
 <ul>
@@ -195,7 +195,7 @@ const LEGAL = {
 <ul>
 <li>Supabase: banco de dados e login da conta, em servidores nos Estados Unidos;</li>
 <li>Resend: envio dos e-mails da conta;</li>
-<li>Cloudflare: hospedagem do site tutio.tv, com estatísticas de visita anônimas e sem cookies;</li>
+<li>Cloudflare: hospedagem do site tutio.online, com estatísticas de visita anônimas e sem cookies;</li>
 <li>GitHub: hospedagem dos instaladores e das atualizações.</li>
 </ul>
 <p>Como alguns desses servidores ficam fora do Brasil, há transferência internacional de dados, feita com as garantias contratuais desses fornecedores (art. 33 da LGPD).</p>
@@ -239,11 +239,11 @@ const LEGAL = {
     privacy: {
       title: "Privacy policy",
       body: `
-<p>This policy explains which data Tutio uses, why, and how you control it. It covers the Tutio app, the sync account and the tutio.tv website.</p>
+<p>This policy explains which data Tutio uses, why, and how you control it. It covers the Tutio app, the sync account and the tutio.online website.</p>
 <h2>Who looks after your data</h2>
 <p>Tutio is an open source project kept by an independent developer in Brazil, who is the data controller under Brazil's data protection law (LGPD). Contact and data protection officer: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Without an account</h2>
-<p>Without an account, nothing you do in Tutio leaves your computer. The app only talks to the add-ons you installed (which receive requests from your computer, like any website) and checks for updates at tutio.tv and on GitHub.</p>
+<p>Without an account, nothing you do in Tutio leaves your computer. The app only talks to the add-ons you installed (which receive requests from your computer, like any website) and checks for updates at tutio.online and on GitHub.</p>
 <h2>With an account</h2>
 <p>If you create an account, we keep:</p>
 <ul>
@@ -260,7 +260,7 @@ const LEGAL = {
 <ul>
 <li>Supabase: account database and sign-in, on servers in the United States;</li>
 <li>Resend: sending account emails;</li>
-<li>Cloudflare: hosting tutio.tv, with anonymous, cookie-free visit statistics;</li>
+<li>Cloudflare: hosting tutio.online, with anonymous, cookie-free visit statistics;</li>
 <li>GitHub: hosting installers and updates.</li>
 </ul>
 <h2>How long</h2>

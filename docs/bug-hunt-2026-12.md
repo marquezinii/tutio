@@ -76,9 +76,9 @@ and ships with the next release. Two server-side pieces are ready but **not depl
 - **Sign-up by emailed code:** the new `tutio-signup`, the `invite` email template
   (`supabase/templates/invite.html`, in `config.jsonc`) and the migration
   `20261216010000_signup_pending.sql` (goes with `db push`, before the function). It needs a real SMTP provider in
-  production first (Resend, once tutio.tv exists): Supabase's built-in mailer only reaches the
+  production first (Resend on tutio.online): Supabase's built-in mailer only reaches the
   project's team. Order: release the apps (they understand both the old and the new answer),
   turn on SMTP, push the auth config (`npx supabase config push`), then deploy the function.
   App versions from before this change can't finish a sign-up against the new function, but
   installed apps update themselves first.
-- **Site:** `site/worker.js`. Deploy with `npx wrangler deploy` in `site/`.
+- **Site:** deployed on 2026-12-16 at tutio.online (www redirects to it; workers.dev is off).

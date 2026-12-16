@@ -10,7 +10,7 @@ Where each thing lives and which check covers it: `CONTRIBUTING.md` (table at th
 Short version: `packages/ui` (the one interface), `crates/tutio-core` (add-ons, library,
 sync), `crates/tutio-stream` (torrents), `crates/tutio-shell` (Tauri commands shared by the
 apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/android`, `apps/tv`
-(empty), `site` (tutio.tv Worker), `supabase` (sync backend), `scripts`, `docs`.
+(empty), `site` (tutio.online Worker), `supabase` (sync backend), `scripts`, `docs`.
 
 ## Branches and releases (docs/releasing.md)
 

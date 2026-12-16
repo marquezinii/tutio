@@ -176,9 +176,9 @@ jobs:
               "Android (phones): download **Tutio_${TAG#v}_arm64.apk** below and open it. Already installed? Tutio updates itself." \
               "Android (celulares): baixe o **Tutio_${TAG#v}_arm64.apk** abaixo e abra. Já tem instalado? O Tutio se atualiza sozinho."
             [ "${{ steps.plan.outputs.desktop }}" != "true" ] && printf '%s\n\n' \
-              "Windows: no changes in this release, the current installer is at https://tutio.tv/download. / Sem mudanças nesta versão."
+              "Windows: no changes in this release, the current installer is at https://tutio.online/download. / Sem mudanças nesta versão."
             [ "${{ steps.plan.outputs.android }}" != "true" ] && printf '%s\n\n' \
-              "Android: no changes in this release, the current APK is at https://tutio.tv/download/android. / Sem mudanças nesta versão."
+              "Android: no changes in this release, the current APK is at https://tutio.online/download/android. / Sem mudanças nesta versão."
             echo "This is an alpha: expect rough edges and please report bugs in Issues."
           } > notes.md
           gh release create "$TAG" --draft --target "${{ github.sha }}" \

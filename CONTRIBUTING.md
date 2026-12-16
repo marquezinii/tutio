@@ -16,7 +16,7 @@ changes touch a single folder. This page tells you which one.
 | Something only on Windows (video with libmpv, updater, installer, window) | `apps/desktop` | `pnpm dev` |
 | Something only on Android (video with Media3, system bars, back button) | `apps/android` | `pnpm android:dev` |
 | TVs | `apps/tv` (not started: open an issue first) | |
-| tutio.tv | `site` | `node site/build.mjs` |
+| tutio.online | `site` | `node site/build.mjs` |
 
 How the pieces fit:
 

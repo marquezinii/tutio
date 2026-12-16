@@ -72,7 +72,7 @@ The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/re
    then the draft is published and marked *Latest* (refused if a newer release exists).
 
 Why step 4 matters: installed apps poll `releases/latest/download/latest.json` (Windows) and
-`latest-android.json` (Android), and tutio.tv's `/download` routes read the same feeds. A release
+`latest-android.json` (Android), and tutio.online's `/download` routes read the same feeds. A release
 that ships only Android still carries the Windows feed from before, which points at the old
 installer with the old version, so PCs see nothing new and phones update.
 

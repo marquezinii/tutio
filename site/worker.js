@@ -1,7 +1,7 @@
-// tutio.tv: static pages come from ./dist; these routes are live.
+// tutio.online: static pages come from ./dist; these routes are live.
 //   /download             -> the newest Windows installer (always current, no site redeploy per release)
 //   /download/android     -> the newest Android APK
-//   /latest.json          -> the Windows updater feed, so installed apps can update through tutio.tv
+//   /latest.json          -> the Windows updater feed, so installed apps can update through tutio.online
 //   /latest-android.json  -> the Android updater feed
 // All read the feeds GitHub publishes with every release, cached for five minutes. When GitHub
 // can't be reached the downloads fall back to the releases page instead of failing.
@@ -13,7 +13,7 @@ const OURS = "https://github.com/marquezinii/tutio/releases/download/";
 async function feed(ctx, name = "latest.json") {
   try {
     const cache = caches.default;
-    const key = new Request(`https://tutio.tv/__feed/${name}`);
+    const key = new Request(`https://tutio.online/__feed/${name}`);
     let res = await cache.match(key);
     if (!res) {
       // Only good answers are cached: a 404 or 5xx while a release is being published must
@@ -49,6 +49,10 @@ async function fileUrl(res, pick) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.hostname.startsWith("www.")) {
+      url.hostname = url.hostname.slice(4);
+      return Response.redirect(url.toString(), 301);
+    }
     // "/download/" and "/download" are the same page.
     const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : url.pathname;
     if (path === "/latest.json" || path === "/latest-android.json") {

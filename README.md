@@ -167,7 +167,7 @@ crates/tutio-core     add-on protocol, aggregation, automatic source ranking, SQ
 crates/tutio-stream   torrent engine + local HTTP range server (librqbit)
 crates/tutio-player   libmpv runtime binding (dynamic loading)
 supabase/             optional cloud sync: schema with RLS, sign-up function
-site/                 tutio.tv (Cloudflare Worker)
+site/                 tutio.online (Cloudflare Worker)
 assets/               branding and app icons
 scripts/              release helpers (version stamp, libmpv, installer art)
 ```

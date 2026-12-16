@@ -16,7 +16,7 @@ então a maioria das mudanças mexe numa pasta só. Esta página diz qual.
 | Algo só do Windows (vídeo com libmpv, atualizador, instalador, janela) | `apps/desktop` | `pnpm dev` |
 | Algo só do Android (vídeo com Media3, barras do sistema, botão voltar) | `apps/android` | `pnpm android:dev` |
 | TVs | `apps/tv` (ainda não começou: abra uma issue antes) | |
-| tutio.tv | `site` | `node site/build.mjs` |
+| tutio.online | `site` | `node site/build.mjs` |
 
 Como as peças se encaixam:
 
