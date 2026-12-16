@@ -225,12 +225,14 @@ pub fn normalize_transport_url(input: &str) -> Result<String> {
     if let Some(rest) = s.strip_prefix("stremio://") {
         s = format!("https://{rest}");
     }
-    if !s.ends_with("/manifest.json") {
-        s = format!("{}/manifest.json", s.trim_end_matches('/'));
-    }
-    let parsed = url::Url::parse(&s).map_err(|_| Error::InvalidUrl(input.to_owned()))?;
+    let mut parsed = url::Url::parse(&s).map_err(|_| Error::InvalidUrl(input.to_owned()))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(Error::InvalidUrl(input.to_owned()));
+    }
+    // The manifest name goes on the path; a query (?key=...) stays where it is.
+    if !parsed.path().ends_with("/manifest.json") {
+        let path = format!("{}/manifest.json", parsed.path().trim_end_matches('/'));
+        parsed.set_path(&path);
     }
     Ok(parsed.to_string())
 }
@@ -278,6 +280,14 @@ mod tests {
         assert_eq!(
             normalize_transport_url(" stremio://addon.example/abc/ ").unwrap(),
             "https://addon.example/abc/manifest.json"
+        );
+        assert_eq!(
+            normalize_transport_url("https://addon.example/cfg?key=1").unwrap(),
+            "https://addon.example/cfg/manifest.json?key=1"
+        );
+        assert_eq!(
+            normalize_transport_url("https://addon.example/cfg/manifest.json?key=1").unwrap(),
+            "https://addon.example/cfg/manifest.json?key=1"
         );
         assert!(normalize_transport_url("ftp://x/manifest.json").is_err());
         assert!(normalize_transport_url("not a url").is_err());

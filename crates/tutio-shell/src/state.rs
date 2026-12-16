@@ -99,7 +99,6 @@ impl AppState {
             .setting("sync.session")?
             .and_then(|v| serde_json::from_str::<tutio_core::sync::Session>(&v).ok());
 
-        let first_run = addons.is_empty();
         let state = Self {
             store: Mutex::new(store),
             client: AddonClient::default(),
@@ -117,21 +116,32 @@ impl AppState {
             new_player,
         };
 
-        // The same starting set as Stremio: catalog/metadata and subtitles. Copies installed
-        // before subtitles were supported get OpenSubtitles once; removing it later sticks.
-        const SUBS_OFFERED: &str = "defaults.opensubtitles";
-        let offered = state
-            .store
-            .lock()
-            .unwrap()
-            .setting(SUBS_OFFERED)
-            .ok()
-            .flatten()
-            .is_some();
-        let defaults: Vec<&'static str> = match (first_run, offered) {
-            (true, _) => vec![CINEMETA_URL, OPENSUBTITLES_URL],
-            (false, false) => vec![OPENSUBTITLES_URL],
-            (false, true) => vec![],
+        // The same starting set as Stremio: catalog/metadata and subtitles. Each is offered
+        // until it installs once (an offline first launch tries again next time), and never
+        // again after that: removing one sticks, and removing them all doesn't bring them back.
+        let defaults: Vec<&'static str> = {
+            let st = state.store.lock().unwrap();
+            let installed = |url: &str| {
+                state
+                    .addons
+                    .try_read()
+                    .is_ok_and(|a| a.iter().any(|a| a.transport_url == url))
+            };
+            [CINEMETA_URL, OPENSUBTITLES_URL]
+                .into_iter()
+                .filter(|url| {
+                    let key = default_marker(url);
+                    if st.setting(&key).ok().flatten().is_some() {
+                        return false;
+                    }
+                    // Already here, or removed by the person: settled.
+                    if installed(url) || st.addon_was_removed(url).unwrap_or(false) {
+                        let _ = st.set_setting(&key, "1");
+                        return false;
+                    }
+                    true
+                })
+                .collect()
         };
         if !defaults.is_empty() {
             let handle = app.clone();
@@ -140,11 +150,11 @@ impl AppState {
                 for url in defaults {
                     match state.install_addon(url).await {
                         Ok(_) => {
-                            let _ = state.store.lock().unwrap().mark_default_addon(url);
+                            let st = state.store.lock().unwrap();
+                            let _ = st.mark_default_addon(url);
                             // Marked only once it worked, so an offline first launch tries again.
-                            if url == OPENSUBTITLES_URL {
-                                let _ = state.store.lock().unwrap().set_setting(SUBS_OFFERED, "1");
-                            }
+                            let _ = st.set_setting(&default_marker(url), "1");
+                            drop(st);
                             let _ = handle.emit("addons-changed", ());
                         }
                         Err(e) => {
@@ -226,7 +236,19 @@ impl AppState {
 
     pub async fn install_addon(&self, url: &str) -> anyhow::Result<Addon> {
         let addon = self.client.install(url).await?;
-        self.store.lock().unwrap().upsert_addon(&addon)?;
+        {
+            let st = self.store.lock().unwrap();
+            st.upsert_addon(&addon)?;
+            // Adding an add-on that is here but switched off switches it back on: the list
+            // shows it on, so the store (and the account) must say so too.
+            if st
+                .addons()?
+                .iter()
+                .any(|a| a.transport_url == addon.transport_url && !a.enabled)
+            {
+                st.set_addon_enabled(&addon.transport_url, true)?;
+            }
+        }
         let mut addons = self.addons.write().await;
         match addons
             .iter_mut()
@@ -253,5 +275,15 @@ impl AppState {
         let player = (self.new_player)(app)?;
         *slot = Some(player.clone());
         Ok(player)
+    }
+}
+
+/// Device setting saying a stock add-on was offered here. OpenSubtitles keeps the key copies
+/// from before this marker already have.
+fn default_marker(url: &str) -> String {
+    if url == OPENSUBTITLES_URL {
+        "defaults.opensubtitles".into()
+    } else {
+        "defaults.cinemeta".into()
     }
 }

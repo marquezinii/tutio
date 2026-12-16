@@ -1234,14 +1234,34 @@ pub async fn play(
     // new title would otherwise open frozen on its first frame.
     let _ = player.set_property("pause", "no");
     player.load(&url, request.resume_at).map_err(err)?;
-    for sub in stream.subtitles.iter().filter(|s| web_url(&s.url)) {
-        let _ = player.command(&["sub-add", &sub.url, "auto", &sub.lang, &sub.lang]);
-    }
-    if let (Some(kind), Some(video_id)) = (request.kind.clone(), request.video_id.clone()) {
+    // Subtitles go on once the new file is loaded: `loadfile` returns before that, and a
+    // `sub-add` sent right away lands on the file being replaced and is lost with it.
+    let stream_subs: Vec<(String, String)> = stream
+        .subtitles
+        .iter()
+        .filter(|s| web_url(&s.url))
+        .map(|s| (s.url.clone(), s.lang.clone()))
+        .collect();
+    let addon_query = request.kind.clone().zip(request.video_id.clone());
+    if !stream_subs.is_empty() || addon_query.is_some() {
         let handle = app.clone();
         let name = name.clone();
+        let loaded_url = url.clone();
         tauri::async_runtime::spawn(async move {
-            add_addon_subtitles(handle, generation, kind, video_id, name).await;
+            let state = handle.state::<crate::state::AppState>();
+            let Ok(player) = state.player(&handle) else {
+                return;
+            };
+            if !wait_until_loaded(&state, &player, generation, &loaded_url).await {
+                return;
+            }
+            for (url, lang) in &stream_subs {
+                let _ = player.command(&["sub-add", url, "auto", lang, lang]);
+            }
+            if let Some((kind, video_id)) = addon_query {
+                add_addon_subtitles(handle.clone(), generation, kind, video_id, name, loaded_url)
+                    .await;
+            }
         });
     }
     Ok(PlaybackInfo {
@@ -1254,12 +1274,39 @@ pub async fn play(
 /// Subtitles from subtitle addons (OpenSubtitles and others), added while the video already
 /// plays so a slow addon never delays the picture. The person's subtitle languages come
 /// first; one of those is switched on when the video has no subtitle selected.
+/// Wait (up to a minute: torrents can take a while) until the player has `url` loaded, for
+/// this attempt. Right after `loadfile` the player still reports the previous file, so its
+/// duration alone would say "loaded" too early.
+async fn wait_until_loaded(
+    state: &crate::state::AppState,
+    player: &crate::player::SharedPlayer,
+    generation: u64,
+    url: &str,
+) -> bool {
+    use std::sync::atomic::Ordering;
+    for _ in 0..120 {
+        if state.play_gen.load(Ordering::SeqCst) != generation {
+            return false;
+        }
+        // Players that don't report the path (Android) open files synchronously.
+        let path = player.get("path").await.ok().flatten();
+        if path.as_deref().is_none_or(|p| p == url)
+            && player.get("duration").await.ok().flatten().is_some()
+        {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    false
+}
+
 async fn add_addon_subtitles(
     app: AppHandle,
     generation: u64,
     kind: String,
     video_id: String,
     file_name: Option<String>,
+    loaded_url: String,
 ) {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
@@ -1304,18 +1351,7 @@ async fn add_addon_subtitles(
     let Ok(player) = state.player(&app) else {
         return;
     };
-    let mut loaded = false;
-    for _ in 0..120 {
-        if state.play_gen.load(Ordering::SeqCst) != generation {
-            return;
-        }
-        if player.get("duration").await.ok().flatten().is_some() {
-            loaded = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    if !loaded {
+    if !wait_until_loaded(&state, &player, generation, &loaded_url).await {
         return;
     }
     // What mpv chose on its own (embedded tracks). If this changes while the addons answer,
@@ -1487,10 +1523,12 @@ pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
         .play_gen
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let player = state.player.lock().unwrap().clone();
-    if let Some(player) = player {
-        player.command(&["stop"]).map_err(err)?;
-    }
+    // The torrent is let go even if the player refuses to stop.
+    let stopped = player.map(|p| p.command(&["stop"]));
     release_torrent(&state).await;
+    if let Some(Err(e)) = stopped {
+        return Err(err(e));
+    }
     // Leaving the player is when "where I stopped" matters most to other devices.
     if state.sync_session.lock().unwrap().is_some() {
         spawn_sync(&app);

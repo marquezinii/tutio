@@ -529,6 +529,16 @@ impl Store {
         Ok(())
     }
 
+    /// Whether the person removed this add-on (its deletion is remembered).
+    pub fn addon_was_removed(&self, transport_url: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tombstones WHERE profile_id = 0 AND kind = 'addon'
+               AND item_key = ?1)",
+            [transport_url],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn remove_addon(&self, transport_url: &str) -> Result<()> {
         self.tombstone(0, "addon", transport_url)?;
         self.conn.execute(
