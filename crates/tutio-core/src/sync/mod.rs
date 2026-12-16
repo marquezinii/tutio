@@ -113,9 +113,6 @@ impl Store {
             .optional()?)
     }
 
-    /// After a pull: give the account a main profile when it has none yet, or when its
-    /// profile was deleted. Chosen from synced data only (position, then uid), so two devices
-    /// doing this at once write the same answer.
     /// Land one pull: every table, the cursors and the "joined" mark, in one transaction (it
     /// lands whole or not at all, and SQLite writes it in one go instead of once per row).
     pub fn apply_pull(
@@ -158,6 +155,9 @@ impl Store {
         Ok(pulled)
     }
 
+    /// After a pull: give the account a main profile when it has none yet, or when its
+    /// profile was deleted. Chosen from synced data only (position, then uid), so two devices
+    /// doing this at once write the same answer.
     fn settle_owner(&self) -> Result<()> {
         if let Some(uid) = self.setting(OWNER_KEY)?
             && self.id_of(&uid)?.is_some()
