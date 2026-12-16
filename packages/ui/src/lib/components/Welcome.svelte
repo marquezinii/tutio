@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modal } from "$lib/a11y";
   import { goto } from "$app/navigation";
   import { api, listen } from "$lib/api";
   import { errorText, t } from "$lib/i18n/index.svelte";
@@ -85,7 +86,7 @@
   }
 </script>
 
-<div class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+<div class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title" use:modal>
   <div class="wall" aria-hidden="true">
     {#each posters as src, i (i)}
       <img {src} alt="" loading="lazy" decoding="async" />

@@ -63,12 +63,12 @@
 
 <div class="seekbar" class:active={drag != null}>
   <span class="clock">{formatTime(shown)}</span>
-  <!-- Arrow keys and J/L are handled by the player page for the whole screen. -->
+  <!-- Reachable by Tab; arrow keys and J/L are handled by the player page for the whole screen. -->
   <div
     class="track"
     bind:this={track}
     role="slider"
-    tabindex="-1"
+    tabindex="0"
     aria-label={t("player.position")}
     aria-valuemin={0}
     aria-valuemax={Math.round(duration)}
@@ -96,6 +96,11 @@
 </div>
 
 <style>
+  .track:focus-visible {
+    outline: 2px solid var(--focus, #f5f5f5);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
   .seekbar {
     display: flex;
     align-items: center;

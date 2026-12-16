@@ -14,6 +14,7 @@
   import { nextEpisode } from "$lib/episodes";
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
   import { playerKeyAction } from "$lib/player/keys";
+  import { focusIn, menuKey } from "$lib/a11y";
   import { isAndroid, isMobile } from "$lib/platform";
   import Icon from "$lib/components/Icon.svelte";
   import Seekbar from "$lib/components/Seekbar.svelte";
@@ -47,6 +48,20 @@
   let tracks = $state<Track[]>([]);
   let showUi = $state(true);
   let menu = $state<"audio" | "sub" | "speed" | null>(null);
+  // The button that opened the menu: Esc gives it focus back.
+  let menuOpener: HTMLElement | null = null;
+  function toggleMenu(name: "audio" | "sub" | "speed", e: MouseEvent) {
+    menuOpener = e.currentTarget as HTMLElement;
+    menu = menu === name ? null : name;
+  }
+  function closeMenu() {
+    menu = null;
+    menuOpener?.focus();
+  }
+  function onMenuKey(e: KeyboardEvent) {
+    // Arrows move within the menu instead of seeking or changing the volume.
+    if (menuKey(e, e.currentTarget as HTMLElement, closeMenu)) e.stopPropagation();
+  }
   // The player engine keeps its speed between files, so every title sets it: 1×, or the
   // previous episode's speed when "next episode" carried it over. Only this page changes it,
   // so the engine's own "speed" reports are not followed (the previous page's reset to 1×
@@ -635,7 +650,7 @@
         toggleFullscreen();
         break;
       case "closeMenu":
-        menu = null;
+        closeMenu();
         break;
       case "back":
         exit();
@@ -798,13 +813,13 @@
           <Icon name="sources" /><span class="lbl">{t("player.sources")}</span>
         </button>
         <div class="menu-wrap">
-          <button onclick={() => (menu = menu === "speed" ? null : "speed")} aria-label={t("player.speed")} aria-expanded={menu === "speed"}>
+          <button onclick={(e) => toggleMenu("speed", e)} aria-label={t("player.speed")} aria-haspopup="menu" aria-expanded={menu === "speed"}>
             <Icon name="speed" /><span class="lbl">{speed === 1 ? t("player.speed") : `${speed}×`}</span>
           </button>
           {#if menu === "speed"}
-            <div class="menu narrow">
+            <div class="menu narrow" role="menu" tabindex="-1" onkeydown={onMenuKey} use:focusIn>
               {#each SPEEDS as s (s)}
-                <button class:sel={Math.abs(speed - s) < 0.01} onclick={() => setSpeed(s)}>
+                <button role="menuitemradio" aria-checked={Math.abs(speed - s) < 0.01} class:sel={Math.abs(speed - s) < 0.01} onclick={() => setSpeed(s)}>
                   {s === 1 ? t("player.speedNormal") : `${s}×`}
                 </button>
               {/each}
@@ -812,13 +827,13 @@
           {/if}
         </div>
         <div class="menu-wrap">
-          <button onclick={() => (menu = menu === "audio" ? null : "audio")} aria-label={t("player.audio")}>
+          <button onclick={(e) => toggleMenu("audio", e)} aria-label={t("player.audio")} aria-haspopup="menu" aria-expanded={menu === "audio"}>
             <Icon name="volume" /><span class="lbl">{t("player.audio")}</span>
           </button>
           {#if menu === "audio"}
-            <div class="menu">
+            <div class="menu" role="menu" tabindex="-1" onkeydown={onMenuKey} use:focusIn>
               {#each audioTracks as tr (tr.id)}
-                <button class:sel={tr.selected} onclick={() => selectTrack("aid", tr.id)}>
+                <button role="menuitemradio" aria-checked={tr.selected} class:sel={tr.selected} onclick={() => selectTrack("aid", tr.id)}>
                   {trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
                 </button>
               {:else}<p class="muted">{t("player.noTracks")}</p>{/each}
@@ -826,14 +841,14 @@
           {/if}
         </div>
         <div class="menu-wrap">
-          <button onclick={() => (menu = menu === "sub" ? null : "sub")} aria-label={t("player.subtitles")}>
+          <button onclick={(e) => toggleMenu("sub", e)} aria-label={t("player.subtitles")} aria-haspopup="menu" aria-expanded={menu === "sub"}>
             <Icon name="subtitles" /><span class="lbl">{t("player.subtitles")}</span>
           </button>
           {#if menu === "sub"}
-            <div class="menu">
-              <button class:sel={!subTracks.some((tr) => tr.selected)} onclick={() => selectTrack("sid", "no")}>{t("player.subsOff")}</button>
+            <div class="menu" role="menu" tabindex="-1" onkeydown={onMenuKey} use:focusIn>
+              <button role="menuitemradio" aria-checked={!subTracks.some((tr) => tr.selected)} class:sel={!subTracks.some((tr) => tr.selected)} onclick={() => selectTrack("sid", "no")}>{t("player.subsOff")}</button>
               {#each subTracks as tr (tr.id)}
-                <button class:sel={tr.selected} onclick={() => selectTrack("sid", tr.id)}>
+                <button role="menuitemradio" aria-checked={tr.selected} class:sel={tr.selected} onclick={() => selectTrack("sid", tr.id)}>
                   {trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
                 </button>
               {/each}

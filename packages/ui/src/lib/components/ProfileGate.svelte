@@ -3,6 +3,7 @@
   import { goto } from "$app/navigation";
   import { markChosen, session, switchProfile } from "$lib/session.svelte";
   import { isMobile } from "$lib/platform";
+  import { modal } from "$lib/a11y";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
@@ -25,7 +26,7 @@
   }
 </script>
 
-<div class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+<div class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title" use:modal>
   <h1 id="gate-title">{t("profile.whoIsWatching")}</h1>
   <ul>
     {#each session.profiles as p, i (p.id)}

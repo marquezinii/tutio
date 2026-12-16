@@ -59,6 +59,19 @@ export function t(key: MessageKey, vars?: Record<string, string | number>): stri
   return text;
 }
 
+/** Base keys that have `.one` and `.other` forms. */
+export type PluralKey = { [K in MessageKey]: K extends `${infer B}.one` ? B : never }[MessageKey];
+
+/**
+ * A text with a count, in the form the current language uses for it (`key.one`, `key.other`;
+ * French and Portuguese say 0 in the singular). `{n}` is the count.
+ */
+export function tn(key: PluralKey, count: number, vars: Record<string, string | number> = {}): string {
+  const form = new Intl.PluralRules(state.locale).select(count);
+  const exact = `${key}.${form}` as MessageKey;
+  return t(exact in en ? exact : (`${key}.other` as MessageKey), { n: count, ...vars });
+}
+
 /** Turn a backend error into a sentence in the current language when it carries a known code. */
 export function errorText(e: unknown): string {
   const raw = String(e);

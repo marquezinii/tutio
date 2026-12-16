@@ -2,6 +2,7 @@
   import { errorText, t } from "$lib/i18n/index.svelte";
   import { deferOffer, install, updater } from "$lib/updater.svelte";
   import { isAndroid } from "$lib/platform";
+  import { modal } from "$lib/a11y";
   import Icon from "./Icon.svelte";
 
   // Esc puts the offer off only when it isn't meant for something else (clearing a search
@@ -16,7 +17,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if updater.installing}
-  <div class="overlay" role="alertdialog" aria-live="polite" aria-label={t("update.installing")}>
+  <div class="overlay" role="alertdialog" aria-modal="true" aria-live="polite" aria-label={t("update.installing")} tabindex="-1" use:modal>
     <img src="/brand/mark-dark-bg.png" alt="" width="72" height="72" />
     <h2>{t("update.installing")}</h2>
     <div class="bar" aria-hidden="true">

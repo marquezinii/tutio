@@ -6,7 +6,7 @@
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import SyncSection from "$lib/components/SyncSection.svelte";
-  import { LOCALES, errorText, locale, setLocale, t, type Locale } from "$lib/i18n/index.svelte";
+  import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
   import { PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
   import { page } from "$app/state";
@@ -100,7 +100,7 @@
 
   async function clearCache() {
     const n = await api.clearCache().catch(() => 0);
-    flash(t("settings.cacheCleared", { n }));
+    flash(tn("settings.cacheCleared", n));
   }
 
   let clearArmed = $state(false);
@@ -113,7 +113,7 @@
     clearArmed = false;
     const list = await api.continueWatching().catch(() => []);
     for (const p of list) await api.removeProgress(p.metaId).catch(() => {});
-    flash(t("settings.continueCleared", { n: list.length }));
+    flash(tn("settings.continueCleared", list.length));
   }
 
   // Profile editor: null = closed, 0 = new profile.
@@ -274,7 +274,7 @@
     try {
       const r = await api.importBackup(await file.text());
       await loadProfiles();
-      flash(t("settings.backupRestored", { profiles: r.profiles.length, addons: r.addonsAdded }));
+      flash(t("settings.backupRestored", { profiles: tn("count.profiles", r.profiles.length), addons: tn("count.addons", r.addonsAdded) }));
     } catch (err) {
       flash(errorText(err));
     } finally {

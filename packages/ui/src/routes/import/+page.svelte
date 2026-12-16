@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "$lib/api";
-  import { errorText, t } from "$lib/i18n/index.svelte";
+  import { errorText, t, tn } from "$lib/i18n/index.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { loadProfiles } from "$lib/session.svelte";
   import type { ImportPreview, ImportReport } from "$lib/types";
@@ -150,7 +150,7 @@
       </ul>
       {#if report.addonsFailed.length}
         <p class="muted small">
-          {t("import.addonsFailed", { n: report.addonsFailed.length, list: report.addonsFailed.join(", ") })}
+          {tn("import.addonsFailed", report.addonsFailed.length, { list: report.addonsFailed.join(", ") })}
         </p>
       {/if}
       <a class="btn primary" href="/">{t("import.goHome")}</a>

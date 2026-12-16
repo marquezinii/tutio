@@ -5,7 +5,7 @@
   import { api } from "$lib/api";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import { genreLabel } from "$lib/genres";
-  import { locale, t } from "$lib/i18n/index.svelte";
+  import { locale, t, tn } from "$lib/i18n/index.svelte";
   import { typeLabel } from "$lib/playback.svelte";
   import type { DiscoverCatalog, MetaPreview } from "$lib/types";
 
@@ -227,7 +227,7 @@
     {:else if done && items.length === 0}
       <p class="muted end">{t("discover.empty")}</p>
     {:else if done}
-      <p class="muted small end">{t("discover.end", { n: items.length })}</p>
+      <p class="muted small end">{tn("discover.end", items.length)}</p>
     {/if}
     <div bind:this={sentinel} class="sentinel" aria-hidden="true"></div>
   {/if}

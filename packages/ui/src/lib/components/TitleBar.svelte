@@ -6,6 +6,7 @@
   import { inTauri } from "$lib/api";
   import { isMobile } from "$lib/platform";
   import { activeProfile, askWhoIsWatching, session, switchProfile } from "$lib/session.svelte";
+  import { menuKey } from "$lib/a11y";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
@@ -25,7 +26,19 @@
     { href: "/addons", label: () => t("nav.addons") },
   ];
   let menuOpen = $state(false);
+  let meButton = $state<HTMLButtonElement>();
+  let menuEl = $state<HTMLDivElement>();
   const me = $derived(activeProfile());
+
+  // Opened from the keyboard or by click: the current profile (else the first item) takes focus.
+  $effect(() => {
+    if (menuOpen && menuEl) (menuEl.querySelector<HTMLElement>('[aria-checked="true"]') ?? menuEl.querySelector<HTMLElement>("button, a"))?.focus();
+  });
+
+  function closeMenu() {
+    menuOpen = false;
+    meButton?.focus();
+  }
 
   async function pick(id: number) {
     menuOpen = false;
@@ -74,14 +87,22 @@
           class="me"
           aria-label={t("profile.current", { name: me.name })}
           aria-expanded={menuOpen}
+          aria-haspopup="menu"
+          bind:this={meButton}
           onclick={() => (menuOpen = !menuOpen)}
+          onkeydown={(e) => {
+            if (e.key === "ArrowDown" && !menuOpen) {
+              e.preventDefault();
+              menuOpen = true;
+            }
+          }}
         >
           <Avatar name={me.name} color={me.color} avatar={me.avatar} size={30} />
         </button>
         {#if menuOpen}
           <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
           <div class="scrim" onclick={() => (menuOpen = false)}></div>
-          <div class="menu" role="menu">
+          <div class="menu" role="menu" tabindex="-1" bind:this={menuEl} onkeydown={(e) => menuEl && menuKey(e, menuEl, closeMenu)}>
             {#each session.profiles as p (p.id)}
               <button role="menuitemradio" aria-checked={p.id === session.active} onclick={() => pick(p.id)}>
                 <Avatar name={p.name} color={p.color} avatar={p.avatar} size={28} />
