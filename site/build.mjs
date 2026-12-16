@@ -365,6 +365,8 @@ ${body}
   const v = document.querySelector("[data-version]");
   if (v) fetch("/latest.json").then((r) => r.json()).then((j) => { v.textContent = v.dataset.version + " " + j.version; }).catch(() => {});
 </script>
+<!-- Cloudflare Web Analytics: anonymous, no cookies (see the privacy policy). -->
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "9176d767cda34a4db2a540999a5921ae"}'></script>
 </body>
 </html>
 `;
