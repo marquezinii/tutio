@@ -13,6 +13,8 @@ name: Release
 #
 # Installed apps read releases/latest/download/<feed>, so every published release must carry
 # both feeds. Nothing is public until `publish`: a failed build leaves only a draft behind.
+# A run ships nothing unless CI passed on its commit and that commit is still the tip of main
+# (re-running an old run can't publish old code as the newest release).
 # Full guide: docs/releasing.md.
 on:
   push:
@@ -35,15 +37,28 @@ on:
 permissions:
   contents: write
   pull-requests: read
+  actions: read
 
-# One release at a time, never cancelled halfway.
+# One release at a time, never cancelled halfway. Dry runs queue apart, so one can't push a
+# real release out of the queue.
 concurrency:
-  group: release
+  group: release-${{ inputs.dry-run && 'dry-run' || 'publish' }}
   cancel-in-progress: false
+
+# bash with pipefail everywhere (Windows too): a failing command inside a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The certificate every Tutio APK is signed with (tutio-android.jks). Phones refuse updates
+  # signed with anything else, so a build that doesn't match never ships.
+  APK_CERT_SHA256: 5c329c073b3ae4047cc2b431c9b96f6d5905d45fb48f298fe7ec2cb08166f632
 
 jobs:
   plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 100
     outputs:
       desktop: ${{ steps.plan.outputs.desktop }}
       android: ${{ steps.plan.outputs.android }}
@@ -55,34 +70,88 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - run: node --test scripts/release-plan.test.mjs
-      - name: Last published release
-        id: base
+      - run: node --test scripts/release-plan.test.mjs scripts/verify-minisign.test.mjs
+      - name: Releases come from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases are made from main only (this run is on $GITHUB_REF)."
+          exit 1
+      - name: Wait for CI on this commit
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prev="$(gh release view --json tagName -q .tagName 2>/dev/null || true)"
+          # Up to an hour: the Windows and Android builds are the slow part.
+          for _ in $(seq 1 180); do
+            runs="$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+              --event push --json status,conclusion)"
+            if [ "$(jq 'length' <<< "$runs")" -gt 0 ] && [ "$(jq '[.[] | select(.status != "completed")] | length' <<< "$runs")" = 0 ]; then
+              conclusion="$(jq -r '.[0].conclusion' <<< "$runs")"
+              case "$conclusion" in
+                success) echo "CI passed."; echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+                cancelled) echo "::notice::CI on this commit was cancelled by a newer push: nothing ships from it."
+                  echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+                *) echo "::error::CI on this commit ended in '$conclusion': nothing ships."; exit 1 ;;
+              esac
+            fi
+            sleep 20
+          done
+          echo "::error::CI on this commit didn't finish within an hour."
+          exit 1
+      - name: Still the tip of main
+        id: tip
+        if: steps.ci.outputs.ok == 'true'
+        run: |
+          tip="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main has moved on ($tip): the newer commit releases, not this one."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Last published release
+        id: base
+        if: steps.tip.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only "there is no release yet" may pass; any other failure stops the run.
+          if ! prev="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name 2> err.txt)"; then
+            if grep -q "HTTP 404" err.txt; then prev=""; else cat err.txt; exit 1; fi
+          fi
           echo "previous=$prev" >> "$GITHUB_OUTPUT"
           echo "Last release: ${prev:-none}"
+          # Each app's changes count from the release that last shipped it, which its feed
+          # names (a release that shipped only one app carries the other's feed over).
+          if [ -n "$prev" ]; then
+            gh release download "$prev" -R "$GITHUB_REPOSITORY" -p latest.json -p latest-android.json -D feeds
+            echo "desktop=v$(jq -er .version feeds/latest.json)" >> "$GITHUB_OUTPUT"
+            echo "android=v$(jq -er .version feeds/latest-android.json)" >> "$GITHUB_OUTPUT"
+          fi
       - name: What ships
         id: plan
+        if: steps.tip.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           MESSAGE: ${{ github.event.head_commit.message }}
           PREVIOUS: ${{ steps.base.outputs.previous }}
+          BASE_DESKTOP: ${{ steps.base.outputs.desktop }}
+          BASE_ANDROID: ${{ steps.base.outputs.android }}
         run: |
           args=()
-          [ -n "$PREVIOUS" ] && args+=(--base "$PREVIOUS")
+          [ -n "$PREVIOUS" ] && args+=(--base "$PREVIOUS" --base-desktop "$BASE_DESKTOP" --base-android "$BASE_ANDROID")
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             manual=""
             [ "${{ inputs.desktop }}" = "true" ] && manual="desktop"
             [ "${{ inputs.android }}" = "true" ] && manual="${manual:+$manual,}android"
             args+=(--manual "$manual")
           else
-            # Labels of the pull request this push merged, if any.
-            labels="$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
-              -q '[.[0].labels[]?.name] | join(",")' 2>/dev/null || true)"
-            args+=(--labels "$labels" --message "$MESSAGE")
+            # The pull request this push merged, if any: its labels, and its title and text,
+            # since a squash merge may leave "[skip release]" out of the commit message.
+            pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls")"
+            labels="$(jq -r '[.[0].labels[]?.name] | join(",")' <<< "$pr")"
+            text="$(jq -r '.[0] | if . then "\(.title)\n\(.body // "")" else "" end' <<< "$pr")"
+            args+=(--labels "$labels" --message "$MESSAGE"$'\n'"$text")
           fi
           node scripts/release-plan.mjs "${args[@]}" | tee -a "$GITHUB_OUTPUT"
       - name: Version
@@ -140,7 +209,6 @@ jobs:
           TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
         run: pnpm --filter @tutio/desktop exec tauri build --ci
       - name: Upload installer and feed
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
@@ -172,6 +240,12 @@ jobs:
           APK: ${{ steps.build.outputs.apk }}
         run: |
           if [ "${{ steps.build.outputs.signed }}" != "true" ]; then echo "::error::APK is not signed (ANDROID_KEYSTORE_B64 secret missing?)"; exit 1; fi
+          apksigner="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)"
+          cert="$("$apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          if [ "$cert" != "$APK_CERT_SHA256" ]; then
+            echo "::error::APK signed with another certificate ($cert): installed apps would refuse it."
+            exit 1
+          fi
           node scripts/android-feed.mjs "$APK" latest-android.json \
             "https://github.com/${{ github.repository }}/releases/download/$TAG/$APK"
           gh release upload "$TAG" "$APK" latest-android.json --clobber
@@ -192,6 +266,14 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
+          # A re-run of an old run must not put an older version above a newer one.
+          if ! latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name 2> err.txt)"; then
+            if grep -q "HTTP 404" err.txt; then latest=""; else cat err.txt; exit 1; fi
+          fi
+          if [ -n "$latest" ] && [ "$(cut -d. -f2 <<< "${latest#v}")" -gt "$(cut -d. -f2 <<< "${TAG#v}")" ]; then
+            echo "::error::$latest is newer than $TAG: not publishing an older version."
+            exit 1
+          fi
           have="$(gh release view "$TAG" -R "${{ github.repository }}" --json assets -q '.assets[].name')"
           for feed in latest.json latest-android.json; do
             if ! grep -qx "$feed" <<< "$have"; then

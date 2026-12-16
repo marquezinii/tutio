@@ -3,6 +3,7 @@
 // The installer's minisign signature is read from <installer.exe>.sig, which `tauri build` writes
 // next to it when TAURI_SIGNING_PRIVATE_KEY is set. The version comes from the root package.json.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { tutioPublicKey, verifyMinisign } from "./verify-minisign.mjs";
 
 const [exe, out, url, notes = ""] = process.argv.slice(2);
 if (!exe || !out || !url) {
@@ -12,6 +13,8 @@ if (!exe || !out || !url) {
 if (!existsSync(`${exe}.sig`)) throw new Error(`${exe}.sig missing: was the build signed?`);
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const signature = readFileSync(`${exe}.sig`, "utf8").trim();
+// Signed with the key installed copies trust, or nothing ships (they would refuse the update).
+verifyMinisign(readFileSync(exe), signature, tutioPublicKey());
 const entry = { signature, url };
 const feed = {
   version,

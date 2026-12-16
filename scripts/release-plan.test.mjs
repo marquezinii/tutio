@@ -42,3 +42,16 @@ test("the TV app is dropped with a note until it has a build", () => {
   assert.equal(r.any, false);
   assert.match(r.why, /no build yet for: tv/);
 });
+
+test("each app counts its changes from the release that last shipped it", () => {
+  // The last release shipped only the desktop app: android's own change from before it still
+  // ships android now, though nothing changed since that release.
+  const r = plan({
+    files: { desktop: [], android: ["apps/android/src-tauri/src/lib.rs"], tv: [] },
+  });
+  assert.deepEqual(ships(r), ["android"]);
+  assert.match(r.why, /each app's last release/);
+  // Shared code counts for every app whose base it falls after.
+  const s = plan({ files: { desktop: ["Cargo.lock"], android: [], tv: [] } });
+  assert.deepEqual(ships(s), ["desktop"]);
+});
