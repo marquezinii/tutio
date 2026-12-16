@@ -3,6 +3,7 @@
   import type { Progress } from "$lib/types";
   import { formatTime, resume } from "$lib/playback.svelte";
   import Icon from "./Icon.svelte";
+  import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
 
   let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
   let failed = $state(false);
@@ -14,7 +15,16 @@
     const parts = item.videoId.split(":");
     return parts.length >= 3 ? `T${parts[parts.length - 2]} E${parts[parts.length - 1]}` : null;
   });
-  const art = $derived(item.background ?? item.poster);
+  // The wide background first; the poster when the title has none (or it never loads).
+  const wide = $derived(artCandidates(item.background));
+  const sources = $derived([...wide, ...artCandidates(item.poster, item.metaId)]);
+  let attempt = $state(0);
+  const art = $derived(sources[attempt]);
+  const isPoster = $derived(attempt >= wide.length);
+  function retry() {
+    if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
+    else failed = true;
+  }
   const href = $derived(
     `/detail/${encodeURIComponent(item.metaType)}/${encodeURIComponent(item.metaId)}?video=${encodeURIComponent(item.videoId)}`,
   );
@@ -32,7 +42,7 @@
 >
   <div class="art">
     {#if art && !failed}
-      <img src={art} alt="" loading="lazy" decoding="async" class:poster={!item.background} onerror={() => (failed = true)} />
+      <img src={art} alt="" loading="lazy" decoding="async" class:poster={isPoster} onerror={retry} />
     {/if}
     <div class="shade"></div>
     <div class="play"><Icon name="tplay" size={22} fill /></div>
