@@ -50,6 +50,8 @@ jobs:
               - scripts/**
               - .github/**
               - site/**
+              # The updater key, checked against its pin by verify-minisign.test.mjs.
+              - apps/desktop/src-tauri/tauri.conf.json
               # What THIRD_PARTY_NOTICES.md is generated from.
               - THIRD_PARTY_NOTICES.md
               - Cargo.lock

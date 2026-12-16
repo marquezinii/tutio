@@ -1,7 +1,7 @@
 // node --test scripts/release-plan.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SHARED, plan } from "./release-plan.mjs";
+import { SHARED, appPaths, plan } from "./release-plan.mjs";
 
 const ships = (r) => ["desktop", "android", "tv"].filter((p) => r[p]);
 
@@ -95,4 +95,14 @@ test("main_pushes_run_every_job", async () => {
   const outputs = ci.split(/\r?\n/).filter((l) => /^ {6}(core|ui|desktop|android|tooling): \$\{\{/.test(l));
   assert.equal(outputs.length, 5);
   for (const l of outputs) assert.match(l, /refs\/heads\/main/, l.trim());
+});
+
+// The release notes list each app's commits since its last release, over these paths.
+test("app_paths_cover_own_and_shared", () => {
+  const desktop = appPaths("desktop");
+  assert.ok(desktop.includes("apps/desktop/") && desktop.includes("crates/tutio-player/"));
+  assert.ok(SHARED.every((p) => desktop.includes(p)));
+  assert.ok(!desktop.includes("apps/android/"));
+  assert.ok(appPaths("android").includes("apps/android/"));
+  assert.throws(() => appPaths("mac"));
 });

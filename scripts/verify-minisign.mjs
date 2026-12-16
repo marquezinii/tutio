@@ -70,18 +70,26 @@ export function keyBytes(publicKeyText) {
 }
 
 /**
- * Tutio's updater public key, as the desktop app ships it. When the release pins the key
- * (`TUTIO_MINISIGN_PUBKEY`, set in release.yml), a commit that changes it is refused: installed
- * copies would reject every update signed with another key. The key itself is compared, not its
- * 8-byte id, which anyone can copy into a key of their own.
+ * The key installed copies trust (tutio.key's public half). It never changes: a new key would
+ * strand every installed app on its current version.
+ */
+export const PINNED_PUBKEY =
+  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY2Q0Y2MDVCRDBCODBBNEUKUldST0NyalFXMkRQOWdJcEJZVHRnNFhuN0VWZmZVaFBTVnlRejFYdUg3NjVVZzIzWWdWdndkYVMK";
+
+/**
+ * Tutio's updater public key, as the desktop app ships it. A commit whose key differs from the
+ * pin (`PINNED_PUBKEY`, or `TUTIO_MINISIGN_PUBKEY` when set) is refused: installed copies would
+ * reject every update signed with another key. The key itself is compared, not its 8-byte id,
+ * which anyone can copy into a key of their own.
  */
 export function tutioPublicKey(
   confText = readFileSync(new URL("../apps/desktop/src-tauri/tauri.conf.json", import.meta.url), "utf8"),
 ) {
   const key = JSON.parse(confText)?.plugins?.updater?.pubkey;
   if (!key) throw new Error("no updater pubkey in tauri.conf.json");
-  const pin = process.env.TUTIO_MINISIGN_PUBKEY;
-  if (pin && !keyBytes(pin).equals(keyBytes(key))) {
+  const pin = process.env.TUTIO_MINISIGN_PUBKEY ?? PINNED_PUBKEY;
+  if (!pin.trim()) throw new Error("TUTIO_MINISIGN_PUBKEY is empty: unset it to use the built-in pin");
+  if (!keyBytes(pin).equals(keyBytes(key))) {
     throw new Error("updater key changed: tauri.conf.json no longer has the key installed apps trust");
   }
   return key;

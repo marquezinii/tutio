@@ -73,3 +73,21 @@ test("a_key_with_the_same_id_is_refused", () => {
   const forged = keys(tutioId);
   assert.throws(() => withPin(real, () => tutioPublicKey(confWith(forged.pub))), /updater key changed/);
 });
+
+// The pin travels with the script, so CI's tooling job checks it on every change, not only a
+// release; an empty override is a mistake, not "no pin".
+test("the_built_in_pin_applies_without_the_env", () => {
+  const forged = keys(Buffer.alloc(8, 7));
+  const before = process.env.TUTIO_MINISIGN_PUBKEY;
+  delete process.env.TUTIO_MINISIGN_PUBKEY;
+  try {
+    assert.ok(tutioPublicKey());
+    assert.throws(() => tutioPublicKey(confWith(forged.pub)), /updater key changed/);
+  } finally {
+    if (before !== undefined) process.env.TUTIO_MINISIGN_PUBKEY = before;
+  }
+});
+
+test("an_empty_pin_is_an_error", () => {
+  assert.throws(() => withPin("", () => tutioPublicKey()), /empty/);
+});

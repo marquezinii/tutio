@@ -5,7 +5,7 @@
 <h3 align="center">Seus addons, simples como a Netflix.</h3>
 
 <p align="center">
-  Um media center leve e rápido para Windows, compatível com addons do Stremio.<br/>
+  Um media center leve e rápido para Windows e Android, compatível com addons do Stremio.<br/>
   Aperte <b>Assistir</b> e o Tutio encontra uma fonte que funciona. Sem lista de servidores, sem adivinhação.
 </p>
 
@@ -14,6 +14,7 @@
   <a href="https://github.com/marquezinii/tutio/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/marquezinii/tutio/total?color=2b2f3e&style=for-the-badge"></a>
   <a href="LICENSE"><img alt="Licença GPL-3.0" src="https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-2b2f3e?style=for-the-badge"></a>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2b2f3e?style=for-the-badge&logo=windows">
+  <img alt="Android 7+" src="https://img.shields.io/badge/Android-7%2B-2b2f3e?style=for-the-badge&logo=android">
 </p>
 
 <p align="center">
@@ -61,7 +62,8 @@ poucos segundos e ao sair. Com a sincronização gratuita (opcional) ela vai jun
 outros aparelhos: começa no PC e termina em outro lugar.
 
 **Leve.** Um único processo nativo: sem navegador embutido, sem servidor Node, sem Java.
-Instalador de uns 35 MB, cerca de 200 MB de RAM navegando, e a tela inicial aparece em menos de um segundo.
+No Windows, instalador de uns 35 MB, cerca de 200 MB de RAM navegando, e a tela inicial aparece em
+menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória na tela inicial.
 
 <p align="center">
   <img src="docs/screenshots/detail.png" alt="Página do título" width="440" />
@@ -107,9 +109,9 @@ não gaste todas as tentativas.
 | Status | Etapa |
 |:-:|---|
 | ✅ | **Windows alfa**: navegação, player, torrents, perfis, importação, sincronização, atualização automática, fontes automáticas |
+| ✅ | **Celulares Android alfa**: o mesmo app, vídeo com Media3, se atualiza sozinho sem loja |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), o mesmo app com os mesmos recursos |
 | 📺 | **TVs**: Android TV e Google TV (incluindo o Chromecast com Google TV), depois Samsung (Tizen) e LG (webOS). Interface pensada para controle remoto |
-| 🧪 | **Celulares Android**: o mesmo app, vídeo com Media3, se atualiza sozinho sem loja |
 | 👪 | **Compartilhamento familiar entre contas**: parentes com conta própria herdam os seus addons |
 | 🎨 | Temas e selos para apoiadores (só cosméticos; nada é pago) |
 
@@ -131,7 +133,8 @@ usam filmes abertos da Blender Foundation (CC-BY).
 - A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcações e URLs dos addons;
   links de stream nunca saem do seu aparelho. Cada linha é protegida por segurança por usuário (RLS).
 - Apague sua conta na nuvem em Configurações quando quiser; isso apaga tudo que estava guardado nela.
-- Sem analytics, sem anúncios, sem rastreadores de terceiros.
+- O app não tem analytics, anúncios nem rastreadores de terceiros. (O site, tutio.online, conta
+  visitas com o Cloudflare Web Analytics, que não usa cookies.)
 
 ## Compilar o código
 

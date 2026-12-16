@@ -1,11 +1,21 @@
 // Builds tutio.online into site/dist: Portuguese at /, English at /en/.
 // Run: node site/build.mjs   (deploy: cd site && npx wrangler deploy)
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
+
+// Header gets its hairline once the page scrolls; the version comes from the live update feed.
+const INLINE_SCRIPT = `
+  const bar = document.querySelector(".top");
+  addEventListener("scroll", () => bar.classList.toggle("scrolled", scrollY > 8), { passive: true });
+  const v = document.querySelector("[data-version]");
+  if (v) fetch("/latest.json").then((r) => r.json()).then((j) => { v.textContent = v.dataset.version + " " + j.version; }).catch(() => {});
+`;
+const SCRIPT_HASH = `sha256-${createHash("sha256").update(INLINE_SCRIPT).digest("base64")}`;
 const SITE = "https://tutio.online";
 const GITHUB = "https://github.com/marquezinii/tutio";
 const CONTACT = "contato@tutio.online";
@@ -80,7 +90,7 @@ const L = {
         "O Windows disse que o app é desconhecido. É seguro?",
         `É o aviso do SmartScreen para apps novos que ainda não têm certificado pago. Clique em "Mais informações" e depois em "Executar assim mesmo". O código é aberto e cada versão é compilada pelo GitHub, à vista de todos, em <a href="${GITHUB}/releases">${GITHUB.replace("https://", "")}/releases</a>.`,
       ],
-      ["Tem para Mac, Linux, TV ou celular?", "Por enquanto só Windows. Linux é o próximo; TV e celular estão nos planos."],
+      ["Tem para Mac, Linux, TV ou celular?", "Tem para Windows e para celulares Android. Linux é o próximo; TV está nos planos. Mac ainda não."],
       ["Esqueci a senha. E agora?", 'Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.'],
       ["Como peço ajuda ou aviso de um erro?", `Abra uma issue no <a href="${GITHUB}/issues">GitHub</a> ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>.`],
     ],
@@ -157,7 +167,7 @@ const L = {
         "Windows says the app is unrecognised. Is it safe?",
         `That's SmartScreen's notice for new apps without a paid certificate yet. Click "More info", then "Run anyway". The code is open and every version is built by GitHub in the open, at <a href="${GITHUB}/releases">${GITHUB.replace("https://", "")}/releases</a>.`,
       ],
-      ["Is there a Mac, Linux, TV or phone version?", "Windows only for now. Linux is next; TV and phones are planned."],
+      ["Is there a Mac, Linux, TV or phone version?", "Tutio runs on Windows and Android phones. Linux is next and TVs are planned. No Mac version yet."],
       ["I forgot my password.", 'On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.'],
       ["How do I get help or report a bug?", `Open an issue on <a href="${GITHUB}/issues">GitHub</a> or write to <a href="mailto:${CONTACT}">${CONTACT}</a>.`],
     ],
@@ -358,13 +368,7 @@ ${body}
     </nav>
   </div>
 </footer>
-<script>
-  // Header gets its hairline once the page scrolls; the version comes from the live update feed.
-  const bar = document.querySelector(".top");
-  addEventListener("scroll", () => bar.classList.toggle("scrolled", scrollY > 8), { passive: true });
-  const v = document.querySelector("[data-version]");
-  if (v) fetch("/latest.json").then((r) => r.json()).then((j) => { v.textContent = v.dataset.version + " " + j.version; }).catch(() => {});
-</script>
+<script>${INLINE_SCRIPT}</script>
 <!-- Cloudflare Web Analytics: anonymous, no cookies (see the privacy policy). -->
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "9176d767cda34a4db2a540999a5921ae"}'></script>
 </body>
@@ -450,6 +454,11 @@ function write(rel, html) {
 
 rmSync(dist, { recursive: true, force: true });
 cpSync(join(root, "public"), dist, { recursive: true });
+// The page's one inline script is allowed by its hash, not by 'unsafe-inline'.
+const headers = join(dist, "_headers");
+const csp = readFileSync(headers, "utf8");
+if (!csp.includes("script-src 'self' 'unsafe-inline'")) throw new Error("_headers: script-src changed, update build.mjs");
+writeFileSync(headers, csp.replace("script-src 'self' 'unsafe-inline'", `script-src 'self' '${SCRIPT_HASH}'`));
 writeFileSync(join(dist, "style.css"), readFileSync(join(root, "src/style.css")));
 write("index.html", home("pt-BR"));
 write("en/index.html", home("en"));

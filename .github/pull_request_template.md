@@ -8,6 +8,9 @@
 - [ ] Shared core (`crates/`)
 - [ ] Windows (`apps/desktop`)
 - [ ] Android (`apps/android`)
+- [ ] Website (`site`)
+- [ ] Sync backend (`supabase`): migrations and functions are deployed by hand, see CLAUDE.md
+- [ ] CI and release (`.github`, `scripts`)
 
 <!-- Maintainers: merging into main releases the apps that changed. Labels override it:
      release:desktop, release:android, release:tv, sem-release. See docs/releasing.md. -->

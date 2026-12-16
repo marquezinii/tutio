@@ -93,6 +93,22 @@ bundles libmpv and nothing from Android, and the APK holds nothing from Windows.
 The version numbers in the repository's `Cargo.toml` and `package.json` files are only for
 local builds. Releases (and `dev` APKs) stamp their own version in CI and never commit it back.
 
+## If a release goes out broken
+
+Installed apps never go back to an older version: the Windows updater and the Android update
+check only move forward. So a broken release is fixed by releasing again:
+
+1. On `dev`, revert the commit that broke it (`git revert <sha>`) or fix it, and push. Wait for
+   CI to pass.
+2. Merge `dev` into `main`. The Release workflow publishes a new version of the apps that
+   changed, and every installed copy updates to it.
+3. If the broken build can't update itself any more (it crashes before checking), say so in
+   the release notes and on the site: people reinstall from tutio.online/download.
+
+Marking an older release as **Latest** on GitHub only changes what new downloads get (the site's
+download links and new installs). Apps already on the broken version stay there until a newer
+release exists. Don't delete the broken release: its feed is what installed apps compare against.
+
 ## Secrets the workflows use
 
 | Secret | For |

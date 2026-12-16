@@ -54,9 +54,6 @@ env:
   # The certificate every Tutio APK is signed with (tutio-android.jks). Phones refuse updates
   # signed with anything else, so a build that doesn't match never ships.
   APK_CERT_SHA256: 5c329c073b3ae4047cc2b431c9b96f6d5905d45fb48f298fe7ec2cb08166f632
-  # The desktop updater's public key (tutio.key). Installed copies refuse installers signed with
-  # anything else, so scripts/verify-minisign.mjs refuses a commit whose tauri.conf.json key differs.
-  TUTIO_MINISIGN_PUBKEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY2Q0Y2MDVCRDBCODBBNEUKUldST0NyalFXMkRQOWdJcEJZVHRnNFhuN0VWZmZVaFBTVnlRejFYdUg3NjVVZzIzWWdWdndkYVMK
 
 jobs:
   plan:
@@ -74,6 +71,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # verify-minisign.mjs carries the updater key's pin: a commit that changes the key fails here.
       - run: node --test scripts/release-plan.test.mjs scripts/verify-minisign.test.mjs
       - name: Releases come from main
         if: github.ref != 'refs/heads/main'
@@ -172,6 +170,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
+          BASE_DESKTOP: ${{ steps.base.outputs.desktop }}
+          BASE_ANDROID: ${{ steps.base.outputs.android }}
+          SHIP_DESKTOP: ${{ steps.plan.outputs.desktop }}
+          SHIP_ANDROID: ${{ steps.plan.outputs.android }}
         run: |
           {
             [ "${{ steps.plan.outputs.desktop }}" = "true" ] && printf '%s\n%s\n\n' \
@@ -184,6 +186,17 @@ jobs:
               "Windows: no changes in this release, the current installer is at https://tutio.online/download. / Sem mudanças nesta versão."
             [ "${{ steps.plan.outputs.android }}" != "true" ] && printf '%s\n\n' \
               "Android: no changes in this release, the current APK is at https://tutio.online/download/android. / Sem mudanças nesta versão."
+            # What changed in each app since the release that last shipped it.
+            for app in desktop android; do
+              if [ "$app" = desktop ]; then ships="$SHIP_DESKTOP" base="$BASE_DESKTOP"; else ships="$SHIP_ANDROID" base="$BASE_ANDROID"; fi
+              [ "$ships" = "true" ] || continue
+              [ -n "$base" ] || continue
+              mapfile -t paths < <(node scripts/release-plan.mjs --paths "$app")
+              changes="$(git log --no-merges --format='- %s' "$base..HEAD" -- "${paths[@]}" ':!*.md' | head -40)"
+              [ -n "$changes" ] || continue
+              name="$([ "$app" = desktop ] && echo Windows || echo Android)"
+              printf '### %s: changes since %s / mudanças desde %s\n\n%s\n\n' "$name" "$base" "$base" "$changes"
+            done
             echo "This is an alpha: expect rough edges and please report bugs in Issues."
           } > notes.md
           gh release create "$TAG" --draft --target "${{ github.sha }}" \

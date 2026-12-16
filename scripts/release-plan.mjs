@@ -39,6 +39,12 @@ export const SHARED = [
   "pnpm-workspace.yaml",
 ];
 
+/** Every path an app is built from: its own folders and the shared code. */
+export function appPaths(platform) {
+  if (!OWN[platform]) throw new Error(`unknown platform: ${platform}`);
+  return [...OWN[platform], ...SHARED];
+}
+
 const under = (file, prefixes) => prefixes.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
 
 /** Platforms touched by a list of changed files (repo-relative, forward slashes). */
@@ -89,7 +95,10 @@ function arg(name) {
   return i > 0 ? process.argv[i + 1] : undefined;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && arg("paths")) {
+  // `--paths desktop`: the app's paths, one per line (for git log in the release notes).
+  console.log(appPaths(arg("paths")).join("\n"));
+} else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const base = arg("base");
   const manualArg = arg("manual");

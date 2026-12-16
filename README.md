@@ -5,7 +5,7 @@
 <h3 align="center">Your add-ons, Netflix-simple.</h3>
 
 <p align="center">
-  A light, fast media center for Windows that works with Stremio-compatible add-ons.<br/>
+  A light, fast media center for Windows and Android that works with Stremio-compatible add-ons.<br/>
   Press <b>Watch</b> and Tutio finds a source that plays. No server lists, no guesswork.
 </p>
 
@@ -14,6 +14,7 @@
   <a href="https://github.com/marquezinii/tutio/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/marquezinii/tutio/total?color=2b2f3e&style=for-the-badge"></a>
   <a href="LICENSE"><img alt="License GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-2b2f3e?style=for-the-badge"></a>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2b2f3e?style=for-the-badge&logo=windows">
+  <img alt="Android 7+" src="https://img.shields.io/badge/Android-7%2B-2b2f3e?style=for-the-badge&logo=android">
 </p>
 
 <p align="center">
@@ -60,8 +61,9 @@ breaks the setup by accident.
 saved every few seconds and on exit. With the optional free sync it follows you to your other
 devices, so you can start on the PC and finish somewhere else.
 
-**Light.** One native process: no bundled browser, no Node server, no Java. About a 35 MB
-installer and around 200 MB of RAM while browsing, and the home screen is up in under a second.
+**Light.** One native process: no bundled browser, no Node server, no Java. On Windows, about a
+35 MB installer and around 200 MB of RAM while browsing, with the home screen up in under a
+second. On phones, a 20 MB app; the target is 150 MB of memory on the home screen.
 
 <p align="center">
   <img src="docs/screenshots/detail.png" alt="Title page" width="440" />
@@ -107,9 +109,9 @@ broken add-on can't burn every try.
 | Status | Milestone |
 |:-:|---|
 | ✅ | **Windows alpha**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
+| ✅ | **Android phones alpha**: the same app, Media3 video, updates itself without a store |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), same app and features |
 | 📺 | **TVs**: Android TV and Google TV (including Chromecast with Google TV), then Samsung (Tizen) and LG (webOS). Remote-first interface |
-| 🧪 | **Android phones**: same app, Media3 video, updates itself without a store |
 | 👪 | **Family sharing across accounts**: let relatives with their own accounts inherit your add-ons |
 | 🎨 | Supporter themes and badges (cosmetic only; nothing is ever paywalled) |
 
@@ -131,7 +133,8 @@ open movies from the Blender Foundation (CC-BY).
 - Sync is opt-in. Only profiles, library, progress, seen marks and add-on URLs travel; stream
   links never leave your device. Rows are protected by per-user row-level security.
 - Delete your cloud account from Settings at any moment; it erases everything stored for it.
-- No analytics, no ads, no third-party trackers.
+- The app has no analytics, no ads and no third-party trackers. (The website, tutio.online,
+  counts visits with Cloudflare Web Analytics, which sets no cookies.)
 
 ## Building from source
 
