@@ -141,6 +141,9 @@ impl Default for AddonClient {
     }
 }
 
+/// Largest add-on answer read: catalogs, metas and stream lists stay far below this.
+pub const MAX_ADDON_BODY: usize = 16 * 1024 * 1024;
+
 impl AddonClient {
     pub fn new(timeout: Duration) -> Self {
         let http = reqwest::Client::builder()
@@ -158,7 +161,7 @@ impl AddonClient {
     }
 
     async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
-        let res = self
+        let mut res = self
             .http
             .get(url)
             .send()
@@ -168,10 +171,24 @@ impl AddonClient {
         if !status.is_success() {
             return Err(Error::Status(url.to_owned(), status.as_u16()));
         }
-        let bytes = res
-            .bytes()
+        // Read by chunks under a ceiling: a huge answer is refused, not read whole.
+        if res
+            .content_length()
+            .is_some_and(|n| n > MAX_ADDON_BODY as u64)
+        {
+            return Err(Error::TooLarge(url.to_owned()));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = res
+            .chunk()
             .await
-            .map_err(|e| Error::http(url.to_owned(), e))?;
+            .map_err(|e| Error::http(url.to_owned(), e))?
+        {
+            if bytes.len() + chunk.len() > MAX_ADDON_BODY {
+                return Err(Error::TooLarge(url.to_owned()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
     }
 

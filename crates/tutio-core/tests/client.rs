@@ -99,3 +99,47 @@ async fn reports_http_errors_without_panicking() {
     let err = client.streams(&addon, "movie", "tt9").await.unwrap_err();
     assert!(matches!(err, Error::Status(_, 500)));
 }
+
+// An add-on is a stranger's server: an answer far larger than any catalog is refused before it
+// is read whole (the app aborts on a failed allocation).
+#[tokio::test]
+async fn an_oversized_answer_is_refused() {
+    let s = server().await;
+    let huge = format!(r#"{{"metas":[],"pad":"{}"}}"#, "x".repeat(17 * 1024 * 1024));
+    Mock::given(method("GET"))
+        .and(path("/catalog/movie/top.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(huge, "application/json"))
+        .mount(&s)
+        .await;
+    let client = AddonClient::default();
+    let addon = client.install(&s.uri()).await.unwrap();
+    let err = client
+        .catalog(&addon, "movie", "top", &[])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::TooLarge(_)), "{err}");
+}
+
+#[tokio::test]
+async fn a_normal_answer_still_loads() {
+    let s = server().await;
+    let metas: Vec<String> = (0..4000)
+        .map(|i| {
+            format!(
+                r#"{{"id":"tt{i}","type":"movie","name":"{}"}}"#,
+                "n".repeat(200)
+            )
+        })
+        .collect();
+    let body = format!(r#"{{"metas":[{}]}}"#, metas.join(","));
+    assert!(body.len() > 512 * 1024);
+    Mock::given(method("GET"))
+        .and(path("/catalog/movie/top.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/json"))
+        .mount(&s)
+        .await;
+    let client = AddonClient::default();
+    let addon = client.install(&s.uri()).await.unwrap();
+    let got = client.catalog(&addon, "movie", "top", &[]).await.unwrap();
+    assert_eq!(got.len(), 4000);
+}

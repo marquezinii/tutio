@@ -10,6 +10,8 @@ pub enum Error {
     Status(String, u16),
     #[error("{} returned invalid data: {}", redact(.0), .1)]
     Parse(String, #[source] serde_json::Error),
+    #[error("{} answered with more than 16 MB", redact(.0))]
+    TooLarge(String),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("{0}")]
