@@ -30,6 +30,9 @@ outputs:
   signed:
     description: "true when the APK carries the release signature."
     value: ${{ steps.out.outputs.signed }}
+  ndk:
+    description: The NDK the APK was built with (for linting with the same compilers).
+    value: ${{ steps.ndk.outputs.home }}
 
 runs:
   using: composite
@@ -64,16 +67,26 @@ runs:
         echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/tutio-android.jks"
         printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$RUNNER_TEMP/tutio-android.jks" "$KEY_PASSWORD" "$KEY_ALIAS" \
           > apps/android/src-tauri/gen/android/keystore.properties
-    # The runner's newest NDK is a machine variable, so read it in the shell: the workflow
-    # `env` context doesn't see those.
+    # A pinned NDK (the one development uses), not whichever is newest on the runner image:
+    # a new image must not change the native code under a release. Installed only if missing.
+    - name: NDK
+      id: ndk
+      shell: bash
+      env:
+        NDK_VERSION: "30.0.16248370"
+      run: |
+        ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+        if [ ! -d "$ndk" ]; then
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+        fi
+        echo "home=$ndk" >> "$GITHUB_OUTPUT"
     - name: Build
       shell: bash
       env:
+        NDK_HOME: ${{ steps.ndk.outputs.home }}
         TUTIO_SUPABASE_URL: ${{ inputs.supabase-url }}
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
-      run: |
-        export NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-        pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
+      run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
     - id: out
       shell: bash
       run: |
@@ -90,3 +103,12 @@ runs:
         fi
         echo "apk=$apk" >> "$GITHUB_OUTPUT"
         rm -f apps/android/src-tauri/gen/android/keystore.properties
+    # Android 15+ phones with 16 KB memory pages need the native libraries aligned to 16 KB.
+    - name: 16 KB alignment
+      shell: bash
+      run: |
+        zipalign="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)zipalign"
+        "$zipalign" -c -P 16 -v 4 "${{ steps.out.outputs.apk }}" | tail -3
+    - name: Size
+      shell: bash
+      run: node scripts/size-gate.mjs "${{ steps.out.outputs.apk }}" 25

@@ -224,6 +224,8 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
           exe="target/release/bundle/nsis/Tutio_${TAG#v}_x64-setup.exe"
+          # A small app is one of the product's promises: an installer over 45 MB doesn't ship.
+          node scripts/size-gate.mjs "$exe" 45
           node scripts/desktop-feed.mjs "$exe" latest.json \
             "https://github.com/${{ github.repository }}/releases/download/$TAG/$(basename "$exe")"
           gh release upload "$TAG" "$exe" "$exe.sig" latest.json --clobber
