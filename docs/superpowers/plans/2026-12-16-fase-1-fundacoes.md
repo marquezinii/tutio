@@ -4,7 +4,7 @@
 
 **Goal:** Remove the silent failures that lose state, close the CI and supply-chain gaps, and make the sync server hold large accounts, without changing what the person sees.
 
-**Architecture:** Eleven independent, small tasks, each with its own test and commit on `dev`. Client fixes live where the bug is (`tutio-shell`, `tutio-core`, `apps/desktop`, `apps/android`, `packages/ui`); server fixes are one new Supabase migration; CI and release changes stay in `.github/` and `scripts/`. No refactors: module splits are phase 2.
+**Architecture:** Eleven small tasks, each with its own test and commit on `dev`. Run them in order, one at a time: tasks 1, 2 and 9 all edit `ci.yml`, and tasks 4 and 5 both edit `commands.rs`, so parallel workers would collide. Client fixes live where the bug is (`tutio-shell`, `tutio-core`, `apps/desktop`, `apps/android`, `packages/ui`); server fixes are one new Supabase migration; CI and release changes stay in `.github/` and `scripts/`. No refactors: module splits are phase 2.
 
 **Tech Stack:** Rust 2024 (serde, reqwest 0.13, wiremock 0.6), Tauri 2 (tauri-plugin-updater), Svelte 5 + Vite 8 (vitest added here), Postgres/Supabase, GitHub Actions, Node 22 `node:test`.
 
@@ -76,13 +76,13 @@ Spec 4.4 / bug-hunt "Left as they are": the minisign key is read from the commit
 - Modify: `scripts/verify-minisign.mjs`, `scripts/verify-minisign.test.mjs`, `.github/workflows/release.yml`
 
 **Interfaces:**
-- Produces: `export function keyId(publicKey: string): string` (16 uppercase hex digits, from the minisign public key bytes 2..10, little-endian as minisign prints it); `tutioPublicKey()` throws `"updater key changed"` when `process.env.TUTIO_MINISIGN_KEY_ID` is set and differs from `keyId(key)`.
+- Produces: `export function keyBytes(publicKey: string): Buffer` (the 32 raw Ed25519 bytes of a minisign public key, base64-wrapped or not). `tutioPublicKey()` throws `"updater key changed"` when `process.env.TUTIO_MINISIGN_PUBKEY` is set and its `keyBytes` differ from those of the key in `tauri.conf.json`. Pin the full key, not the 8-byte key ID: the ID is chosen at key generation, so anyone can make a new key with the same ID.
 
-- [ ] **Step 1: Write the failing tests:**
-  - `test("key_id_of_tutio_key")`: `assert.equal(keyId(tutioPublicKey()), "F6CF605BD0B80A4E")`.
-  - `test("a_changed_key_is_refused_when_pinned")`: with `process.env.TUTIO_MINISIGN_KEY_ID = "0000000000000000"`, `assert.throws(() => tutioPublicKey(), /updater key changed/)`; restore the env after.
-- [ ] **Step 2:** `node --test scripts/verify-minisign.test.mjs` → FAIL (`keyId` not exported).
-- [ ] **Step 3:** Implement both in `scripts/verify-minisign.mjs`. Add `TUTIO_MINISIGN_KEY_ID: F6CF605BD0B80A4E` to the top-level `env` of `release.yml`, next to `APK_CERT_SHA256`, with the same comment style.
+- [ ] **Step 1: Write the failing tests** (the file already builds throwaway keys):
+  - `test("tutio_key_matches_its_pin")`: with `TUTIO_MINISIGN_PUBKEY` set to the key from `tauri.conf.json`, `tutioPublicKey()` returns it.
+  - `test("a_key_with_the_same_id_is_refused")`: build a throwaway key whose key-ID bytes are forced to Tutio's (`F6CF605BD0B80A4E`); point the check at a conf holding it (inject the conf path or text so the test doesn't edit the real file) with the pin set to Tutio's real key; `assert.throws(..., /updater key changed/)`. Restore the env after each test.
+- [ ] **Step 2:** `node --test scripts/verify-minisign.test.mjs` → FAIL (`keyBytes` not exported).
+- [ ] **Step 3:** Implement both in `scripts/verify-minisign.mjs`. Add `TUTIO_MINISIGN_PUBKEY: <the pubkey string from tauri.conf.json>` to the top-level `env` of `release.yml`, next to `APK_CERT_SHA256`, with the same comment style.
 - [ ] **Step 4:** `node --test scripts/` → PASS.
 - [ ] **Step 5: Commit** `Release: the updater key is pinned in the workflow like the APK certificate`.
 
@@ -168,12 +168,12 @@ Spec 4.1 (high + medium): `tutio_row_cap` runs a purge and a full count per inse
 **Interfaces:**
 - Produces (SQL):
   - `tutio_row_cap()` rewritten as a statement-level trigger function: `after insert ... referencing new table as added for each statement`, counting once per `user_id` present in `added`. Same limits as today (profiles 8/200, addons 200/2000, settings 100/200, library/progress/watched 20000/60000), same error (`P0001`, `row limit reached for <table>`). The old per-row triggers are dropped.
-  - The 180-day tombstone purge leaves the insert path: a `tutio_purge_tombstones()` function (security definer, `search_path = ''`) called by `pg_cron` daily if the extension is available on the project, otherwise documented as a step at the start of the release checklist. Decide by checking `select * from pg_available_extensions where name = 'pg_cron'` on the local stack.
+  - The 180-day tombstone purge runs once per statement inside the same trigger (one `delete` per `user_id` in `added`), not once per row. No `pg_cron`, no new extension in production.
   - `tutio_profile_cascade()`: `after insert or update of deleted on public.profiles for each row when (new.deleted)`: marks `library`, `progress` and `watched` rows of `(new.user_id, new.uid)` as `deleted = true` with `updated_at = new.updated_at` where their `updated_at` is older.
 - [ ] **Step 1: Write the failing live tests** (run against the local stack: `npx supabase start`, then `TUTIO_LIVE_URL`/`TUTIO_LIVE_KEY` from `npx supabase status`):
   - `deleting_a_profile_deletes_its_rows_on_the_server`: device A creates a profile with 3 library items and progress, syncs; deletes the profile, syncs; a fresh device B signing in to the same account pulls no live rows for that `profile_uid`.
-  - `a_big_first_push_lands_quickly`: push 5,000 progress rows in 500-row batches; each batch request returns in under 2 s on the local stack; then insert past 20,000 live rows and assert the error `row limit reached for progress`.
-- [ ] **Step 2:** `cargo test -p tutio-core --test live_sync -- --ignored deleting_a_profile a_big_first_push` → FAIL (rows alive; second test slow or passing slowly: record the times before the change in the commit message).
+  - `a_push_near_the_cap_lands_quickly`: seed the account with 19,000 live progress rows (the per-row count only hurts on a big account); time one more 500-row batch: under 2 s on the local stack after the change (record the time before the change in the commit message); then push past 20,000 live rows and assert the error `row limit reached for progress`.
+- [ ] **Step 2:** `cargo test -p tutio-core --test live_sync -- --ignored deleting_a_profile a_push_near_the_cap` → FAIL (rows alive; the batch over 2 s).
 - [ ] **Step 3:** Write the migration; `npx supabase db reset` on the local stack.
 - [ ] **Step 4:** Run all live tests: `cargo test -p tutio-core --test live_sync -- --ignored` → PASS.
 - [ ] **Step 5: Commit** `Supabase: row cap once per batch; a deleted profile takes its rows with it`.
@@ -184,7 +184,7 @@ Spec 4.1 (high + medium): `tutio_row_cap` runs a purge and a full count per inse
 Spec 4.3 (high): `packages/ui` has no tests.
 
 **Files:**
-- Modify: `packages/ui/package.json` (dev dependency `vitest`, script `"test": "vitest run"`), `packages/ui/vite.config.js` (`test: { include: ["src/**/*.test.ts"] }`), root `package.json` (`"test:ui": "pnpm --filter @tutio/ui test"`), `.github/workflows/ci.yml` (`ui` job runs it), `CONTRIBUTING.md` + `CONTRIBUTING.pt-BR.md` (table: "Check it with" for `packages/ui` adds `pnpm test:ui`)
+- Modify: `pnpm-lock.yaml` (CI installs with `--frozen-lockfile`; it is in `SHARED`, so this push rebuilds every app), `packages/ui/package.json` (dev dependency `vitest`, script `"test": "vitest run"`), `packages/ui/vite.config.js` (`test: { include: ["src/**/*.test.ts"] }`), root `package.json` (`"test:ui": "pnpm --filter @tutio/ui test"`), `.github/workflows/ci.yml` (`ui` job runs it), `CONTRIBUTING.md` + `CONTRIBUTING.pt-BR.md` (table: "Check it with" for `packages/ui` adds `pnpm test:ui`)
 - Create: `packages/ui/src/lib/playback.test.ts`, `packages/ui/src/lib/i18n/i18n.test.ts`
 
 - [ ] **Step 1: Write the tests** (they describe today's behaviour; they should pass once vitest runs, except the two marked):
@@ -193,7 +193,7 @@ Spec 4.3 (high): `packages/ui` has no tests.
   - `formatTime`: `null` → `"0:00"`, `59.9` → `"0:59"`, `3725` → `"1:02:05"`, `-1` → `"0:00"`.
   - `matchLocale`: `["pt-BR"]` → `"pt-BR"`, `["pt-PT"]` → `"pt-BR"`, `["de-AT"]` → `"de"`, `["ja", "fr-CA"]` → `"fr"`, `["ja"]` → `"en"`.
   - every locale file has the same keys as `en.ts` (mirrors `scripts/i18n.test.mjs`; skip if importing the locale modules pulls in Svelte runes vitest can't run).
-- [ ] **Step 2:** `pnpm test:ui` → all pass except `kitsu:42:5`. If `$app/navigation` can't resolve, add the `sveltekit()` plugin to the test config or `vi.mock("$app/navigation")`.
+- [ ] **Step 2:** `pnpm --filter @tutio/ui add -D vitest` (updates the lockfile, which goes in this task's commit), then `pnpm test:ui` → all pass except `kitsu:42:5`. If `$app/navigation` can't resolve, add the `sveltekit()` plugin to the test config or `vi.mock("$app/navigation")`.
 - [ ] **Step 3:** Fix `episodeOf` for `kitsu:` ids.
 - [ ] **Step 4:** `pnpm test:ui` and `pnpm check` → PASS.
 - [ ] **Step 5: Commit** `UI: unit tests with vitest, in CI; kitsu episode ids are not seasons`.

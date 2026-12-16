@@ -92,7 +92,7 @@ Formato: **severidade** · onde · achado → correção · esforço (P/M/G).
   e, a cada linha, apaga tombstones velhos e faz `count(*)` sobre todas as linhas do usuário. Um
   push de 500 linhas numa conta com 20 mil são 500 varreduras. O primeiro sync depois de
   `mark_all_dirty` pode estourar o tempo limite e a tabela nunca mais sobe → trigger `for each
-  statement` com `referencing new table`, purga fora do caminho do insert · M
+  statement` com `referencing new table`, purga e contagem uma vez por lote · M
 - **média** ✔ · `crates/tutio-core/src/store.rs:465-470` · Apagar um perfil apaga localmente os
   filhos (library, progress, watched) e só manda tombstone do perfil. No servidor as linhas filhas
   ficam vivas para sempre: contam no teto de 20 mil e todo aparelho novo baixa e descarta →
@@ -342,12 +342,11 @@ Play Store (decisão 3), cofre do sistema para a sessão e chaves de debrid, cra
 - `setting_get`/`setting_set` recusam as mesmas chaves que o backup já trata como segredo
   (`is_device_secret`), sem criar lista nova.
 - Teto de 16 MiB para respostas de add-on (catálogos grandes do Cinemeta ficam bem abaixo disso).
-- O gatilho de teto passa a valer por comando, não por linha; a purga de tombstones velhos sai do
-  caminho do insert.
+- O gatilho de teto passa a valer por comando, não por linha; a purga de tombstones velhos roda
+  uma vez por lote no mesmo gatilho, sem `pg_cron` (nenhuma extensão nova em produção).
 - Neste commit só entram documentos e contexto; nenhuma correção de código.
 
 ## 9. Deixado para quem implementar
 
 - Nomes internos de funções e testes além dos fixados no plano.
 - Como dividir cada página em componentes, dentro das costuras propostas.
-- Se a purga de tombstones vai para `pg_cron` ou para uma chamada no início do sync.
