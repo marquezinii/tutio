@@ -851,7 +851,7 @@ impl Store {
     /// Apply add-on order/toggles and removals; returns URLs that must be installed.
     pub fn apply_addons(&self, rows: &[AddonRow]) -> Result<AddonChanges> {
         let mut changes = AddonChanges::default();
-        for r in rows {
+        for r in &normalised_addons(rows) {
             let local: Option<(i64, bool)> = self
                 .conn
                 .prepare_cached("SELECT updated_at, dirty FROM addons WHERE transport_url = ?1")?
@@ -873,7 +873,9 @@ impl Store {
                            AND updated_at IS ?4 AND dirty = 0)")?.execute(params![r.transport_url, r.position, r.enabled, r.updated_at],
                     )?;
                 }
-                None if !r.deleted => changes.install.push(r.transport_url.clone()),
+                None if !r.deleted && !changes.install.contains(&r.transport_url) => {
+                    changes.install.push(r.transport_url.clone())
+                }
                 None => {}
             }
         }
@@ -1464,6 +1466,19 @@ const TABLES: [&str; 6] = [
     "profiles", "addons", "library", "progress", "watched", "settings",
 ];
 
+/// Add-on rows under the address this app stores them by (`…/manifest.json`, see
+/// `addon::normalize_transport_url`): other apps may write `…/manifest.json/` or leave the
+/// manifest name out. An address that can't be read stays as it is.
+fn normalised_addons(rows: &[AddonRow]) -> Vec<AddonRow> {
+    rows.iter()
+        .map(|r| AddonRow {
+            transport_url: crate::addon::normalize_transport_url(&r.transport_url)
+                .unwrap_or_else(|_| r.transport_url.clone()),
+            ..r.clone()
+        })
+        .collect()
+}
+
 fn cursor_key(user: &str, table: &str) -> String {
     format!("sync.cursor.{user}.{table}")
 }
@@ -1521,8 +1536,9 @@ impl Store {
         } else if first_sync {
             self.merge_same_name_profiles(&rows.profiles)?;
         }
-        let changes = self.apply_addons(&rows.addons)?;
-        self.track_pending_addons(user_id, &rows.addons, &changes.install)?;
+        let addons = normalised_addons(&rows.addons);
+        let changes = self.apply_addons(&addons)?;
+        self.track_pending_addons(user_id, &addons, &changes.install)?;
         pulled += self.apply_library(&rows.library)?;
         pulled += self.apply_progress(&rows.progress)?;
         pulled += self.apply_watched(&rows.watched)?;
@@ -1805,6 +1821,30 @@ mod tests {
         // 554 ms in a release build before statements were cached.
         let limit = if cfg!(debug_assertions) { 500 } else { 150 };
         assert!(took < std::time::Duration::from_millis(limit), "{took:?}");
+    }
+
+    /// Other apps write the same add-on as `…/manifest.json/` or without the manifest name:
+    /// one add-on, stored under the address the app itself uses.
+    #[test]
+    fn synced_addon_urls_are_normalised() {
+        let s = Store::open_in_memory().unwrap();
+        let row = |url: &str| AddonRow {
+            transport_url: url.into(),
+            position: 0,
+            enabled: true,
+            updated_at: 5,
+            deleted: false,
+        };
+        let changes = s
+            .apply_addons(&[
+                row("https://x.example/manifest.json/"),
+                row("https://x.example"),
+            ])
+            .unwrap();
+        assert_eq!(
+            changes.install,
+            vec!["https://x.example/manifest.json".to_string()]
+        );
     }
 
     #[test]
