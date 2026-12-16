@@ -56,9 +56,11 @@ CI only builds and releases the apps. These go out by hand, and only with the ma
 ## Current plan
 
 Diagnosis of the whole project and the phased roadmap:
-`docs/superpowers/specs/2026-12-16-diagnostico-proxima-fase-design.md`. Next work is phase 1:
-`docs/superpowers/plans/2026-12-16-fase-1-fundacoes.md`. Mark findings as fixed there when a
-task lands.
+`docs/superpowers/specs/2026-12-16-diagnostico-proxima-fase-design.md` (fixed findings carry a
+✔ and their commit). Phase 1 (`plans/2026-12-16-fase-1-fundacoes.md`) and phase 2
+(`plans/2026-12-17-fase-2-testes-estrutura.md`) are done. Phase 3 (TV) is on hold by the
+maintainer's call and needs its own design document first. Manual deploys still waiting are at
+the top of `docs/releasing.md`.
 
 ## Android
 

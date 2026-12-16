@@ -146,7 +146,7 @@ Formato: **severidade** · onde · achado → correção · esforço (P/M/G).
 - **média** ✔ `b675bd8` · `apps/desktop/src-tauri/src/updater.rs:60-78` · `take()` tira o update pendente
   antes do download; uma falha de rede não o devolve e "tentar de novo" dá `no_pending_update` →
   devolver ao `Pending` em erro · P
-- **média** ✔ `cb172ef` · `crates/tutio-shell/src/lib.rs:117,148` · Se `AppState::init` falhar (banco
+- **média** ✔ `cb172ef`, `4774a94` · `crates/tutio-shell/src/lib.rs:117,148` · Se `AppState::init` falhar (banco
   corrompido, disco cheio), o `expect` aborta e o app fecha sem aviso em toda abertura → diálogo
   nativo com o erro e caminho de recuperação · P-M
 - **média** · `PlayerPlugin.kt:452-456` · Cada leva de legendas de add-on recria a source do
