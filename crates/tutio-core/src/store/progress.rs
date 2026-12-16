@@ -103,11 +103,17 @@ impl Store {
                 "SELECT profile_id, video_id FROM progress p
                  WHERE duration_secs > 0 AND position_secs / duration_secs >= 0.92
                    AND EXISTS (SELECT 1 FROM watched w
-                               WHERE w.profile_id = p.profile_id AND w.item_id = p.video_id)",
+                               WHERE w.profile_id = p.profile_id AND w.item_id = p.video_id)
+                   -- The title's newest position stays: it is what keeps an older,
+                   -- unfinished episode out of continue watching.
+                   AND p.updated_at < (SELECT MAX(q.updated_at) FROM progress q
+                                       WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)",
             )?;
             stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<_, _>>()?
         };
+        // One transaction: all of them or none, and one disk sync instead of one per row.
+        let tx = self.conn.unchecked_transaction()?;
         for (profile, video) in &done {
             self.tombstone(*profile, "progress", video)?;
             self.conn.execute(
@@ -115,6 +121,7 @@ impl Store {
                 params![profile, video],
             )?;
         }
+        tx.commit()?;
         Ok(done.len())
     }
 
@@ -180,15 +187,33 @@ mod tests {
             name: "One".into(),
             marked_at: 0,
         };
-        s.save_progress(P, &progress("tt1:1:1", "tt1", 95.0))
-            .unwrap();
+        s.save_progress(
+            P,
+            &Progress {
+                updated_at: 1_000,
+                ..progress("tt1:1:1", "tt1", 95.0)
+            },
+        )
+        .unwrap();
         s.set_watched(P, &seen("tt1:1:1")).unwrap();
-        s.save_progress(P, &progress("tt1:1:2", "tt1", 95.0))
-            .unwrap();
+        s.save_progress(
+            P,
+            &Progress {
+                updated_at: 2_000,
+                ..progress("tt1:1:2", "tt1", 95.0)
+            },
+        )
+        .unwrap();
         // Finishing marks it seen; the person took the mark off again: keep the position.
         s.unset_watched(P, "tt1:1:2").unwrap();
-        s.save_progress(P, &progress("tt1:1:3", "tt1", 50.0))
-            .unwrap();
+        s.save_progress(
+            P,
+            &Progress {
+                updated_at: 3_000,
+                ..progress("tt1:1:3", "tt1", 50.0)
+            },
+        )
+        .unwrap();
         s.set_watched(P, &seen("tt1:1:3")).unwrap();
         assert_eq!(s.prune_finished_progress().unwrap(), 1);
         let left: Vec<String> = s
@@ -237,6 +262,36 @@ mod tests {
         assert!(s.progress(P, "tt2").unwrap().unwrap().is_finished());
         // Finishing marks the video as seen.
         assert_eq!(s.watched_for(P, "tt2").unwrap(), ["tt2"]);
+    }
+
+    /// The newest position of a title is what keeps an older, unfinished episode out of
+    /// "continue watching": pruning it would bring that episode back, on every device.
+    #[test]
+    fn pruning_keeps_the_newest_position_of_each_title() {
+        let s = Store::open_in_memory().unwrap();
+        let at = |video: &str, pos: f64, when: i64| Progress {
+            updated_at: when,
+            ..progress(video, "tt1", pos)
+        };
+        let seen = |id: &str| WatchedItem {
+            item_id: id.into(),
+            meta_id: "tt1".into(),
+            meta_type: "series".into(),
+            name: "One".into(),
+            marked_at: 0,
+        };
+        s.save_progress(P, &at("tt1:1:2", 40.0, 1_000)).unwrap();
+        s.save_progress(P, &at("tt1:1:3", 98.0, 2_000)).unwrap();
+        s.set_watched(P, &seen("tt1:1:3")).unwrap();
+        s.save_progress(P, &at("tt1:1:4", 99.0, 3_000)).unwrap();
+        s.set_watched(P, &seen("tt1:1:4")).unwrap();
+        assert!(s.continue_watching(P, 10).unwrap().is_empty());
+        assert_eq!(
+            s.prune_finished_progress().unwrap(),
+            1,
+            "only episode 3 goes"
+        );
+        assert!(s.continue_watching(P, 10).unwrap().is_empty());
     }
 
     #[test]
