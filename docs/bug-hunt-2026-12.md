@@ -70,14 +70,11 @@ and ships with the next release. Two server-side pieces are ready but **not depl
 
 - **Supabase migrations:** both applied to production on 2026-12-16
   (`20261216000000_ties_purge_signup.sql`, `20261216010000_signup_pending.sql`).
-- **Sign-up by emailed code:** the new `tutio-signup`, the `invite` email template
-  (`supabase/templates/invite.html`, in `config.jsonc`) and the migration
-  `20261216010000_signup_pending.sql` (goes with `db push`, before the function). It needs a real SMTP provider in
-  production first (Resend on tutio.online): Supabase's built-in mailer only reaches the
-  project's team. The production SMTP settings are in `supabase/config.jsonc` under
-  `remotes.production`; with Resend's API key in `RESEND_API_KEY`, `npx supabase config push`
-  turns it on along with the templates. Order: release the apps (they understand both the old and the new answer),
-  turn on SMTP, push the auth config (`npx supabase config push`), then deploy the function.
-  App versions from before this change can't finish a sign-up against the new function, but
-  installed apps update themselves first.
+- **Sign-up by emailed code:** production is ready for it. The migration is applied and email
+  goes out through Resend on tutio.online. SMTP, templates and auth config were pushed on
+  2026-12-16 (`remotes.production` in `supabase/config.jsonc`, key from `RESEND_API_KEY`). What's
+  left is the new `tutio-signup` function, which ships after the next app release:
+  `npx supabase functions deploy tutio-signup --no-verify-jwt`. App versions from before this
+  change can't finish a sign-up against the new function, but installed apps update themselves
+  first.
 - **Site:** deployed on 2026-12-16 at tutio.online (www redirects to it; workers.dev is off).
