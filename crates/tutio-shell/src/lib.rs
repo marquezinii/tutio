@@ -27,6 +27,14 @@ pub struct Platform {
     pub handler: Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>,
     /// Runs first thing at startup, before the app state exists.
     pub on_start: fn(&AppHandle),
+    /// Whether the app is on screen: background sync waits while it isn't (on a phone, a
+    /// stopped app shouldn't use data or battery every two minutes).
+    pub in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>,
+}
+
+/// For platforms whose app is always "on screen" while it runs (desktop windows).
+pub fn always_in_foreground(_: &AppHandle) -> BoxFuture<'static, bool> {
+    Box::pin(async { true })
 }
 
 /// Logging to stderr/logcat, tuned with `TUTIO_LOG` (e.g. `TUTIO_LOG=debug`).
@@ -40,6 +48,29 @@ pub fn init_logging() {
         .try_init();
 }
 
+/// The app could not start (its data folder can't be opened, ...): say so instead of
+/// vanishing without a word, which is what a panic does in a windowed app.
+fn fatal_start(error: &dyn std::fmt::Display) -> ! {
+    tracing::error!(%error, "Tutio could not start");
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let text = wide(&format!("Tutio couldn't start.\n\n{error}"));
+        let title = wide("Tutio");
+        // SAFETY: both are NUL-terminated UTF-16 strings that outlive the call; no owner window.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            )
+        };
+    }
+    std::process::exit(1)
+}
+
 /// Builds and runs the app. `builder` already carries the app's own plugins.
 pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform: Platform) {
     STARTED.get_or_init(Instant::now);
@@ -48,6 +79,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         commands: own_commands,
         handler: own_handler,
         on_start,
+        in_foreground,
     } = platform;
     let new_player = std::sync::Mutex::new(Some(new_player));
 
@@ -128,7 +160,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                         .lock()
                         .unwrap()
                         .is_some();
-                    if signed_in {
+                    if signed_in && in_foreground(&handle).await {
                         let _ = commands::run_sync(&handle).await;
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(120)).await;
@@ -144,7 +176,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             }
         })
         .build(context)
-        .expect("error while building Tutio")
+        .unwrap_or_else(|e| fatal_start(&e))
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 // Last chance to upload where the person stopped watching (bounded wait).

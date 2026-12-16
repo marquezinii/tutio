@@ -21,6 +21,7 @@ pub fn run() {
                 updater::update_install
             ]),
             on_start: |_| {},
+            in_foreground: tutio_shell::always_in_foreground,
         },
     );
 }

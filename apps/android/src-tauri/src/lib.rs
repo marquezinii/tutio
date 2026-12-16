@@ -49,6 +49,7 @@ pub fn run() {
                 updater::update_install
             ]),
             on_start: init_tls,
+            in_foreground: player::in_foreground,
         },
     );
 }

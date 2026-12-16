@@ -5809,6 +5809,7 @@ dependencies = [
  "tutio-core",
  "tutio-stream",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

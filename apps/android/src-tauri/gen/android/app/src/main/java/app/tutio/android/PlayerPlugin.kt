@@ -712,14 +712,26 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   // Leaving the app pauses the film; the page saves the position on the `pause` event.
+  // The position ticker stops too: nothing moves while paused, and the page is hidden.
   override fun onPause() {
     foreground = false
     player?.let { if (it.playWhenReady) it.playWhenReady = false }
+    main.removeCallbacks(ticker)
   }
 
   // Back in front: the film stays paused (the person presses play), as on leaving.
   override fun onResume() {
     foreground = true
+    main.removeCallbacks(ticker)
+    if (player?.let { it.playbackState != Player.STATE_IDLE } == true) main.post(ticker)
+  }
+
+  /** Whether the app is on screen: background sync waits while it isn't. */
+  @Command
+  fun foreground(invoke: Invoke) {
+    val o = JSObject()
+    o.put("foreground", foreground)
+    invoke.resolve(o)
   }
 
   override fun onDestroy() {

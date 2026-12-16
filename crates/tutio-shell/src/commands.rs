@@ -436,12 +436,21 @@ pub fn profile_update(
     color: String,
     avatar: Option<String>,
 ) -> CmdResult<()> {
-    state
-        .store
-        .lock()
-        .unwrap()
+    let is_owner = state.is_owner_profile();
+    let store = state.store.lock().unwrap();
+    let target_is_owner = store.owner_profile_id().map_err(err)? == Some(id);
+    if !may_edit_profile(is_owner, target_is_owner) {
+        return Err("owner_only".into());
+    }
+    store
         .update_profile(id, &name, &color, avatar.as_deref())
         .map_err(err)
+}
+
+/// The main profile (it holds the family's add-on setup) is renamed only by itself; any
+/// profile edits the others, as before.
+fn may_edit_profile(active_is_owner: bool, target_is_owner: bool) -> bool {
+    active_is_owner || !target_is_owner
 }
 
 #[tauri::command]
@@ -1070,20 +1079,44 @@ fn sub_langs_for(prefs: &PlayerPrefs, choice: &SubsChoice, language: &str) -> St
 /// in that language would then sit on top of dialogue the person already understands.
 fn dubbed_hint(file_name: Option<&str>, language: &str) -> Option<String> {
     let name = file_name?.to_lowercase();
-    let words: &[&str] = match base_lang(language).as_str() {
+    // Words that mark a dub by themselves.
+    let marks: &[&str] = match base_lang(language).as_str() {
         "pt" => &[
             "dublado", "dublada", "dual", "nacional", "pt-br", "ptbr", "dub",
         ],
         "es" => &["latino", "castellano", "dual", "doblad"],
-        "fr" => &["vff", "vf2", "truefrench", "french"],
+        "fr" => &["vff", "vf2", "truefrench"],
+        "de" => &[],
+        _ => return None,
+    };
+    // The language's own name, which can just as well be part of a title ("French Kiss").
+    let names: &[&str] = match base_lang(language).as_str() {
+        "fr" => &["french"],
         "de" => &["german", "deutsch"],
         _ => &[],
     };
-    let hit = words.iter().any(|w| {
-        name.split(|c: char| !c.is_alphanumeric() && c != '-')
-            .any(|token| token == *w || (w.len() > 4 && token.starts_with(*w)))
+    let tokens: Vec<&str> = name
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .filter(|t| !t.is_empty())
+        .collect();
+    let is = |token: &str, w: &str| token == w || (w.len() > 4 && token.starts_with(w));
+    if tokens.iter().any(|t| marks.iter().any(|w| is(t, w))) {
+        return Some(base_lang(language));
+    }
+    // Release names put the year after the title and the tags after the year.
+    let year = tokens.iter().position(|t| {
+        t.len() == 4
+            && (t.starts_with("19") || t.starts_with("20"))
+            && t.chars().all(|c| c.is_ascii_digit())
     });
-    hit.then(|| base_lang(language))
+    let dub_word = tokens
+        .iter()
+        .any(|t| matches!(*t, "dub" | "dubbed" | "dual" | "multi" | "dl"));
+    let named = tokens
+        .iter()
+        .enumerate()
+        .any(|(i, t)| names.iter().any(|w| is(t, w)) && (dub_word || year.is_some_and(|y| i > y)));
+    named.then(|| base_lang(language))
 }
 
 /// Whether this session already started a title at the volume chosen in Settings.
@@ -2120,6 +2153,34 @@ mod subtitle_tests {
         );
         assert_eq!(dubbed_hint(None, "pt-BR"), None);
         assert_eq!(dubbed_hint(Some("Movie.DUAL.mkv"), "en"), None);
+    }
+
+    /// A language's name in the title itself ("French Kiss") is not a dub; after the year
+    /// (where release names put their tags) or next to a dub marker it is.
+    #[test]
+    fn a_language_in_a_title_is_not_a_dub() {
+        assert_eq!(dubbed_hint(Some("French Kiss 1995 1080p"), "fr"), None);
+        assert_eq!(dubbed_hint(Some("German.Shepherd.2019.mkv"), "de"), None);
+        assert_eq!(
+            dubbed_hint(Some("Movie DUAL Audio French Dub"), "fr").as_deref(),
+            Some("fr")
+        );
+        assert_eq!(
+            dubbed_hint(Some("Film.2019.German.DL.1080p.mkv"), "de").as_deref(),
+            Some("de")
+        );
+        assert_eq!(
+            dubbed_hint(Some("Film.2019.TRUEFRENCH.mkv"), "fr").as_deref(),
+            Some("fr")
+        );
+    }
+
+    #[test]
+    fn only_the_owner_renames_the_main_profile() {
+        assert!(may_edit_profile(true, true));
+        assert!(may_edit_profile(true, false));
+        assert!(may_edit_profile(false, false));
+        assert!(!may_edit_profile(false, true));
     }
 
     #[test]
