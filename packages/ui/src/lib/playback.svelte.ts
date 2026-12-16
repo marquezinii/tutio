@@ -42,7 +42,7 @@ export function streamKey(s: Stream): string {
  */
 export function episodeOf(videoId: string): Video | undefined {
   const parts = videoId.split(":");
-  if (parts.length < 3) return undefined;
+  if (parts.length < 3 || parts[0] === "kitsu") return undefined;
   const season = Number(parts[parts.length - 2]);
   const episode = Number(parts[parts.length - 1]);
   const plausible = Number.isInteger(season) && Number.isInteger(episode) && season >= 0 && season <= 100;

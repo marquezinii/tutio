@@ -11,6 +11,7 @@
     "android:build": "pnpm --filter @tutio/android build",
     "ui:dev": "pnpm --filter @tutio/ui dev",
     "check": "pnpm --filter @tutio/ui check",
+    "test:ui": "pnpm --filter @tutio/ui test",
     "version:set": "node scripts/set-version.mjs"
   }
 }

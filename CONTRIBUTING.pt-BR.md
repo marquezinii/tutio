@@ -9,7 +9,7 @@ então a maioria das mudanças mexe numa pasta só. Esta página diz qual.
 
 | Você quer mudar… | Procure em | Confira com |
 |---|---|---|
-| Telas, layout, textos, traduções | `packages/ui` | `pnpm check`, `pnpm ui:dev` |
+| Telas, layout, textos, traduções | `packages/ui` | `pnpm check`, `pnpm test:ui`, `pnpm ui:dev` |
 | Como funcionam addons, catálogos, fontes, biblioteca ou sincronização | `crates/tutio-core` | `cargo test -p tutio-core` |
 | Streaming de torrent | `crates/tutio-stream` | `cargo test -p tutio-stream` |
 | Comandos que a interface chama, estado do app, sync em segundo plano | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |

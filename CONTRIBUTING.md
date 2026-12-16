@@ -9,7 +9,7 @@ changes touch a single folder. This page tells you which one.
 
 | You want to change… | Look in | Check it with |
 |---|---|---|
-| Screens, layout, texts, translations | `packages/ui` | `pnpm check`, `pnpm ui:dev` |
+| Screens, layout, texts, translations | `packages/ui` | `pnpm check`, `pnpm test:ui`, `pnpm ui:dev` |
 | How add-ons, catalogs, sources, the library or sync work | `crates/tutio-core` | `cargo test -p tutio-core` |
 | Torrent streaming | `crates/tutio-stream` | `cargo test -p tutio-stream` |
 | Commands the UI calls, app state, background sync | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |

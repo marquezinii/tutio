@@ -138,6 +138,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @tutio/ui check
       - run: node --test scripts/i18n.test.mjs
+      - run: pnpm --filter @tutio/ui test
       - run: pnpm --filter @tutio/ui build
 
   desktop:
