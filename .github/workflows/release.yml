@@ -54,6 +54,9 @@ env:
   # The certificate every Tutio APK is signed with (tutio-android.jks). Phones refuse updates
   # signed with anything else, so a build that doesn't match never ships.
   APK_CERT_SHA256: 5c329c073b3ae4047cc2b431c9b96f6d5905d45fb48f298fe7ec2cb08166f632
+  # The desktop updater's public key (tutio.key). Installed copies refuse installers signed with
+  # anything else, so scripts/verify-minisign.mjs refuses a commit whose tauri.conf.json key differs.
+  TUTIO_MINISIGN_PUBKEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY2Q0Y2MDVCRDBCODBBNEUKUldST0NyalFXMkRQOWdJcEJZVHRnNFhuN0VWZmZVaFBTVnlRejFYdUg3NjVVZzIzWWdWdndkYVMK
 
 jobs:
   plan:
