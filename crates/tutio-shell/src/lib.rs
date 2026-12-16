@@ -37,9 +37,19 @@ pub fn always_in_foreground(_: &AppHandle) -> BoxFuture<'static, bool> {
     Box::pin(async { true })
 }
 
-/// Logging to stderr/logcat, tuned with `TUTIO_LOG` (e.g. `TUTIO_LOG=debug`).
+/// The TLS backend every HTTPS client uses unless it names its own: aws-lc-rs, the one reqwest
+/// picks. Both it and ring are compiled in (different dependencies ask for each), and rustls
+/// can't choose between two on its own.
+fn install_tls_provider() {
+    // Err only means one is installed already.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
+/// Logging to stderr/logcat, tuned with `TUTIO_LOG` (e.g. `TUTIO_LOG=debug`), and the TLS
+/// backend; both run first thing at startup.
 pub fn init_logging() {
     STARTED.get_or_init(Instant::now);
+    install_tls_provider();
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("TUTIO_LOG")
@@ -200,4 +210,17 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                 tauri::async_runtime::block_on(state.stop_engine());
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    // Two rustls backends are compiled in (ring and aws-lc-rs, via different dependencies):
+    // without a default, any code building a TLS config without naming one panics, and with
+    // panic = "abort" that closes the app.
+    #[test]
+    fn a_tls_provider_is_installed() {
+        super::install_tls_provider();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+        super::install_tls_provider(); // a second call is harmless
+    }
 }

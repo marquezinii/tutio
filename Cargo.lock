@@ -5799,6 +5799,7 @@ dependencies = [
  "anyhow",
  "futures",
  "futures-lite",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",
