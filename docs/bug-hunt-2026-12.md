@@ -78,3 +78,37 @@ and ships with the next release. Two server-side pieces are ready but **not depl
   change can't finish a sign-up against the new function, but installed apps update themselves
   first.
 - **Site:** deployed on 2026-12-16 at tutio.online (www redirects to it; workers.dev is off).
+
+## Second round (2026-12-16, on `dev`)
+
+A second five-part review (player, other screens, shell and desktop, core and sync,
+torrents/Android/site/CI) after the flow improvements of `79a9b1a`. Everything below is fixed
+on `dev` and ships with the next release.
+
+| Area | Finding | Fix |
+|---|---|---|
+| UI | The copy-link button shared the `copy` class with the title page's top block: title, description and buttons hidden (regression from `79a9b1a`) | Renamed (`baea04f`) |
+| UI | Back to Explore after "See all" restored the link's filters; search kept the last profile's query; Esc anywhere put the update off; a failed add-on list showed "install an add-on"; seen marks looked saved when saving failed; a finished series opened on an extra | `baea04f` |
+| Core | Add-ons installed with `?key=` sent requests to `…/manifest.json?key=1/stream/…` and got empty answers without an error | Query at the end of every request (`d67e868`) |
+| Core | Add-on dates were always "now" (`strftime()` is text, and text beats numbers in SQLite's `MAX`): a quick off/on lost the second change, a device behind another's clock lost to it | Integer stamps, test (`d67e868`) |
+| Core | Settings ties kept the local copy; Nuvio import put every Kitsu episode under one title and broke emoji names; "4K Remastered 1080p" read as 4K; `.ts` files counted as telesyncs; "Avoid torrents" could still put a torrent first | `d67e868` |
+| Torrents | `S01E02E03` files never matched E03 | `4ae7b93` |
+| Shell | Installing the default add-ons could ask for the app state before setup handed it over: a panic, and with `panic = "abort"` a closed app | Waits for the state (`2df3f7f`) |
+| Shell | The starting volume never applied (the page creates the player first); the video add-on's headers (debrid keys) went with other add-ons' subtitle requests; import renamed a profile with a history; backups moved subtitle choices to other people; a failed update install lost the update | `2df3f7f` |
+| Android | The position was reported while buffering, so a resumed dead link looked like playback (no spinner, no fallback, add-on credited); `absolute-percent` was a relative seek; checking for updates deleted the APK the installer had open | `e044fdc` |
+| Player | A failed attempt kept connecting and could play behind the error; volume and mute reset to 100%/on in the page from the second title; next episode closed and refetched the season pack's torrent; Back by the system didn't queue the next episode, and queueing could reset an episode already started; double click on a control toggled full screen; stale tracks between sources | `899a09d` |
+| CI | The same commit pushed to `dev` after a release cancelled its CI run on `main` (same concurrency group), and Release could take the `dev` run | Branch in the group; Release waits for `main`'s run (`f6694c4`) |
+
+Left as they are, on purpose or for later:
+
+- The desktop updater's minisign key is read from the commit being released, not pinned in the
+  workflow like the APK certificate.
+- After a failed installer start on Windows the torrent engine is already shut down: the update
+  is offered again, but torrents need a restart.
+- A torrent opened by one play while another's failed `open` cleans it up, or reopened while
+  `close` is still deleting it, can be removed under it (a narrow race, not reproduced).
+- Any profile can rename or change the main profile's avatar; the family lock covers add-ons.
+- `dubbed_hint` treats words like "French" in a title as a dub marker.
+- Not verified: `configChanges` lacks `fontWeightAdjust`/`grammaticalGender` (newer Android
+  settings would recreate the activity); a synced add-on row saved before URLs were normalised
+  may be installed under a second key.
