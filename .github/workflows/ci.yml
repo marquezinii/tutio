@@ -79,7 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: node --test scripts/release-plan.test.mjs
+      - run: node --test scripts/release-plan.test.mjs scripts/verify-minisign.test.mjs
 
   core:
     name: Core crates (Linux)
