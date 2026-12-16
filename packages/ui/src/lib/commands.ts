@@ -1,0 +1,181 @@
+// Every command the backend registers (crates/tutio-shell/src/lib.rs plus each app's own),
+// with its arguments and what it returns. `invoke` in api.ts and the browser mock are typed
+// from this map, so a renamed command or a changed payload fails `pnpm check`.
+// commands.test.ts checks the list against the Rust registrations.
+import type { Channel } from "@tauri-apps/api/core";
+import type {
+  Addon,
+  AddonResult,
+  AddonsAccess,
+  Candidate,
+  CatalogRef,
+  DiscoverCatalog,
+  ImportPreview,
+  ImportReport,
+  LibraryItem,
+  Meta,
+  MetaPreview,
+  PlaybackInfo,
+  Profile,
+  Progress,
+  Stream,
+  SyncInfo,
+  WatchedItem,
+} from "./types";
+
+/** A command that takes no arguments. */
+type None = void;
+type Cmd<A, R> = { args: A; ret: R };
+
+export interface UpdateInfo {
+  version: string;
+  currentVersion: string;
+  notes?: string | null;
+}
+
+export interface SearchRow {
+  catalog: CatalogRef;
+  result: AddonResult<MetaPreview[]>;
+}
+
+export interface Insets {
+  top: number;
+  bottom: number;
+  left?: number;
+  right?: number;
+}
+
+export type Commands = {
+  addons_list: Cmd<None, Addon[]>;
+  addon_install: Cmd<{ url: string }, Addon>;
+  addon_remove: Cmd<{ transportUrl: string }, void>;
+  addon_set_enabled: Cmd<{ transportUrl: string; enabled: boolean }, void>;
+  addons_reorder: Cmd<{ transportUrls: string[] }, void>;
+  addons_editable: Cmd<None, AddonsAccess>;
+  board: Cmd<None, CatalogRef[]>;
+  discover_catalogs: Cmd<None, DiscoverCatalog[]>;
+  cache_clear: Cmd<None, number>;
+  catalog: Cmd<
+    { transportUrl: string; kind: string; id: string; skip: number | null; genre: string | null },
+    MetaPreview[]
+  >;
+  meta: Cmd<{ kind: string; id: string }, Meta>;
+  open_link: Cmd<{ url: string }, void>;
+  app_ready: Cmd<{ stage: string }, void>;
+  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null }, Candidate[]>;
+  source_report: Cmd<{ addonUrl: string; ok: boolean; ms: number }, void>;
+  source_stats_clear: Cmd<None, void>;
+  streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
+  search: Cmd<{ query: string }, SearchRow[]>;
+  profiles_list: Cmd<None, { profiles: Profile[]; active: number }>;
+  profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
+  profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
+  profile_delete: Cmd<{ id: number }, void>;
+  profile_switch: Cmd<{ id: number }, void>;
+  continue_watching: Cmd<None, Progress[]>;
+  progress_get: Cmd<{ videoId: string }, Progress | null>;
+  progress_save: Cmd<{ progress: Progress }, void>;
+  progress_remove: Cmd<{ metaId: string }, void>;
+  library_list: Cmd<None, LibraryItem[]>;
+  library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
+  library_remove: Cmd<{ metaId: string }, void>;
+  watched_for: Cmd<{ metaId: string }, string[]>;
+  watched_set: Cmd<{ items: WatchedItem[]; seen: boolean }, void>;
+  setting_get: Cmd<{ key: string }, string | null>;
+  setting_set: Cmd<{ key: string; value: string }, void>;
+  import_sources: Cmd<None, { nuvio: ImportPreview[] | null }>;
+  import_nuvio: Cmd<{ separate: boolean }, ImportReport>;
+  import_stremio: Cmd<{ email: string | null; password: string | null; authKey: string | null }, ImportReport>;
+  backup_export: Cmd<None, string>;
+  backup_import: Cmd<{ json: string }, ImportReport>;
+  subs_remember: Cmd<{ lang: string | null }, void>;
+  play: Cmd<
+    { request: { stream: Stream; resumeAt: number | null; kind: string | null; videoId: string | null } },
+    PlaybackInfo
+  >;
+  player_command: Cmd<{ args: string[] }, void>;
+  player_set: Cmd<{ name: string; value: string }, void>;
+  player_stop: Cmd<None, void>;
+  torrent_stats: Cmd<None, Record<string, unknown> | null>;
+  sync_status: Cmd<None, SyncInfo>;
+  sync_sign_up: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo | null>;
+  sync_confirm_sign_up: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
+  sync_sign_in: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo>;
+  sync_request_reset: Cmd<{ email: string }, void>;
+  sync_reset_password: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
+  sync_now: Cmd<None, { pulled: number; pushed: number }>;
+  sync_sign_out: Cmd<{ defaultName: string | null; force: boolean | null }, void>;
+  sync_delete_account: Cmd<None, void>;
+  sync_configure: Cmd<{ url: string; key: string }, SyncInfo>;
+  // The apps' own commands (apps/*/src-tauri/src/lib.rs).
+  update_check: Cmd<None, UpdateInfo | null>;
+  update_install: Cmd<None, void>;
+  device_insets: Cmd<None, Insets>;
+};
+
+export type CommandName = keyof Commands;
+export type ArgsOf<K extends CommandName> = Commands[K]["args"];
+export type RetOf<K extends CommandName> = Commands[K]["ret"];
+
+/** The names at run time, for the test against the Rust registrations. */
+const names: { [K in CommandName]: true } = {
+  addons_list: true,
+  addon_install: true,
+  addon_remove: true,
+  addon_set_enabled: true,
+  addons_reorder: true,
+  addons_editable: true,
+  board: true,
+  discover_catalogs: true,
+  cache_clear: true,
+  catalog: true,
+  meta: true,
+  open_link: true,
+  app_ready: true,
+  auto_sources: true,
+  source_report: true,
+  source_stats_clear: true,
+  streams: true,
+  search: true,
+  profiles_list: true,
+  profile_create: true,
+  profile_update: true,
+  profile_delete: true,
+  profile_switch: true,
+  continue_watching: true,
+  progress_get: true,
+  progress_save: true,
+  progress_remove: true,
+  library_list: true,
+  library_add: true,
+  library_remove: true,
+  watched_for: true,
+  watched_set: true,
+  setting_get: true,
+  setting_set: true,
+  import_sources: true,
+  import_nuvio: true,
+  import_stremio: true,
+  backup_export: true,
+  backup_import: true,
+  subs_remember: true,
+  play: true,
+  player_command: true,
+  player_set: true,
+  player_stop: true,
+  torrent_stats: true,
+  sync_status: true,
+  sync_sign_up: true,
+  sync_confirm_sign_up: true,
+  sync_sign_in: true,
+  sync_request_reset: true,
+  sync_reset_password: true,
+  sync_now: true,
+  sync_sign_out: true,
+  sync_delete_account: true,
+  sync_configure: true,
+  update_check: true,
+  update_install: true,
+  device_insets: true,
+};
+export const COMMANDS = Object.keys(names) as CommandName[];

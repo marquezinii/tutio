@@ -1,7 +1,8 @@
 // Dev-only stand-in for the Rust backend, used when the UI runs in a plain browser
 // (`pnpm dev` without Tauri). It talks to Cinemeta directly so screens can be designed
 // and reviewed with real artwork. Never bundled in production builds.
-import type { Addon, CatalogRef, LibraryItem, Manifest, MetaPreview, Profile, Progress } from "./types";
+import type { ArgsOf, CommandName, RetOf } from "./commands";
+import type { Addon, CatalogRef, ImportReport, LibraryItem, Manifest, MetaPreview, Profile, Progress, SyncInfo } from "./types";
 
 const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
 const base = (u: string) => u.replace(/\/manifest\.json$/, "");
@@ -38,164 +39,177 @@ function board(list: Addon[]): CatalogRef[] {
 
 const normalize = (m: MetaPreview & { genre?: string[] }) => ({ ...m, genres: m.genres ?? m.genre ?? [] });
 
-export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
-  const list = await loadAddons();
-  switch (cmd) {
-    case "addons_list":
-      return list;
-    case "board":
-      return board(list);
-    case "discover_catalogs":
-      return list.flatMap((a) =>
-        (a.manifest.catalogs as (RawCatalog & { extra?: { name: string; isRequired?: boolean; options?: string[] }[] })[])
-          .filter((c) => !(c.extra ?? []).some((e) => e.isRequired && e.name !== "genre"))
-          .map((c) => ({
-            transportUrl: a.transportUrl,
-            addonName: a.manifest.name,
-            type: c.type,
-            id: c.id,
-            name: c.name ?? c.id,
-            genres: (c.extra ?? []).find((e) => e.name === "genre")?.options ?? [],
-            genreRequired: (c.extra ?? []).some((e) => e.isRequired),
-            paged: (c.extra ?? []).some((e) => e.name === "skip"),
-          })),
-      );
-    case "cache_clear":
-      return 0;
-    case "catalog": {
-      const parts = [args.genre ? `genre=${encodeURIComponent(String(args.genre))}` : "", args.skip ? `skip=${args.skip}` : ""].filter(Boolean);
-      const skip = parts.length ? `/${parts.join("&")}` : "";
-      const r = await get<{ metas: MetaPreview[] }>(`${base(String(args.transportUrl))}/catalog/${args.kind}/${args.id}${skip}.json`);
-      return r.metas.map(normalize);
+// Commands that only make sense in the real app (players, files, accounts on a server).
+const desktopOnly = (cmd: string) => async (): Promise<never> => {
+  throw new Error(`"${cmd}" needs the desktop app (browser preview)`);
+};
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const signIn = (email: string): SyncInfo => {
+  settings.set("mock.email", email);
+  return { available: true, email, lastSync: Math.floor(Date.now() / 1000), error: null };
+};
+const checkCode = (code: string) => {
+  if (code.trim() !== "123456") throw new Error("sync_code_invalid");
+};
+const imported = async (): Promise<ImportReport> => {
+  await wait(900);
+  return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86 }], addonsAdded: 7, addonsFailed: ["exemplo.com"] };
+};
+
+type Handlers = { [K in CommandName]: (args: ArgsOf<K>) => Promise<RetOf<K>> | RetOf<K> };
+
+const handlers: Handlers = {
+  addons_list: () => loadAddons(),
+  addon_install: desktopOnly("addon_install"),
+  addon_remove: desktopOnly("addon_remove"),
+  addon_set_enabled: async ({ transportUrl, enabled }) => {
+    for (const a of await loadAddons()) if (a.transportUrl === transportUrl) a.enabled = enabled;
+  },
+  addons_reorder: () => {},
+  addons_editable: () => ({ editable: true, locked: false, isOwner: true, ownerName: "Principal", ownerId: 1 }),
+  board: async () => board(await loadAddons()),
+  discover_catalogs: async () =>
+    (await loadAddons()).flatMap((a) =>
+      (a.manifest.catalogs as RawCatalog[])
+        .filter((c) => !(c.extra ?? []).some((e) => e.isRequired && e.name !== "genre"))
+        .map((c) => ({
+          transportUrl: a.transportUrl,
+          addonName: a.manifest.name,
+          type: c.type,
+          id: c.id,
+          name: c.name ?? c.id,
+          genres: (c.extra ?? []).find((e) => e.name === "genre")?.options ?? [],
+          genreRequired: (c.extra ?? []).some((e) => e.isRequired),
+          paged: (c.extra ?? []).some((e) => e.name === "skip"),
+        })),
+    ),
+  cache_clear: () => 0,
+  catalog: async ({ transportUrl, kind, id, skip, genre }) => {
+    const parts = [genre ? `genre=${encodeURIComponent(genre)}` : "", skip ? `skip=${skip}` : ""].filter(Boolean);
+    const extra = parts.length ? `/${parts.join("&")}` : "";
+    const r = await get<{ metas: MetaPreview[] }>(`${base(transportUrl)}/catalog/${kind}/${id}${extra}.json`);
+    return r.metas.map(normalize);
+  },
+  meta: async ({ kind, id }) => {
+    const r = await get<{ meta: MetaPreview & { videos?: unknown[] } }>(`${base(CINEMETA)}/meta/${kind}/${encodeURIComponent(id)}.json`);
+    const m = r.meta as unknown as Record<string, unknown>;
+    const videos = ((m.videos as Record<string, unknown>[]) ?? []).map((v) => ({
+      ...v,
+      id: String(v.id),
+      title: (v.title ?? v.name) as string | null,
+      episode: Number(v.episode ?? v.number) || null,
+      season: Number(v.season) || 0,
+    }));
+    const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
+    return { ...normalize(m as unknown as MetaPreview), cast: list(m.cast), director: list(m.director), videos, trailerStreams: [] };
+  },
+  open_link: ({ url }) => {
+    window.open(url, "_blank", "noopener");
+  },
+  app_ready: () => {},
+  auto_sources: () => [],
+  source_report: () => {},
+  source_stats_clear: () => {},
+  streams: () => 0,
+  search: async ({ query }) => {
+    const q = encodeURIComponent(query);
+    return Promise.all(
+      (["movie", "series"] as const).map(async (type) => {
+        const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top/search=${q}.json`).catch(() => ({ metas: [] }));
+        return {
+          catalog: { transportUrl: CINEMETA, addonName: "Cinemeta", type, id: "top", name: "Busca" },
+          result: { addonId: "cinemeta", addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize) },
+        };
+      }),
+    );
+  },
+  profiles_list: () => ({ profiles, active }),
+  profile_create: ({ name, color, avatar }) => {
+    const p = { id: Date.now(), uid: String(Date.now()), name, color, avatar, position: profiles.length };
+    profiles = [...profiles, p];
+    return p;
+  },
+  profile_update: ({ id, name, color, avatar }) => {
+    profiles = profiles.map((p) => (p.id === id ? { ...p, name, color, avatar } : p));
+  },
+  profile_delete: ({ id }) => {
+    profiles = profiles.filter((p) => p.id !== id);
+  },
+  profile_switch: ({ id }) => {
+    active = id;
+  },
+  continue_watching: () => [...progress.values()],
+  progress_get: ({ videoId }) => progress.get(videoId) ?? null,
+  progress_save: ({ progress: p }) => {
+    progress.set(p.videoId, p);
+  },
+  progress_remove: ({ metaId }) => {
+    for (const [k, v] of progress) if (v.metaId === metaId) progress.delete(k);
+  },
+  library_list: () => [...library.values()],
+  library_add: ({ metaId, metaType, name, poster }) => {
+    library.set(metaId, { metaId, metaType, name, poster, addedAt: Date.now() });
+  },
+  library_remove: ({ metaId }) => {
+    library.delete(metaId);
+  },
+  watched_for: ({ metaId }) => [...watched].filter((w) => w === metaId || w.startsWith(`${metaId}:`)),
+  watched_set: ({ items, seen }) => {
+    for (const it of items) {
+      if (seen) watched.add(it.itemId);
+      else watched.delete(it.itemId);
     }
-    case "meta": {
-      const r = await get<{ meta: MetaPreview & { videos?: unknown[] } }>(`${base(CINEMETA)}/meta/${args.kind}/${encodeURIComponent(String(args.id))}.json`);
-      const m = r.meta as unknown as Record<string, unknown>;
-      const videos = ((m.videos as Record<string, unknown>[]) ?? []).map((v) => ({
-        ...v,
-        title: v.title ?? v.name,
-        episode: Number(v.episode ?? v.number) || null,
-        season: Number(v.season) || 0,
-      }));
-      const list = (v: unknown) => (Array.isArray(v) ? v : []);
-      return { ...normalize(m as unknown as MetaPreview), cast: list(m.cast), director: list(m.director), videos };
-    }
-    case "streams":
-      return 0;
-    case "auto_sources":
-      return [];
-    case "source_report":
-    case "source_stats_clear":
-      return null;
-    case "addons_editable":
-      return { editable: true, locked: false, isOwner: true, ownerName: "Principal", ownerId: 1 };
-    case "search": {
-      const q = encodeURIComponent(String(args.query));
-      const rows = await Promise.all(
-        (["movie", "series"] as const).map(async (type) => {
-          const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top/search=${q}.json`).catch(() => ({ metas: [] }));
-          return {
-            catalog: { transportUrl: CINEMETA, addonName: "Cinemeta", type, id: "top", name: "Busca" },
-            result: { addonId: "cinemeta", addonName: "Cinemeta", status: "ok", data: r.metas.map(normalize) },
-          };
-        }),
-      );
-      return rows;
-    }
-    case "continue_watching":
-      return [...progress.values()];
-    case "progress_get":
-      return progress.get(String(args.videoId)) ?? null;
-    case "progress_save": {
-      const p = args.progress as Progress;
-      progress.set(p.videoId, p);
-      return null;
-    }
-    case "library_list":
-      return [...library.values()];
-    case "library_add":
-      library.set(String(args.metaId), {
-        metaId: String(args.metaId),
-        metaType: String(args.metaType),
-        name: String(args.name),
-        poster: (args.poster as string) ?? null,
-        addedAt: Date.now(),
-      });
-      return null;
-    case "library_remove":
-      library.delete(String(args.metaId));
-      return null;
-    case "profiles_list":
-      return { profiles, active };
-    case "profile_switch":
-      active = Number(args.id);
-      return null;
-    case "profile_create": {
-      const p = { id: Date.now(), uid: String(Date.now()), name: String(args.name), color: String(args.color), avatar: (args.avatar as string) ?? null, position: profiles.length };
-      profiles = [...profiles, p];
-      return p;
-    }
-    case "profile_update":
-      profiles = profiles.map((p) => (p.id === args.id ? { ...p, name: String(args.name), color: String(args.color), avatar: (args.avatar as string) ?? null } : p));
-      return null;
-    case "profile_delete":
-      profiles = profiles.filter((p) => p.id !== args.id);
-      return null;
-    case "watched_for":
-      return [...watched].filter((w) => w === args.metaId || w.startsWith(`${args.metaId}:`));
-    case "watched_set":
-      for (const it of args.items as { itemId: string }[]) {
-        if (args.seen) watched.add(it.itemId);
-        else watched.delete(it.itemId);
-      }
-      return null;
-    case "progress_remove":
-      for (const [k, v] of progress) if (v.metaId === args.metaId) progress.delete(k);
-      return null;
-    case "setting_get":
-      return settings.get(String(args.key)) ?? null;
-    case "setting_set":
-      settings.set(String(args.key), String(args.value));
-      return null;
-    case "subs_remember":
-      return null;
-    case "addon_set_enabled":
-      for (const a of list) if (a.transportUrl === args.transportUrl) a.enabled = Boolean(args.enabled);
-      return null;
-    case "addons_reorder":
-      return null;
-    case "sync_status":
-      return { available: true, email: settings.get("mock.email") ?? null, lastSync: null, error: null };
-    case "sync_request_reset":
-    case "sync_sign_up":
-      // A code "arrives" by email: 123456.
-      return null;
-    case "sync_reset_password":
-    case "sync_confirm_sign_up":
-      if (String(args.code).trim() !== "123456") throw new Error("sync_code_invalid");
-    // falls through: a right code signs in
-    case "sync_sign_in":
-      settings.set("mock.email", String(args.email));
-      return { available: true, email: String(args.email), lastSync: Math.floor(Date.now() / 1000), error: null };
-    case "sync_sign_out":
-      settings.delete("mock.email");
-      return null;
-    case "sync_now":
-      return { pulled: 0, pushed: 0 };
-    case "update_check":
-      return location.search.includes("update") ? { version: "0.2.0", currentVersion: "0.1.0", notes: null } : null;
-    case "update_install":
-      await new Promise((r) => setTimeout(r, 4000));
-      throw new Error("browser preview cannot install updates");
-    case "import_sources":
-      return { nuvio: [{ name: "Felipe", addons: 8, library: 0, progress: 15, watched: 86 }, { name: "Ana", addons: 8, library: 0, progress: 0, watched: 0 }] };
-    case "import_nuvio":
-    case "import_stremio":
-      await new Promise((r) => setTimeout(r, 900));
-      return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86 }], addonsAdded: 7, addonsFailed: ["exemplo.com"] };
-    default:
-      throw new Error(`"${cmd}" needs the desktop app (browser preview)`);
-  }
+  },
+  setting_get: ({ key }) => settings.get(key) ?? null,
+  setting_set: ({ key, value }) => {
+    settings.set(key, value);
+  },
+  import_sources: () => ({
+    nuvio: [
+      { name: "Felipe", addons: 8, library: 0, progress: 15, watched: 86 },
+      { name: "Ana", addons: 8, library: 0, progress: 0, watched: 0 },
+    ],
+  }),
+  import_nuvio: imported,
+  import_stremio: imported,
+  backup_export: desktopOnly("backup_export"),
+  backup_import: desktopOnly("backup_import"),
+  subs_remember: () => {},
+  play: desktopOnly("play"),
+  player_command: desktopOnly("player_command"),
+  player_set: desktopOnly("player_set"),
+  player_stop: () => {},
+  torrent_stats: () => null,
+  sync_status: () => ({ available: true, email: settings.get("mock.email") ?? null, lastSync: null, error: null }),
+  // A code "arrives" by email: 123456.
+  sync_sign_up: () => null,
+  sync_request_reset: () => {},
+  sync_confirm_sign_up: ({ email, code }) => {
+    checkCode(code);
+    return signIn(email);
+  },
+  sync_reset_password: ({ email, code }) => {
+    checkCode(code);
+    return signIn(email);
+  },
+  sync_sign_in: ({ email }) => signIn(email),
+  sync_sign_out: () => {
+    settings.delete("mock.email");
+  },
+  sync_now: () => ({ pulled: 0, pushed: 0 }),
+  sync_delete_account: desktopOnly("sync_delete_account"),
+  sync_configure: desktopOnly("sync_configure"),
+  update_check: () => (location.search.includes("update") ? { version: "0.2.0", currentVersion: "0.1.0", notes: null } : null),
+  update_install: async () => {
+    await wait(4000);
+    throw new Error("browser preview cannot install updates");
+  },
+  device_insets: () => ({ top: 0, bottom: 0 }),
+};
+
+export async function mockInvoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ? [] : [ArgsOf<K>]): Promise<RetOf<K>> {
+  const run = handlers[cmd] as (a: ArgsOf<K> | undefined) => Promise<RetOf<K>> | RetOf<K>;
+  return run(args[0]);
 }
 
 /** Seeds a "continue watching" entry so that row can be reviewed in the browser. */

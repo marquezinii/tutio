@@ -8,7 +8,9 @@ export interface Manifest {
   logo?: string | null;
   types: string[];
   catalogs: { type: string; id: string; name?: string | null }[];
-  behaviorHints: { adult: boolean; p2p: boolean; configurable: boolean };
+  resources?: unknown[];
+  idPrefixes?: string[] | null;
+  behaviorHints: { adult: boolean; p2p: boolean; configurable: boolean; configurationRequired?: boolean };
 }
 
 export interface Addon {
@@ -61,6 +63,8 @@ export interface Meta extends MetaPreview {
   cast: string[];
   director: string[];
   videos: Video[];
+  /** Trailers the add-on offers (YouTube ids or links). */
+  trailerStreams: Stream[];
 }
 
 export interface Subtitle {
@@ -85,6 +89,8 @@ export interface Stream {
     bingeGroup?: string | null;
     filename?: string | null;
     videoSize?: number | null;
+    /** Headers some links need (`request`/`response`), passed through to the player. */
+    proxyHeaders?: Record<string, unknown> | null;
   };
 }
 
