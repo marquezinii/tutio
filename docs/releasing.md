@@ -65,7 +65,8 @@ The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/re
 
 `.github/workflows/release.yml`, on every push to `main` (manual runs too, and only from `main`):
 
-1. **plan**: waits for CI on the same commit (a red or cancelled CI ships nothing), checks the
+1. **plan**: waits for CI on the same commit (a red or cancelled CI ships nothing; on `main` CI
+   runs every job, not only those for what changed), checks the
    commit is still the tip of `main` (re-running an old run publishes nothing), runs the rules above, picks the version (`scripts/set-version.mjs`:
    `1.<minutes since 2025-01-01 UTC>.<year>`, always growing, so updaters can tell which is
    newer) and opens a **draft** release `v<version>` with notes for what ships.

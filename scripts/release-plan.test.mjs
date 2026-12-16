@@ -84,3 +84,15 @@ test("ci_filters_cover_every_shared_path", async () => {
     assert.deepEqual(missing, [], `${app} filter misses ${missing.join(", ")}`);
   }
 });
+
+// On main every push may be released, and the release only checks that CI's run on that
+// commit succeeded. A job skipped by the path filters would let an app ship code no job ever
+// checked (for example a shell change merged with `sem-release`, then a desktop-only merge
+// shipping Android). On main every job runs.
+test("main_pushes_run_every_job", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const outputs = ci.split(/\r?\n/).filter((l) => /^ {6}(core|ui|desktop|android|tooling): \$\{\{/.test(l));
+  assert.equal(outputs.length, 5);
+  for (const l of outputs) assert.match(l, /refs\/heads\/main/, l.trim());
+});

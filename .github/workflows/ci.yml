@@ -32,12 +32,14 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
+    # On main every push may become a release, which only checks that this run succeeded:
+    # there every job runs, so no app ships code a skipped job never checked.
     outputs:
-      core: ${{ steps.filter.outputs.core }}
-      ui: ${{ steps.filter.outputs.ui }}
-      desktop: ${{ steps.filter.outputs.desktop }}
-      android: ${{ steps.filter.outputs.android }}
-      tooling: ${{ steps.filter.outputs.tooling }}
+      core: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      ui: ${{ steps.filter.outputs.ui == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      desktop: ${{ steps.filter.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      android: ${{ steps.filter.outputs.android == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      tooling: ${{ steps.filter.outputs.tooling == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
