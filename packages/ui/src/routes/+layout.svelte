@@ -135,6 +135,8 @@
   onNavigate((navigation) => {
     if (!document.startViewTransition || navigation.to?.url.pathname.startsWith("/player")) return;
     if (navigation.from?.url.pathname.startsWith("/player")) return;
+    // Same page, new address (Explore dropping a link's filters): nothing to fade.
+    if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;
     return new Promise((resolve) => {
       document.startViewTransition(async () => {
         resolve();

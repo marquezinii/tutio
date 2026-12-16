@@ -485,4 +485,6 @@ export default {
   "shortcut.searchDo": "Buscar (fora do player)",
   "addons.configure": "Configurar",
   "addons.configureHint": "Abre as configurações do add-on no navegador. Instale aqui o novo endereço que ele gerar.",
+  "home.loadFailed": "Não foi possível carregar os catálogos dos seus add-ons.",
+  "discover.loadFailed": "Não foi possível carregar os catálogos para explorar.",
 } satisfies Messages;

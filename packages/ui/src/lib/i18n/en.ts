@@ -494,6 +494,8 @@ export const en = {
   "shortcut.searchDo": "Search (outside the player)",
   "addons.configure": "Configure",
   "addons.configureHint": "Opens the add-on's settings in your browser. Install the new address it gives you here.",
+  "home.loadFailed": "Couldn't load your add-ons' catalogs.",
+  "discover.loadFailed": "Couldn't load the catalogs to explore.",
 } as const;
 
 export type MessageKey = keyof typeof en;

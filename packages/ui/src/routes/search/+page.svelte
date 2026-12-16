@@ -1,8 +1,9 @@
 <script lang="ts" module>
   import type { CatalogRef, MetaPreview } from "$lib/types";
 
-  // Kept at module level so coming back from a title keeps the query and results.
-  const memo = { query: "", rows: [] as { catalog: CatalogRef; items: MetaPreview[] }[], searched: false };
+  // Kept at module level so coming back from a title keeps the query and results; per profile,
+  // so the next person doesn't find the last one's search.
+  const memo = { profile: 0, query: "", rows: [] as { catalog: CatalogRef; items: MetaPreview[] }[], searched: false };
 </script>
 
 <script lang="ts">
@@ -13,6 +14,7 @@
   import { typeLabel } from "$lib/playback.svelte";
   import { session } from "$lib/session.svelte";
 
+  if (memo.profile !== session.active) Object.assign(memo, { profile: session.active, query: "", rows: [], searched: false });
   let query = $state(memo.query);
   let rows = $state(memo.rows);
   let busy = $state(false);

@@ -635,7 +635,7 @@
     </label>
     {#if catalogs.length}
       <ul class="rows">
-        {#each catalogs as c (key(c))}
+        {#each catalogs as c, i (`${key(c)}:${i}`)}
           <li>
             <label class="switch">
               <input type="checkbox" checked={!hidden.includes(key(c))} onchange={() => toggleCatalog(c)} />

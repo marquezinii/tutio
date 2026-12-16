@@ -4,8 +4,12 @@
   import { isAndroid } from "$lib/platform";
   import Icon from "./Icon.svelte";
 
+  // Esc puts the offer off only when it isn't meant for something else (clearing a search
+  // box, closing a menu): putting it off means the next launch installs by itself.
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape" && updater.offer && !updater.installing) deferOffer();
+    if (e.key !== "Escape" || e.defaultPrevented || !updater.offer || updater.installing) return;
+    if ((e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable], [role=menu]")) return;
+    deferOffer();
   }
 </script>
 

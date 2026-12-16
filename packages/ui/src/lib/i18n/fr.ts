@@ -485,4 +485,6 @@ export default {
   "shortcut.searchDo": "Rechercher (hors du lecteur)",
   "addons.configure": "Configurer",
   "addons.configureHint": "Ouvre les réglages de l'extension dans le navigateur. Installez ici la nouvelle adresse qu'elle vous donne.",
+  "home.loadFailed": "Impossible de charger les catalogues de vos extensions.",
+  "discover.loadFailed": "Impossible de charger les catalogues à explorer.",
 } satisfies Messages;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { replaceState } from "$app/navigation";
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "$lib/api";
   import PosterCard from "$lib/components/PosterCard.svelte";
@@ -35,7 +35,10 @@
     return i < 0 ? 99 : i;
   }
 
-  $effect(() => {
+  // The list of catalogs couldn't be read (not the same as "no add-on installed").
+  let listFailed = $state(false);
+  function loadList() {
+    listFailed = false;
     api
       .discoverCatalogs()
       .then((list) => {
@@ -53,7 +56,13 @@
           // Keep the defaults.
         }
       })
-      .catch(() => (catalogs = []));
+      .catch(() => {
+        listFailed = true;
+        catalogs = [];
+      });
+  }
+  $effect(() => {
+    loadList();
   });
 
   // A required genre (years in "New") always needs a value: default to the first option.
@@ -70,13 +79,10 @@
     // Everything below only reacts to the selection, not to the grid it fills.
     untrack(() => {
       sessionStorage.setItem(SAVED, saved);
-      // Back from a title returns to this choice, not to the one a "See all" link carried.
+      // Back from a title returns to this choice, not to the one a "See all" link carried: the
+      // link's address leaves the history (a shallow replaceState would keep it in page.url).
       if (page.url.searchParams.has("type")) {
-        try {
-          replaceState("/discover", {});
-        } catch {
-          // Router not ready yet: the link's choice is the current one anyway.
-        }
+        goto("/discover", { replaceState: true, keepFocus: true, noScroll: true }).catch(() => {});
       }
       generation++;
       offset = 0;
@@ -169,6 +175,11 @@
     <div class="poster-grid">
       {#each Array(18) as _, i (i)}<div class="ph skeleton"></div>{/each}
     </div>
+  {:else if listFailed}
+    <div class="empty">
+      <h2>{t("discover.loadFailed")}</h2>
+      <button class="btn primary" onclick={() => ((catalogs = null), loadList())}>{t("common.retry")}</button>
+    </div>
   {:else if catalogs.length === 0}
     <div class="empty">
       <h2>{t("discover.none")}</h2>
@@ -178,7 +189,7 @@
   {:else}
     {#if forType.length > 1}
       <div class="sorts" role="tablist" aria-label={t("discover.list")}>
-        {#each forType as c (keyOf(c))}
+        {#each forType as c, i (`${keyOf(c)}:${i}`)}
           <button role="tab" aria-selected={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
             {c.name}{#if multiAddon}<small>{c.addonName}</small>{/if}
           </button>

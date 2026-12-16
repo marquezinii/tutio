@@ -76,13 +76,21 @@
   let featured = $state<MetaPreview[]>([]);
   let importHint = $state(false);
 
+  // Loads overlap (first launch installs add-ons, sync lands): only the newest one shows.
+  let loadSeq = 0;
+  // The add-on list itself couldn't be read: an error to retry, not "install an add-on".
+  let boardFailed = $state(false);
   async function load() {
+    const mine = ++loadSeq;
     const [all, cw, home, discover] = await Promise.all([
-      api.board().catch(() => [] as CatalogRef[]),
+      api.board().catch(() => null),
       api.continueWatching().catch(() => [] as Progress[]),
       api.homePrefs().catch(() => ({ hidden: [] as string[] })),
       api.discoverCatalogs().catch(() => [] as DiscoverCatalog[]),
     ]);
+    if (mine !== loadSeq) return;
+    boardFailed = all === null;
+    if (all === null) return;
     const hidden = new Set(home.hidden ?? []);
     const board = all.filter((c) => !hidden.has(`${c.transportUrl}|${c.type}|${c.id}`));
     catalogs = board;
@@ -92,6 +100,7 @@
     // The hero shows the top of the first catalog that has wide artwork.
     for (const c of board.slice(0, 3)) {
       const items = await api.catalog(c).catch(() => [] as MetaPreview[]);
+      if (mine !== loadSeq) return;
       const wide = items.filter((m) => m.background).slice(0, 6);
       if (wide.length) {
         featured = wide;
@@ -133,7 +142,12 @@
   });
 </script>
 
-{#if catalogs !== null && offered === 0}
+{#if boardFailed && catalogs === null}
+  <div class="welcome">
+    <h1>{t("home.loadFailed")}</h1>
+    <button class="btn primary" onclick={() => ((boardFailed = false), load())}>{t("common.retry")}</button>
+  </div>
+{:else if catalogs !== null && offered === 0}
   <div class="welcome">
     <img src="/brand/mark-dark-bg.png" alt="" width="80" height="80" />
     <h1>{t("home.welcome")}</h1>

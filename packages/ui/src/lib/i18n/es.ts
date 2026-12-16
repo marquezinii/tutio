@@ -485,4 +485,6 @@ export default {
   "shortcut.searchDo": "Buscar (fuera del reproductor)",
   "addons.configure": "Configurar",
   "addons.configureHint": "Abre los ajustes del complemento en el navegador. Instala aquí la nueva dirección que te dé.",
+  "home.loadFailed": "No se pudieron cargar los catálogos de tus complementos.",
+  "discover.loadFailed": "No se pudieron cargar los catálogos para explorar.",
 } satisfies Messages;

@@ -64,6 +64,9 @@
     onmouseenter={() => (paused = true)}
     onmouseleave={() => (paused = document.hidden)}
     onfocusin={() => (paused = true)}
+    onfocusout={(e) => {
+      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) paused = document.hidden;
+    }}
   >
     <div class="art" aria-hidden="true">
       {#each items as m, i (`${m.id}:${i}`)}

@@ -6,7 +6,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import { formatTime, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
   import { untrack } from "svelte";
-  import type { LibraryItem, Meta, Progress, Stream, Video } from "$lib/types";
+  import type { LibraryItem, Meta, Progress, Stream, Video, WatchedItem } from "$lib/types";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -37,7 +37,7 @@
     api.progress(videoId).then((p) => {
       // Automatic mode can resume even without a saved link (e.g. started on another device).
       if (!stale && p && (p.stream || sourcePrefs.mode === "auto") && p.durationSecs > 0 && p.positionSecs / p.durationSecs < 0.92) resumable = p;
-    });
+    }).catch(() => {});
     return () => {
       stale = true;
     };
@@ -59,7 +59,8 @@
   /**
    * Episode "Watch" starts in automatic mode: the selected one, else the one after the last
    * seen (someone who marked season 3 doesn't start over at S1 E1 because an early episode
-   * was never marked), else the first not yet seen.
+   * was never marked), else the first not yet seen. A finished series starts over at S1 E1
+   * rather than at an unwatched extra.
    */
   const nextEpisode = $derived.by(() => {
     if (!meta || !isSeries) return null;
@@ -69,7 +70,8 @@
     main.forEach((v, i) => {
       if (seen.has(v.id)) last = i;
     });
-    return main.slice(last + 1).find((v) => !seen.has(v.id)) ?? ordered.find((v) => !seen.has(v.id)) ?? ordered[0] ?? null;
+    const unseen = (v: Video) => !seen.has(v.id);
+    return main.slice(last + 1).find(unseen) ?? main.find(unseen) ?? main[0] ?? ordered.find(unseen) ?? ordered[0] ?? null;
   });
   // The season tab was picked by hand: loading what was watched must not move it.
   let seasonPicked = false;
@@ -110,9 +112,12 @@
         if (!stale) error = String(e);
         return false;
       });
-    api.library().then((l: LibraryItem[]) => {
-      if (!stale) inLibrary = l.some((x) => x.metaId === i);
-    });
+    api
+      .library()
+      .then((l: LibraryItem[]) => {
+        if (!stale) inLibrary = l.some((x) => x.metaId === i);
+      })
+      .catch(() => {});
     seen = new Set();
     const seenLoad = api
       .watchedFor(i)
@@ -124,7 +129,7 @@
     Promise.all([metaLoad, seenLoad]).then(([free]) => {
       if (stale || !free || seasonPicked || !isSeries) return;
       const at = untrack(() => nextEpisode);
-      if (at && seen.size) season = at.season ?? 0;
+      if (at && seen.size && (at.season ?? 0) > 0) season = at.season ?? 0;
     });
     return () => {
       stale = true;
@@ -199,6 +204,7 @@
 
   async function toggleSeen(itemId: string, name: string) {
     if (!meta) return;
+    const prev = seen;
     const on = !seen.has(itemId);
     const next = new Set(seen);
     if (on) next.add(itemId);
@@ -208,23 +214,37 @@
     const main = ordered.filter((v) => (v.season ?? 0) > 0);
     const at = main.findIndex((v) => v.id === itemId);
     earlier = on && at > 0 ? main.slice(0, at).filter((v) => !next.has(v.id)) : [];
-    await api.setWatched([{ itemId, metaId: meta.id, metaType: meta.type, name }], on);
+    await saveSeen([{ itemId, metaId: meta.id, metaType: meta.type, name }], on, prev);
+  }
+
+  /** Saves seen marks; if that fails, the screen goes back to what is really saved. */
+  async function saveSeen(items: WatchedItem[], on: boolean, prev: Set<string>) {
+    try {
+      await api.setWatched(items, on);
+    } catch (e) {
+      seen = prev;
+      earlier = [];
+      notify(errorText(e));
+    }
   }
 
   async function markEarlier() {
     if (!meta || !earlier.length) return;
     const list = earlier;
+    const prev = seen;
     earlier = [];
     seen = new Set([...seen, ...list.map((v) => v.id)]);
-    await api.setWatched(
+    await saveSeen(
       list.map((v) => ({ itemId: v.id, metaId: meta!.id, metaType: meta!.type, name: meta!.name })),
       true,
+      prev,
     );
   }
 
   async function toggleSeasonSeen() {
     if (!meta) return;
     const all = episodes.every((v) => seen.has(v.id));
+    const prev = seen;
     const next = new Set(seen);
     for (const v of episodes) {
       if (all) next.delete(v.id);
@@ -234,32 +254,40 @@
     // Marking season 3 by hand: seasons 1 and 2 are likely seen too.
     const first = ordered.findIndex((v) => v.id === episodes[0]?.id);
     earlier = !all && season && first > 0 ? ordered.slice(0, first).filter((v) => (v.season ?? 0) > 0 && !next.has(v.id)) : [];
-    await api.setWatched(
+    await saveSeen(
       episodes.map((v) => ({ itemId: v.id, metaId: meta!.id, metaType: meta!.type, name: meta!.name })),
       !all,
+      prev,
     );
   }
 
   async function toggleLibrary() {
     if (!meta) return;
-    if (inLibrary) await api.removeFromLibrary(meta.id);
-    else await api.addToLibrary(meta);
-    inLibrary = !inLibrary;
+    try {
+      if (inLibrary) await api.removeFromLibrary(meta.id);
+      else await api.addToLibrary(meta);
+      inLibrary = !inLibrary;
+    } catch (e) {
+      notify(errorText(e));
+    }
   }
 
   /** A plain web address that another player (VLC, mpv…) can open; torrents have none. */
   const webLink = (s: Stream) => (s.url && /^https?:\/\//i.test(s.url) ? s.url : null);
   let toast = $state<string | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  function notify(text: string) {
+    toast = text;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast = null), 2500);
+  }
   async function copyLink(url: string) {
     try {
       await navigator.clipboard.writeText(url);
-      toast = t("detail.linkCopied");
+      notify(t("detail.linkCopied"));
     } catch {
-      toast = t("detail.copyFailed");
+      notify(t("detail.copyFailed"));
     }
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = null), 2500);
   }
 
   // Addon stream names often pack "Addon\nQuality" in one string; split them for layout.
@@ -434,7 +462,7 @@
                       <span class="s-info">{streamInfo(s)}</span>
                     </button>
                     {#if link}
-                      <button class="icon-btn copy" onclick={() => copyLink(link)} aria-label={t("detail.copyLink")} title={t("detail.copyLinkHint")}>
+                      <button class="icon-btn copy-link" onclick={() => copyLink(link)} aria-label={t("detail.copyLink")} title={t("detail.copyLinkHint")}>
                         <Icon name="copy" size={16} />
                       </button>
                     {/if}
@@ -880,7 +908,7 @@
   .stream-row.copyable .stream {
     padding-right: 52px;
   }
-  .copy {
+  .copy-link {
     position: absolute;
     top: 50%;
     right: 8px;
@@ -893,15 +921,15 @@
       opacity var(--t-fast),
       color var(--t-fast);
   }
-  .stream-row:hover .copy,
-  .copy:focus-visible {
+  .stream-row:hover .copy-link,
+  .copy-link:focus-visible {
     opacity: 1;
   }
-  .copy:hover {
+  .copy-link:hover {
     color: var(--snow);
   }
   @media (hover: none) {
-    .copy {
+    .copy-link {
       opacity: 0.8;
     }
   }
