@@ -6,12 +6,12 @@
 //! The player (mpv) consumes the returned URL and seeks with HTTP `Range` requests;
 //! librqbit prioritises the pieces around the current read position.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::SeekFrom;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use axum::Router;
@@ -24,8 +24,10 @@ use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::Id20;
 use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
+use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
+use tokio_util::sync::CancellationToken;
 
 /// How long to wait for a torrent's metadata before giving up.
 const METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
@@ -39,6 +41,12 @@ fn fits_on_disk(len: u64, available: u64) -> bool {
     len.checked_add(DISK_RESERVE)
         .is_some_and(|need| need <= available)
 }
+
+/// Streams served at once. librqbit gives each open file stream one of its 8 blocking permits
+/// and needs the same permits to write downloaded pieces: with every permit held by readers,
+/// nothing is written and every reader waits forever. Players drop old connections after a
+/// seek, but not always at once, so the oldest is cut when a new one would pass this.
+const MAX_STREAMS: usize = 4;
 
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "m2ts", "wmv", "flv", "mpg", "mpeg",
@@ -76,9 +84,41 @@ impl TorrentSource {
     fn file_idx(&self) -> Option<usize> {
         match self {
             Self::InfoHash { file_idx, .. } => file_idx.map(|i| i as usize),
-            Self::Magnet(_) => None,
+            // `so=` (select only) names the file a magnet is meant for.
+            Self::Magnet(m) => {
+                magnet_param(m, "so").and_then(|v| v.split([',', '-']).next()?.trim().parse().ok())
+            }
         }
     }
+
+    /// The info hash, when it can be read without asking the network.
+    fn info_hash(&self) -> Option<String> {
+        let hash = match self {
+            Self::InfoHash { info_hash, .. } => info_hash.as_str(),
+            Self::Magnet(m) => magnet_param(m, "xt")?.strip_prefix("urn:btih:")?,
+        };
+        (hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
+    }
+}
+
+fn magnet_param<'a>(magnet: &'a str, key: &str) -> Option<&'a str> {
+    let query = magnet.split_once('?')?.1;
+    query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, v)| v)
+}
+
+/// What the add-on and the app know about the file to play, for torrents holding several
+/// (season packs).
+#[derive(Debug, Clone, Default)]
+pub struct FileHint {
+    /// `behaviorHints.filename` from the add-on.
+    pub name: Option<String>,
+    /// Season and episode being played.
+    pub episode: Option<(u32, u32)>,
 }
 
 fn encode_query_value(s: &str) -> String {
@@ -107,6 +147,8 @@ pub struct OpenedStream {
 struct ServerState {
     session: Arc<Session>,
     token: Arc<str>,
+    /// Streams being served, oldest first.
+    live: Arc<Mutex<VecDeque<CancellationToken>>>,
 }
 
 pub struct StreamEngine {
@@ -114,6 +156,9 @@ pub struct StreamEngine {
     addr: SocketAddr,
     cache_dir: PathBuf,
     server: tokio::task::JoinHandle<()>,
+    /// How many `open` calls hold each torrent (by info hash): one attempt closing a torrent
+    /// must not pull it from under another one playing the same pack.
+    holders: Mutex<HashMap<String, usize>>,
 }
 
 impl StreamEngine {
@@ -150,7 +195,11 @@ impl StreamEngine {
         .context("starting torrent session")?;
 
         let token: Arc<str> = format!("{:032x}", rand::random::<u128>()).into();
-        let state = ServerState { session, token };
+        let state = ServerState {
+            session,
+            token,
+            live: Default::default(),
+        };
 
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -171,36 +220,88 @@ impl StreamEngine {
             addr,
             cache_dir,
             server,
+            holders: Default::default(),
         })
     }
 
     /// Add the torrent (or reuse it), select the file to play and return its local URL.
-    pub async fn open(&self, source: &TorrentSource) -> Result<OpenedStream> {
+    /// Every successful call must be matched by one [`close`](Self::close).
+    pub async fn open(&self, source: &TorrentSource, hint: &FileHint) -> Result<OpenedStream> {
         let session = &self.state.session;
-        // Resolving a magnet's metadata waits for peers; without a bound a dead torrent
-        // would leave the player spinning forever.
-        let response = tokio::time::timeout(
-            METADATA_TIMEOUT,
-            session.add_torrent(
-                AddTorrent::from_url(source.to_magnet()),
-                Some(AddTorrentOptions {
-                    paused: true,
-                    overwrite: true,
-                    ..Default::default()
-                }),
-            ),
-        )
-        .await
-        // Stable code the UI translates; the timeout is in the log line below.
-        .map_err(|_| {
-            tracing::warn!(timeout = ?METADATA_TIMEOUT, "torrent metadata timed out");
-            anyhow::anyhow!("no_peers")
-        })?
-        .context("adding torrent")?;
-        let handle = response
-            .into_handle()
-            .context("torrent was not added to the session")?;
+        // A torrent already in the session (the next episode of the same pack) needs no new
+        // metadata round trip.
+        let existing = source
+            .info_hash()
+            .and_then(|h| Id20::from_str(&h).ok())
+            .and_then(|id| session.get(TorrentIdOrHash::Hash(id)));
+        let (handle, added) = match existing {
+            Some(handle) => (handle, false),
+            None => {
+                // Resolving a magnet's metadata waits for peers; without a bound a dead
+                // torrent would leave the player spinning forever.
+                let response = tokio::time::timeout(
+                    METADATA_TIMEOUT,
+                    session.add_torrent(
+                        AddTorrent::from_url(source.to_magnet()),
+                        Some(AddTorrentOptions {
+                            paused: true,
+                            overwrite: true,
+                            ..Default::default()
+                        }),
+                    ),
+                )
+                .await
+                // Stable code the UI translates; the timeout is in the log line below.
+                .map_err(|_| {
+                    tracing::warn!(timeout = ?METADATA_TIMEOUT, "torrent metadata timed out");
+                    anyhow::anyhow!("no_peers")
+                })?
+                .context("adding torrent")?;
+                let added = matches!(response, librqbit::AddTorrentResponse::Added(..));
+                let handle = response
+                    .into_handle()
+                    .context("torrent was not added to the session")?;
+                (handle, added)
+            }
+        };
+        let info_hash = handle.info_hash().as_string();
+        match self.prepare(&handle, source, hint).await {
+            Ok((file_idx, file_name, file_len)) => {
+                *self
+                    .holders
+                    .lock()
+                    .unwrap()
+                    .entry(info_hash.clone())
+                    .or_default() += 1;
+                Ok(OpenedStream {
+                    url: format!(
+                        "http://{}/{}/{}/{}",
+                        self.addr, self.state.token, info_hash, file_idx
+                    ),
+                    info_hash,
+                    file_idx,
+                    file_name,
+                    file_len,
+                })
+            }
+            Err(e) => {
+                // Take out only what this call put in, and only if nobody else holds it.
+                let held = self.holders.lock().unwrap().contains_key(&info_hash);
+                if added && !held {
+                    session.delete(handle.id().into(), true).await.ok();
+                }
+                Err(e)
+            }
+        }
+    }
 
+    async fn prepare(
+        &self,
+        handle: &Arc<librqbit::ManagedTorrent>,
+        source: &TorrentSource,
+        hint: &FileHint,
+    ) -> Result<(usize, String, u64)> {
+        let session = &self.state.session;
         let files: Vec<(String, u64)> = handle.with_metadata(|m| {
             m.file_infos
                 .iter()
@@ -210,7 +311,7 @@ impl StreamEngine {
         let file_idx = match source.file_idx() {
             Some(i) if i < files.len() => i,
             Some(i) => bail!("file index {i} out of range ({} files)", files.len()),
-            None => pick_video_file(&files).context("torrent has no files")?,
+            None => pick_file(&files, hint).context("torrent has no files")?,
         };
 
         // Checked before any byte is written. When the disk can't be read, try anyway.
@@ -218,7 +319,6 @@ impl StreamEngine {
             let len = files[file_idx].1;
             if !fits_on_disk(len, available) {
                 tracing::warn!(len, available, "not enough free space for this torrent");
-                session.delete(handle.id().into(), true).await.ok();
                 bail!("no_space");
             }
         }
@@ -228,25 +328,14 @@ impl StreamEngine {
             .await
             .context("checking torrent data")?;
         session
-            .update_only_files(&handle, &HashSet::from([file_idx]))
+            .update_only_files(handle, &HashSet::from([file_idx]))
             .await
             .context("selecting file")?;
         if handle.is_paused() {
-            session.unpause(&handle).await.context("starting torrent")?;
+            session.unpause(handle).await.context("starting torrent")?;
         }
-
-        let info_hash = handle.info_hash().as_string();
         let (file_name, file_len) = files[file_idx].clone();
-        Ok(OpenedStream {
-            url: format!(
-                "http://{}/{}/{}/{}",
-                self.addr, self.state.token, info_hash, file_idx
-            ),
-            info_hash,
-            file_idx,
-            file_name,
-            file_len,
-        })
+        Ok((file_idx, file_name, file_len))
     }
 
     /// Live statistics (speed, peers, progress) as JSON for the UI.
@@ -256,9 +345,21 @@ impl StreamEngine {
         serde_json::to_value(handle.stats()).ok()
     }
 
-    /// Stop a torrent and delete its data. Called when playback ends.
+    /// Let go of one [`open`](Self::open). The torrent stops and its data is deleted once
+    /// nothing holds it.
     pub async fn close(&self, info_hash: &str) -> Result<()> {
         let id = Id20::from_str(info_hash).context("invalid info hash")?;
+        let key = info_hash.to_ascii_lowercase();
+        {
+            let mut holders = self.holders.lock().unwrap();
+            if let Some(n) = holders.get_mut(&key) {
+                *n -= 1;
+                if *n > 0 {
+                    return Ok(());
+                }
+                holders.remove(&key);
+            }
+        }
         self.state
             .session
             .delete(TorrentIdOrHash::Hash(id), true)
@@ -273,14 +374,92 @@ impl StreamEngine {
     }
 }
 
+/// The file to play when the add-on gave no index: the one it named, else the episode being
+/// played, else the largest video.
+fn pick_file(files: &[(String, u64)], hint: &FileHint) -> Option<usize> {
+    let base = |name: &str| {
+        name.rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(name)
+            .to_lowercase()
+    };
+    if let Some(wanted) = hint.name.as_deref().map(base)
+        && let Some(i) = files.iter().position(|(n, _)| base(n) == wanted)
+    {
+        return Some(i);
+    }
+    if let Some((season, episode)) = hint.episode {
+        let best = files
+            .iter()
+            .enumerate()
+            .filter(|(_, (n, _))| is_video(n) && names_episode(&base(n), season, episode))
+            .max_by_key(|(_, (_, len))| *len)
+            .map(|(i, _)| i);
+        if best.is_some() {
+            return best;
+        }
+    }
+    pick_video_file(files)
+}
+
+fn is_video(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Whether a (lowercase) file name carries this episode: `s01e02`, `s1.e2`, `1x02`.
+fn names_episode(name: &str, season: u32, episode: u32) -> bool {
+    let b = name.as_bytes();
+    // A run of 1 to 4 digits starting at `from`: its value and where it ends.
+    let number = |from: usize| -> Option<(u32, usize)> {
+        let end = (from..b.len())
+            .find(|&i| !b[i].is_ascii_digit())
+            .unwrap_or(b.len());
+        if end == from || end - from > 4 {
+            return None;
+        }
+        Some((name[from..end].parse().ok()?, end))
+    };
+    let starts_word = |i: usize| i == 0 || !b[i - 1].is_ascii_alphanumeric();
+    let ends_word = |i: usize| i == b.len() || !b[i].is_ascii_alphanumeric();
+    (0..b.len()).any(|i| {
+        if !starts_word(i) {
+            return false;
+        }
+        // sNNeNN, with an optional separator before the e.
+        if b[i] == b's'
+            && let Some((s, mut j)) = number(i + 1)
+        {
+            if j < b.len() && matches!(b[j], b'.' | b' ' | b'_' | b'-') {
+                j += 1;
+            }
+            if s == season
+                && j < b.len()
+                && b[j] == b'e'
+                && let Some((e, k)) = number(j + 1)
+                && e == episode
+                && ends_word(k)
+            {
+                return true;
+            }
+        }
+        // NxNN
+        if let Some((s, j)) = number(i)
+            && s == season
+            && j < b.len()
+            && b[j] == b'x'
+            && let Some((e, k)) = number(j + 1)
+        {
+            return e == episode && ends_word(k);
+        }
+        false
+    })
+}
+
 /// Prefer the largest video file; fall back to the largest file of any kind.
 fn pick_video_file(files: &[(String, u64)]) -> Option<usize> {
-    let is_video = |name: &str| {
-        Path::new(name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-    };
     let largest = |videos_only: bool| {
         files
             .iter()
@@ -309,24 +488,94 @@ fn content_type(name: &str) -> &'static str {
     }
 }
 
-/// Parse a single `bytes=start-end` range. Multi-range requests are not supported
-/// (players never send them) and fall back to the full body.
-fn parse_range(headers: &HeaderMap, len: u64) -> Option<(u64, u64)> {
-    let value = headers.get(header::RANGE)?.to_str().ok()?;
-    let spec = value.strip_prefix("bytes=")?;
-    if spec.contains(',') || len == 0 {
-        return None;
-    }
-    let (start, end) = spec.split_once('-')?;
-    let (start, end) = match (start.trim(), end.trim()) {
-        ("", suffix) => {
-            let n: u64 = suffix.parse().ok()?;
-            (len.saturating_sub(n), len - 1)
-        }
-        (s, "") => (s.parse().ok()?, len - 1),
-        (s, e) => (s.parse().ok()?, e.parse::<u64>().ok()?.min(len - 1)),
+#[derive(Debug, PartialEq)]
+enum Range {
+    /// No range, or one this server answers with the whole file (several ranges, another
+    /// unit, a malformed header: all allowed by RFC 9110).
+    Full,
+    Part(u64, u64),
+    /// A byte range outside the file.
+    Unsatisfiable,
+}
+
+/// Parse a single `bytes=start-end` range.
+fn parse_range(headers: &HeaderMap, len: u64) -> Range {
+    let Some(value) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) else {
+        return Range::Full;
     };
-    (start <= end && start < len).then_some((start, end))
+    let Some(spec) = value.trim().strip_prefix("bytes=") else {
+        return Range::Full;
+    };
+    if spec.contains(',') {
+        return Range::Full;
+    }
+    let Some((start, end)) = spec.split_once('-') else {
+        return Range::Full;
+    };
+    let last = len.saturating_sub(1);
+    let parsed = match (start.trim(), end.trim()) {
+        ("", suffix) => match suffix.parse::<u64>() {
+            Ok(0) => return Range::Unsatisfiable,
+            Ok(n) => Some((len.saturating_sub(n), last)),
+            Err(_) => None,
+        },
+        (s, "") => s.parse().ok().map(|s| (s, last)),
+        (s, e) => match (s.parse::<u64>(), e.parse::<u64>()) {
+            (Ok(s), Ok(e)) if s <= e => Some((s, e.min(last))),
+            _ => None,
+        },
+    };
+    match parsed {
+        None => Range::Full,
+        Some((start, end)) if len > 0 && start < len && start <= end => Range::Part(start, end),
+        Some(_) => Range::Unsatisfiable,
+    }
+}
+
+/// Serve `reader` from a task of its own, so a stream past the limit is cut (and its
+/// librqbit permit freed) even while the player isn't reading from it: a connection the
+/// player left open but stopped reading is never polled, so a cut checked on read would wait.
+fn serve_in_task<R>(reader: R, token: CancellationToken) -> Body
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    tokio::spawn(async move {
+        // Ending, for any reason, frees the place in the live list.
+        let _done = token.clone().drop_guard();
+        let mut chunks = ReaderStream::with_capacity(reader, 64 * 1024);
+        loop {
+            let chunk = tokio::select! {
+                _ = token.cancelled() => break,
+                _ = tx.closed() => break,
+                chunk = chunks.next() => chunk,
+            };
+            let Some(chunk) = chunk else { break };
+            let failed = chunk.is_err();
+            tokio::select! {
+                _ = token.cancelled() => break,
+                sent = tx.send(chunk) => if sent.is_err() { break },
+            }
+            if failed {
+                break;
+            }
+        }
+    });
+    Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx))
+}
+
+/// Register a new stream, cutting the oldest ones past the limit.
+fn admit(live: &Mutex<VecDeque<CancellationToken>>) -> CancellationToken {
+    let token = CancellationToken::new();
+    let mut live = live.lock().unwrap();
+    live.retain(|t| !t.is_cancelled());
+    while live.len() >= MAX_STREAMS {
+        if let Some(old) = live.pop_front() {
+            old.cancel();
+        }
+    }
+    live.push_back(token.clone());
+    token
 }
 
 async fn serve_file(
@@ -364,6 +613,10 @@ async fn stream_response(
                 .map(|f| f.relative_filename.to_string_lossy().into_owned())
         })?
         .context("unknown file")?;
+    // Admitted before asking librqbit for the stream: that waits for a permit an older
+    // stream may still hold.
+    // Any early return frees the place; serving hands it to the serving task.
+    let place = admit(&state.live).drop_guard();
     let mut stream = handle.stream(file_idx).await?;
     let len = stream.len();
 
@@ -372,7 +625,7 @@ async fn stream_response(
         .header(header::CONTENT_TYPE, content_type(&name));
 
     let body = match parse_range(headers, len) {
-        Some((start, end)) => {
+        Range::Part(start, end) => {
             stream.seek(SeekFrom::Start(start)).await?;
             let count = end - start + 1;
             builder = builder
@@ -382,19 +635,19 @@ async fn stream_response(
                     header::CONTENT_RANGE,
                     HeaderValue::from_str(&format!("bytes {start}-{end}/{len}"))?,
                 );
-            Body::from_stream(ReaderStream::with_capacity(stream.take(count), 64 * 1024))
+            serve_in_task(stream.take(count), place.disarm())
         }
-        None if headers.contains_key(header::RANGE) && len > 0 => {
+        Range::Unsatisfiable => {
             return Ok(Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header(header::CONTENT_RANGE, format!("bytes */{len}"))
                 .body(Body::empty())?);
         }
-        None => {
+        Range::Full => {
             builder = builder
                 .status(StatusCode::OK)
                 .header(header::CONTENT_LENGTH, len);
-            Body::from_stream(ReaderStream::with_capacity(stream, 64 * 1024))
+            serve_in_task(stream.take(len), place.disarm())
         }
     };
     Ok(builder.body(body)?)
@@ -413,7 +666,7 @@ mod tests {
         assert!(!fits_on_disk(u64::MAX, u64::MAX));
     }
 
-    fn range(v: &str, len: u64) -> Option<(u64, u64)> {
+    fn range(v: &str, len: u64) -> Range {
         let mut h = HeaderMap::new();
         h.insert(header::RANGE, HeaderValue::from_str(v).unwrap());
         parse_range(&h, len)
@@ -421,14 +674,77 @@ mod tests {
 
     #[test]
     fn parses_byte_ranges() {
-        assert_eq!(range("bytes=0-", 100), Some((0, 99)));
-        assert_eq!(range("bytes=10-19", 100), Some((10, 19)));
-        assert_eq!(range("bytes=90-500", 100), Some((90, 99)));
-        assert_eq!(range("bytes=-10", 100), Some((90, 99)));
-        assert_eq!(range("bytes=100-", 100), None);
-        assert_eq!(range("bytes=5-1", 100), None);
-        assert_eq!(range("bytes=0-1,5-6", 100), None);
-        assert_eq!(range("items=0-1", 100), None);
+        use Range::*;
+        assert_eq!(parse_range(&HeaderMap::new(), 100), Full);
+        assert_eq!(range("bytes=0-", 100), Part(0, 99));
+        assert_eq!(range("bytes=10-19", 100), Part(10, 19));
+        assert_eq!(range("bytes=90-500", 100), Part(90, 99));
+        assert_eq!(range("bytes=-10", 100), Part(90, 99));
+        assert_eq!(range("bytes=-500", 100), Part(0, 99));
+        assert_eq!(range("bytes=100-", 100), Unsatisfiable);
+        assert_eq!(range("bytes=-0", 100), Unsatisfiable);
+        assert_eq!(range("bytes=0-", 0), Unsatisfiable);
+        // Answered with the whole file, as the RFC allows, instead of an error.
+        assert_eq!(range("bytes=5-1", 100), Full);
+        assert_eq!(range("bytes=0-1,5-6", 100), Full);
+        assert_eq!(range("items=0-1", 100), Full);
+        assert_eq!(range("bytes=abc", 100), Full);
+    }
+
+    #[test]
+    fn old_streams_make_room_for_new_ones() {
+        let live = Mutex::new(VecDeque::new());
+        let tokens: Vec<_> = (0..MAX_STREAMS + 2).map(|_| admit(&live)).collect();
+        assert!(tokens[0].is_cancelled() && tokens[1].is_cancelled());
+        assert!(tokens[2..].iter().all(|t| !t.is_cancelled()));
+        // A finished stream frees its place without cutting anyone.
+        tokens[2].cancel();
+        let next = admit(&live);
+        assert!(!next.is_cancelled() && !tokens[3].is_cancelled());
+    }
+
+    #[test]
+    fn picks_the_episode_in_a_season_pack() {
+        let pack = vec![
+            ("Show S01/Show.S01E01.1080p.mkv".to_string(), 900),
+            ("Show S01/Show.S01E02.1080p.mkv".to_string(), 800),
+            ("Show S01/Show.S01E10.1080p.mkv".to_string(), 950),
+            ("Show S01/sample.mkv".to_string(), 10),
+        ];
+        let ep = |s, e| FileHint {
+            name: None,
+            episode: Some((s, e)),
+        };
+        assert_eq!(pick_file(&pack, &ep(1, 2)), Some(1));
+        assert_eq!(pick_file(&pack, &ep(1, 1)), Some(0));
+        assert_eq!(pick_file(&pack, &ep(1, 10)), Some(2));
+        // Unknown episode: the largest video, as before.
+        assert_eq!(pick_file(&pack, &ep(2, 1)), Some(2));
+        let named = FileHint {
+            name: Some("show.s01e02.1080p.MKV".into()),
+            episode: Some((1, 1)),
+        };
+        assert_eq!(pick_file(&pack, &named), Some(1));
+        assert!(names_episode("show - 1x02 - title.mkv", 1, 2));
+        assert!(names_episode("show.s1.e2.mkv", 1, 2));
+        assert!(!names_episode("show.s01e021.mkv", 1, 2));
+        assert!(!names_episode("show.s01e12.mkv", 1, 2));
+        assert!(!names_episode("1080x720.mkv", 1080, 72));
+        assert!(!names_episode("seasons01e02.mkv", 1, 2));
+    }
+
+    #[test]
+    fn reads_hash_and_selected_file_from_a_magnet() {
+        let m = TorrentSource::Magnet(
+            "magnet:?xt=urn:btih:ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD&dn=x&so=3,5".into(),
+        );
+        assert_eq!(
+            m.info_hash().as_deref(),
+            Some("abcdefabcdefabcdefabcdefabcdefabcdefabcd")
+        );
+        assert_eq!(m.file_idx(), Some(3));
+        let short = TorrentSource::Magnet("magnet:?xt=urn:btih:SHORT".into());
+        assert_eq!(short.info_hash(), None);
     }
 
     #[test]

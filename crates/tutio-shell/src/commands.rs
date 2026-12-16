@@ -13,7 +13,7 @@ use tutio_core::store::{
     BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, Profile, Progress, WatchedItem,
 };
 use tutio_core::types::{Meta, MetaPreview, Stream, StreamSource};
-use tutio_stream::TorrentSource;
+use tutio_stream::{FileHint, TorrentSource};
 
 use crate::state::Shared;
 
@@ -1126,8 +1126,13 @@ pub async fn play(
 ) -> CmdResult<PlaybackInfo> {
     use std::sync::atomic::Ordering;
     let generation = state.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
-    release_torrent(&state).await;
     let stream = &request.stream;
+    // Season packs: which file is this episode. The torrent playing now stays open until the
+    // new one is ready, so the next episode of the same pack carries on with the same torrent.
+    let hint = FileHint {
+        name: stream.behavior_hints.filename.clone(),
+        episode: request.video_id.as_deref().and_then(season_episode),
+    };
 
     let (url, info_hash, file_name) = match stream.source() {
         StreamSource::Http(url) if web_url(url) => {
@@ -1147,7 +1152,7 @@ pub async fn play(
                 .engine()
                 .await
                 .map_err(err)?
-                .open(&source)
+                .open(&source, &hint)
                 .await
                 .map_err(err)?;
             (opened.url, Some(opened.info_hash), Some(opened.file_name))
@@ -1158,7 +1163,7 @@ pub async fn play(
                 .engine()
                 .await
                 .map_err(err)?
-                .open(&source)
+                .open(&source, &hint)
                 .await
                 .map_err(err)?;
             (opened.url, Some(opened.info_hash), Some(opened.file_name))
@@ -1167,18 +1172,26 @@ pub async fn play(
         StreamSource::External(url) => return Err(format!("external link: {url}")),
         StreamSource::Unsupported => return Err("no_playable_source".into()),
     };
-    if state.play_gen.load(Ordering::SeqCst) != generation {
-        // The player moved on while this source was connecting (skipped or stopped). The same
-        // torrent may be feeding the newer attempt (season packs), so leave that one open.
-        let in_use = state.active_torrent.lock().unwrap().clone();
-        if let (Some(hash), Some(engine)) = (&info_hash, state.engine.get())
-            && in_use.as_deref() != Some(hash.as_str())
-        {
-            let _ = engine.close(hash).await;
+    // Checked and swapped under one lock, so a stop arriving meanwhile either cancels this
+    // attempt or releases what it opened.
+    let (to_close, cancelled) = {
+        let mut active = state.active_torrent.lock().unwrap();
+        if state.play_gen.load(Ordering::SeqCst) != generation {
+            // The player moved on while this source was connecting (skipped or stopped).
+            (info_hash.clone(), true)
+        } else {
+            (std::mem::replace(&mut *active, info_hash.clone()), false)
         }
+    };
+    // Each open is matched by one close; the engine deletes a torrent nobody holds.
+    if let (Some(hash), Some(engine)) = (to_close, state.engine.get())
+        && let Err(e) = engine.close(&hash).await
+    {
+        tracing::warn!(error = %e, "closing torrent failed");
+    }
+    if cancelled {
         return Err("cancelled".into());
     }
-    *state.active_torrent.lock().unwrap() = info_hash.clone();
 
     let fresh = state.player.lock().unwrap().is_none();
     let player = state.player(&app).map_err(err)?;
@@ -1874,5 +1887,27 @@ mod subtitle_tests {
             "en,eng"
         );
         assert_eq!(sub_langs_for(&prefs, &SubsChoice::Off, "en"), "en,eng");
+    }
+}
+
+/// Season and episode from a Stremio video id (`tt0944947:1:2`).
+fn season_episode(video_id: &str) -> Option<(u32, u32)> {
+    let mut parts = video_id.rsplitn(3, ':');
+    let episode = parts.next()?.parse().ok()?;
+    let season = parts.next()?.parse().ok()?;
+    parts.next()?;
+    Some((season, episode))
+}
+
+#[cfg(test)]
+mod torrent_tests {
+    use super::season_episode;
+
+    #[test]
+    fn reads_season_and_episode_from_the_video_id() {
+        assert_eq!(season_episode("tt0944947:1:2"), Some((1, 2)));
+        assert_eq!(season_episode("kitsu:1376:12"), Some((1376, 12)));
+        assert_eq!(season_episode("tt0111161"), None);
+        assert_eq!(season_episode("kitsu:12"), None);
     }
 }
