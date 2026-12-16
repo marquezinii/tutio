@@ -132,6 +132,10 @@ open movies from the Blender Foundation (CC-BY).
 - Everything is stored locally first (SQLite in your user folder) and works offline.
 - Sync is opt-in. Only profiles, library, progress, seen marks and add-on URLs travel; stream
   links never leave your device. Rows are protected by per-user row-level security.
+- Add-on addresses travel as they are. Some add-ons put a personal key in the address (a debrid
+  key, for instance): with sync on, that key is stored in your cloud account, which only your
+  account can read. On the device, the add-on list and the sign-in session are kept in Tutio's local database
+  without extra encryption; moving them to the system's keychain is planned.
 - Delete your cloud account from Settings at any moment; it erases everything stored for it.
 - The app has no analytics, no ads and no third-party trackers. (The website, tutio.online,
   counts visits with Cloudflare Web Analytics, which sets no cookies.)

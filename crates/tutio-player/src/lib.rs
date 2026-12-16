@@ -202,6 +202,8 @@ impl Player {
             ("idle", "yes"),
             ("force-window", "no"),
             ("osc", "no"),
+            // Links come from add-ons: never hand them to youtube-dl/yt-dlp if one is installed.
+            ("ytdl", "no"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
             ("terminal", "no"),

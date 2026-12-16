@@ -132,6 +132,10 @@ usam filmes abertos da Blender Foundation (CC-BY).
 - Tudo fica salvo primeiro no seu computador (SQLite na sua pasta de usuário) e funciona offline.
 - A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcações e URLs dos addons;
   links de stream nunca saem do seu aparelho. Cada linha é protegida por segurança por usuário (RLS).
+- Os endereços dos addons viajam como são. Alguns addons põem uma chave pessoal no endereço (uma
+  chave de debrid, por exemplo): com a sincronização ligada, essa chave fica guardada na sua conta
+  na nuvem, que só a sua conta acessa. No aparelho, a lista de addons e a sessão ficam no banco local do Tutio
+  sem criptografia extra; levar isso para o cofre do sistema está nos planos.
 - Apague sua conta na nuvem em Configurações quando quiser; isso apaga tudo que estava guardado nela.
 - O app não tem analytics, anúncios nem rastreadores de terceiros. (O site, tutio.online, conta
   visitas com o Cloudflare Web Analytics, que não usa cookies.)
