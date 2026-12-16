@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// Update found by the last check, waiting for the person to accept it.
@@ -66,8 +66,8 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
         .ok_or("no_pending_update")?;
     let progress = app.clone();
     let mut downloaded = 0u64;
-    update
-        .download_and_install(
+    let bytes = update
+        .download(
             move |chunk, total| {
                 downloaded += chunk as u64;
                 let _ = progress.emit("update-progress", UpdateProgress { downloaded, total });
@@ -76,5 +76,16 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
         )
         .await
         .map_err(err)?;
+    // On Windows the installer ends this process at once, past the usual exit handler: do its
+    // cleanup now (stop playback, drop torrents and their cache). The page already synced.
+    let state = app.state::<tutio_shell::state::AppState>();
+    let player = state.player.lock().unwrap().clone();
+    if let Some(player) = player {
+        let _ = player.command(&["stop"]);
+    }
+    if let Some(engine) = state.engine.get() {
+        engine.shutdown().await;
+    }
+    update.install(bytes).map_err(err)?;
     app.restart();
 }
