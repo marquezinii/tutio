@@ -35,7 +35,8 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
 - UI: `pnpm check` (0 errors). Texts go through `t("…")` in all five languages:
   `node --test scripts/i18n.test.mjs` (same keys and placeholders everywhere).
 - Scripts or workflows: `node --test scripts/` (release plan, minisign, i18n). Lint workflows
-  with actionlint when changed; it isn't installed yet: add it to `C:\Tools` the usual way.
+  with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
+  (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Deploys outside CI (ask the maintainer first)
