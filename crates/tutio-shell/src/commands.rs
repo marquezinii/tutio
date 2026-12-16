@@ -234,6 +234,17 @@ pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -
 }
 
 /// Called by the UI once the home screen has painted: logs time since process start.
+/// Opens a web page in the system browser. Links with `target="_blank"` do nothing in the
+/// Android WebView, so the page sends them here. Only https: nothing local or odd.
+#[tauri::command]
+pub fn open_link(app: AppHandle, url: String) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    if !url::Url::parse(&url).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some()) {
+        return Err("invalid_url".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(err)
+}
+
 #[tauri::command]
 pub fn app_ready(stage: String) {
     let ms = crate::STARTED

@@ -87,6 +87,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::backup_export,
             commands::backup_import,
             commands::app_ready,
+            commands::open_link,
             commands::sync_status,
             commands::sync_sign_up,
             commands::sync_sign_in,
@@ -109,6 +110,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         ]);
 
     builder
+        .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
             on_start(app.handle());
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");

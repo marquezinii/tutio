@@ -32,7 +32,7 @@
     z-index: 50;
     display: grid;
     grid-template-columns: repeat(5, 1fr);
-    padding: 6px 6px calc(6px + var(--safe-bottom));
+    padding: 6px calc(6px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(6px + var(--safe-left));
     background: rgba(13, 16, 25, 0.86);
     backdrop-filter: blur(22px) saturate(170%);
     box-shadow: 0 -1px 0 var(--line);

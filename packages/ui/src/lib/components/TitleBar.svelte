@@ -302,7 +302,7 @@
   }
   .bar.mobile {
     height: var(--topbar-h);
-    padding: var(--safe-top) 12px 0 var(--gutter);
+    padding: var(--safe-top) calc(12px + var(--safe-right)) 0 calc(var(--gutter) + var(--safe-left));
     gap: 4px;
   }
   .bar.mobile .brand span {

@@ -75,6 +75,11 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
   private var lastDuration = -1.0
   private var volume = 100.0
   private var muted = false
+  // False while the app is in the background: nothing starts playing then (a source that
+  // finishes connecting after the person switched apps must not start sound behind them).
+  private var foreground = true
+  // Set when the address doesn't say what it is and the first try didn't recognise it.
+  private var forcedMime: String? = null
 
   // Subtitle look, merged from the page's partial updates (mpv property names translated in Rust).
   private val subStyle = JSONObject()
@@ -94,13 +99,25 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
 
   override fun load(webView: WebView) {
     this.webView = webView
-    // The page lays out edge to edge; tell it where the system bars are (CSS px).
-    ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
+    // The page lays out edge to edge; tell it where the system bars and cutouts are (CSS px),
+    // on every side: in landscape the camera cutout sits left or right.
+    ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
       val d = activity.resources.displayMetrics.density
-      safeAreaJs = "document.documentElement.style.setProperty('--safe-top','${bars.top / d}px');" +
-        "document.documentElement.style.setProperty('--safe-bottom','${bars.bottom / d}px')"
+      val css = mapOf("top" to bars.top, "bottom" to bars.bottom, "left" to bars.left, "right" to bars.right)
+      safeAreaJs = css.entries.joinToString(";") { (side, px) ->
+        "document.documentElement.style.setProperty('--safe-$side','${px / d}px')"
+      }
       pushSafeArea()
+      // Edge to edge, the window no longer shrinks for the keyboard: shrink the page instead,
+      // so the field being typed in scrolls into view above it.
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+      (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+        if (lp.bottomMargin != ime) {
+          lp.bottomMargin = ime
+          view.layoutParams = lp
+        }
+      }
       insets
     }
     // The first insets can arrive before the page exists: repeat once it has loaded.
@@ -119,6 +136,8 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     val bars = insets?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
     o.put("top", (bars?.top ?: 0) / d)
     o.put("bottom", (bars?.bottom ?: 0) / d)
+    o.put("left", (bars?.left ?: 0) / d)
+    o.put("right", (bars?.right ?: 0) / d)
     invoke.resolve(o)
   }
 
@@ -194,11 +213,23 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onRenderedFirstFrame() = event("playbackRestart")
 
-    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
       property("pause", !playWhenReady)
+      keepScreenOn()
+    }
 
-    override fun onPlayerError(error: PlaybackException) =
+    override fun onPlayerError(error: PlaybackException) {
+      // Live and add-on streams are often HLS behind an address with no .m3u8 in it: Media3
+      // then reads the playlist as a plain file and fails. Try once more as HLS.
+      val unrecognised = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+      if (unrecognised && forcedMime == null && !loadedSent && url != null) {
+        forcedMime = MimeTypes.APPLICATION_M3U8
+        prepare(player?.currentPosition ?: 0L, player?.playWhenReady ?: foreground)
+        return
+      }
       endFile("error", "${error.errorCodeName}: ${error.message ?: ""}".trim())
+    }
 
     override fun onTracksChanged(tracks: Tracks) {
       applyWantedSub(tracks)
@@ -346,8 +377,26 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     // Transparent while a title is open so the video underneath shows; the page itself
     // stays opaque until the first frame (the `playing` class).
     webView?.setBackgroundColor(if (on) Color.TRANSPARENT else Color.rgb(13, 16, 25))
-    if (on) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    keepScreenOn()
+  }
+
+  /** The screen stays on while a film plays (or loads to play), not while it is paused. */
+  private fun keepScreenOn() {
+    val playing = host?.visibility == android.view.View.VISIBLE && player?.playWhenReady == true
+    if (playing) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  }
+
+  /** HLS and DASH named in the address but not as its extension (`?format=m3u8`, `/hls/`). */
+  private fun streamMime(url: String): String? {
+    val u = url.lowercase()
+    val path = Uri.parse(url).path?.lowercase() ?: ""
+    return when {
+      path.endsWith(".m3u8") || path.endsWith(".mpd") -> null // Media3 sees these itself
+      u.contains("m3u8") || u.contains("/hls/") -> MimeTypes.APPLICATION_M3U8
+      u.contains(".mpd") || u.contains("/dash/") -> MimeTypes.APPLICATION_MPD
+      else -> null
+    }
   }
 
   private fun subtitleMime(url: String): String {
@@ -372,7 +421,11 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       .setConnectTimeoutMs(15_000)
       .setReadTimeoutMs(20_000)
       .setDefaultRequestProperties(headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
-    val item = MediaItem.Builder().setUri(u).setSubtitleConfigurations(sideSubs.toList()).build()
+    val item = MediaItem.Builder()
+      .setUri(u)
+      .setMimeType(forcedMime ?: streamMime(u))
+      .setSubtitleConfigurations(sideSubs.toList())
+      .build()
     p.setMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(http).createMediaSource(item), startMs)
     p.prepare()
     p.playWhenReady = playWhenReady
@@ -397,6 +450,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       headers = h?.keys()?.asSequence()?.associateWith { h.getString(it) } ?: emptyMap()
       sideSubs.clear()
       wantSub = null
+      forcedMime = null
       loadedSent = false
       ended = false
       lastDuration = -1.0
@@ -404,7 +458,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       val start = args.optDouble("start", 0.0).let { if (it.isNaN()) 0.0 else it }
       showHost(true)
       p.volume = if (muted) 0f else (volume / 100.0).coerceIn(0.0, 1.0).toFloat()
-      prepare((start * 1000).toLong(), true)
+      prepare((start * 1000).toLong(), foreground)
       main.removeCallbacks(ticker)
       main.post(ticker)
       invoke.resolve()
@@ -431,13 +485,13 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun pause(invoke: Invoke) {
-    player?.playWhenReady = !invoke.getArgs().optBoolean("paused")
+    player?.playWhenReady = !invoke.getArgs().optBoolean("paused") && foreground
     invoke.resolve()
   }
 
   @Command
   fun togglePause(invoke: Invoke) {
-    player?.let { it.playWhenReady = !it.playWhenReady }
+    player?.let { it.playWhenReady = !it.playWhenReady && foreground }
     invoke.resolve()
   }
 
@@ -633,7 +687,13 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
 
   // Leaving the app pauses the film; the page saves the position on the `pause` event.
   override fun onPause() {
+    foreground = false
     player?.let { if (it.playWhenReady) it.playWhenReady = false }
+  }
+
+  // Back in front: the film stays paused (the person presses play), as on leaving.
+  override fun onResume() {
+    foreground = true
   }
 
   override fun onDestroy() {

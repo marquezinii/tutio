@@ -920,10 +920,10 @@
     pointer-events: auto;
   }
   .player.mobile .top {
-    padding: max(14px, var(--safe-top)) max(18px, env(safe-area-inset-left)) 0;
+    padding: max(14px, var(--safe-top)) max(18px, var(--safe-left)) 0;
   }
   .player.mobile .bottom {
-    padding: 28px max(18px, env(safe-area-inset-right)) max(14px, var(--safe-bottom));
+    padding: 28px max(18px, var(--safe-right)) max(14px, var(--safe-bottom));
   }
   .player.mobile .lbl {
     display: none;

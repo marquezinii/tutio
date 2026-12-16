@@ -30,6 +30,8 @@ wiremock = "0.6.5"
 [target.'cfg(target_os = "android")'.dependencies]
 tutio-shell = { path = "../../../crates/tutio-shell" }
 tauri = { version = "2", features = [] }
+# Its Android library is only linked into Gradle when the app depends on it directly.
+tauri-plugin-opener = "2"
 # HTTPS from Rust (reqwest/rustls) checks certificates with Android's own trust store; the
 # verifier needs the JVM and app context once at startup (see lib.rs, init_tls).
 jni = { version = "0.22", default-features = false }

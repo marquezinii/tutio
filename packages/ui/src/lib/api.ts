@@ -124,6 +124,8 @@ export const api = {
   syncDeleteAccount: () => invoke<void>("sync_delete_account"),
   syncConfigure: (url: string, key: string) => invoke<SyncInfo>("sync_configure", { url, key }),
   appReady: (stage: string) => invoke<void>("app_ready", { stage }).catch(() => {}),
+  /** A web page in the system browser (the app's WebView can't open new windows). */
+  openLink: (url: string) => invoke<void>("open_link", { url }),
   updateCheck: () =>
     invoke<{ version: string; currentVersion: string; notes?: string | null } | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),
@@ -205,6 +207,7 @@ export const api = {
       value: typeof value === "boolean" ? (value ? "yes" : "no") : String(value),
     }),
   playerStop: () => invoke<void>("player_stop"),
-  deviceInsets: () => invoke<{ top: number; bottom: number }>("device_insets"),
+  deviceInsets: () =>
+    invoke<{ top: number; bottom: number; left?: number; right?: number }>("device_insets"),
   torrentStats: () => invoke<Record<string, unknown> | null>("torrent_stats"),
 };

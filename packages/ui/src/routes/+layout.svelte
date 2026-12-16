@@ -9,7 +9,7 @@
   import { isAndroid, isMobile } from "$lib/platform";
   import UpdateDialog from "$lib/components/UpdateDialog.svelte";
   import Welcome from "$lib/components/Welcome.svelte";
-  import { api, listen } from "$lib/api";
+  import { api, inTauri, listen } from "$lib/api";
   import { setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
   import { startupCheck } from "$lib/updater.svelte";
@@ -62,11 +62,25 @@
   }
 
   if (isMobile && typeof document !== "undefined") document.documentElement.classList.add("mobile");
+
+  // Links meant for a new window (terms, GitHub) go to the system browser: the Android
+  // WebView ignores target="_blank", and on Windows it would open a bare WebView window.
+  function openOutside(e: MouseEvent) {
+    if (!inTauri || e.defaultPrevented) return;
+    const a = (e.target as Element | null)?.closest?.("a[target=_blank]") as HTMLAnchorElement | null;
+    if (!a || !a.href.startsWith("https://")) return;
+    e.preventDefault();
+    api.openLink(a.href).catch(() => {});
+  }
+  if (typeof document !== "undefined") document.addEventListener("click", openOutside);
   // Edge to edge on Android: the system bars' real sizes (the page can reload, so ask each time).
   if (isAndroid) {
-    api.deviceInsets().then(({ top, bottom }) => {
-      document.documentElement.style.setProperty("--safe-top", `${top}px`);
-      document.documentElement.style.setProperty("--safe-bottom", `${bottom}px`);
+    api.deviceInsets().then(({ top, bottom, left = 0, right = 0 }) => {
+      const css = document.documentElement.style;
+      css.setProperty("--safe-top", `${top}px`);
+      css.setProperty("--safe-bottom", `${bottom}px`);
+      css.setProperty("--safe-left", `${left}px`);
+      css.setProperty("--safe-right", `${right}px`);
     }).catch(() => {});
   }
 
