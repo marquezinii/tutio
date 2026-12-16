@@ -1,8 +1,8 @@
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{OnceCell, RwLock};
+use tokio::sync::RwLock;
 use tutio_core::store::DEFAULT_PROFILE;
 use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store};
 use tutio_stream::StreamEngine;
@@ -16,7 +16,13 @@ pub struct AppState {
     pub addons: RwLock<Vec<Addon>>,
     /// Whose library, progress and seen marks are in use.
     pub profile: Mutex<i64>,
-    pub engine: OnceCell<StreamEngine>,
+    /// The torrent engine, started on the first torrent. Taken out by [`stop_engine`]
+    /// (exit, an update about to install): the next torrent starts a fresh one.
+    ///
+    /// [`stop_engine`]: Self::stop_engine
+    engine: Mutex<Option<Arc<StreamEngine>>>,
+    /// Held while an engine starts, so two first plays don't start two.
+    engine_start: tokio::sync::Mutex<()>,
     pub player: Mutex<Option<SharedPlayer>>,
     /// The app's own player (libmpv, Media3...), built on first playback.
     new_player: NewPlayer,
@@ -107,7 +113,8 @@ impl AppState {
             client: AddonClient::default(),
             addons: RwLock::new(addons),
             profile: Mutex::new(profile),
-            engine: OnceCell::new(),
+            engine: Default::default(),
+            engine_start: Default::default(),
             player: Mutex::new(None),
             cloud: Mutex::new(cloud),
             sync_session: Mutex::new(session),
@@ -271,10 +278,29 @@ impl AppState {
         Ok(addon)
     }
 
-    pub async fn engine(&self) -> anyhow::Result<&StreamEngine> {
-        self.engine
-            .get_or_try_init(|| StreamEngine::start(&self.cache_dir))
-            .await
+    /// The torrent engine, started if none is running.
+    pub async fn engine(&self) -> anyhow::Result<Arc<StreamEngine>> {
+        let _starting = self.engine_start.lock().await;
+        if let Some(engine) = self.running_engine() {
+            return Ok(engine);
+        }
+        let engine = Arc::new(StreamEngine::start(&self.cache_dir).await?);
+        *self.engine.lock().unwrap() = Some(engine.clone());
+        Ok(engine)
+    }
+
+    /// The torrent engine if one is running (nothing to close or report otherwise).
+    pub fn running_engine(&self) -> Option<Arc<StreamEngine>> {
+        self.engine.lock().unwrap().clone()
+    }
+
+    /// Stop every torrent and drop their cache. A later torrent starts a new engine, so the
+    /// app keeps working when an update that stopped it fails to install.
+    pub async fn stop_engine(&self) {
+        let engine = self.engine.lock().unwrap().take();
+        if let Some(engine) = engine {
+            engine.shutdown().await;
+        }
     }
 
     /// The player is created lazily on first playback.

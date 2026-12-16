@@ -197,9 +197,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                 }
                 // Tutio streams, it does not archive: drop torrents and their cache on exit.
                 let state = app.state::<state::AppState>();
-                if let Some(engine) = state.engine.get() {
-                    tauri::async_runtime::block_on(engine.shutdown());
-                }
+                tauri::async_runtime::block_on(state.stop_engine());
             }
         });
 }

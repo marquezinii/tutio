@@ -906,7 +906,7 @@ pub struct PlaybackInfo {
 
 async fn release_torrent(state: &Shared<'_>) {
     let previous = state.active_torrent.lock().unwrap().take();
-    if let (Some(hash), Some(engine)) = (previous, state.engine.get())
+    if let (Some(hash), Some(engine)) = (previous, state.running_engine())
         && let Err(e) = engine.close(&hash).await
     {
         tracing::warn!(error = %e, "closing torrent failed");
@@ -1315,7 +1315,7 @@ pub async fn play(
         }
     };
     // Each open is matched by one close; the engine deletes a torrent nobody holds.
-    if let (Some(hash), Some(engine)) = (to_close, state.engine.get())
+    if let (Some(hash), Some(engine)) = (to_close, state.running_engine())
         && let Err(e) = engine.close(&hash).await
     {
         tracing::warn!(error = %e, "closing torrent failed");
@@ -1673,7 +1673,7 @@ pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
 #[tauri::command]
 pub fn torrent_stats(state: Shared<'_>) -> Option<serde_json::Value> {
     let hash = state.active_torrent.lock().unwrap().clone()?;
-    state.engine.get()?.stats(&hash)
+    state.running_engine()?.stats(&hash)
 }
 
 // ---- cloud sync -----------------------------------------------------------------

@@ -105,9 +105,9 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
     if let Some(player) = player {
         let _ = player.command(&["stop"]);
     }
-    if let Some(engine) = state.engine.get() {
-        engine.shutdown().await;
-    }
+    // The engine is taken out, not just stopped: if the install fails, the next torrent
+    // starts a new one.
+    state.stop_engine().await;
     if let Err(e) = update.install(bytes) {
         // Offered again, so Install can be tried once more without a new check.
         pending.set(Some(update));

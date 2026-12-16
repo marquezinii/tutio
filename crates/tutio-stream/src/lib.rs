@@ -158,7 +158,45 @@ pub struct StreamEngine {
     server: tokio::task::JoinHandle<()>,
     /// How many `open` calls hold each torrent (by info hash): one attempt closing a torrent
     /// must not pull it from under another one playing the same pack.
-    holders: Mutex<HashMap<String, usize>>,
+    holders: Mutex<Holders>,
+}
+
+/// Who holds each torrent (by info hash), and which ones a close is deleting right now.
+#[derive(Default)]
+struct Holders {
+    count: HashMap<String, usize>,
+    closing: HashSet<String>,
+}
+
+impl Holders {
+    /// Take a hold; false while a close is still deleting this torrent (try again shortly).
+    fn hold(&mut self, key: &str) -> bool {
+        if self.closing.contains(key) {
+            return false;
+        }
+        *self.count.entry(key.to_owned()).or_default() += 1;
+        true
+    }
+
+    /// Let go of a hold. True when nothing holds the torrent any more: the caller deletes it,
+    /// then calls [`closed`](Self::closed); opens of the same torrent wait until then.
+    fn release(&mut self, key: &str) -> bool {
+        match self.count.get_mut(key) {
+            Some(n) if *n > 1 => {
+                *n -= 1;
+                false
+            }
+            _ => {
+                self.count.remove(key);
+                self.closing.insert(key.to_owned());
+                true
+            }
+        }
+    }
+
+    fn closed(&mut self, key: &str) {
+        self.closing.remove(key);
+    }
 }
 
 impl StreamEngine {
@@ -228,71 +266,99 @@ impl StreamEngine {
     /// Every successful call must be matched by one [`close`](Self::close).
     pub async fn open(&self, source: &TorrentSource, hint: &FileHint) -> Result<OpenedStream> {
         let session = &self.state.session;
+        // Held before the session is touched: a close of the same torrent that is still
+        // deleting it finishes first, so this open never gets a stream pulled away from it.
+        let wanted = source.info_hash().and_then(|h| Id20::from_str(&h).ok());
+        if let Some(id) = wanted {
+            self.hold(&id.as_string()).await;
+        }
         // A torrent already in the session (the next episode of the same pack) needs no new
         // metadata round trip.
-        let existing = source
-            .info_hash()
-            .and_then(|h| Id20::from_str(&h).ok())
-            .and_then(|id| session.get(TorrentIdOrHash::Hash(id)));
+        let existing = wanted.and_then(|id| session.get(TorrentIdOrHash::Hash(id)));
         let (handle, added) = match existing {
             Some(handle) => (handle, false),
-            None => {
-                // Resolving a magnet's metadata waits for peers; without a bound a dead
-                // torrent would leave the player spinning forever.
-                let response = tokio::time::timeout(
-                    METADATA_TIMEOUT,
-                    session.add_torrent(
-                        AddTorrent::from_url(source.to_magnet()),
-                        Some(AddTorrentOptions {
-                            paused: true,
-                            overwrite: true,
-                            ..Default::default()
-                        }),
-                    ),
-                )
-                .await
-                // Stable code the UI translates; the timeout is in the log line below.
-                .map_err(|_| {
-                    tracing::warn!(timeout = ?METADATA_TIMEOUT, "torrent metadata timed out");
-                    anyhow::anyhow!("no_peers")
-                })?
-                .context("adding torrent")?;
-                let added = matches!(response, librqbit::AddTorrentResponse::Added(..));
-                let handle = response
-                    .into_handle()
-                    .context("torrent was not added to the session")?;
-                (handle, added)
-            }
+            None => match self.add(source).await {
+                Ok(added) => added,
+                Err(e) => {
+                    if let Some(id) = wanted {
+                        self.let_go(&id.as_string(), None).await;
+                    }
+                    return Err(e);
+                }
+            },
         };
         let info_hash = handle.info_hash().as_string();
+        if wanted.is_none() {
+            self.hold(&info_hash).await;
+        }
         match self.prepare(&handle, source, hint).await {
-            Ok((file_idx, file_name, file_len)) => {
-                *self
-                    .holders
-                    .lock()
-                    .unwrap()
-                    .entry(info_hash.clone())
-                    .or_default() += 1;
-                Ok(OpenedStream {
-                    url: format!(
-                        "http://{}/{}/{}/{}",
-                        self.addr, self.state.token, info_hash, file_idx
-                    ),
-                    info_hash,
-                    file_idx,
-                    file_name,
-                    file_len,
-                })
-            }
+            Ok((file_idx, file_name, file_len)) => Ok(OpenedStream {
+                url: format!(
+                    "http://{}/{}/{}/{}",
+                    self.addr, self.state.token, info_hash, file_idx
+                ),
+                info_hash,
+                file_idx,
+                file_name,
+                file_len,
+            }),
             Err(e) => {
                 // Take out only what this call put in, and only if nobody else holds it.
-                let held = self.holders.lock().unwrap().contains_key(&info_hash);
-                if added && !held {
-                    session.delete(handle.id().into(), true).await.ok();
-                }
+                self.let_go(&info_hash, added.then_some(&handle)).await;
                 Err(e)
             }
         }
+    }
+
+    async fn add(&self, source: &TorrentSource) -> Result<(Arc<librqbit::ManagedTorrent>, bool)> {
+        // Resolving a magnet's metadata waits for peers; without a bound a dead torrent would
+        // leave the player spinning forever.
+        let response = tokio::time::timeout(
+            METADATA_TIMEOUT,
+            self.state.session.add_torrent(
+                AddTorrent::from_url(source.to_magnet()),
+                Some(AddTorrentOptions {
+                    paused: true,
+                    overwrite: true,
+                    ..Default::default()
+                }),
+            ),
+        )
+        .await
+        // Stable code the UI translates; the timeout is in the log line below.
+        .map_err(|_| {
+            tracing::warn!(timeout = ?METADATA_TIMEOUT, "torrent metadata timed out");
+            anyhow::anyhow!("no_peers")
+        })?
+        .context("adding torrent")?;
+        let added = matches!(response, librqbit::AddTorrentResponse::Added(..));
+        let handle = response
+            .into_handle()
+            .context("torrent was not added to the session")?;
+        Ok((handle, added))
+    }
+
+    /// Wait until no close of this torrent is still deleting it, then hold it.
+    async fn hold(&self, key: &str) {
+        while !self.holders.lock().unwrap().hold(key) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Drop the hold of an open that failed. The torrent goes only when this call added it
+    /// and nothing else holds it.
+    async fn let_go(&self, key: &str, added: Option<&Arc<librqbit::ManagedTorrent>>) {
+        if !self.holders.lock().unwrap().release(key) {
+            return;
+        }
+        if let Some(handle) = added {
+            self.state
+                .session
+                .delete(handle.id().into(), true)
+                .await
+                .ok();
+        }
+        self.holders.lock().unwrap().closed(key);
     }
 
     async fn prepare(
@@ -349,21 +415,17 @@ impl StreamEngine {
     /// nothing holds it.
     pub async fn close(&self, info_hash: &str) -> Result<()> {
         let id = Id20::from_str(info_hash).context("invalid info hash")?;
-        let key = info_hash.to_ascii_lowercase();
-        {
-            let mut holders = self.holders.lock().unwrap();
-            if let Some(n) = holders.get_mut(&key) {
-                *n -= 1;
-                if *n > 0 {
-                    return Ok(());
-                }
-                holders.remove(&key);
-            }
+        let key = id.as_string();
+        if !self.holders.lock().unwrap().release(&key) {
+            return Ok(());
         }
-        self.state
+        let result = self
+            .state
             .session
             .delete(TorrentIdOrHash::Hash(id), true)
-            .await
+            .await;
+        self.holders.lock().unwrap().closed(&key);
+        result
     }
 
     /// Stop every torrent and the HTTP server, then delete the cache. Called on app exit.
@@ -670,6 +732,24 @@ async fn stream_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A close that started (it will delete the torrent) and an open of the same torrent
+    /// arriving meanwhile: the open waits for the delete to finish and then holds a fresh
+    /// copy, instead of getting a stream the delete pulls away a moment later.
+    #[test]
+    fn open_while_closing_keeps_the_new_holder() {
+        let mut h = Holders::default();
+        assert!(h.hold("abc"));
+        assert!(h.hold("abc"));
+        assert!(!h.release("abc"), "another attempt still holds it");
+        assert!(h.release("abc"), "the last one deletes it");
+        assert!(!h.hold("abc"), "an open during the delete waits");
+        h.closed("abc");
+        assert!(h.hold("abc"));
+        assert!(h.release("abc"));
+        // A torrent nobody held (left over) is deleted by its close, as before.
+        assert!(h.release("def"));
+    }
 
     #[test]
     fn keeps_a_reserve_free() {
