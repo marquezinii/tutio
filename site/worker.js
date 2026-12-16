@@ -49,10 +49,6 @@ async function fileUrl(res, pick) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.hostname.startsWith("www.")) {
-      url.hostname = url.hostname.slice(4);
-      return Response.redirect(url.toString(), 301);
-    }
     // "/download/" and "/download" are the same page.
     const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : url.pathname;
     if (path === "/latest.json" || path === "/latest-android.json") {

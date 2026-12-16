@@ -10,8 +10,9 @@
     "run_worker_first": ["/download", "/download/android", "/latest.json", "/latest-android.json"]
   },
   "observability": { "enabled": true },
-  // tutio.online and www (which redirects to it). The workers.dev address stays off: its
-  // subdomain is the account's name.
+  // tutio.online and www. www redirects to tutio.online through a redirect rule on the zone,
+  // since static pages are served before the Worker runs. The workers.dev address stays off:
+  // its subdomain is the account's name.
   "routes": [
     { "pattern": "tutio.online", "custom_domain": true },
     { "pattern": "www.tutio.online", "custom_domain": true }
