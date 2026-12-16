@@ -93,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - run: node --test scripts/
+      - run: node --test "scripts/*.test.mjs"
       - run: node site/build.mjs
       # actionlint at a fixed version, checked against its published SHA-256 before it runs.
       - name: actionlint
