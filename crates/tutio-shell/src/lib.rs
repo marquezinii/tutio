@@ -50,6 +50,7 @@ fn install_tls_provider() {
 pub fn init_logging() {
     STARTED.get_or_init(Instant::now);
     install_tls_provider();
+    report_panics();
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("TUTIO_LOG")
@@ -58,26 +59,67 @@ pub fn init_logging() {
         .try_init();
 }
 
+/// logcat priorities (android/log.h).
+#[cfg(target_os = "android")]
+pub(crate) const LOG_INFO: i32 = 4;
+#[cfg(target_os = "android")]
+const LOG_ERROR: i32 = 6;
+
+/// One line in logcat, tag `Tutio`: stderr goes nowhere on Android.
+#[cfg(target_os = "android")]
+pub(crate) fn logcat(priority: i32, line: &str) {
+    use std::ffi::{CString, c_char, c_int};
+    #[link(name = "log")]
+    unsafe extern "C" {
+        fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+    if let Ok(text) = CString::new(line.replace('\0', " ")) {
+        // SAFETY: both pointers are NUL-terminated strings that outlive the call.
+        unsafe { __android_log_write(priority, c"Tutio".as_ptr(), text.as_ptr()) };
+    }
+}
+
+/// A panic aborts the process (panic = "abort"): leave a trace of it first, in the log and,
+/// on Windows, in a message box, instead of the app just vanishing.
+fn report_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(%info, "Tutio stopped on an internal error");
+        #[cfg(target_os = "android")]
+        logcat(
+            LOG_ERROR,
+            &format!("Tutio stopped on an internal error: {info}"),
+        );
+        #[cfg(windows)]
+        message_box(&format!("Tutio stopped on an internal error.\n\n{info}"));
+        default(info);
+    }));
+}
+
+#[cfg(windows)]
+fn message_box(text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide("Tutio"));
+    // SAFETY: both are NUL-terminated UTF-16 strings that outlive the call; no owner window.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
+}
+
 /// The app could not start (its data folder can't be opened, ...): say so instead of
 /// vanishing without a word, which is what a panic does in a windowed app.
 fn fatal_start(error: &dyn std::fmt::Display) -> ! {
     tracing::error!(%error, "Tutio could not start");
+    #[cfg(target_os = "android")]
+    logcat(LOG_ERROR, &format!("Tutio could not start: {error}"));
     #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-        let text = wide(&format!("Tutio couldn't start.\n\n{error}"));
-        let title = wide("Tutio");
-        // SAFETY: both are NUL-terminated UTF-16 strings that outlive the call; no owner window.
-        unsafe {
-            MessageBoxW(
-                std::ptr::null_mut(),
-                text.as_ptr(),
-                title.as_ptr(),
-                MB_OK | MB_ICONERROR,
-            )
-        };
-    }
+    message_box(&format!("Tutio couldn't start.\n\n{error}"));
     std::process::exit(1)
 }
 
@@ -157,7 +199,9 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         .setup(move |app| {
             on_start(app.handle());
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");
-            let state = state::AppState::init(app.handle(), new_player)?;
+            // Not `?`: an Err from setup becomes a panic inside Tauri, and the app would vanish.
+            let state =
+                state::AppState::init(app.handle(), new_player).unwrap_or_else(|e| fatal_start(&e));
             app.manage(state);
             // Background sync: shortly after launch, then every two minutes while signed in.
             let handle = app.handle().clone();

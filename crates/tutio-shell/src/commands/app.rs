@@ -24,7 +24,7 @@ pub fn app_ready(stage: String) {
     tracing::info!(%stage, ms, "startup");
     // stderr goes nowhere on Android: scripts/android-measure.ps1 reads this from logcat.
     #[cfg(target_os = "android")]
-    logcat(&format!("startup stage={stage} ms={ms}"));
+    crate::logcat(crate::LOG_INFO, &format!("startup stage={stage} ms={ms}"));
     if let Some(path) = std::env::var_os("TUTIO_TRACE_STARTUP") {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -34,20 +34,5 @@ pub fn app_ready(stage: String) {
         {
             let _ = writeln!(f, "{stage} {ms}");
         }
-    }
-}
-
-/// One info line in logcat, tag `Tutio`.
-#[cfg(target_os = "android")]
-fn logcat(line: &str) {
-    use std::ffi::{CString, c_char, c_int};
-    #[link(name = "log")]
-    unsafe extern "C" {
-        fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
-    }
-    const INFO: c_int = 4;
-    if let Ok(text) = CString::new(line) {
-        // SAFETY: both pointers are NUL-terminated strings that outlive the call.
-        unsafe { __android_log_write(INFO, c"Tutio".as_ptr(), text.as_ptr()) };
     }
 }
