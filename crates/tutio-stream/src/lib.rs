@@ -409,7 +409,8 @@ fn is_video(name: &str) -> bool {
         .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Whether a (lowercase) file name carries this episode: `s01e02`, `s1.e2`, `1x02`.
+/// Whether a (lowercase) file name carries this episode: `s01e02`, `s1.e2`, `1x02`, and files
+/// holding several episodes (`s01e02e03`, `s01e02-e03`, `s01e02-03`).
 fn names_episode(name: &str, season: u32, episode: u32) -> bool {
     let b = name.as_bytes();
     // A run of 1 to 4 digits starting at `from`: its value and where it ends.
@@ -435,14 +436,27 @@ fn names_episode(name: &str, season: u32, episode: u32) -> bool {
             if j < b.len() && matches!(b[j], b'.' | b' ' | b'_' | b'-') {
                 j += 1;
             }
-            if s == season
-                && j < b.len()
-                && b[j] == b'e'
-                && let Some((e, k)) = number(j + 1)
-                && e == episode
-                && ends_word(k)
-            {
-                return true;
+            if s == season && j < b.len() && b[j] == b'e' {
+                let mut k = j + 1;
+                let mut found = false;
+                while let Some((e, end)) = number(k) {
+                    found |= e == episode;
+                    if found && ends_word(end) {
+                        return true;
+                    }
+                    // Another episode of the same file: `e03`, `-e03` or `-03`.
+                    let mut next = end;
+                    if next < b.len() && b[next] == b'-' {
+                        next += 1;
+                    }
+                    if next < b.len() && b[next] == b'e' {
+                        next += 1;
+                    }
+                    if next == end {
+                        break;
+                    }
+                    k = next;
+                }
             }
         }
         // NxNN
@@ -731,6 +745,15 @@ mod tests {
         assert!(!names_episode("show.s01e12.mkv", 1, 2));
         assert!(!names_episode("1080x720.mkv", 1080, 72));
         assert!(!names_episode("seasons01e02.mkv", 1, 2));
+        // One file, two episodes: either one finds it.
+        assert!(names_episode("show.s01e02e03.mkv", 1, 2));
+        assert!(names_episode("show.s01e02e03.mkv", 1, 3));
+        assert!(names_episode("show.s01e02-e03.mkv", 1, 3));
+        assert!(names_episode("show.s01e02-03.1080p.mkv", 1, 3));
+        assert!(!names_episode("show.s01e02e03.mkv", 1, 4));
+        // A quality after a dash is not an episode.
+        assert!(names_episode("show.s01e02-1080p.mkv", 1, 2));
+        assert!(!names_episode("show.s01e02-1080p.mkv", 1, 1080));
     }
 
     #[test]
