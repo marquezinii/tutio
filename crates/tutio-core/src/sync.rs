@@ -1772,7 +1772,50 @@ mod tests {
         b.settle_owner().unwrap();
         let on_b = b.owner_profile_id().unwrap().unwrap();
         assert_eq!(b.uid_for_test(on_b), owner);
-        assert_ne!(on_b, b.profiles().unwrap().iter().map(|p| p.id).min().unwrap());
+        assert_ne!(
+            on_b,
+            b.profiles().unwrap().iter().map(|p| p.id).min().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_device_with_a_slow_clock_still_wins_with_newer_changes() {
+        let st = Store::open_in_memory().unwrap();
+        let ahead = now() + 3_600; // written by a device whose clock runs an hour ahead
+        let uid = st.uid_for_test(DEFAULT_PROFILE);
+        st.apply_library(&[LibraryRow {
+            profile_uid: uid.clone(),
+            meta_id: "tt1".into(),
+            meta_type: "movie".into(),
+            name: "One".into(),
+            poster: None,
+            added_at: ahead,
+            updated_at: ahead,
+            deleted: false,
+        }])
+        .unwrap();
+        st.apply_addons(&[]).unwrap();
+        // Removing it here is dated after the row, not at this device's (earlier) "now".
+        st.remove_from_library(DEFAULT_PROFILE, "tt1").unwrap();
+        let out = st.outbox().unwrap();
+        assert!(out.library[0].deleted && out.library[0].updated_at > ahead);
+        // Added back: dated after the removal.
+        st.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "One", None)
+            .unwrap();
+        let back = st.outbox().unwrap().library;
+        assert!(back.iter().all(|r| !r.deleted && r.updated_at > ahead + 1));
+
+        // Two edits within one second: the second gets a newer date, so marking the first as
+        // pushed can't swallow it.
+        st.update_profile(DEFAULT_PROFILE, "A", "#000000", None)
+            .unwrap();
+        let first = st.outbox().unwrap();
+        st.update_profile(DEFAULT_PROFILE, "B", "#000000", None)
+            .unwrap();
+        st.mark_pushed(&first).unwrap();
+        let left = st.outbox().unwrap().profiles;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "B");
     }
 
     #[test]

@@ -166,6 +166,12 @@ pub fn is_device_secret(key: &str) -> bool {
 
 pub const MAX_PROFILES: usize = 8;
 
+/// The date of a local change: now, but always after the version it replaces (`previous`),
+/// so a device whose clock runs behind still wins with the newer change.
+fn stamp(previous: Option<i64>) -> i64 {
+    previous.map_or(now(), |at| now().max(at.saturating_add(1)))
+}
+
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -321,11 +327,57 @@ impl Store {
         Ok(Self { conn })
     }
 
+    /// Record a deletion. Call it before deleting the row: the deletion is dated after the
+    /// row's own date even when this device's clock runs behind the one that wrote the row,
+    /// or the cloud (last writer wins) would keep the row.
     fn tombstone(&self, profile: i64, kind: &str, key: &str) -> Result<()> {
+        let row_at: Option<i64> = match kind {
+            "profile" => self
+                .conn
+                .query_row(
+                    "SELECT updated_at FROM profiles WHERE uid = ?1",
+                    [key],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            "addon" => self
+                .conn
+                .query_row(
+                    "SELECT updated_at FROM addons WHERE transport_url = ?1",
+                    [key],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            "library" => self
+                .conn
+                .query_row(
+                    "SELECT updated_at FROM library WHERE profile_id = ?1 AND meta_id = ?2",
+                    params![profile, key],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            "progress" => self
+                .conn
+                .query_row(
+                    "SELECT updated_at FROM progress WHERE profile_id = ?1 AND video_id = ?2",
+                    params![profile, key],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            "watched" => self
+                .conn
+                .query_row(
+                    "SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?2",
+                    params![profile, key],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            _ => None,
+        };
         self.conn.execute(
             "INSERT INTO tombstones (profile_id, kind, item_key, deleted_at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT DO UPDATE SET deleted_at = excluded.deleted_at, dirty = 1",
-            params![profile, kind, key, now()],
+             ON CONFLICT DO UPDATE SET deleted_at = MAX(excluded.deleted_at, deleted_at + 1), dirty = 1",
+            params![profile, kind, key, stamp(row_at)],
         )?;
         Ok(())
     }
@@ -390,7 +442,8 @@ impl Store {
             return Err(Error::Invalid("profile name is empty".into()));
         }
         self.conn.execute(
-            "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4, updated_at = ?5, dirty = 1
+            "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4,
+               updated_at = MAX(?5, updated_at + 1), dirty = 1
              WHERE id = ?1",
             params![id, name, color, avatar, now()],
         )?;
@@ -452,7 +505,8 @@ impl Store {
         self.conn.execute(
             "INSERT INTO addons (transport_url, position, manifest, enabled, updated_at)
              VALUES (?1, (SELECT COALESCE(MAX(position) + 1, 0) FROM addons), ?2, ?3,
-                     strftime('%s','now'))
+                     MAX(strftime('%s','now'), COALESCE((SELECT deleted_at + 1 FROM tombstones
+                       WHERE profile_id = 0 AND kind = 'addon' AND item_key = ?1), 0)))
              ON CONFLICT(transport_url) DO UPDATE SET manifest = excluded.manifest",
             params![addon.transport_url, manifest, addon.enabled],
         )?;
@@ -471,16 +525,18 @@ impl Store {
     }
 
     pub fn remove_addon(&self, transport_url: &str) -> Result<()> {
+        self.tombstone(0, "addon", transport_url)?;
         self.conn.execute(
             "DELETE FROM addons WHERE transport_url = ?1",
             [transport_url],
         )?;
-        self.tombstone(0, "addon", transport_url)
+        Ok(())
     }
 
     pub fn set_addon_enabled(&self, transport_url: &str, enabled: bool) -> Result<()> {
         self.conn.execute(
-            "UPDATE addons SET enabled = ?2, updated_at = strftime('%s','now'), dirty = 1
+            "UPDATE addons SET enabled = ?2,
+               updated_at = MAX(strftime('%s','now'), updated_at + 1), dirty = 1
              WHERE transport_url = ?1",
             params![transport_url, enabled],
         )?;
@@ -493,7 +549,8 @@ impl Store {
         tx.execute("UPDATE addons SET position = position + 100000", [])?;
         for (i, url) in ordered.iter().enumerate() {
             tx.execute(
-                "UPDATE addons SET position = ?2, updated_at = strftime('%s','now'), dirty = 1
+                "UPDATE addons SET position = ?2,
+                   updated_at = MAX(strftime('%s','now'), updated_at + 1), dirty = 1
                  WHERE transport_url = ?1",
                 params![url, i as i64],
             )?;
@@ -549,10 +606,11 @@ impl Store {
         };
         self.conn.execute(
             "INSERT INTO library (profile_id, meta_id, meta_type, name, poster, added_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, MAX(?7, COALESCE((SELECT deleted_at + 1 FROM tombstones
+               WHERE profile_id = ?1 AND kind = 'library' AND item_key = ?2), 0)))
              ON CONFLICT(profile_id, meta_id) DO UPDATE SET
                name = excluded.name, poster = COALESCE(excluded.poster, poster),
-               updated_at = excluded.updated_at, dirty = 1",
+               updated_at = MAX(excluded.updated_at, updated_at + 1), dirty = 1",
             params![
                 profile,
                 item.meta_id,
@@ -567,11 +625,12 @@ impl Store {
     }
 
     pub fn remove_from_library(&self, profile: i64, meta_id: &str) -> Result<()> {
+        self.tombstone(profile, "library", meta_id)?;
         self.conn.execute(
             "DELETE FROM library WHERE profile_id = ?1 AND meta_id = ?2",
             params![profile, meta_id],
         )?;
-        self.tombstone(profile, "library", meta_id)
+        Ok(())
     }
 
     // ---- progress -----------------------------------------------------------
@@ -587,14 +646,16 @@ impl Store {
             "INSERT INTO progress
                (profile_id, video_id, meta_id, meta_type, name, poster, background,
                 position_secs, duration_secs, updated_at, stream)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+                     MAX(?10, COALESCE((SELECT deleted_at + 1 FROM tombstones
+                       WHERE profile_id = ?1 AND kind = 'progress' AND item_key = ?2), 0)), ?11)
              ON CONFLICT(profile_id, video_id) DO UPDATE SET
                background    = COALESCE(excluded.background, background),
                stream        = COALESCE(excluded.stream, stream),
                poster        = COALESCE(excluded.poster, poster),
                position_secs = excluded.position_secs,
                duration_secs = excluded.duration_secs,
-               updated_at    = excluded.updated_at,
+               updated_at    = MAX(excluded.updated_at, updated_at + 1),
                dirty         = 1",
             params![
                 profile,
@@ -670,13 +731,13 @@ impl Store {
             stmt.query_map(params![profile, meta_id], |r| r.get(0))?
                 .collect::<Result<_, _>>()?
         };
+        for v in videos {
+            self.tombstone(profile, "progress", &v)?;
+        }
         self.conn.execute(
             "DELETE FROM progress WHERE profile_id = ?1 AND meta_id = ?2",
             params![profile, meta_id],
         )?;
-        for v in videos {
-            self.tombstone(profile, "progress", &v)?;
-        }
         Ok(())
     }
 
@@ -700,7 +761,8 @@ impl Store {
         };
         self.conn.execute(
             "INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             VALUES (?1, ?2, ?3, ?4, ?5, MAX(?6, COALESCE((SELECT deleted_at + 1 FROM tombstones
+               WHERE profile_id = ?1 AND kind = 'watched' AND item_key = ?2), 0)))
              ON CONFLICT(profile_id, item_id) DO UPDATE SET
                marked_at = MAX(marked_at, excluded.marked_at), dirty = 1",
             params![
@@ -716,11 +778,12 @@ impl Store {
     }
 
     pub fn unset_watched(&self, profile: i64, item_id: &str) -> Result<()> {
+        self.tombstone(profile, "watched", item_id)?;
         self.conn.execute(
             "DELETE FROM watched WHERE profile_id = ?1 AND item_id = ?2",
             params![profile, item_id],
         )?;
-        self.tombstone(profile, "watched", item_id)
+        Ok(())
     }
 
     /// Seen marks for one title (the title itself and any of its episodes).
@@ -929,7 +992,9 @@ impl Store {
         self.conn.execute(
             "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-               updated_at = excluded.updated_at, dirty = excluded.dirty",
+               updated_at = CASE WHEN excluded.dirty
+                 THEN MAX(excluded.updated_at, settings.updated_at + 1) ELSE 0 END,
+               dirty = excluded.dirty",
             rusqlite::params![key, value, if account { now() } else { 0 }, account],
         )?;
         Ok(())
