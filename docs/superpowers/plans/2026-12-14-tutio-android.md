@@ -1,5 +1,10 @@
 # Tutio Android Implementation Plan
 
+> **Status (2026-12-16): done, kept as history.** The Android app shipped, but not with this plan's
+> layout: there is no `apps/tutio`. Windows lives in `apps/desktop`, Android in `apps/android`, and the
+> commands both share in `crates/tutio-shell`. The checkboxes below were never ticked. Do not execute
+> this plan; the current one is `docs/superpowers/plans/2026-12-16-fase-1-fundacoes.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Ship Tutio as a signed arm64 APK for Android phones, built from the same Tauri app as Windows, with shared sync and a free self-updating distribution.

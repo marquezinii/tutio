@@ -33,3 +33,16 @@ pnpm android:build                                 # arm64 APK for phones
 ```
 
 Debugging the page: open `chrome://inspect` with the phone connected; the app's WebView is listed.
+
+## Gotchas
+
+- A debug APK is about 1 GB (the Rust library isn't stripped). For a realistic size, strip the
+  `.so` and re-sign with the debug keystore, or build a release.
+- If the APK balloons, look for stale libraries in `src-tauri/gen/android/app/src/main/jniLibs/`
+  (one from before the monorepo split, `libtutio_desktop_lib.so`, was packed in by mistake once).
+- Driving a debug build from the computer: `adb forward tcp:9222
+  localabstract:webview_devtools_remote_<pid>`, then Chrome DevTools Protocol `Runtime.evaluate`
+  of `window.__TAURI_INTERNALS__.invoke(...)`. Release builds can't be driven this way: use taps,
+  screenshots or Maestro.
+- Emulator memory numbers are inflated (software GPU): measure on a real phone with
+  `scripts/android-measure.ps1`.

@@ -1,6 +1,10 @@
 # Tutio Android: documento de design
 
-Data: 2026-12-14 · Status: rascunho para aprovação do Felipe · Alvo: celulares Android (Samsung, Motorola etc.), Android 7+ (SDK 24), arm64 · Pacote: `app.tutio.android`
+Data: 2026-12-14 · Status: implementado e publicado (histórico; o estado atual está em `2026-12-16-diagnostico-proxima-fase-design.md`) · Alvo: celulares Android (Samsung, Motorola etc.), Android 7+ (SDK 24), arm64 · Pacote: `app.tutio.android`
+
+> **Nota (2026-12-16):** o código não seguiu o nome `apps/tutio` deste documento: o desktop ficou em
+> `apps/desktop` e o Android em `apps/android`, com os comandos comuns em `crates/tutio-shell`.
+> A medição de RAM e abertura num celular real continua pendente (fim deste documento).
 
 ## 1. Intenção
 
