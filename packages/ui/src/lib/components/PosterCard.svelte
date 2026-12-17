@@ -2,12 +2,23 @@
   import type { MetaPreview } from "$lib/types";
   import Icon from "./Icon.svelte";
   import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
+  import { HOLD_MS, localized, onVisible, request } from "$lib/localize.svelte";
 
   let { meta, href }: { meta: MetaPreview; href?: string } = $props();
   let loaded = $state(false);
   let failed = $state(false);
   let attempt = $state(0);
-  const sources = $derived(artCandidates(meta.poster, meta.id));
+  // In the app's language when there is an official version; the add-on's poster stays as the
+  // fallback. The art waits a moment for the answer so it doesn't switch under the eyes.
+  const loc = $derived(localized(meta));
+  let gaveUp = $state(false);
+  const hold = $derived(loc === undefined && !gaveUp);
+  const sources = $derived([...(loc?.poster ? [loc.poster] : []), ...artCandidates(meta.poster, meta.id)]);
+  const name = $derived(loc?.name ?? meta.name);
+  function shown() {
+    request(meta);
+    setTimeout(() => (gaveUp = true), HOLD_MS);
+  }
   function retry() {
     if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
     else failed = true;
@@ -17,9 +28,11 @@
   const link = $derived(href ?? `/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
-<a class="card" class:landscape href={link} title={meta.name}>
+<a class="card" class:landscape href={link} title={name} use:onVisible={shown}>
   <div class="art" class:skeleton={!loaded && !failed && sources.length > 0}>
-    {#if sources.length && !failed}
+    {#if hold}
+      <!-- Waiting for the title in the app's language (a few milliseconds when known). -->
+    {:else if sources.length && !failed}
       <img
         src={sources[attempt]}
         alt=""
@@ -30,7 +43,7 @@
         onerror={retry}
       />
     {:else}
-      <span class="fallback">{meta.name}</span>
+      <span class="fallback">{name}</span>
     {/if}
     {#if meta.imdbRating || year}
       <!-- Pointer hover: the rating and year rise over the artwork's foot. -->
@@ -40,7 +53,7 @@
       </div>
     {/if}
   </div>
-  <div class="name">{meta.name}</div>
+  <div class="name">{name}</div>
 </a>
 
 <style>

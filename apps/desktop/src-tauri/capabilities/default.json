@@ -37,6 +37,8 @@
     "allow-library-add",
     "allow-library-list",
     "allow-library-remove",
+    "allow-localize",
+    "allow-localize-available",
     "allow-meta",
     "allow-open-link",
     "allow-play",

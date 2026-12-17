@@ -2,7 +2,7 @@
 // (`pnpm dev` without Tauri). It talks to Cinemeta directly so screens can be designed
 // and reviewed with real artwork. Never bundled in production builds.
 import type { ArgsOf, CommandName, RetOf } from "./commands";
-import type { Addon, CatalogRef, ImportReport, LibraryItem, Manifest, MetaPreview, Profile, Progress, SyncInfo } from "./types";
+import type { Addon, CatalogRef, ImportReport, LibraryItem, Localized, Manifest, MetaPreview, Profile, Progress, SyncInfo } from "./types";
 
 const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
 const base = (u: string) => u.replace(/\/manifest\.json$/, "");
@@ -37,7 +37,20 @@ function board(list: Addon[]): CatalogRef[] {
   );
 }
 
-const normalize = (m: MetaPreview & { genre?: string[] }) => ({ ...m, genres: m.genres ?? m.genre ?? [] });
+const normalize = (m: MetaPreview & { genre?: string[]; moviedb_id?: string | number }) => ({
+  ...m,
+  genres: m.genres ?? m.genre ?? [],
+  moviedbId: m.moviedb_id != null ? String(m.moviedb_id) : null,
+});
+
+// The preview has no TMDB token: a fixed answer for one well-known title, so the localized
+// path (name, synopsis) can be seen in Portuguese. Everything else stays as Cinemeta sends it.
+const MOCK_L10N: Record<string, Localized> = {
+  "pt-BR|movie|tt0099785": {
+    name: "Esqueceram de Mim",
+    description: "Um garoto de oito anos é esquecido em casa pela família e precisa defendê-la de dois ladrões no Natal.",
+  },
+};
 
 // Commands that only make sense in the real app (players, files, accounts on a server).
 const desktopOnly = (cmd: string) => async (): Promise<never> => {
@@ -105,6 +118,8 @@ const handlers: Handlers = {
     const trailerStreams = trailers.map((x) => ({ ytId: (x.ytId as string) ?? null, title: (x.title as string) ?? null, sources: [], subtitles: [], behaviorHints: { notWebReady: false } }));
     return { ...normalize(m as unknown as MetaPreview), cast: list(m.cast), director: list(m.director), videos, trailerStreams };
   },
+  localize: ({ items, locale }) => items.map((i) => MOCK_L10N[`${locale}|${i.kind}|${i.id}`] ?? {}),
+  localize_available: () => true,
   open_link: ({ url }) => {
     window.open(url, "_blank", "noopener");
   },

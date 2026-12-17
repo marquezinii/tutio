@@ -4,8 +4,11 @@
   import { episodeOf, formatTime, resume } from "$lib/playback.svelte";
   import Icon from "./Icon.svelte";
   import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
+  import { localized, onVisible, request } from "$lib/localize.svelte";
 
   let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
+  const titled = $derived({ type: item.metaType, id: item.metaId });
+  const name = $derived(localized(titled)?.name ?? item.name);
   let failed = $state(false);
 
   const pct = $derived(Math.min(100, (item.positionSecs / item.durationSecs) * 100));
@@ -32,11 +35,11 @@
   );
 </script>
 
-<div class="wrap">
+<div class="wrap" use:onVisible={() => request(titled)}>
 <a
   class="card"
   {href}
-  title={item.name}
+  title={name}
   onclick={(e) => {
     // Netflix-style: one click resumes; without a saved source it opens the title page.
     if (resume(item)) e.preventDefault();
@@ -49,14 +52,14 @@
     <div class="shade"></div>
     <div class="play"><Icon name="tplay" size={22} fill /></div>
     <div class="meta">
-      <span class="title">{item.name}</span>
+      <span class="title">{name}</span>
       <span class="sub">{#if episode}<b>{episode}</b>{/if}{upNext ? t("resume.upNext") : t("resume.left", { time: formatTime(left) })}</span>
     </div>
     {#if !upNext}<div class="bar"><div style:transform={`scaleX(${pct / 100})`}></div></div>{/if}
   </div>
 </a>
 {#if onremove}
-  <button class="remove" onclick={onremove} aria-label={t("resume.remove", { name: item.name })} title={t("resume.removeShort")}>
+  <button class="remove" onclick={onremove} aria-label={t("resume.remove", { name })} title={t("resume.removeShort")}>
     <Icon name="close" size={14} />
   </button>
 {/if}

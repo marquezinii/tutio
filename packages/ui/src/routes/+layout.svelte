@@ -14,6 +14,7 @@
   import { loadSourcePrefs } from "$lib/playback.svelte";
   import { watchUpdates } from "$lib/updater.svelte";
   import { calm, loadUi } from "$lib/ui.svelte";
+  import { loadLocalize } from "$lib/localize.svelte";
 
   let { children } = $props();
 
@@ -142,6 +143,7 @@
     checkWelcome();
     loadSourcePrefs();
     loadUi();
+    loadLocalize();
     const offSync = listen("sync-changed", () => loadProfiles());
     // Leaving the app (Home on a phone, minimising on a PC) uploads where the person stopped, and
     // coming back pulls what other devices did meanwhile. Phones rarely get a clean exit: the

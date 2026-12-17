@@ -50,6 +50,12 @@ release is published; each GitHub release also lists every commit.
 - Title pages: a Trailer button (opens on YouTube) and a "More like this" row.
 - Search: popular titles show while the search box is empty.
 - Hovering a poster on the computer shows its rating and year.
+- Titles, synopses, posters and logos in the app's language when an official version exists
+  (from TMDB): "Esqueceram de Mim" instead of "Home Alone" in Portuguese. Without one, the
+  original stays. Your library and progress keep the original names, so other devices in
+  other languages are unaffected. Settings › Language turns it off.
+- "Who's watching?" and the welcome screen no longer open with a white frame around the first
+  button on the computer.
 - Android: the home highlight is a card you swipe sideways, with Movies, Series and
   Categories shortcuts under the top bar; the top bar hides while you scroll down; title pages
   have a full-width Play button with Library, Seen and Trailer underneath; posters are smaller,

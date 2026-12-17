@@ -9,6 +9,7 @@ pub mod error;
 pub mod import;
 pub mod store;
 pub mod sync;
+pub mod tmdb;
 pub mod types;
 
 pub use addon::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Resource};

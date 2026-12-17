@@ -1,0 +1,128 @@
+// Official titles, synopses, posters and logos in the app's language (TMDB, through the
+// backend), laid over the add-on's data only when drawing. What is stored and synced (library,
+// progress, seen marks) keeps the add-on's own names.
+//
+// Cards ask when they come into view; asks are gathered into one backend call every few
+// milliseconds. Answers are kept per language for the whole run (the backend keeps them a month).
+import { api } from "./api";
+import { locale } from "./i18n/index.svelte";
+import type { Localized, LocalizeItem } from "./types";
+import { ui } from "./ui.svelte";
+
+/** A title as the cards know it. */
+export interface Titled {
+  type: string;
+  id: string;
+  moviedbId?: string | null;
+}
+
+const BATCH = 40;
+const GATHER_MS = 24;
+
+/** Answers by `${locale}|${type}|${id}`: what changes, or null when nothing does. Absent = unknown. */
+const known = $state<Record<string, Localized | null>>({});
+let available = $state(false);
+const queue = new Map<string, LocalizeItem>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+/** Asks the backend once whether this build can localize (it has a TMDB token). */
+export async function loadLocalize() {
+  available = await api.localizeAvailable().catch(() => false);
+}
+
+/** This build can show official titles and art in the app's language. */
+export function canLocalize(): boolean {
+  return available;
+}
+
+/** Titles are being localized: the build can, the setting is on, the language isn't English. */
+export function localizing(): boolean {
+  return available && ui.localizedArt && !locale().toLowerCase().startsWith("en");
+}
+
+/** TMDB knows IMDb (`tt…`) and its own (`tmdb:…`) ids, for movies and series. */
+function supported(t: Titled): boolean {
+  if (t.type !== "movie" && t.type !== "series") return false;
+  return !!t.moviedbId || /^tt\d+$/.test(t.id) || /^tmdb:\d+/.test(t.id);
+}
+
+const keyOf = (t: Titled) => `${locale()}|${t.type}|${t.id}`;
+
+/**
+ * What to lay over a title: its localization, null when nothing changes (or localizing is off),
+ * undefined while the answer is on its way (cards keep their art back meanwhile, briefly).
+ */
+export function localized(t: Titled): Localized | null | undefined {
+  if (!localizing() || !supported(t)) return null;
+  const key = keyOf(t);
+  return key in known ? known[key] : undefined;
+}
+
+/** Asks for these titles (the ones about to show). Repeated asks cost nothing. */
+export function request(...titles: Titled[]) {
+  if (!localizing()) return;
+  for (const t of titles) {
+    if (!supported(t)) continue;
+    const key = keyOf(t);
+    if (key in known || queue.has(key)) continue;
+    queue.set(key, { kind: t.type, id: t.id, tmdbId: t.moviedbId ?? null });
+  }
+  if (queue.size && !timer) timer = setTimeout(flush, GATHER_MS);
+}
+
+async function flush() {
+  timer = undefined;
+  const batch = [...queue].slice(0, BATCH);
+  for (const [key] of batch) queue.delete(key);
+  if (queue.size) timer = setTimeout(flush, 0);
+  const lang = locale();
+  try {
+    const answers = await api.localize(
+      batch.map(([, item]) => item),
+      lang,
+    );
+    batch.forEach(([key], i) => {
+      const a = answers[i];
+      known[key] = a && (a.name || a.description || a.poster || a.logo) ? a : null;
+    });
+  } catch {
+    // Not now (offline, backend busy): the add-on's data for this run.
+    for (const [key] of batch) known[key] = null;
+  }
+}
+
+// ---- when a card comes into view ---------------------------------------------------------------
+
+const waiting = new WeakMap<Element, () => void>();
+let observer: IntersectionObserver | null = null;
+
+/** `use:onVisible={cb}`: calls `cb` once, the first time the element is near the screen. */
+export function onVisible(node: Element, cb: () => void) {
+  if (typeof IntersectionObserver === "undefined") {
+    cb();
+    return {};
+  }
+  observer ??= new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        observer?.unobserve(e.target);
+        const fire = waiting.get(e.target);
+        waiting.delete(e.target);
+        fire?.();
+      }
+    },
+    { rootMargin: "240px" },
+  );
+  waiting.set(node, cb);
+  observer.observe(node);
+  return {
+    destroy() {
+      observer?.unobserve(node);
+      waiting.delete(node);
+    },
+  };
+}
+
+/** How long a card holds its art back for an answer before showing the add-on's. */
+export const HOLD_MS = 1200;

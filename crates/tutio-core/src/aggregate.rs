@@ -315,6 +315,7 @@ mod tests {
             release_info: None,
             imdb_rating: None,
             genres: Vec::new(),
+            moviedb_id: None,
         };
         let ids: Vec<_> = unique(vec![m("a"), m("b"), m("a")])
             .into_iter()

@@ -531,4 +531,7 @@ export default {
   "settings.showTop10": "Mostrar fileiras Top 10",
   "settings.showTop10Hint": "Os dez filmes e séries mais populares, em ordem.",
   "detail.trailerFailed": "Não foi possível abrir o trailer.",
+  "settings.localizedArt": "Títulos e capas no seu idioma",
+  "settings.localizedArtHint": "Títulos, sinopses, pôsteres e logos oficiais do TMDB no idioma do app. Sem versão oficial, fica o original.",
+  "settings.tmdbNotice": "Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB.",
 } satisfies Messages;

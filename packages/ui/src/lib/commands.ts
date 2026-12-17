@@ -13,6 +13,8 @@ import type {
   ImportPreview,
   ImportReport,
   LibraryItem,
+  Localized,
+  LocalizeItem,
   Meta,
   MetaPreview,
   PlaybackInfo,
@@ -81,6 +83,8 @@ export type Commands = {
   source_stats_clear: Cmd<None, void>;
   streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
   search: Cmd<{ query: string }, SearchRow[]>;
+  localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
+  localize_available: Cmd<None, boolean>;
   profiles_list: Cmd<None, { profiles: Profile[]; active: number }>;
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
@@ -153,6 +157,8 @@ const names: { [K in CommandName]: true } = {
   source_stats_clear: true,
   streams: true,
   search: true,
+  localize: true,
+  localize_available: true,
   profiles_list: true,
   profile_create: true,
   profile_update: true,

@@ -14,6 +14,7 @@
   import { isAndroid, isMobile } from "$lib/platform";
   import { applyNow, checkNow, refreshUpdates, updates } from "$lib/updater.svelte";
   import { saveUi, ui, type PosterSize } from "$lib/ui.svelte";
+  import { canLocalize } from "$lib/localize.svelte";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
 
@@ -706,6 +707,13 @@
         <option value={l.code}>{l.label}</option>
       {/each}
     </select>
+    {#if canLocalize()}
+      <label class="switch spaced">
+        <input type="checkbox" checked={ui.localizedArt} onchange={(e) => saveUi({ localizedArt: e.currentTarget.checked })} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="row-name">{t("settings.localizedArt")}<small>{t("settings.localizedArtHint")}</small></span>
+      </label>
+    {/if}
   </section>
 
   <section id="atualizacoes">
@@ -786,6 +794,12 @@
       <h2>Tutio {version}</h2>
       <p>{t("settings.about")}</p>
       <p class="small">{t("settings.license")}</p>
+      {#if canLocalize()}
+        <!-- TMDB's terms ask apps using its API to say so, in these words. -->
+        <p class="small tmdb">
+          <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">TMDB</a> · {t("settings.tmdbNotice")}
+        </p>
+      {/if}
       <div class="row wrap links">
         <a class="btn small" href="https://github.com/marquezinii/tutio" target="_blank" rel="noreferrer">{t("settings.sourceCode")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>

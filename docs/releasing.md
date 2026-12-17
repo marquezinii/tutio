@@ -7,6 +7,12 @@
 > `release:android`, `release:tv` ou `sem-release` (entra na `main` sem publicar nada).
 > Ninguém cria tag nem roda `set-version` à mão.
 
+## Pending
+
+- **Add the `TUTIO_TMDB_TOKEN` secret** (see the table at the end) before the next release, so
+  the apps show titles and posters in the person's language. Without it they build and work as
+  before. Delete this section once it's done.
+
 ## The two branches
 
 | Branch | What it is | What GitHub does on every push |
@@ -112,6 +118,7 @@ release exists. Don't delete the broken release: its feed is what installed apps
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`) |
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key |
 | `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
+| `TUTIO_TMDB_TOKEN` | TMDB "API Read Access Token" (themoviedb.org › Settings › API) baked into the apps: official titles, synopses, posters and logos in the app's language. Without it the apps show the add-ons' data. Locally, set the same variable before `pnpm dev` / a build, or at run time, to try it |
 
 The keys themselves live outside the repository (the maintainer keeps them backed up). Losing
 the Windows key stops installed PCs from updating; losing the Android key means phones have to

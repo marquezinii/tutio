@@ -20,6 +20,8 @@ export interface UiPrefs {
   showMyList: boolean;
   /** Ranked "Top 10" rows with big numbers, from the popular movies and series. */
   showTop10: boolean;
+  /** Titles, synopses, posters and logos in the app's language when an official one exists. */
+  localizedArt: boolean;
 }
 
 const DEFAULTS: UiPrefs = {
@@ -31,6 +33,7 @@ const DEFAULTS: UiPrefs = {
   showGenres: true,
   showMyList: true,
   showTop10: true,
+  localizedArt: true,
 };
 
 export const ui = $state<UiPrefs>({ ...DEFAULTS });

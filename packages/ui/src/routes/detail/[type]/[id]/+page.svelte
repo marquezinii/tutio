@@ -3,6 +3,7 @@
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
   import { trailerLink } from "$lib/trailer";
+  import { HOLD_MS, localized, request } from "$lib/localize.svelte";
   import { FINISHED, hasSeasons, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "$lib/episodes";
   import { calm } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
@@ -282,6 +283,24 @@
   }
 
   const trailer = $derived(trailerLink(meta?.trailerStreams));
+
+  // Name, logo and synopsis in the app's language when official ones exist (display only:
+  // the library, progress and seen marks keep the add-on's name). The title waits a moment
+  // for the answer so the English logo doesn't flash first.
+  const loc = $derived(meta ? localized(meta) : null);
+  let locGaveUp = $state(false);
+  $effect(() => {
+    if (!meta) return;
+    request(meta);
+    locGaveUp = false;
+    const timer = setTimeout(() => (locGaveUp = true), HOLD_MS);
+    return () => clearTimeout(timer);
+  });
+  const holdTitle = $derived(loc === undefined && !locGaveUp);
+  const shownName = $derived(loc?.name ?? meta?.name ?? "");
+  // A translated title without a logo in that language is written out, not drawn in English.
+  const shownLogo = $derived(loc?.logo ?? (loc?.name ? null : meta?.logo));
+  const shownDesc = $derived(loc?.description ?? meta?.description);
   // Trailers open in YouTube (or the browser): the system app plays them best on every device.
   function openTrailer() {
     if (trailer) api.openLink(trailer).catch(() => notify(t("detail.trailerFailed")));
@@ -366,10 +385,12 @@
 
       <div class="copy">
         <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
-        {#if meta.logo && !logoFailed}
-          <img class="logo" src={meta.logo} alt={meta.name} onerror={() => (logoFailed = true)} />
+        {#if holdTitle}
+          <div class="logo-ph" aria-hidden="true"></div>
+        {:else if shownLogo && !logoFailed}
+          <img class="logo" src={shownLogo} alt={shownName} onerror={() => (logoFailed = true)} />
         {:else}
-          <h1>{meta.name}</h1>
+          <h1>{shownName}</h1>
         {/if}
         <div class="facts">
           {#if meta.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{meta.imdbRating}</span>{/if}
@@ -378,7 +399,7 @@
           <span class="kind">{typeLabelOne(type)}</span>
         </div>
         {#if meta.genres.length}<p class="genres">{meta.genres.slice(0, 4).map((g) => genreLabel(g, locale())).join(", ")}</p>{/if}
-        {#if meta.description}<p class="desc">{meta.description}</p>{/if}
+        {#if shownDesc}<p class="desc">{shownDesc}</p>{/if}
         <div class="actions">
           <div class="main-acts">
           {#if resumable}
@@ -640,6 +661,9 @@
     left: calc(var(--gutter) - 8px);
     background: rgba(13, 16, 25, 0.5);
     backdrop-filter: blur(12px);
+  }
+  .logo-ph {
+    height: 120px;
   }
   .logo {
     max-width: min(460px, 100%);

@@ -531,4 +531,7 @@ export default {
   "settings.showTop10": "Afficher les rangées Top 10",
   "settings.showTop10Hint": "Les dix films et séries les plus populaires, classés.",
   "detail.trailerFailed": "Impossible d'ouvrir la bande-annonce.",
+  "settings.localizedArt": "Titres et affiches dans ta langue",
+  "settings.localizedArtHint": "Titres, synopsis, affiches et logos officiels de TMDB dans la langue de l'app. Sans version officielle, l'original reste.",
+  "settings.tmdbNotice": "Ce produit utilise l'API TMDB, mais n'est ni approuvé ni certifié par TMDB.",
 } satisfies Messages;

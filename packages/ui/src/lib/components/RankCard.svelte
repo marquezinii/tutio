@@ -2,13 +2,22 @@
   import { t } from "$lib/i18n/index.svelte";
   import type { MetaPreview } from "$lib/types";
   import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
+  import { HOLD_MS, localized, onVisible, request } from "$lib/localize.svelte";
 
   /** A "Top 10" entry: a big outlined rank number with the poster tucked against it. */
   let { meta, rank }: { meta: MetaPreview; rank: number } = $props();
   let loaded = $state(false);
   let failed = $state(false);
   let attempt = $state(0);
-  const sources = $derived(artCandidates(meta.poster, meta.id));
+  const loc = $derived(localized(meta));
+  let gaveUp = $state(false);
+  const hold = $derived(loc === undefined && !gaveUp);
+  const sources = $derived([...(loc?.poster ? [loc.poster] : []), ...artCandidates(meta.poster, meta.id)]);
+  const name = $derived(loc?.name ?? meta.name);
+  function shown() {
+    request(meta);
+    setTimeout(() => (gaveUp = true), HOLD_MS);
+  }
   function retry() {
     if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
     else failed = true;
@@ -16,13 +25,15 @@
   const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
-<a class="card rank" class:wide={rank >= 10} href={link} title={meta.name} aria-label={t("home.rank", { n: rank, name: meta.name })}>
+<a class="card rank" class:wide={rank >= 10} href={link} title={name} aria-label={t("home.rank", { n: rank, name })} use:onVisible={shown}>
   <span class="n" aria-hidden="true">{rank}</span>
   <div class="art" class:skeleton={!loaded && !failed && sources.length > 0}>
-    {#if sources.length && !failed}
+    {#if hold}
+      <!-- Waiting for the title in the app's language. -->
+    {:else if sources.length && !failed}
       <img src={sources[attempt]} alt="" loading="lazy" decoding="async" class:visible={loaded} onload={() => (loaded = true)} onerror={retry} />
     {:else}
-      <span class="fallback">{meta.name}</span>
+      <span class="fallback">{name}</span>
     {/if}
   </div>
 </a>

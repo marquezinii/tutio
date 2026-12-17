@@ -19,6 +19,7 @@ import type {
   CatalogRef,
   DiscoverCatalog,
   LibraryItem,
+  LocalizeItem,
   Meta,
   MetaPreview,
   PlaybackInfo,
@@ -178,6 +179,9 @@ export const api = {
   addonsAccess: () => invoke("addons_editable"),
   search: (query: string) =>
     invoke("search", { query }),
+  /** Official titles and art in `locale` for these titles (TMDB), in order; null = ask later. */
+  localize: (items: LocalizeItem[], locale: string) => invoke("localize", { items, locale }),
+  localizeAvailable: () => invoke("localize_available"),
 
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),

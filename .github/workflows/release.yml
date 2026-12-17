@@ -234,6 +234,8 @@ jobs:
           # Official cloud-sync backend baked into the app (Supabase URL + publishable key).
           TUTIO_SUPABASE_URL: ${{ secrets.TUTIO_SUPABASE_URL }}
           TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
+          # Titles and art in the app's language (TMDB). Empty: the add-ons' data only.
+          TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
         run: pnpm --filter @tutio/desktop exec tauri build --ci
       - name: Upload installer and feed
         env:
@@ -266,6 +268,7 @@ jobs:
           key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
           supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
           supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
+          tmdb-token: ${{ secrets.TUTIO_TMDB_TOKEN }}
       - name: Upload APK and feed
         env:
           GH_TOKEN: ${{ github.token }}

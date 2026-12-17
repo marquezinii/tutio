@@ -46,6 +46,23 @@ export interface MetaPreview {
   releaseInfo?: string | null;
   imdbRating?: string | null;
   genres: string[];
+  /** TMDB's id, when the add-on sends it (Cinemeta does). */
+  moviedbId?: string | null;
+}
+
+/** A title's official name, synopsis, poster and logo in the app's language (TMDB). */
+export interface Localized {
+  name?: string | null;
+  description?: string | null;
+  poster?: string | null;
+  logo?: string | null;
+}
+
+/** One title to localize: its kind, id, and TMDB id when known. */
+export interface LocalizeItem {
+  kind: string;
+  id: string;
+  tmdbId?: string | null;
 }
 
 export interface Video {

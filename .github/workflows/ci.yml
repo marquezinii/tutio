@@ -228,6 +228,7 @@ jobs:
           key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
           supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
           supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
+          tmdb-token: ${{ secrets.TUTIO_TMDB_TOKEN }}
       # The mpv-to-Media3 translation is plain Rust, tested on the runner itself.
       - run: cargo test -p tutio-android
       - run: cargo fmt --all --check

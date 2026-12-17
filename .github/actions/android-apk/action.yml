@@ -23,6 +23,9 @@ inputs:
   supabase-key:
     description: Publishable key of that backend (secret TUTIO_SUPABASE_KEY).
     default: ""
+  tmdb-token:
+    description: TMDB API token for titles and art in the app's language (secret TUTIO_TMDB_TOKEN). Empty = add-on data only.
+    default: ""
 outputs:
   apk:
     description: Path of the built APK, renamed Tutio_<version>_arm64.apk.
@@ -87,6 +90,7 @@ runs:
         NDK_HOME: ${{ steps.ndk.outputs.home }}
         TUTIO_SUPABASE_URL: ${{ inputs.supabase-url }}
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
+        TUTIO_TMDB_TOKEN: ${{ inputs.tmdb-token }}
       run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
     - id: out
       shell: bash

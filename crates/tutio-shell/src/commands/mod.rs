@@ -5,6 +5,7 @@ pub mod app;
 pub mod backup;
 pub mod browse;
 pub mod library;
+pub mod localize;
 pub mod playback;
 pub mod profiles;
 pub mod settings;

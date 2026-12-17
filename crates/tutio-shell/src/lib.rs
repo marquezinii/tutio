@@ -168,6 +168,8 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::browse::source_stats_clear,
             commands::addons::addons_editable,
             commands::browse::search,
+            commands::localize::localize,
+            commands::localize::localize_available,
             commands::profiles::profiles_list,
             commands::profiles::profile_create,
             commands::profiles::profile_update,

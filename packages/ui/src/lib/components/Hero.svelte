@@ -5,6 +5,7 @@
   import type { MetaPreview } from "$lib/types";
   import { calm, ui } from "$lib/ui.svelte";
   import { isMobile } from "$lib/platform";
+  import { HOLD_MS, localized, request } from "$lib/localize.svelte";
   import Icon from "./Icon.svelte";
 
   // `onlibrary`: a title was added to or removed from the library from here.
@@ -20,6 +21,22 @@
   const rotate = $derived(!calm() && ui.heroAutoplay);
 
   const current = $derived(items[index]);
+  // Name, logo and synopsis in the app's language when official ones exist. The copy waits a
+  // moment for them, so the English logo doesn't flash before the localized one.
+  const loc = $derived(current ? localized(current) : null);
+  let gaveUp = $state(false);
+  $effect(() => {
+    if (!items.length) return;
+    request(...items);
+    const t = setTimeout(() => (gaveUp = true), HOLD_MS);
+    return () => clearTimeout(t);
+  });
+  const holdCopy = $derived(loc === undefined && !gaveUp);
+  const name = $derived(loc?.name ?? current?.name ?? "");
+  // A translated title without a logo in that language is written out: the English logo would
+  // contradict it.
+  const logo = $derived(loc?.logo ?? (loc?.name ? null : current?.logo));
+  const description = $derived(loc?.description ?? current?.description);
   const near = (i: number) =>
     i === index || i === (index + 1) % items.length || i === (index - 1 + items.length) % items.length;
 
@@ -122,24 +139,26 @@
       </div>
       <div class="shade" aria-hidden="true"></div>
 
-      {#key current.id}
-        <div class="copy">
-          {#if current.logo && !logoFailed[current.id]}
+      {#key `${current.id}|${holdCopy}`}
+        <div class="copy" class:held={holdCopy}>
+          {#if holdCopy}
+            <div class="logo-ph" aria-hidden="true"></div>
+          {:else if logo && !logoFailed[current.id]}
             <img
               class="logo"
-              src={current.logo}
-              alt={current.name}
+              src={logo}
+              alt={name}
               onerror={() => (logoFailed = { ...logoFailed, [current.id]: true })}
             />
           {:else}
-            <h1 class="fallback-title">{current.name}</h1>
+            <h1 class="fallback-title">{name}</h1>
           {/if}
           <div class="facts">
             {#if current.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{current.imdbRating}</span>{/if}
             {#if year(current)}<span>{year(current)}</span>{/if}
             {#each current.genres.slice(0, 2) as g, i (`${g}:${i}`)}<span class="genre">{genreLabel(g, locale())}</span>{/each}
           </div>
-          {#if current.description}<p class="desc">{current.description}</p>{/if}
+          {#if description}<p class="desc">{description}</p>{/if}
           <div class="actions">
             <a class="btn primary" href={href(current)}><Icon name="tplay" size={18} fill />{t("action.watch")}</a>
             <button class="btn glass" onclick={() => toggleSaved(current)}>
@@ -156,7 +175,7 @@
         {#each items as m, i (`${m.id}:${i}`)}
           <button
             class:active={i === index}
-            aria-label={t("hero.slide", { n: i + 1, name: m.name })}
+            aria-label={t("hero.slide", { n: i + 1, name: localized(m)?.name ?? m.name })}
             aria-current={i === index}
             onclick={() => go(i)}
           >
@@ -223,6 +242,13 @@
       opacity: 0;
       transform: translateY(10px);
     }
+  }
+  /* Keeps the logo's room while its language is settled (well under a second). */
+  .logo-ph {
+    height: 110px;
+  }
+  .copy.held {
+    animation: none;
   }
   .logo {
     max-width: min(440px, 100%);

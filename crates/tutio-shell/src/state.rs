@@ -40,6 +40,10 @@ pub struct AppState {
     /// Held while `play` checks it is still current and loads, and while `player_stop` moves
     /// the generation on and stops: a stop can't fall between a play's check and its load.
     pub play_lock: Mutex<()>,
+    /// Titles and art in the app's language (None: the build has no TMDB token).
+    pub tmdb: Option<tutio_core::tmdb::Tmdb>,
+    /// Limits requests to TMDB at once, across every batch the UI sends.
+    pub tmdb_gate: tokio::sync::Semaphore,
     cache_dir: PathBuf,
 }
 
@@ -106,6 +110,15 @@ fn is_local_host(host: &url::Host<&str>) -> bool {
     }
 }
 
+/// The TMDB token is baked in at build time (`TUTIO_TMDB_TOKEN`, a CI secret); the same
+/// variable at run time wins, to try a token on a development machine without rebuilding.
+pub fn tmdb_token() -> Option<String> {
+    std::env::var("TUTIO_TMDB_TOKEN")
+        .ok()
+        .or_else(|| option_env!("TUTIO_TMDB_TOKEN").map(str::to_owned))
+        .filter(|t| !t.trim().is_empty())
+}
+
 /// The official backend is baked in at build time (`TUTIO_SUPABASE_URL` / `_KEY`);
 /// a self-hosted one can be set in Settings and wins over it. A self-hosted address that is
 /// set but incomplete or unsafe leaves sync unavailable: it never falls back to the official
@@ -153,9 +166,12 @@ impl AppState {
             .setting("sync.session")?
             .and_then(|v| serde_json::from_str::<tutio_core::sync::Session>(&v).ok());
 
+        let client = AddonClient::default();
+        let tmdb =
+            tmdb_token().and_then(|t| tutio_core::tmdb::Tmdb::new(client.http().clone(), &t));
         let state = Self {
             store: Mutex::new(store),
-            client: AddonClient::default(),
+            client,
             addons: RwLock::new(addons),
             profile: Mutex::new(profile),
             engine: Default::default(),
@@ -168,6 +184,8 @@ impl AppState {
             active_torrent: Mutex::new(None),
             play_gen: Default::default(),
             play_lock: Mutex::new(()),
+            tmdb,
+            tmdb_gate: tokio::sync::Semaphore::new(crate::commands::localize::PARALLEL),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             new_player,
         };

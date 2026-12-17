@@ -5,6 +5,7 @@
   import type { CatalogRef, MetaPreview } from "$lib/types";
   import PosterCard from "./PosterCard.svelte";
   import RankCard from "./RankCard.svelte";
+  import { request } from "$lib/localize.svelte";
   import Shelf from "./Shelf.svelte";
 
   // `genre` filters the catalog (e.g. Cinemeta "New" for this year); `title` overrides its name.
@@ -49,6 +50,8 @@
             .then((r) => {
               const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);
               items = ranked ? once.slice(0, 10) : once.slice(from);
+              // The cards in view ask anyway; asking for the first ones together saves calls.
+              request(...items.slice(0, 14));
             })
             .catch((e) => (error = String(e)));
         }

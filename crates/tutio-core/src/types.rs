@@ -257,6 +257,15 @@ pub struct MetaPreview {
     pub imdb_rating: Option<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub genres: Vec<String>,
+    /// The title's TMDB id when the add-on sends it (Cinemeta does, as `moviedb_id`): it spares
+    /// a lookup when showing the title in the app's language.
+    #[serde(
+        default,
+        alias = "moviedb_id",
+        deserialize_with = "string_or_number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub moviedb_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -446,6 +455,26 @@ pub(crate) struct SubtitlesResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tmdb_id_is_read_from_cinemeta_and_kept_in_the_cache() {
+        let m: MetaPreview = serde_json::from_value(serde_json::json!({
+            "id": "tt0099785", "type": "movie", "name": "Home Alone", "moviedb_id": 771
+        }))
+        .unwrap();
+        assert_eq!(m.moviedb_id.as_deref(), Some("771"));
+        // The cache stores the serialized (camelCase) form and reads it back.
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(json["moviedbId"], "771");
+        let back: MetaPreview = serde_json::from_value(json).unwrap();
+        assert_eq!(back, m);
+        // Title pages flatten the preview: the id comes through there too.
+        let meta: Meta = serde_json::from_value(serde_json::json!({
+            "id": "tt1", "type": "series", "name": "X", "moviedb_id": "42"
+        }))
+        .unwrap();
+        assert_eq!(meta.preview.moviedb_id.as_deref(), Some("42"));
+    }
 
     #[test]
     fn a_direct_link_wins_over_a_torrent_hash() {
