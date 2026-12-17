@@ -162,7 +162,7 @@ export const api = {
     return invoke("cache_clear");
   },
   meta: (type: string, id: string) =>
-    cached(`meta:${type}:${id}`, 30 * MIN, () => invoke("meta", { kind: type, id })),
+    cached(`meta:${type}:${id}`, 3 * MIN, () => invoke("meta", { kind: type, id })),
   streams: (type: string, id: string, onResult: (r: AddonResult<Stream[]>) => void) => {
     if (!inTauri) return Promise.resolve(0);
     const channel = new Channel<AddonResult<Stream[]>>();

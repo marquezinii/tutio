@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FINISHED, nextEpisode, resumeEpisode, sortEpisodes } from "./episodes";
+import { FINISHED, hasSeasons, nextEpisode, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "./episodes";
 import type { Video } from "./types";
 
 const ep = (season: number | null, episode: number | null): Video => ({ id: `tt1:${season}:${episode}`, season, episode });
@@ -44,5 +44,22 @@ describe("episodes", () => {
     // Everything seen: start over at S1 E1, not at the extra.
     expect(resumeEpisode(videos, new Set(["tt1:1:1", "tt1:1:2", "tt1:1:3", "tt1:2:1"]))?.id).toBe("tt1:1:1");
     expect(resumeEpisode([], new Set())).toBeUndefined();
+  });
+
+  // Add-ons that list the newest episode first: the season still reads E1, E2, E3.
+  it("a_season_is_in_episode_order", () => {
+    const videos = [ep(1, 3), ep(2, 1), ep(1, 1), ep(1, 2)];
+    expect(seasonEpisodes(videos, 1).map((v) => v.id)).toEqual(["tt1:1:1", "tt1:1:2", "tt1:1:3"]);
+    expect(seasonEpisodes(videos, 2).map((v) => v.id)).toEqual(["tt1:2:1"]);
+    expect(seasonEpisodes(videos, null)).toEqual([]);
+  });
+
+  it("series_without_seasons_have_no_extras", () => {
+    const kitsu = (n: number): Video => ({ id: `kitsu:42:${n}`, episode: n });
+    expect(hasSeasons([kitsu(2), kitsu(1)])).toBe(false);
+    expect(seriesEpisodes([kitsu(2), kitsu(1)]).map((v) => v.id)).toEqual(["kitsu:42:1", "kitsu:42:2"]);
+    expect(hasSeasons([ep(0, 1), ep(1, 1)])).toBe(true);
+    // With seasons, extras stay out of the series' own episodes.
+    expect(seriesEpisodes([ep(0, 1), ep(1, 1)]).map((v) => v.id)).toEqual(["tt1:1:1"]);
   });
 });

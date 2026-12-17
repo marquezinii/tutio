@@ -125,21 +125,47 @@ pub struct Manifest {
     pub catalogs: Vec<ManifestCatalog>,
     #[serde(default)]
     pub id_prefixes: Option<Vec<String>>,
-    #[serde(default)]
+    /// Hints are optional: `null` or odd values must not stop the add-on from installing.
+    #[serde(default, deserialize_with = "or_default")]
     pub behavior_hints: ManifestBehaviorHints,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestBehaviorHints {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flag")]
     pub adult: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flag")]
     pub p2p: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flag")]
     pub configurable: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "flag")]
     pub configuration_required: bool,
+}
+
+/// A list of options as text: numbers (years) count as text, other items are dropped, and
+/// `null` or a missing list is no list.
+fn text_list<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let as_text = |v: serde_json::Value| match v {
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(items) => Some(items.into_iter().filter_map(as_text).collect()),
+        serde_json::Value::Null => None,
+        one => Some(as_text(one).into_iter().collect()),
+    })
+}
+
+/// Only web addresses can be played. A `file:` path, a Windows share or a relative path from
+/// an add-on is no link at all (and would make the system open local files).
+pub fn is_web_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
 /// A resource is either a bare name (`"stream"`) or an object with its own filters.
@@ -175,10 +201,10 @@ pub struct ManifestCatalog {
     #[serde(default, deserialize_with = "lenient_vec")]
     pub extra: Vec<ExtraProp>,
     /// Legacy (pre-`extra`) way of declaring required extras.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub extra_required: Vec<String>,
     /// Legacy (pre-`extra`) way of declaring supported extras.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub extra_supported: Vec<String>,
 }
 
@@ -197,11 +223,13 @@ impl ManifestCatalog {
 #[serde(rename_all = "camelCase")]
 pub struct ExtraProp {
     pub name: String,
-    #[serde(default)]
+    /// Read leniently: an extra dropped for an odd value would make a catalog that needs a
+    /// genre look browsable, and its row would fail on the home screen.
+    #[serde(default, deserialize_with = "flag")]
     pub is_required: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_list")]
     pub options: Option<Vec<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "u32_lenient")]
     pub options_limit: Option<u32>,
 }
 
@@ -448,6 +476,47 @@ mod tests {
         .unwrap();
         assert_eq!(m.resources[0], ManifestResource::Short("catalog".into()));
         assert_eq!(m.resources[1].name(), "stream");
+    }
+
+    #[test]
+    fn odd_manifests_still_install() {
+        let m: Manifest = serde_json::from_str(
+            r#"{"id":"a","name":"A","behaviorHints":null,
+                "catalogs":[{"type":"movie","id":"legacy","extraRequired":null,"extraSupported":"skip"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.behavior_hints, ManifestBehaviorHints::default());
+        assert!(m.catalogs[0].is_browsable());
+        assert!(m.catalogs[0].supports_extra("skip"));
+
+        let m: Manifest = serde_json::from_str(
+            r#"{"id":"a","name":"A","behaviorHints":{"adult":"false","configurable":"true"}}"#,
+        )
+        .unwrap();
+        assert!(!m.behavior_hints.adult && m.behavior_hints.configurable);
+
+        // Years as numbers: the extra stays, so the catalog still needs a genre picked.
+        let m: Manifest = serde_json::from_str(
+            r#"{"id":"a","name":"A","catalogs":[{"type":"movie","id":"year",
+                "extra":[{"name":"genre","isRequired":"true","options":[2024,"2023",null]}]}]}"#,
+        )
+        .unwrap();
+        let c = &m.catalogs[0];
+        assert!(!c.is_browsable());
+        assert_eq!(
+            c.extra[0].options.as_deref(),
+            Some(&["2024".to_string(), "2023".into()][..])
+        );
+    }
+
+    #[test]
+    fn only_web_addresses_are_links() {
+        assert!(is_web_url("https://debrid.example/f.mkv"));
+        assert!(is_web_url(" HTTP://127.0.0.1:1234/x"));
+        assert!(!is_web_url("file:///C:/x.mkv"));
+        assert!(!is_web_url("\\\\host\\share\\x.mkv"));
+        assert!(!is_web_url("ytdl:abc"));
+        assert!(!is_web_url("/relative/x.mkv"));
     }
 
     #[test]

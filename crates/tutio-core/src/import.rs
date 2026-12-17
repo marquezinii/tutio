@@ -415,13 +415,13 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let (Some(id), Some(kind)) = (s(it, &["_id"]), s(it, &["type"])) else {
             continue;
         };
-        if it.get("temp").and_then(Value::as_bool).unwrap_or(false) {
-            continue;
-        }
         let name = s(it, &["name"]).unwrap_or_else(|| id.clone());
         let poster = s(it, &["poster"]);
+        // Stremio keeps anything played but never added as `removed + temp`, and shows it in
+        // continue watching; an item the user removed on purpose (`removed` alone) it hides.
         let removed = it.get("removed").and_then(Value::as_bool).unwrap_or(false);
-        if !removed {
+        let temp = it.get("temp").and_then(Value::as_bool).unwrap_or(false);
+        if !removed && !temp {
             data.library.push(LibraryItem {
                 meta_id: id.clone(),
                 meta_type: kind.clone(),
@@ -441,7 +441,7 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let offset = n(state, "timeOffset").unwrap_or(0.0);
         let duration = n(state, "duration").unwrap_or(0.0);
         let video = s(state, &["video_id"]).unwrap_or_else(|| id.clone());
-        if offset > 0.0 && duration > 0.0 {
+        if (!removed || temp) && kind != "other" && offset > 0.0 && duration > 0.0 {
             data.progress.push(Progress {
                 video_id: video,
                 meta_id: id.clone(),
@@ -584,17 +584,28 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
              "state": {"timeOffset": 1000, "duration": 2000, "video_id": "tt2:1:4"}},
             {"_id": "tt3", "type": "movie", "name": "Three", "removed": true, "temp": false,
              "state": {"timesWatched": 2}},
-            {"_id": "tt4", "type": "movie", "name": "Temp", "temp": true}
+            {"_id": "tt4", "type": "series", "name": "Temp", "removed": true, "temp": true,
+             "state": {"timeOffset": 3000, "duration": 9000, "video_id": "tt4:2:5", "timesWatched": 0}},
+            {"_id": "tt5", "type": "movie", "name": "Played", "removed": true, "temp": true,
+             "state": {"timesWatched": 1}}
         ]);
         let p = stremio_to_profile(&addons, &items);
         assert_eq!(p.addon_urls, ["https://v3-cinemeta.strem.io/manifest.json"]);
+        // Only tt1 is really in the library: tt2/tt3 were removed, tt4/tt5 only played.
         assert_eq!(p.data.library.len(), 1);
         assert_eq!(p.data.library[0].added_at, 1_704_164_645);
-        assert_eq!(p.data.progress.len(), 2);
-        assert_eq!(p.data.progress[1].video_id, "tt2:1:4");
+        // tt2 was removed on purpose (Stremio hides it); tt4 was played but never added.
+        let ids: Vec<_> = p
+            .data
+            .progress
+            .iter()
+            .map(|x| x.video_id.as_str())
+            .collect();
+        assert_eq!(ids, ["tt1", "tt4:2:5"]);
         assert_eq!(p.data.progress[0].updated_at, 1_706_745_600);
-        assert_eq!(p.data.watched.len(), 1);
-        assert_eq!(p.data.watched[0].item_id, "tt3");
+        // Watched marks hold whether the item stayed in the library or not.
+        let seen: Vec<_> = p.data.watched.iter().map(|w| w.item_id.as_str()).collect();
+        assert_eq!(seen, ["tt3", "tt5"]);
     }
 
     #[test]

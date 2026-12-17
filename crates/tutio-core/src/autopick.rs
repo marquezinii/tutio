@@ -15,7 +15,7 @@ use futures::stream::FuturesUnordered;
 use serde::{Deserialize, Serialize};
 
 use crate::addon::{Addon, AddonClient, Resource};
-use crate::types::{Stream, StreamSource};
+use crate::types::{Stream, StreamSource, is_web_url};
 
 /// What picture the person prefers. Default: up to 1080p (fast to start, looks great).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -59,11 +59,21 @@ pub struct Prefs {
 }
 
 impl Prefs {
-    /// Markers for an app language code (`pt-BR`, `es`…); English needs none.
+    /// Markers for an app language code (`pt-BR`, `es`…); English needs none. Words match
+    /// whole (see [`has_marker`]). No "DL": it is also the end of every "WEB-DL", and a German
+    /// dual-language release says "German DL", which "german" already finds.
     pub fn for_language(quality: Quality, language: &str) -> Self {
         let markers: &[&str] = match language {
             "pt-BR" | "pt" => &[
-                "dublado", "dual", "pt-br", "ptbr", "portugu", "🇧🇷", "nacional",
+                "dublado",
+                "dual",
+                "pt-br",
+                "ptbr",
+                "português",
+                "portugues",
+                "portuguese",
+                "🇧🇷",
+                "nacional",
             ],
             "es" => &[
                 "latino",
@@ -79,12 +89,12 @@ impl Prefs {
                 "french",
                 "français",
                 "vff",
-                "vf ",
+                "vf",
                 "truefrench",
                 "multi",
                 "🇫🇷",
             ],
-            "de" => &["german", "deutsch", "ger ", "🇩🇪", "dl ", "multi"],
+            "de" => &["german", "deutsch", "ger", "🇩🇪", "multi"],
             _ => &[],
         };
         Self {
@@ -172,6 +182,26 @@ fn has_word(text: &str, word: &str) -> bool {
         let after = text[i + word.len()..].chars().next();
         !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
     })
+}
+
+/// A language marker: a word matches whole ("ger" not in "Stranger", "vf" not in "vff"),
+/// a flag emoji anywhere.
+fn has_marker(text: &str, marker: &str) -> bool {
+    if marker.chars().any(char::is_alphanumeric) {
+        has_word(text, marker)
+    } else {
+        text.contains(marker)
+    }
+}
+
+/// Whether Tutio can play this link at all: a torrent, or a web address (an add-on's
+/// `file:` path, `ytdl:` id or relative path is refused by the player).
+fn playable(s: &Stream) -> bool {
+    match s.source() {
+        StreamSource::Http(url) => is_web_url(url),
+        StreamSource::Torrent { .. } | StreamSource::Magnet(_) => true,
+        StreamSource::YouTube(_) | StreamSource::External(_) | StreamSource::Unsupported => false,
+    }
 }
 
 pub fn traits(s: &Stream) -> Traits {
@@ -264,10 +294,7 @@ pub fn score(
     stat: Option<&AddonStat>,
     prefs: &Prefs,
 ) -> Option<f64> {
-    if matches!(
-        s.source(),
-        StreamSource::YouTube(_) | StreamSource::External(_) | StreamSource::Unsupported
-    ) {
+    if !playable(s) {
         return None;
     }
     let t = traits(s);
@@ -313,9 +340,7 @@ pub fn score(
         // Direct/debrid links start fast and seek instantly.
         points += 14.0;
     }
-    if !prefs.lang_markers.is_empty()
-        && prefs.lang_markers.iter().any(|m| text.contains(m.as_str()))
-    {
+    if !prefs.lang_markers.is_empty() && prefs.lang_markers.iter().any(|m| has_marker(&text, m)) {
         points += 15.0;
     }
     if let Some(st) = stat {
@@ -434,15 +459,7 @@ pub async fn gather(
         match result {
             Ok(streams) if !streams.is_empty() => {
                 // Only links Tutio can play start the countdown for slower add-ons.
-                let playable = streams.iter().any(|s| {
-                    !matches!(
-                        s.source(),
-                        StreamSource::YouTube(_)
-                            | StreamSource::External(_)
-                            | StreamSource::Unsupported
-                    )
-                });
-                if playable && !started_grace {
+                if streams.iter().any(playable) && !started_grace {
                     started_grace = true;
                     deadline = deadline.min(Instant::now() + grace);
                 }
@@ -623,6 +640,47 @@ mod tests {
             },
         );
         assert_eq!(rank(&list, &stats, &Prefs::default())[0].addon_url, "solid");
+    }
+
+    #[test]
+    fn language_markers_match_whole_words() {
+        let de = Prefs::for_language(Quality::Fhd, "de");
+        let plain = Prefs::default();
+        let bonus = |s: &Stream, p: &Prefs| {
+            score(s, 0, 0, None, p).unwrap() - score(s, 0, 0, None, &plain).unwrap()
+        };
+        // An English WEB-DL, or a title with "ger" inside a word, is not German.
+        for label in [
+            "Movie.2024.1080p.WEB-DL x264",
+            "Stranger Things S01 1080p",
+            "Tiger King 1080p",
+        ] {
+            assert_eq!(bonus(&http(label, "https://x/1"), &de), 0.0, "{label}");
+        }
+        // A German dual-language release, even with "DL" last.
+        for label in ["Movie 1080p German DL", "Movie.GER.1080p", "Film 🇩🇪 1080p"] {
+            assert!(bonus(&http(label, "https://x/2"), &de) > 0.0, "{label}");
+        }
+        let fr = Prefs::for_language(Quality::Fhd, "fr");
+        assert!(bonus(&http("Film 1080p VF", "https://x/3"), &fr) > 0.0);
+        let pt = Prefs::for_language(Quality::Fhd, "pt-BR");
+        assert!(bonus(&http("Filme 1080p Português", "https://x/4"), &pt) > 0.0);
+    }
+
+    #[test]
+    fn links_the_player_refuses_are_never_picked() {
+        let list = vec![found(
+            "a",
+            0,
+            vec![
+                http("1080p", "file:///C:/movie.mkv"),
+                http("1080p", "ytdl:abc"),
+                http("720p", "https://x/ok.mp4"),
+            ],
+        )];
+        let ranked = rank(&list, &HashMap::new(), &Prefs::default());
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].stream.url.as_deref(), Some("https://x/ok.mp4"));
     }
 
     #[test]

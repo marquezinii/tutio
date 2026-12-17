@@ -1,5 +1,7 @@
 //! Browsing: home rows, catalogs, title pages, search, and the sources of a title.
 
+use std::time::Duration;
+
 use futures_lite::StreamExt;
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -32,10 +34,14 @@ pub fn cache_clear(state: Shared<'_>) -> CmdResult<usize> {
 /// Serve the last good response at once and refresh it in the background when it is
 /// older than `max_age` seconds; fetch synchronously only when nothing is cached yet.
 /// This is what lets the home screen paint full rows the instant the app opens.
+///
+/// With a `wait`, an old copy is only served once the refresh took longer than that: a title
+/// page opened weeks later shows the episode that came out today, and still opens offline.
 async fn cached_json<T, F, Fut>(
     app: &AppHandle,
     key: String,
     max_age: i64,
+    wait: Duration,
     fetch: F,
 ) -> anyhow::Result<T>
 where
@@ -50,14 +56,20 @@ where
     {
         if age > max_age {
             let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Ok(fresh) = fetch().await
-                    && let Ok(json) = serde_json::to_string(&fresh)
-                {
+            // The task saves the answer itself: past the wait it keeps running on its own.
+            let refresh = tauri::async_runtime::spawn(async move {
+                let fresh = fetch().await.ok()?;
+                if let Ok(json) = serde_json::to_string(&fresh) {
                     let state = app.state::<crate::state::AppState>();
                     let _ = state.store.lock().unwrap().cache_put(&key, &json);
                 }
+                Some(fresh)
             });
+            if !wait.is_zero()
+                && let Ok(Ok(Some(fresh))) = tokio::time::timeout(wait, refresh).await
+            {
+                return Ok(fresh);
+            }
         }
         return Ok(value);
     }
@@ -93,7 +105,8 @@ pub async fn catalog(
         genre.as_deref().unwrap_or("")
     );
     let client = state.client.clone();
-    cached_json(&app, key, 15 * 60, move || async move {
+    // Rows paint from the cache at once; a slightly old list does no harm.
+    cached_json(&app, key, 15 * 60, Duration::ZERO, move || async move {
         let skip = skip.map(|s| s.to_string());
         let mut extra: Vec<(&str, &str)> = Vec::new();
         if let Some(g) = genre.as_deref() {
@@ -115,7 +128,9 @@ pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -
     // The key includes the addon order so reordering add-ons changes which metadata wins.
     let key = format!("meta|{kind}|{id}|{}", order.join(","));
     let client = state.client.clone();
-    cached_json(&app, key, 6 * 3600, move || async move {
+    // An old title page can miss new episodes: give the refresh a moment before falling back.
+    let wait = Duration::from_millis(2500);
+    cached_json(&app, key, 6 * 3600, wait, move || async move {
         Ok(aggregate::first_meta(&client, &addons, &kind, &id).await?)
     })
     .await
@@ -131,7 +146,6 @@ pub async fn auto_sources(
     id: String,
     exclude: Option<Vec<String>>,
 ) -> CmdResult<Vec<tutio_core::autopick::Candidate>> {
-    use std::time::Duration;
     use tutio_core::autopick;
     let addons = state.enabled_addons().await;
     let found = autopick::gather(
@@ -165,7 +179,7 @@ pub async fn auto_sources(
     let exclude = exclude.unwrap_or_default();
     Ok(autopick::rank(&found, &stats, &prefs)
         .into_iter()
-        .filter(|c| !exclude.iter().any(|e| stream_key(&c.stream) == *e))
+        .filter(|c| !tried(&c.stream, &exclude))
         .take(12)
         .collect())
 }
@@ -176,13 +190,49 @@ fn stream_key(s: &Stream) -> String {
         StreamSource::Torrent {
             info_hash,
             file_idx,
-        } => format!(
-            "{}:{}",
-            info_hash.to_lowercase(),
-            file_idx.unwrap_or(u32::MAX)
-        ),
+        } => hash_key(info_hash, file_idx),
         StreamSource::Magnet(m) | StreamSource::Http(m) => m.to_owned(),
         _ => String::new(),
+    }
+}
+
+fn hash_key(info_hash: &str, file_idx: Option<u32>) -> String {
+    format!(
+        "{}:{}",
+        info_hash.to_lowercase(),
+        file_idx.unwrap_or(u32::MAX)
+    )
+}
+
+/// Whether the player already tried this link. A debrid link carries both an address and a
+/// torrent hash: the player may name it by either, so both count.
+fn tried(s: &Stream, exclude: &[String]) -> bool {
+    let by_hash = s
+        .info_hash
+        .as_deref()
+        .filter(|h| !h.is_empty())
+        .map(|h| hash_key(h, s.file_idx));
+    let key = stream_key(s);
+    exclude
+        .iter()
+        .any(|e| (!key.is_empty() && *e == key) || by_hash.as_ref() == Some(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tried_debrid_link_is_known_by_its_address_or_its_hash() {
+        let s: Stream = serde_json::from_value(serde_json::json!({
+            "url": "https://debrid.example/f.mkv", "infoHash": "ABC", "fileIdx": 2
+        }))
+        .unwrap();
+        assert!(tried(&s, &["https://debrid.example/f.mkv".into()]));
+        assert!(tried(&s, &["abc:2".into()]));
+        assert!(!tried(&s, &["abc:3".into(), String::new()]));
+        let none: Stream = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(!tried(&none, &[String::new()]));
     }
 }
 

@@ -12,10 +12,23 @@ export function sortEpisodes(videos: Video[]): Video[] {
 }
 
 /**
+ * Whether the add-on numbers seasons. Some (anime, kitsu ids) give none at all: their videos
+ * are the episodes themselves, not extras.
+ */
+export function hasSeasons(videos: Video[]): boolean {
+  return videos.some(main);
+}
+
+/** One season's videos in episode order (add-ons may list the newest first). */
+export function seasonEpisodes(videos: Video[], season: number | null): Video[] {
+  return sortEpisodes(videos).filter((v) => (v.season ?? 0) === season);
+}
+
+/**
  * The series' own episodes in order, extras left out. Some add-ons (anime, kitsu ids) give no
  * seasons at all: then every video is an episode.
  */
-function seriesEpisodes(videos: Video[]): Video[] {
+export function seriesEpisodes(videos: Video[]): Video[] {
   const sorted = sortEpisodes(videos);
   const own = sorted.filter(main);
   return own.length ? own : sorted;

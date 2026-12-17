@@ -1,6 +1,9 @@
 //! Fan-out helpers that query many addons at once without letting a slow or broken
 //! addon hold up the others.
 
+use std::time::Duration;
+
+use futures::StreamExt;
 use futures::stream::{FuturesUnordered, Stream as FutStream};
 use serde::Serialize;
 
@@ -161,27 +164,44 @@ pub fn streams_from_all<'a>(
 }
 
 /// Full metadata from the first addon (in user order) that can provide it.
+///
+/// Every addon is asked at once, so add-ons that are down (free hosting asleep) cost one
+/// timeout instead of one each. The answer still follows the person's order: an addon's
+/// metadata is used once every addon above it has failed.
 pub async fn first_meta(
     client: &AddonClient,
     addons: &[Addon],
     kind: &str,
     id: &str,
 ) -> Result<Meta> {
-    let mut last_err = None;
-    for addon in addons
+    let mut pending = addons
         .iter()
         .filter(|a| a.supports(Resource::Meta, kind, id))
-    {
-        match client.meta(addon, kind, id).await {
-            Ok(meta) => return Ok(meta),
-            Err(e) => {
-                tracing::warn!(addon = %addon.manifest.id, error = %e, "meta request failed");
-                last_err = Some(e);
+        .enumerate()
+        .map(|(i, a)| async move { (i, a, client.meta(a, kind, id).await) })
+        .collect::<FuturesUnordered<_>>();
+    let mut answers: Vec<Option<Result<Meta>>> = (0..pending.len()).map(|_| None).collect();
+    let mut next = 0;
+    let mut last_err = None;
+    while let Some((i, addon, result)) = pending.next().await {
+        if let Err(e) = &result {
+            tracing::warn!(addon = %addon.manifest.id, error = %e, "meta request failed");
+        }
+        answers[i] = Some(result);
+        // Settle in order: stop at the first addon that hasn't answered yet.
+        while let Some(answer) = answers.get_mut(next).and_then(Option::take) {
+            match answer {
+                Ok(meta) => return Ok(meta),
+                Err(e) => last_err = Some(e),
             }
+            next += 1;
         }
     }
     Err(last_err.unwrap_or_else(|| Error::InvalidUrl(format!("no addon provides meta for {id}"))))
 }
+
+/// How long one catalog gets to answer a search before its row shows as failed.
+const SEARCH_LIMIT: Duration = Duration::from_secs(4);
 
 /// Search every catalog that supports the `search` extra, in parallel.
 pub async fn search(
@@ -196,8 +216,9 @@ pub async fn search(
             .filter(|c| c.supports_extra("search"))
             .map(move |c| async move {
                 let r = client
-                    .catalog(a, &c.kind, &c.id, &[("search", query)])
-                    .await;
+                    .catalog_within(a, &c.kind, &c.id, &[("search", query)], SEARCH_LIMIT)
+                    .await
+                    .map(unique);
                 (
                     CatalogRef {
                         transport_url: a.transport_url.clone(),
@@ -211,4 +232,94 @@ pub async fn search(
             })
     });
     futures::future::join_all(jobs).await
+}
+
+/// Some add-ons list a title twice; a row shows each once.
+fn unique(mut metas: Vec<MetaPreview>) -> Vec<MetaPreview> {
+    let mut seen = std::collections::HashSet::new();
+    metas.retain(|m| seen.insert(m.id.clone()));
+    metas
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn meta_addon(name: &str, answer: ResponseTemplate) -> (MockServer, Addon) {
+        let s = MockServer::start().await;
+        let manifest = serde_json::json!({
+            "id": name, "name": name, "types": ["movie"], "resources": ["meta"]
+        });
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(manifest))
+            .mount(&s)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/meta/movie/tt1.json"))
+            .respond_with(answer)
+            .mount(&s)
+            .await;
+        let addon = AddonClient::default().install(&s.uri()).await.unwrap();
+        (s, addon)
+    }
+
+    fn meta_from(name: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"meta": {"id": "tt1", "type": "movie", "name": name}}),
+        )
+    }
+
+    #[tokio::test]
+    async fn meta_follows_the_order_but_waits_for_no_one_who_failed() {
+        let delay = std::time::Duration::from_secs(1);
+        // Down (slow error), then a slow good answer, then a fast one.
+        let (_a, down) = meta_addon("down", ResponseTemplate::new(503).set_delay(delay)).await;
+        let (_b, slow) = meta_addon("slow", meta_from("Slow").set_delay(delay)).await;
+        let (_c, fast) = meta_addon("fast", meta_from("Fast")).await;
+        let client = AddonClient::default();
+        let started = std::time::Instant::now();
+        let got = first_meta(&client, &[down, slow, fast], "movie", "tt1")
+            .await
+            .unwrap();
+        // The second addon wins over the faster third, and the two waits overlap.
+        assert_eq!(got.preview.name, "Slow");
+        // One after the other they would take two delays.
+        assert!(
+            started.elapsed() < delay * 19 / 10,
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn meta_reports_the_failure_when_every_addon_fails() {
+        let (_a, down) = meta_addon("down", ResponseTemplate::new(500)).await;
+        let client = AddonClient::default();
+        assert!(first_meta(&client, &[down], "movie", "tt1").await.is_err());
+    }
+
+    #[test]
+    fn rows_show_each_title_once() {
+        let m = |id: &str| MetaPreview {
+            id: id.into(),
+            kind: "movie".into(),
+            name: id.into(),
+            poster: None,
+            poster_shape: None,
+            background: None,
+            logo: None,
+            description: None,
+            release_info: None,
+            imdb_rating: None,
+            genres: Vec::new(),
+        };
+        let ids: Vec<_> = unique(vec![m("a"), m("b"), m("a")])
+            .into_iter()
+            .map(|x| x.id)
+            .collect();
+        assert_eq!(ids, ["a", "b"]);
+    }
 }

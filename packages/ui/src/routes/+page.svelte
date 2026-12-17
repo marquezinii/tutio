@@ -101,7 +101,8 @@
     for (const c of board.slice(0, 3)) {
       const items = await api.catalog(c).catch(() => [] as MetaPreview[]);
       if (mine !== loadSeq) return;
-      const wide = items.filter((m) => m.background).slice(0, 6);
+      // Each title once: some add-ons list one twice.
+      const wide = items.filter((m, i) => m.background && items.findIndex((x) => x.id === m.id) === i).slice(0, 6);
       if (wide.length) {
         featured = wide;
         if (!reported) {

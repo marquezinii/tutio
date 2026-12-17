@@ -2,7 +2,7 @@
   import { errorText, formatDate, locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
-  import { FINISHED, resumeEpisode, sortEpisodes } from "$lib/episodes";
+  import { FINISHED, hasSeasons, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "$lib/episodes";
   import { calm } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -40,7 +40,7 @@
     let stale = false;
     api.progress(videoId).then((p) => {
       // Automatic mode can resume even without a saved link (e.g. started on another device).
-      if (!stale && p && (p.stream || sourcePrefs.mode === "auto") && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
+      if (!stale && p && (p.stream || sourcePrefs.mode === "auto") && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
     }).catch(() => {});
     return () => {
       stale = true;
@@ -50,7 +50,10 @@
   const seasons = $derived(
     meta ? [...new Set(meta.videos.map((v) => v.season ?? 0))].sort((a, b) => (a || 999) - (b || 999)) : [],
   );
-  const episodes = $derived(meta ? meta.videos.filter((v) => (v.season ?? 0) === season) : []);
+  // In episode order: add-ons that list the newest first would make "Watch" start at the end.
+  const episodes = $derived(meta ? seasonEpisodes(meta.videos, season) : []);
+  // Some add-ons (anime) number no seasons: their videos are episodes, not extras or "S0".
+  const seasonless = $derived(!!meta && !hasSeasons(meta.videos));
   const isSeries = $derived(!!meta && meta.videos.length > 0 && type !== "movie");
   const streamCount = $derived(groups.reduce((n, g) => n + g.streams.length, 0));
   const sourcesFailed = $derived(
@@ -206,7 +209,7 @@
     else next.delete(itemId);
     seen = next;
     // Catching up on a series: the episodes before this one were probably seen too.
-    const main = ordered.filter((v) => (v.season ?? 0) > 0);
+    const main = meta ? seriesEpisodes(meta.videos) : [];
     const at = main.findIndex((v) => v.id === itemId);
     earlier = on && at > 0 ? main.slice(0, at).filter((v) => !next.has(v.id)) : [];
     await saveSeen([{ itemId, metaId: meta.id, metaType: meta.type, name }], on, prev);
@@ -256,14 +259,23 @@
     );
   }
 
+  // The button flips at once and goes back if the call fails. Clicks while a call is out are
+  // ignored, so a double click can't send add and remove in a race.
+  let savingLibrary = false;
   async function toggleLibrary() {
-    if (!meta) return;
+    if (!meta || savingLibrary) return;
+    savingLibrary = true;
+    const m = meta;
+    const next = !inLibrary;
+    inLibrary = next;
     try {
-      if (inLibrary) await api.removeFromLibrary(meta.id);
-      else await api.addToLibrary(meta);
-      inLibrary = !inLibrary;
+      await (next ? api.addToLibrary(m) : api.removeFromLibrary(m.id));
     } catch (e) {
+      // Not if the page moved on to another title meanwhile.
+      if (meta?.id === m.id) inLibrary = !next;
       notify(errorText(e));
+    } finally {
+      savingLibrary = false;
     }
   }
 
@@ -286,7 +298,12 @@
   }
 
   // Addon stream names often pack "Addon\nQuality" in one string; split them for layout.
-  const streamName = (s: Stream) => (s.name ?? (s.infoHash ? "Torrent" : "Link")).split("\n");
+  const streamName = (s: Stream) => (s.name ?? (s.infoHash ? t("detail.torrent") : t("detail.link"))).split("\n");
+  /** "S1 E5", or "Episode 5" when the add-on numbers no seasons. */
+  const epCode = (v: Video) =>
+    seasonless ? t("detail.episode", { n: v.episode ?? "" }) : t("detail.sourcesFor", { s: v.season ?? 0, e: v.episode ?? 0 });
+  const watchLabel = (v: Video) =>
+    seasonless ? t("detail.watchEpisodeOnly", { n: v.episode ?? "" }) : t("detail.watchEpisode", { s: v.season ?? 0, e: v.episode ?? 0 });
   const streamInfo = (s: Stream) => s.description ?? s.title ?? s.behaviorHints.filename ?? "";
   const epDate = (v: Video) => (v.released ? formatDate(v.released, { day: "numeric", month: "short", year: "numeric" }) : "");
 </script>
@@ -341,9 +358,9 @@
           <button class="btn" class:primary={!resumable} class:glass={!!resumable} onclick={watch}>
             <Icon name="tplay" size={18} fill />
             {#if auto && nextEpisode}
-              {t("detail.watchEpisode", { s: nextEpisode.season ?? 0, e: nextEpisode.episode ?? 0 })}
+              {watchLabel(nextEpisode)}
             {:else if selected}
-              {t("detail.watchEpisode", { s: selected.season ?? 0, e: selected.episode ?? 0 })}
+              {watchLabel(selected)}
             {:else}
               {t("action.watch")}
             {/if}
@@ -372,10 +389,10 @@
       {#if isSeries}
         <section class="episodes" aria-label={t("detail.episodes")}>
           <div class="season-bar">
-          <div class="seasons" role="tablist">
+          <div class="seasons" role="group" aria-label={t("detail.seasons")}>
             {#each seasons as s (s)}
-              <button role="tab" aria-selected={s === season} class:active={s === season} onclick={() => ((season = s), (seasonPicked = true))}>
-                {s === 0 ? t("detail.extras") : t("detail.season", { n: s })}
+              <button aria-pressed={s === season} class:active={s === season} onclick={() => ((season = s), (seasonPicked = true))}>
+                {s !== 0 ? t("detail.season", { n: s }) : seasonless ? t("detail.episodes") : t("detail.extras")}
               </button>
             {/each}
           </div>
@@ -429,7 +446,7 @@
         <div class="sources-inner">
           <h2>
             {t("detail.sources")}
-            {#if selected}<span class="for">{t("detail.sourcesFor", { s: selected.season ?? 0, e: selected.episode ?? 0 })}{selected.title ? `, ${selected.title}` : ""}</span>{/if}
+            {#if selected}<span class="for">{epCode(selected)}{selected.title ? `, ${selected.title}` : ""}</span>{/if}
           </h2>
           {#if !showList}
             <div class="auto-card">

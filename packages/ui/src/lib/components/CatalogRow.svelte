@@ -29,7 +29,8 @@
           io.disconnect();
           api
             .catalog(catalog, 0, genre)
-            .then((r) => (items = r))
+            // Some add-ons list a title twice: the row shows it once.
+            .then((r) => (items = r.filter((m, i) => r.findIndex((x) => x.id === m.id) === i)))
             .catch((e) => (error = String(e)));
         }
       },

@@ -21,7 +21,8 @@
   let sentinel = $state<HTMLElement | undefined>();
   // Bumped on every new selection so late pages from an old one are dropped.
   let generation = 0;
-  // Items the add-on has sent so far (before removing repeats): the next page's `skip`.
+  // Items the add-on has sent so far, repeats included (the backend keeps them so this
+  // count matches the add-on's own): the next page's `skip`.
   let offset = 0;
 
   const keyOf = (c: DiscoverCatalog) => `${c.transportUrl}|${c.id}`;
@@ -103,8 +104,14 @@
       const page = await api.catalog(c, offset, g || undefined);
       if (gen !== generation) return;
       offset += page.length;
+      // Each title once, also when the add-on lists it twice in the same page.
       const seen = new Set(items.map((m) => m.id));
-      const fresh = page.filter((m) => !seen.has(m.id));
+      const fresh: MetaPreview[] = [];
+      for (const m of page) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id);
+        fresh.push(m);
+      }
       items = [...items, ...fresh];
       // Catalogs without paging answer once; an empty or repeated page means the end.
       if (!c.paged || fresh.length === 0) done = true;
@@ -161,9 +168,9 @@
   <div class="head">
     <h1 class="page-title">{t("discover.title")}</h1>
     {#if types.length > 1}
-      <div class="tabs" role="tablist" aria-label={t("discover.type")}>
+      <div class="tabs" role="group" aria-label={t("discover.type")}>
         {#each types as type, i (`${type}:${i}`)}
-          <button role="tab" aria-selected={choice.type === type} class:active={choice.type === type} onclick={() => pickType(type)}>
+          <button aria-pressed={choice.type === type} class:active={choice.type === type} onclick={() => pickType(type)}>
             {typeLabel(type)}
           </button>
         {/each}
@@ -188,9 +195,9 @@
     </div>
   {:else}
     {#if forType.length > 1}
-      <div class="sorts" role="tablist" aria-label={t("discover.list")}>
+      <div class="sorts" role="group" aria-label={t("discover.list")}>
         {#each forType as c, i (`${keyOf(c)}:${i}`)}
-          <button role="tab" aria-selected={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
+          <button aria-pressed={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
             {c.name}{#if multiAddon}<small>{c.addonName}</small>{/if}
           </button>
         {/each}
@@ -198,12 +205,12 @@
     {/if}
 
     {#if current && current.genres.length}
-      <div class="chips scroll-x" role="listbox" aria-label={current.genreRequired ? t("discover.year") : t("discover.genre")}>
+      <div class="chips scroll-x" role="group" aria-label={current.genreRequired ? t("discover.year") : t("discover.genre")}>
         {#if !current.genreRequired}
-          <button role="option" aria-selected={genre === ""} class:active={genre === ""} onclick={() => pickGenre("")}>{t("discover.all")}</button>
+          <button aria-pressed={genre === ""} class:active={genre === ""} onclick={() => pickGenre("")}>{t("discover.all")}</button>
         {/if}
         {#each current.genres as g, i (`${g}:${i}`)}
-          <button role="option" aria-selected={genre === g} class:active={genre === g} onclick={() => pickGenre(g)}>
+          <button aria-pressed={genre === g} class:active={genre === g} onclick={() => pickGenre(g)}>
             {genreLabel(g, locale())}
           </button>
         {/each}
