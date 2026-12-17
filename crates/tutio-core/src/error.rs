@@ -26,6 +26,31 @@ impl Error {
     pub fn http(url: impl Into<String>, e: reqwest::Error) -> Self {
         Self::Http(url.into(), e.without_url())
     }
+
+    /// The sync server no longer accepts this device's sign-in (the refresh token was used up
+    /// or revoked, the session ended): only signing in again fixes it. Retrying, or signing
+    /// out (which would drop changes that never got sent), doesn't.
+    pub fn is_auth_failure(&self) -> bool {
+        match self {
+            Self::Status(_, code) => *code == 401,
+            // GoTrue's error codes (`auth_error`); older servers only send `invalid_grant`
+            // with the reason in a description, or the message itself.
+            Self::Invalid(code) => {
+                matches!(
+                    code.as_str(),
+                    "refresh_token_not_found"
+                        | "refresh_token_already_used"
+                        | "session_not_found"
+                        | "session_expired"
+                        | "bad_jwt"
+                        | "no_authorization"
+                        | "user_not_found"
+                        | "invalid_grant"
+                ) || code.to_ascii_lowercase().contains("invalid refresh token")
+            }
+            _ => false,
+        }
+    }
 }
 
 /// The part of a URL that is safe to show and log: scheme and host. Add-on URLs keep
@@ -54,5 +79,27 @@ mod tests {
         let e = Error::Status(url.into(), 401).to_string();
         assert!(!e.contains("SECRET") && !e.contains("pw"), "{e}");
         assert_eq!(redact("not a url"), "an add-on");
+    }
+
+    #[test]
+    fn a_dead_sign_in_is_told_apart_from_other_failures() {
+        for dead in [
+            Error::Invalid("refresh_token_not_found".into()),
+            Error::Invalid("refresh_token_already_used".into()),
+            Error::Invalid("session_not_found".into()),
+            Error::Invalid("invalid_grant".into()),
+            Error::Invalid("Invalid Refresh Token: Refresh Token Not Found".into()),
+            Error::Status("https://x.supabase.co/rest/v1/library".into(), 401),
+        ] {
+            assert!(dead.is_auth_failure(), "{dead}");
+        }
+        for other in [
+            Error::Invalid("sync_failed".into()),
+            Error::Invalid("sync_full".into()),
+            Error::Status("https://x.supabase.co/rest/v1/library".into(), 500),
+            Error::Status("https://x.supabase.co/rest/v1/library".into(), 403),
+        ] {
+            assert!(!other.is_auth_failure(), "{other}");
+        }
     }
 }

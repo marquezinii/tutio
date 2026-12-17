@@ -76,6 +76,12 @@ pub struct ProfileData {
     pub name: String,
     #[serde(default)]
     pub color: Option<String>,
+    /// The picked avatar (see [`Profile::avatar`]). Absent in backups from before it was kept.
+    #[serde(default)]
+    pub avatar: Option<String>,
+    /// Place in the profile list. Absent in backups from before it was kept.
+    #[serde(default)]
+    pub position: Option<i64>,
     #[serde(default)]
     pub library: Vec<LibraryItem>,
     #[serde(default)]

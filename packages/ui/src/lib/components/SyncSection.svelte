@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "$lib/api";
-  import { errorText, t } from "$lib/i18n/index.svelte";
+  import { errorText, t, timeAgo } from "$lib/i18n/index.svelte";
   import { loadProfiles } from "$lib/session.svelte";
   import type { SyncInfo } from "$lib/types";
   import Icon from "./Icon.svelte";
@@ -20,12 +20,16 @@
   let leaving = $state<"ask" | "unsent" | null>(null);
   let showServer = $state(false);
   let serverUrl = $state("");
+  // Kept after saving: changing only the address doesn't mean typing the key again.
   let serverKey = $state("");
+  let serverError = $state<string | null>(null);
 
   async function refresh() {
     info = await api.syncStatus().catch(() => null);
     // Not while the person is typing a server address.
     if (!showServer) serverUrl = info?.customUrl ?? "";
+    // The server dropped this device's sign-in: the form to sign in again starts filled in.
+    if (info?.needsSignIn && info.email && !email) email = info.email;
   }
 
   $effect(() => {
@@ -59,6 +63,12 @@
     } finally {
       busy = false;
     }
+  }
+
+  /** Same account again: keeps what this device hasn't sent yet (see `needsSignIn`). */
+  function signInAgain(e: SubmitEvent) {
+    mode = "signIn";
+    return submit(e);
   }
 
   async function syncNow() {
@@ -115,20 +125,21 @@
   }
 
   async function saveServer() {
-    error = null;
+    serverError = null;
+    // An empty address goes back to Tutio's server, whatever is left in the key field.
+    const official = !serverUrl.trim();
     try {
-      info = await api.syncConfigure(serverUrl, serverKey);
-      serverKey = "";
+      info = await api.syncConfigure(serverUrl, official ? "" : serverKey);
+      if (official) serverKey = "";
       showServer = false;
     } catch (err) {
-      error = errorText(err);
+      serverError = errorText(err);
     }
   }
 
   function ago(ts: number | null | undefined): string {
     if (!ts) return t("sync.never");
-    const mins = Math.floor((Date.now() / 1000 - ts) / 60);
-    return t("sync.lastSync", { time: mins < 1 ? t("sync.justNow") : t("sync.minutesAgo", { n: mins }) });
+    return t("sync.lastSync", { time: timeAgo(ts) });
   }
 </script>
 
@@ -138,19 +149,48 @@
     <p>{t("sync.text")}</p>
   </header>
 
-  {#if info && !info.available}
-    <p class="muted">{t("sync.unavailable")}</p>
-  {:else if info?.email}
+  <!-- Signed in comes first even with no server to reach (a self-hosted address that is no
+       longer accepted): signing out is the way back, and must stay on screen. -->
+  {#if info?.email}
     <div class="account">
-      <span class="dot" class:err={!!info.error} aria-hidden="true"></span>
+      <span class="dot" class:err={!!info.error || !info.available} aria-hidden="true"></span>
       <div class="who">
         <b>{t("sync.signedInAs", { email: info.email })}</b>
-        <span>{info.error ? errorText(info.error) : ago(info.lastSync)}</span>
+        <span>
+          {#if !info.available}{t("sync.unavailable")}
+          {:else if info.needsSignIn}{t("sync.needsSignIn")}
+          {:else if info.error}{errorText(info.error)}
+          {:else}{ago(info.lastSync)}{/if}
+        </span>
       </div>
-      <button class="btn" onclick={syncNow} disabled={busy}>
+      <button class="btn" onclick={syncNow} disabled={busy || !info.available}>
         <Icon name="check" size={16} />{busy ? t("sync.syncing") : t("sync.now")}
       </button>
     </div>
+    {#if info.needsSignIn && mode === "reset"}
+      <ResetPassword
+        bind:email
+        ondone={async () => {
+          mode = "signIn";
+          await refresh();
+          await loadProfiles();
+        }}
+        oncancel={() => ((mode = "signIn"), (error = null))}
+      />
+    {:else if info.needsSignIn}
+      <form class="again" onsubmit={signInAgain}>
+        <label for="sync-again-email">{t("sync.email")}</label>
+        <input id="sync-again-email" class="field" type="email" autocomplete="username" bind:value={email} required />
+        <label for="sync-again-pass">{t("sync.password")}</label>
+        <input id="sync-again-pass" class="field" type="password" autocomplete="current-password" bind:value={password} required />
+        <div class="row">
+          <button class="btn primary" disabled={busy || !email || !password}>
+            {busy ? t("sync.syncing") : t("sync.signInAgain")}
+          </button>
+          <button type="button" class="link" onclick={() => ((mode = "reset"), (error = null))}>{t("reset.forgot")}</button>
+        </div>
+      </form>
+    {/if}
     {#if error}<p class="err" role="alert">{error}</p>{/if}
     {#if leaving}
       <p class="muted small" role="alert">{leaving === "unsent" ? t("sync.signOutUnsent") : t("sync.signOutHint")}</p>
@@ -164,6 +204,8 @@
         <Icon name="trash" size={14} />{armed ? t("sync.confirmDelete") : t("sync.deleteAccount")}
       </button>
     </div>
+  {:else if info && !info.available}
+    <p class="muted">{t("sync.unavailable")}</p>
   {:else if info && mode === "confirm"}
     <ConfirmSignUp
       {email}
@@ -228,6 +270,7 @@
         <input class="field" placeholder={t("sync.serverKey")} bind:value={serverKey} aria-label={t("sync.serverKey")} />
         <button class="btn small" onclick={saveServer}>{t("sync.saveServer")}</button>
       </div>
+      {#if serverError}<p class="err" role="alert">{serverError}</p>{/if}
     </details>
   {/if}
 </section>
@@ -262,6 +305,9 @@
     font-weight: 650;
     color: var(--slate-2);
     margin-top: 6px;
+  }
+  .again {
+    margin-top: 12px;
   }
   .account {
     display: flex;

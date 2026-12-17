@@ -2,7 +2,7 @@
 
 use rusqlite::params;
 
-use super::{MAX_PROFILES, Profile, Store, now};
+use super::{MAX_PROFILES, Profile, ProfileData, Store, now};
 use crate::error::{Error, Result};
 impl Store {
     // ---- profiles -----------------------------------------------------------
@@ -61,6 +61,19 @@ impl Store {
                updated_at = MAX(?5, updated_at + 1), dirty = 1
              WHERE id = ?1",
             params![id, name, color, avatar, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Restoring a backup: the profile gets back the avatar and the place in the list it had
+    /// there. What the backup doesn't say (older backups) stays as it is.
+    pub fn restore_profile_look(&self, id: i64, data: &ProfileData) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET avatar = COALESCE(?2, avatar), position = COALESCE(?3, position),
+               updated_at = MAX(?4, updated_at + 1), dirty = 1
+             WHERE id = ?1
+               AND NOT (avatar IS COALESCE(?2, avatar) AND position IS COALESCE(?3, position))",
+            params![id, data.avatar, data.position, now()],
         )?;
         Ok(())
     }

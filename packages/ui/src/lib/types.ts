@@ -234,4 +234,6 @@ export interface SyncInfo {
   lastSync?: number | null;
   error?: string | null;
   customUrl?: string | null;
+  /** The server stopped accepting this device's sign-in: sign in again (same account). */
+  needsSignIn?: boolean;
 }

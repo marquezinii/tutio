@@ -2,7 +2,7 @@
 
 use rusqlite::params;
 
-use super::Store;
+use super::{AddonEntry, Store};
 use crate::addon::Addon;
 use crate::error::Result;
 impl Store {
@@ -106,6 +106,39 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+
+    /// Restoring a backup, once its add-ons are installed: each one gets the switch it had
+    /// (off ones stay off) and they take the backup's order, ahead of add-ons only this device
+    /// has. Nothing is touched where it already matches, so a restore doesn't send the whole
+    /// list to the account again.
+    pub fn restore_addon_choices(&mut self, entries: &[AddonEntry]) -> Result<()> {
+        let installed = self.addons()?;
+        let spelled = |url: &str| {
+            crate::addon::normalize_transport_url(url).unwrap_or_else(|_| url.to_owned())
+        };
+        let mut wanted: Vec<String> = Vec::new();
+        for e in entries {
+            let url = spelled(&e.transport_url);
+            let Some(here) = installed.iter().find(|a| a.transport_url == url) else {
+                continue;
+            };
+            if here.enabled != e.enabled {
+                self.set_addon_enabled(&url, e.enabled)?;
+            }
+            if !wanted.contains(&url) {
+                wanted.push(url);
+            }
+        }
+        let current: Vec<String> = installed
+            .into_iter()
+            .map(|a| a.transport_url)
+            .filter(|u| wanted.contains(u))
+            .collect();
+        if current != wanted {
+            self.reorder_addons(&wanted)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -164,5 +197,65 @@ mod tests {
             got,
             [("c".into(), true), ("a".into(), true), ("b".into(), false)]
         );
+    }
+
+    #[test]
+    fn a_restore_brings_back_switched_off_addons_in_their_order() {
+        let mut s = Store::open_in_memory().unwrap();
+        for id in ["a", "b", "c", "local"] {
+            s.upsert_addon(&addon(&format!("https://{id}/manifest.json"), id))
+                .unwrap();
+        }
+        let entry = |id: &str, enabled| AddonEntry {
+            transport_url: format!("https://{id}/manifest.json"),
+            enabled,
+        };
+        s.restore_addon_choices(&[
+            entry("c", true),
+            entry("b", false),
+            entry("gone", true),
+            entry("a", true),
+        ])
+        .unwrap();
+        let got: Vec<_> = s
+            .addons()
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.manifest.id, a.enabled))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("c".into(), true),
+                ("b".into(), false),
+                ("a".into(), true),
+                ("local".into(), true)
+            ]
+        );
+    }
+
+    #[test]
+    fn restoring_the_same_choices_changes_nothing() {
+        let mut s = Store::open_in_memory().unwrap();
+        for id in ["a", "b"] {
+            s.upsert_addon(&addon(&format!("https://{id}/manifest.json"), id))
+                .unwrap();
+        }
+        s.conn.execute("UPDATE addons SET dirty = 0", []).unwrap();
+        let entries: Vec<AddonEntry> = ["a", "b"]
+            .iter()
+            .map(|id| AddonEntry {
+                transport_url: format!("https://{id}/manifest.json"),
+                enabled: true,
+            })
+            .collect();
+        s.restore_addon_choices(&entries).unwrap();
+        let dirty: i64 = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM addons WHERE dirty = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(dirty, 0, "nothing to send to the account");
     }
 }

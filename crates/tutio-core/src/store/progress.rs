@@ -8,12 +8,33 @@ impl Store {
     // ---- progress -----------------------------------------------------------
 
     /// Save a position. Reaching the end also marks the video as watched.
+    ///
+    /// A position saved here (`updated_at` 0) becomes its title's newest, even when another
+    /// device with a clock running ahead wrote a later time for another episode: what this
+    /// device plays now is what "continue watching" shows. Saving an already finished video
+    /// again (the player leaving during the credits) keeps its time, so it never overtakes
+    /// the next episode queued meanwhile.
     pub fn save_progress(&self, profile: i64, p: &Progress) -> Result<()> {
         let at = if p.updated_at > 0 {
             p.updated_at
         } else {
-            now()
+            let newest: Option<i64> = self.conn.query_row(
+                "SELECT MAX(updated_at) FROM progress WHERE profile_id = ?1 AND meta_id = ?2",
+                params![profile, p.meta_id],
+                |r| r.get(0),
+            )?;
+            now().max(newest.map_or(0, |n| n + 1))
         };
+        let was_finished: bool = self
+            .conn
+            .query_row(
+                "SELECT duration_secs > 0 AND position_secs / duration_secs >= 0.92
+                 FROM progress WHERE profile_id = ?1 AND video_id = ?2",
+                params![profile, p.video_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
         self.conn.execute(
             "INSERT INTO progress
                (profile_id, video_id, meta_id, meta_type, name, poster, background,
@@ -27,7 +48,12 @@ impl Store {
                poster        = COALESCE(excluded.poster, poster),
                position_secs = excluded.position_secs,
                duration_secs = excluded.duration_secs,
-               updated_at    = MAX(excluded.updated_at, updated_at + 1),
+               updated_at    = CASE
+                 WHEN duration_secs > 0 AND position_secs / duration_secs >= 0.92
+                  AND excluded.duration_secs > 0
+                  AND excluded.position_secs / excluded.duration_secs >= 0.92
+                 THEN updated_at
+                 ELSE MAX(excluded.updated_at, updated_at + 1) END,
                dirty         = 1",
             params![
                 profile,
@@ -44,7 +70,8 @@ impl Store {
             ],
         )?;
         self.clear_tombstone(profile, "progress", &p.video_id)?;
-        if p.is_finished() {
+        // Already finished before: the seen mark keeps its time too (see above).
+        if p.is_finished() && !was_finished {
             self.set_watched(
                 profile,
                 &WatchedItem {
@@ -84,8 +111,11 @@ impl Store {
                AND updated_at = (SELECT MAX(q.updated_at) FROM progress q
                                  WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)
                AND duration_secs > 0 AND position_secs / duration_secs < 0.92
+               -- A seen mark hides it only when given after this position: watching an episode
+               -- again (or skipping past its end and back) puts it back on the row.
                AND NOT EXISTS (SELECT 1 FROM watched w
-                               WHERE w.profile_id = p.profile_id AND w.item_id = p.video_id)
+                               WHERE w.profile_id = p.profile_id AND w.item_id = p.video_id
+                                 AND w.marked_at >= p.updated_at)
              GROUP BY meta_id
              ORDER BY updated_at DESC
              LIMIT ?2",
@@ -233,6 +263,95 @@ mod tests {
             )
             .unwrap();
         assert_eq!(stones, 1, "the cloud copy goes too");
+    }
+
+    fn ids(s: &Store) -> Vec<String> {
+        s.continue_watching(P, 10)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.video_id)
+            .collect()
+    }
+
+    /// The player finishes episode 4, queues episode 5 at 0 and then saves episode 4 again
+    /// as it leaves (credits, Back, the page closing): the series stays on the row, at 5.
+    #[test]
+    fn leaving_after_the_credits_keeps_the_queued_next_episode() {
+        let s = Store::open_in_memory().unwrap();
+        s.save_progress(P, &progress("tt1:1:4", "tt1", 50.0))
+            .unwrap();
+        s.save_progress(P, &progress("tt1:1:4", "tt1", 96.0))
+            .unwrap();
+        s.save_progress(
+            P,
+            &Progress {
+                position_secs: 0.0,
+                ..progress("tt1:1:5", "tt1", 0.0)
+            },
+        )
+        .unwrap();
+        assert_eq!(ids(&s), ["tt1:1:5"]);
+        s.save_progress(P, &progress("tt1:1:4", "tt1", 97.0))
+            .unwrap();
+        s.save_progress(P, &progress("tt1:1:4", "tt1", 98.0))
+            .unwrap();
+        assert_eq!(ids(&s), ["tt1:1:5"]);
+        assert_eq!(
+            s.progress(P, "tt1:1:4").unwrap().unwrap().position_secs,
+            98.0
+        );
+    }
+
+    /// Another device whose clock runs ahead wrote episode 2 "in the future": what this
+    /// device plays now still becomes the current episode.
+    #[test]
+    fn a_local_save_beats_a_clock_ahead_elsewhere() {
+        let s = Store::open_in_memory().unwrap();
+        let ahead = now() + 600;
+        s.save_progress(
+            P,
+            &Progress {
+                updated_at: ahead,
+                ..progress("tt1:1:2", "tt1", 30.0)
+            },
+        )
+        .unwrap();
+        s.save_progress(P, &progress("tt1:1:3", "tt1", 10.0))
+            .unwrap();
+        assert_eq!(ids(&s), ["tt1:1:3"]);
+    }
+
+    /// Skipping to the end marks an episode seen; watching it again from earlier brings
+    /// it back to the row.
+    #[test]
+    fn watching_again_after_a_seen_mark_shows_it_again() {
+        let s = Store::open_in_memory().unwrap();
+        let earlier = now() - 100;
+        s.save_progress(
+            P,
+            &Progress {
+                updated_at: earlier,
+                ..progress("tt1:1:2", "tt1", 95.0)
+            },
+        )
+        .unwrap();
+        assert!(ids(&s).is_empty());
+        s.save_progress(P, &progress("tt1:1:2", "tt1", 50.0))
+            .unwrap();
+        assert_eq!(ids(&s), ["tt1:1:2"]);
+        // Marking it seen now hides it again.
+        s.set_watched(
+            P,
+            &WatchedItem {
+                item_id: "tt1:1:2".into(),
+                meta_id: "tt1".into(),
+                meta_type: "series".into(),
+                name: "One".into(),
+                marked_at: 0,
+            },
+        )
+        .unwrap();
+        assert!(ids(&s).is_empty());
     }
 
     #[test]

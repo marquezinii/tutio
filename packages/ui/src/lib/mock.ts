@@ -46,7 +46,7 @@ const desktopOnly = (cmd: string) => async (): Promise<never> => {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const signIn = (email: string): SyncInfo => {
   settings.set("mock.email", email);
-  return { available: true, email, lastSync: Math.floor(Date.now() / 1000), error: null };
+  return { available: true, email, lastSync: Math.floor(Date.now() / 1000), error: null, needsSignIn: false };
 };
 const checkCode = (code: string) => {
   if (code.trim() !== "123456") throw new Error("sync_code_invalid");
@@ -181,7 +181,13 @@ const handlers: Handlers = {
   player_set: desktopOnly("player_set"),
   player_stop: () => {},
   torrent_stats: () => null,
-  sync_status: () => ({ available: true, email: settings.get("mock.email") ?? null, lastSync: null, error: null }),
+  sync_status: () => ({
+    available: true,
+    email: settings.get("mock.email") ?? null,
+    lastSync: null,
+    error: null,
+    needsSignIn: false,
+  }),
   // A code "arrives" by email: 123456.
   sync_sign_up: () => null,
   sync_request_reset: () => {},

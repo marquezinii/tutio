@@ -8,6 +8,8 @@ pub mod translate;
 pub mod update;
 
 #[cfg(target_os = "android")]
+mod files;
+#[cfg(target_os = "android")]
 mod player;
 #[cfg(target_os = "android")]
 mod updater;
@@ -36,7 +38,8 @@ pub fn run() {
     tutio_shell::init_logging();
     let builder = tauri::Builder::default()
         .plugin(player::plugin())
-        .plugin(updater::plugin());
+        .plugin(updater::plugin())
+        .plugin(files::plugin());
     tutio_shell::run(
         builder,
         tauri::generate_context!(),

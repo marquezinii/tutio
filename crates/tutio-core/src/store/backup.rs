@@ -54,6 +54,8 @@ impl Store {
             profiles.push(ProfileData {
                 name: p.name.clone(),
                 color: Some(p.color.clone()),
+                avatar: p.avatar.clone(),
+                position: Some(p.position),
                 library: self.library(p.id)?,
                 progress: self.all_progress(p.id)?,
                 watched: self.all_watched(p.id)?,
@@ -142,5 +144,69 @@ mod tests {
         assert_eq!(backup.format, BACKUP_FORMAT);
         assert_eq!(backup.profiles[0].progress.len(), 2);
         assert_eq!(backup.profiles[0].library[0].meta_id, "tt5");
+    }
+
+    #[test]
+    fn a_backup_keeps_avatars_positions_and_switched_off_addons() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", "#ff0000", Some("a07")).unwrap();
+        s.upsert_addon(&crate::Addon {
+            transport_url: "https://off/manifest.json".into(),
+            manifest: serde_json::from_value(serde_json::json!({"id": "off", "name": "off"}))
+                .unwrap(),
+            enabled: true,
+        })
+        .unwrap();
+        s.set_addon_enabled("https://off/manifest.json", false)
+            .unwrap();
+        let json = serde_json::to_string(&s.export().unwrap()).unwrap();
+        let back: Backup = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.version, 1);
+        let kid_data = back.profiles.iter().find(|p| p.name == "Kid").unwrap();
+        assert_eq!(kid_data.avatar.as_deref(), Some("a07"));
+        assert_eq!(kid_data.position, Some(kid.position));
+        assert_eq!(
+            back.addons,
+            [AddonEntry {
+                transport_url: "https://off/manifest.json".into(),
+                enabled: false
+            }]
+        );
+
+        // Restored on another device, where the profile already exists with no avatar.
+        let other = Store::open_in_memory().unwrap();
+        let there = other.create_profile("Kid", "#ff0000", None).unwrap();
+        other.restore_profile_look(there.id, kid_data).unwrap();
+        let got = other
+            .profiles()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == there.id)
+            .unwrap();
+        assert_eq!(
+            (got.avatar.as_deref(), got.position),
+            (Some("a07"), kid.position)
+        );
+    }
+
+    #[test]
+    fn backups_from_before_avatars_still_load() {
+        let old = r##"{"format":"tutio-backup","version":1,"exportedAt":5,
+            "addons":[{"transportUrl":"https://a/manifest.json"}],
+            "profiles":[{"name":"Ana","color":"#fff","library":[],"progress":[],"watched":[]}]}"##;
+        let b: Backup = serde_json::from_str(old).unwrap();
+        assert_eq!(b.profiles[0].avatar, None);
+        assert_eq!(b.profiles[0].position, None);
+        assert!(
+            b.addons[0].enabled,
+            "older backups only listed add-ons that were on"
+        );
+
+        // Nothing in the backup to restore: the profile keeps what it has.
+        let s = Store::open_in_memory().unwrap();
+        let ana = s.create_profile("Ana", "#fff", Some("a03")).unwrap();
+        s.restore_profile_look(ana.id, &b.profiles[0]).unwrap();
+        let got = s.profiles().unwrap().into_iter().find(|p| p.id == ana.id);
+        assert_eq!(got.unwrap().avatar.as_deref(), Some("a03"));
     }
 }

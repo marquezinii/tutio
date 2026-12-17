@@ -23,16 +23,27 @@ export const playerPrefs: PlayerPrefs = $state({ ...PLAYER_DEFAULTS });
 // Nothing is saved before the saved copy was read: a quick tap would reset the others.
 const store = settledStore(api.playerPrefs, api.savePlayerPrefs);
 
-/** Read the saved preferences (unreadable ones count as unset). */
-export async function loadPlayerPrefs(): Promise<PlayerPrefs> {
-  const saved = await store.load().catch(() => ({}) as PlayerPrefs);
+function adopt(saved: Partial<PlayerPrefs>) {
   for (const k of Object.keys(playerPrefs)) delete playerPrefs[k as keyof PlayerPrefs];
   Object.assign(playerPrefs, PLAYER_DEFAULTS, saved);
+}
+
+/** Read the saved preferences (unreadable ones count as unset). */
+export async function loadPlayerPrefs(): Promise<PlayerPrefs> {
+  adopt(await store.load().catch(() => ({})));
   return playerPrefs;
 }
 
-/** Change some preferences and save them all; false (nothing saved) before they loaded. */
-export function savePlayerPrefs(patch: Partial<PlayerPrefs> = {}): Promise<boolean> {
+/**
+ * Change some preferences and save them all. When the saved copy hasn't been read yet (still
+ * loading, or the app didn't answer the first time) it is read first, so the change lands on
+ * it and not on the defaults; false (nothing saved) when it still can't be read.
+ */
+export async function savePlayerPrefs(patch: Partial<PlayerPrefs> = {}): Promise<boolean> {
+  if (!store.settled) {
+    const saved = await store.load().catch(() => (store.settled ? {} : null));
+    if (saved) adopt(saved);
+  }
   Object.assign(playerPrefs, patch);
   return store.save($state.snapshot(playerPrefs) as PlayerPrefs);
 }

@@ -18,33 +18,41 @@ pub struct SyncInfo {
     error: Option<String>,
     /// Self-hosted backend URL, when one is set.
     custom_url: Option<String>,
+    /// The server stopped accepting this device's sign-in: the person has to sign in again
+    /// (which keeps the changes not sent yet). Signing out instead would lose them.
+    needs_sign_in: bool,
 }
 
 #[tauri::command]
 pub fn sync_status(state: Shared<'_>) -> SyncInfo {
     // One lock at a time: holding several here could deadlock with `save_session`.
     let status = state.sync_status.lock().unwrap().clone();
-    let available = state.cloud.lock().unwrap().is_some();
+    let cloud_url = state.cloud.lock().unwrap().as_ref().map(|c| c.url.clone());
+    let available = cloud_url.is_some();
     let email = state
         .sync_session
         .lock()
         .unwrap()
         .as_ref()
         .map(|s| s.email.clone());
-    let custom_url = state
+    let custom_set = state
         .store
         .lock()
         .unwrap()
         .setting("sync.url")
         .ok()
         .flatten()
-        .filter(|u| !u.is_empty());
+        .is_some_and(|u| !u.trim().is_empty());
+    // The address actually in use: a self-hosted one that isn't valid leaves sync unavailable
+    // (see `cloud_config`), so nothing is shown as if it were.
+    let custom_url = cloud_url.filter(|_| custom_set);
     SyncInfo {
         available,
         email,
         last_sync: status.last_sync,
         error: status.error,
         custom_url,
+        needs_sign_in: status.needs_sign_in,
     }
 }
 
@@ -82,7 +90,7 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
                 save_session(&state, Some(&session));
             }
             Err(e) => {
-                state.sync_status.lock().unwrap().error = Some(e.to_string());
+                state.sync_status.lock().unwrap().failed(&e);
                 return Err(e.into());
             }
         }
@@ -105,29 +113,25 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
             }
             let _ = state.reload_addons().await;
             let switched = state.ensure_active_profile();
-            {
-                let mut status = state.sync_status.lock().unwrap();
-                status.last_sync = Some(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs() as i64)
-                        .unwrap_or_default(),
-                );
-                status.error = None;
-            }
+            state.sync_status.lock().unwrap().succeeded(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or_default(),
+            );
             if report.pulled > 0 || installed > 0 || switched {
                 let _ = app.emit("sync-changed", report);
             }
             if let Some(e) = outcome.push_error {
                 tracing::warn!(error = %e, "sync push failed");
-                state.sync_status.lock().unwrap().error = Some(e.to_string());
+                state.sync_status.lock().unwrap().failed(&e);
                 return Err(e.into());
             }
             Ok(report)
         }
         Err(e) => {
             tracing::warn!(error = %e, "sync failed");
-            state.sync_status.lock().unwrap().error = Some(e.to_string());
+            state.sync_status.lock().unwrap().failed(&e);
             Err(e.into())
         }
     }
@@ -139,6 +143,27 @@ pub fn spawn_sync(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let _ = run_sync(&app).await;
     });
+}
+
+/// What a sign-in means for the data on this device.
+#[derive(Debug, PartialEq)]
+enum Joining {
+    /// No account here yet: the device's data joins the account.
+    New,
+    /// The same account again (the server had dropped this device's session): the data here
+    /// is already the account's, and what wasn't sent is still marked to go. Nothing is wiped.
+    Again,
+    /// Another account while this one is still here: it would get this one's profiles and
+    /// history. Signing out first clears them from the device (keeping a copy).
+    Other,
+}
+
+fn joining(previous_user: Option<&str>, user: &str) -> Joining {
+    match previous_user {
+        None => Joining::New,
+        Some(p) if p == user => Joining::Again,
+        Some(_) => Joining::Other,
+    }
 }
 
 async fn start_session(
@@ -160,8 +185,18 @@ async fn start_session(
         if current.as_deref() != Some(server.url.as_str()) {
             return Err("sync_unavailable".into());
         }
-        // Upload everything this device has; the pull merges in what the account holds.
-        state.store.lock().unwrap().mark_all_dirty().map_err(err)?;
+        let previous = state
+            .sync_session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| s.user_id.clone());
+        match joining(previous.as_deref(), &session.user_id) {
+            Joining::Again => {}
+            Joining::Other => return Err("sync_other_account".into()),
+            // Upload everything this device has; the pull merges in what the account holds.
+            Joining::New => state.store.lock().unwrap().mark_all_dirty().map_err(err)?,
+        }
         save_session(state, Some(&session));
     }
     let _ = run_sync(app).await;
@@ -317,11 +352,31 @@ pub async fn sync_sign_out(
         return Ok(());
     }
     let sent = tokio::time::timeout(std::time::Duration::from_secs(15), run_sync(&app)).await;
-    if !matches!(sent, Ok(Ok(_))) && force != Some(true) {
+    let unsent = !matches!(sent, Ok(Ok(_)));
+    if unsent && force != Some(true) {
         return Err("sync_unsent".into());
     }
     // No other sync may run while the account's data is being removed.
     let _guard = state.sync_lock.lock().await;
+    // Everything below leaves the device: keep a full copy in the app's folder first, which
+    // "Restore backup" can bring back. Even a sync that went through can leave rows here only
+    // (profiles past the account's cap and their history, rows too big for the server). With
+    // changes known to be unsent: no copy, no sign-out.
+    let copied = state
+        .store
+        .lock()
+        .unwrap()
+        .export()
+        .map_err(anyhow::Error::from)
+        .and_then(|backup| {
+            let dir = app.path().app_data_dir()?.join("backups");
+            super::backup::save_safety_copy(&dir, "before-sign-out", &backup)
+        });
+    match copied {
+        Ok(path) => tracing::info!(path = %path.display(), "saved a backup before signing out"),
+        Err(e) if unsent => return Err(format!("sync_backup_failed: {e}")),
+        Err(e) => tracing::warn!(error = %e, "could not save a backup before signing out"),
+    }
     let cloud = state.cloud.lock().unwrap().clone();
     let session = state.sync_session.lock().unwrap().clone();
     if let (Some(c), Some(s)) = (cloud, session) {
@@ -375,14 +430,26 @@ pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
         session
     };
     cloud.delete_account(&http, &session).await.map_err(err)?;
+    // Joining another account later must not reuse this one's cursors and cloud marks.
+    if let Err(e) = state
+        .store
+        .lock()
+        .unwrap()
+        .forget_deleted_account(&session.user_id)
+    {
+        tracing::warn!(error = %e, "could not forget the deleted account's sync state");
+    }
     save_session(&state, None);
     *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
     Ok(())
 }
 
-/// Point sync at a self-hosted Supabase (empty values go back to the official backend).
+/// Point sync at a self-hosted Supabase: both the address and the key, or both empty to go
+/// back to the official backend. The address must be https (plain http only on this computer
+/// or the local network), since passwords are sent to it.
 #[tauri::command]
 pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<SyncInfo> {
+    let (url, key) = crate::state::custom_server(&url, &key)?.unwrap_or_default();
     {
         // Not while a sign-in is saving its session (see start_session).
         let _guard = state.sync_lock.lock().await;
@@ -392,11 +459,23 @@ pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdR
             return Err("sync_sign_out_first".into());
         }
         let store = state.store.lock().unwrap();
-        store.set_setting("sync.url", url.trim()).map_err(err)?;
-        store.set_setting("sync.key", key.trim()).map_err(err)?;
+        store.set_setting("sync.url", &url).map_err(err)?;
+        store.set_setting("sync.key", &key).map_err(err)?;
         *state.cloud.lock().unwrap() = crate::state::cloud_config(&store);
         drop(store);
         save_session(&state, None);
     }
     Ok(sync_status(state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_in_again_keeps_the_device_data() {
+        assert_eq!(joining(None, "u1"), Joining::New);
+        assert_eq!(joining(Some("u1"), "u1"), Joining::Again);
+        assert_eq!(joining(Some("u1"), "u2"), Joining::Other);
+    }
 }

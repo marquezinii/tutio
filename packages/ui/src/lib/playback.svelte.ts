@@ -32,6 +32,8 @@ export async function loadSourcePrefs() {
 
 /** Same identity the backend uses (`stream_key`), to skip links already tried. */
 export function streamKey(s: Stream): string {
+  // Same order as the player's source(): a debrid link that also names its torrent is the link.
+  if (s.url && !s.url.startsWith("magnet:")) return s.url;
   if (s.infoHash) return `${s.infoHash.toLowerCase()}:${s.fileIdx ?? 4294967295}`;
   return s.url ?? "";
 }
@@ -73,7 +75,9 @@ export function resume(p: Progress): boolean {
   playback.request = {
     stream,
     meta: { id: p.metaId, type: p.metaType, name: p.name, poster: p.poster, background: p.background, genres: [] },
-    video: episodeOf(p.videoId),
+    // An episode id without seasons (kitsu:12:5) is still an episode: the player needs it to
+    // find the next one.
+    video: episodeOf(p.videoId) ?? (p.videoId !== p.metaId ? { id: p.videoId } : undefined),
     videoId: p.videoId,
   };
   goto("/player");

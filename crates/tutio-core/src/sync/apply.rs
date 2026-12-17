@@ -23,6 +23,32 @@ impl Store {
     /// local change still to send keeps ours, which the server then settles; otherwise the
     /// server's copy is taken. Repeats of our own rows (pulls overlap on purpose) write
     /// nothing: the apply statements only touch rows whose content differs.
+    /// A deletion pulled from the account is remembered like one made here (the server already
+    /// has it, so not dirty). Re-adding the item here is then dated after it: with no marker, a
+    /// device whose clock runs behind stamped the re-add before the deletion, and the server
+    /// dropped it without a word. Also for items this device never had.
+    fn remember_deletion(
+        &self,
+        pid: i64,
+        kind: &str,
+        key: &str,
+        at: i64,
+        stone: Option<i64>,
+    ) -> Result<()> {
+        if stone.is_some_and(|s| s >= at) {
+            return Ok(());
+        }
+        self.conn
+            .prepare_cached(
+                "INSERT INTO tombstones (profile_id, kind, item_key, deleted_at, dirty)
+                 VALUES (?1, ?2, ?3, ?4, 0)
+                 ON CONFLICT DO UPDATE SET deleted_at = excluded.deleted_at, dirty = 0
+                 WHERE excluded.deleted_at > tombstones.deleted_at",
+            )?
+            .execute(params![pid, kind, key, at])?;
+        Ok(())
+    }
+
     fn is_news(local: Option<(i64, bool)>, stone: Option<i64>, row_at: i64, deleted: bool) -> bool {
         if stone.is_some_and(|at| at > row_at || (at == row_at && !deleted)) {
             return false;
@@ -121,6 +147,9 @@ impl Store {
                 .query_row(params![pid, r.meta_id], |q| Ok((q.get(0)?, q.get(1)?)))
                 .optional()?;
             let stone = self.stone_at(pid, "library", &r.meta_id)?;
+            if r.deleted {
+                self.remember_deletion(pid, "library", &r.meta_id, r.updated_at, stone)?;
+            }
             if !Self::is_news(local, stone, r.updated_at, r.deleted) {
                 continue;
             }
@@ -155,6 +184,9 @@ impl Store {
                 )
                 .optional()?;
             let stone = self.stone_at(pid, "progress", &r.video_id)?;
+            if r.deleted {
+                self.remember_deletion(pid, "progress", &r.video_id, r.updated_at, stone)?;
+            }
             if !Self::is_news(local, stone, r.updated_at, r.deleted) {
                 continue;
             }
@@ -209,6 +241,9 @@ impl Store {
                 .query_row(params![pid, r.item_id], |q| Ok((q.get(0)?, q.get(1)?)))
                 .optional()?;
             let stone = self.stone_at(pid, "watched", &r.item_id)?;
+            if r.deleted {
+                self.remember_deletion(pid, "watched", &r.item_id, r.updated_at, stone)?;
+            }
             if !Self::is_news(local, stone, r.updated_at, r.deleted) {
                 continue;
             }
@@ -243,6 +278,15 @@ impl Store {
             }
             match local {
                 Some(_) if r.deleted => {
+                    // Remembered like a removal made here (already sent: the account has it),
+                    // so the stock add-on check at launch doesn't install it again.
+                    self.conn
+                        .prepare_cached(
+                            "INSERT INTO tombstones (profile_id, kind, item_key, deleted_at, dirty)
+                             VALUES (0, 'addon', ?1, ?2, 0)
+                             ON CONFLICT DO UPDATE SET deleted_at = excluded.deleted_at, dirty = 0",
+                        )?
+                        .execute(params![r.transport_url, r.updated_at])?;
                     self.conn
                         .prepare_cached("DELETE FROM addons WHERE transport_url = ?1")?
                         .execute([&r.transport_url])?;
@@ -596,5 +640,79 @@ mod tests {
         row.profile_uid = s2.uid_for_test(DEFAULT_PROFILE);
         assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 1);
         assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 0);
+    }
+
+    #[test]
+    fn an_addon_removed_on_another_device_is_remembered_as_removed() {
+        let s = Store::open_in_memory().unwrap();
+        let url = crate::CINEMETA_URL;
+        s.upsert_addon(&crate::Addon {
+            transport_url: url.into(),
+            manifest: serde_json::from_value(serde_json::json!({"id": "c", "name": "c"})).unwrap(),
+            enabled: true,
+        })
+        .unwrap();
+        s.mark_default_addon(url).unwrap();
+        let removed = AddonRow {
+            transport_url: url.into(),
+            position: 0,
+            enabled: true,
+            updated_at: 50,
+            deleted: true,
+        };
+        s.apply_addons(std::slice::from_ref(&removed)).unwrap();
+        assert!(s.addons().unwrap().is_empty());
+        assert!(
+            s.addon_was_removed(url).unwrap(),
+            "the stock add-on check must not install it again"
+        );
+        assert!(
+            s.outbox().unwrap().addons.is_empty(),
+            "the account already has the removal"
+        );
+        // Installed again later, here or on another device: it comes back.
+        let back = AddonRow {
+            updated_at: 60,
+            deleted: false,
+            ..removed
+        };
+        assert_eq!(
+            s.apply_addons(&[back]).unwrap().install,
+            vec![url.to_string()]
+        );
+    }
+
+    /// A deletion pulled from another device whose clock runs ahead: adding the title again
+    /// here is dated after it, so the server keeps the re-add instead of dropping it.
+    #[test]
+    fn re_adding_after_a_pulled_deletion_is_dated_after_it() {
+        let st = Store::open_in_memory().unwrap();
+        let uid = st.uid_for_test(DEFAULT_PROFILE);
+        let ahead = chrono_now() + 3600;
+        st.apply_library(&[LibraryRow {
+            profile_uid: uid,
+            meta_id: "tt9".into(),
+            meta_type: "movie".into(),
+            name: "Gone".into(),
+            poster: None,
+            added_at: 1,
+            updated_at: ahead,
+            deleted: true,
+        }])
+        .unwrap();
+        st.add_to_library(DEFAULT_PROFILE, "tt9", "movie", "Back", None)
+            .unwrap();
+        let out = st.outbox().unwrap();
+        let row = out.library.iter().find(|r| r.meta_id == "tt9").unwrap();
+        assert!(!row.deleted && row.updated_at > ahead);
+        // The pulled deletion itself is not sent back.
+        assert!(!out.library.iter().any(|r| r.meta_id == "tt9" && r.deleted));
+    }
+
+    fn chrono_now() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
     }
 }

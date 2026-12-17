@@ -54,32 +54,77 @@ pub const ADDONS_LOCKED: &str = "account.addons_locked";
 pub struct SyncStatus {
     pub last_sync: Option<i64>,
     pub error: Option<String>,
+    /// The last error was the server refusing this device's sign-in: signing in again (same
+    /// account) is the fix, and keeps what hasn't been sent yet.
+    pub needs_sign_in: bool,
+}
+
+impl SyncStatus {
+    pub fn failed(&mut self, e: &tutio_core::Error) {
+        self.error = Some(e.to_string());
+        self.needs_sign_in = e.is_auth_failure();
+    }
+
+    pub fn succeeded(&mut self, at: i64) {
+        self.last_sync = Some(at);
+        self.error = None;
+        self.needs_sign_in = false;
+    }
+}
+
+/// A self-hosted sync server from Settings: `Ok(None)` when both fields are empty (the official
+/// server), `Ok(Some((url, key)))` when both are filled and the address is safe to send a
+/// password to. The URL comes back normalized, without a trailing slash.
+pub fn custom_server(url: &str, key: &str) -> Result<Option<(String, String)>, &'static str> {
+    let (url, key) = (url.trim(), key.trim());
+    match (url.is_empty(), key.is_empty()) {
+        (true, true) => return Ok(None),
+        (false, false) => {}
+        _ => return Err("sync_server_incomplete"),
+    }
+    let parsed = url::Url::parse(url).map_err(|_| "sync_server_insecure")?;
+    let host = parsed.host().ok_or("sync_server_insecure")?;
+    let secure = match parsed.scheme() {
+        "https" => true,
+        // Plain http only where nobody else is on the way: this computer or the home network.
+        "http" => is_local_host(&host),
+        _ => false,
+    };
+    if !secure {
+        return Err("sync_server_insecure");
+    }
+    let normalized = parsed.as_str().trim_end_matches('/').to_owned();
+    Ok(Some((normalized, key.to_owned())))
+}
+
+/// Loopback, private LAN (RFC 1918), link-local, or IPv6 unique-local (fc00::/7).
+fn is_local_host(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(d) => *d == "localhost",
+        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        url::Host::Ipv6(ip) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+    }
 }
 
 /// The official backend is baked in at build time (`TUTIO_SUPABASE_URL` / `_KEY`);
-/// a self-hosted one can be set in Settings and wins over it.
+/// a self-hosted one can be set in Settings and wins over it. A self-hosted address that is
+/// set but incomplete or unsafe leaves sync unavailable: it never falls back to the official
+/// server, which would take a password typed for another one.
 pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
-    let custom = store
-        .setting("sync.url")
-        .ok()
-        .flatten()
-        .filter(|u| !u.trim().is_empty());
-    let custom_key = store
-        .setting("sync.key")
-        .ok()
-        .flatten()
-        .filter(|k| !k.trim().is_empty());
-    let (url, key) = match (custom, custom_key) {
-        (Some(u), Some(k)) => (u, k),
+    let url = store.setting("sync.url").ok().flatten().unwrap_or_default();
+    let key = store.setting("sync.key").ok().flatten().unwrap_or_default();
+    let (url, key) = if url.trim().is_empty() {
         // CI always defines these; they are empty until the official backend exists.
-        _ => (
+        (
             option_env!("TUTIO_SUPABASE_URL")
                 .filter(|v| !v.trim().is_empty())?
                 .to_owned(),
             option_env!("TUTIO_SUPABASE_KEY")
                 .filter(|v| !v.trim().is_empty())?
                 .to_owned(),
-        ),
+        )
+    } else {
+        custom_server(&url, &key).ok()??
     };
     Some(tutio_core::sync::Cloud {
         url: url.trim().to_owned(),
@@ -290,6 +335,18 @@ impl AppState {
     }
 
     /// The torrent engine if one is running (nothing to close or report otherwise).
+    /// What a crash or a killed app left in the torrent cache: cleared while no engine runs
+    /// (holding the start lock, so a first play waits for it).
+    pub async fn clear_stale_cache(&self) {
+        let _starting = self.engine_start.lock().await;
+        if self.running_engine().is_some() {
+            return;
+        }
+        if let Err(e) = tutio_stream::clear_cache(&self.cache_dir).await {
+            tracing::warn!(error = %format!("{e:#}"), "stale torrent cache not cleared");
+        }
+    }
+
     pub fn running_engine(&self) -> Option<Arc<StreamEngine>> {
         self.engine.lock().unwrap().clone()
     }
@@ -329,5 +386,77 @@ fn default_marker(url: &str) -> String {
         "defaults.opensubtitles".into()
     } else {
         "defaults.cinemeta".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::custom_server;
+
+    fn url_of(url: &str) -> Result<Option<String>, &'static str> {
+        custom_server(url, "key").map(|s| s.map(|(u, _)| u))
+    }
+
+    #[test]
+    fn a_custom_server_needs_both_fields() {
+        assert_eq!(custom_server("", ""), Ok(None));
+        assert_eq!(custom_server("  ", " "), Ok(None));
+        assert_eq!(
+            custom_server("https://x.example", ""),
+            Err("sync_server_incomplete")
+        );
+        assert_eq!(custom_server("", "key"), Err("sync_server_incomplete"));
+        assert_eq!(
+            custom_server(" https://x.example/ ", " key "),
+            Ok(Some(("https://x.example".into(), "key".into())))
+        );
+    }
+
+    #[test]
+    fn https_anywhere_plain_http_only_at_home() {
+        for ok in [
+            "https://sync.example.com",
+            "https://203.0.113.5:8443/base",
+            "http://127.0.0.1:54321",
+            "http://127.8.9.10",
+            "http://10.0.0.2",
+            "http://172.16.0.1",
+            "http://172.31.255.254",
+            "http://192.168.1.20:8000",
+            "http://169.254.10.1",
+            "http://localhost:54321",
+            "http://LOCALHOST",
+            "http://[::1]:54321",
+            "http://[fd00::1]",
+            "http://[fc00::1]",
+        ] {
+            assert!(url_of(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "http://172.32.0.1",
+            "http://8.8.8.8",
+            "http://sync.example.com",
+            "http://localhost.example.com",
+            "http://[2001:db8::1]",
+            "ftp://192.168.1.2",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "sync.example.com",
+            "https://",
+        ] {
+            assert_eq!(url_of(bad), Err("sync_server_insecure"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_address_is_stored_without_a_trailing_slash() {
+        assert_eq!(
+            url_of("https://Sync.Example.com/"),
+            Ok(Some("https://sync.example.com".into()))
+        );
+        assert_eq!(
+            url_of("https://x.example/base/"),
+            Ok(Some("https://x.example/base".into()))
+        );
     }
 }
