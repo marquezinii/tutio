@@ -223,8 +223,9 @@ const handlers: Handlers = {
   sync_now: () => ({ pulled: 0, pushed: 0 }),
   sync_delete_account: desktopOnly("sync_delete_account"),
   sync_configure: desktopOnly("sync_configure"),
-  // `?update` in the address: a newer version is ready (`?update=permission` / `=confirm`:
-  // Android's blocked states), to see Settings' update section in the browser.
+  // `?update` in the address: a newer version is ready (`?update=permission`, `=confirm`,
+  // `=autoblocker`, `=space`, `=incompatible`, `=unverified`, `=retry`: Android's blocked
+  // states), to see Settings' update section in the browser.
   update_status: () => mockUpdate(),
   update_check: async () => {
     await wait(1200);
@@ -234,12 +235,14 @@ const handlers: Handlers = {
     await wait(800);
     throw new Error("browser preview cannot install updates");
   },
+  update_hold: () => {},
   device_insets: () => ({ top: 0, bottom: 0 }),
 };
 
 function mockUpdate(): RetOf<"update_status"> {
   const flag = new URLSearchParams(location.search).get("update");
-  const blocked = flag === "permission" || flag === "confirm" ? flag : null;
+  const states = ["permission", "autoblocker", "confirm", "retry", "space", "incompatible", "unverified"] as const;
+  const blocked = states.find((s) => s === flag) ?? null;
   return {
     supported: flag !== null,
     busy: null,

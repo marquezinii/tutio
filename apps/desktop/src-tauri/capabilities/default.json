@@ -74,6 +74,7 @@
     "allow-torrent-stats",
     "allow-update-apply",
     "allow-update-check",
+    "allow-update-hold",
     "allow-update-status",
     "allow-watched-for",
     "allow-watched-set"

@@ -22,6 +22,13 @@ pub async fn update_check(app: AppHandle) -> UpdateStatus {
     app.state::<Updates>().check(&app, true).await
 }
 
+/// The page is sending the person elsewhere on purpose (a link, a file picker, an email with
+/// a code): Android holds quiet installs back for `ms` milliseconds (0 lets go).
+#[tauri::command]
+pub async fn update_hold(app: AppHandle, ms: u64) {
+    app.state::<Updates>().hold(&app, ms).await;
+}
+
 /// Installs the ready update now, at the person's request: the desktop restarts into it, and
 /// Android installs it (or opens the switch it needs first).
 #[tauri::command]

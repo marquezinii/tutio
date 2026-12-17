@@ -60,6 +60,14 @@ export function listen<T>(event: string, cb: EventCallback<T>): Promise<() => vo
 
 const MIN = 60_000;
 
+/** How long a trip to another app the page sent the person on (a link, a file picker) holds
+ * quiet updates back. */
+export const AWAY_MS = 10 * 60 * 1000;
+
+function holdUpdates(ms: number) {
+  void invoke("update_hold", { ms }).catch(() => {});
+}
+
 export const api = {
   addons: () => invoke("addons_list"),
   installAddon: (url: string) => {
@@ -120,11 +128,18 @@ export const api = {
   appReady: (stage: string) => invoke("app_ready", { stage }).catch(() => {}),
   /** Why the app couldn't start (Android), else null. */
   startError: () => invoke("start_error").catch(() => null),
-  /** A web page in the system browser (the app's WebView can't open new windows). */
-  openLink: (url: string) => invoke("open_link", { url }),
+  /** A web page in the system browser (the app's WebView can't open new windows). The person
+   * is sent away on purpose: Android doesn't swap in an update while they're there. */
+  openLink: (url: string) => {
+    holdUpdates(AWAY_MS);
+    return invoke("open_link", { url });
+  },
   updateStatus: () => invoke("update_status"),
   updateCheck: () => invoke("update_check"),
   updateApply: () => invoke("update_apply"),
+  /** No quiet install (Android) for `ms`: the page sends the person to another app and wants
+   * to find them where they were. 0 lets go. */
+  holdUpdates,
 
   importSources: () => invoke("import_sources"),
   importNuvio: (separate: boolean) => {

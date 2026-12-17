@@ -58,6 +58,31 @@ fn updates_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
     Ok(app.path().app_local_data_dir()?.join("updates"))
 }
 
+/// The SHA-256 of an APK Kotlin refused (not the build the feed announced, or signed by
+/// another key): not downloaded again until the release changes. Next to `updates`, which is
+/// emptied of everything but the current APK.
+fn rejected_file(app: &AppHandle) -> anyhow::Result<PathBuf> {
+    Ok(app.path().app_local_data_dir()?.join("update-rejected"))
+}
+
+async fn was_rejected(app: &AppHandle, sha256: &str) -> bool {
+    let Ok(file) = rejected_file(app) else {
+        return false;
+    };
+    tokio::fs::read_to_string(file)
+        .await
+        .is_ok_and(|s| s.trim().eq_ignore_ascii_case(sha256.trim()))
+}
+
+/// Kotlin's reason for refusing an APK, as the page shows it. Anything else (a timeout, the
+/// plugin missing) is not a verdict on the file.
+fn rejection(e: &anyhow::Error) -> Option<&'static str> {
+    let text = format!("{e:#}");
+    ["update_signature", "update_mismatch"]
+        .into_iter()
+        .find(|code| text.contains(code))
+}
+
 /// A server that stops answering mid-download must not hold the loop for good.
 fn http() -> reqwest::Client {
     reqwest::Client::builder()
@@ -93,6 +118,10 @@ impl AndroidUpdater {
             return Ok(None);
         };
         let apk = dir.join(update::apk_name(feed.version_code));
+        if was_rejected(app, &feed.sha256).await {
+            update::remove_others(&dir, None).await;
+            anyhow::bail!("update_mismatch");
+        }
         if !update::already_downloaded(&apk, &feed.sha256).await {
             // Tens of MB nobody asked for: only on Wi-Fi (or another unmetered network),
             // unless the person pressed "Check for updates".
@@ -105,12 +134,23 @@ impl AndroidUpdater {
             .await?;
         }
         update::remove_others(&dir, Some(&apk)).await;
-        kotlin(
+        let staged = kotlin(
             app,
             "stage",
             json!({ "path": apk.to_string_lossy(), "versionCode": feed.version_code }),
         )
-        .await?;
+        .await;
+        if let Err(e) = staged {
+            let Some(why) = rejection(&e) else {
+                return Err(e);
+            };
+            tracing::warn!(error = %format!("{e:#}"), "update APK refused");
+            tokio::fs::remove_file(&apk).await.ok();
+            if let Ok(file) = rejected_file(app) {
+                tokio::fs::write(file, &feed.sha256).await.ok();
+            }
+            anyhow::bail!(why);
+        }
         Ok(Some(feed.version))
     }
 }
@@ -144,11 +184,20 @@ impl Updater for AndroidUpdater {
         })
     }
 
+    fn hold<'a>(&'a self, app: &'a AppHandle, ms: u64) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            kotlin(app, "hold", json!({ "ms": ms })).await.ok();
+        })
+    }
+
     /// The person tapped the button in Settings: without the install switch, open it;
     /// otherwise install now (the system may show its own confirmation on older Android).
     fn apply<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
-            if self.blocked(app).await.as_deref() == Some("permission") {
+            if matches!(
+                self.blocked(app).await.as_deref(),
+                Some("permission" | "autoblocker")
+            ) {
                 kotlin(app, "openPermission", json!({})).await?;
                 return Ok(());
             }

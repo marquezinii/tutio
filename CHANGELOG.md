@@ -10,6 +10,15 @@ release is published; each GitHub release also lists every commit.
   version. On Windows the new version installs when you close the app; on Android it installs
   while Tutio is in the background and you aren't watching anything, including after you
   close it by swiping it away from recent apps.
+- Android: an update no longer restarts Tutio while you're away on something Tutio sent you to
+  (a link, the backup file picker, your email for a sign-up code, Android's install
+  permission), nor a second after you come back and leave again.
+- Android: "Install now" works right after an update downloads, instead of doing nothing until
+  it was set up. A download that isn't the announced version, or a copy of Tutio signed
+  differently, is set aside with an explanation instead of failing over and over.
+- Android: Settings explains what stops an update: a full phone, Samsung's Auto Blocker, a copy
+  from somewhere else, or Android's developer verification. On Xiaomi phones that refuse silent
+  installs, the Install button now asks the system the ordinary way.
 - Android: if the system won't let Tutio install by itself (Android 7–11, or the "install
   unknown apps" switch is off), a small dot on Settings shows an update is waiting, and
   Settings › Updates has the button. Updates download only on Wi-Fi unless you check by hand.

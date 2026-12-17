@@ -42,11 +42,20 @@ pub trait Updater: Send + Sync + 'static {
         progress: Progress<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Option<String>>>;
 
-    /// Why a ready update can't install by itself, if something stops it: Android's
-    /// `permission` (Tutio may not install apps), `confirm` (the system wants a tap) or
-    /// `retry` (quiet installs kept failing: the person can try from Settings).
+    /// Why a ready update can't install by itself, if something stops it. Android's:
+    /// `permission` (Tutio may not install apps; `autoblocker` when Samsung's Auto Blocker is
+    /// likely why), `confirm` (the system wants a tap), `retry` (quiet installs kept failing:
+    /// the person can try from Settings), `space` (the phone is full), `incompatible` (this
+    /// copy was signed by another key) or `unverified` (Android's developer verification
+    /// blocked it).
     fn blocked<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
         Box::pin(async { None })
+    }
+
+    /// The page sent the person somewhere on purpose (a link, a file picker, an email with a
+    /// code): no quiet install for `ms` milliseconds, even if they stay away (0 lets go).
+    fn hold<'a>(&'a self, _app: &'a AppHandle, _ms: u64) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
     }
 
     /// The person asked for the ready update now (Settings). May not return: the app
@@ -235,6 +244,12 @@ impl Updates {
         }
         let blocked = updater.blocked(app).await;
         self.tracker.set_blocked(blocked);
+    }
+
+    pub async fn hold(&self, app: &AppHandle, ms: u64) {
+        if let Some(updater) = &self.updater {
+            updater.hold(app, ms).await;
+        }
     }
 
     pub async fn apply(&self, app: &AppHandle) -> anyhow::Result<()> {

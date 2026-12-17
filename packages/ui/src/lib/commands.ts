@@ -42,8 +42,10 @@ export interface UpdateStatus {
   upToDate: boolean;
   /** Error code of the last look, if it failed. */
   error: string | null;
-  /** Android: what keeps `ready` from installing by itself. */
-  blocked: "permission" | "confirm" | "retry" | null;
+  /** Android: what keeps `ready` from installing by itself. `autoblocker`: no install
+   * permission, and Samsung's Auto Blocker is likely why; `incompatible`: this copy was signed
+   * by another key; `unverified`: Android's developer verification blocked it. */
+  blocked: "permission" | "autoblocker" | "confirm" | "retry" | "space" | "incompatible" | "unverified" | null;
   /** Unix seconds of the last finished look. */
   checkedAt: number | null;
 }
@@ -128,6 +130,7 @@ export type Commands = {
   update_status: Cmd<None, UpdateStatus>;
   update_check: Cmd<None, UpdateStatus>;
   update_apply: Cmd<None, void>;
+  update_hold: Cmd<{ ms: number }, void>;
   // The apps' own commands (apps/*/src-tauri/src/lib.rs).
   device_insets: Cmd<None, Insets>;
 };
@@ -199,6 +202,7 @@ const names: { [K in CommandName]: true } = {
   update_status: true,
   update_check: true,
   update_apply: true,
+  update_hold: true,
   device_insets: true,
 };
 export const COMMANDS = Object.keys(names) as CommandName[];

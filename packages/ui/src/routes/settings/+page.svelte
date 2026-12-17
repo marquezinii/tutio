@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
-  import { api } from "$lib/api";
+  import { AWAY_MS, api } from "$lib/api";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
   import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
   import Avatar from "$lib/components/Avatar.svelte";
@@ -232,12 +232,20 @@
     if (s.ready) {
       const version = s.ready;
       if (s.blocked === "permission") return t("settings.updateNeedsPermission", { version });
+      if (s.blocked === "autoblocker") {
+        return `${t("settings.updateNeedsPermission", { version })} ${t("settings.updateAutoBlocker")}`;
+      }
       if (s.blocked === "confirm") return t("settings.updateNeedsConfirm", { version });
       if (s.blocked === "retry") return t("settings.updateNeedsRetry", { version });
+      if (s.blocked === "space") return t("settings.updateNoSpace", { version });
+      if (s.blocked === "incompatible") return t("settings.updateIncompatible", { version });
+      if (s.blocked === "unverified") return t("settings.updateUnverified", { version });
       if (s.error?.includes("update_install_failed")) return t("settings.updateInstallFailed", { version });
       return t(isAndroid ? "settings.updateReadyAndroid" : "settings.updateReadyDesktop", { version });
     }
     if (s.error?.includes("update_metered")) return t("settings.updateWaitingWifi");
+    if (s.error?.includes("update_signature")) return t("settings.updateSignature");
+    if (s.error?.includes("update_mismatch")) return t("settings.updateMismatch");
     if (s.error) return t("settings.updateFailed");
     if (s.upToDate) return t("settings.upToDate");
     return null;
@@ -722,9 +730,11 @@
       <p>{t(isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
     </header>
     <div class="row top wrap">
-      {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid)}
+      <!-- Another key's copy can't install over this one: no button that would fail again. -->
+      {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid) && upd.blocked !== "incompatible"}
+        {@const allow = upd.blocked === "permission" || upd.blocked === "autoblocker"}
         <button class="btn primary" onclick={applyUpdate} disabled={applying}>
-          {t(upd.blocked === "permission" ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : "settings.updateRestart")}
+          {t(allow ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : "settings.updateRestart")}
         </button>
       {/if}
       {#if upd?.supported}
@@ -749,7 +759,13 @@
       <button class="btn" onclick={exportBackup} disabled={backupBusy}>{t("settings.exportBackup")}</button>
       <label class="btn file" class:disabled={backupBusy}>
         {t("settings.restoreBackup")}
-        <input type="file" accept="application/json,.json" onchange={importBackup} disabled={backupBusy} />
+        <input
+          type="file"
+          accept="application/json,.json"
+          onclick={() => api.holdUpdates(AWAY_MS)}
+          onchange={importBackup}
+          disabled={backupBusy}
+        />
       </label>
     </div>
     <div class="maint">

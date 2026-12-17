@@ -17,6 +17,18 @@
   let code = $state("");
   let busy = $state(false);
   let error = $state<string | null>(null);
+
+  // The person goes to their email for the code: an update must not restart the app under this
+  // screen meanwhile (Android). Renewed while it stays open.
+  $effect(() => {
+    const renew = () => api.holdUpdates(15 * 60 * 1000);
+    renew();
+    const timer = setInterval(renew, 10 * 60 * 1000);
+    return () => {
+      clearInterval(timer);
+      api.holdUpdates(0);
+    };
+  });
   let note = $state<string | null>(null);
 
   async function confirm(e: SubmitEvent) {

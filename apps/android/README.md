@@ -17,9 +17,15 @@ What lives here, and only here:
   store. The release publishes `latest-android.json` (`version`, `versionCode`, `url`, `sha256`,
   `notes`). The schedule (`crates/tutio-shell/src/update.rs`) looks 45 s after launch and every 6 h
   while the app is on screen; the APK downloads only on unmetered networks (unless Settings →
-  Updates → Check), is hash-checked, and `UpdatePlugin.kt` installs it through PackageInstaller
+  Updates → Check), is hash-checked, and `stage` in `UpdatePlugin.kt` only takes it if it is
+  this app, the versionCode the feed announced, newer than the installed one and signed by the
+  same key (else `update_mismatch` / `update_signature`, and Rust doesn't download that file
+  again: `update-rejected` holds its SHA-256). It then installs it through PackageInstaller
   when the whole app goes to the background with no video open (8 s later, so a quick trip to
-  another app doesn't replace it). If the process ends first (swiped away from recent apps), a
+  another app doesn't replace it; coming back cancels the timer). When the page sends the
+  person elsewhere on purpose (`api.openLink`, the backup file picker, the screens waiting for
+  an emailed code, the "install unknown apps" switch) it calls `update_hold`: no quiet install
+  until the hold ends, and if they are still away then, the job below installs it. If the process ends first (swiped away from recent apps), a
   JobScheduler job (`UpdateJob`, asked for when the activity stops, cancelled when it comes
   back) starts a fresh process 10–20 s later that only commits the session already written.
   To test it: `adb shell cmd jobscheduler get-job-state app.tutio.android 1953853540` after
@@ -28,6 +34,15 @@ What lives here, and only here:
   (`setRequireUserAction(USER_ACTION_NOT_REQUIRED)` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION`), but
   only once Tutio's own "install unknown apps" switch is on: until then, and on Android 7–11 where
   the system always asks, Settings → Updates shows the button. Nothing ever pops up by itself.
+  How an install ended is kept (`lastStatus`, `lastMessage` in `shared_prefs/tutio-update.xml`,
+  readable with `adb shell run-as app.tutio.android cat …`) and sorted for Settings: another
+  key's copy (`incompatible`), a full phone (`space`), Android's developer verification
+  (`unverified`; verifier offline is retried, not counted). Where "no tap" doesn't hold:
+  Xiaomi's HyperOS refuses such sessions ("Permission denied"; reported, not seen here): Tutio
+  remembers it until the next system update and uses ordinary sessions, so Settings offers the
+  button. Samsung's Auto Blocker (One UI 6.1.1+) keeps the install switch off: Settings says
+  where to turn it off. Untested on a real device: HyperOS, Auto Blocker, verification,
+  Android 7–11.
   Debug builds can point at a test feed: setting `update.feed` (e.g.
   `http://10.0.2.2:7000/latest-android.json`).
 - `src-tauri/tauri.conf.json`: identifier `app.tutio.android`, `versionCode` (stamped in CI by

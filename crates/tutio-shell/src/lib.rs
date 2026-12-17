@@ -203,6 +203,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::update::update_status,
             commands::update::update_check,
             commands::update::update_apply,
+            commands::update::update_hold,
             commands::library::progress_get,
             commands::library::progress_save,
             commands::library::library_list,
@@ -362,7 +363,14 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
         app.state::<update::Updates>().start(&app).await;
         tokio::time::sleep(update::FIRST_CHECK).await;
         let mut failures = 0u32;
+        // By the wall clock, looked at every minute: a sleeping phone stops the monotonic one,
+        // and an app reopened after days should look at once, not hours later.
+        let mut next = std::time::SystemTime::now();
         loop {
+            if std::time::SystemTime::now() < next {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                continue;
+            }
             let foreground =
                 tokio::time::timeout(std::time::Duration::from_secs(5), in_foreground(&app))
                     .await
@@ -372,12 +380,19 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
                 continue;
             }
             let status = app.state::<update::Updates>().check(&app, false).await;
-            failures = if status.error.is_some() {
-                failures.saturating_add(1)
-            } else {
-                0
+            let wait = match status.error.as_deref() {
+                None => {
+                    failures = 0;
+                    update::next_check(0)
+                }
+                // Held back on mobile data: nothing failed, and Wi-Fi may be back soon.
+                Some("update_metered") => update::RETRY,
+                Some(_) => {
+                    failures = failures.saturating_add(1);
+                    update::next_check(failures)
+                }
             };
-            tokio::time::sleep(update::next_check(failures)).await;
+            next = std::time::SystemTime::now() + wait;
         }
     });
 }

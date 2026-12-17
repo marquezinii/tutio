@@ -11,7 +11,19 @@
 
 - **Add the `TUTIO_TMDB_TOKEN` secret** (see the table at the end) before the next release, so
   the apps show titles and posters in the person's language. Without it they build and work as
-  before. Delete this section once it's done.
+  before.
+- **Decide on Android developer verification before its 2027 global rollout.** Since
+  2026-09-30 Google enforces it only for installs from a few partner stores; sideloaded APKs
+  like Tutio's aren't affected yet. Once it reaches all sources, installing *or updating* an
+  unregistered app fails unless the person turns on the "advanced flow" (developer mode, a
+  restart, a 24 h wait) or uses ADB
+  ([FAQ](https://developer.android.com/developer-verification/guides/faq)). Registering takes
+  a full-distribution account in the Android Developer Console (US$ 25 once, government ID) and
+  claiming `app.tutio.android` with the release key (`APK_CERT_SHA256` in `release.yml`); the
+  free limited account covers only 50 devices. The maintainer's call (F-Droid argues against
+  registering). Until then the app shows `unverified` in Settings if Android blocks an update.
+
+Delete each item once it's done.
 
 ## The two branches
 
@@ -110,6 +122,11 @@ check only move forward. So a broken release is fixed by releasing again:
 Marking an older release as **Latest** on GitHub only changes what new downloads get (the site's
 download links and new installs). Apps already on the broken version stay there until a newer
 release exists. Don't delete the broken release: its feed is what installed apps compare against.
+
+Don't delete any release whose APK a feed still points to either. A release that didn't change
+an app copies that app's feed from the previous release, URL included, so the newest
+`latest-android.json` may point at an APK in an older release; deleting it leaves every phone
+failing to download until the next Android release.
 
 ## Secrets the workflows use
 

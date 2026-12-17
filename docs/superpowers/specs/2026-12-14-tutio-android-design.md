@@ -178,6 +178,11 @@ começar sem conta. Se a instalação for bloqueada, a conta gratuita de distrib
 aparelhos) resolve os testes, e a conta completa (US$ 25, uma vez, com documento, sem publicar na Play
 Store) resolve o público. Essa decisão de gasto é do Felipe.
 
+> Correção (17/12/2026, FAQ oficial): a exigência de 30/09/2026 vale só para lojas parceiras; APK
+> baixado direto ainda não é afetado. No rollout global de 2027, instalar ou *atualizar* um app não
+> registrado falha sem o "fluxo avançado" ou ADB. A conta limitada cobre 50 aparelhos. Pendência em
+> `docs/releasing.md`.
+
 ## 5. Ambiente de build
 
 Na máquina falta Android SDK (cmdline-tools, platform, build-tools), NDK e um JDK compatível com o Gradle
