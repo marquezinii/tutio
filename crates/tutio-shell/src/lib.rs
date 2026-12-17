@@ -1,10 +1,12 @@
 //! The Tauri layer every Tutio app shares: the commands the UI calls, app state, background
-//! sync and clean exit. An app (`apps/desktop`, `apps/android`) only brings what differs on
-//! its platform, in a [`Platform`]: the video player, its own commands and its plugins.
+//! sync, silent updates and clean exit. An app (`apps/desktop`, `apps/android`) only brings
+//! what differs on its platform, in a [`Platform`]: the video player, its updater, its own
+//! commands and its plugins.
 
 pub mod commands;
 pub mod player;
 pub mod state;
+pub mod update;
 
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -21,7 +23,9 @@ pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
 pub struct Platform {
     /// Builds the video player the first time something plays.
     pub new_player: NewPlayer,
-    /// Names of the commands only this app has (its updater, system bars...).
+    /// How this app updates itself (`None`: it doesn't). Runs in the background, see [`update`].
+    pub updater: Option<Box<dyn update::Updater>>,
+    /// Names of the commands only this app has (system bars...).
     pub commands: &'static [&'static str],
     /// Their handler, from `tauri::generate_handler!`.
     pub handler: Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>,
@@ -128,6 +132,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
     STARTED.get_or_init(Instant::now);
     let Platform {
         new_player,
+        updater,
         commands: own_commands,
         handler: own_handler,
         on_start,
@@ -183,6 +188,9 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::sync::sync_now,
             commands::sync::sync_delete_account,
             commands::sync::sync_configure,
+            commands::update::update_status,
+            commands::update::update_check,
+            commands::update::update_apply,
             commands::library::progress_get,
             commands::library::progress_save,
             commands::library::library_list,
@@ -198,6 +206,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
     builder
         .plugin(tauri_plugin_opener::init())
         .manage(commands::app::StartFailure::default())
+        .manage(update::Updates::new(updater))
         .setup(move |app| {
             on_start(app.handle());
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");
@@ -242,6 +251,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                     tokio::time::sleep(std::time::Duration::from_secs(120)).await;
                 }
             });
+            spawn_update_loop(app.handle().clone(), in_foreground);
             Ok(())
         })
         .invoke_handler(move |invoke| {
@@ -255,29 +265,74 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         .unwrap_or_else(|e| fatal_start(&e))
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                // Last chance to upload where the person stopped watching (bounded wait).
-                // Skipped when the token needs refreshing: cutting a refresh short at the
-                // deadline could leave a consumed token saved and sign the person out.
                 // No app state when the start failed: nothing to save.
-                let Some(state) = app.try_state::<state::AppState>() else {
-                    return;
-                };
-                let signed_in = state
-                    .sync_session
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|s| !s.needs_refresh());
-                if signed_in {
-                    let _ = tauri::async_runtime::block_on(tokio::time::timeout(
-                        std::time::Duration::from_secs(4),
-                        commands::sync::run_sync(app),
-                    ));
+                if app.try_state::<state::AppState>().is_some() {
+                    tauri::async_runtime::block_on(wind_down(app));
                 }
-                // Tutio streams, it does not archive: drop torrents and their cache on exit.
-                tauri::async_runtime::block_on(state.stop_engine());
+                // Last: a ready update installs now, as Tutio closes (it may end the process).
+                app.state::<update::Updates>().on_exit(app);
             }
         });
+}
+
+/// Saves and lets go of everything before Tutio closes, or before an update replaces it.
+/// Never takes long: sync and the engine each have a deadline.
+pub async fn wind_down(app: &AppHandle) {
+    let Some(state) = app.try_state::<state::AppState>() else {
+        return;
+    };
+    // Last chance to upload where the person stopped watching (bounded wait). Skipped when
+    // the token needs refreshing: cutting a refresh short at the deadline could leave a
+    // consumed token saved and sign the person out.
+    let signed_in = state
+        .sync_session
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|s| !s.needs_refresh());
+    if signed_in {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            commands::sync::run_sync(app),
+        )
+        .await;
+    }
+    let player = state.player.lock().unwrap().clone();
+    if let Some(player) = player {
+        let _ = player.command(&["stop"]);
+    }
+    // Tutio streams, it does not archive: drop torrents and their cache.
+    state.stop_engine().await;
+}
+
+/// Looks for updates in the background: a while after launch, then every few hours (sooner
+/// after a failure). Only while the app is on screen: a phone in someone's pocket shouldn't
+/// download anything.
+fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>) {
+    if !app.state::<update::Updates>().enabled() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(update::FIRST_CHECK).await;
+        let mut failures = 0u32;
+        loop {
+            let foreground =
+                tokio::time::timeout(std::time::Duration::from_secs(5), in_foreground(&app))
+                    .await
+                    .unwrap_or(true);
+            if !foreground {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                continue;
+            }
+            let status = app.state::<update::Updates>().check(&app, false).await;
+            failures = if status.error.is_some() {
+                failures.saturating_add(1)
+            } else {
+                0
+            };
+            tokio::time::sleep(update::next_check(failures)).await;
+        }
+    });
 }
 
 #[cfg(test)]

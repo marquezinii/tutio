@@ -13,10 +13,17 @@ What lives here, and only here:
   subtitles, fullscreen/rotation, brightness, system bar sizes.
 - `src-tauri/gen/android/app/build.gradle.kts`: Media3 and ffmpeg audio dependencies.
 - Launcher icons: `uv run scripts/android-icons.py .` redraws every `mipmap-*` from `assets/brand`.
-- `src-tauri/src/update.rs` + `updater.rs` + `UpdatePlugin.kt`: self-updates without a store. The
-  release publishes `latest-android.json` (`version`, `versionCode`, `url`, `sha256`, `notes`); the
-  app downloads the APK, checks the hash and hands it to the system installer. Debug builds can
-  point at a test feed: setting `update.feed` (e.g. `http://10.0.2.2:7000/latest-android.json`).
+- `src-tauri/src/update.rs` + `updater.rs` + `UpdatePlugin.kt`: silent self-updates without a
+  store. The release publishes `latest-android.json` (`version`, `versionCode`, `url`, `sha256`,
+  `notes`). The schedule (`crates/tutio-shell/src/update.rs`) looks 45 s after launch and every 6 h
+  while the app is on screen; the APK downloads only on unmetered networks (unless Settings →
+  Updates → Check), is hash-checked, and `UpdatePlugin.kt` installs it through PackageInstaller
+  when the whole app goes to the background with no video open. No tap needed on Android 12+
+  (`setRequireUserAction(USER_ACTION_NOT_REQUIRED)` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION`), but
+  only once Tutio's own "install unknown apps" switch is on: until then, and on Android 7–11 where
+  the system always asks, Settings → Updates shows the button. Nothing ever pops up by itself.
+  Debug builds can point at a test feed: setting `update.feed` (e.g.
+  `http://10.0.2.2:7000/latest-android.json`).
 - `src-tauri/tauri.conf.json`: identifier `app.tutio.android`, `versionCode` (stamped in CI by
   `scripts/set-version.mjs`; releases and `dev` builds are described in `docs/releasing.md`).
 

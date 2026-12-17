@@ -42,12 +42,9 @@ pub fn run() {
         tauri::generate_context!(),
         tutio_shell::Platform {
             new_player: Box::new(player::create),
-            commands: &["device_insets", "update_check", "update_install"],
-            handler: Box::new(tauri::generate_handler![
-                player::device_insets,
-                updater::update_check,
-                updater::update_install
-            ]),
+            updater: Some(Box::new(updater::AndroidUpdater)),
+            commands: &["device_insets"],
+            handler: Box::new(tauri::generate_handler![player::device_insets]),
             on_start: init_tls,
             in_foreground: player::in_foreground,
         },

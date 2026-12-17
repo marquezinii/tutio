@@ -35,11 +35,13 @@
 3. Windows may show "Windows protected your PC" because the installer is new and not yet
    code-signed with a paid certificate. Click **More info → Run anyway**.
 
-Tutio updates itself after that (Settings → Updates). Windows 10 and 11, 64-bit.
+After that Tutio keeps itself up to date: new versions download in the background and install
+when you close the app. Windows 10 and 11, 64-bit.
 
 **Android phones** (Android 7 or newer, 64-bit ARM): open the [latest release](https://github.com/marquezinii/tutio/releases/latest)
 on your phone and tap **`Tutio_<version>_arm64.apk`**. Tutio isn't on the Play Store yet, so
-Android asks you to allow installs from your browser the first time. Updates arrive inside the app.
+Android asks you to allow installs from your browser the first time. Updates download over Wi‑Fi
+and install while Tutio is in the background (Android 12+, once you allow it in Settings → Updates).
 
 ## Why Tutio
 
@@ -86,7 +88,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 | **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, volume levelling, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
 | **Torrents** | Built-in, in-process engine with seeking; nothing exposed beyond your PC |
 | **Languages** | English, Português (Brasil), Español, Français, Deutsch; follows your system |
-| **Updates** | Signed automatic updates, on by default; or update when you choose |
+| **Updates** | Signed, silent updates: downloaded in the background, installed when you're not using Tutio |
 | **Your data** | Full JSON export and restore. No ads, no tracking, no telemetry |
 
 ## How the automatic mode decides

@@ -57,6 +57,12 @@ import org.json.JSONObject
 @OptIn(UnstableApi::class)
 @TauriPlugin
 class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
+  companion object {
+    /** A video is open (even paused): a silent update must not close it under the person. */
+    @Volatile
+    var watching = false
+  }
+
   private val main = Handler(Looper.getMainLooper())
   private var webView: WebView? = null
   private var host: FrameLayout? = null
@@ -475,6 +481,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       main.removeCallbacks(rebuild)
       val start = args.optDouble("start", 0.0).let { if (it.isNaN()) 0.0 else it }
       showHost(true)
+      watching = true
       p.volume = if (muted) 0f else (volume / 100.0).coerceIn(0.0, 1.0).toFloat()
       prepare((start * 1000).toLong(), foreground)
       main.removeCallbacks(ticker)
@@ -497,6 +504,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     sideSubs.clear()
     subtitleView?.setCues(emptyList())
     showHost(false)
+    watching = false
     endFile("stop")
     invoke.resolve()
   }

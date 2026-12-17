@@ -5777,6 +5777,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",
+ "tokio",
+ "tracing",
  "tutio-player",
  "tutio-shell",
 ]

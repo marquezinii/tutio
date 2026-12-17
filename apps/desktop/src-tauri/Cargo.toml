@@ -22,4 +22,6 @@ tauri = { version = "2", features = [] }
 tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 anyhow = "1.0.105"
+tokio = { version = "1.54.1", features = ["fs", "macros", "rt"] }
+tracing = "0.1.44"
 serde_json = "1"

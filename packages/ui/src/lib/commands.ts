@@ -27,10 +27,23 @@ import type {
 type None = void;
 type Cmd<A, R> = { args: A; ret: R };
 
-export interface UpdateInfo {
-  version: string;
-  currentVersion: string;
-  notes?: string | null;
+/** Where the silent updater stands (crates/tutio-shell/src/update.rs). */
+export interface UpdateStatus {
+  /** This app can update itself. */
+  supported: boolean;
+  busy: "checking" | "downloading" | null;
+  /** Download progress in percent, when the size is known. */
+  progress: number | null;
+  /** Version downloaded, verified and waiting for its moment to install. */
+  ready: string | null;
+  /** The last look found nothing newer. */
+  upToDate: boolean;
+  /** Error code of the last look, if it failed. */
+  error: string | null;
+  /** Android: what keeps `ready` from installing by itself. */
+  blocked: "permission" | "confirm" | null;
+  /** Unix seconds of the last finished look. */
+  checkedAt: number | null;
 }
 
 export interface SearchRow {
@@ -108,9 +121,10 @@ export type Commands = {
   sync_sign_out: Cmd<{ defaultName: string | null; force: boolean | null }, void>;
   sync_delete_account: Cmd<None, void>;
   sync_configure: Cmd<{ url: string; key: string }, SyncInfo>;
+  update_status: Cmd<None, UpdateStatus>;
+  update_check: Cmd<None, UpdateStatus>;
+  update_apply: Cmd<None, void>;
   // The apps' own commands (apps/*/src-tauri/src/lib.rs).
-  update_check: Cmd<None, UpdateInfo | null>;
-  update_install: Cmd<None, void>;
   device_insets: Cmd<None, Insets>;
 };
 
@@ -176,8 +190,9 @@ const names: { [K in CommandName]: true } = {
   sync_sign_out: true,
   sync_delete_account: true,
   sync_configure: true,
+  update_status: true,
   update_check: true,
-  update_install: true,
+  update_apply: true,
   device_insets: true,
 };
 export const COMMANDS = Object.keys(names) as CommandName[];

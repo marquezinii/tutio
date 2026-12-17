@@ -9,6 +9,7 @@ pub mod playback;
 pub mod profiles;
 pub mod settings;
 pub mod sync;
+pub mod update;
 use std::fmt::Display;
 
 type CmdResult<T> = Result<T, String>;

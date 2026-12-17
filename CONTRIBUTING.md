@@ -32,8 +32,9 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
 - The player page speaks mpv's vocabulary (`set_property`, `command`). Each app translates it to
   its engine through the `Player` trait in `crates/tutio-shell/src/player.rs`, so source fallback,
   subtitles, next episode and progress work everywhere without changes.
-- A command only one app has (the Windows updater, Android's system bars) lives in that app and
-  is registered through `tutio_shell::Platform`.
+- A command only one app has (Android's system bars) lives in that app and is registered through
+  `tutio_shell::Platform`. Each app's updater plugs in there too (`Platform::updater`, the
+  `tutio_shell::update::Updater` trait); the schedule and the Settings commands are shared.
 
 ## Getting set up
 

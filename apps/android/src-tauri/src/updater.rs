@@ -1,43 +1,36 @@
-//! Android side of the update flow: same commands and events as the desktop updater
-//! (`update_check`, `update_install`, `update-progress`), so the page's dialog is shared.
+//! Android half of the silent updater: the background loop (`tutio_shell::update`) calls
+//! `prepare`, which downloads and checks the newest APK and hands it to the Kotlin
+//! `UpdatePlugin`. Kotlin installs it on its own the next time Tutio goes to the background
+//! with nothing playing (Android 12+, once Tutio may install apps): no window, no tap.
 
-use std::sync::Mutex;
+use std::path::PathBuf;
 
-use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
-use tauri::{AppHandle, Emitter, Manager, State, Wry};
+use tauri::{AppHandle, Manager, Wry};
+use tutio_shell::BoxFuture;
+use tutio_shell::update::{Progress, Updater};
 
 use crate::update::{self, Feed};
 
 struct Handle(PluginHandle<Wry>);
 
-/// Feed found by the last check, waiting for the person to accept it.
-#[derive(Default)]
-pub struct Pending(Mutex<Option<Feed>>);
-
-/// Registers the Kotlin `UpdatePlugin` (hands the APK to the system installer).
+/// Registers the Kotlin `UpdatePlugin` (installs the APK through the system's PackageInstaller).
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("tutio-update")
         .setup(|app, api| {
             let handle = api.register_android_plugin("app.tutio.android", "UpdatePlugin")?;
             app.manage(Handle(handle));
-            app.manage(Pending::default());
             Ok(())
         })
         .build()
 }
 
-fn err(e: impl std::fmt::Display) -> String {
-    format!("{e:#}")
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateInfo {
-    version: String,
-    current_version: String,
-    notes: Option<String>,
+async fn kotlin(app: &AppHandle, command: &str, args: Value) -> anyhow::Result<Value> {
+    let handle = app.state::<Handle>().0.clone();
+    Ok(handle
+        .run_mobile_plugin_async::<Value>(command, args)
+        .await?)
 }
 
 /// The release feed. Debug builds may point at a test feed with the `update.feed` setting.
@@ -58,95 +51,104 @@ fn feed_url(app: &AppHandle) -> String {
     update::FEED_URL.to_owned()
 }
 
-#[tauri::command]
-pub async fn update_check(
-    app: AppHandle,
-    pending: State<'_, Pending>,
-) -> Result<Option<UpdateInfo>, String> {
-    // An APK left from an earlier update (installed or abandoned) only takes space. Not a
-    // fresh one: the system installer may still be open on it (the person came back to check
-    // again), and deleting it would make Install fail with "problem parsing the package".
-    if let Ok(dir) = app.path().app_cache_dir() {
-        let updates = dir.join("updates");
-        let stale = tokio::fs::metadata(updates.join("tutio.apk"))
-            .await
-            .and_then(|m| m.modified())
-            .map(|at| at.elapsed().unwrap_or_default() > std::time::Duration::from_secs(3600))
-            .unwrap_or(true);
-        if stale {
-            tokio::fs::remove_dir_all(updates).await.ok();
-        }
-    }
-    let current = app.package_info().version.to_string();
-    let current_code = update::version_code(&current).unwrap_or(0);
-    let feed = update::fetch(&http(), &feed_url(&app))
-        .await
-        .map_err(err)?
-        .filter(|f| update::newer(f, current_code));
-    let info = feed.as_ref().map(|f| UpdateInfo {
-        version: f.version.clone(),
-        current_version: current.clone(),
-        notes: f.notes.clone(),
-    });
-    *pending.0.lock().unwrap() = feed;
-    Ok(info)
+fn updates_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
+    Ok(app.path().app_cache_dir()?.join("updates"))
 }
 
-#[derive(Clone, Serialize)]
-struct UpdateProgress {
-    downloaded: u64,
-    total: Option<u64>,
-}
-
-/// Downloads and checks the APK, then opens the system installer. Returns once the
-/// installer is up: Android replaces and restarts the app after the person confirms.
-#[tauri::command]
-pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Result<(), String> {
-    let feed = pending
-        .0
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("no_pending_update")?;
-    let handle = app.state::<Handle>().0.clone();
-    handle
-        .run_mobile_plugin_async::<serde_json::Value>("canInstall", json!({}))
-        .await
-        .map_err(err)?;
-    let dest = app
-        .path()
-        .app_cache_dir()
-        .map_err(err)?
-        .join("updates")
-        .join("tutio.apk");
-    let progress = app.clone();
-    let apk = update::download_verified(
-        &http(),
-        &feed.url,
-        &feed.sha256,
-        &dest,
-        move |downloaded, total| {
-            let _ = progress.emit("update-progress", UpdateProgress { downloaded, total });
-        },
-    )
-    .await
-    .map_err(err)?;
-    handle
-        .run_mobile_plugin_async::<serde_json::Value>(
-            "install",
-            json!({ "path": apk.to_string_lossy() }),
-        )
-        .await
-        .map_err(err)?;
-    Ok(())
-}
-
-/// A server that stops answering mid-download must not leave "Updating Tutio..." up for good:
-/// the error brings the offer back instead.
+/// A server that stops answering mid-download must not hold the loop for good.
 fn http() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .read_timeout(std::time::Duration::from_secs(30))
         .build()
         .unwrap_or_default()
+}
+
+pub struct AndroidUpdater;
+
+impl AndroidUpdater {
+    async fn prepare_inner(
+        &self,
+        app: &AppHandle,
+        manual: bool,
+        progress: Progress<'_>,
+    ) -> anyhow::Result<Option<String>> {
+        let dir = updates_dir(app)?;
+        let current = app.package_info().version.to_string();
+        let current_code = update::version_code(&current).unwrap_or(0);
+        let feed: Option<Feed> = update::fetch(&http(), &feed_url(app))
+            .await
+            .map_err(|e| anyhow::anyhow!("update_check: {e:#}"))?
+            .filter(|f| update::newer(f, current_code));
+        let Some(feed) = feed else {
+            // Up to date (or just updated): what an earlier version left is spent.
+            update::remove_others(&dir, None).await;
+            kotlin(app, "clear", json!({})).await.ok();
+            return Ok(None);
+        };
+        let apk = dir.join(update::apk_name(feed.version_code));
+        if !update::already_downloaded(&apk, &feed.sha256).await {
+            // Tens of MB nobody asked for: only on Wi-Fi (or another unmetered network),
+            // unless the person pressed "Check for updates".
+            if !manual && metered(app).await {
+                anyhow::bail!("update_metered");
+            }
+            update::download_verified(&http(), &feed.url, &feed.sha256, &apk, |d, t| {
+                progress(d, t)
+            })
+            .await?;
+        }
+        update::remove_others(&dir, Some(&apk)).await;
+        kotlin(
+            app,
+            "stage",
+            json!({ "path": apk.to_string_lossy(), "versionCode": feed.version_code }),
+        )
+        .await?;
+        Ok(Some(feed.version))
+    }
+}
+
+/// Whether the phone is on a metered network (mobile data). Unknown counts as metered.
+async fn metered(app: &AppHandle) -> bool {
+    kotlin(app, "network", json!({}))
+        .await
+        .ok()
+        .and_then(|v| v.get("metered").and_then(Value::as_bool))
+        .unwrap_or(true)
+}
+
+impl Updater for AndroidUpdater {
+    fn prepare<'a>(
+        &'a self,
+        app: &'a AppHandle,
+        manual: bool,
+        progress: Progress<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(self.prepare_inner(app, manual, progress))
+    }
+
+    fn blocked<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let state = kotlin(app, "state", json!({})).await.ok()?;
+            state
+                .get("blocked")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+    }
+
+    /// The person tapped the button in Settings: without the install switch, open it;
+    /// otherwise install now (the system may show its own confirmation on older Android).
+    fn apply<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            if self.blocked(app).await.as_deref() == Some("permission") {
+                kotlin(app, "openPermission", json!({})).await?;
+                return Ok(());
+            }
+            tutio_shell::wind_down(app).await;
+            kotlin(app, "installNow", json!({})).await?;
+            Ok(())
+        })
+    }
 }

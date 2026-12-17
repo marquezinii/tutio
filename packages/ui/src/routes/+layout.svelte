@@ -7,12 +7,10 @@
   import BottomNav from "$lib/components/BottomNav.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { isAndroid, isMobile } from "$lib/platform";
-  import UpdateDialog from "$lib/components/UpdateDialog.svelte";
   import Welcome from "$lib/components/Welcome.svelte";
   import { api, inTauri, listen } from "$lib/api";
   import { setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
-  import { startupCheck } from "$lib/updater.svelte";
   import { loadSourcePrefs } from "$lib/playback.svelte";
   import { calm, loadUi } from "$lib/ui.svelte";
 
@@ -131,7 +129,6 @@
     loadSourcePrefs();
     loadUi();
     const offSync = listen("sync-changed", () => loadProfiles());
-    startupCheck();
     // Leaving the app (Home on a phone, minimising on a PC) uploads where the person stopped, and
     // coming back pulls what other devices did meanwhile. Phones rarely get a clean exit: the
     // system freezes a backgrounded app. The short wait lets the player save its position first
@@ -183,7 +180,6 @@
   {/key}
 {:else if ready}
   <TitleBar {solid} bare={!!welcome} />
-  <UpdateDialog />
   {#if welcome}
     <Welcome ondone={() => (welcome = false)} />
   {:else if showGate}

@@ -121,9 +121,9 @@ export const api = {
   startError: () => invoke("start_error").catch(() => null),
   /** A web page in the system browser (the app's WebView can't open new windows). */
   openLink: (url: string) => invoke("open_link", { url }),
-  updateCheck: () =>
-    invoke("update_check"),
-  updateInstall: () => invoke("update_install"),
+  updateStatus: () => invoke("update_status"),
+  updateCheck: () => invoke("update_check"),
+  updateApply: () => invoke("update_apply"),
 
   importSources: () => invoke("import_sources"),
   importNuvio: (separate: boolean) => {

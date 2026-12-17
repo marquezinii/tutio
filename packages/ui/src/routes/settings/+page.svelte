@@ -11,7 +11,7 @@
   import { PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
   import { page } from "$app/state";
   import { isAndroid, isMobile } from "$lib/platform";
-  import { autoUpdateEnabled, checkNow, setAutoUpdate } from "$lib/updater.svelte";
+  import { applyNow, checkNow, refreshUpdates, updates } from "$lib/updater.svelte";
   import { saveUi, ui, type PosterSize } from "$lib/ui.svelte";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
@@ -24,8 +24,7 @@
   let catalogs = $state<CatalogRef[]>([]);
   let note = $state<string | null>(null);
   let backupBusy = $state(false);
-  let autoUpdate = $state(true);
-  let checking = $state(false);
+  let applying = $state(false);
   let access = $state<AddonsAccess | null>(null);
   let activeSection = $state("perfis");
 
@@ -140,7 +139,7 @@
     loadPlayerPrefs().catch(() => {});
     api.homePrefs().then((h) => (hidden = h.hidden ?? [])).catch(() => {});
     api.board().then((b) => (catalogs = b)).catch(() => {});
-    autoUpdateEnabled().then((v) => (autoUpdate = v)).catch(() => {});
+    refreshUpdates();
     api.addonsAccess().then((a) => (access = a)).catch(() => {});
   });
 
@@ -194,19 +193,47 @@
     await setLocale(code);
   }
 
-  async function toggleAutoUpdate() {
-    autoUpdate = !autoUpdate;
-    await setAutoUpdate(autoUpdate);
-  }
+  // While a download runs (or the person may be flipping Android's install switch), keep the
+  // update line current.
+  $effect(() => {
+    const status = updates.status;
+    if (!status?.busy && !status?.blocked) return;
+    const timer = setInterval(refreshUpdates, status.busy ? 1000 : 3000);
+    return () => clearInterval(timer);
+  });
+
+  const upd = $derived(updates.status);
+  const updateLine = $derived.by(() => {
+    const s = upd;
+    if (!s) return null;
+    if (s.busy === "checking") return t("settings.checking");
+    if (s.busy === "downloading") {
+      return s.progress === null ? t("settings.updateDownloading") : `${t("settings.updateDownloading")} ${s.progress}%`;
+    }
+    if (s.ready) {
+      const version = s.ready;
+      if (s.blocked === "permission") return t("settings.updateNeedsPermission", { version });
+      if (s.blocked === "confirm") return t("settings.updateNeedsConfirm", { version });
+      return t(isAndroid ? "settings.updateReadyAndroid" : "settings.updateReadyDesktop", { version });
+    }
+    if (s.error?.includes("update_metered")) return t("settings.updateWaitingWifi");
+    if (s.error) return t("settings.updateFailed");
+    if (s.upToDate) return t("settings.upToDate");
+    return null;
+  });
 
   async function checkUpdates() {
-    checking = true;
+    await checkNow().catch(() => flash(t("settings.updateFailed")));
+  }
+
+  async function applyUpdate() {
+    applying = true;
     try {
-      if (!(await checkNow())) flash(t("settings.upToDate"));
+      await applyNow();
     } catch {
-      flash(t("settings.updateFailed"));
+      flash(t("settings.updateApplyFailed"));
     } finally {
-      checking = false;
+      applying = false;
     }
   }
 
@@ -647,18 +674,24 @@
   <section id="atualizacoes">
     <header>
       <h2>{t("settings.updates")}</h2>
+      <p>{t(isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
     </header>
-    <label class="switch">
-      <input type="checkbox" checked={autoUpdate} onchange={toggleAutoUpdate} />
-      <span class="track" aria-hidden="true"></span>
-      <span class="row-name">{t("settings.autoUpdate")}<small>{t("settings.autoUpdateHint")}</small></span>
-    </label>
-    <div class="row top">
-      <button class="btn" onclick={checkUpdates} disabled={checking}>
-        {checking ? t("settings.checking") : t("settings.checkNow")}
-      </button>
+    <div class="row top wrap">
+      {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid)}
+        <button class="btn primary" onclick={applyUpdate} disabled={applying}>
+          {t(upd.blocked === "permission" ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : "settings.updateRestart")}
+        </button>
+      {/if}
+      {#if upd?.supported}
+        <button class="btn" onclick={checkUpdates} disabled={!!upd.busy || applying}>
+          {upd.busy ? t("settings.checking") : t("settings.checkNow")}
+        </button>
+      {/if}
       {#if version}<span class="muted small ver">Tutio {version}</span>{/if}
     </div>
+    {#if upd?.supported && updateLine}
+      <p class="muted small update-line" role="status">{updateLine}</p>
+    {/if}
   </section>
 
   <section id="dados">
@@ -1075,6 +1108,10 @@
   }
   .ver {
     margin-left: 6px;
+  }
+  .update-line {
+    margin: 10px 0 0;
+    font-variant-numeric: tabular-nums;
   }
   .select {
     width: min(320px, 100%);

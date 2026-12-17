@@ -200,13 +200,34 @@ const handlers: Handlers = {
   sync_now: () => ({ pulled: 0, pushed: 0 }),
   sync_delete_account: desktopOnly("sync_delete_account"),
   sync_configure: desktopOnly("sync_configure"),
-  update_check: () => (location.search.includes("update") ? { version: "0.2.0", currentVersion: "0.1.0", notes: null } : null),
-  update_install: async () => {
-    await wait(4000);
+  // `?update` in the address: a newer version is ready (`?update=permission` / `=confirm`:
+  // Android's blocked states), to see Settings' update section in the browser.
+  update_status: () => mockUpdate(),
+  update_check: async () => {
+    await wait(1200);
+    return mockUpdate();
+  },
+  update_apply: async () => {
+    await wait(800);
     throw new Error("browser preview cannot install updates");
   },
   device_insets: () => ({ top: 0, bottom: 0 }),
 };
+
+function mockUpdate(): RetOf<"update_status"> {
+  const flag = new URLSearchParams(location.search).get("update");
+  const blocked = flag === "permission" || flag === "confirm" ? flag : null;
+  return {
+    supported: flag !== null,
+    busy: null,
+    progress: null,
+    ready: flag !== null ? "1.2.2026" : null,
+    upToDate: flag === null,
+    error: null,
+    blocked,
+    checkedAt: Math.floor(Date.now() / 1000),
+  };
+}
 
 export async function mockInvoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ? [] : [ArgsOf<K>]): Promise<RetOf<K>> {
   const run = handlers[cmd] as (a: ArgsOf<K> | undefined) => Promise<RetOf<K>> | RetOf<K>;

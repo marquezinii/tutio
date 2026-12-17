@@ -70,8 +70,9 @@
     "allow-sync-sign-up",
     "allow-sync-status",
     "allow-torrent-stats",
+    "allow-update-apply",
     "allow-update-check",
-    "allow-update-install",
+    "allow-update-status",
     "allow-watched-for",
     "allow-watched-set"
   ]
