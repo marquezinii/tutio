@@ -18,7 +18,13 @@ What lives here, and only here:
   `notes`). The schedule (`crates/tutio-shell/src/update.rs`) looks 45 s after launch and every 6 h
   while the app is on screen; the APK downloads only on unmetered networks (unless Settings →
   Updates → Check), is hash-checked, and `UpdatePlugin.kt` installs it through PackageInstaller
-  when the whole app goes to the background with no video open. No tap needed on Android 12+
+  when the whole app goes to the background with no video open (8 s later, so a quick trip to
+  another app doesn't replace it). If the process ends first (swiped away from recent apps), a
+  JobScheduler job (`UpdateJob`, asked for when the activity stops, cancelled when it comes
+  back) starts a fresh process 10–20 s later that only commits the session already written.
+  To test it: `adb shell cmd jobscheduler get-job-state app.tutio.android 1953853540` after
+  leaving the app, and `adb shell pm set-silent-updates-policy --throttle-time 0` (Android
+  allows one silent update per 30 s; `--reset` afterwards). No tap needed on Android 12+
   (`setRequireUserAction(USER_ACTION_NOT_REQUIRED)` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION`), but
   only once Tutio's own "install unknown apps" switch is on: until then, and on Android 7–11 where
   the system always asks, Settings → Updates shows the button. Nothing ever pops up by itself.

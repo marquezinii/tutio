@@ -2,7 +2,12 @@ package app.tutio.android
 
 import android.app.Activity
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -12,9 +17,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.webkit.WebView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -41,7 +49,8 @@ class StageArgs {
  * session (quick, so the process isn't frozen halfway). Android installs it with no window and
  * no tap when Tutio updates itself on Android 12+ and may install apps (the "install unknown
  * apps" switch); it also checks the APK is signed like the installed app, so only our builds
- * get in. Anything that would need a tap waits for the person in Settings instead.
+ * get in. Anything that would need a tap waits for the person in Settings instead. If the
+ * process dies before that moment (swiped away from recent apps), [UpdateJob] commits it.
  */
 @TauriPlugin
 class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
@@ -55,6 +64,13 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
       })
     }
   }
+
+  // The activity left the screen: in case the process dies before the timer above fires, a job
+  // commits the update a little later. Here, not on the process-wide stop, which comes 0.7 s
+  // later: a quick swipe from recent apps ends the process before that.
+  override fun onStop(activity: AppCompatActivity) = Updates.scheduleQuiet(context)
+
+  override fun onResume(activity: AppCompatActivity) = Updates.cancelQuiet(context)
 
   @Command
   fun stage(invoke: Invoke) {
@@ -123,8 +139,16 @@ object Updates {
   /** In the background this long before committing: a quick trip to another app (a link,
    * the share sheet) and back doesn't get the app replaced under the person, and the sync the
    * page starts on leaving (1.5 s in) has finished. Under the ~10 s after which Android may
-   * freeze a background app. */
+   * freeze a background app. If the process doesn't live that long, [UpdateJob] takes over. */
   private const val SETTLE_MS = 8000L
+  private const val JOB_ID = 0x74757064 // "tupd"
+  /** The job waits a little longer than the timer, so the timer wins while the process lives;
+   * the deadline keeps Android from moving it to a much later batch. */
+  private const val JOB_DELAY_MS = SETTLE_MS + 2_000
+  private const val JOB_DEADLINE_MS = SETTLE_MS + 120_000
+  /** A commit this recent is still installing: another one would trip Android's limit of one
+   * silent update every 30 s, which then asks for a tap ("confirm") for this build. */
+  private const val COMMIT_GRACE_MS = 2 * 60 * 1000L
   private val busy = AtomicBoolean(false)
   private val main = Handler(Looper.getMainLooper())
 
@@ -186,29 +210,95 @@ object Updates {
 
   fun installQuietly(ctx: Context) {
     if (!canBeSilent()) return
-    main.postDelayed({
-      if (!inBackground() || PlayerPlugin.watching || !mayInstall(ctx)) return@postDelayed
-      // The system asked for a tap last time: it would again. Settings offers it instead.
-      if (prefs(ctx).getString("result", null) == "confirm") return@postDelayed
-      if (restingAfterFailures(ctx) || staged(ctx) == null) return@postDelayed
-      install(ctx, interactive = false)
-    }, SETTLE_MS)
+    main.postDelayed({ if (quietInstallDue(ctx)) install(ctx, interactive = false) }, SETTLE_MS)
   }
 
-  /** Commits the update on a background thread. False when nothing is staged. */
-  fun install(ctx: Context, interactive: Boolean): Boolean {
+  /** A quiet install may go ahead now: the app is in the background with no video open, and
+   * nothing keeps the update from installing silently. */
+  fun quietInstallDue(ctx: Context): Boolean =
+    inBackground() && !PlayerPlugin.watching && quietPossible(ctx)
+
+  /** Everything but the moment: a staged build newer than the installed one, not committed
+   * already, that Android would install without a tap. */
+  private fun quietPossible(ctx: Context): Boolean {
+    if (!canBeSilent() || !mayInstall(ctx)) return false
+    // The system asked for a tap last time: it would again. Settings offers it instead.
+    if (prefs(ctx).getString("result", null) == "confirm") return false
+    if (restingAfterFailures(ctx) || staged(ctx) == null) return false
+    if (alreadyInstalled(ctx)) {
+      clear(ctx)
+      return false
+    }
+    return !committing(ctx)
+  }
+
+  /** The staged build is installed already (its success broadcast never came, or a job from
+   * before the update ran): committing it again would only fail. */
+  private fun alreadyInstalled(ctx: Context): Boolean {
+    val code = prefs(ctx).getLong("code", 0)
+    @Suppress("DEPRECATION")
+    val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+    return code in 1..PackageInfoCompat.getLongVersionCode(info)
+  }
+
+  /** This build was committed moments ago and Android is still installing it. */
+  private fun committing(ctx: Context): Boolean {
+    val p = prefs(ctx)
+    if (p.getLong("committedCode", 0) != p.getLong("code", -1)) return false
+    // Negative: the phone restarted since, so that install is long over.
+    val since = SystemClock.elapsedRealtime() - p.getLong("committedAt", 0)
+    return since in 0 until COMMIT_GRACE_MS
+  }
+
+  /** Android 12+: asks for [UpdateJob] in case the process dies before the quiet moment's timer
+   * fires. Runs in the activity's onStop, so it never throws. */
+  fun scheduleQuiet(ctx: Context) {
+    try {
+      if (!quietPossible(ctx)) return
+      val job = JobInfo.Builder(JOB_ID, ComponentName(ctx, UpdateJob::class.java))
+        .setMinimumLatency(JOB_DELAY_MS)
+        .setOverrideDeadline(JOB_DEADLINE_MS)
+        .build()
+      ctx.getSystemService(JobScheduler::class.java)?.schedule(job)
+    } catch (e: Exception) {
+      Log.w(TAG, "quiet update job not scheduled", e)
+    }
+  }
+
+  /** The app is on screen again (or the update went in): no job needed. */
+  fun cancelQuiet(ctx: Context) {
+    try {
+      ctx.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID)
+    } catch (e: Exception) {
+      Log.w(TAG, "quiet update job not cancelled", e)
+    }
+  }
+
+  /**
+   * Commits the update on a background thread. False when nothing is staged. A quiet install
+   * looks once more right before committing: writing the session can take a few seconds, and
+   * the person may be back by then. [done] (the job) runs once the attempt is over.
+   */
+  fun install(ctx: Context, interactive: Boolean, done: (() -> Unit)? = null): Boolean {
     if (staged(ctx) == null) return false
-    if (!busy.compareAndSet(false, true)) return true
+    if (!busy.compareAndSet(false, true)) {
+      done?.invoke()
+      return true
+    }
     Thread {
       try {
         val id = if (sessionReady(ctx)) prefs(ctx).getInt("session", -1) else prepareSessionLocked(ctx)
         if (id < 0) return@Thread
+        if (!interactive && !quietInstallDue(ctx)) return@Thread
         commit(ctx, id, interactive)
+        // The job isn't needed any more; when this is the job, it ends by itself.
+        if (done == null) cancelQuiet(ctx)
       } catch (e: Exception) {
         Log.w(TAG, "update install could not start", e)
         failed(ctx)
       } finally {
         busy.set(false)
+        done?.invoke()
       }
     }.start()
     return true
@@ -271,8 +361,14 @@ object Updates {
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or
       (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
     ctx.packageManager.packageInstaller.openSession(id).use { session ->
-      // A committed session is spent whatever happens: a retry needs a new one.
-      prefs(ctx).edit().remove("session").apply()
+      // A committed session is spent whatever happens: a retry needs a new one. Written now,
+      // and synchronously: a successful install ends this process.
+      val p = prefs(ctx)
+      p.edit()
+        .remove("session")
+        .putLong("committedCode", p.getLong("code", 0))
+        .putLong("committedAt", SystemClock.elapsedRealtime())
+        .commit()
       session.commit(PendingIntent.getBroadcast(ctx, id, done, flags).intentSender)
     }
   }
@@ -294,14 +390,35 @@ object Updates {
       .putString("result", "failed")
       .putInt("failures", p.getInt("failures", 0) + 1)
       .putLong("failedAt", System.currentTimeMillis())
+      .remove("committedCode")
+      .remove("committedAt")
       .apply()
   }
 
   fun result(ctx: Context, value: String?) {
-    val edit = prefs(ctx).edit()
+    val edit = prefs(ctx).edit().remove("committedCode").remove("committedAt")
     if (value == null) edit.remove("result") else edit.putString("result", value)
     edit.apply()
   }
+}
+
+/**
+ * The quiet install's second chance. Swiping Tutio away from recent apps (or Android reclaiming
+ * memory) ends the process, and the timer in [Updates.installQuietly] with it. This job, asked
+ * for when the activity stops and cancelled when it comes back, then starts a fresh process a
+ * little later that commits the session already written. Not persisted: after a restart the
+ * update waits for the next time the app is left.
+ */
+class UpdateJob : JobService() {
+  override fun onStartJob(params: JobParameters): Boolean {
+    val ctx = applicationContext
+    if (!Updates.quietInstallDue(ctx)) return false
+    return Updates.install(ctx, interactive = false) { jobFinished(params, false) }
+  }
+
+  // Stopped early: the install looks again right before committing, and leaving the app next
+  // time asks for another job.
+  override fun onStopJob(params: JobParameters) = false
 }
 
 /** Hears how an install session ended. A successful self-update replaces the process first. */

@@ -32,6 +32,13 @@
           android:name=".UpdateReceiver"
           android:exported="false" />
 
+        <!-- Commits a waiting update when the app was swiped away before it could
+             (UpdatePlugin.kt). Only the system's job scheduler may bind it. -->
+        <service
+          android:name=".UpdateJob"
+          android:permission="android.permission.BIND_JOB_SERVICE"
+          android:exported="false" />
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

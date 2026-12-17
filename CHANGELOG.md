@@ -8,7 +8,8 @@ release is published; each GitHub release also lists every commit.
 ### Updates
 - Tutio now updates itself silently in the background: no more cards or pop-ups about a new
   version. On Windows the new version installs when you close the app; on Android it installs
-  while Tutio is in the background and you aren't watching anything.
+  while Tutio is in the background and you aren't watching anything, including after you
+  close it by swiping it away from recent apps.
 - Android: if the system won't let Tutio install by itself (Android 7–11, or the "install
   unknown apps" switch is off), a small dot on Settings shows an update is waiting, and
   Settings › Updates has the button. Updates download only on Wi-Fi unless you check by hand.
