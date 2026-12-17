@@ -7,10 +7,11 @@
 //! librqbit prioritises the pieces around the current read position.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::SeekFrom;
+use std::io::{IoSlice, SeekFrom};
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
@@ -22,15 +23,28 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::Id20;
-use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use librqbit::file_info::FileInfo;
+use librqbit::storage::filesystem::FilesystemStorageFactory;
+use librqbit::storage::{BoxStorageFactory, StorageFactory, StorageFactoryExt, TorrentStorage};
+use librqbit::{
+    AddTorrent, AddTorrentOptions, ManagedTorrentShared, Session, SessionOptions, TorrentMetadata,
+};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
-/// How long to wait for a torrent's metadata before giving up.
-const METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long to wait for a torrent's metadata before giving up. Below the player's 40 s
+/// watchdog, which also covers the engine start: a dead torrent then shows "no peers" instead
+/// of a bare timeout, and the attempt is over before the player moves on to the next source.
+const METADATA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Data of other files a reused torrent may keep on disk. Past this, opening another file of
+/// the same pack starts a fresh copy of the torrent, so episodes already watched don't pile up
+/// until the disk is full. Well above one piece: the pieces shared with the neighbouring files
+/// count for them too.
+const STALE_LIMIT: u64 = 64 << 20;
 
 /// Free space a stream must leave on the disk. Phones are often nearly full, and filling one
 /// up breaks the rest of the system; a source that doesn't fit is skipped like a dead one.
@@ -159,6 +173,8 @@ pub struct StreamEngine {
     /// How many `open` calls hold each torrent (by info hash): one attempt closing a torrent
     /// must not pull it from under another one playing the same pack.
     holders: Mutex<Holders>,
+    /// Names the folder of a torrent whose hash isn't known before it is added.
+    next_folder: AtomicU64,
 }
 
 /// Who holds each torrent (by info hash), and which ones a close is deleting right now.
@@ -249,32 +265,14 @@ impl StreamEngine {
     /// `cache_dir` is wiped on start: Tutio streams, it does not archive downloads.
     pub async fn start(cache_dir: impl AsRef<Path>) -> Result<Self> {
         let cache_dir = cache_dir.as_ref().to_path_buf();
-        if cache_dir.exists() {
-            tokio::fs::remove_dir_all(&cache_dir).await.ok();
+        if let Err(e) = clear_cache(&cache_dir).await {
+            tracing::warn!(error = %format!("{e:#}"), "old torrent cache not cleared");
         }
         tokio::fs::create_dir_all(&cache_dir)
             .await
             .context("creating torrent cache directory")?;
 
-        let session = Session::new_with_opts(
-            cache_dir.clone(),
-            SessionOptions {
-                client_name_and_version: Some(format!("Tutio {}", env!("CARGO_PKG_VERSION"))),
-                // The DHT remembers good nodes between runs (faster peer discovery). Its file
-                // sits next to the cache, in the app's own folder: librqbit's default is an OS
-                // config folder that doesn't exist on Android.
-                dht: Some(librqbit::DhtSessionConfig {
-                    persistence: Some(librqbit::dht::DhtPersistenceConfig {
-                        config_filename: Some(cache_dir.with_file_name("dht.json")),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        )
-        .await
-        .context("starting torrent session")?;
+        let session = start_session(&cache_dir, &cache_dir.with_file_name("dht.json")).await?;
 
         let token: Arc<str> = format!("{:032x}", rand::random::<u128>()).into();
         let state = ServerState {
@@ -303,6 +301,7 @@ impl StreamEngine {
             cache_dir,
             server,
             holders: Default::default(),
+            next_folder: AtomicU64::new(0),
         })
     }
 
@@ -344,7 +343,7 @@ impl StreamEngine {
                 }
             }
         }
-        match self.prepare(&handle, source, hint).await {
+        match self.prepare(&handle, added, source, hint).await {
             Ok((file_idx, file_name, file_len)) => Ok(OpenedStream {
                 url: format!(
                     "http://{}/{}/{}/{}",
@@ -364,17 +363,18 @@ impl StreamEngine {
     }
 
     async fn add(&self, source: &TorrentSource) -> Result<(Arc<librqbit::ManagedTorrent>, bool)> {
+        // Each torrent gets a folder named here, never after the torrent: its name comes from
+        // whoever made it.
+        let folder = source
+            .info_hash()
+            .unwrap_or_else(|| format!("t{}", self.next_folder.fetch_add(1, Ordering::Relaxed)));
         // Resolving a magnet's metadata waits for peers; without a bound a dead torrent would
         // leave the player spinning forever.
         let response = tokio::time::timeout(
             METADATA_TIMEOUT,
             self.state.session.add_torrent(
                 AddTorrent::from_url(source.to_magnet()),
-                Some(AddTorrentOptions {
-                    paused: true,
-                    overwrite: true,
-                    ..Default::default()
-                }),
+                Some(add_options(folder)),
             ),
         )
         .await
@@ -383,12 +383,70 @@ impl StreamEngine {
             tracing::warn!(timeout = ?METADATA_TIMEOUT, "torrent metadata timed out");
             anyhow::anyhow!("no_peers")
         })?
-        .context("adding torrent")?;
+        .map_err(adding_failed)?;
         let added = matches!(response, librqbit::AddTorrentResponse::Added(..));
         let handle = response
             .into_handle()
             .context("torrent was not added to the session")?;
         Ok((handle, added))
+    }
+
+    /// A torrent reused for another file than the one it was downloading (the next episode
+    /// of a season pack) keeps every file it downloaded until it is closed. Once those are
+    /// big, swap it for a fresh copy that only has the file wanted now: the torrent file is
+    /// already known and its peers are handed over, so this costs no metadata round trip.
+    /// A stream still reading the old file is cut: the player is moving on from it.
+    async fn without_other_files(
+        &self,
+        handle: Arc<librqbit::ManagedTorrent>,
+        file_idx: usize,
+    ) -> Result<Arc<librqbit::ManagedTorrent>> {
+        let progress = handle.stats().file_progress;
+        let torrent = handle.with_metadata(|m| m.torrent_bytes.clone())?;
+        if !needs_fresh_copy(handle.only_files().as_deref(), &progress, file_idx)
+            || torrent.is_empty()
+        {
+            return Ok(handle);
+        }
+        let peers: Vec<SocketAddr> = handle
+            .live()
+            .map(|live| {
+                live.per_peer_stats_snapshot(Default::default())
+                    .peers
+                    .keys()
+                    .filter_map(|addr| addr.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let key = handle.info_hash().as_string();
+        tracing::info!(
+            stale = stale_bytes(&progress, file_idx),
+            peers = peers.len(),
+            "dropping files already watched from a reused torrent"
+        );
+        // Opens of the same torrent wait until the copy is back (their hold is kept: holds
+        // are counted by hash, and the copy has the same one).
+        self.holders.lock().unwrap().closing.insert(key.clone());
+        let _closing = Closing::new(&self.holders, &key);
+        let session = &self.state.session;
+        session
+            .delete(handle.id().into(), true)
+            .await
+            .context("dropping watched files")?;
+        let response = session
+            .add_torrent(
+                AddTorrent::from_bytes(torrent),
+                Some(AddTorrentOptions {
+                    only_files: Some(vec![file_idx]),
+                    initial_peers: Some(peers),
+                    ..add_options(key.clone())
+                }),
+            )
+            .await
+            .map_err(adding_failed)?;
+        response
+            .into_handle()
+            .context("torrent was not added to the session")
     }
 
     /// Drop the hold of an open that failed. The torrent goes only when this call added it
@@ -407,9 +465,12 @@ impl StreamEngine {
         }
     }
 
+    /// Pick the file, check it fits and start downloading it. The URL names the torrent by
+    /// hash, so a fresh copy made here serves it just the same.
     async fn prepare(
         &self,
         handle: &Arc<librqbit::ManagedTorrent>,
+        added: bool,
         source: &TorrentSource,
         hint: &FileHint,
     ) -> Result<(usize, String, u64)> {
@@ -425,6 +486,13 @@ impl StreamEngine {
             Some(i) => bail!("file index {i} out of range ({} files)", files.len()),
             None => pick_file(&files, hint).context("torrent has no files")?,
         };
+        // Before the space check, so the watched episodes it drops count as free.
+        let handle = if added {
+            handle.clone()
+        } else {
+            self.without_other_files(handle.clone(), file_idx).await?
+        };
+        let handle = &handle;
 
         // Checked before any byte is written. When the disk can't be read, try anyway.
         if let Ok(available) = fs4::available_space(&self.cache_dir) {
@@ -476,7 +544,368 @@ impl StreamEngine {
     pub async fn shutdown(&self) {
         self.state.session.stop().await;
         self.server.abort();
-        tokio::fs::remove_dir_all(&self.cache_dir).await.ok();
+        if let Err(e) = clear_cache(&self.cache_dir).await {
+            tracing::warn!(error = %format!("{e:#}"), "torrent cache not cleared");
+        }
+    }
+}
+
+/// Delete the torrent cache. The engine does it on start and on a clean stop; the app calls it
+/// at launch too, while no engine runs, for what a crash or a killed app left behind.
+/// Removing a folder never follows links out of it (std's `remove_dir_all` deletes the link,
+/// not its target), and torrents only ever create plain files and folders anyway.
+pub async fn clear_cache(cache_dir: impl AsRef<Path>) -> Result<()> {
+    let dir = cache_dir.as_ref();
+    // A wrong argument must never wipe a drive or the working folder.
+    if !dir.is_absolute() || dir.parent().is_none() || dir.file_name().is_none() {
+        bail!("refusing to clear {dir:?} as a torrent cache");
+    }
+    match tokio::fs::remove_dir_all(dir).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("clearing torrent cache {dir:?}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// How the session's DHT is set up, from most to least wanted.
+#[derive(Debug, Clone, Copy)]
+enum DhtMode {
+    /// On the port saved in its state file, as librqbit does by default.
+    SavedPort,
+    /// On any free port, still with the saved nodes. The saved port may be taken by another
+    /// program or reserved by Windows (Hyper-V, WSL and Docker reserve ranges that move at
+    /// every boot); binding it fails, and that one file would block every torrent for good.
+    AnyPort,
+    /// None: trackers still find peers.
+    Off,
+}
+
+fn session_options(dht_file: &Path, dht: DhtMode) -> SessionOptions {
+    SessionOptions {
+        client_name_and_version: Some(format!("Tutio {}", env!("CARGO_PKG_VERSION"))),
+        // The DHT remembers good nodes between runs (faster peer discovery). Its file sits
+        // next to the cache, in the app's own folder: librqbit's default is an OS config
+        // folder that doesn't exist on Android.
+        dht: match dht {
+            DhtMode::Off => None,
+            DhtMode::SavedPort | DhtMode::AnyPort => Some(librqbit::DhtSessionConfig {
+                port: matches!(dht, DhtMode::AnyPort).then_some(0),
+                persistence: Some(librqbit::dht::DhtPersistenceConfig {
+                    config_filename: Some(dht_file.to_path_buf()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        },
+        default_storage_factory: Some(SafeStorageFactory.boxed()),
+        ..Default::default()
+    }
+}
+
+/// Start the torrent session, falling back to a DHT on another port, then to none, rather
+/// than leaving torrents unplayable.
+async fn start_session(folder: &Path, dht_file: &Path) -> Result<Arc<Session>> {
+    let mut failure = None;
+    for mode in [DhtMode::SavedPort, DhtMode::AnyPort, DhtMode::Off] {
+        match Session::new_with_opts(folder.to_path_buf(), session_options(dht_file, mode)).await {
+            Ok(session) => return Ok(session),
+            Err(e) => {
+                tracing::warn!(?mode, error = %format!("{e:#}"), "torrent session did not start");
+                failure = Some(e);
+            }
+        }
+    }
+    Err(failure.expect("tried at least once")).context("starting torrent session")
+}
+
+/// Options every torrent is added with. `folder` is a plain name this crate makes up (the info
+/// hash or a counter): with it set, librqbit never builds a path from the torrent's own name.
+fn add_options(folder: String) -> AddTorrentOptions {
+    AddTorrentOptions {
+        paused: true,
+        overwrite: true,
+        sub_folder: Some(folder),
+        ..Default::default()
+    }
+}
+
+/// The error of a failed add: the stable code for a torrent whose files can't be stored
+/// safely, else the full chain.
+fn adding_failed(e: anyhow::Error) -> anyhow::Error {
+    if e.chain().any(|c| c.is::<UnsafeTorrent>()) {
+        anyhow::anyhow!("unsafe_torrent")
+    } else {
+        e.context("adding torrent")
+    }
+}
+
+/// Bytes downloaded for other files than `file_idx`.
+fn stale_bytes(file_progress: &[u64], file_idx: usize) -> u64 {
+    file_progress
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != file_idx)
+        .map(|(_, bytes)| bytes)
+        .sum()
+}
+
+/// Whether a reused torrent should be swapped for a fresh copy holding only `file_idx`: it was
+/// downloading another file, and the other files hold a lot of data.
+fn needs_fresh_copy(only_files: Option<&[usize]>, file_progress: &[u64], file_idx: usize) -> bool {
+    only_files != Some(&[file_idx][..]) && stale_bytes(file_progress, file_idx) >= STALE_LIMIT
+}
+
+/// A torrent whose files can't be given safe names on this disk (see [`safe_paths`]).
+#[derive(Debug)]
+struct UnsafeTorrent;
+
+impl std::fmt::Display for UnsafeTorrent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unsafe_torrent")
+    }
+}
+
+impl std::error::Error for UnsafeTorrent {}
+
+/// Characters a file name can't hold. Windows also refuses `<>:"|?*`, and a `:` there opens
+/// an alternate data stream (or, as `C:`, a drive).
+fn forbidden_char(c: char, windows: bool) -> bool {
+    c.is_control()
+        || matches!(c, '/' | '\\')
+        || (windows && matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+}
+
+/// Windows device names (`CON`, `nul.txt`, `COM1.mkv`…): opening one reaches the device, not
+/// a file, whatever folder it is in and whatever extension follows.
+fn reserved_on_windows(name: &str) -> bool {
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    if matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let mut number = base.chars().skip(3);
+    (base.starts_with("COM") || base.starts_with("LPT"))
+        && number
+            .next()
+            .is_some_and(|c| c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'))
+        && number.next().is_none()
+}
+
+/// Whether `name` can be one element of a path inside the cache: one plain name, nothing that
+/// climbs out (`..`), starts elsewhere (`C:`, `\\server`, `/`) or means something else to the
+/// system. On Windows, trailing dots and spaces are dropped by the system, so `a.` is `a`.
+fn safe_element(name: &str, windows: bool) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.chars().any(|c| forbidden_char(c, windows))
+        && !(windows && (name.ends_with(['.', ' ']) || reserved_on_windows(name)))
+        && plain_on_this_system(Path::new(name), windows)
+}
+
+/// Whether this system reads `path` as plain names only. Asked only with this system's rules:
+/// the tests check both rule sets on one machine, and `C:..` is a plain name on Android.
+fn plain_on_this_system(path: &Path, windows: bool) -> bool {
+    windows != cfg!(windows) || path.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// A safe name for one element of a torrent's path: what the system can't hold becomes `_`.
+/// Torrents made on other systems legitimately use names Windows refuses (`Movie: Part 2`),
+/// so names are cleaned rather than the torrent refused.
+fn clean_element(name: &str, windows: bool) -> String {
+    let mut clean: String = name
+        .chars()
+        .map(|c| if forbidden_char(c, windows) { '_' } else { c })
+        .collect();
+    if windows {
+        let kept = clean.trim_end_matches(['.', ' ']).len();
+        clean.truncate(kept);
+        if reserved_on_windows(&clean) {
+            clean.insert(0, '_');
+        }
+    }
+    if clean.is_empty() || clean == "." || clean == ".." {
+        clean = "_".into();
+    }
+    clean
+}
+
+/// Where each file of a torrent goes, relative to its folder: every element cleaned, so no
+/// name a torrent carries can point outside the folder. `files` holds each file's path
+/// elements as the torrent has them (not librqbit's joined path: on Windows, joining `C:..`
+/// drops what came before it) and whether it is padding (never written).
+fn safe_paths(
+    files: impl IntoIterator<Item = (Vec<String>, bool)>,
+    windows: bool,
+) -> std::result::Result<Vec<PathBuf>, UnsafeTorrent> {
+    let mut taken = HashSet::new();
+    let mut paths = Vec::new();
+    for (idx, (elements, padding)) in files.into_iter().enumerate() {
+        let mut parts: Vec<String> = elements.iter().map(|e| clean_element(e, windows)).collect();
+        if parts.is_empty() {
+            return Err(UnsafeTorrent);
+        }
+        // Two names cleaned into one (or, on Windows, differing only in case) would share a
+        // file: the later one is renamed.
+        let key = |parts: &[String]| {
+            let joined = parts.join("/");
+            if windows {
+                joined.to_lowercase()
+            } else {
+                joined
+            }
+        };
+        if !padding && !taken.insert(key(&parts)) {
+            let last = parts.last_mut().expect("not empty");
+            *last = format!("{idx}~{last}");
+            if !taken.insert(key(&parts)) {
+                return Err(UnsafeTorrent);
+            }
+        }
+        // Cleaning makes these hold; checked again so a mistake above can't reach the disk.
+        if !parts.iter().all(|p| safe_element(p, windows)) {
+            return Err(UnsafeTorrent);
+        }
+        let path: PathBuf = parts.iter().collect();
+        if !plain_on_this_system(&path, windows) {
+            return Err(UnsafeTorrent);
+        }
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// librqbit's file storage behind [`safe_paths`]: every file is created, written and deleted
+/// under its cleaned name, inside the torrent's folder, whatever the torrent calls it.
+#[derive(Clone, Copy, Default)]
+struct SafeStorageFactory;
+
+impl StorageFactory for SafeStorageFactory {
+    type Storage = SafeStorage;
+
+    fn create(
+        &self,
+        shared: &ManagedTorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> Result<SafeStorage> {
+        let files = metadata
+            .info
+            .iter_file_details()
+            .zip(&metadata.file_infos)
+            .map(|(details, info)| (details.filename.to_vec(), info.attrs.padding));
+        let paths = safe_paths(files, cfg!(windows))?;
+        if paths.len() != metadata.file_infos.len() {
+            bail!(UnsafeTorrent);
+        }
+        Ok(SafeStorage {
+            inner: Box::new(FilesystemStorageFactory::default().create(shared, metadata)?),
+            paths: Arc::new(paths),
+            folders_cleared: AtomicBool::new(false),
+        })
+    }
+
+    fn clone_box(&self) -> BoxStorageFactory {
+        self.boxed()
+    }
+}
+
+struct SafeStorage {
+    inner: Box<dyn TorrentStorage>,
+    /// By file index.
+    paths: Arc<Vec<PathBuf>>,
+    folders_cleared: AtomicBool,
+}
+
+impl TorrentStorage for SafeStorage {
+    fn init(&mut self, shared: &ManagedTorrentShared, metadata: &TorrentMetadata) -> Result<()> {
+        // librqbit's storage creates the files the metadata lists: hand it the cleaned names.
+        let file_infos = metadata
+            .file_infos
+            .iter()
+            .zip(self.paths.iter())
+            .map(|(info, path)| FileInfo {
+                relative_filename: path.clone(),
+                ..info.clone()
+            })
+            .collect();
+        let cleaned = TorrentMetadata {
+            info: metadata.info.clone(),
+            torrent_bytes: metadata.torrent_bytes.clone(),
+            info_bytes: metadata.info_bytes.clone(),
+            file_infos,
+        };
+        self.inner.init(shared, &cleaned)
+    }
+
+    fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> Result<()> {
+        self.inner.pread_exact(file_id, offset, buf)
+    }
+
+    fn pwrite_all(&self, file_id: usize, offset: u64, buf: &[u8]) -> Result<()> {
+        self.inner.pwrite_all(file_id, offset, buf)
+    }
+
+    fn pwrite_all_vectored(
+        &self,
+        file_id: usize,
+        offset: u64,
+        bufs: [IoSlice<'_>; 2],
+    ) -> Result<usize> {
+        self.inner.pwrite_all_vectored(file_id, offset, bufs)
+    }
+
+    /// `filename` is the torrent's own path: the cleaned one is used instead.
+    fn remove_file(&self, file_id: usize, _filename: &Path) -> Result<()> {
+        let path = self.paths.get(file_id).context("no such file")?;
+        self.inner.remove_file(file_id, path)
+    }
+
+    /// librqbit asks for the torrent's own folders (after deleting the files), then for the
+    /// torrent's folder itself (`""`). The folders made from the cleaned names are removed
+    /// instead, on the first call; the torrent's own are never touched.
+    fn remove_directory_if_empty(&self, path: &Path) -> Result<()> {
+        if !self.folders_cleared.swap(true, Ordering::Relaxed) {
+            let mut folders: Vec<&Path> = self
+                .paths
+                .iter()
+                .flat_map(|p| p.ancestors().skip(1))
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            // Deepest first, so each one is empty when its turn comes.
+            folders.sort_unstable_by_key(|p| std::cmp::Reverse(p.components().count()));
+            for folder in folders {
+                if let Err(e) = self.inner.remove_directory_if_empty(folder) {
+                    tracing::debug!(?folder, error = %format!("{e:#}"), "folder left");
+                }
+            }
+        }
+        if path.as_os_str().is_empty() {
+            self.inner.remove_directory_if_empty(path)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn ensure_file_length(&self, file_id: usize, length: u64) -> Result<()> {
+        self.inner.ensure_file_length(file_id, length)
+    }
+
+    fn take(&self) -> Result<Box<dyn TorrentStorage>> {
+        Ok(Box::new(Self {
+            inner: self.inner.take()?,
+            paths: self.paths.clone(),
+            folders_cleared: AtomicBool::new(self.folders_cleared.load(Ordering::Relaxed)),
+        }))
     }
 }
 
@@ -776,6 +1205,353 @@ async fn stream_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty folder of its own under the system temp folder.
+    fn scratch_dir(what: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tutio-stream-{what}-{}-{:x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn tells_safe_path_elements_apart() {
+        for windows in [false, true] {
+            for name in ["movie.mkv", "Show S01", "x", "a b", ".hidden", "ação.mkv"] {
+                assert!(safe_element(name, windows), "{name:?} on windows={windows}");
+            }
+            for name in [
+                "", ".", "..", "a/b", "a\\b", "/etc", "\\\\srv", "nul\0", "tab\t",
+            ] {
+                assert!(
+                    !safe_element(name, windows),
+                    "{name:?} on windows={windows}"
+                );
+            }
+        }
+        // Escapes on Windows (a drive, an alternate data stream, a device, a name the system
+        // shortens), plain names elsewhere.
+        for name in [
+            "C:..", "D:..", "C:lib", "x:y", "con", "CON", "Nul.txt", "com1.mkv", "LPT9", "COM¹",
+            "conin$", "aux .txt", "foo.", "foo ", "a<b", "a|b", "what?", "*",
+        ] {
+            assert!(!safe_element(name, true), "{name:?} on Windows");
+            assert!(safe_element(name, false), "{name:?} elsewhere");
+        }
+        for name in ["console.txt", "com10", "lpt", "nul-and-void", "CONTENT"] {
+            assert!(safe_element(name, true), "{name:?} is no device");
+        }
+    }
+
+    #[test]
+    fn cleans_path_elements_into_safe_ones() {
+        let nasty = [
+            "C:..",
+            "D:..",
+            "C:lib",
+            "x:y",
+            "con",
+            "Nul.txt",
+            "COM1.mkv",
+            "foo.",
+            "foo .. ",
+            "...",
+            "..",
+            ".",
+            "",
+            "a/b",
+            "a\\b",
+            "\\\\srv\\share",
+            "/etc",
+            "a\0b",
+            "a<>|?*\"b",
+            "movie.mkv",
+        ];
+        for windows in [false, true] {
+            for name in nasty {
+                let clean = clean_element(name, windows);
+                assert!(safe_element(&clean, windows), "{name:?} -> {clean:?}");
+            }
+        }
+        assert_eq!(clean_element("C:..", true), "C_");
+        assert_eq!(
+            clean_element("Movie: Part 2.mkv", true),
+            "Movie_ Part 2.mkv"
+        );
+        assert_eq!(
+            clean_element("Movie: Part 2.mkv", false),
+            "Movie: Part 2.mkv"
+        );
+        assert_eq!(clean_element("con", true), "_con");
+        assert_eq!(clean_element("Nul.txt", true), "_Nul.txt");
+        assert_eq!(clean_element("Vol. 1.", true), "Vol. 1");
+        assert_eq!(clean_element("a\\b", false), "a_b");
+        assert_eq!(clean_element("..", false), "_");
+        assert_eq!(clean_element("movie.mkv", true), "movie.mkv");
+    }
+
+    fn elements(parts: &[&str]) -> (Vec<String>, bool) {
+        (parts.iter().map(|p| p.to_string()).collect(), false)
+    }
+
+    /// The file lists from the report: each one used to resolve outside the cache on Windows.
+    #[test]
+    fn torrent_paths_stay_in_their_folder() {
+        for windows in [false, true] {
+            let paths = safe_paths(
+                [
+                    elements(&["C:..", "Programs", "victim", "x.dll"]),
+                    elements(&["C:lib", "libmpv-2.dll"]),
+                    elements(&["D:..", "x"]),
+                    elements(&["Show", "S01E01.mkv"]),
+                ],
+                windows,
+            )
+            .unwrap();
+            // Joined the way librqbit joins them, on the system these rules are for.
+            if windows == cfg!(windows) {
+                for path in &paths {
+                    assert!(path.components().all(|c| matches!(c, Component::Normal(_))));
+                    let base = Path::new("cache").join("folder");
+                    assert!(base.join(path).starts_with(&base), "{path:?}");
+                }
+            }
+            assert_eq!(paths[3], Path::new("Show").join("S01E01.mkv"));
+        }
+        let paths = safe_paths([elements(&["C:..", "x.dll"])], true).unwrap();
+        assert_eq!(paths[0], Path::new("C_").join("x.dll"));
+    }
+
+    #[test]
+    fn names_cleaned_into_one_stay_apart() {
+        let paths = safe_paths(
+            [
+                elements(&["a:b.mkv"]),
+                elements(&["a_b.mkv"]),
+                elements(&["A_B.MKV"]),
+                (vec![".pad".into(), "16".into()], true),
+                (vec![".pad".into(), "16".into()], true),
+            ],
+            true,
+        )
+        .unwrap();
+        assert_eq!(paths[0], Path::new("a_b.mkv"));
+        assert_eq!(paths[1], Path::new("1~a_b.mkv"));
+        assert_eq!(paths[2], Path::new("2~A_B.MKV"));
+        // Padding is never written: the same name twice is fine.
+        assert_eq!(paths[3], paths[4]);
+        // Only the case differs: two files elsewhere, one on Windows.
+        let paths = safe_paths([elements(&["a.mkv"]), elements(&["A.mkv"])], false).unwrap();
+        assert_eq!(paths[1], Path::new("A.mkv"));
+        assert!(safe_paths([(vec![], false)], true).is_err());
+    }
+
+    /// Bencoded byte string.
+    fn bstr(s: &[u8]) -> Vec<u8> {
+        let mut out = format!("{}:", s.len()).into_bytes();
+        out.extend_from_slice(s);
+        out
+    }
+
+    /// A torrent file listing one-byte files at these paths.
+    fn torrent_with(files: &[Vec<String>]) -> Vec<u8> {
+        let mut list = b"l".to_vec();
+        for path in files {
+            list.extend(b"d6:lengthi1e4:pathl");
+            for part in path {
+                list.extend(bstr(part.as_bytes()));
+            }
+            list.extend(b"ee");
+        }
+        list.extend(b"e");
+        let mut info = b"d5:files".to_vec();
+        info.extend(list);
+        info.extend(bstr(b"name"));
+        info.extend(bstr(b"evil"));
+        info.extend(bstr(b"piece length"));
+        info.extend(b"i16384e");
+        info.extend(bstr(b"pieces"));
+        info.extend(bstr(&[7u8; 20]));
+        info.extend(b"e");
+        let mut torrent = b"d4:info".to_vec();
+        torrent.extend(info);
+        torrent.extend(b"e");
+        torrent
+    }
+
+    /// The real thing: librqbit with this crate's storage creates every file of a hostile
+    /// torrent inside the torrent's folder, and deletes them all, folders included.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hostile_torrent_files_stay_in_the_cache() {
+        let root = scratch_dir("paths");
+        let cache = root.join("torrents");
+        std::fs::create_dir_all(&cache).unwrap();
+        let session = Session::new_with_opts(
+            cache.clone(),
+            SessionOptions {
+                dht: None,
+                disable_local_service_discovery: true,
+                default_storage_factory: Some(SafeStorageFactory.boxed()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        // On Windows, `C:..` is the folder above the working one (on the working drive).
+        let cwd = std::env::current_dir().unwrap();
+        let climb = match cwd.to_string_lossy().chars().next() {
+            Some(drive) if cfg!(windows) => format!("{drive}:.."),
+            _ => "C:..".into(),
+        };
+        let escape = format!("tutio-escape-{:x}.txt", rand::random::<u64>());
+        let outside = cwd.parent().unwrap().join(&escape);
+        let files: Vec<Vec<String>> = [
+            vec![climb.as_str(), escape.as_str()],
+            vec!["x:y.txt"],
+            vec!["con.txt"],
+            vec!["dir.", "a.mkv"],
+            vec!["movie.mkv"],
+        ]
+        .iter()
+        .map(|p| p.iter().map(|s| s.to_string()).collect())
+        .collect();
+        let added = session
+            .add_torrent(
+                AddTorrent::from_bytes(torrent_with(&files)),
+                Some(add_options("folder".into())),
+            )
+            .await;
+        let leaked = outside.exists();
+        if leaked {
+            std::fs::remove_file(&outside).ok();
+        }
+        assert!(!leaked, "a file was created outside the cache: {outside:?}");
+        let handle = added.map_err(adding_failed).unwrap().into_handle().unwrap();
+
+        let folder = cache.join("folder");
+        let mut found = Vec::new();
+        let mut dirs = vec![folder.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    found.push(path);
+                }
+            }
+        }
+        assert_eq!(found.len(), files.len(), "{found:?}");
+
+        session.delete(handle.id().into(), true).await.unwrap();
+        assert!(
+            !folder.exists(),
+            "the torrent's folder is gone with its files"
+        );
+        session.stop().await;
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A saved DHT port that can't be bound (taken, or reserved by Windows) used to stop the
+    /// engine from starting, on every launch.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_taken_dht_port_does_not_stop_torrents() {
+        let root = scratch_dir("dht");
+        let cache = root.join("torrents");
+        std::fs::create_dir_all(&cache).unwrap();
+        let dht_file = root.join("dht.json");
+        // What librqbit saves, with an empty table.
+        let save_port = |port: u16| {
+            let (none, all) = ("0".repeat(40), "f".repeat(40));
+            std::fs::write(
+                &dht_file,
+                format!(
+                    r#"{{"addr":"[::]:{port}","table":{{"id":"2d7251393130302d6f410824d60c2f8ce8845ebf","size":0,"buckets":{{"data":[{{"bits":160,"start":"{none}","end_inclusive":"{all}","data":{{"Leaf":{{"nodes":[]}}}}}}],"size":0,"max_size":512}}}}}}"#
+                ),
+            )
+            .unwrap();
+        };
+        let dht_port = |session: &Session| session.get_dht().map(|d| d.listen_addr().port());
+
+        // A free saved port is used: the file above is read as librqbit's own.
+        let free = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        save_port(port);
+        let holder = Session::new_with_opts(
+            cache.clone(),
+            session_options(&dht_file, DhtMode::SavedPort),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dht_port(&holder), Some(port));
+
+        // The same port, now held (here by that session; in real life by another program, or
+        // reserved by Windows): librqbit alone gives up, the engine starts on another port.
+        save_port(port);
+        match Session::new_with_opts(
+            cache.clone(),
+            session_options(&dht_file, DhtMode::SavedPort),
+        )
+        .await
+        {
+            Err(_) => {
+                let session = start_session(&cache, &dht_file).await.unwrap();
+                assert_ne!(dht_port(&session), Some(port));
+                session.stop().await;
+            }
+            // Elsewhere librqbit binds with SO_REUSEADDR, so two of its sockets can share it.
+            Ok(session) if !cfg!(windows) => session.stop().await,
+            Ok(_) => panic!("the saved port was bound twice"),
+        }
+        holder.stop().await;
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn unsafe_torrents_get_a_stable_code() {
+        let unsafe_add = anyhow::Error::new(UnsafeTorrent).context("creating storage");
+        assert_eq!(format!("{:#}", adding_failed(unsafe_add)), "unsafe_torrent");
+        let other = adding_failed(anyhow::anyhow!("disk full"));
+        assert_eq!(format!("{other:#}"), "adding torrent: disk full");
+    }
+
+    #[test]
+    fn a_reused_pack_drops_what_was_watched() {
+        let big = STALE_LIMIT;
+        // The next episode while the last one is on disk: a fresh copy.
+        assert!(needs_fresh_copy(Some(&[0]), &[big, 0, 0], 1));
+        // The same episode again, or little to gain: keep the torrent (and its peers).
+        assert!(!needs_fresh_copy(Some(&[1]), &[big, 5, 0], 1));
+        assert!(!needs_fresh_copy(Some(&[0]), &[big - 1, 0, 0], 1));
+        // Data of the file wanted now doesn't count.
+        assert!(!needs_fresh_copy(Some(&[0]), &[0, big * 4], 1));
+        // Nothing selected yet (all files): its data counts too.
+        assert!(needs_fresh_copy(None, &[big / 2, big / 2, 0], 2));
+    }
+
+    #[tokio::test]
+    async fn clears_only_a_real_cache_folder() {
+        assert!(clear_cache("torrents").await.is_err());
+        assert!(clear_cache("").await.is_err());
+        let root = std::env::temp_dir()
+            .ancestors()
+            .last()
+            .unwrap()
+            .to_path_buf();
+        assert!(clear_cache(&root).await.is_err());
+        let dir = scratch_dir("cache");
+        std::fs::create_dir_all(dir.join("abc")).unwrap();
+        std::fs::write(dir.join("abc").join("movie.mkv"), b"x").unwrap();
+        clear_cache(&dir).await.unwrap();
+        assert!(!dir.exists());
+        // Already gone: nothing to do.
+        clear_cache(&dir).await.unwrap();
+    }
 
     /// A close whose future is dropped half-way (cancelled) still ends its "closing" mark:
     /// otherwise every later open of that torrent would wait forever.
