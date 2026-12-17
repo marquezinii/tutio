@@ -52,6 +52,11 @@ jobs:
               - scripts/**
               - .github/**
               - site/**
+              # Command lists and the capabilities that allow them (commands.test.mjs).
+              - crates/tutio-shell/src/lib.rs
+              - apps/*/src-tauri/src/lib.rs
+              - apps/*/src-tauri/capabilities/**
+              - packages/ui/src/lib/commands.ts
               # The updater key, checked against its pin by verify-minisign.test.mjs.
               - apps/desktop/src-tauri/tauri.conf.json
               # What THIRD_PARTY_NOTICES.md is generated from.
