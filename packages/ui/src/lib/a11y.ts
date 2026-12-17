@@ -8,22 +8,51 @@ export function focusables(root: ParentNode): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest("[inert]"));
 }
 
+// How many open dialogs made each element inert, and which ones were inert before any did:
+// dialogs can stack and close in any order.
+const inertBy = new Map<HTMLElement, number>();
+const inertBefore = new Set<HTMLElement>();
+
+function makeInert(el: HTMLElement) {
+  const n = inertBy.get(el) ?? 0;
+  if (n === 0 && el.inert) inertBefore.add(el);
+  inertBy.set(el, n + 1);
+  el.inert = true;
+}
+
+function release(el: HTMLElement) {
+  const n = (inertBy.get(el) ?? 1) - 1;
+  if (n > 0) return void inertBy.set(el, n);
+  inertBy.delete(el);
+  if (inertBefore.delete(el)) return;
+  el.inert = false;
+}
+
 /**
  * `use:modal` on a dialog that blocks the app: the rest of the page is inert (Tab and screen
- * readers stay inside), the first control gets focus, Esc calls `onEscape` when given, and
- * focus goes back to whatever had it once the dialog closes.
+ * readers stay inside), also what appears while it is open, the first control gets focus, Esc
+ * calls `onEscape` when given, and focus goes back to whatever had it once the dialog closes.
  */
 export function modal(node: HTMLElement, opts: { onEscape?: () => void } = {}) {
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const made: HTMLElement[] = [];
-  for (let el: HTMLElement | null = node; el && el !== document.body; el = el.parentElement) {
-    for (const sibling of el.parentElement?.children ?? []) {
-      if (sibling !== el && sibling instanceof HTMLElement && !sibling.inert) {
-        sibling.inert = true;
-        made.push(sibling);
-      }
+  const made = new Set<HTMLElement>();
+  const chain: HTMLElement[] = [];
+  for (let el: HTMLElement | null = node; el && el !== document.body; el = el.parentElement) chain.push(el);
+  const cover = (sibling: Element, keep: HTMLElement) => {
+    if (sibling !== keep && sibling instanceof HTMLElement && !made.has(sibling)) {
+      made.add(sibling);
+      makeInert(sibling);
     }
-  }
+  };
+  for (const el of chain) for (const sibling of el.parentElement?.children ?? []) cover(sibling, el);
+  // Siblings added later (a toast, the update card) are covered as they arrive.
+  const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver((records) => {
+    for (const r of records) {
+      const keep = chain.find((el) => el.parentElement === r.target);
+      if (keep) for (const added of r.addedNodes) if (added instanceof Element) cover(added, keep);
+    }
+  });
+  for (const el of chain) if (el.parentElement) observer?.observe(el.parentElement, { childList: true });
   queueMicrotask(() => {
     if (node.contains(document.activeElement)) return;
     const first = node.querySelector<HTMLElement>("[autofocus]") ?? focusables(node)[0];
@@ -41,8 +70,9 @@ export function modal(node: HTMLElement, opts: { onEscape?: () => void } = {}) {
       opts = next ?? {};
     },
     destroy() {
+      observer?.disconnect();
       node.removeEventListener("keydown", onKey);
-      for (const el of made) el.inert = false;
+      for (const el of made) release(el);
       if (opener?.isConnected) opener.focus();
     },
   };
