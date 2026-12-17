@@ -38,6 +38,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -53,6 +54,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /**
  * Video for the Android app. Media3 draws into a SurfaceView placed *behind* the Tauri
@@ -502,8 +504,21 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       .setSubtitleConfigurations(sideSubs.toList())
       .build()
     // Subtitles are local files (downloaded by the Rust side): read from disk, they can't fail
-    // mid-film or receive the add-on's headers. Web addresses still go through `http`.
-    val sources = DefaultDataSource.Factory(activity, http)
+    // mid-film or receive the add-on's headers. Web addresses still go through `http`. Nothing
+    // else opens: a playlist from an add-on naming file://, content:// or asset:// addresses
+    // can't make the player read the app's own files.
+    val subtitleDir = File(activity.cacheDir, "subtitles").canonicalPath + File.separator
+    val sources = ResolvingDataSource.Factory(DefaultDataSource.Factory(activity, http)) { spec ->
+      when (spec.uri.scheme?.lowercase()) {
+        "http", "https" -> spec
+        "file" -> {
+          val path = spec.uri.path?.let { File(it).canonicalPath }
+          if (path == null || !path.startsWith(subtitleDir)) throw IOException("file outside the subtitle cache")
+          spec
+        }
+        else -> throw IOException("unsupported address")
+      }
+    }
     p.setMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).createMediaSource(item), startMs)
     p.prepare()
     p.playWhenReady = playWhenReady

@@ -187,6 +187,16 @@ begin
                     where ip = p_ip and at > now() - interval '1 hour') >= 6 then
     return false;
   end if;
+  -- Daily ceilings on requests (emails sent), resends included: a connection or a network
+  -- resending to a few addresses all day can't drain the project's daily email quota, and
+  -- everyone together stays under it.
+  if (select count(*) filter (where email_hash = h) >= 10
+          or count(*) filter (where ip = p_ip) >= 20
+          or count(*) filter (where net = p_net) >= 60
+          or count(*) >= 300
+        from public.tutio_signup_log where at > now() - interval '1 day') then
+    return false;
+  end if;
   if again = 0 then
     -- A new address: the per-connection, per-network and daily limits of 20261216000000,
     -- counted in addresses (rows from the older two-argument calls count one each).
