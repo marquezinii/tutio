@@ -70,21 +70,18 @@ pub async fn remove_others(dir: &Path, keep: Option<&Path>) {
     }
 }
 
-/// The feed, or `None` when there is none yet (404) or it can't be read: a broken feed must
-/// never stop the app, only skip this check. Network errors are errors (shown on demand).
-pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Option<Feed>> {
-    let resp = client.get(url).send().await?;
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let body = resp.error_for_status()?.bytes().await?;
-    match serde_json::from_slice::<Feed>(&body) {
-        Ok(feed) => Ok(Some(feed)),
-        Err(e) => {
-            tracing::warn!(error = %e, "update feed unreadable");
-            Ok(None)
-        }
-    }
+/// The feed. A missing (404) or unreadable one is an error, not "up to date": a Wi-Fi login
+/// page answering with HTML, or a release missing its feed, must not throw away an APK
+/// already downloaded, and the check retries sooner. A broken feed never stops the app.
+pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Feed> {
+    let body = client
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    serde_json::from_slice::<Feed>(&body).context("update feed unreadable")
 }
 
 /// Downloads `url` to `dest`, reporting `(downloaded, total)`, and checks its SHA-256.
@@ -222,32 +219,29 @@ mod tests {
             &format!("{}/latest-android.json", server.uri()),
         )
         .await
-        .unwrap()
         .unwrap();
         assert_eq!(got.version_code, 1_016_000);
         assert_eq!(got.notes.as_deref(), Some("n"));
     }
 
     #[tokio::test]
-    async fn malformed_feed_is_none() {
+    async fn malformed_feed_is_an_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_string("<html>not json</html>"))
             .mount(&server)
             .await;
-        let got = fetch(&reqwest::Client::new(), &server.uri()).await.unwrap();
-        assert_eq!(got, None);
+        assert!(fetch(&reqwest::Client::new(), &server.uri()).await.is_err());
     }
 
     #[tokio::test]
-    async fn feed_404_is_none() {
+    async fn feed_404_is_an_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
-        let got = fetch(&reqwest::Client::new(), &server.uri()).await.unwrap();
-        assert_eq!(got, None);
+        assert!(fetch(&reqwest::Client::new(), &server.uri()).await.is_err());
     }
 
     #[tokio::test]

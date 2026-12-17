@@ -2,6 +2,7 @@
   import { page } from "$app/state";
   import { t } from "$lib/i18n/index.svelte";
   import Icon from "./Icon.svelte";
+  import { updateNeedsPerson } from "$lib/updater.svelte";
 
   /** Phone navigation: five destinations within thumb reach (Android app). */
   const items = [
@@ -19,7 +20,12 @@
   {#each items as item (item.href)}
     {@const on = isActive(item.href)}
     <a href={item.href} class:on aria-current={on ? "page" : undefined}>
-      <span class="pill"><Icon name={item.icon} size={22} /></span>
+      <span class="pill"
+        ><Icon name={item.icon} size={22} />{#if item.href === "/settings" && updateNeedsPerson()}<span
+            class="dot"
+            aria-hidden="true"
+          ></span>{/if}</span
+      >
       <span class="label">{item.label()}</span>
     </a>
   {/each}
@@ -50,7 +56,19 @@
     -webkit-tap-highlight-color: transparent;
     transition: color var(--t-fast);
   }
+  /* An update waits for the person (Settings > Updates): no card, only this. */
+  .dot {
+    position: absolute;
+    top: 3px;
+    right: 15px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--snow);
+    box-shadow: 0 0 0 2px rgba(13, 16, 25, 0.86);
+  }
   .pill {
+    position: relative;
     display: grid;
     place-items: center;
     width: 56px;

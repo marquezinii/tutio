@@ -26,6 +26,12 @@ pub type Progress<'a> = &'a (dyn Fn(u64, Option<u64>) + Send + Sync);
 
 /// The platform half of the updater.
 pub trait Updater: Send + Sync + 'static {
+    /// At launch, before the first look: pick up what an earlier run left (a package ready to
+    /// install). Returns a problem to show (an install that didn't go through), if any.
+    fn start<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
     /// Asks the feed for a newer build and, when there is one, downloads it, verifies it and
     /// keeps it ready to install. Returns the version that is ready (`None`: up to date).
     /// `manual` is the person pressing "Check for updates": it may use mobile data.
@@ -37,7 +43,8 @@ pub trait Updater: Send + Sync + 'static {
     ) -> BoxFuture<'a, anyhow::Result<Option<String>>>;
 
     /// Why a ready update can't install by itself, if something stops it: Android's
-    /// `permission` (Tutio may not install apps) or `confirm` (the system wants a tap).
+    /// `permission` (Tutio may not install apps), `confirm` (the system wants a tap) or
+    /// `retry` (quiet installs kept failing: the person can try from Settings).
     fn blocked<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
         Box::pin(async { None })
     }
@@ -143,6 +150,10 @@ impl Tracker {
         });
     }
 
+    fn set_error(&self, error: Option<String>) {
+        self.edit(|s| s.error = error);
+    }
+
     fn set_blocked(&self, blocked: Option<String>) {
         self.edit(|s| s.blocked = s.ready.as_ref().and(blocked));
     }
@@ -178,15 +189,21 @@ impl Updates {
         self.tracker.status()
     }
 
-    /// One look. When one is already running, waits for it instead of starting another and
-    /// returns what it found. Never fails: the outcome is in the status.
+    /// One look. When one is already running, the background loop waits for it instead of
+    /// starting another; the person's "Check for updates" waits and then looks itself (the
+    /// running one may have held back on mobile data). Never fails: the outcome is in the
+    /// status.
     pub async fn check(&self, app: &AppHandle, manual: bool) -> UpdateStatus {
         let Some(updater) = &self.updater else {
             return self.status();
         };
-        let Ok(_running) = self.tracker.running.try_lock() else {
-            let _ = self.tracker.running.lock().await;
-            return self.status();
+        let _running = match self.tracker.running.try_lock() {
+            Ok(guard) => guard,
+            Err(_) if !manual => {
+                let _ = self.tracker.running.lock().await;
+                return self.status();
+            }
+            Err(_) => self.tracker.running.lock().await,
         };
         self.tracker.begin();
         let progress = |downloaded, total| self.tracker.progress(downloaded, total);
@@ -199,6 +216,14 @@ impl Updates {
         self.tracker.finish(&result, now());
         self.refresh_blocked(app).await;
         self.status()
+    }
+
+    /// At launch: what an earlier run left (see [`Updater::start`]).
+    pub async fn start(&self, app: &AppHandle) {
+        let Some(updater) = &self.updater else { return };
+        let _running = self.tracker.running.lock().await;
+        let problem = updater.start(app).await;
+        self.tracker.set_error(problem);
     }
 
     /// Asks the platform again what stops the ready update (the person may have just
@@ -220,7 +245,12 @@ impl Updates {
         if self.tracker.status().ready.is_none() {
             anyhow::bail!("no_pending_update");
         }
-        updater.apply(app).await
+        // Not while a look runs: it could be replacing the package being installed.
+        let _running = self.tracker.running.lock().await;
+        let result = updater.apply(app).await;
+        // Still here on Android (installs in the background), or the install didn't start.
+        crate::resume_after_wind_down();
+        result
     }
 
     pub fn on_exit(&self, app: &AppHandle) {

@@ -41,7 +41,7 @@ export interface UpdateStatus {
   /** Error code of the last look, if it failed. */
   error: string | null;
   /** Android: what keeps `ready` from installing by itself. */
-  blocked: "permission" | "confirm" | null;
+  blocked: "permission" | "confirm" | "retry" | null;
   /** Unix seconds of the last finished look. */
   checkedAt: number | null;
 }

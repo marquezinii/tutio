@@ -26,17 +26,18 @@ pub fn plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
+/// A plugin call that never answers must not hold the update loop (and its lock) for good.
 async fn kotlin(app: &AppHandle, command: &str, args: Value) -> anyhow::Result<Value> {
     let handle = app.state::<Handle>().0.clone();
-    Ok(handle
-        .run_mobile_plugin_async::<Value>(command, args)
-        .await?)
+    let call = handle.run_mobile_plugin_async::<Value>(command, args);
+    Ok(tokio::time::timeout(std::time::Duration::from_secs(10), call).await??)
 }
 
 /// The release feed. Debug builds may point at a test feed with the `update.feed` setting.
 fn feed_url(app: &AppHandle) -> String {
-    if cfg!(debug_assertions) {
-        let state = app.state::<tutio_shell::state::AppState>();
+    if cfg!(debug_assertions)
+        && let Some(state) = app.try_state::<tutio_shell::state::AppState>()
+    {
         let custom = state
             .store
             .lock()
@@ -51,8 +52,10 @@ fn feed_url(app: &AppHandle) -> String {
     update::FEED_URL.to_owned()
 }
 
+/// In the app's own data, not its cache: Android may empty the cache at any time, and a
+/// staged update would then point at nothing.
 fn updates_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
-    Ok(app.path().app_cache_dir()?.join("updates"))
+    Ok(app.path().app_local_data_dir()?.join("updates"))
 }
 
 /// A server that stops answering mid-download must not hold the loop for good.
@@ -76,11 +79,14 @@ impl AndroidUpdater {
         let dir = updates_dir(app)?;
         let current = app.package_info().version.to_string();
         let current_code = update::version_code(&current).unwrap_or(0);
-        let feed: Option<Feed> = update::fetch(&http(), &feed_url(app))
+        let feed: Feed = update::fetch(&http(), &feed_url(app))
             .await
-            .map_err(|e| anyhow::anyhow!("update_check: {e:#}"))?
-            .filter(|f| update::newer(f, current_code));
-        let Some(feed) = feed else {
+            .map_err(|e| anyhow::anyhow!("update_check: {e:#}"))?;
+        // APKs left in the cache by the builds before this one.
+        if let Ok(old) = app.path().app_cache_dir() {
+            tokio::fs::remove_dir_all(old.join("updates")).await.ok();
+        }
+        let Some(feed) = Some(feed).filter(|f| update::newer(f, current_code)) else {
             // Up to date (or just updated): what an earlier version left is spent.
             update::remove_others(&dir, None).await;
             kotlin(app, "clear", json!({})).await.ok();

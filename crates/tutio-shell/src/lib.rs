@@ -9,6 +9,7 @@ pub mod state;
 pub mod update;
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use tauri::ipc::Invoke;
@@ -18,6 +19,15 @@ pub use player::{BoxFuture, NewPlayer, Player, SharedPlayer};
 
 /// Process start, for the startup-time measurement reported by `app_ready`.
 pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// The person closed Tutio (last window, or the app asked to exit). Not set when Windows
+/// ends the session (shutdown, sign-out) or an installer closes the app: those reach
+/// `RunEvent::Exit` without `ExitRequested`, and must not start an update's installer.
+static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Tutio is closing or an update is about to replace it: no new background sync starts
+/// (one cut off by the exit could leave a consumed sign-in token saved).
+pub(crate) static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// What one platform plugs into the shared app.
 pub struct Platform {
@@ -227,6 +237,10 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                 Err(e) => fatal_start(&e),
             };
             app.manage(state);
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<state::AppState>().clear_stale_cache().await;
+            });
             // Background sync: shortly after launch, then every two minutes while signed in.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -245,7 +259,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                     )
                     .await
                     .unwrap_or(true);
-                    if signed_in && foreground {
+                    if signed_in && foreground && !QUITTING.load(Ordering::SeqCst) {
                         let _ = commands::sync::run_sync(&handle).await;
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(120)).await;
@@ -263,21 +277,43 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         })
         .build(context)
         .unwrap_or_else(|e| fatal_start(&e))
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { .. } => {
+                EXIT_REQUESTED.store(true, Ordering::SeqCst);
+            }
+            tauri::RunEvent::Exit => {
                 // No app state when the start failed: nothing to save.
                 if app.try_state::<state::AppState>().is_some() {
                     tauri::async_runtime::block_on(wind_down(app));
                 }
-                // Last: a ready update installs now, as Tutio closes (it may end the process).
-                app.state::<update::Updates>().on_exit(app);
+                // Last: a ready update installs now, as Tutio closes (it may end the
+                // process). Never while Windows shuts down: the installer would be killed
+                // halfway through copying files.
+                if EXIT_REQUESTED.load(Ordering::SeqCst) && !session_ending() {
+                    app.state::<update::Updates>().on_exit(app);
+                }
             }
+            _ => {}
         });
 }
 
+/// Windows is shutting down or signing out.
+fn session_ending() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+        // SAFETY: a plain query with no pointers.
+        unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// Saves and lets go of everything before Tutio closes, or before an update replaces it.
-/// Never takes long: sync and the engine each have a deadline.
+/// Never takes long: every step has a deadline. Afterwards no background sync starts; call
+/// [`resume_after_wind_down`] if the app carries on after all (an update that didn't start).
 pub async fn wind_down(app: &AppHandle) {
+    QUITTING.store(true, Ordering::SeqCst);
     let Some(state) = app.try_state::<state::AppState>() else {
         return;
     };
@@ -297,12 +333,20 @@ pub async fn wind_down(app: &AppHandle) {
         )
         .await;
     }
+    // A sync already running (the background one) gets a moment to finish its round trip.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), state.sync_lock.lock()).await;
     let player = state.player.lock().unwrap().clone();
     if let Some(player) = player {
         let _ = player.command(&["stop"]);
     }
-    // Tutio streams, it does not archive: drop torrents and their cache.
-    state.stop_engine().await;
+    // Tutio streams, it does not archive: drop torrents and their cache. Bounded: a stuck
+    // shutdown must not leave an invisible process behind (and the update never installed).
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(15), state.stop_engine()).await;
+}
+
+/// The app goes on after [`wind_down`] (an update that couldn't start): sync again.
+pub fn resume_after_wind_down() {
+    QUITTING.store(false, Ordering::SeqCst);
 }
 
 /// Looks for updates in the background: a while after launch, then every few hours (sooner
@@ -313,6 +357,7 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
         return;
     }
     tauri::async_runtime::spawn(async move {
+        app.state::<update::Updates>().start(&app).await;
         tokio::time::sleep(update::FIRST_CHECK).await;
         let mut failures = 0u32;
         loop {
