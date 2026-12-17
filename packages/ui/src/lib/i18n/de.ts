@@ -530,4 +530,5 @@ export default {
   "settings.showMyListHint": "Gespeicherte Titel direkt auf dem Startbildschirm.",
   "settings.showTop10": "Top-10-Zeilen anzeigen",
   "settings.showTop10Hint": "Die zehn beliebtesten Filme und Serien, nach Rang.",
+  "detail.trailerFailed": "Der Trailer ließ sich nicht öffnen.",
 } satisfies Messages;

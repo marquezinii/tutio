@@ -530,4 +530,5 @@ export default {
   "settings.showMyListHint": "Los títulos que guardaste, en el inicio.",
   "settings.showTop10": "Mostrar filas Top 10",
   "settings.showTop10Hint": "Las diez películas y series más populares, en orden.",
+  "detail.trailerFailed": "No se pudo abrir el tráiler.",
 } satisfies Messages;

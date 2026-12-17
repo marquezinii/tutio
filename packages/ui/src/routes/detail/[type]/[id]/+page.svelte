@@ -284,7 +284,7 @@
   const trailer = $derived(trailerLink(meta?.trailerStreams));
   // Trailers open in YouTube (or the browser): the system app plays them best on every device.
   function openTrailer() {
-    if (trailer) api.openLink(trailer).catch(() => notify(t("detail.copyFailed")));
+    if (trailer) api.openLink(trailer).catch(() => notify(t("detail.trailerFailed")));
   }
 
   // "More like this": the same kind of title in its first genre a catalog can filter by,

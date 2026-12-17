@@ -530,4 +530,5 @@ export default {
   "settings.showMyListHint": "Les titres que tu as gardés, dès l'accueil.",
   "settings.showTop10": "Afficher les rangées Top 10",
   "settings.showTop10Hint": "Les dix films et séries les plus populaires, classés.",
+  "detail.trailerFailed": "Impossible d'ouvrir la bande-annonce.",
 } satisfies Messages;

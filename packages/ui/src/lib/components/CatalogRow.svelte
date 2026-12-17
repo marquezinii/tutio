@@ -19,6 +19,7 @@
     more,
     ranked = false,
     exclude,
+    from = 0,
   }: {
     catalog: CatalogRef;
     genre?: string;
@@ -28,6 +29,8 @@
     ranked?: boolean;
     /** A title to leave out (the one whose page shows "More like this"). */
     exclude?: string;
+    /** Leave out the first titles (already shown above in a "Top 10" row of the same list). */
+    from?: number;
   } = $props();
 
   let items = $state<MetaPreview[] | null>(null);
@@ -45,7 +48,7 @@
             // Some add-ons list a title twice: the row shows it once.
             .then((r) => {
               const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);
-              items = ranked ? once.slice(0, 10) : once;
+              items = ranked ? once.slice(0, 10) : once.slice(from);
             })
             .catch((e) => (error = String(e)));
         }

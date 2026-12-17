@@ -26,7 +26,16 @@
   const rows = $derived(buildRows(catalogs ?? [], discovered));
   const year = String(new Date().getFullYear());
 
-  type Row = { key: string; catalog: CatalogRef; genre?: string; title?: string; note?: string; more?: string; ranked?: boolean };
+  type Row = {
+    key: string;
+    catalog: CatalogRef;
+    genre?: string;
+    title?: string;
+    note?: string;
+    more?: string;
+    ranked?: boolean;
+    from?: number;
+  };
 
   /** The Explore page opened on this catalog (and genre or year), for a row's "See all". */
   function exploreLink(c: CatalogRef, genre?: string): string {
@@ -47,10 +56,12 @@
     const out: Row[] = [];
     const find = (type: string, id: string) => discover.find((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
     const visible = (type: string, id: string) => board.some((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
-    const add = (c: DiscoverCatalog | undefined, title: string, genre?: string, note = "", ranked = false) => {
+    const add = (c: DiscoverCatalog | undefined, title: string, genre?: string, note = "", ranked = false, from = 0) => {
       if (c && (!genre || c.genres.includes(genre)))
-        out.push({ key: `${c.type}|${c.id}|${genre ?? ""}${ranked ? "|top10" : ""}`, catalog: c, genre, title, note, more: exploreLink(c, genre), ranked });
+        out.push({ key: `${c.type}|${c.id}|${genre ?? ""}${ranked ? "|top10" : ""}`, catalog: c, genre, title, note, more: exploreLink(c, genre), ranked, from });
     };
+    // With the Top 10 on, the popular row goes on from number 11 instead of repeating it.
+    const after = ui.showTop10 ? 10 : 0;
     let cinemetaDone = false;
     for (const c of board) {
       if (c.transportUrl !== CINEMETA) {
@@ -64,10 +75,10 @@
       // Like the streaming services: a ranked "Top 10" after the first row of each kind.
       if (ui.showReleases) add(find("movie", "year"), t("home.newMovies", { year }), year);
       if (ui.showTop10 && visible("movie", "top")) add(find("movie", "top"), t("home.top10Movies"), undefined, "", true);
-      if (visible("movie", "top")) add(find("movie", "top"), t("home.popularMovies"));
+      if (visible("movie", "top")) add(find("movie", "top"), t("home.popularMovies"), undefined, "", false, after);
       if (ui.showReleases) add(find("series", "year"), t("home.newSeries", { year }), year);
       if (ui.showTop10 && visible("series", "top")) add(find("series", "top"), t("home.top10Series"), undefined, "", true);
-      if (visible("series", "top")) add(find("series", "top"), t("home.popularSeries"));
+      if (visible("series", "top")) add(find("series", "top"), t("home.popularSeries"), undefined, "", false, after);
       if (visible("movie", "imdbRating")) add(find("movie", "imdbRating"), t("home.topMovies"));
       if (visible("series", "imdbRating")) add(find("series", "imdbRating"), t("home.topSeries"));
       if (ui.showGenres) {
@@ -220,7 +231,7 @@
     {/if}
 
     {#each rows as row, i (`${row.key}:${i}`)}
-      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} />
+      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} />
     {/each}
   </div>
 {/if}

@@ -539,6 +539,7 @@ export const en = {
   "settings.showMyListHint": "Titles you saved, right on the home screen.",
   "settings.showTop10": "Show Top 10 rows",
   "settings.showTop10Hint": "The ten most popular movies and series, ranked.",
+  "detail.trailerFailed": "Couldn't open the trailer.",
 } as const;
 
 export type MessageKey = keyof typeof en;
