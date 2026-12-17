@@ -1,0 +1,69 @@
+# Changelog
+
+What changed for people using Tutio, newest first. Version numbers are stamped by CI when a
+release is published; each GitHub release also lists every commit.
+
+## December 2026 (next release)
+
+### Updates
+- Tutio now updates itself silently in the background: no more cards or pop-ups about a new
+  version. On Windows the new version installs when you close the app; on Android it installs
+  while Tutio is in the background and you aren't watching anything.
+- Android: if the system won't let Tutio install by itself (Android 7–11, or the "install
+  unknown apps" switch is off), a small dot on Settings shows an update is waiting, and
+  Settings › Updates has the button. Updates download only on Wi-Fi unless you check by hand.
+- A failed install is retried and shown in Settings instead of failing silently; updates never
+  install while the computer shuts down.
+- Opening Tutio again on Windows brings the open window forward instead of starting a second
+  copy.
+
+### Watching
+- Android: you can watch during a phone or WhatsApp call. A ringing call pauses the film (it
+  resumes if you decline); during the call, press play and it plays with sound, through the
+  call's speaker or headset. Use headphones so the other person doesn't hear the film.
+- Continue watching keeps a series after you finish an episode, even with auto-play off, and
+  shows titles you watch again after marking them seen. A device with a wrong clock no longer
+  hides your current episode.
+- A connection that drops mid-film tries another source from where it stopped instead of
+  ending the title or skipping to the next episode.
+- Resuming a title can no longer leave a black screen with no other source tried.
+- The next episode starts where you left it if you had started it before.
+- Live channels no longer fill Continue watching; "Clear" now clears all of it.
+- Subtitles: a subtitle that fails to download no longer stops the video (Android); "Legendado
+  PT-BR" releases keep their subtitles on.
+- Android: the Back button closes an open player menu or the "Up next" card before leaving the
+  film; live channels that fall behind jump back to live.
+
+### Your data
+- Updating never loses your library, progress or settings: the local database is copied before
+  each upgrade, and settings are only saved once they were read.
+- Sync: when the server asks you to sign in again, nothing is erased; signing out always keeps a
+  safety copy first.
+- Android: backups are saved to Downloads, so they survive uninstalling the app.
+- Restoring a backup brings back profile pictures, profile order and disabled add-ons.
+- Removing Cinemeta now sticks; re-adding a title removed on another device is no longer lost.
+- Importing from Stremio brings Continue watching for titles that weren't in the library.
+
+### Add-ons and browsing
+- A reconfigured add-on (new key) replaces the old one instead of showing twice.
+- One slow or broken add-on no longer holds up a title page or search.
+- New episodes show up within minutes instead of up to half an hour later; episodes are listed
+  in order, and series without seasons no longer show "Extras" or "S0 E5".
+- Explore keeps loading as you scroll; automatic source choice no longer retries a link that
+  already failed or picks links the player can't open.
+
+### Security and privacy
+- Torrents can no longer write or delete files outside Tutio's cache on Windows.
+- Debrid keys and other add-on headers are never sent to subtitle servers.
+- A self-hosted sync server must use https (http only on your local network), and Tutio never
+  signs in to the official server while showing yours.
+- Posters and backgrounds served over plain http show again.
+
+### Fixes
+- Windows: the window can be closed, minimized and moved during the welcome screen and "Who's
+  watching?".
+- Signing in on the welcome screen asks who's watching when there are several profiles.
+- A torrent setting saved with a bad network port no longer blocks every torrent.
+- Binge-watching a season pack no longer fills the disk with episodes already watched.
+- "Last sync" shows hours and days, not only minutes.
+- Many smaller fixes to accessibility, translations and Android layouts.

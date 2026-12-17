@@ -23,6 +23,13 @@ Not tied to a release, also waiting for the maintainer (CI deploys none of it):
   `20261218000000_cap_revives_and_races.sql` (revived rows and concurrent pushes count against
   the cap), and
   `npx supabase config push` for `otp_expiry` 900 s. Both are safe for apps already installed.
+- **Supabase, with this round:** `20261219000000_byte_budget_signup_resends.sql` (a byte budget
+  per account next to the row caps; deletion markers keep only their key; `profile_uid` at most
+  64 characters; sign-up resends counted per address) and `otp_length` 8 in `config.jsonc`
+  (same `config push`). Before pushing, check no account is already over a budget:
+  `select user_id, sum(pg_column_size(t.*)) from public.library t group by 1 order by 2 desc limit 5`
+  (and the same for progress, watched, addons, settings, profiles). The new `tutio-signup` works
+  with or without the migration.
 - **Site:** `node site/build.mjs`, then `npx wrangler deploy` in `site/` (Android in the FAQ,
   HSTS, the script hash in the CSP).
 
