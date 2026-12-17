@@ -2,10 +2,11 @@
 // supabase/templates/invite.html) that the app trades for a session, then sets the password,
 // the same way "forgot password" works. Direct sign-ups stay off; accounts come only from here.
 //
-// The answer never says whether the address already has an account (that would let anyone
-// check which emails use Tutio): a taken address gets the same "code sent" answer, after the
-// same minimum time, and simply no email. The app tells people who already have an account to
-// sign in or reset their password instead.
+// The answer never says whether the address already has an account: a taken address gets the
+// same "code sent" answer, after the same minimum time, and simply no email. The app tells
+// people who already have an account to sign in or reset their password instead. (GoTrue's own
+// public /recover endpoint still gives it away, by timing and by its per-address resend limit;
+// that can't be closed from here while installed apps use it.)
 //
 // The password is set here once the code is in ({ action: "finish" }), not through the user
 // endpoint: that one emails "your password was changed", which a brand-new account shouldn't get.
@@ -146,30 +147,55 @@ Deno.serve(async (req) => {
   } catch {
     return reply(400, { code: "bad_request" });
   }
-  if (password.length < 8 || password.length > 128) return reply(400, { code: "weak_password" });
+  // GoTrue refuses passwords over 72 bytes (bcrypt's limit), but only once the code has been
+  // used up and the address confirmed, which stranded the new account. Checked here, before any
+  // email. `weak_password` because every installed app explains it.
+  const bytes = new TextEncoder().encode(password).length;
+  if (password.length < 8 || bytes > 72) return reply(400, { code: "weak_password" });
   if (action === "finish") return finish(accessToken, password);
-  if (!EMAIL.test(email) || email.length > 254) return reply(400, { code: "invalid_email" });
+  // Length first: the pattern is slow on long, odd input, and this runs before the throttle.
+  if (email.length > 254 || !EMAIL.test(email)) return reply(400, { code: "invalid_email" });
 
-  // Throttle per client address and per day (see tutio_signup_allowed in the migration).
+  // Throttle per client address and per day (see tutio_signup_allowed in the migrations). A
+  // resend for an address asked for in the last hour counts once (20261219000000); the older
+  // two-argument form answers until that migration is in.
   const ip = clientIp(req);
-  const { data: allowed, error: limitError } = await admin.rpc("tutio_signup_allowed", { p_ip: ip, p_net: network(ip) });
-  if (limitError) return reply(503, { code: "signup_failed" });
-  if (!allowed) return reply(429, { code: "too_many_signups" });
+  let limit = await admin.rpc("tutio_signup_allowed", { p_ip: ip, p_net: network(ip), p_email: email });
+  if (limit.error?.code === "PGRST202") {
+    limit = await admin.rpc("tutio_signup_allowed", { p_ip: ip, p_net: network(ip) });
+  }
+  if (limit.error) return reply(503, { code: "signup_failed" });
+  if (!limit.data) return reply(429, { code: "too_many_signups" });
 
-  // From here on every outcome looks the same from outside, timing included.
+  // From here on the answer never depends on whether the address has an account, timing
+  // included.
   const started = Date.now();
   const { data: invited, error } = await admin.auth.admin.inviteUserByEmail(email, { data: { locale } });
-  if (invited?.user) {
-    await admin.auth.admin.updateUserById(invited.user.id, { app_metadata: { signup_pending: true } });
-  }
   if (error) {
-    // A taken address lands here, and so does a failure to send; neither is shown, but a
-    // failure that isn't about the address is logged for the project.
-    if (!/already|exists|registered/i.test(error.message)) console.error("invite failed:", error.message);
-    if ((error as { status?: number }).status && (error as { status: number }).status >= 500) {
+    const code = (error as { code?: string }).code;
+    // A confirmed account: no email, and the same answer as a new one. (An address still
+    // finishing its sign-up is invited again, with a new code, so it never lands here.)
+    // Older GoTrue versions only say it in the message.
+    if (code === "email_exists" || (!code && /already been registered/i.test(error.message))) {
       await settle(started);
-      return reply(503, { code: "signup_failed" });
+      return reply(200, { ok: true, confirm: true });
     }
+    console.error("invite failed:", code, error.message);
+    await settle(started);
+    // The project's hourly email allowance is used up: nothing was sent (GoTrue rolls the
+    // invite back), and the app says to wait. Saying "code sent" here left people waiting for
+    // an email that never came.
+    if (code === "over_email_send_rate_limit") return reply(429, { code });
+    return reply(503, { code: "signup_failed" });
+  }
+  // Without the flag `finish` can't set the password and the account would be stranded.
+  const { error: flagError } = invited?.user
+    ? await admin.auth.admin.updateUserById(invited.user.id, { app_metadata: { signup_pending: true } })
+    : { error: new Error("invite returned no user") };
+  if (flagError) {
+    console.error("could not mark the sign-up as pending:", flagError.message);
+    await settle(started);
+    return reply(503, { code: "signup_failed" });
   }
   await settle(started);
   return reply(200, { ok: true, confirm: true });

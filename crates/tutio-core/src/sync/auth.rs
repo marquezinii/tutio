@@ -23,19 +23,49 @@ struct TokenUser {
     email: Option<String>,
 }
 
+/// GoTrue's catch-all `validation_failed`, told apart by its message.
+fn validation_error(message: &str) -> &'static str {
+    let m = message.to_ascii_lowercase();
+    if m.contains("password") {
+        if m.contains("long") {
+            "sync_password_too_long"
+        } else {
+            "sync_weak_password"
+        }
+    } else if m.contains("email") {
+        "invalid_email"
+    } else {
+        "sync_auth_failed"
+    }
+}
+
+/// A server error as a code the app has a sentence for: GoTrue's codes and the sign-up
+/// function's (old and new versions of both are out there at once).
 fn auth_error(body: &str) -> Error {
     let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let message = v
+        .get("msg")
+        .or_else(|| v.get("message"))
+        .or_else(|| v.get("error"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let msg = v
         .get("error_code")
         .or_else(|| v.get("code"))
         .and_then(Value::as_str)
         .map(|c| match c {
             "invalid_credentials" => "sync_invalid_credentials".to_owned(),
-            "user_already_exists" | "email_exists" => "sync_email_taken".to_owned(),
+            // `signup_done`: the account is already set up, so signing in is the way.
+            "user_already_exists" | "email_exists" | "signup_done" => "sync_email_taken".to_owned(),
             "weak_password" => "sync_weak_password".to_owned(),
             "otp_expired" | "otp_disabled" | "invalid_otp" => "sync_code_invalid".to_owned(),
             "over_email_send_rate_limit" | "over_request_rate_limit" => {
                 "sync_too_many_emails".to_owned()
+            }
+            "email_address_invalid" => "invalid_email".to_owned(),
+            "validation_failed" => validation_error(message).to_owned(),
+            "signup_failed" | "bad_request" | "method_not_allowed" | "unexpected_failure" => {
+                "sync_auth_failed".to_owned()
             }
             other => other.to_owned(),
         })
@@ -47,6 +77,21 @@ fn auth_error(body: &str) -> Error {
         })
         .unwrap_or_else(|| "sync_failed".into());
     Error::Invalid(msg)
+}
+
+/// GoTrue stores passwords with bcrypt, which takes at most 72 bytes, and refuses longer ones;
+/// but only after an emailed code has been used up, which leaves a new account without a
+/// password. Checked before anything is sent. (An accented letter takes two bytes.)
+const MAX_PASSWORD_BYTES: usize = 72;
+
+fn check_new_password(password: &str) -> Result<()> {
+    if password.chars().count() < 8 {
+        return Err(Error::Invalid("sync_weak_password".into()));
+    }
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(Error::Invalid("sync_password_too_long".into()));
+    }
+    Ok(())
 }
 
 /// What a sign-up request led to.
@@ -108,6 +153,7 @@ impl Cloud {
         password: &str,
         locale: &str,
     ) -> Result<SignUp> {
+        check_new_password(password)?;
         let url = self.endpoint("functions/v1/tutio-signup");
         let res = http
             .post(&url)
@@ -137,9 +183,37 @@ impl Cloud {
         code: &str,
         password: &str,
     ) -> Result<Session> {
+        check_new_password(password)?;
+        // The code is spent and the address confirmed from here on: typing it again won't work,
+        // and "resend" sends nothing to a confirmed address. So the password must be set now,
+        // with this session, whatever it takes.
         let session = self.verify_code(http, email, code.trim(), "invite").await?;
-        // The sign-up function sets the first password (the user endpoint would email
-        // "your password was changed" to a brand-new account).
+        let code_refused = |e: &Error| matches!(e, Error::Invalid(c) if c == "sync_code_invalid");
+        let mut finished = self.finish_sign_up(http, &session, password).await;
+        if finished.as_ref().is_err_and(|e| !code_refused(e)) {
+            finished = self.finish_sign_up(http, &session, password).await;
+        }
+        match finished {
+            Ok(()) => Ok(session),
+            Err(e) if code_refused(&e) => Err(e),
+            // The user endpoint works for any account, at the cost of a "your password was
+            // changed" email (and the function may be older, gone or failing).
+            Err(e) => {
+                tracing::warn!(error = %e, "sign-up function failed; setting the password directly");
+                self.set_password(http, &session, password).await?;
+                Ok(session)
+            }
+        }
+    }
+
+    /// The sign-up function sets the first password: the user endpoint would email "your
+    /// password was changed" to a brand-new account.
+    async fn finish_sign_up(
+        &self,
+        http: &reqwest::Client,
+        session: &Session,
+        password: &str,
+    ) -> Result<()> {
         let url = self.endpoint("functions/v1/tutio-signup");
         let res = http
             .post(&url)
@@ -157,7 +231,7 @@ impl Cloud {
             let text = res.text().await.unwrap_or_default();
             return Err(auth_error(&text));
         }
-        Ok(session)
+        Ok(())
     }
 
     pub async fn sign_in(
@@ -174,8 +248,10 @@ impl Cloud {
         .await
     }
 
-    /// Email a one-time code for setting a new password. Succeeds whether or not the address
-    /// has an account, so the answer can't be used to find out who uses Tutio.
+    /// Email a one-time code for setting a new password. GoTrue answers "sent" whether or not
+    /// the address has an account, but not in the same time, and a second request within its
+    /// resend interval is refused only for real accounts: this endpoint can tell who uses Tutio,
+    /// and nothing in the app can change that while it is public.
     pub async fn request_password_reset(&self, http: &reqwest::Client, email: &str) -> Result<()> {
         let url = self.endpoint("auth/v1/recover");
         let res = http
@@ -200,6 +276,7 @@ impl Cloud {
         code: &str,
         new_password: &str,
     ) -> Result<Session> {
+        check_new_password(new_password)?;
         let session = self
             .verify_code(http, email, code.trim(), "recovery")
             .await?;
@@ -303,5 +380,61 @@ impl Cloud {
             return Err(Error::Status(url, res.status().as_u16()));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(body: &str) -> String {
+        auth_error(body).to_string()
+    }
+
+    #[test]
+    fn server_errors_become_codes_the_app_can_explain() {
+        // The sign-up function, old and new.
+        assert_eq!(code(r#"{"code":"signup_failed"}"#), "sync_auth_failed");
+        assert_eq!(code(r#"{"code":"bad_request"}"#), "sync_auth_failed");
+        assert_eq!(code(r#"{"code":"signup_done"}"#), "sync_email_taken");
+        assert_eq!(code(r#"{"code":"sync_code_invalid"}"#), "sync_code_invalid");
+        assert_eq!(code(r#"{"code":"too_many_signups"}"#), "too_many_signups");
+        // GoTrue.
+        assert_eq!(
+            code(
+                r#"{"code":400,"error_code":"validation_failed","msg":"Password cannot be longer than 72 characters"}"#
+            ),
+            "sync_password_too_long"
+        );
+        assert_eq!(
+            code(
+                r#"{"code":400,"error_code":"validation_failed","msg":"Unable to validate email address: invalid format"}"#
+            ),
+            "invalid_email"
+        );
+        assert_eq!(
+            code(r#"{"code":429,"error_code":"over_email_send_rate_limit","msg":"x"}"#),
+            "sync_too_many_emails"
+        );
+        assert_eq!(code("not json"), "sync_failed");
+    }
+
+    #[test]
+    fn passwords_too_long_for_the_server_are_refused_before_any_email() {
+        assert!(check_new_password("12345678").is_ok());
+        assert!(check_new_password(&"a".repeat(72)).is_ok());
+        assert_eq!(
+            check_new_password(&"a".repeat(73)).unwrap_err().to_string(),
+            "sync_password_too_long"
+        );
+        // 40 characters, 80 bytes.
+        assert_eq!(
+            check_new_password(&"ã".repeat(40)).unwrap_err().to_string(),
+            "sync_password_too_long"
+        );
+        assert_eq!(
+            check_new_password("short").unwrap_err().to_string(),
+            "sync_weak_password"
+        );
     }
 }

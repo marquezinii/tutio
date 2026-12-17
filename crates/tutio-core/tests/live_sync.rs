@@ -801,3 +801,115 @@ async fn concurrent_pushes_stay_under_the_cap() {
     cloud.delete_account(&http, &session).await.expect("delete");
     result
 }
+
+/// Library rows `from..to` padded to the column limits, the way someone filling the database
+/// would send them, dated `at`.
+async fn push_padded_library(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    from: usize,
+    to: usize,
+    at: i64,
+) -> Result<(), String> {
+    let rows: Vec<Value> = (from..to)
+        .map(|i| {
+            serde_json::json!({
+                "profile_uid": "budget", "meta_id": format!("tt{i:07}"), "meta_type": "movie",
+                "name": format!("{i:0>300}"), "poster": format!("{i:0>1000}"),
+                "added_at": 1, "updated_at": at, "deleted": false,
+            })
+        })
+        .collect();
+    let res = http
+        .post(format!("{}/rest/v1/library", cloud.url))
+        .header("apikey", &cloud.anon_key)
+        .bearer_auth(&session.access_token)
+        .header("Prefer", "resolution=merge-duplicates,return=minimal")
+        .json(&rows)
+        .send()
+        .await
+        .expect("push");
+    if res.status().is_success() {
+        Ok(())
+    } else {
+        Err(res.text().await.unwrap_or_default())
+    }
+}
+
+/// One account can't take a big share of the database: rows count by size too (8 MB of
+/// library), and deletion markers keep only their key (20261219000000).
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn an_account_has_a_byte_budget_and_deletions_keep_only_their_key() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-bytes-{n:x}@example.com");
+    let session = new_account(&cloud, &http, &email, &format!("pw-{n:x}-Live")).await;
+    let result = async {
+        // ~1.4 KB a row: 5,000 rows fit, a few thousand more don't, far below the row cap.
+        for from in (0..5_000).step_by(500) {
+            push_padded_library(&http, &cloud, &session, from, from + 500, 1)
+                .await
+                .unwrap();
+        }
+        let mut refused = None;
+        for from in (5_000..8_000).step_by(500) {
+            if let Err(e) = push_padded_library(&http, &cloud, &session, from, from + 500, 1).await
+            {
+                refused = Some(e);
+                break;
+            }
+        }
+        let err = refused.expect("the byte budget was never reached");
+        assert!(err.contains("row limit reached for library"), "{err}");
+
+        // Deleting frees the space: markers come back with the key only.
+        let deleted: Vec<Value> = (0..2_000)
+            .map(|i| {
+                serde_json::json!({
+                    "profile_uid": "budget", "meta_id": format!("tt{i:07}"), "meta_type": "movie",
+                    "name": "still here", "poster": "http://still.here", "added_at": 1,
+                    "updated_at": 2, "deleted": true,
+                })
+            })
+            .collect();
+        for chunk in deleted.chunks(500) {
+            let res = http
+                .post(format!("{}/rest/v1/library", cloud.url))
+                .header("apikey", &cloud.anon_key)
+                .bearer_auth(&session.access_token)
+                .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                .json(chunk)
+                .send()
+                .await
+                .expect("push");
+            assert!(res.status().is_success(), "deleting at the limit");
+        }
+        let marker: Vec<Value> = http
+            .get(format!(
+                "{}/rest/v1/library?meta_id=eq.tt0000001&select=name,poster,deleted",
+                cloud.url
+            ))
+            .header("apikey", &cloud.anon_key)
+            .bearer_auth(&session.access_token)
+            .send()
+            .await
+            .expect("rest")
+            .json()
+            .await
+            .expect("rest json");
+        assert_eq!(
+            marker,
+            [serde_json::json!({"name": "", "poster": null, "deleted": true})]
+        );
+        // With that space freed, full-size rows fit again.
+        push_padded_library(&http, &cloud, &session, 0, 500, 3)
+            .await
+            .unwrap();
+    }
+    .await;
+    cloud.delete_account(&http, &session).await.expect("delete");
+    result
+}

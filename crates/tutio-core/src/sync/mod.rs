@@ -22,6 +22,7 @@ pub use wire::{
     ProgressRow, Session, SettingRow, SyncReport, WatchedRow,
 };
 
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -217,6 +218,38 @@ impl Store {
         }
     }
 
+    /// The account was deleted on the server. Local data stays and is this device's own again,
+    /// as before it ever synced; what the device knew about that account goes. Without this,
+    /// profiles still marked as being in the cloud skipped the profile cap when this device
+    /// joined another account, and that account then refused every profile push for good.
+    pub fn forget_deleted_account(&self, user_id: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("UPDATE profiles SET in_cloud = 0", [])?;
+        // Deletions made for that account. Add-on removals stay: they also keep a removed
+        // stock add-on from being installed again at launch.
+        tx.execute("DELETE FROM tombstones WHERE kind <> 'addon'", [])?;
+        let keys = TABLES
+            .iter()
+            .map(|t| cursor_key(user_id, t))
+            .chain([format!("sync.joined.{user_id}"), pending_key(user_id)]);
+        for key in keys {
+            tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Profiles the account is known to hold.
+    fn cloud_profile_uids(&self) -> Result<HashSet<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT uid FROM profiles WHERE in_cloud = 1")?;
+        let uids = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(uids)
+    }
+
     /// An add-on from the cloud was installed here (or can't be: it was removed meanwhile).
     pub fn drop_pending_addon(&self, user: &str, url: &str) -> Result<()> {
         let mut rows = self.pending_addons(user)?;
@@ -342,7 +375,7 @@ pub async fn sync_once(
 
     // 2. push
     // Each table on its own: one rejected batch must not stop the others from syncing.
-    let out = {
+    let mut out = {
         let st = store.lock().unwrap();
         st.prune_finished_progress()?;
         st.outbox()?
@@ -360,6 +393,15 @@ pub async fn sync_once(
         };
     }
     push!(profiles, "profiles");
+    if failure.is_some() {
+        // The account may lack this push's new profiles. Their rows would land under a
+        // profile other devices don't have: skipped there while their cursors move past, so
+        // never seen once the profile arrives. They stay marked here until it goes up.
+        let known = store.lock().unwrap().cloud_profile_uids()?;
+        out.library.retain(|r| known.contains(&r.profile_uid));
+        out.progress.retain(|r| known.contains(&r.profile_uid));
+        out.watched.retain(|r| known.contains(&r.profile_uid));
+    }
     push!(addons, "addons");
     push!(library, "library");
     push!(progress, "progress");
@@ -513,5 +555,105 @@ mod tests {
             on_b,
             b.profiles().unwrap().iter().map(|p| p.id).min().unwrap()
         );
+    }
+
+    #[test]
+    fn after_deleting_the_account_another_one_gets_no_more_profiles_than_it_has_room_for() {
+        // This device synced 3 profiles to account X.
+        let st = Store::open_in_memory().unwrap();
+        st.create_profile("L1", "#8CA0C8", None).unwrap();
+        st.create_profile("L2", "#8CA0C8", None).unwrap();
+        st.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "One", None)
+            .unwrap();
+        st.remove_from_library(DEFAULT_PROFILE, "tt1").unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        st.set_setting(&cursor_key("x", "library"), "2026-12-17T10:00:00+00:00")
+            .unwrap();
+        st.set_setting("sync.joined.x", "1").unwrap();
+
+        st.forget_deleted_account("x").unwrap();
+        assert!(st.setting(&cursor_key("x", "library")).unwrap().is_none());
+        assert!(st.setting("sync.joined.x").unwrap().is_none());
+        assert_eq!(st.profiles().unwrap().len(), 3, "local data stays");
+
+        // Then it joins account Y, which has 6 profiles: only 2 of its own fit.
+        let y = Store::open_in_memory().unwrap();
+        for n in ["Y1", "Y2", "Y3", "Y4", "Y5"] {
+            y.create_profile(n, "#8CA0C8", None).unwrap();
+        }
+        let remote = y.outbox().unwrap().profiles;
+        st.mark_all_dirty().unwrap();
+        st.apply_profiles(&remote).unwrap();
+        let out = st.outbox().unwrap();
+        let new = out
+            .profiles
+            .iter()
+            .filter(|p| !remote.iter().any(|r| r.uid == p.uid))
+            .count();
+        assert_eq!(new, 2);
+        assert!(
+            out.library.iter().all(|r| !r.deleted),
+            "X's deletions don't go to Y"
+        );
+    }
+
+    #[tokio::test]
+    async fn history_of_profiles_the_account_refused_waits_for_them() {
+        use serde_json::Value;
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .mount(&server)
+            .await;
+        let posted: std::sync::Arc<Mutex<Vec<Value>>> = Default::default();
+        let log = posted.clone();
+        Mock::given(method("POST"))
+            .respond_with(move |req: &Request| {
+                if req.url.path().ends_with("/profiles") {
+                    return ResponseTemplate::new(400)
+                        .set_body_string(r#"{"message":"row limit reached for profiles"}"#);
+                }
+                let rows: Vec<Value> = serde_json::from_slice(&req.body).unwrap();
+                log.lock().unwrap().extend(rows);
+                ResponseTemplate::new(201)
+            })
+            .mount(&server)
+            .await;
+        let cloud = Cloud {
+            url: server.uri(),
+            anon_key: "anon".into(),
+        };
+        let session = Session {
+            access_token: "t".into(),
+            refresh_token: "r".into(),
+            expires_at: i64::MAX / 2,
+            user_id: "u".into(),
+            email: String::new(),
+        };
+        let st = Store::open_in_memory().unwrap();
+        // The default profile is on the account; "New" is not yet.
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        st.set_setting("sync.joined.u", "1").unwrap();
+        let new = st.create_profile("New", "#8CA0C8", None).unwrap();
+        st.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "Known", None)
+            .unwrap();
+        st.add_to_library(new.id, "tt2", "movie", "Waits", None)
+            .unwrap();
+        let store = Mutex::new(st);
+        let done = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+            .await
+            .unwrap();
+        assert!(done.push_error.is_some());
+        let sent: Vec<String> = posted
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r.get("meta_id").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        assert_eq!(sent, ["tt1"]);
+        let left = store.lock().unwrap().outbox().unwrap().library;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].meta_id, "tt2");
     }
 }

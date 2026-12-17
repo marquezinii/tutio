@@ -268,10 +268,12 @@
       // "require_current_password": true,
       // Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
       "max_frequency": "1s",
-      // Number of characters used in the email OTP.
-      "otp_length": 6,
+      // Number of characters used in the email OTP. 8, not 6: verification is only limited
+      // per address, so guesses spread over a few thousand addresses had a real chance at a
+      // 6-digit recovery code within its life. The app's code fields take up to 10.
+      "otp_length": 8,
       // Number of seconds before the email OTP expires (defaults to 1 hour). 15 minutes: a
-      // 6-digit code shouldn't stay guessable for an hour.
+      // code shouldn't stay guessable for an hour.
       "otp_expiry": 900,
 
       // Use a production-ready SMTP server

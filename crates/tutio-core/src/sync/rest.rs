@@ -87,7 +87,11 @@ impl Cloud {
                     Err(e) => tracing::warn!(table, error = %e, "skipping unreadable cloud row"),
                 }
             }
-            if count < PAGE {
+            // Only an empty page ends the pull: a server whose `max_rows` is below PAGE answers
+            // every page short, and stopping there left the rest unread for good (every later
+            // pull got the same first rows back and the cursor never moved). The extra request
+            // comes only after a page with rows, so a pull with nothing new is still one.
+            if count == 0 {
                 break;
             }
             // A full page all at one instant keeps the same lower bound and moves on by the
@@ -150,5 +154,74 @@ mod tests {
             crate::import::iso8601_secs(&iso_from_secs(951_782_400)),
             Some(951_782_400) // 2000-02-29
         );
+    }
+
+    /// A PostgREST that answers at most 500 rows a page (`max_rows`), whatever the app asks.
+    struct Capped(Vec<String>);
+
+    impl wiremock::Respond for Capped {
+        fn respond(&self, req: &wiremock::Request) -> wiremock::ResponseTemplate {
+            let q: Vec<(String, String)> = req.url.query_pairs().into_owned().collect();
+            let get = |k: &str| q.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            let bound = get("synced_at").unwrap();
+            let (op, at) = bound.split_once('.').unwrap();
+            let offset: usize = get("offset").unwrap().parse().unwrap();
+            let page: Vec<Value> = self
+                .0
+                .iter()
+                .filter(|s| {
+                    if op == "gte" {
+                        s.as_str() >= at
+                    } else {
+                        s.as_str() > at
+                    }
+                })
+                .skip(offset)
+                .take(500)
+                .map(|s| serde_json::json!({ "synced_at": s }))
+                .collect();
+            wiremock::ResponseTemplate::new(200).set_body_json(page)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_with_smaller_pages_is_read_to_the_end() {
+        let stamps: Vec<String> = (0..1_200)
+            .map(|i| {
+                format!(
+                    "2026-12-17T10:{:02}:{:02}.{i:06}+00:00",
+                    i / 60 % 60,
+                    i % 60
+                )
+            })
+            .collect();
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/rest/v1/library"))
+            .respond_with(Capped(stamps.clone()))
+            .mount(&server)
+            .await;
+        let cloud = Cloud {
+            url: server.uri(),
+            anon_key: "anon".into(),
+        };
+        let session = Session {
+            access_token: "t".into(),
+            refresh_token: "r".into(),
+            expires_at: i64::MAX / 2,
+            user_id: "u".into(),
+            email: String::new(),
+        };
+        let (rows, cursor) = cloud
+            .pull::<Value>(
+                &reqwest::Client::new(),
+                &session,
+                "library",
+                "meta_id",
+                "1970-01-01T00:00:00+00:00",
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1_200);
+        assert_eq!(cursor.as_ref(), stamps.last());
     }
 }

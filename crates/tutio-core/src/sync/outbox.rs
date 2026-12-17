@@ -46,14 +46,16 @@ fn fit_for_cloud(out: &mut Outbox) {
             p.avatar = None;
         }
     }
-    out.library.retain(|r| fits(&r.meta_id, 200));
+    // profile_uid is checked too since 20261219000000 (64, like the profile's own uid).
+    out.library
+        .retain(|r| fits(&r.profile_uid, 64) && fits(&r.meta_id, 200));
     for r in &mut out.library {
         clip(&mut r.meta_type, 32);
         clip(&mut r.name, 300);
         link(&mut r.poster);
     }
     out.progress
-        .retain(|r| fits(&r.video_id, 200) && fits(&r.meta_id, 200));
+        .retain(|r| fits(&r.profile_uid, 64) && fits(&r.video_id, 200) && fits(&r.meta_id, 200));
     for r in &mut out.progress {
         clip(&mut r.meta_type, 32);
         clip(&mut r.name, 300);
@@ -63,7 +65,7 @@ fn fit_for_cloud(out: &mut Outbox) {
         r.duration_secs = amount(r.duration_secs);
     }
     out.watched
-        .retain(|r| fits(&r.item_id, 200) && fits(&r.meta_id, 200));
+        .retain(|r| fits(&r.profile_uid, 64) && fits(&r.item_id, 200) && fits(&r.meta_id, 200));
     for r in &mut out.watched {
         clip(&mut r.meta_type, 32);
         clip(&mut r.name, 300);
