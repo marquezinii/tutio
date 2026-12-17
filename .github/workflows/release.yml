@@ -34,10 +34,8 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  pull-requests: read
-  actions: read
+# Nothing by default; each job asks for what it uses (every one writes to the draft release).
+permissions: {}
 
 # One release at a time, never cancelled halfway. Dry runs queue apart, so one can't push a
 # real release out of the queue.
@@ -57,6 +55,10 @@ env:
 
 jobs:
   plan:
+    permissions:
+      contents: write
+      pull-requests: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 100
     outputs:
@@ -204,6 +206,8 @@ jobs:
             --title "Tutio $TAG (alpha)" --notes-file notes.md
 
   windows:
+    permissions:
+      contents: write
     needs: plan
     if: needs.plan.outputs.desktop == 'true'
     runs-on: windows-latest
@@ -211,9 +215,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
+      - name: Rust (stable, through the runner's rustup)
+        run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -245,6 +248,8 @@ jobs:
           gh release upload "$TAG" "$exe" "$exe.sig" latest.json --clobber
 
   android:
+    permissions:
+      contents: write
     needs: plan
     if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-latest
@@ -279,6 +284,8 @@ jobs:
           gh release upload "$TAG" "$APK" latest-android.json --clobber
 
   publish:
+    permissions:
+      contents: write
     needs: [plan, windows, android]
     # Runs when every app that was meant to ship built (skipped jobs are fine, failed ones are not).
     if: >-

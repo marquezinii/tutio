@@ -58,7 +58,7 @@ test("each app counts its changes from the release that last shipped it", () => 
 
 // The release waits for CI on the commit it ships. If CI's path filters miss a file every app
 // is built from, an app could be released without its build ever having run.
-test("ci_filters_cover_every_shared_path", async () => {
+test("ci_filters_cover_every_path_an_app_is_built_from", async () => {
   const { readFileSync } = await import("node:fs");
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   const lines = ci.split(/\r?\n/);
@@ -80,7 +80,7 @@ test("ci_filters_cover_every_shared_path", async () => {
     globs.some((g) => (g.endsWith("/**") ? entry.startsWith(g.slice(0, -2)) : g === entry || g === `${entry}**`));
   for (const app of ["desktop", "android"]) {
     const globs = block(app);
-    const missing = SHARED.filter((p) => !covers(globs, p));
+    const missing = appPaths(app).filter((p) => !covers(globs, p));
     assert.deepEqual(missing, [], `${app} filter misses ${missing.join(", ")}`);
   }
 });

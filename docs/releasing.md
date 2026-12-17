@@ -53,6 +53,9 @@ After a release, bring `dev` up to date if `main` got anything `dev` doesn't hav
 1. **Manual run** (Actions › Release › *Run workflow*): the apps ticked in the form. Tick
    *dry run* to build and check everything without publishing (the draft is deleted at the end):
    `gh workflow run release.yml -f desktop=true -f android=true -f dry-run=true`.
+   Only a release builds the Windows installer, so this is also where its size limit (45 MB)
+   is checked; worth a dry run before merging a change that adds weight (a new library, a
+   bigger libmpv). The APK's limit (25 MB) is checked on every push.
 2. **`[skip release]`** in the merge message or in the merged PR's title, or the PR label
    **`sem-release`**: nothing.
 3. PR labels **`release:desktop`**, **`release:android`**, **`release:tv`**: exactly those.
