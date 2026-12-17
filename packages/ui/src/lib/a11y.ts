@@ -38,7 +38,10 @@ export function modal(node: HTMLElement, opts: { onEscape?: () => void } = {}) {
   const made = new Set<HTMLElement>();
   const chain: HTMLElement[] = [];
   for (let el: HTMLElement | null = node; el && el !== document.body; el = el.parentElement) chain.push(el);
+  // `data-modal-keep` opts out: the window's own controls (close, minimise, drag) must keep
+  // working over Welcome and "who's watching?", and an inert element takes no clicks at all.
   const cover = (sibling: Element, keep: HTMLElement) => {
+    if (sibling.hasAttribute("data-modal-keep")) return;
     if (sibling !== keep && sibling instanceof HTMLElement && !made.has(sibling)) {
       made.add(sibling);
       makeInert(sibling);

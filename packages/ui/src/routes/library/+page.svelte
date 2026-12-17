@@ -50,9 +50,10 @@
     <h1 class="page-title">{t("library.title")}</h1>
     {#if items && items.length}
       {#if kinds.length > 1}
-        <div class="filters" role="tablist" aria-label={t("library.filter")}>
+        <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
+        <div class="filters" role="group" aria-label={t("library.filter")}>
           {#each ["all", ...kinds] as key (key)}
-            <button role="tab" aria-selected={filter === key} class:active={filter === key} onclick={() => (filter = key)}>
+            <button aria-pressed={filter === key} class:active={filter === key} onclick={() => (filter = key)}>
               {key === "all" ? t("library.all") : typeLabel(key)}
             </button>
           {/each}

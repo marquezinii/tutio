@@ -54,7 +54,9 @@ export function locale(): Locale {
 export function t(key: MessageKey, vars?: Record<string, string | number>): string {
   let text: string = state.messages[key] ?? en[key] ?? key;
   if (vars) {
-    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v));
+    // A function replacement: names and queries ("R$ 10", "AC$$DC") are filled in as typed,
+    // never read as `$&`-style patterns.
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, () => String(v));
   }
   return text;
 }
@@ -78,6 +80,20 @@ export function errorText(e: unknown): string {
   const code = raw.match(/\b([a-z]+(?:_[a-z]+)+)\b/)?.[1];
   const key = code ? (`err.${code}` as MessageKey) : null;
   return key && key in en ? t(key) : raw;
+}
+
+/**
+ * How long ago `seconds` (Unix time) was, in the current language: "5 minutes ago",
+ * "3 hours ago", "yesterday". Under a minute is "just now" (`sync.justNow`).
+ */
+export function timeAgo(seconds: number, now = Date.now() / 1000): string {
+  const mins = Math.floor((now - seconds) / 60);
+  if (mins < 1) return t("sync.justNow");
+  const rtf = new Intl.RelativeTimeFormat(state.locale, { numeric: "auto" });
+  if (mins < 60) return rtf.format(-mins, "minute");
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return rtf.format(-hours, "hour");
+  return rtf.format(-Math.floor(hours / 24), "day");
 }
 
 /**

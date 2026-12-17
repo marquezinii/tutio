@@ -12,6 +12,7 @@
   import { setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
   import { loadSourcePrefs } from "$lib/playback.svelte";
+  import { watchUpdates } from "$lib/updater.svelte";
   import { calm, loadUi } from "$lib/ui.svelte";
 
   let { children } = $props();
@@ -140,7 +141,9 @@
       leaving = setTimeout(() => api.syncNow().catch(() => {}), delay);
     };
     document.addEventListener("visibilitychange", onVisibility);
+    const stopUpdates = isAndroid ? watchUpdates() : undefined;
     return () => {
+      stopUpdates?.();
       offSync.then((f) => f());
       document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(leaving);
@@ -179,7 +182,9 @@
     {@render children()}
   {/key}
 {:else if ready}
-  <TitleBar {solid} bare={!!welcome} />
+  <!-- Bare under the two full-screen dialogs: only the drag area and window controls, which
+       stay usable (nav links there would be dead behind them). -->
+  <TitleBar {solid} bare={!!welcome || showGate} />
   {#if welcome}
     <Welcome ondone={() => (welcome = false)} />
   {:else if showGate}

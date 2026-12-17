@@ -46,6 +46,21 @@ describe("modal", () => {
     expect(toast.inert).toBe(false);
   });
 
+  it("a_kept_sibling_stays_usable", async () => {
+    const { bar, dialog } = page();
+    bar.setAttribute("data-modal-keep", "");
+    const m = modal(dialog("gate"));
+    expect(bar.inert).toBe(false);
+    // Also when it arrives while the dialog is open (the title bar re-rendered).
+    const late = document.createElement("header");
+    late.setAttribute("data-modal-keep", "");
+    document.getElementById("app")!.append(late);
+    await tick();
+    expect(late.inert).toBe(false);
+    m.destroy();
+    expect(bar.inert).toBe(false);
+  });
+
   it("what_was_inert_before_stays_inert", () => {
     const { bar, dialog } = page();
     bar.inert = true;

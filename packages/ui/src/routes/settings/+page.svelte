@@ -10,6 +10,7 @@
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
   import { PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
   import { page } from "$app/state";
+  import { afterNavigate, goto } from "$app/navigation";
   import { isAndroid, isMobile } from "$lib/platform";
   import { applyNow, checkNow, refreshUpdates, updates } from "$lib/updater.svelte";
   import { saveUi, ui, type PosterSize } from "$lib/ui.svelte";
@@ -17,6 +18,8 @@
   import type { MessageKey } from "$lib/i18n/en";
 
   const MAX_PROFILES = 8;
+  // mpv amplifies up to 130 %; Android's player stops at 100 %.
+  const MAX_VOLUME = isAndroid ? 100 : 130;
 
   let version = $state("");
   const prefs = playerPrefs;
@@ -110,9 +113,16 @@
       return;
     }
     clearArmed = false;
-    const list = await api.continueWatching().catch(() => []);
-    for (const p of list) await api.removeProgress(p.metaId).catch(() => {});
-    flash(tn("settings.continueCleared", list.length));
+    // The row lists 20 at a time: keep going until it is empty (bounded, in case a removal
+    // keeps failing).
+    let cleared = 0;
+    for (let round = 0; round < 50; round++) {
+      const list = await api.continueWatching().catch(() => []);
+      if (!list.length) break;
+      for (const p of list) await api.removeProgress(p.metaId).catch(() => {});
+      cleared += list.length;
+    }
+    flash(tn("settings.continueCleared", cleared));
   }
 
   // Profile editor: null = closed, 0 = new profile.
@@ -123,13 +133,21 @@
   let profileError = $state<string | null>(null);
   let armed = $state(false);
 
-  // "Add profile" from "who's watching?" opens the editor straight away.
-  let openedNew = false;
+  // "Add profile" from "who's watching?" opens the editor straight away, once: switching or
+  // deleting a profile remounts this page, and a ?new=1 still in the address would open an
+  // empty editor again. So it is read once here and then dropped from the address.
+  let openNew = page.url.searchParams.get("new") === "1";
   $effect(() => {
-    if (!openedNew && page.url.searchParams.get("new") === "1" && session.ready && session.profiles.length < MAX_PROFILES) {
-      openedNew = true;
+    if (openNew && session.ready && session.profiles.length < MAX_PROFILES) {
+      openNew = false;
       edit(null);
     }
+  });
+  afterNavigate(() => {
+    if (!page.url.searchParams.has("new")) return;
+    // A tick later: SvelteKit's own focus reset after a link to #perfis puts back the address
+    // it navigated to, on a timer queued just before this callback.
+    setTimeout(() => goto(page.url.pathname + page.url.hash, { replaceState: true, keepFocus: true, noScroll: true }).catch(() => {}));
   });
 
   $effect(() => {
@@ -193,12 +211,12 @@
     await setLocale(code);
   }
 
-  // While a download runs (or the person may be flipping Android's install switch), keep the
-  // update line current.
+  // Keep the update line current while Settings is open: a download runs, a background look
+  // starts, or the person flips Android's install switch in the system's settings.
   $effect(() => {
     const status = updates.status;
-    if (!status?.busy && !status?.blocked) return;
-    const timer = setInterval(refreshUpdates, status.busy ? 1000 : 3000);
+    if (!status?.supported) return;
+    const timer = setInterval(refreshUpdates, status.busy ? 1000 : 5000);
     return () => clearInterval(timer);
   });
 
@@ -214,6 +232,8 @@
       const version = s.ready;
       if (s.blocked === "permission") return t("settings.updateNeedsPermission", { version });
       if (s.blocked === "confirm") return t("settings.updateNeedsConfirm", { version });
+      if (s.blocked === "retry") return t("settings.updateNeedsRetry", { version });
+      if (s.error?.includes("update_install_failed")) return t("settings.updateInstallFailed", { version });
       return t(isAndroid ? "settings.updateReadyAndroid" : "settings.updateReadyDesktop", { version });
     }
     if (s.error?.includes("update_metered")) return t("settings.updateWaitingWifi");
@@ -347,7 +367,7 @@
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           {#if p.id !== session.active}
-            <button class="btn small" onclick={() => switchProfile(p.id)}>{t("settings.useProfile")}</button>
+            <button class="btn small" onclick={() => switchProfile(p.id).catch(() => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
           {/if}
           <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
         </li>
@@ -380,8 +400,9 @@
           {#if draftAvatar === INITIAL_AVATAR}
             <span class="lbl">{t("settings.color")}</span>
             <div class="swatches" role="radiogroup" aria-label={t("settings.color")}>
-              {#each PROFILE_COLORS as c (c)}
-                <button role="radio" aria-checked={draftColor === c} aria-label={c} class:on={draftColor === c} style:background={c} onclick={() => (draftColor = c)}></button>
+              {#each PROFILE_COLORS as c, i (c)}
+                {@const label = t("settings.colorN", { n: i + 1 })}
+                <button role="radio" aria-checked={draftColor === c} aria-label={label} title={label} class:on={draftColor === c} style:background={c} onclick={() => (draftColor = c)}></button>
               {/each}
             </div>
           {/if}
@@ -495,12 +516,16 @@
         <span class="hint">{t("settings.autoNextHint")}</span>
       </label>
 
-      <span class="grid-label">{t("settings.startFullscreen")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.startFullscreen ?? false} onchange={(e) => setPref("startFullscreen", e.currentTarget.checked)} aria-label={t("settings.startFullscreen")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.startFullscreenHint")}</span>
-      </label>
+      <!-- Android always plays full screen, its player has no volume normaliser, chooses the
+           decoder itself and can't go past 100 %: those options would do nothing there. -->
+      {#if !isAndroid}
+        <span class="grid-label">{t("settings.startFullscreen")}</span>
+        <label class="switch">
+          <input type="checkbox" checked={prefs.startFullscreen ?? false} onchange={(e) => setPref("startFullscreen", e.currentTarget.checked)} aria-label={t("settings.startFullscreen")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.startFullscreenHint")}</span>
+        </label>
+      {/if}
 
       <label for="seekstep">{t("settings.seekStep")}</label>
       <select id="seekstep" class="field select" value={String(prefs.seekStep ?? 10)} onchange={(e) => setPref("seekStep", Number(e.currentTarget.value))}>
@@ -509,23 +534,25 @@
 
       <label for="volume">{t("settings.startVolume")}</label>
       <div class="range">
-        <input id="volume" type="range" min="10" max="130" step="5" bind:value={prefs.volume} onchange={savePrefs} />
-        <span>{prefs.volume ?? 100}%</span>
+        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={prefs.volume} onchange={savePrefs} />
+        <span>{Math.min(prefs.volume ?? 100, MAX_VOLUME)}%</span>
       </div>
 
-      <span class="grid-label">{t("settings.normalize")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.normalize ?? false} onchange={(e) => setPref("normalize", e.currentTarget.checked)} aria-label={t("settings.normalize")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.normalizeHint")}</span>
-      </label>
+      {#if !isAndroid}
+        <span class="grid-label">{t("settings.normalize")}</span>
+        <label class="switch">
+          <input type="checkbox" checked={prefs.normalize ?? false} onchange={(e) => setPref("normalize", e.currentTarget.checked)} aria-label={t("settings.normalize")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.normalizeHint")}</span>
+        </label>
 
-      <span class="grid-label">{t("settings.hwdec")}</span>
-      <label class="switch">
-        <input type="checkbox" bind:checked={prefs.hwdec} onchange={savePrefs} aria-label={t("settings.hwdec")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.hwdecHint")}</span>
-      </label>
+        <span class="grid-label">{t("settings.hwdec")}</span>
+        <label class="switch">
+          <input type="checkbox" bind:checked={prefs.hwdec} onchange={savePrefs} aria-label={t("settings.hwdec")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.hwdecHint")}</span>
+        </label>
+      {/if}
     </div>
   </section>
 

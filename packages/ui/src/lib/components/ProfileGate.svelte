@@ -10,8 +10,17 @@
   const MAX_PROFILES = 8;
   const size = isMobile ? 92 : 132;
 
+  let failed = $state(false);
+
   async function pick(id: number) {
-    await switchProfile(id);
+    failed = false;
+    try {
+      await switchProfile(id);
+    } catch {
+      // The list is fresh again (switchProfile reloads it): pick from what is left.
+      failed = true;
+      return;
+    }
     goto("/", { replaceState: true });
   }
 
@@ -28,6 +37,7 @@
 
 <div class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title" use:modal>
   <h1 id="gate-title">{t("profile.whoIsWatching")}</h1>
+  {#if failed}<p class="err" role="alert">{t("profile.switchFailed")}</p>{/if}
   <ul>
     {#each session.profiles as p, i (p.id)}
       <li style:--i={i}>
@@ -61,7 +71,8 @@
     justify-content: safe center;
     overflow-y: auto;
     gap: 40px;
-    padding: calc(var(--topbar-h) + var(--safe-top)) var(--gutter) calc(40px + var(--safe-bottom));
+    /* --topbar-h already holds the status bar on phones. */
+    padding: var(--topbar-h) var(--gutter) calc(40px + var(--safe-bottom));
     background: radial-gradient(ellipse at 50% 30%, var(--ink-3), var(--ink) 70%);
     animation: in 320ms var(--ease-out) both;
   }
@@ -73,6 +84,10 @@
   }
   h1 {
     font-size: clamp(32px, 3.4vw, 48px);
+  }
+  .err {
+    margin: -24px 0 0;
+    color: var(--danger);
   }
   ul {
     list-style: none;

@@ -46,10 +46,21 @@
     index = (i + items.length) % items.length;
   }
 
+  // The button flips at once and goes back if the call fails. Clicks while a call is out are
+  // ignored, so a double click can't send add and remove in a race.
+  const saving = new Set<string>();
   async function toggleSaved(m: MetaPreview) {
-    if (saved[m.id]) await api.removeFromLibrary(m.id);
-    else await api.addToLibrary(m);
-    saved = { ...saved, [m.id]: !saved[m.id] };
+    if (saving.has(m.id)) return;
+    saving.add(m.id);
+    const next = !saved[m.id];
+    saved = { ...saved, [m.id]: next };
+    try {
+      await (next ? api.addToLibrary(m) : api.removeFromLibrary(m.id));
+    } catch {
+      saved = { ...saved, [m.id]: !next };
+    } finally {
+      saving.delete(m.id);
+    }
   }
 
   const href = (m: MetaPreview) => `/detail/${encodeURIComponent(m.type)}/${encodeURIComponent(m.id)}`;

@@ -32,8 +32,17 @@ export async function loadProfiles() {
   }
 }
 
+/**
+ * Use profile `id`. On failure (usually a stale list: the profile was deleted on another
+ * device) the list is reloaded and the error rethrown for the caller to show.
+ */
 export async function switchProfile(id: number) {
-  await api.switchProfile(id);
+  try {
+    await api.switchProfile(id);
+  } catch (e) {
+    await loadProfiles().catch(() => {});
+    throw e;
+  }
   session.active = id;
   markChosen();
 }

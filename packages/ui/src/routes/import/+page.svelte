@@ -61,14 +61,15 @@
   <h1 class="page-title">{t("import.title")}</h1>
   <p class="lead muted">{t("import.lead")}</p>
 
-  <div class="sources" role="tablist" aria-label={t("import.source")}>
-    <button role="tab" aria-selected={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
+  <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
+  <div class="sources" role="group" aria-label={t("import.source")}>
+    <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
       <span class="src-name">Nuvio</span>
       <span class="src-note">
         {#if nuvio === undefined}{t("import.searching")}{:else if nuvio}{t("import.nuvioFound")}{:else}{t("import.nuvioMissing")}{/if}
       </span>
     </button>
-    <button role="tab" aria-selected={source === "stremio"} class:active={source === "stremio"} onclick={() => (source = "stremio")}>
+    <button aria-pressed={source === "stremio"} class:active={source === "stremio"} onclick={() => (source = "stremio")}>
       <span class="src-name">Stremio</span>
       <span class="src-note">{t("import.stremioNote")}</span>
     </button>
@@ -112,7 +113,7 @@
       <p class="muted small">{t("import.stremioText")}</p>
       {#if !useKey}
         <label class="field-label" for="st-email">{t("import.email")}</label>
-        <input id="st-email" class="field" type="email" autocomplete="username" bind:value={email} placeholder="voce@exemplo.com" />
+        <input id="st-email" class="field" type="email" autocomplete="username" bind:value={email} placeholder={t("import.emailPlaceholder")} />
         <label class="field-label" for="st-pass">{t("import.password")}</label>
         <input id="st-pass" class="field" type="password" autocomplete="current-password" bind:value={password} />
       {:else}

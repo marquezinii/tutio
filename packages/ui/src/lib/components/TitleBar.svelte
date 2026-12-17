@@ -40,11 +40,22 @@
     meButton?.focus();
   }
 
+  let switchError = $state(false);
+
   async function pick(id: number) {
-    menuOpen = false;
-    if (id !== session.active) {
+    switchError = false;
+    if (id === session.active) {
+      menuOpen = false;
+      return;
+    }
+    try {
       await switchProfile(id);
+      menuOpen = false;
       goto("/");
+    } catch {
+      // The list was stale (the profile went away on another device): it is fresh now, and
+      // the menu stays open to say so.
+      switchError = true;
     }
   }
 
@@ -52,7 +63,8 @@
     href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href);
 </script>
 
-<header class="bar" class:solid class:bare class:mobile={isMobile} data-tauri-drag-region>
+<!-- Bare, it stays usable under Welcome and "who's watching?": the window has no other frame. -->
+<header class="bar" class:solid class:bare class:mobile={isMobile} data-tauri-drag-region data-modal-keep={bare || undefined}>
   {#if !bare && isMobile}
     <!-- Phone: brand, search and profile; the sections live in the bottom bar. -->
     <a class="brand" href="/" aria-label={t("nav.homeLink")}>
@@ -82,14 +94,25 @@
       title={t("nav.settings")}><Icon name="settings" size={19} /></a
     >
     {#if me}
-      <div class="who">
+      <!-- Tab leaving the menu closes it, so it never stays open behind the focus. On the
+           wrapper, not the menu: clicking the avatar moves focus there and toggles it itself. -->
+      <div
+        class="who"
+        onfocusout={(e) => {
+          const to = e.relatedTarget as Node | null;
+          if (to && !e.currentTarget.contains(to)) menuOpen = false;
+        }}
+      >
         <button
           class="me"
           aria-label={t("profile.current", { name: me.name })}
           aria-expanded={menuOpen}
           aria-haspopup="menu"
           bind:this={meButton}
-          onclick={() => (menuOpen = !menuOpen)}
+          onclick={() => {
+            switchError = false;
+            menuOpen = !menuOpen;
+          }}
           onkeydown={(e) => {
             if (e.key === "ArrowDown" && !menuOpen) {
               e.preventDefault();
@@ -103,6 +126,7 @@
           <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
           <div class="scrim" onclick={() => (menuOpen = false)}></div>
           <div class="menu" role="menu" tabindex="-1" bind:this={menuEl} onkeydown={(e) => menuEl && menuKey(e, menuEl, closeMenu)}>
+            {#if switchError}<p class="menu-err" role="alert">{t("profile.switchFailed")}</p>{/if}
             {#each session.profiles as p (p.id)}
               <button role="menuitemradio" aria-checked={p.id === session.active} onclick={() => pick(p.id)}>
                 <Avatar name={p.name} color={p.color} avatar={p.avatar} size={28} />
@@ -298,6 +322,11 @@
   }
   .menu span {
     flex: 1;
+  }
+  .menu-err {
+    margin: 4px 10px 8px;
+    font-size: 13px;
+    color: var(--danger);
   }
   .controls {
     display: flex;

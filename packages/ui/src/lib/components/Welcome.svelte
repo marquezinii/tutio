@@ -3,7 +3,7 @@
   import { goto } from "$app/navigation";
   import { api, listen } from "$lib/api";
   import { errorText, t } from "$lib/i18n/index.svelte";
-  import { loadProfiles } from "$lib/session.svelte";
+  import { askWhoIsWatching, loadProfiles, session } from "$lib/session.svelte";
   import type { CatalogRef, MetaPreview } from "$lib/types";
   import LegalNote from "./LegalNote.svelte";
   import ConfirmSignUp from "./ConfirmSignUp.svelte";
@@ -57,6 +57,15 @@
     if (to) goto(to);
   }
 
+  // The account may bring profiles from another computer: then "who's watching?" follows.
+  // A fresh install already counted itself as chosen (it had one profile), so ask again here.
+  async function signedIn() {
+    password = "";
+    await loadProfiles();
+    if (session.profiles.length > 1) askWhoIsWatching();
+    await finish();
+  }
+
   function open(next: "signIn" | "signUp" | "reset") {
     step = next;
     error = null;
@@ -74,10 +83,7 @@
         step = "confirm";
         return;
       }
-      password = "";
-      // The account may bring profiles from another computer ("who's watching?" follows).
-      await loadProfiles();
-      await finish();
+      await signedIn();
     } catch (err) {
       error = errorText(err);
     } finally {
@@ -120,11 +126,7 @@
         <ConfirmSignUp
           {email}
           {password}
-          ondone={async () => {
-            password = "";
-            await loadProfiles();
-            await finish();
-          }}
+          ondone={signedIn}
           onback={() => ((step = "signUp"), (error = null))}
         />
       </div>
@@ -133,10 +135,7 @@
       <div class="reset">
         <ResetPassword
           bind:email
-          ondone={async () => {
-            await loadProfiles();
-            await finish();
-          }}
+          ondone={signedIn}
           oncancel={() => open("signIn")}
         />
       </div>
@@ -182,14 +181,18 @@
     inset: 0;
     z-index: 40;
     display: flex;
-    align-items: center;
-    padding: var(--topbar-h) var(--gutter) 40px;
-    overflow: hidden;
+    /* "safe": on a short screen (a phone with the keyboard open) the top stays reachable and
+       the rest scrolls, instead of spilling above the edge. */
+    align-items: safe center;
+    padding: var(--topbar-h) var(--gutter) calc(40px + var(--safe-bottom));
+    overflow-x: hidden;
+    overflow-y: auto;
     background: var(--ink);
   }
-  /* Tilted poster wall, fading into the ink on the side where the text sits. */
+  /* Tilted poster wall, fading into the ink on the side where the text sits. Fixed, like the
+     fade over it, so both stay put while the form scrolls. */
   .wall {
-    position: absolute;
+    position: fixed;
     inset: -20% -10% -20% 30%;
     display: grid;
     grid-template-columns: repeat(7, 1fr);
@@ -214,7 +217,7 @@
   }
   .welcome::before {
     content: "";
-    position: absolute;
+    position: fixed;
     inset: 0;
     z-index: 1;
     background:
