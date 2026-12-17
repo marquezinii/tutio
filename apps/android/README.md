@@ -20,7 +20,8 @@ What lives here, and only here:
   Updates → Check), is hash-checked, and `stage` in `UpdatePlugin.kt` only takes it if it is
   this app, the versionCode the feed announced, newer than the installed one and signed by the
   same key (else `update_mismatch` / `update_signature`, and Rust doesn't download that file
-  again: `update-rejected` holds its SHA-256). It then installs it through PackageInstaller
+  again: `update-rejected` holds its SHA-256). What it can't read passes, since Android checks
+  it again when installing. It then installs it through PackageInstaller
   when the whole app goes to the background with no video open (8 s later, so a quick trip to
   another app doesn't replace it; coming back cancels the timer). When the page sends the
   person elsewhere on purpose (`api.openLink`, the backup file picker, the screens waiting for
@@ -40,8 +41,8 @@ What lives here, and only here:
   (`unverified`; verifier offline is retried, not counted). Where "no tap" doesn't hold:
   Xiaomi's HyperOS refuses such sessions ("Permission denied"; reported, not seen here): Tutio
   remembers it until the next system update and uses ordinary sessions, so Settings offers the
-  button. Samsung's Auto Blocker (One UI 6.1.1+) keeps the install switch off: Settings says
-  where to turn it off. Untested on a real device: HyperOS, Auto Blocker, verification,
+  button. Samsung's Auto Blocker (One UI 6.1.1+) can keep the install switch off: on those
+  phones Settings mentions it while the switch is off. Untested on a real device: HyperOS, Auto Blocker, verification,
   Android 7–11.
   Debug builds can point at a test feed: setting `update.feed` (e.g.
   `http://10.0.2.2:7000/latest-android.json`).

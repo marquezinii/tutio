@@ -193,7 +193,7 @@ export const en = {
   "settings.updateWaitingWifi": "A new version is out. It downloads once you're on Wi‑Fi, or now if you check for updates.",
   "settings.updateRestart": "Restart and update",
   "settings.updateAllow": "Allow updates",
-  "settings.updateAutoBlocker": "On Samsung phones, Auto Blocker keeps that switch off: first turn it off in Settings › Security and privacy › Auto Blocker (and the option that turns it back on by itself).",
+  "settings.updateAutoBlocker": "If that switch won't turn on, on Samsung phones Auto Blocker may be why: turn it off in Settings › Security and privacy › Auto Blocker (and the option that turns it back on by itself).",
   "settings.updateNoSpace": "Version {version} is ready, but the phone is out of space. Free up about 100 MB and tap Install now.",
   "settings.updateIncompatible": "Version {version} can't install over this copy of Tutio, which was signed differently (it came from somewhere else). Install Tutio from tutio.online to get updates again.",
   "settings.updateUnverified": "Android blocked version {version}: it couldn't verify Tutio's developer. Tap Install now to see Android's explanation.",

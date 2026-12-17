@@ -187,7 +187,7 @@ export default {
   "settings.updateWaitingWifi": "Salió una versión nueva. Se descarga cuando estés en Wi‑Fi, o ahora si buscas actualizaciones.",
   "settings.updateRestart": "Reiniciar y actualizar",
   "settings.updateAllow": "Permitir actualizaciones",
-  "settings.updateAutoBlocker": "En los teléfonos Samsung, el Bloqueador automático no deja activar esa opción: desactívalo antes en Ajustes › Seguridad y privacidad › Bloqueador automático (y también la opción que lo vuelve a activar solo).",
+  "settings.updateAutoBlocker": "Si esa opción no se activa, en los teléfonos Samsung puede deberse al Bloqueador automático: desactívalo en Ajustes › Seguridad y privacidad › Bloqueador automático (y también la opción que lo vuelve a activar solo).",
   "settings.updateNoSpace": "La versión {version} está lista, pero el teléfono no tiene espacio. Libera unos 100 MB y toca Instalar ahora.",
   "settings.updateIncompatible": "La versión {version} no se puede instalar sobre esta copia de Tutio, que se firmó de otra manera (vino de otro sitio). Instala Tutio desde tutio.online para volver a recibir actualizaciones.",
   "settings.updateUnverified": "Android bloqueó la versión {version}: no pudo verificar al desarrollador de Tutio. Toca Instalar ahora para ver la explicación de Android.",

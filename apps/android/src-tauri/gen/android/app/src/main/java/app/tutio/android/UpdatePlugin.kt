@@ -78,8 +78,12 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   // later: a quick swipe from recent apps ends the process before that.
   override fun onStop(activity: AppCompatActivity) = Updates.scheduleQuiet(context)
 
-  // Back on screen: neither the timer nor the job may install now.
-  override fun onResume(activity: AppCompatActivity) = Updates.cancelQuiet(context)
+  // Back on screen: neither the timer nor the job may install now. A good moment to write the
+  // session ahead, if the person just allowed installs in Android's settings.
+  override fun onResume(activity: AppCompatActivity) {
+    Updates.cancelQuiet(context)
+    Updates.prepareAhead(context)
+  }
 
   @Command
   fun stage(invoke: Invoke) {
@@ -239,15 +243,16 @@ object Updates {
    * Takes the APK Rust downloaded (hash already checked) if it really is the next Tutio: this
    * app, the build the feed announced, newer than the installed one, signed by the same key.
    * Anything else would install as the same version again and again, or fail every time.
-   * [done] gets null, or the error the page shows.
+   * [done] gets null, or the error the page shows. What can't be read here passes: Android
+   * checks it again when installing, and a wrong refusal would stop every update for good.
    */
   fun stage(ctx: Context, path: String, versionCode: Long, done: (String?) -> Unit) {
     worker.execute {
       val problem = try {
         checkApk(ctx, File(path), versionCode)
       } catch (e: Exception) {
-        Log.w(TAG, "update APK unreadable", e)
-        "update_mismatch"
+        Log.w(TAG, "update APK not checked here; Android checks it when installing", e)
+        null
       }
       if (problem != null) {
         Log.w(TAG, "update APK rejected: $problem")
@@ -268,13 +273,21 @@ object Updates {
         p.edit().putString("path", path).apply()
       }
       done(null)
-      // Copy the APK into a session now, while the app runs, when it will install by itself:
-      // the background moment then only has to commit it. Otherwise "Install now" writes it.
-      try {
-        if (quietPossible(ctx) && !sessionReady(ctx)) prepareSessionLocked(ctx)
-      } catch (e: Exception) {
-        Log.w(TAG, "update session could not be prepared", e)
-      }
+      prepareLocked(ctx)
+    }
+  }
+
+  /** Copies the staged APK into a session while the app runs, when it will install by itself:
+   * the background moment then only has to commit it. Otherwise "Install now" writes it. */
+  fun prepareAhead(ctx: Context) {
+    worker.execute { prepareLocked(ctx) }
+  }
+
+  private fun prepareLocked(ctx: Context) {
+    try {
+      if (staged(ctx) != null && quietPossible(ctx) && !sessionReady(ctx)) prepareSessionLocked(ctx)
+    } catch (e: Exception) {
+      Log.w(TAG, "update session could not be prepared", e)
     }
   }
 
@@ -282,15 +295,22 @@ object Updates {
     val pm = ctx.packageManager
     val signed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
     val flags = if (signed) PackageManager.GET_SIGNING_CERTIFICATES else 0
-    val archive = pm.getPackageArchiveInfo(apk.path, flags) ?: return "update_mismatch"
+    val archive = pm.getPackageArchiveInfo(apk.path, flags)
+    if (archive == null) {
+      Log.w(TAG, "update APK not readable here; Android checks it when installing")
+      return null
+    }
     val archiveCode = PackageInfoCompat.getLongVersionCode(archive)
     if (archive.packageName != ctx.packageName || archiveCode != code || archiveCode <= installedCode(ctx)) {
       return "update_mismatch"
     }
     if (signed) {
       val installed = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-      // Overlapping histories: the same key, or a rotation Android itself accepts.
-      if (signers(archive.signingInfo).intersect(signers(installed.signingInfo)).isEmpty()) {
+      val theirs = signers(archive.signingInfo)
+      val ours = signers(installed.signingInfo)
+      // Only a clear mismatch: both known, no key in common (a rotation Android accepts keeps
+      // the old key in the history).
+      if (theirs.isNotEmpty() && ours.isNotEmpty() && theirs.intersect(ours).isEmpty()) {
         return "update_signature"
       }
     }
