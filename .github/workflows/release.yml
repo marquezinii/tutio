@@ -274,7 +274,9 @@ jobs:
         run: |
           if [ "${{ steps.build.outputs.signed }}" != "true" ]; then echo "::error::APK is not signed (ANDROID_KEYSTORE_B64 secret missing?)"; exit 1; fi
           apksigner="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)"
-          cert="$("$apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          # "Signer #1 certificate SHA-256 digest: …" in older build-tools, "V2 Signer: certificate
+          # SHA-256 digest: …" in newer ones: the first signer's line either way.
+          cert="$("$apksigner" verify --print-certs "$APK" | sed -n 's/^.*[Ss]igner.*certificate SHA-256 digest: //p' | head -n 1)"
           if [ "$cert" != "$APK_CERT_SHA256" ]; then
             echo "::error::APK signed with another certificate ($cert): installed apps would refuse it."
             exit 1
