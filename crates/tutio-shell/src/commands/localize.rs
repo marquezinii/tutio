@@ -123,13 +123,17 @@ fn known_id(store: &Store, item: &LocalizeItem) -> Option<Option<u64>> {
     Some((id != 0).then_some(id))
 }
 
-/// Counts a TMDB answer: failures in a row stop the asking for this run.
-fn tally<T>(state: &AppState, r: tutio_core::Result<T>) -> Option<T> {
+/// Counts a TMDB answer: failures in a row stop the asking for this run. Only the service
+/// failing counts (network, refused token, rate limit, server errors). An id TMDB doesn't have
+/// (404, 422: an add-on may send a wrong one) is that title's answer, "nothing in this
+/// language", so one add-on can't switch the feature off for everybody's cards.
+fn tally<T: Default>(state: &AppState, r: tutio_core::Result<T>) -> Option<T> {
     match r {
         Ok(v) => {
             state.tmdb_failures.store(0, Ordering::Relaxed);
             Some(v)
         }
+        Err(tutio_core::Error::Status(_, 404 | 422)) => Some(T::default()),
         Err(e) => {
             let n = state.tmdb_failures.fetch_add(1, Ordering::Relaxed) + 1;
             if n == GIVE_UP_AFTER {
