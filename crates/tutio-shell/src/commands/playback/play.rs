@@ -7,7 +7,8 @@ use tutio_stream::{FileHint, TorrentSource};
 
 use super::guards::{allowed_command, allowed_property, web_url};
 use super::prefs::apply_player_prefs;
-use super::subtitles::{add_addon_subtitles, wait_until_loaded};
+use super::subfiles::{SubFile, fresh_dir, headers_for_sub, put_on};
+use super::subtitles::{addon_subtitles, wait_until_loaded};
 use crate::commands::sync::spawn_sync;
 use crate::commands::{CmdResult, err};
 use crate::state::Shared;
@@ -40,8 +41,8 @@ async fn release_torrent(state: &Shared<'_>) {
     }
 }
 
-/// mpv expects `Key: Value` pairs, comma separated.
-fn header_fields(stream: &Stream) -> String {
+/// The add-on's request headers for this stream (`behaviorHints.proxyHeaders.request`).
+fn request_headers(stream: &Stream) -> Vec<(String, String)> {
     stream
         .behavior_hints
         .proxy_headers
@@ -51,14 +52,31 @@ fn header_fields(stream: &Stream) -> String {
         .map(|headers| {
             headers
                 .iter()
-                .filter_map(|(k, v)| {
-                    v.as_str()
-                        .map(|v| format!("{k}: {}", v.replace(',', "\\,")))
-                })
-                .collect::<Vec<_>>()
-                .join(",")
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .collect()
         })
         .unwrap_or_default()
+}
+
+/// mpv expects `Key: Value` pairs, comma separated.
+fn header_fields(headers: &[(String, String)]) -> String {
+    headers
+        .iter()
+        .map(|(k, v)| format!("{k}: {}", v.replace(',', "\\,")))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The page tells these apart from a broken link: every link would fail the same way, so no
+/// add-on is blamed and no other link is tried. The cause goes to the log.
+fn player_unavailable(e: anyhow::Error) -> String {
+    tracing::error!(error = %format!("{e:#}"), "the player could not start");
+    "player_unavailable".into()
+}
+
+fn engine_unavailable(e: anyhow::Error) -> String {
+    tracing::error!(error = %format!("{e:#}"), "the torrent engine could not start");
+    "engine_unavailable".into()
 }
 
 #[tauri::command]
@@ -68,8 +86,12 @@ pub async fn play(
     request: PlayRequest,
 ) -> CmdResult<PlaybackInfo> {
     use std::sync::atomic::Ordering;
+    // First: without a player (libmpv missing or quarantined) no link can play, and a torrent
+    // would be opened for nothing.
+    let player = state.player(&app).map_err(player_unavailable)?;
     let generation = state.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let stream = &request.stream;
+    let video_headers = request_headers(stream);
     // Season packs: which file is this episode. The torrent playing now stays open until the
     // new one is ready, so the next episode of the same pack carries on with the same torrent.
     let hint = FileHint {
@@ -94,7 +116,7 @@ pub async fn play(
             let opened = state
                 .engine()
                 .await
-                .map_err(err)?
+                .map_err(engine_unavailable)?
                 .open(&source, &hint)
                 .await
                 .map_err(err)?;
@@ -105,7 +127,7 @@ pub async fn play(
             let opened = state
                 .engine()
                 .await
-                .map_err(err)?
+                .map_err(engine_unavailable)?
                 .open(&source, &hint)
                 .await
                 .map_err(err)?;
@@ -136,7 +158,6 @@ pub async fn play(
         return Err("cancelled".into());
     }
 
-    let player = state.player(&app).map_err(err)?;
     // The file's name (or what the add-on calls the link) tells a local dub apart.
     let name = file_name
         .clone()
@@ -158,9 +179,9 @@ pub async fn play(
             return Err("cancelled".into());
         }
         // The add-on's headers (often a debrid key) go with this file only. Set under the
-        // lock: other add-ons' subtitles clear them under it too (see add_addon_subtitles).
+        // lock: they are cleared under it too once the file is open (see below).
         player
-            .set_property("http-header-fields", &header_fields(stream))
+            .set_property("http-header-fields", &header_fields(&video_headers))
             .map_err(err)?;
         // mpv carries `pause` over from the previous file (and keep-open pauses at the end),
         // so a new title would otherwise open frozen on its first frame.
@@ -169,11 +190,17 @@ pub async fn play(
     }
     // Subtitles go on once the new file is loaded: `loadfile` returns before that, and a
     // `sub-add` sent right away lands on the file being replaced and is lost with it.
-    let stream_subs: Vec<(String, String)> = stream
+    let stream_subs: Vec<SubFile> = stream
         .subtitles
         .iter()
         .filter(|s| web_url(&s.url))
-        .map(|s| (s.url.clone(), s.lang.clone()))
+        .map(|s| SubFile {
+            url: s.url.clone(),
+            title: s.lang.clone(),
+            lang: s.lang.clone(),
+            select: false,
+            headers: headers_for_sub(&url, &s.url, &video_headers),
+        })
         .collect();
     let addon_query = request.kind.clone().zip(request.video_id.clone());
     if !stream_subs.is_empty() || addon_query.is_some() {
@@ -182,19 +209,42 @@ pub async fn play(
         let loaded_url = url.clone();
         tauri::async_runtime::spawn(async move {
             let state = handle.state::<crate::state::AppState>();
-            let Ok(player) = state.player(&handle) else {
-                return;
-            };
             if !wait_until_loaded(&state, &player, generation, &loaded_url).await {
                 return;
             }
-            for (url, lang) in &stream_subs {
-                let _ = player.command(&["sub-add", url, "auto", lang, lang]);
+            // The video is open with its headers and keeps them; nothing else the player
+            // fetches from now on may carry them.
+            {
+                let _turn = state.play_lock.lock().unwrap();
+                if state.play_gen.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let _ = player.set_property("http-header-fields", "");
+            }
+            let Some(dir) = fresh_dir(&handle, generation) else {
+                return;
+            };
+            let mut pending = stream_subs;
+            // On Android each batch of subtitles rebuilds the video source (the buffer is
+            // dropped, a stall): the stream's own then wait for the add-ons' and go on with
+            // them. mpv takes them as they come, so they show in the menu right away.
+            if !cfg!(target_os = "android") {
+                put_on(
+                    &state,
+                    &player,
+                    generation,
+                    &dir,
+                    "s",
+                    std::mem::take(&mut pending),
+                )
+                .await;
             }
             if let Some((kind, video_id)) = addon_query {
-                add_addon_subtitles(handle.clone(), generation, kind, video_id, name, loaded_url)
-                    .await;
+                pending.extend(
+                    addon_subtitles(&handle, &player, generation, kind, video_id, name).await,
+                );
             }
+            put_on(&state, &player, generation, &dir, "a", pending).await;
         });
     }
     Ok(PlaybackInfo {
@@ -264,7 +314,20 @@ fn season_episode(video_id: &str) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod torrent_tests {
-    use super::season_episode;
+    use super::{header_fields, season_episode};
+
+    #[test]
+    fn header_list_for_mpv_escapes_commas() {
+        let h = vec![
+            ("Authorization".to_owned(), "Bearer k".to_owned()),
+            ("Referer".to_owned(), "https://a.b/?x=1,2".to_owned()),
+        ];
+        assert_eq!(
+            header_fields(&h),
+            r"Authorization: Bearer k,Referer: https://a.b/?x=1\,2"
+        );
+        assert_eq!(header_fields(&[]), "");
+    }
 
     #[test]
     fn reads_season_and_episode_from_the_video_id() {

@@ -2,11 +2,13 @@
   // The player engine keeps volume and mute from one title to the next, but only reports them
   // when they change: the next page starts from what the last one saw.
   const engine = { volume: 100, muted: false };
+  const LIVE_TYPES = new Set(["tv", "channel"]);
 </script>
 
 <script lang="ts">
   import { errorText, locale, t } from "$lib/i18n/index.svelte";
   import { trackLabel } from "$lib/langs";
+  import { onBackButtonPress } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
@@ -95,6 +97,12 @@
   let resumeAt: number | undefined;
   let attemptStart = 0;
   let gotPicture = false;
+  // This link's last reported position. While its opening seek runs (resuming) the player
+  // already reports the seek's target with no picture yet; only a position that moves on
+  // means it plays.
+  let lastPos: number | null = null;
+  // The torrent engine couldn't start: torrent links are skipped, web links still tried.
+  let engineDown = false;
   // False while an attempt is being set up: mpv events in that window belong to the previous
   // link (its stop/unload) and must not be credited to, or blamed on, the new one.
   let attemptLive = false;
@@ -141,10 +149,12 @@
       queue = await api.autoSources(request.meta.type, request.videoId, tried).catch(() => []);
       if (exiting) return;
     }
-    const c = queue.shift();
+    let c = queue.shift();
+    while (c && engineDown && isTorrent(c)) c = queue.shift();
     if (!c) {
       status = "error";
-      message = tried.length > 1 ? t("player.noneWorked", { n: tried.length }) : tried.length ? lastFailure || message : t("player.noSources");
+      // Without the torrent engine, its reason says more than "none of n worked".
+      message = tried.length > 1 && !engineDown ? t("player.noneWorked", { n: tried.length }) : tried.length ? lastFailure || message : t("player.noSources");
       return;
     }
     current = c;
@@ -154,10 +164,12 @@
     tracks = [];
     lastSub = null;
     gotPicture = false;
+    lastPos = null;
     attemptLive = false;
     attemptStart = Date.now();
     status = "opening";
-    message = mine > 1 ? t("player.tryingNext", { n: mine }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
+    // Counted in links, not attempts: a failure also bumps `attempt`.
+    message = tried.length > 1 ? t("player.tryingNext", { n: tried.length }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
     arm(isTorrent(c) ? 40_000 : 25_000);
     try {
       await api.play(c.stream, resumeAt, request.meta.type, request.videoId);
@@ -170,8 +182,34 @@
       if (!gotPicture) arm(isTorrent(c) ? 35_000 : 20_000);
     } catch (e) {
       if (mine !== attempt || exiting || String(e).includes("cancelled")) return;
+      const why = String(e);
+      if (why.includes("player_unavailable") || why.includes("engine_unavailable")) {
+        cannotStart(errorText(e), why.includes("engine_unavailable"));
+        return;
+      }
       failed(t("player.failed", { error: errorText(e) }));
     }
+  }
+
+  /**
+   * The player (or the torrent engine) couldn't start: no fault of this link, and every other
+   * one would fail the same way. No add-on is blamed; without the torrent engine, web links
+   * are still tried.
+   */
+  function cannotStart(reason: string, engineOnly: boolean) {
+    clearTimeout(watchdog);
+    failedAttempt = attempt;
+    attempt++;
+    attemptLive = false;
+    lastFailure = reason;
+    if (engineOnly && fallback) {
+      engineDown = true;
+      next();
+      return;
+    }
+    queue = [];
+    status = "error";
+    message = reason;
   }
 
   // The watchdog and a late error from the same link must not both move on: that would skip
@@ -229,6 +267,8 @@
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
   function saveProgress(force = false): Promise<void> {
     if (!request || duration <= 0 || time <= 0) return Promise.resolve();
+    // Live channels have no place to come back to (their "duration" is the live window).
+    if (LIVE_TYPES.has(request.meta.type)) return Promise.resolve();
     const now = Date.now();
     if (!force && now - lastSaved < 10_000) return Promise.resolve();
     lastSaved = now;
@@ -289,8 +329,12 @@
           case "time-pos":
             // null arrives while a file unloads; keep the last real position.
             if (typeof e.value !== "number") break;
+            // The picture usually arrives as playbackRestart; a moving position also counts
+            // (Android sends no playbackRestart for audio-only streams). A position that
+            // doesn't move is only where a resume asked to start, maybe on a stalled link.
+            if (lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
+            lastPos = e.value;
             time = e.value;
-            if (time > 0) showVideo();
             saveProgress();
             break;
           case "duration":
@@ -314,6 +358,15 @@
             break;
           case "mute":
             muted = engine.muted = !!e.value;
+            break;
+          case "brightness":
+            // Android, when the player screen opens: the screen's brightness, where the swipe
+            // starts from (instead of jumping to the middle).
+            if (typeof e.value === "number" && !drag) brightness = Math.min(1, Math.max(0.02, e.value));
+            break;
+          case "call-audio":
+            // Android: playing during a phone or WhatsApp call, through the call's speaker.
+            if (e.value === true) flash("volume", t("player.callAudio"), 4000);
             break;
           case "track-list":
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];
@@ -341,7 +394,8 @@
     if (!next || !request) return;
     // Already started (watched ahead, then back to this one's ending): keep its place.
     const started = await api.progress(next.id).catch(() => null);
-    if (started && started.positionSecs > 0) return;
+    const finishedBefore = started && started.durationSecs > 0 && started.positionSecs / started.durationSecs >= 0.92;
+    if (started && started.positionSecs > 0 && !finishedBefore) return;
     await api
       .saveProgress({
         videoId: next.id,
@@ -365,6 +419,12 @@
   async function ended() {
     // mpv reports the end twice (eof-reached and end-file).
     if (ending || exiting) return;
+    // A link that drops mid-film often looks like an end: well before the credits, it is a
+    // failure, and the next source picks up where this one stopped.
+    if (duration > 0 && time < duration * 0.9 && duration - time > 120) {
+      failed(t("player.cutShort"));
+      return;
+    }
     ending = true;
     const seq = ++endSeq;
     await saveProgress(true);
@@ -426,7 +486,9 @@
     // Paused, not stopped: stopping would close the torrent, and the next episode of the same
     // season pack would fetch it all again. The next play swaps it (or releases it).
     await api.playerSet("pause", true).catch(() => {});
-    playback.request = { meta: request.meta, video: v, videoId: v.id, fromStart: true, speed };
+    // Not from the start: an episode already begun (watched ahead, another device) resumes;
+    // one never started or finished starts at 0 anyway (see `resumable`).
+    playback.request = { meta: request.meta, video: v, videoId: v.id, speed };
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replaceState: true });
   }
 
@@ -552,10 +614,10 @@
   let brightness = 0.5;
   let hint = $state<{ icon: string; text: string } | null>(null);
   let hintTimer: ReturnType<typeof setTimeout> | undefined;
-  function flash(icon: string, text: string) {
+  function flash(icon: string, text: string, ms = 700) {
     hint = { icon, text };
     clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => (hint = null), 700);
+    hintTimer = setTimeout(() => (hint = null), ms);
   }
   function touchDown(e: PointerEvent) {
     const left = e.clientX < innerWidth / 2;
@@ -666,6 +728,16 @@
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
     const unclose = inTauri && !isAndroid ? win.onCloseRequested(async () => saveProgress(true)) : Promise.resolve(() => {});
+    // Android's Back button, like Esc: an open menu closes first, the "up next" card goes away
+    // (the film stays), and only then is the player left. While this listens, the app no
+    // longer goes back by itself, so it must be removed when the page goes.
+    const unback = inTauri && isAndroid
+      ? onBackButtonPress(() => {
+          if (menu) closeMenu();
+          else if (upNext) resumeAfterEnd();
+          else exit();
+        }).catch(() => null)
+      : Promise.resolve(null);
     const statsTimer = setInterval(async () => {
       if (!current || !isTorrent(current)) {
         peers = null;
@@ -727,6 +799,7 @@
       if (speed !== 1) api.playerSet("speed", 1).catch(() => {});
       unlisten.then((f) => f());
       unclose.then((f) => f());
+      unback.then((l) => l?.unregister()).catch(() => {});
     };
   });
 </script>

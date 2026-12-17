@@ -4,5 +4,6 @@
 mod guards;
 pub mod play;
 pub(super) mod prefs;
+mod subfiles;
 pub mod subtitles;
 // ---- playback -----------------------------------------------------------------

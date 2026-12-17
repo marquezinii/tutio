@@ -6,6 +6,7 @@ use tutio_core::Addon;
 
 use super::guards::web_url;
 use super::prefs::{PlayerPrefs, default_langs, player_prefs};
+use super::subfiles::SubFile;
 use crate::commands::{CmdResult, err};
 use crate::state::Shared;
 /// What the active profile last did in the player's subtitle menu, Netflix-style: titles
@@ -67,13 +68,17 @@ pub(super) fn dubbed_hint(file_name: Option<&str>, language: &str) -> Option<Str
     let name = file_name?.to_lowercase();
     // Words that mark a dub by themselves.
     let marks: &[&str] = match base_lang(language).as_str() {
-        "pt" => &[
-            "dublado", "dublada", "dual", "nacional", "pt-br", "ptbr", "dub",
-        ],
+        "pt" => &["dublado", "dublada", "dual", "nacional", "dub"],
         "es" => &["latino", "castellano", "dual", "doblad"],
         "fr" => &["vff", "vf2", "truefrench"],
         "de" => &[],
         _ => return None,
+    };
+    // Words that say the release is in that language, dubbed or only subtitled: a dub unless
+    // the name says subtitled ("Legendado PT-BR" is the original audio with Portuguese subtitles).
+    let local: &[&str] = match base_lang(language).as_str() {
+        "pt" => &["pt-br", "ptbr"],
+        _ => &[],
     };
     // The language's own name, which can just as well be part of a title ("French Kiss").
     let names: &[&str] = match base_lang(language).as_str() {
@@ -87,6 +92,13 @@ pub(super) fn dubbed_hint(file_name: Option<&str>, language: &str) -> Option<Str
         .collect();
     let is = |token: &str, w: &str| token == w || (w.len() > 4 && token.starts_with(w));
     if tokens.iter().any(|t| marks.iter().any(|w| is(t, w))) {
+        return Some(base_lang(language));
+    }
+    let subtitled = tokens
+        .iter()
+        .flat_map(|t| t.split('-'))
+        .any(|p| p == "leg" || p.starts_with("legend"));
+    if !subtitled && tokens.iter().any(|t| local.iter().any(|w| is(t, w))) {
         return Some(base_lang(language));
     }
     // Release names put the year after the title and the tags after the year.
@@ -105,9 +117,6 @@ pub(super) fn dubbed_hint(file_name: Option<&str>, language: &str) -> Option<Str
     named.then(|| base_lang(language))
 }
 
-/// Subtitles from subtitle addons (OpenSubtitles and others), added while the video already
-/// plays so a slow addon never delays the picture. The person's subtitle languages come
-/// first; one of those is switched on when the video has no subtitle selected.
 /// Wait (up to a minute: torrents can take a while) until the player has `url` loaded, for
 /// this attempt. Right after `loadfile` the player still reports the previous file, so its
 /// duration alone would say "loaded" too early.
@@ -134,14 +143,18 @@ pub(super) async fn wait_until_loaded(
     false
 }
 
-pub(super) async fn add_addon_subtitles(
-    app: AppHandle,
+/// Subtitles from subtitle addons (OpenSubtitles and others), looked up once the video plays
+/// so a slow addon never delays the picture. The person's subtitle languages come first; one
+/// of those may be switched on when the video has no subtitle selected. Empty when there are
+/// none or a newer title started.
+pub(super) async fn addon_subtitles(
+    app: &AppHandle,
+    player: &crate::player::SharedPlayer,
     generation: u64,
     kind: String,
     video_id: String,
     file_name: Option<String>,
-    loaded_url: String,
-) {
+) -> Vec<SubFile> {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
     use tutio_core::Resource;
@@ -154,7 +167,7 @@ pub(super) async fn add_addon_subtitles(
         .filter(|a| a.supports(Resource::Subtitles, &kind, &video_id))
         .collect();
     if addons.is_empty() {
-        return;
+        return Vec::new();
     }
     let prefs = player_prefs(&state);
     let language = state
@@ -181,13 +194,6 @@ pub(super) async fn add_addon_subtitles(
         wanted.insert(br + 1, code);
     }
 
-    // `sub-add` needs the file loaded; torrents can take a while to start.
-    let Ok(player) = state.player(&app) else {
-        return;
-    };
-    if !wait_until_loaded(&state, &player, generation, &loaded_url).await {
-        return;
-    }
     // What mpv chose on its own (embedded tracks). If this changes while the addons answer,
     // the person picked something in the menu and their choice stands.
     let sid_at_load = player.get("sid").await.ok().flatten();
@@ -230,7 +236,7 @@ pub(super) async fn add_addon_subtitles(
     });
     subs.truncate(24);
     if subs.is_empty() || state.play_gen.load(Ordering::SeqCst) != generation {
-        return;
+        return Vec::new();
     }
 
     let sid_now = player.get("sid").await.ok().flatten();
@@ -253,30 +259,23 @@ pub(super) async fn add_addon_subtitles(
         SubsChoice::On(_) => true,
         SubsChoice::Unset => prefs.subs_off != Some(true),
     };
-    let mut select = wants_subs && untouched && none_selected;
+    let select = wants_subs && untouched && none_selected;
     // Only the person's own language is switched on: English (the list's fallback) on a
-    // Portuguese dub would be noise.
-    // mpv sends its `http-header-fields` with every request, subtitles included: the video
-    // add-on's headers (a debrid key, a cookie) must not reach other add-ons' servers. The
-    // video is already open with them, so they go now, unless a newer play has started.
-    {
-        let _turn = state.play_lock.lock().unwrap();
-        if state.play_gen.load(std::sync::atomic::Ordering::SeqCst) != generation {
-            return;
-        }
-        let _ = player.set_property("http-header-fields", "");
-    }
+    // Portuguese dub would be noise. Any of them may be: the first that downloads goes on.
     let top = wanted.first().map(|w| base_lang(w));
-    for (_rank, addon_name, s) in &subs {
-        let lang = base_lang(&s.lang);
-        let flag = if select && Some(&lang) == top.as_ref() && lang != audio {
-            select = false;
-            "select"
-        } else {
-            "auto"
-        };
-        let _ = player.command(&["sub-add", &s.url, flag, addon_name, &s.lang]);
-    }
+    subs.into_iter()
+        .map(|(_rank, addon_name, s)| {
+            let lang = base_lang(&s.lang);
+            SubFile {
+                select: select && Some(&lang) == top.as_ref() && lang != audio,
+                title: addon_name.to_owned(),
+                lang: s.lang,
+                url: s.url,
+                // Other add-ons' servers never get the video's headers.
+                headers: Vec::new(),
+            }
+        })
+        .collect()
 }
 
 /// "eng", "en-US" and "en" are the same language; so are "por", "pob" and "pt-BR".
@@ -325,6 +324,33 @@ mod tests {
         );
         assert_eq!(dubbed_hint(None, "pt-BR"), None);
         assert_eq!(dubbed_hint(Some("Movie.DUAL.mkv"), "en"), None);
+    }
+
+    /// "PT-BR" alone names a local release; next to "Legendado" it is the original audio with
+    /// Portuguese subtitles, which must stay on.
+    #[test]
+    fn subtitled_pt_br_releases_are_not_dubs() {
+        assert_eq!(
+            dubbed_hint(Some("Filme.2023.1080p.WEB-DL.Legendado.PT-BR.mkv"), "pt-BR"),
+            None
+        );
+        assert_eq!(
+            dubbed_hint(Some("Filme 2023 PT-BR-LEGENDADO"), "pt-BR"),
+            None
+        );
+        assert_eq!(
+            dubbed_hint(Some("Serie.S01E02.LEG.PTBR.mkv"), "pt-BR"),
+            None
+        );
+        assert_eq!(
+            dubbed_hint(Some("Filme.2023.1080p.PT-BR.mkv"), "pt-BR").as_deref(),
+            Some("pt")
+        );
+        // A dual-audio release carries the dub whatever else the name says.
+        assert_eq!(
+            dubbed_hint(Some("Filme.2023.DUAL.Legendado.mkv"), "pt-BR").as_deref(),
+            Some("pt")
+        );
     }
 
     /// A language's name in the title itself ("French Kiss") is not a dub; after the year

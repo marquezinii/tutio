@@ -31,10 +31,10 @@ pub(super) fn allowed_property(name: &str) -> bool {
 
 /// Only web addresses reach the player. A `file:` path or a Windows share (`\\host\share`)
 /// from an add-on would make the system open local files or connect to a remote SMB server
-/// (and hand it the Windows password hash).
+/// (and hand it the Windows password hash). The same rule as source picking, so a link picked
+/// automatically is always one the player accepts.
 pub(super) fn web_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
+    tutio_core::types::is_web_url(url)
 }
 
 #[cfg(test)]
