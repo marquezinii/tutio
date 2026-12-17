@@ -92,7 +92,7 @@
   }
 </script>
 
-<div class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title" use:modal>
+<div class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title" tabindex="-1" use:modal={{ focusSelf: true }}>
   <div class="wall" aria-hidden="true">
     {#each posters as src, i (i)}
       <img {src} alt="" loading="lazy" decoding="async" />
@@ -176,6 +176,9 @@
 </div>
 
 <style>
+  .welcome:focus {
+    outline: none;
+  }
   .welcome {
     position: fixed;
     inset: 0;

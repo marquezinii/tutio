@@ -32,8 +32,11 @@ function release(el: HTMLElement) {
  * `use:modal` on a dialog that blocks the app: the rest of the page is inert (Tab and screen
  * readers stay inside), also what appears while it is open, the first control gets focus, Esc
  * calls `onEscape` when given, and focus goes back to whatever had it once the dialog closes.
+ * `focusSelf` (a dialog with tabindex="-1" that opens on its own, e.g. at launch): the dialog
+ * takes focus instead of its first control, so no focus ring is drawn before anyone touched
+ * the keyboard; Tab still goes to the first control.
  */
-export function modal(node: HTMLElement, opts: { onEscape?: () => void } = {}) {
+export function modal(node: HTMLElement, opts: { onEscape?: () => void; focusSelf?: boolean } = {}) {
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const made = new Set<HTMLElement>();
   const chain: HTMLElement[] = [];
@@ -58,8 +61,9 @@ export function modal(node: HTMLElement, opts: { onEscape?: () => void } = {}) {
   for (const el of chain) if (el.parentElement) observer?.observe(el.parentElement, { childList: true });
   queueMicrotask(() => {
     if (node.contains(document.activeElement)) return;
-    const first = node.querySelector<HTMLElement>("[autofocus]") ?? focusables(node)[0];
-    (first ?? (node.hasAttribute("tabindex") ? node : null))?.focus();
+    const self = node.hasAttribute("tabindex") ? node : null;
+    const first = opts.focusSelf && self ? self : (node.querySelector<HTMLElement>("[autofocus]") ?? focusables(node)[0]);
+    (first ?? self)?.focus({ preventScroll: true });
   });
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape" && opts.onEscape && !e.defaultPrevented) {
@@ -69,7 +73,7 @@ export function modal(node: HTMLElement, opts: { onEscape?: () => void } = {}) {
   };
   node.addEventListener("keydown", onKey);
   return {
-    update(next: { onEscape?: () => void }) {
+    update(next: { onEscape?: () => void; focusSelf?: boolean }) {
       opts = next ?? {};
     },
     destroy() {

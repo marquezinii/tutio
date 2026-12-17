@@ -61,6 +61,25 @@ describe("modal", () => {
     expect(bar.inert).toBe(false);
   });
 
+  it("focus_self_focuses_the_dialog_not_its_first_control", async () => {
+    const { dialog } = page();
+    const d = dialog("gate");
+    d.tabIndex = -1;
+    const m = modal(d, { focusSelf: true });
+    await tick();
+    expect(document.activeElement).toBe(d);
+    m.destroy();
+  });
+
+  it("without_focus_self_the_first_control_gets_focus", async () => {
+    const { dialog } = page();
+    const d = dialog("gate");
+    const m = modal(d);
+    await tick();
+    expect(document.activeElement).toBe(d.querySelector("button"));
+    m.destroy();
+  });
+
   it("what_was_inert_before_stays_inert", () => {
     const { bar, dialog } = page();
     bar.inert = true;
