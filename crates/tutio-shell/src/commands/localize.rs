@@ -3,18 +3,28 @@
 //! The UI asks in batches for the cards it shows and lays the answers over the add-on's data
 //! when drawing: what is stored and synced (library, progress, seen marks) keeps the add-on's
 //! own names, so another device in another language never gets these.
+//!
+//! Answers are cached by TMDB's own id (`tmdb|pt-BR|movie|771`), never by the add-on's: an
+//! add-on that sends a wrong TMDB id for an IMDb id only mislabels its own card, it can't
+//! change what another add-on's card for that IMDb id shows.
+
+use std::sync::atomic::Ordering;
 
 use futures::StreamExt;
 use serde::Deserialize;
-use tutio_core::tmdb::{Lang, Localized, Tmdb};
+use tutio_core::Store;
+use tutio_core::tmdb::{self, Lang, Localized, Tmdb};
 
 use super::CmdResult;
-use crate::state::Shared;
+use crate::state::{AppState, Shared};
 
 /// Answers are kept a month (the cache's own limit): official titles and art rarely change.
 const MAX_AGE: i64 = 30 * 24 * 3600;
 /// Requests to TMDB at once, across every batch.
 pub const PARALLEL: usize = 6;
+/// Failures in a row after which TMDB isn't asked again until the app restarts (offline, the
+/// token revoked): every card would otherwise wait on its own timeout.
+const GIVE_UP_AFTER: u32 = 4;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,9 +59,13 @@ pub async fn localize(
     {
         let store = state.store.lock().unwrap();
         for (i, item) in items.iter().enumerate() {
-            let hit = store.cache_get(&answer_key(&locale, item)).ok().flatten();
-            match hit.and_then(|(json, age)| (age <= MAX_AGE).then_some(json)) {
-                Some(json) => answers[i] = serde_json::from_str(&json).ok(),
+            match known_id(&store, item) {
+                // Not a movie or series, or TMDB doesn't know it: nothing changes.
+                Some(None) => answers[i] = Some(Localized::default()),
+                Some(Some(id)) => match cached_answer(&store, &locale, &item.kind, id) {
+                    Some(answer) => answers[i] = Some(answer),
+                    None => missing.push(i),
+                },
                 None => missing.push(i),
             }
         }
@@ -62,70 +76,107 @@ pub async fn localize(
     let state = &*state;
     let fetched: Vec<(usize, Option<Localized>)> = futures::stream::iter(missing)
         .map(|i| {
-            let (tmdb, lang, item) = (&tmdb, &lang, &items[i]);
+            let (tmdb, lang, locale, item) = (&tmdb, &lang, &locale, &items[i]);
             async move {
                 let _turn = state.tmdb_gate.acquire().await.ok()?;
-                Some((i, ask(state, tmdb, lang, item).await))
+                Some((i, ask(state, tmdb, lang, locale, item).await))
             }
         })
         .buffer_unordered(PARALLEL)
         .filter_map(|x| async move { x })
         .collect()
         .await;
-    let store = state.store.lock().unwrap();
     for (i, answer) in fetched {
-        if let Some(found) = &answer
-            && let Ok(json) = serde_json::to_string(found)
-        {
-            let _ = store.cache_put(&answer_key(&locale, &items[i]), &json);
-        }
         answers[i] = answer;
     }
     Ok(answers)
 }
 
-fn answer_key(locale: &str, item: &LocalizeItem) -> String {
-    format!("tmdb|{locale}|{}|{}", item.kind, item.id)
+fn answer_key(locale: &str, kind: &str, id: u64) -> Option<String> {
+    Some(format!("tmdb|{locale}|{}|{id}", tmdb::media(kind)?))
 }
 
-/// TMDB's id for an item: sent along, `tmdb:123`, or looked up from an IMDb id (kept, since
-/// it never changes; `0` remembers that TMDB doesn't know the title).
-async fn tmdb_id(
-    state: &crate::state::AppState,
-    tmdb: &Tmdb,
-    item: &LocalizeItem,
-) -> Option<Option<u64>> {
+fn id_key(item: &LocalizeItem) -> String {
+    format!("tmdbid|{}|{}", item.kind, item.id)
+}
+
+fn cached_answer(store: &Store, locale: &str, kind: &str, id: u64) -> Option<Localized> {
+    let (json, age) = store.cache_get(&answer_key(locale, kind, id)?).ok()??;
+    (age <= MAX_AGE).then(|| serde_json::from_str(&json).ok())?
+}
+
+/// TMDB's id for an item without asking the network: sent along, `tmdb:123`, or found before
+/// (kept, it never changes; `0` remembers that TMDB doesn't know the title). `Some(None)`: no
+/// TMDB title; `None`: needs a lookup.
+fn known_id(store: &Store, item: &LocalizeItem) -> Option<Option<u64>> {
+    if tmdb::media(&item.kind).is_none() {
+        return Some(None);
+    }
     if let Some(id) = item.tmdb_id.as_deref().and_then(|s| s.trim().parse().ok()) {
         return Some(Some(id));
     }
-    if let Some(id) = item.id.strip_prefix("tmdb:") {
-        return Some(id.split(':').next()?.parse().ok());
+    if let Some(rest) = item.id.strip_prefix("tmdb:") {
+        return Some(rest.split(':').next().and_then(|n| n.parse().ok()));
     }
-    let key = format!("tmdbid|{}|{}", item.kind, item.id);
-    let cached = state.store.lock().unwrap().cache_get(&key).ok().flatten();
-    if let Some((v, _)) = cached
-        && let Ok(id) = v.parse::<u64>()
-    {
-        return Some((id != 0).then_some(id));
+    let (v, _) = store.cache_get(&id_key(item)).ok()??;
+    let id = v.parse::<u64>().ok()?;
+    Some((id != 0).then_some(id))
+}
+
+/// Counts a TMDB answer: failures in a row stop the asking for this run.
+fn tally<T>(state: &AppState, r: tutio_core::Result<T>) -> Option<T> {
+    match r {
+        Ok(v) => {
+            state.tmdb_failures.store(0, Ordering::Relaxed);
+            Some(v)
+        }
+        Err(e) => {
+            let n = state.tmdb_failures.fetch_add(1, Ordering::Relaxed) + 1;
+            if n == GIVE_UP_AFTER {
+                tracing::warn!(error = %e, "TMDB keeps failing: titles stay as the add-ons send them");
+            }
+            None
+        }
     }
-    let found = tmdb.find(&item.kind, &item.id).await.ok()?;
-    let _ = state
-        .store
-        .lock()
-        .unwrap()
-        .cache_put(&key, &found.unwrap_or(0).to_string());
-    Some(found)
 }
 
 async fn ask(
-    state: &crate::state::AppState,
+    state: &AppState,
     tmdb: &Tmdb,
     lang: &Lang,
+    locale: &str,
     item: &LocalizeItem,
 ) -> Option<Localized> {
-    match tmdb_id(state, tmdb, item).await? {
-        Some(id) => tmdb.localize(&item.kind, id, lang).await.ok(),
-        // Unknown to TMDB: nothing to change, and nothing to ask again for a month.
-        None => Some(Localized::default()),
+    if state.tmdb_failures.load(Ordering::Relaxed) >= GIVE_UP_AFTER {
+        return None;
     }
+    let known = known_id(&state.store.lock().unwrap(), item);
+    let id = match known {
+        Some(id) => id,
+        None => {
+            let found = tally(state, tmdb.find(&item.kind, &item.id).await)?;
+            let _ = state
+                .store
+                .lock()
+                .unwrap()
+                .cache_put(&id_key(item), &found.unwrap_or(0).to_string());
+            found
+        }
+    };
+    // Unknown to TMDB: nothing to change.
+    let Some(id) = id else {
+        return Some(Localized::default());
+    };
+    // Another batch may have fetched it meanwhile.
+    if let Some(answer) = cached_answer(&state.store.lock().unwrap(), locale, &item.kind, id) {
+        return Some(answer);
+    }
+    let answer = tally(state, tmdb.localize(&item.kind, id, lang).await)?;
+    if let (Some(key), Ok(json)) = (
+        answer_key(locale, &item.kind, id),
+        serde_json::to_string(&answer),
+    ) {
+        let _ = state.store.lock().unwrap().cache_put(&key, &json);
+    }
+    Some(answer)
 }

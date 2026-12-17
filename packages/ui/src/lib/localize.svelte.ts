@@ -19,7 +19,7 @@ export interface Titled {
 const BATCH = 40;
 const GATHER_MS = 24;
 
-/** Answers by `${locale}|${type}|${id}`: what changes, or null when nothing does. Absent = unknown. */
+/** Answers by `${locale}|${type}|${id}|${moviedbId}`: what changes, or null when nothing does. Absent = unknown. */
 const known = $state<Record<string, Localized | null>>({});
 let available = $state(false);
 const queue = new Map<string, LocalizeItem>();
@@ -46,7 +46,9 @@ function supported(t: Titled): boolean {
   return !!t.moviedbId || /^tt\d+$/.test(t.id) || /^tmdb:\d+/.test(t.id);
 }
 
-const keyOf = (t: Titled) => `${locale()}|${t.type}|${t.id}`;
+// The add-on's TMDB id is part of the key: one add-on sending a wrong one can't relabel
+// another add-on's card for the same IMDb id.
+const keyOf = (t: Titled) => `${locale()}|${t.type}|${t.id}|${t.moviedbId ?? ""}`;
 
 /**
  * What to lay over a title: its localization, null when nothing changes (or localizing is off),

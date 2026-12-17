@@ -12,8 +12,12 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result, redact};
 
 pub const API: &str = "https://api.themoviedb.org/3";
-/// Image sizes: rows show posters at most ~240 px wide (x2 on dense screens), logos ~460 px.
+/// Image sizes: desktop rows show posters up to ~240 px wide (x2 on dense screens), logos
+/// ~460 px. Phone posters are ~112 px wide: the smaller file halves their decoded memory.
+#[cfg(not(target_os = "android"))]
 const POSTER: &str = "https://image.tmdb.org/t/p/w500";
+#[cfg(target_os = "android")]
+const POSTER: &str = "https://image.tmdb.org/t/p/w342";
 const LOGO: &str = "https://image.tmdb.org/t/p/w500";
 
 /// What changes for one title in the app's language. All `None`: nothing official there.

@@ -44,6 +44,8 @@ pub struct AppState {
     pub tmdb: Option<tutio_core::tmdb::Tmdb>,
     /// Limits requests to TMDB at once, across every batch the UI sends.
     pub tmdb_gate: tokio::sync::Semaphore,
+    /// TMDB failures in a row: past a few, it isn't asked again until the app restarts.
+    pub tmdb_failures: std::sync::atomic::AtomicU32,
     cache_dir: PathBuf,
 }
 
@@ -186,6 +188,7 @@ impl AppState {
             play_lock: Mutex::new(()),
             tmdb,
             tmdb_gate: tokio::sync::Semaphore::new(crate::commands::localize::PARALLEL),
+            tmdb_failures: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             new_player,
         };
