@@ -39,3 +39,9 @@ test("every Android library the app declares is listed", () => {
   assert.ok(libs.length > 5);
   for (const [, group, name] of libs) assert.match(notices, new RegExp(`${group}:${name}`), `${group}:${name}`);
 });
+
+// cargo gives a licence file as a path on the machine that ran it: only its name goes in.
+test("no licence names a path on the machine that wrote the file", () => {
+  const local = notices.split("\n").filter((l) => /(?<![A-Za-z])[A-Za-z]:[\\/]|\/home\/|\/Users\/|\.cargo[\\/]registry/.test(l));
+  assert.deepEqual(local, []);
+});

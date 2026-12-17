@@ -5,6 +5,7 @@
 //   node scripts/third-party-notices.mjs --check   fail if the committed file is stale (CI)
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
 
 const root = new URL("../", import.meta.url);
 const out = new URL("THIRD_PARTY_NOTICES.md", root);
@@ -25,7 +26,7 @@ function crates() {
   const meta = JSON.parse(run("cargo metadata --format-version 1 --locked"));
   return meta.packages
     .filter((p) => p.source)
-    .map((p) => [p.name, p.version, p.license ?? (p.license_file ? `see ${p.license_file}` : "unknown"), p.repository ?? ""])
+    .map((p) => [p.name, p.version, p.license ?? (p.license_file ? `see ${basename(p.license_file)} in the crate` : "unknown"), p.repository ?? ""])
     .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1], undefined, { numeric: true }));
 }
 
