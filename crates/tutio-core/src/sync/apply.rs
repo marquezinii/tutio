@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{
     ACCOUNT_PREFIX, AddonChanges, AddonRow, LibraryRow, ProfileRow, ProgressRow, SettingRow,
-    WatchedRow, normalised_addons,
+    WatchedRow, misspelled_live, normalised_addons,
 };
 use crate::error::Result;
 use crate::store::Store;
@@ -259,6 +259,11 @@ impl Store {
                 None => {}
             }
         }
+        for url in misspelled_live(rows) {
+            if self.stone_at(0, "addon", url)?.is_none() {
+                self.tombstone(0, "addon", url)?;
+            }
+        }
         Ok(changes)
     }
 
@@ -320,6 +325,49 @@ mod tests {
         assert_eq!(
             changes.install,
             vec!["https://x.example/manifest.json".to_string()]
+        );
+    }
+
+    /// Two rows for one add-on under different spellings: the newest decides, so a removal
+    /// written after the install wins whatever order the rows arrive in.
+    #[test]
+    fn the_newest_row_of_an_addon_decides_across_spellings() {
+        let s = Store::open_in_memory().unwrap();
+        let row = |url: &str, at: i64, deleted: bool| AddonRow {
+            transport_url: url.into(),
+            position: 0,
+            enabled: true,
+            updated_at: at,
+            deleted,
+        };
+        let changes = s
+            .apply_addons(&[
+                row("https://x.example/manifest.json/", 5, false),
+                row("https://x.example/manifest.json", 6, true),
+            ])
+            .unwrap();
+        assert!(changes.install.is_empty());
+    }
+
+    /// A row synced under another spelling is retired on the server: removing the add-on
+    /// here (under the normal spelling) would otherwise leave it live there, and a new device
+    /// would install it again.
+    #[test]
+    fn an_addon_synced_under_another_spelling_is_retired() {
+        let s = Store::open_in_memory().unwrap();
+        s.apply_addons(&[AddonRow {
+            transport_url: "https://x.example/manifest.json/".into(),
+            position: 0,
+            enabled: true,
+            updated_at: 5,
+            deleted: false,
+        }])
+        .unwrap();
+        let out = s.outbox().unwrap();
+        assert!(
+            out.addons
+                .iter()
+                .any(|r| r.transport_url == "https://x.example/manifest.json/" && r.deleted)
         );
     }
 

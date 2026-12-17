@@ -56,7 +56,7 @@ impl Store {
     /// Record a deletion. Call it before deleting the row: the deletion is dated after the
     /// row's own date even when this device's clock runs behind the one that wrote the row,
     /// or the cloud (last writer wins) would keep the row.
-    fn tombstone(&self, profile: i64, kind: &str, key: &str) -> Result<()> {
+    pub(crate) fn tombstone(&self, profile: i64, kind: &str, key: &str) -> Result<()> {
         let row_at: Option<i64> = match kind {
             "profile" => self
                 .conn

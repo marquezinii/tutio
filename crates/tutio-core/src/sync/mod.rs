@@ -72,15 +72,37 @@ const TABLES: [&str; 6] = [
 
 /// Add-on rows under the address this app stores them by (`…/manifest.json`, see
 /// `addon::normalize_transport_url`): other apps may write `…/manifest.json/` or leave the
-/// manifest name out. An address that can't be read stays as it is.
+/// manifest name out. An address that can't be read stays as it is. Rows that end up under
+/// one address collapse to the newest (a removal wins a tie), in their first order.
 fn normalised_addons(rows: &[AddonRow]) -> Vec<AddonRow> {
-    rows.iter()
-        .map(|r| AddonRow {
-            transport_url: crate::addon::normalize_transport_url(&r.transport_url)
-                .unwrap_or_else(|_| r.transport_url.clone()),
+    let mut out: Vec<AddonRow> = Vec::new();
+    for r in rows {
+        let row = AddonRow {
+            transport_url: normal_spelling(&r.transport_url),
             ..r.clone()
-        })
-        .collect()
+        };
+        match out
+            .iter_mut()
+            .find(|o| o.transport_url == row.transport_url)
+        {
+            Some(o) if (row.updated_at, row.deleted) > (o.updated_at, o.deleted) => *o = row,
+            Some(_) => {}
+            None => out.push(row),
+        }
+    }
+    out
+}
+
+fn normal_spelling(url: &str) -> String {
+    crate::addon::normalize_transport_url(url).unwrap_or_else(|_| url.to_owned())
+}
+
+/// Live rows synced under another spelling than this app's: retired on the server, or
+/// removing the add-on here would leave them live there for new devices to install again.
+fn misspelled_live(rows: &[AddonRow]) -> impl Iterator<Item = &str> {
+    rows.iter()
+        .filter(|r| !r.deleted && normal_spelling(&r.transport_url) != r.transport_url)
+        .map(|r| r.transport_url.as_str())
 }
 
 fn cursor_key(user: &str, table: &str) -> String {
