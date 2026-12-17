@@ -16,22 +16,11 @@ The next release needs one manual step after the apps are published. Delete this
   - Nothing in CI deploys Supabase functions.
   - Everything it needs is already in production: the migration, Resend SMTP and the templates.
 
-Not tied to a release, also waiting for the maintainer (CI deploys none of it):
-
-- **Supabase:** `npx supabase db push` for `20261217000000_cap_per_batch_profile_cascade.sql`
-  (a deleted profile takes all its rows, the cap counts once per batch) and
-  `20261218000000_cap_revives_and_races.sql` (revived rows and concurrent pushes count against
-  the cap), and
-  `npx supabase config push` for `otp_expiry` 900 s. Both are safe for apps already installed.
-- **Supabase, with this round:** `20261219000000_byte_budget_signup_resends.sql` (a byte budget
-  per account next to the row caps; deletion markers keep only their key; `profile_uid` at most
-  64 characters; sign-up resends counted per address) and `otp_length` 8 in `config.jsonc`
-  (same `config push`). Before pushing, check no account is already over a budget:
-  `select user_id, sum(pg_column_size(t.*)) from public.library t group by 1 order by 2 desc limit 5`
-  (and the same for progress, watched, addons, settings, profiles). The new `tutio-signup` works
-  with or without the migration.
-- **Site:** `node site/build.mjs`, then `npx wrangler deploy` in `site/` (Android in the FAQ,
-  HSTS, the script hash in the CSP).
+The rest that waited (the 2026-12-17 to 2026-12-19 migrations, `otp_expiry` 900 s and
+`otp_length` 8, the site) went out by hand on 2026-12-17. The new `tutio-signup` works with
+those migrations and adds a daily ceiling on emails per address, connection, network and
+overall; a CAPTCHA on sign-up would be the lasting answer to someone using those ceilings to
+block an address for a day.
 
 ## The two branches
 
