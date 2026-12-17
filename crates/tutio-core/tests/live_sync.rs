@@ -683,3 +683,121 @@ async fn rows_written_around_a_profile_deletion_go_too() {
     cloud.delete_account(&http, &session).await.expect("delete");
     result
 }
+
+async fn push_profiles(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    names: std::ops::Range<usize>,
+    deleted: bool,
+    updated_at: i64,
+) -> Result<(), String> {
+    let rows: Vec<Value> = names
+        .map(|i| {
+            serde_json::json!({
+                "uid": format!("p{i}"), "name": format!("P{i}"), "position": i,
+                "updated_at": updated_at, "deleted": deleted,
+            })
+        })
+        .collect();
+    let res = http
+        .post(format!("{}/rest/v1/profiles", cloud.url))
+        .header("apikey", &cloud.anon_key)
+        .bearer_auth(&session.access_token)
+        .header("Prefer", "resolution=merge-duplicates,return=minimal")
+        .json(&rows)
+        .send()
+        .await
+        .expect("push");
+    if res.status().is_success() {
+        Ok(())
+    } else {
+        Err(res.text().await.unwrap_or_default())
+    }
+}
+
+async fn live_profiles(http: &reqwest::Client, cloud: &Cloud, session: &Session) -> usize {
+    http.get(format!(
+        "{}/rest/v1/profiles?select=uid&deleted=eq.false",
+        cloud.url
+    ))
+    .header("apikey", &cloud.anon_key)
+    .bearer_auth(&session.access_token)
+    .send()
+    .await
+    .expect("read")
+    .json::<Vec<Value>>()
+    .await
+    .expect("rows")
+    .len()
+}
+
+/// Bringing deleted rows back to life counts against the limit like adding new ones: else an
+/// account could keep a few live rows and many deleted ones, then revive them all.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn reviving_deleted_rows_counts_against_the_cap() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-revive-{n:x}@example.com");
+    let session = new_account(&cloud, &http, &email, &format!("pw-{n:x}-Live")).await;
+    let result = async {
+        // At the limit of 8 live profiles, plus 4 deleted ones.
+        push_profiles(&http, &cloud, &session, 0..8, false, 1)
+            .await
+            .unwrap();
+        push_profiles(&http, &cloud, &session, 8..12, true, 1)
+            .await
+            .unwrap();
+        // Newer than the deletion: a real revive (a tie keeps the deletion).
+        let err = push_profiles(&http, &cloud, &session, 8..12, false, 2)
+            .await
+            .unwrap_err();
+        assert!(err.contains("row limit reached for profiles"), "{err}");
+        assert_eq!(live_profiles(&http, &cloud, &session).await, 8);
+        // Editing live rows at the limit still works.
+        push_profiles(&http, &cloud, &session, 0..8, false, 2)
+            .await
+            .unwrap();
+    }
+    .await;
+    cloud.delete_account(&http, &session).await.expect("delete");
+    result
+}
+
+/// Pushes that each fit but together go past the limit (two devices at once) don't both land.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn concurrent_pushes_stay_under_the_cap() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-race-{n:x}@example.com");
+    let session = new_account(&cloud, &http, &email, &format!("pw-{n:x}-Live")).await;
+    let result = async {
+        for round in 0..5 {
+            let base = round * 100;
+            let pushes = (0..4).map(|k| {
+                push_profiles(
+                    &http,
+                    &cloud,
+                    &session,
+                    base + k * 3..base + k * 3 + 3,
+                    false,
+                    1,
+                )
+            });
+            futures::future::join_all(pushes).await;
+            let live = live_profiles(&http, &cloud, &session).await;
+            assert!(live <= 8, "round {round}: {live} live profiles");
+            // Back to none for the next round.
+            push_profiles(&http, &cloud, &session, base..base + 12, true, 1)
+                .await
+                .unwrap();
+        }
+    }
+    .await;
+    cloud.delete_account(&http, &session).await.expect("delete");
+    result
+}

@@ -20,6 +20,8 @@ Not tied to a release, also waiting for the maintainer (CI deploys none of it):
 
 - **Supabase:** `npx supabase db push` for `20261217000000_cap_per_batch_profile_cascade.sql`
   (a deleted profile takes all its rows, the cap counts once per batch) and
+  `20261218000000_cap_revives_and_races.sql` (revived rows and concurrent pushes count against
+  the cap), and
   `npx supabase config push` for `otp_expiry` 900 s. Both are safe for apps already installed.
 - **Site:** `node site/build.mjs`, then `npx wrangler deploy` in `site/` (Android in the FAQ,
   HSTS, the script hash in the CSP).
