@@ -4,6 +4,8 @@
   // Kept at module level so coming back from a title keeps the query and results; per profile,
   // so the next person doesn't find the last one's search.
   const memo = { profile: 0, query: "", rows: [] as { catalog: CatalogRef; items: MetaPreview[] }[], searched: false, failed: false };
+  // What's popular, shown while the box is empty; read once per run of the app.
+  let trendingCache: MetaPreview[] | null = null;
 </script>
 
 <script lang="ts">
@@ -60,6 +62,21 @@
   $effect(() => {
     input.focus();
     input.select();
+  });
+
+  // The first movie catalog on the home screen (else the first one): its top titles.
+  let trending = $state<MetaPreview[]>(trendingCache ?? []);
+  $effect(() => {
+    if (trendingCache) return;
+    api
+      .board()
+      .then(async (board) => {
+        const c = board.find((x) => x.type === "movie") ?? board[0];
+        if (!c) return;
+        const items = await api.catalog(c);
+        trending = trendingCache = items.filter((m, i) => items.findIndex((x) => x.id === m.id) === i).slice(0, 18);
+      })
+      .catch(() => {});
   });
 
   function onInput() {
@@ -140,6 +157,17 @@
     <p class="muted hint" role="status">{failed ? t("search.failed") : t("search.none", { q: query.trim() })}</p>
   {/if}
 
+  {#if !searched && !busy && !query.trim() && trending.length}
+    <section class="trending" aria-label={t("search.trending")}>
+      <h2>{t("search.trending")}</h2>
+      <div class="poster-grid">
+        {#each trending as meta, i (`${meta.id}:${i}`)}
+          <PosterCard {meta} />
+        {/each}
+      </div>
+    </section>
+  {/if}
+
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="results" onclick={(e) => (e.target as Element).closest?.("a") && remember(query)}>
   {#each rows as r, i (`${r.catalog.transportUrl}|${r.catalog.type}|${r.catalog.id}|${i}`)}
@@ -216,6 +244,9 @@
   }
   section {
     margin-top: 40px;
+  }
+  .trending {
+    margin-top: 34px;
   }
   .recent {
     margin-top: 28px;

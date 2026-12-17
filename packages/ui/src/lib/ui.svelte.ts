@@ -16,6 +16,10 @@ export interface UiPrefs {
   showReleases: boolean;
   /** One row per popular genre (Action, Comedy…). */
   showGenres: boolean;
+  /** A row with the titles saved to the library. */
+  showMyList: boolean;
+  /** Ranked "Top 10" rows with big numbers, from the popular movies and series. */
+  showTop10: boolean;
 }
 
 const DEFAULTS: UiPrefs = {
@@ -25,6 +29,8 @@ const DEFAULTS: UiPrefs = {
   showContinue: true,
   showReleases: true,
   showGenres: true,
+  showMyList: true,
+  showTop10: true,
 };
 
 export const ui = $state<UiPrefs>({ ...DEFAULTS });
@@ -34,11 +40,18 @@ const POSTER_W: Record<PosterSize, string> = {
   medium: "clamp(140px, 11vw, 186px)",
   large: "clamp(170px, 14vw, 236px)",
 };
+// Phones: about three and a half posters across a row, as in the streaming apps.
+const POSTER_W_PHONE: Record<PosterSize, string> = {
+  small: "96px",
+  medium: "112px",
+  large: "132px",
+};
 
 function apply() {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  root.style.setProperty("--poster-w", POSTER_W[ui.posterSize] ?? POSTER_W.medium);
+  const sizes = root.classList.contains("mobile") ? POSTER_W_PHONE : POSTER_W;
+  root.style.setProperty("--poster-w", sizes[ui.posterSize] ?? sizes.medium);
   root.classList.toggle("reduce-motion", ui.reduceMotion);
 }
 

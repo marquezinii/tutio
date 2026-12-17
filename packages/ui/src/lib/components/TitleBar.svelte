@@ -351,6 +351,14 @@
     color: #fff;
   }
   .bar.mobile {
+    transition:
+      background var(--t-med) var(--ease-out),
+      transform var(--t-med) var(--ease-out);
+  }
+  :global(html.bar-hidden) .bar.mobile:not(.bare) {
+    transform: translateY(-100%);
+  }
+  .bar.mobile {
     height: var(--topbar-h);
     padding: var(--safe-top) calc(12px + var(--safe-right)) 0 calc(var(--gutter) + var(--safe-left));
     gap: 4px;

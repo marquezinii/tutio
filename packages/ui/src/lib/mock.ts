@@ -101,7 +101,9 @@ const handlers: Handlers = {
       season: Number(v.season) || 0,
     }));
     const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
-    return { ...normalize(m as unknown as MetaPreview), cast: list(m.cast), director: list(m.director), videos, trailerStreams: [] };
+    const trailers = (Array.isArray(m.trailerStreams) ? m.trailerStreams : []) as Record<string, unknown>[];
+    const trailerStreams = trailers.map((x) => ({ ytId: (x.ytId as string) ?? null, title: (x.title as string) ?? null, sources: [], subtitles: [], behaviorHints: { notWebReady: false } }));
+    return { ...normalize(m as unknown as MetaPreview), cast: list(m.cast), director: list(m.director), videos, trailerStreams };
   },
   open_link: ({ url }) => {
     window.open(url, "_blank", "noopener");

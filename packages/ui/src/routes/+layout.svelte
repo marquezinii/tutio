@@ -22,6 +22,19 @@
   // Only flips at the threshold, so scrolling does not re-render the bar every frame.
   const solid = $derived(scrollY > 24);
 
+  // Phones: the top bar slides away while scrolling down and comes back on the way up, so the
+  // content gets the whole screen (a class on <html>, read by the bar and the home chips).
+  let lastY = 0;
+  $effect(() => {
+    const y = scrollY;
+    if (!isMobile || typeof document === "undefined") return;
+    const root = document.documentElement;
+    if (y < 80 || isPlayer) root.classList.remove("bar-hidden");
+    else if (y > lastY + 6) root.classList.add("bar-hidden");
+    else if (y < lastY - 6) root.classList.remove("bar-hidden");
+    if (Math.abs(y - lastY) > 6 || y < 80) lastY = y;
+  });
+
   let localeReady = $state(false);
   // First launch shows the welcome (sign in, create an account or continue without one).
   let welcome = $state<boolean | null>(null);

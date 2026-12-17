@@ -2,15 +2,17 @@
   import { errorText, formatDate, locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
+  import { trailerLink } from "$lib/trailer";
   import { FINISHED, hasSeasons, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "$lib/episodes";
   import { calm } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "$lib/api";
+  import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { formatTime, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
   import { untrack } from "svelte";
-  import type { LibraryItem, Meta, Progress, Stream, Video, WatchedItem } from "$lib/types";
+  import type { DiscoverCatalog, LibraryItem, Meta, Progress, Stream, Video, WatchedItem } from "$lib/types";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -279,6 +281,35 @@
     }
   }
 
+  const trailer = $derived(trailerLink(meta?.trailerStreams));
+  // Trailers open in YouTube (or the browser): the system app plays them best on every device.
+  function openTrailer() {
+    if (trailer) api.openLink(trailer).catch(() => notify(t("detail.copyFailed")));
+  }
+
+  // "More like this": the same kind of title in its first genre a catalog can filter by,
+  // Cinemeta's popular list first. Loaded once; the row itself waits until it scrolls in.
+  const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
+  let browsable = $state<DiscoverCatalog[]>([]);
+  $effect(() => {
+    api.discoverCatalogs().then((l) => (browsable = l)).catch(() => {});
+  });
+  const similar = $derived.by(() => {
+    if (!meta) return null;
+    const m = meta;
+    const fits = browsable
+      .filter((c) => c.type === m.type && !c.genreRequired)
+      .sort((a, b) => Number(b.transportUrl === CINEMETA && b.id === "top") - Number(a.transportUrl === CINEMETA && a.id === "top"));
+    for (const g of m.genres) {
+      const c = fits.find((x) => x.genres.includes(g));
+      if (c) {
+        const q = new URLSearchParams({ type: c.type, catalog: `${c.transportUrl}|${c.id}`, genre: g });
+        return { catalog: c, genre: g, more: `/discover?${q}` };
+      }
+    }
+    return null;
+  });
+
   /** A plain web address that another player (VLC, mpv…) can open; torrents have none. */
   const webLink = (s: Stream) => (s.url && /^https?:\/\//i.test(s.url) ? s.url : null);
   let toast = $state<string | null>(null);
@@ -349,6 +380,7 @@
         {#if meta.genres.length}<p class="genres">{meta.genres.slice(0, 4).map((g) => genreLabel(g, locale())).join(", ")}</p>{/if}
         {#if meta.description}<p class="desc">{meta.description}</p>{/if}
         <div class="actions">
+          <div class="main-acts">
           {#if resumable}
             <button class="btn primary" onclick={() => resumable && resume(resumable)}>
               <Icon name="tplay" size={18} fill />
@@ -365,16 +397,26 @@
               {t("action.watch")}
             {/if}
           </button>
-          <button class="btn glass" onclick={toggleLibrary} aria-pressed={inLibrary}>
-            <Icon name={inLibrary ? "check" : "plus"} size={18} />
-            {inLibrary ? t("action.inLibrary") : t("action.library")}
-          </button>
-          {#if !isSeries}
-            <button class="btn glass" onclick={() => toggleSeen(meta!.id, meta!.name)} aria-pressed={seen.has(meta.id)}>
-              <Icon name="check" size={18} />
-              {seen.has(meta.id) ? t("action.seen") : t("action.markSeen")}
+          </div>
+          <!-- Desktop: more pill buttons in the same line. Phone: icon-over-label tiles. -->
+          <div class="more-acts">
+            <button class="btn glass" onclick={toggleLibrary} aria-pressed={inLibrary}>
+              <Icon name={inLibrary ? "check" : "plus"} size={18} />
+              <span>{inLibrary ? t("action.inLibrary") : t("action.library")}</span>
             </button>
-          {/if}
+            {#if !isSeries}
+              <button class="btn glass" onclick={() => toggleSeen(meta!.id, meta!.name)} aria-pressed={seen.has(meta.id)}>
+                <Icon name="check" size={18} />
+                <span>{seen.has(meta.id) ? t("action.seen") : t("action.markSeen")}</span>
+              </button>
+            {/if}
+            {#if trailer}
+              <button class="btn glass" onclick={openTrailer}>
+                <Icon name="film" size={18} />
+                <span>{t("detail.trailer")}</span>
+              </button>
+            {/if}
+          </div>
         </div>
         {#if meta.cast.length || meta.director.length}
           <dl class="credits">
@@ -496,6 +538,14 @@
         </div>
       </section>
     </div>
+
+    {#if similar}
+      {#key meta.id}
+        <div class="similar">
+          <CatalogRow catalog={similar.catalog} genre={similar.genre} title={t("detail.moreLike")} note="" more={similar.more} exclude={meta.id} />
+        </div>
+      {/key}
+    {/if}
   </article>
 {/if}
 
@@ -647,6 +697,14 @@
   .actions .btn {
     height: 48px;
     padding: 0 26px;
+  }
+  .main-acts,
+  .more-acts {
+    display: contents;
+  }
+  .similar {
+    margin-top: -12px;
+    padding-bottom: 24px;
   }
   .credits {
     display: grid;
@@ -1078,18 +1136,56 @@
     line-clamp: 4;
   }
   :global(html.mobile) .actions {
-    flex-wrap: wrap;
-    gap: 10px;
+    flex-direction: column;
+    gap: 18px;
     margin-top: 20px;
   }
-  :global(html.mobile) .actions .btn {
-    height: 44px;
-    padding: 0 18px;
+  /* Play (and Resume) take the whole width, one under the other. */
+  :global(html.mobile) .main-acts {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
-  /* The main action takes the whole row; the rest share the next one. */
-  :global(html.mobile) .actions .btn:first-child {
-    flex: 1 0 100%;
+  :global(html.mobile) .main-acts .btn {
+    width: 100%;
+    height: 46px;
     justify-content: center;
+  }
+  /* The rest become a row of icon-over-label tiles, as in the streaming apps. */
+  :global(html.mobile) .more-acts {
+    display: flex;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  :global(html.mobile) .more-acts .btn {
+    flex: 0 1 96px;
+    flex-direction: column;
+    gap: 6px;
+    height: auto;
+    padding: 6px 4px;
+    border-radius: var(--radius-m);
+    background: none;
+    backdrop-filter: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--slate-2);
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
+  :global(html.mobile) .more-acts .btn :global(svg) {
+    width: 24px;
+    height: 24px;
+    color: var(--snow);
+  }
+  :global(html.mobile) .more-acts .btn[aria-pressed="true"] {
+    color: var(--snow);
+  }
+  :global(html.mobile) .more-acts .btn:active {
+    background: rgba(245, 245, 245, 0.1);
+  }
+  :global(html.mobile) .similar {
+    margin-top: 0;
   }
   :global(html.mobile) .below {
     gap: 28px;
@@ -1100,6 +1196,13 @@
   }
   :global(html.mobile) .auto-card {
     flex-wrap: wrap;
+  }
+  :global(html.mobile) .auto-card p {
+    flex: 1 1 calc(100% - 52px);
+  }
+  :global(html.mobile) .auto-card .btn.small {
+    flex: 1 0 100%;
+    height: 40px;
   }
   :global(html.mobile) .stream {
     grid-template-columns: 26px 1fr;

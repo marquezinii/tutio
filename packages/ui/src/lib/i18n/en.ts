@@ -526,6 +526,19 @@ export const en = {
   "addons.configureHint": "Opens the add-on's settings in your browser. Install the new address it gives you here.",
   "home.loadFailed": "Couldn't load your add-ons' catalogs.",
   "discover.loadFailed": "Couldn't load the catalogs to explore.",
+  "home.top10Movies": "Top 10 movies",
+  "home.top10Series": "Top 10 series",
+  "home.rank": "Number {n}: {name}",
+  "home.myList": "Your library",
+  "home.categories": "Categories",
+  "home.browse": "Browse",
+  "detail.trailer": "Trailer",
+  "detail.moreLike": "More like this",
+  "search.trending": "Popular right now",
+  "settings.showMyList": "Show your library row",
+  "settings.showMyListHint": "Titles you saved, right on the home screen.",
+  "settings.showTop10": "Show Top 10 rows",
+  "settings.showTop10Hint": "The ten most popular movies and series, ranked.",
 } as const;
 
 export type MessageKey = keyof typeof en;

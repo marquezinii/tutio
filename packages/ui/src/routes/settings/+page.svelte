@@ -660,6 +660,16 @@
       <span class="row-name">{t("settings.showContinue")}<small>{t("settings.showContinueHint")}</small></span>
     </label>
     <label class="switch spaced">
+      <input type="checkbox" checked={ui.showMyList} onchange={(e) => saveUi({ showMyList: e.currentTarget.checked })} />
+      <span class="track" aria-hidden="true"></span>
+      <span class="row-name">{t("settings.showMyList")}<small>{t("settings.showMyListHint")}</small></span>
+    </label>
+    <label class="switch spaced">
+      <input type="checkbox" checked={ui.showTop10} onchange={(e) => saveUi({ showTop10: e.currentTarget.checked })} />
+      <span class="track" aria-hidden="true"></span>
+      <span class="row-name">{t("settings.showTop10")}<small>{t("settings.showTop10Hint")}</small></span>
+    </label>
+    <label class="switch spaced">
       <input type="checkbox" checked={ui.showReleases} onchange={(e) => saveUi({ showReleases: e.currentTarget.checked })} />
       <span class="track" aria-hidden="true"></span>
       <span class="row-name">{t("settings.showReleases")}<small>{t("settings.showReleasesHint")}</small></span>

@@ -4,9 +4,11 @@
   import { api } from "$lib/api";
   import type { MetaPreview } from "$lib/types";
   import { calm, ui } from "$lib/ui.svelte";
+  import { isMobile } from "$lib/platform";
   import Icon from "./Icon.svelte";
 
-  let { items }: { items: MetaPreview[] } = $props();
+  // `onlibrary`: a title was added to or removed from the library from here.
+  let { items, onlibrary }: { items: MetaPreview[]; onlibrary?: () => void } = $props();
 
   const SLIDE_MS = 9000;
   let index = $state(0);
@@ -56,11 +58,26 @@
     saved = { ...saved, [m.id]: next };
     try {
       await (next ? api.addToLibrary(m) : api.removeFromLibrary(m.id));
+      onlibrary?.();
     } catch {
       saved = { ...saved, [m.id]: !next };
     } finally {
       saving.delete(m.id);
     }
+  }
+
+  // Phones: a sideways swipe moves between titles (vertical moves still scroll the page).
+  let swipe: { x: number; y: number; id: number } | null = null;
+  function swipeStart(e: PointerEvent) {
+    if (e.pointerType === "mouse" || items.length < 2) return;
+    swipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  }
+  function swipeEnd(e: PointerEvent) {
+    if (!swipe || swipe.id !== e.pointerId) return;
+    const dx = e.clientX - swipe.x;
+    const dy = e.clientY - swipe.y;
+    swipe = null;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) go(index + (dx < 0 ? 1 : -1));
   }
 
   const href = (m: MetaPreview) => `/detail/${encodeURIComponent(m.type)}/${encodeURIComponent(m.id)}`;
@@ -71,6 +88,10 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <section
     class="hero"
+    class:mobile={isMobile}
+    onpointerdown={swipeStart}
+    onpointerup={swipeEnd}
+    onpointercancel={() => (swipe = null)}
     aria-roledescription={t("hero.carousel")}
     aria-label={t("hero.label")}
     onmouseenter={() => (paused = true)}
@@ -80,49 +101,55 @@
       if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) paused = document.hidden;
     }}
   >
-    <div class="art" aria-hidden="true">
-      {#each items as m, i (`${m.id}:${i}`)}
-        {#if near(i) && m.background}
-          <img
-            src={m.background}
-            alt=""
-            decoding="async"
-            fetchpriority={i === index ? "high" : "low"}
-            class:show={i === index && loaded[m.id]}
-            onload={() => (loaded = { ...loaded, [m.id]: true })}
-          />
-        {/if}
-      {/each}
-    </div>
-    <div class="shade" aria-hidden="true"></div>
-
-    {#key current.id}
-      <div class="copy">
-        {#if current.logo && !logoFailed[current.id]}
-          <img
-            class="logo"
-            src={current.logo}
-            alt={current.name}
-            onerror={() => (logoFailed = { ...logoFailed, [current.id]: true })}
-          />
-        {:else}
-          <h1 class="fallback-title">{current.name}</h1>
-        {/if}
-        <div class="facts">
-          {#if current.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{current.imdbRating}</span>{/if}
-          {#if year(current)}<span>{year(current)}</span>{/if}
-          {#each current.genres.slice(0, 2) as g, i (`${g}:${i}`)}<span class="genre">{genreLabel(g, locale())}</span>{/each}
-        </div>
-        {#if current.description}<p class="desc">{current.description}</p>{/if}
-        <div class="actions">
-          <a class="btn primary" href={href(current)}><Icon name="tplay" size={18} fill />{t("action.watch")}</a>
-          <button class="btn glass" onclick={() => toggleSaved(current)}>
-            <Icon name={saved[current.id] ? "check" : "plus"} size={18} />
-            {saved[current.id] ? t("action.inLibrary") : t("action.library")}
-          </button>
-        </div>
+    {#if isMobile && current.background}
+      <!-- The artwork's colours, blurred, glow behind the card (static: drawn once per slide). -->
+      <img class="ambient" src={current.background} alt="" aria-hidden="true" decoding="async" />
+    {/if}
+    <div class="stage">
+      <div class="art" aria-hidden="true">
+        {#each items as m, i (`${m.id}:${i}`)}
+          {#if near(i) && m.background}
+            <img
+              src={m.background}
+              alt=""
+              decoding="async"
+              fetchpriority={i === index ? "high" : "low"}
+              class:show={i === index && loaded[m.id]}
+              onload={() => (loaded = { ...loaded, [m.id]: true })}
+            />
+          {/if}
+        {/each}
       </div>
-    {/key}
+      <div class="shade" aria-hidden="true"></div>
+
+      {#key current.id}
+        <div class="copy">
+          {#if current.logo && !logoFailed[current.id]}
+            <img
+              class="logo"
+              src={current.logo}
+              alt={current.name}
+              onerror={() => (logoFailed = { ...logoFailed, [current.id]: true })}
+            />
+          {:else}
+            <h1 class="fallback-title">{current.name}</h1>
+          {/if}
+          <div class="facts">
+            {#if current.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{current.imdbRating}</span>{/if}
+            {#if year(current)}<span>{year(current)}</span>{/if}
+            {#each current.genres.slice(0, 2) as g, i (`${g}:${i}`)}<span class="genre">{genreLabel(g, locale())}</span>{/each}
+          </div>
+          {#if current.description}<p class="desc">{current.description}</p>{/if}
+          <div class="actions">
+            <a class="btn primary" href={href(current)}><Icon name="tplay" size={18} fill />{t("action.watch")}</a>
+            <button class="btn glass" onclick={() => toggleSaved(current)}>
+              <Icon name={saved[current.id] ? "check" : "plus"} size={18} />
+              {saved[current.id] ? t("action.inLibrary") : t("action.library")}
+            </button>
+          </div>
+        </div>
+      {/key}
+    </div>
 
     {#if items.length > 1}
       <div class="dots" class:paused>
@@ -297,36 +324,93 @@
       background: var(--snow);
     }
   }
-  /* Phone: centred poster-style hero, copy at the bottom, dots underneath. */
+  /* Desktop: the stage is only a grouping, the art fills the whole billboard. */
+  .stage {
+    display: contents;
+  }
+  .ambient {
+    display: none;
+  }
+  /* Phone: the title as a rounded card over a glow of its own colours, like the streaming
+     apps; swiping sideways changes title, the dots sit under the card. */
   :global(html.mobile) .hero {
-    height: min(74vh, 620px);
+    height: auto;
+    flex-direction: column;
+    align-items: stretch;
+    padding: calc(var(--topbar-h) + 48px) var(--gutter) 6px;
+    touch-action: pan-y;
+  }
+  :global(html.mobile) .hero.placeholder {
+    height: min(68vh, 560px);
+    margin: calc(var(--topbar-h) + 48px) var(--gutter) 30px;
+    padding: 0;
+    border-radius: var(--radius-l);
+  }
+  :global(html.mobile) .hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(to bottom, rgba(13, 16, 25, 0.25), var(--ink) 94%);
+    pointer-events: none;
+  }
+  .hero.mobile .ambient {
+    display: block;
+    position: absolute;
+    inset: -12%;
+    z-index: -2;
+    width: 124%;
+    height: 124%;
+    object-fit: cover;
+    filter: blur(42px) saturate(150%);
+    opacity: 0.55;
+    transform: translateZ(0);
+    animation: glow var(--t-slow) ease both;
+  }
+  @keyframes glow {
+    from {
+      opacity: 0;
+    }
+  }
+  :global(html.mobile) .stage {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: flex-end;
+    width: min(100%, calc(66vh * 0.75));
+    aspect-ratio: 3 / 4;
+    margin: 0 auto;
+    border-radius: var(--radius-l);
+    overflow: hidden;
+    background: var(--ink-2);
+    box-shadow:
+      0 0 0 1px rgba(245, 245, 245, 0.08),
+      0 24px 50px rgba(0, 0, 0, 0.55);
   }
   :global(html.mobile) .shade {
-    background:
-      linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.72) 30%, transparent 62%),
-      linear-gradient(to bottom, rgba(8, 10, 16, 0.55) 0%, transparent calc(var(--topbar-h) + 40px));
+    background: linear-gradient(to top, rgba(8, 10, 16, 0.94) 0%, rgba(8, 10, 16, 0.55) 34%, transparent 62%);
   }
   :global(html.mobile) .copy {
     width: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 0 var(--gutter) 40px;
+    padding: 0 16px 18px;
     text-align: center;
   }
   :global(html.mobile) .logo {
-    max-width: 72%;
-    max-height: 104px;
+    max-width: 78%;
+    max-height: 92px;
     object-position: center bottom;
   }
   :global(html.mobile) .fallback-title {
-    font-size: 34px;
+    font-size: 32px;
   }
   :global(html.mobile) .facts {
     justify-content: center;
     flex-wrap: nowrap;
     gap: 12px;
-    margin-top: 14px;
+    margin-top: 12px;
     font-size: 13px;
     white-space: nowrap;
   }
@@ -335,21 +419,20 @@
   }
   :global(html.mobile) .actions {
     width: 100%;
-    max-width: 380px;
-    margin-top: 18px;
+    margin-top: 16px;
     gap: 10px;
   }
   :global(html.mobile) .actions .btn {
     flex: 1;
-    height: 44px;
-    padding: 0 14px;
+    height: 42px;
+    padding: 0 12px;
     justify-content: center;
+    font-size: 14.5px;
   }
   :global(html.mobile) .dots {
-    right: auto;
-    left: 50%;
-    bottom: 14px;
-    transform: translateX(-50%);
+    position: static;
+    justify-content: center;
+    margin-top: 14px;
     gap: 6px;
   }
 </style>

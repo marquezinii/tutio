@@ -170,6 +170,19 @@
     opacity: 1;
     transform: scale(1);
   }
+  /* Touch screens: always there (no hover to reveal it), smaller and see-through. */
+  @media (hover: none) {
+    .play {
+      width: 42px;
+      height: 42px;
+      margin: -28px 0 0 -21px;
+      color: var(--snow);
+      background: rgba(13, 16, 25, 0.5);
+      box-shadow: inset 0 0 0 1.5px rgba(245, 245, 245, 0.85);
+      opacity: 1;
+      transform: none;
+    }
+  }
   .meta {
     position: absolute;
     left: 14px;
@@ -195,6 +208,19 @@
     font-weight: 650;
     color: var(--snow);
     margin-right: 10px;
+  }
+  :global(html.mobile) .title {
+    font-size: 14px;
+  }
+  :global(html.mobile) .meta {
+    left: 10px;
+    right: 10px;
+    bottom: 15px;
+  }
+  :global(html.mobile) .bar {
+    left: 10px;
+    right: 10px;
+    bottom: 7px;
   }
   .bar {
     position: absolute;

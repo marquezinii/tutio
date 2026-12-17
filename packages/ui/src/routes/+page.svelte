@@ -12,8 +12,10 @@
   import Hero from "$lib/components/Hero.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import ResumeCard from "$lib/components/ResumeCard.svelte";
+  import PosterCard from "$lib/components/PosterCard.svelte";
   import Shelf from "$lib/components/Shelf.svelte";
-  import type { CatalogRef, DiscoverCatalog, MetaPreview, Progress } from "$lib/types";
+  import { isMobile } from "$lib/platform";
+  import type { CatalogRef, DiscoverCatalog, LibraryItem, MetaPreview, Progress } from "$lib/types";
   import { ui } from "$lib/ui.svelte";
 
   let catalogs = $state<CatalogRef[] | null>(null);
@@ -24,7 +26,7 @@
   const rows = $derived(buildRows(catalogs ?? [], discovered));
   const year = String(new Date().getFullYear());
 
-  type Row = { key: string; catalog: CatalogRef; genre?: string; title?: string; note?: string; more?: string };
+  type Row = { key: string; catalog: CatalogRef; genre?: string; title?: string; note?: string; more?: string; ranked?: boolean };
 
   /** The Explore page opened on this catalog (and genre or year), for a row's "See all". */
   function exploreLink(c: CatalogRef, genre?: string): string {
@@ -45,9 +47,9 @@
     const out: Row[] = [];
     const find = (type: string, id: string) => discover.find((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
     const visible = (type: string, id: string) => board.some((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
-    const add = (c: DiscoverCatalog | undefined, title: string, genre?: string, note = "") => {
+    const add = (c: DiscoverCatalog | undefined, title: string, genre?: string, note = "", ranked = false) => {
       if (c && (!genre || c.genres.includes(genre)))
-        out.push({ key: `${c.type}|${c.id}|${genre ?? ""}`, catalog: c, genre, title, note, more: exploreLink(c, genre) });
+        out.push({ key: `${c.type}|${c.id}|${genre ?? ""}${ranked ? "|top10" : ""}`, catalog: c, genre, title, note, more: exploreLink(c, genre), ranked });
     };
     let cinemetaDone = false;
     for (const c of board) {
@@ -59,9 +61,12 @@
       }
       if (cinemetaDone) continue;
       cinemetaDone = true;
+      // Like the streaming services: a ranked "Top 10" after the first row of each kind.
       if (ui.showReleases) add(find("movie", "year"), t("home.newMovies", { year }), year);
+      if (ui.showTop10 && visible("movie", "top")) add(find("movie", "top"), t("home.top10Movies"), undefined, "", true);
       if (visible("movie", "top")) add(find("movie", "top"), t("home.popularMovies"));
       if (ui.showReleases) add(find("series", "year"), t("home.newSeries", { year }), year);
+      if (ui.showTop10 && visible("series", "top")) add(find("series", "top"), t("home.top10Series"), undefined, "", true);
       if (visible("series", "top")) add(find("series", "top"), t("home.popularSeries"));
       if (visible("movie", "imdbRating")) add(find("movie", "imdbRating"), t("home.topMovies"));
       if (visible("series", "imdbRating")) add(find("series", "imdbRating"), t("home.topSeries"));
@@ -73,8 +78,19 @@
     return out;
   }
   let resume = $state<Progress[]>([]);
+  // The library as a row of posters, newest first.
+  let saved = $state<LibraryItem[]>([]);
+  const savedMetas = $derived(
+    saved.map((i): MetaPreview => ({ id: i.metaId, type: i.metaType, name: i.name, poster: i.poster, genres: [] })),
+  );
   let featured = $state<MetaPreview[]>([]);
   let importHint = $state(false);
+  let pageY = $state(0);
+
+  const newestFirst = (l: LibraryItem[]) => [...l].sort((a, b) => b.addedAt - a.addedAt).slice(0, 30);
+  function refreshSaved() {
+    api.library().then((l) => (saved = newestFirst(l))).catch(() => {});
+  }
 
   // Loads overlap (first launch installs add-ons, sync lands): only the newest one shows.
   let loadSeq = 0;
@@ -82,11 +98,12 @@
   let boardFailed = $state(false);
   async function load() {
     const mine = ++loadSeq;
-    const [all, cw, home, discover] = await Promise.all([
+    const [all, cw, home, discover, lib] = await Promise.all([
       api.board().catch(() => null),
       api.continueWatching().catch(() => [] as Progress[]),
       api.homePrefs().catch(() => ({ hidden: [] as string[] })),
       api.discoverCatalogs().catch(() => [] as DiscoverCatalog[]),
+      api.library().catch(() => [] as LibraryItem[]),
     ]);
     if (mine !== loadSeq) return;
     boardFailed = all === null;
@@ -97,6 +114,7 @@
     offered = all.length;
     discovered = discover;
     resume = cw;
+    saved = newestFirst(lib);
     // The hero shows the top of the first catalog that has wide artwork.
     for (const c of board.slice(0, 3)) {
       const items = await api.catalog(c).catch(() => [] as MetaPreview[]);
@@ -143,6 +161,8 @@
   });
 </script>
 
+<svelte:window bind:scrollY={pageY} />
+
 {#if boardFailed && catalogs === null}
   <div class="welcome">
     <h1>{t("home.loadFailed")}</h1>
@@ -159,7 +179,15 @@
     </div>
   </div>
 {:else}
-  <Hero items={featured} />
+  {#if isMobile}
+    <!-- Phone: quick ways into the catalog right under the top bar, as the streaming apps do. -->
+    <nav class="chips" class:solid={pageY > 24} aria-label={t("home.browse")}>
+      <a class="chip" href="/discover?type=movie">{t("type.movie")}</a>
+      <a class="chip" href="/discover?type=series">{t("type.series")}</a>
+      <a class="chip" href="/discover">{t("home.categories")}<Icon name="right" size={14} /></a>
+    </nav>
+  {/if}
+  <Hero items={featured} onlibrary={refreshSaved} />
 
   <div class="rows">
     {#if catalogs !== null && catalogs.length === 0}
@@ -183,8 +211,16 @@
       </Shelf>
     {/if}
 
+    {#if savedMetas.length && ui.showMyList}
+      <Shelf title={t("home.myList")} more="/library">
+        {#each savedMetas as meta (meta.id)}
+          <PosterCard {meta} />
+        {/each}
+      </Shelf>
+    {/if}
+
     {#each rows as row, i (`${row.key}:${i}`)}
-      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} />
+      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} />
     {/each}
   </div>
 {/if}
@@ -204,7 +240,7 @@
     padding-bottom: 48px;
   }
   :global(html.mobile) .rows {
-    margin-top: 8px;
+    margin-top: 22px;
     padding-bottom: 24px;
   }
   .hint {
@@ -226,6 +262,80 @@
   .hint span {
     color: var(--slate-2);
     font-size: 13.5px;
+  }
+  /* Phone: one compact line, so the rows stay in view. */
+  :global(html.mobile) .hint {
+    gap: 8px;
+    margin-bottom: 26px;
+    padding: 10px 6px 10px 14px;
+    border-radius: var(--radius-m);
+  }
+  :global(html.mobile) .hint span {
+    display: none;
+  }
+  :global(html.mobile) .hint b {
+    font-size: 13.5px;
+    line-height: 1.3;
+  }
+  :global(html.mobile) .hint .btn {
+    height: 34px;
+    padding: 0 14px;
+    font-size: 13.5px;
+  }
+  .chips {
+    position: fixed;
+    top: var(--topbar-h);
+    left: 0;
+    right: 0;
+    z-index: 45;
+    display: flex;
+    gap: 8px;
+    padding: 4px calc(var(--gutter) + var(--safe-right)) 10px calc(var(--gutter) + var(--safe-left));
+    transition: transform var(--t-med) var(--ease-out), opacity var(--t-med);
+  }
+  /* Hidden together with the top bar while scrolling down. */
+  :global(html.bar-hidden) .chips {
+    transform: translateY(calc(-1 * var(--topbar-h) - 48px));
+    opacity: 0;
+  }
+  /* Scrolled: the same material as the top bar, so the two read as one header. */
+  .chips::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: rgba(13, 16, 25, 0.78);
+    backdrop-filter: blur(22px) saturate(170%);
+    opacity: 0;
+    transition: opacity var(--t-med) var(--ease-out);
+  }
+  .chips.solid::before {
+    opacity: 1;
+  }
+  .chips.solid .chip {
+    background: transparent;
+    backdrop-filter: none;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(245, 245, 245, 0.4);
+    background: rgba(13, 16, 25, 0.35);
+    backdrop-filter: blur(12px);
+    font-size: 13.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    transition:
+      background var(--t-fast),
+      transform var(--t-fast) var(--ease-out);
+  }
+  .chip:active {
+    transform: scale(0.95);
+    background: rgba(245, 245, 245, 0.16);
   }
   .welcome {
     height: 100vh;

@@ -44,6 +44,17 @@ release is published; each GitHub release also lists every commit.
 - Removing Cinemeta now sticks; re-adding a title removed on another device is no longer lost.
 - Importing from Stremio brings Continue watching for titles that weren't in the library.
 
+### Look and feel
+- Home: "Top 10 movies" and "Top 10 series" rows with big rank numbers, and a row with the
+  titles in your library. Both can be turned off in Settings › Home screen.
+- Title pages: a Trailer button (opens on YouTube) and a "More like this" row.
+- Search: popular titles show while the search box is empty.
+- Hovering a poster on the computer shows its rating and year.
+- Android: the home highlight is a card you swipe sideways, with Movies, Series and
+  Categories shortcuts under the top bar; the top bar hides while you scroll down; title pages
+  have a full-width Play button with Library, Seen and Trailer underneath; posters are smaller,
+  so more fit across a row; the play button on Continue watching is always visible.
+
 ### Add-ons and browsing
 - A reconfigured add-on (new key) replaces the old one instead of showing twice.
 - One slow or broken add-on no longer holds up a title page or search.
