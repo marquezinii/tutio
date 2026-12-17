@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { FINISHED, hasSeasons, nextEpisode, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "./episodes";
+import type { Video } from "./types";
+
+const ep = (season: number | null, episode: number | null): Video => ({ id: `tt1:${season}:${episode}`, season, episode });
+
+describe("episodes", () => {
+  it("next_episode_crosses_seasons", () => {
+    const videos = [ep(2, 1), ep(1, 2), ep(1, 1)];
+    expect(nextEpisode(videos, "tt1:1:2")?.id).toBe("tt1:2:1");
+    expect(nextEpisode(videos, "tt1:1:1")?.id).toBe("tt1:1:2");
+  });
+
+  it("specials_come_last", () => {
+    const videos = [ep(0, 1), ep(2, 1), ep(null, 3), ep(1, 1)];
+    expect(sortEpisodes(videos).map((v) => v.id)).toEqual(["tt1:1:1", "tt1:2:1", "tt1:0:1", "tt1:null:3"]);
+    // An extra is never "next": the series' last episode leads nowhere.
+    expect(nextEpisode(videos, "tt1:2:1")).toBeUndefined();
+  });
+
+  it("last_episode_has_no_next", () => {
+    expect(nextEpisode([ep(1, 1), ep(1, 2)], "tt1:1:2")).toBeUndefined();
+    expect(nextEpisode([ep(1, 1)], "unknown")).toBeUndefined();
+    expect(FINISHED).toBe(0.92);
+  });
+
+  // Some anime add-ons list episodes without seasons (kitsu ids): they still follow each other.
+  it("episodes_without_seasons_still_have_a_next", () => {
+    const kitsu = (n: number): Video => ({ id: `kitsu:42:${n}`, episode: n });
+    const videos = [kitsu(3), kitsu(1), kitsu(2)];
+    expect(nextEpisode(videos, "kitsu:42:1")?.id).toBe("kitsu:42:2");
+    expect(nextEpisode(videos, "kitsu:42:3")).toBeUndefined();
+    expect(resumeEpisode(videos, new Set(["kitsu:42:1"]))?.id).toBe("kitsu:42:2");
+  });
+
+  // Where the title page's Watch starts: after the last seen episode, skipping seen ones.
+  it("resume_starts_after_the_last_seen_episode", () => {
+    const videos = [ep(1, 1), ep(1, 2), ep(1, 3), ep(2, 1), ep(0, 1)];
+    expect(resumeEpisode(videos, new Set())?.id).toBe("tt1:1:1");
+    // Season 1 episode 3 marked, an early one never was: no going back to the start.
+    expect(resumeEpisode(videos, new Set(["tt1:1:3"]))?.id).toBe("tt1:2:1");
+    // A gap after the current one is skipped.
+    expect(resumeEpisode(videos, new Set(["tt1:1:1", "tt1:1:2"]))?.id).toBe("tt1:1:3");
+    // Everything seen: start over at S1 E1, not at the extra.
+    expect(resumeEpisode(videos, new Set(["tt1:1:1", "tt1:1:2", "tt1:1:3", "tt1:2:1"]))?.id).toBe("tt1:1:1");
+    expect(resumeEpisode([], new Set())).toBeUndefined();
+  });
+
+  // Add-ons that list the newest episode first: the season still reads E1, E2, E3.
+  it("a_season_is_in_episode_order", () => {
+    const videos = [ep(1, 3), ep(2, 1), ep(1, 1), ep(1, 2)];
+    expect(seasonEpisodes(videos, 1).map((v) => v.id)).toEqual(["tt1:1:1", "tt1:1:2", "tt1:1:3"]);
+    expect(seasonEpisodes(videos, 2).map((v) => v.id)).toEqual(["tt1:2:1"]);
+    expect(seasonEpisodes(videos, null)).toEqual([]);
+  });
+
+  it("series_without_seasons_have_no_extras", () => {
+    const kitsu = (n: number): Video => ({ id: `kitsu:42:${n}`, episode: n });
+    expect(hasSeasons([kitsu(2), kitsu(1)])).toBe(false);
+    expect(seriesEpisodes([kitsu(2), kitsu(1)]).map((v) => v.id)).toEqual(["kitsu:42:1", "kitsu:42:2"]);
+    expect(hasSeasons([ep(0, 1), ep(1, 1)])).toBe(true);
+    // With seasons, extras stay out of the series' own episodes.
+    expect(seriesEpisodes([ep(0, 1), ep(1, 1)]).map((v) => v.id)).toEqual(["tt1:1:1"]);
+  });
+});

@@ -11,12 +11,20 @@ on:
     branches: [main, dev]
   pull_request:
 
+# A newer commit on a pull request replaces the older run. Pushes never cancel each other:
+# each run only checks what its own push changed, so a cancelled one would leave its changes
+# unchecked (and Release waits for CI on the commit it ships). The branch is part of the key:
+# the same commit pushed to `dev` after a release must not cancel its run on `main`.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+
+# Read-only by default; a job that needs more says so.
+permissions:
+  contents: read
 
 jobs:
   changes:
@@ -24,21 +32,39 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
+    # On main every push may become a release, which only checks that this run succeeded:
+    # there every job runs, so no app ships code a skipped job never checked.
     outputs:
-      core: ${{ steps.filter.outputs.core }}
-      ui: ${{ steps.filter.outputs.ui }}
-      desktop: ${{ steps.filter.outputs.desktop }}
-      android: ${{ steps.filter.outputs.android }}
-      tooling: ${{ steps.filter.outputs.tooling }}
+      core: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      ui: ${{ steps.filter.outputs.ui == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      desktop: ${{ steps.filter.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      android: ${{ steps.filter.outputs.android == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      tooling: ${{ steps.filter.outputs.tooling == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dorny/paths-filter@v3
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         with:
           filters: |
             tooling:
               - scripts/**
               - .github/**
+              - site/**
+              # Command lists and the capabilities that allow them (commands.test.mjs).
+              - crates/tutio-shell/src/lib.rs
+              - apps/*/src-tauri/src/lib.rs
+              - apps/*/src-tauri/capabilities/**
+              - packages/ui/src/lib/commands.ts
+              # The updater key, checked against its pin by verify-minisign.test.mjs.
+              - apps/desktop/src-tauri/tauri.conf.json
+              # What THIRD_PARTY_NOTICES.md is generated from.
+              - THIRD_PARTY_NOTICES.md
+              - Cargo.lock
+              - pnpm-lock.yaml
+              - packages/ui/package.json
+              - apps/android/src-tauri/gen/android/app/build.gradle.kts
             shared: &shared
               - Cargo.toml
               - Cargo.lock
@@ -59,7 +85,9 @@ jobs:
               - *shared
               - crates/**
               - packages/ui/**
+              - package.json
               - pnpm-lock.yaml
+              - pnpm-workspace.yaml
               - apps/desktop/**
               - assets/app-icons/**
               - scripts/fetch-libmpv.ps1
@@ -69,8 +97,11 @@ jobs:
               - crates/tutio-stream/**
               - crates/tutio-shell/**
               - packages/ui/**
+              - package.json
               - pnpm-lock.yaml
+              - pnpm-workspace.yaml
               - apps/android/**
+              - assets/app-icons/**
 
   tooling:
     name: Release scripts
@@ -78,8 +109,32 @@ jobs:
     if: needs.changes.outputs.tooling == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - run: node --test scripts/release-plan.test.mjs
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: node --test "scripts/*.test.mjs"
+      - run: node site/build.mjs
+      # The notices list every crate and package the apps ship: regenerated, they must match.
+      - name: Rust (stable, through the runner's rustup)
+        run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/third-party-notices.mjs --check
+      # actionlint at a fixed version, checked against its published SHA-256 before it runs.
+      - name: actionlint
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          file="actionlint_${VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$file" "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/$file"
+          echo "$SHA256  $RUNNER_TEMP/$file" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
 
   core:
     name: Core crates (Linux)
@@ -87,11 +142,12 @@ jobs:
     if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+          persist-credentials: false
+      - name: Rust (stable, through the runner's rustup)
+        run: rustup toolchain install stable --profile minimal --no-self-update -c clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy -p tutio-core -p tutio-stream -p tutio-player --all-targets -- -D warnings
       - run: cargo test -p tutio-core -p tutio-stream -p tutio-player
@@ -102,15 +158,28 @@ jobs:
     if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @tutio/ui check
+      - run: node --test scripts/i18n.test.mjs
+      - run: pnpm --filter @tutio/ui test
       - run: pnpm --filter @tutio/ui build
+      # Smoke flows in a real browser against the mock backend (packages/ui/e2e).
+      - run: pnpm --filter @tutio/ui exec playwright install --with-deps chromium
+      - run: pnpm --filter @tutio/ui e2e
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: e2e-traces
+          path: packages/ui/test-results
+          retention-days: 7
 
   desktop:
     name: Desktop app (Windows)
@@ -118,13 +187,14 @@ jobs:
     if: needs.changes.outputs.desktop == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+          persist-credentials: false
+      - name: Rust (stable, through the runner's rustup)
+        run: rustup toolchain install stable --profile minimal --no-self-update -c clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: pnpm
@@ -141,7 +211,9 @@ jobs:
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       # A development version: newer than every release so far, older than the next one, so a
       # phone with this build still gets the next public update.
       - id: version
@@ -158,7 +230,19 @@ jobs:
           supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
       # The mpv-to-Media3 translation is plain Rust, tested on the runner itself.
       - run: cargo test -p tutio-android
-      - uses: actions/upload-artifact@v4
+      - run: cargo fmt --all --check
+      # Lint the Android build itself (its own crate and tutio-shell's Android-only code), with
+      # the NDK compilers the APK build used. The UI is already built, which tauri-build needs.
+      - name: Clippy (Android)
+        run: |
+          bin="${{ steps.build.outputs.ndk }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang"
+          export CXX_aarch64_linux_android="$bin/aarch64-linux-android24-clang++"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android24-clang"
+          rustup component add clippy
+          cargo clippy --target aarch64-linux-android -p tutio-android -p tutio-shell --all-targets -- -D warnings
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tutio-android-${{ steps.version.outputs.version }}${{ steps.build.outputs.signed != 'true' && '-unsigned' || '' }}
           path: ${{ steps.build.outputs.apk }}

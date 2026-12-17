@@ -4,14 +4,16 @@
 use std::time::Instant;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tutio_stream::{StreamEngine, TorrentSource};
+use tutio_stream::{FileHint, StreamEngine, TorrentSource};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let magnet = std::env::args().nth(1).expect("usage: probe <magnet>");
     let engine = StreamEngine::start(std::env::temp_dir().join("tutio-probe")).await?;
     let t = Instant::now();
-    let opened = engine.open(&TorrentSource::Magnet(magnet)).await?;
+    let opened = engine
+        .open(&TorrentSource::Magnet(magnet), &FileHint::default())
+        .await?;
     println!(
         "opened in {:?}: {} ({} bytes)",
         t.elapsed(),

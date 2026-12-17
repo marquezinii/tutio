@@ -1,12 +1,16 @@
 <script lang="ts">
-  import { errorText, formatDate, t } from "$lib/i18n/index.svelte";
+  import { errorText, formatDate, locale, t } from "$lib/i18n/index.svelte";
+  import { genreLabel } from "$lib/genres";
+  import { outcome } from "$lib/outcome";
+  import { FINISHED, hasSeasons, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "$lib/episodes";
+  import { calm } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "$lib/api";
   import Icon from "$lib/components/Icon.svelte";
   import { formatTime, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
   import { untrack } from "svelte";
-  import type { LibraryItem, Meta, Progress, Stream, Video } from "$lib/types";
+  import type { LibraryItem, Meta, Progress, Stream, Video, WatchedItem } from "$lib/types";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -36,8 +40,8 @@
     let stale = false;
     api.progress(videoId).then((p) => {
       // Automatic mode can resume even without a saved link (e.g. started on another device).
-      if (!stale && p && (p.stream || sourcePrefs.mode === "auto") && p.durationSecs > 0 && p.positionSecs / p.durationSecs < 0.92) resumable = p;
-    });
+      if (!stale && p && (p.stream || sourcePrefs.mode === "auto") && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
+    }).catch(() => {});
     return () => {
       stale = true;
     };
@@ -46,19 +50,31 @@
   const seasons = $derived(
     meta ? [...new Set(meta.videos.map((v) => v.season ?? 0))].sort((a, b) => (a || 999) - (b || 999)) : [],
   );
-  const episodes = $derived(meta ? meta.videos.filter((v) => (v.season ?? 0) === season) : []);
+  // In episode order: add-ons that list the newest first would make "Watch" start at the end.
+  const episodes = $derived(meta ? seasonEpisodes(meta.videos, season) : []);
+  // Some add-ons (anime) number no seasons: their videos are episodes, not extras or "S0".
+  const seasonless = $derived(!!meta && !hasSeasons(meta.videos));
   const isSeries = $derived(!!meta && meta.videos.length > 0 && type !== "movie");
   const streamCount = $derived(groups.reduce((n, g) => n + g.streams.length, 0));
+  const sourcesFailed = $derived(
+    outcome(groups.map((g) => (g.error ? { status: "err" as const } : { status: "ok" as const, data: g.streams }))) === "failed",
+  );
   const year = $derived(meta?.releaseInfo?.split(/[–-]/)[0]);
-  /** Episode "Watch" starts in automatic mode: the selected one, else the first not yet seen. */
+  /** Episodes in watching order: seasons 1, 2…, extras (season 0) last. */
+  const ordered = $derived(
+    meta
+      ? sortEpisodes(meta.videos)
+      : [],
+  );
+  /** Episode "Watch" starts in automatic mode: the selected one, else where to resume. */
   const nextEpisode = $derived.by(() => {
     if (!meta || !isSeries) return null;
-    if (selected) return selected;
-    const ordered = [...meta.videos].sort(
-      (a, b) => ((a.season || 999) - (b.season || 999)) || ((a.episode ?? 0) - (b.episode ?? 0)),
-    );
-    return ordered.find((v) => !seen.has(v.id)) ?? ordered[0] ?? null;
+    return selected ?? resumeEpisode(meta.videos, seen) ?? null;
   });
+  // The season tab was picked by hand: loading what was watched must not move it.
+  let seasonPicked = false;
+  // After marking an episode, earlier ones still unmarked: offer to mark them too.
+  let earlier = $state<Video[]>([]);
 
   // Bumped on every request so late answers for a previous episode/title are dropped.
   let streamSeq = 0;
@@ -77,25 +93,41 @@
     logoFailed = false;
     streamSeq++;
     loadingStreams = false;
-    api
+    seasonPicked = false;
+    earlier = [];
+    const metaLoad = api
       .meta(t, i)
       .then((m) => {
-        if (stale) return;
+        if (stale) return false;
         meta = m;
         const target = wanted ? m.videos.find((v) => v.id === wanted) : undefined;
         season = target ? (target.season ?? 0) : (seasons.find((s) => s > 0) ?? seasons[0] ?? null);
         if (target) selectEpisode(target);
         else if (!isSeries && untrack(() => showList)) loadStreams(i);
+        return !target;
       })
       .catch((e) => {
         if (!stale) error = String(e);
+        return false;
       });
-    api.library().then((l: LibraryItem[]) => {
-      if (!stale) inLibrary = l.some((x) => x.metaId === i);
-    });
+    api
+      .library()
+      .then((l: LibraryItem[]) => {
+        if (!stale) inLibrary = l.some((x) => x.metaId === i);
+      })
+      .catch(() => {});
     seen = new Set();
-    api.watchedFor(i).then((w) => {
-      if (!stale) seen = new Set(w);
+    const seenLoad = api
+      .watchedFor(i)
+      .then((w) => {
+        if (!stale) seen = new Set(w);
+      })
+      .catch(() => {});
+    // A series opens on the season where the person is, once both answers are in.
+    Promise.all([metaLoad, seenLoad]).then(([free]) => {
+      if (stale || !free || seasonPicked || !isSeries) return;
+      const at = untrack(() => nextEpisode);
+      if (at && seen.size && (at.season ?? 0) > 0) season = at.season ?? 0;
     });
     return () => {
       stale = true;
@@ -150,7 +182,7 @@
       const first = episodes[0] ?? meta.videos[0];
       if (first) selectEpisode(first);
     }
-    sourcesEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+    sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" });
   }
 
   function openManual() {
@@ -158,7 +190,7 @@
     manualOpen = true;
     if (!isSeries) loadStreams(meta.id);
     else if (selected) loadStreams(selected.id);
-    requestAnimationFrame(() => sourcesEl?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    requestAnimationFrame(() => sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" }));
   }
 
   function play(stream: Stream, addonUrl?: string, addonName?: string) {
@@ -170,38 +202,108 @@
 
   async function toggleSeen(itemId: string, name: string) {
     if (!meta) return;
+    const prev = seen;
     const on = !seen.has(itemId);
     const next = new Set(seen);
     if (on) next.add(itemId);
     else next.delete(itemId);
     seen = next;
-    await api.setWatched([{ itemId, metaId: meta.id, metaType: meta.type, name }], on);
+    // Catching up on a series: the episodes before this one were probably seen too.
+    const main = meta ? seriesEpisodes(meta.videos) : [];
+    const at = main.findIndex((v) => v.id === itemId);
+    earlier = on && at > 0 ? main.slice(0, at).filter((v) => !next.has(v.id)) : [];
+    await saveSeen([{ itemId, metaId: meta.id, metaType: meta.type, name }], on, prev);
+  }
+
+  /** Saves seen marks; if that fails, the screen goes back to what is really saved. */
+  async function saveSeen(items: WatchedItem[], on: boolean, prev: Set<string>) {
+    try {
+      await api.setWatched(items, on);
+    } catch (e) {
+      seen = prev;
+      earlier = [];
+      notify(errorText(e));
+    }
+  }
+
+  async function markEarlier() {
+    if (!meta || !earlier.length) return;
+    const list = earlier;
+    const prev = seen;
+    earlier = [];
+    seen = new Set([...seen, ...list.map((v) => v.id)]);
+    await saveSeen(
+      list.map((v) => ({ itemId: v.id, metaId: meta!.id, metaType: meta!.type, name: meta!.name })),
+      true,
+      prev,
+    );
   }
 
   async function toggleSeasonSeen() {
     if (!meta) return;
     const all = episodes.every((v) => seen.has(v.id));
+    const prev = seen;
     const next = new Set(seen);
     for (const v of episodes) {
       if (all) next.delete(v.id);
       else next.add(v.id);
     }
     seen = next;
-    await api.setWatched(
+    // Marking season 3 by hand: seasons 1 and 2 are likely seen too.
+    const first = ordered.findIndex((v) => v.id === episodes[0]?.id);
+    earlier = !all && season && first > 0 ? ordered.slice(0, first).filter((v) => (v.season ?? 0) > 0 && !next.has(v.id)) : [];
+    await saveSeen(
       episodes.map((v) => ({ itemId: v.id, metaId: meta!.id, metaType: meta!.type, name: meta!.name })),
       !all,
+      prev,
     );
   }
 
+  // The button flips at once and goes back if the call fails. Clicks while a call is out are
+  // ignored, so a double click can't send add and remove in a race.
+  let savingLibrary = false;
   async function toggleLibrary() {
-    if (!meta) return;
-    if (inLibrary) await api.removeFromLibrary(meta.id);
-    else await api.addToLibrary(meta);
-    inLibrary = !inLibrary;
+    if (!meta || savingLibrary) return;
+    savingLibrary = true;
+    const m = meta;
+    const next = !inLibrary;
+    inLibrary = next;
+    try {
+      await (next ? api.addToLibrary(m) : api.removeFromLibrary(m.id));
+    } catch (e) {
+      // Not if the page moved on to another title meanwhile.
+      if (meta?.id === m.id) inLibrary = !next;
+      notify(errorText(e));
+    } finally {
+      savingLibrary = false;
+    }
+  }
+
+  /** A plain web address that another player (VLC, mpv…) can open; torrents have none. */
+  const webLink = (s: Stream) => (s.url && /^https?:\/\//i.test(s.url) ? s.url : null);
+  let toast = $state<string | null>(null);
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  function notify(text: string) {
+    toast = text;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast = null), 2500);
+  }
+  async function copyLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      notify(t("detail.linkCopied"));
+    } catch {
+      notify(t("detail.copyFailed"));
+    }
   }
 
   // Addon stream names often pack "Addon\nQuality" in one string; split them for layout.
-  const streamName = (s: Stream) => (s.name ?? (s.infoHash ? "Torrent" : "Link")).split("\n");
+  const streamName = (s: Stream) => (s.name ?? (s.infoHash ? t("detail.torrent") : t("detail.link"))).split("\n");
+  /** "S1 E5", or "Episode 5" when the add-on numbers no seasons. */
+  const epCode = (v: Video) =>
+    seasonless ? t("detail.episode", { n: v.episode ?? "" }) : t("detail.sourcesFor", { s: v.season ?? 0, e: v.episode ?? 0 });
+  const watchLabel = (v: Video) =>
+    seasonless ? t("detail.watchEpisodeOnly", { n: v.episode ?? "" }) : t("detail.watchEpisode", { s: v.season ?? 0, e: v.episode ?? 0 });
   const streamInfo = (s: Stream) => s.description ?? s.title ?? s.behaviorHints.filename ?? "";
   const epDate = (v: Video) => (v.released ? formatDate(v.released, { day: "numeric", month: "short", year: "numeric" }) : "");
 </script>
@@ -244,7 +346,7 @@
           {#if meta.runtime}<span>{meta.runtime}</span>{/if}
           <span class="kind">{typeLabelOne(type)}</span>
         </div>
-        {#if meta.genres.length}<p class="genres">{meta.genres.slice(0, 4).join(", ")}</p>{/if}
+        {#if meta.genres.length}<p class="genres">{meta.genres.slice(0, 4).map((g) => genreLabel(g, locale())).join(", ")}</p>{/if}
         {#if meta.description}<p class="desc">{meta.description}</p>{/if}
         <div class="actions">
           {#if resumable}
@@ -256,9 +358,9 @@
           <button class="btn" class:primary={!resumable} class:glass={!!resumable} onclick={watch}>
             <Icon name="tplay" size={18} fill />
             {#if auto && nextEpisode}
-              {t("detail.watchEpisode", { s: nextEpisode.season ?? 0, e: nextEpisode.episode ?? 0 })}
+              {watchLabel(nextEpisode)}
             {:else if selected}
-              {t("detail.watchEpisode", { s: selected.season ?? 0, e: selected.episode ?? 0 })}
+              {watchLabel(selected)}
             {:else}
               {t("action.watch")}
             {/if}
@@ -287,10 +389,10 @@
       {#if isSeries}
         <section class="episodes" aria-label={t("detail.episodes")}>
           <div class="season-bar">
-          <div class="seasons" role="tablist">
+          <div class="seasons" role="group" aria-label={t("detail.seasons")}>
             {#each seasons as s (s)}
-              <button role="tab" aria-selected={s === season} class:active={s === season} onclick={() => (season = s)}>
-                {s === 0 ? t("detail.extras") : t("detail.season", { n: s })}
+              <button aria-pressed={s === season} class:active={s === season} onclick={() => ((season = s), (seasonPicked = true))}>
+                {s !== 0 ? t("detail.season", { n: s }) : seasonless ? t("detail.episodes") : t("detail.extras")}
               </button>
             {/each}
           </div>
@@ -301,6 +403,13 @@
             </button>
           {/if}
           </div>
+          {#if earlier.length}
+            <div class="earlier" role="status">
+              <p>{earlier.length === 1 ? t("detail.earlierOne") : t("detail.earlierMany", { n: earlier.length })}</p>
+              <button class="btn small" onclick={markEarlier}><Icon name="check" size={16} />{t("detail.markEarlier")}</button>
+              <button class="icon-btn" onclick={() => (earlier = [])} aria-label={t("common.dismiss")}><Icon name="close" size={16} /></button>
+            </div>
+          {/if}
           <ol>
             {#each episodes as v, i (`${v.id}:${i}`)}
               <li class="ep-row" class:seen={seen.has(v.id)}>
@@ -337,7 +446,7 @@
         <div class="sources-inner">
           <h2>
             {t("detail.sources")}
-            {#if selected}<span class="for">{t("detail.sourcesFor", { s: selected.season ?? 0, e: selected.episode ?? 0 })}{selected.title ? `, ${selected.title}` : ""}</span>{/if}
+            {#if selected}<span class="for">{epCode(selected)}{selected.title ? `, ${selected.title}` : ""}</span>{/if}
           </h2>
           {#if !showList}
             <div class="auto-card">
@@ -354,14 +463,22 @@
                 {#if g.error}<p class="hint small">{t("detail.addonFailed", { error: errorText(g.error) })}</p>{/if}
                 {#each g.streams as s, i (i)}
                   {@const name = streamName(s)}
-                  <button class="stream" onclick={() => play(s, g.addonUrl, g.addon)}>
-                    <span class="s-icon"><Icon name={s.infoHash || s.url?.startsWith("magnet:") ? "bolt" : "tplay"} size={16} fill={!s.infoHash} /></span>
-                    <span class="s-name">
-                      <b>{name[0]}</b>
-                      {#if name[1]}<span>{name.slice(1).join(" ")}</span>{/if}
-                    </span>
-                    <span class="s-info">{streamInfo(s)}</span>
-                  </button>
+                  {@const link = webLink(s)}
+                  <div class="stream-row" class:copyable={!!link}>
+                    <button class="stream" onclick={() => play(s, g.addonUrl, g.addon)}>
+                      <span class="s-icon"><Icon name={s.infoHash || s.url?.startsWith("magnet:") ? "bolt" : "tplay"} size={16} fill={!s.infoHash} /></span>
+                      <span class="s-name">
+                        <b>{name[0]}</b>
+                        {#if name[1]}<span>{name.slice(1).join(" ")}</span>{/if}
+                      </span>
+                      <span class="s-info">{streamInfo(s)}</span>
+                    </button>
+                    {#if link}
+                      <button class="icon-btn copy-link" onclick={() => copyLink(link)} aria-label={t("detail.copyLink")} title={t("detail.copyLinkHint")}>
+                        <Icon name="copy" size={16} />
+                      </button>
+                    {/if}
+                  </div>
                 {/each}
               {/if}
             {/each}
@@ -371,7 +488,7 @@
               <div class="stream-ph skeleton"></div>
             {:else if streamCount === 0}
               <div class="empty">
-                <p>{t("detail.noSources")}</p>
+                <p role="status">{sourcesFailed ? t("detail.sourcesFailed") : t("detail.noSources")}</p>
                 <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
               </div>
             {/if}
@@ -381,6 +498,8 @@
     </div>
   </article>
 {/if}
+
+{#if toast}<div class="toast" role="status">{toast}</div>{/if}
 
 <style>
   .state {
@@ -792,8 +911,58 @@
       background var(--t-fast),
       transform var(--t-fast) var(--ease-out);
   }
-  .below:not(.series) .stream {
+  .below:not(.series) .stream-row {
     max-width: 920px;
+  }
+  .stream-row {
+    position: relative;
+  }
+  .stream-row.copyable .stream {
+    padding-right: 52px;
+  }
+  .copy-link {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    width: 34px;
+    height: 34px;
+    transform: translateY(calc(-50% - 3px));
+    color: var(--slate-2);
+    opacity: 0;
+    transition:
+      opacity var(--t-fast),
+      color var(--t-fast);
+  }
+  .stream-row:hover .copy-link,
+  .copy-link:focus-visible {
+    opacity: 1;
+  }
+  .copy-link:hover {
+    color: var(--snow);
+  }
+  @media (hover: none) {
+    .copy-link {
+      opacity: 0.8;
+    }
+  }
+  .earlier {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: -6px 0 14px;
+    padding: 10px 10px 10px 16px;
+    border-radius: var(--radius-m);
+    background: var(--ink-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .earlier p {
+    flex: 1;
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--slate-2);
+  }
+  :global(html.mobile) .earlier {
+    flex-wrap: wrap;
   }
   .stream:hover {
     background: var(--ink-4);

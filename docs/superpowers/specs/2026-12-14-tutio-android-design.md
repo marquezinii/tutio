@@ -1,6 +1,10 @@
 # Tutio Android: documento de design
 
-Data: 2026-12-14 · Status: rascunho para aprovação do Felipe · Alvo: celulares Android (Samsung, Motorola etc.), Android 7+ (SDK 24), arm64 · Pacote: `app.tutio.android`
+Data: 2026-12-14 · Status: implementado e publicado (histórico; o estado atual está em `2026-12-16-diagnostico-proxima-fase-design.md`) · Alvo: celulares Android (Samsung, Motorola etc.), Android 7+ (SDK 24), arm64 · Pacote: `app.tutio.android`
+
+> **Nota (2026-12-16):** o código não seguiu o nome `apps/tutio` deste documento: o desktop ficou em
+> `apps/desktop` e o Android em `apps/android`, com os comandos comuns em `crates/tutio-shell`.
+> A medição de RAM e abertura num celular real continua pendente (fim deste documento).
 
 ## 1. Intenção
 
@@ -12,7 +16,7 @@ Prioridade dada pelo Felipe em 2026-12-14: **Windows e celulares Android agora; 
 a ordem antiga do roadmap (TVs antes de celulares).
 
 O projeto ainda não gera receita. Por isso a distribuição começa pelo caminho **grátis e com pouco trabalho**:
-APK nos releases do GitHub e no tutio.tv, com atualização automática dentro do app. Lojas oficiais (Play Store)
+APK nos releases do GitHub e no tutio.online, com atualização automática dentro do app. Lojas oficiais (Play Store)
 e TVs (Google TV/Android TV, Samsung Tizen, LG webOS e outras) entram depois, quando fizer sentido.
 
 ### Metas mensuráveis
@@ -131,11 +135,11 @@ Só as configurações `account.*` sobem (já é assim no `sync.rs`). As que só
 
 ### 3.4 Distribuição e atualização automática (grátis)
 
-- **Onde baixar:** APK assinado `Tutio_<versão>_arm64.apk` no release do GitHub, botão no tutio.tv
+- **Onde baixar:** APK assinado `Tutio_<versão>_arm64.apk` no release do GitHub, botão no tutio.online
   (worker do site aponta para o último release), compatível com o Obtainium sem configuração extra.
 - **Arquivo de atualização:** cada release publica `latest-android.json` com versão, `versionCode`,
   URL do APK, SHA-256 e notas.
-- **No app:** ao abrir e no máximo a cada 24 h, lê `latest-android.json` (primeiro em tutio.tv quando o
+- **No app:** ao abrir e no máximo a cada 24 h, lê `latest-android.json` (primeiro em tutio.online quando o
   domínio existir, depois no GitHub). Se houver versão maior, mostra o aviso no mesmo estilo do
   `UpdateDialog` do desktop. "Atualizar" baixa o APK para o cache, confere o SHA-256 e abre o instalador
   do Android. Na primeira vez o Android pede para permitir "instalar apps desconhecidos" para o Tutio;
@@ -143,7 +147,7 @@ Só as configurações `account.*` sobem (já é assim no `sync.rs`). As que só
   permissão é só para o Tutio. No Android 7 é a opção geral "Fontes desconhecidas", e o texto da tela
   muda conforme a versão.
 - O Android não permite atualização silenciosa fora de loja: o usuário sempre confirma no instalador.
-- **Site:** o Worker do tutio.tv hoje só serve o feed do Windows (`/latest.json`, `/download`). Ganha
+- **Site:** o Worker do tutio.online hoje só serve o feed do Windows (`/latest.json`, `/download`). Ganha
   `/latest-android.json` e `/download/android`.
 - **Assinatura:** um keystore próprio do Tutio, gerado uma vez, guardado fora do repo, com backup,
   e lido pelo CI de secrets. Perder o keystore obriga todo mundo a desinstalar e reinstalar, então ele
@@ -195,7 +199,7 @@ assinatura para pegar quebra cedo.
 5. Torrent no Android (tutio-stream), com cache limitado.
 6. Atualizador próprio + keystore + job de release.
 7. Medir as metas da seção 1 num aparelho real e ajustar.
-8. Rotas Android no Worker do tutio.tv, botão de download e README.
+8. Rotas Android no Worker do tutio.online, botão de download e README.
 
 ## 7. Depois (TVs e lojas), sem compromisso agora
 

@@ -36,6 +36,20 @@ pub async fn device_insets(app: AppHandle) -> Value {
         .unwrap_or_else(|_| json!({ "top": 0, "bottom": 0 }))
 }
 
+/// Whether the activity is started (on screen). Unknown counts as yes, so sync never stops
+/// for good because of a plugin hiccup.
+pub fn in_foreground(app: &AppHandle) -> BoxFuture<'static, bool> {
+    let handle = app.state::<Handle>().0.clone();
+    Box::pin(async move {
+        handle
+            .run_mobile_plugin_async::<Value>("foreground", json!({}))
+            .await
+            .ok()
+            .and_then(|v| v.get("foreground").and_then(Value::as_bool))
+            .unwrap_or(true)
+    })
+}
+
 pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
     Ok(Arc::new(Player::new(app)?))
 }

@@ -1,0 +1,390 @@
+//! Importing from Nuvio and Stremio, and exporting and restoring backups.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+use tutio_core::import::{self, ImportPreview, ImportedProfile};
+use tutio_core::store::{BACKUP_FORMAT, Backup, MergeCounts};
+
+use super::{CmdResult, err};
+use crate::BoxFuture;
+use crate::state::Shared;
+// ---- import & backup ------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSources {
+    /// Profiles found in a local Nuvio install, if any.
+    nuvio: Option<Vec<ImportPreview>>,
+}
+
+#[tauri::command]
+pub fn import_sources() -> ImportSources {
+    let nuvio = import::nuvio_data_dir()
+        .and_then(|dir| import::read_nuvio(&dir).ok())
+        .map(|ps| ps.iter().map(ImportedProfile::preview).collect());
+    ImportSources { nuvio }
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReport {
+    profiles: Vec<ProfileReport>,
+    addons_added: usize,
+    addons_failed: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileReport {
+    name: String,
+    #[serde(flatten)]
+    counts: MergeCounts,
+}
+
+/// Merge imported profiles. With `separate`, each one lands in a Tutio profile of the
+/// same name (created when missing); otherwise everything goes to the active profile.
+async fn apply_import(
+    state: &Shared<'_>,
+    imported: Vec<ImportedProfile>,
+    separate: bool,
+) -> anyhow::Result<ImportReport> {
+    let mut report = ImportReport::default();
+    let mut urls: Vec<String> = Vec::new();
+    {
+        let store = state.store.lock().unwrap();
+        let active = state.profile();
+        for person in &imported {
+            // `own`: the person's own profile, which also takes their avatar and place in the
+            // list (a backup has them); not the active one standing in for them.
+            let (target, own) = if separate {
+                match store
+                    .profiles()?
+                    .into_iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(&person.data.name))
+                {
+                    Some(p) => (p.id, true),
+                    // A fresh install (one profile, nothing watched, listed or saved): adopt the
+                    // first imported person as the main profile. A profile with a history of
+                    // its own keeps its name, and the person gets a profile of their own.
+                    None if store.is_pristine()? => {
+                        let color = person
+                            .data
+                            .color
+                            .clone()
+                            .unwrap_or_else(|| "#8CA0C8".into());
+                        let avatar = person.data.avatar.clone().or_else(|| {
+                            store
+                                .profiles()
+                                .ok()?
+                                .into_iter()
+                                .find(|p| p.id == active)
+                                .and_then(|p| p.avatar)
+                        });
+                        store.update_profile(
+                            active,
+                            &person.data.name,
+                            &color,
+                            avatar.as_deref(),
+                        )?;
+                        (active, true)
+                    }
+                    None => {
+                        let color = person
+                            .data
+                            .color
+                            .clone()
+                            .unwrap_or_else(|| "#8CA0C8".into());
+                        match store.create_profile(
+                            &person.data.name,
+                            &color,
+                            person.data.avatar.as_deref(),
+                        ) {
+                            Ok(p) => (p.id, true),
+                            // Over the profile limit: merge the rest into the active profile.
+                            Err(_) => (active, false),
+                        }
+                    }
+                }
+            } else {
+                (active, false)
+            };
+            if own {
+                store.restore_profile_look(target, &person.data)?;
+            }
+            let counts = store.merge_profile_data(target, &person.data)?;
+            report.profiles.push(ProfileReport {
+                name: person.data.name.clone(),
+                counts,
+            });
+            for u in &person.addon_urls {
+                if !urls.contains(u) {
+                    urls.push(u.clone());
+                }
+            }
+        }
+    }
+
+    // A locked family setup keeps its addons; the history still comes in.
+    if state.check_addons_editable().is_err() {
+        urls.clear();
+    }
+    let installed: Vec<String> = state
+        .addons
+        .read()
+        .await
+        .iter()
+        .map(|a| a.transport_url.clone())
+        .collect();
+    let wanted: Vec<String> = urls
+        .into_iter()
+        .filter(|u| {
+            let normalized =
+                tutio_core::addon::normalize_transport_url(u).unwrap_or_else(|_| u.clone());
+            !installed.contains(&normalized)
+        })
+        .collect();
+    let fetched = futures::future::join_all(wanted.iter().map(|u| state.client.install(u))).await;
+    for (url, res) in wanted.iter().zip(fetched) {
+        match res {
+            Ok(addon) => {
+                let mut st = state.store.lock().unwrap();
+                st.upsert_addon(&addon)?;
+                // The same add-on under another address (a reconfigured key): the imported one
+                // takes its place, as in Stremio, instead of every list showing it twice.
+                super::addons::retire_older_copies(&mut st, &addon)?;
+                drop(st);
+                report.addons_added += 1;
+            }
+            Err(e) => {
+                tracing::warn!(url = %tutio_core::error::redact(url), error = %e, "imported addon could not be installed");
+                report.addons_failed.push(addon_label(url));
+            }
+        }
+    }
+    state.reload_addons().await?;
+    Ok(report)
+}
+
+/// Host name only: addon URLs often embed personal tokens that must not be shown.
+fn addon_label(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "addon".into())
+}
+
+#[tauri::command]
+pub async fn import_nuvio(
+    app: AppHandle,
+    state: Shared<'_>,
+    separate: bool,
+) -> CmdResult<ImportReport> {
+    let dir = import::nuvio_data_dir().ok_or("nuvio_not_found")?;
+    let imported = import::read_nuvio(&dir).map_err(err)?;
+    let report = apply_import(&state, imported, separate)
+        .await
+        .map_err(err)?;
+    let _ = app.emit("addons-changed", ());
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn import_stremio(
+    app: AppHandle,
+    state: Shared<'_>,
+    email: Option<String>,
+    password: Option<String>,
+    auth_key: Option<String>,
+) -> CmdResult<ImportReport> {
+    let http = state.client.http().clone();
+    let key = match (auth_key.filter(|k| !k.trim().is_empty()), email, password) {
+        (Some(key), _, _) => key.trim().to_owned(),
+        (None, Some(email), Some(password)) => {
+            import::stremio_login(&http, email.trim(), &password)
+                .await
+                .map_err(err)?
+        }
+        _ => return Err("stremio_credentials".into()),
+    };
+    let profile = import::read_stremio(&http, &key).await.map_err(err)?;
+    let report = apply_import(&state, vec![profile], false)
+        .await
+        .map_err(err)?;
+    let _ = app.emit("addons-changed", ());
+    Ok(report)
+}
+
+/// How an app saves a file where the person will find it in their files app, when its
+/// downloads folder isn't such a place: on Android `download_dir()` is the app's own folder,
+/// which no files app shows and which is deleted with the app. An app that needs one manages
+/// it (`app.manage`, Android: `apps/android/src-tauri/src/files.rs`); without one, files go to
+/// the downloads folder. Takes the file name and its contents, answers where the file went as
+/// the person would look for it ("Downloads/…").
+pub struct DownloadSaver(
+    pub fn(AppHandle, String, Vec<u8>) -> BoxFuture<'static, anyhow::Result<String>>,
+);
+
+/// Write a full backup to the Downloads folder and return where it went.
+#[tauri::command]
+pub async fn backup_export(app: AppHandle, state: Shared<'_>) -> CmdResult<String> {
+    let backup = state.store.lock().unwrap().export().map_err(err)?;
+    let name = format!("tutio-backup-{}.json", backup.exported_at);
+    let json = serde_json::to_string_pretty(&backup).map_err(err)?;
+    let saver = app.try_state::<DownloadSaver>().map(|s| s.0);
+    if let Some(save) = saver {
+        match save(app.clone(), name.clone(), json.clone().into_bytes()).await {
+            Ok(place) => return Ok(place),
+            // Older Android has no shared Downloads to write to without a permission: the
+            // app's own folder, as before.
+            Err(e) => tracing::warn!(error = %e, "backup not saved to the shared Downloads"),
+        }
+    }
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .map_err(err)?;
+    let path = dir.join(name);
+    std::fs::write(&path, json).map_err(err)?;
+    Ok(path.display().to_string())
+}
+
+/// How many safety copies of each kind stay in the app's `backups` folder.
+const SAFETY_COPIES: usize = 3;
+
+/// A full backup that Tutio keeps by itself before it removes data (signing out with changes
+/// that never reached the account): `<dir>/<kind>-<unix time>.json`. Only the newest
+/// [`SAFETY_COPIES`] of that kind stay. "Restore backup" reads them like any other.
+pub fn save_safety_copy(dir: &Path, kind: &str, backup: &Backup) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{kind}-{}.json", backup.exported_at));
+    // Written whole and then renamed: a copy cut short must not pass for a good one.
+    let partial = path.with_extension("json.tmp");
+    std::fs::write(&partial, serde_json::to_vec_pretty(backup)?)?;
+    std::fs::rename(&partial, &path)?;
+    prune_safety_copies(dir, kind, SAFETY_COPIES);
+    Ok(path)
+}
+
+fn prune_safety_copies(dir: &Path, kind: &str, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!("{kind}-");
+    let mut copies: Vec<(i64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let stamp = name
+                .strip_prefix(&prefix)?
+                .strip_suffix(".json")?
+                .parse()
+                .ok()?;
+            Some((stamp, e.path()))
+        })
+        .collect();
+    copies.sort_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
+    for (_, path) in copies.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Restore a backup produced by [`backup_export`] (merged, nothing is deleted).
+#[tauri::command]
+pub async fn backup_import(
+    app: AppHandle,
+    state: Shared<'_>,
+    json: String,
+) -> CmdResult<ImportReport> {
+    let backup: Backup = serde_json::from_str(&json).map_err(|e| format!("backup_invalid: {e}"))?;
+    if backup.format != BACKUP_FORMAT {
+        return Err("backup_wrong_format".into());
+    }
+    {
+        // Account-wide choices (the family lock, the main profile) are the main profile's to
+        // restore, as when set by hand.
+        let owner = state.is_owner_profile();
+        let store = state.store.lock().unwrap();
+        for (k, v) in &backup.settings {
+            let account = k.starts_with(tutio_core::sync::ACCOUNT_PREFIX);
+            // `subs.choice.<id>` is keyed by this device's profile ids, which mean other
+            // people on another device.
+            let per_profile = k.starts_with("subs.choice.");
+            if !tutio_core::store::is_device_secret(k) && !per_profile && (owner || !account) {
+                store.set_setting(k, v).map_err(err)?;
+            }
+        }
+    }
+    // Every add-on, switched-off ones too: they get their switch and order back below.
+    let urls: Vec<String> = backup
+        .addons
+        .iter()
+        .map(|a| a.transport_url.clone())
+        .collect();
+    let people = backup
+        .profiles
+        .into_iter()
+        .enumerate()
+        .map(|(i, data)| ImportedProfile {
+            data,
+            addon_urls: if i == 0 { urls.clone() } else { Vec::new() },
+        })
+        .collect();
+    let report = apply_import(&state, people, true).await.map_err(err)?;
+    if state.check_addons_editable().is_ok() {
+        state
+            .store
+            .lock()
+            .unwrap()
+            .restore_addon_choices(&backup.addons)
+            .map_err(err)?;
+        state.reload_addons().await.map_err(err)?;
+    }
+    let _ = app.emit("addons-changed", ());
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_newest_safety_copies_stay() {
+        let dir = std::env::temp_dir().join(format!("tutio-safety-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tutio-backup-1.json"), "{}").unwrap();
+        for stamp in [100, 300, 200, 400] {
+            let backup = Backup {
+                format: BACKUP_FORMAT.into(),
+                version: 1,
+                exported_at: stamp,
+                ..Default::default()
+            };
+            save_safety_copy(&dir, "before-sign-out", &backup).unwrap();
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "before-sign-out-200.json",
+                "before-sign-out-300.json",
+                "before-sign-out-400.json",
+                "tutio-backup-1.json",
+            ]
+        );
+        let back: Backup = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("before-sign-out-400.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(back.exported_at, 400);
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

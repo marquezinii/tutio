@@ -1,46 +1,70 @@
-// tutio.tv: static pages come from ./dist; these routes are live.
+// tutio.online: static pages come from ./dist; these routes are live.
 //   /download             -> the newest Windows installer (always current, no site redeploy per release)
 //   /download/android     -> the newest Android APK
-//   /latest.json          -> the Windows updater feed, so installed apps can update through tutio.tv
+//   /latest.json          -> the Windows updater feed, so installed apps can update through tutio.online
 //   /latest-android.json  -> the Android updater feed
-// All read the feeds GitHub publishes with every release, cached for five minutes.
+// All read the feeds GitHub publishes with every release, cached for five minutes. When GitHub
+// can't be reached the downloads fall back to the releases page instead of failing.
 const LATEST = "https://github.com/marquezinii/tutio/releases/latest/download/";
 const RELEASES = "https://github.com/marquezinii/tutio/releases/latest";
+// Downloads only ever redirect to this project's own release files.
+const OURS = "https://github.com/marquezinii/tutio/releases/download/";
 
 async function feed(ctx, name = "latest.json") {
-  const cache = caches.default;
-  const key = new Request(`https://tutio.tv/__feed/${name}`);
-  let res = await cache.match(key);
-  if (!res) {
-    const upstream = await fetch(LATEST + name, { redirect: "follow", cf: { cacheTtl: 300 } });
-    if (!upstream.ok) return null;
-    res = new Response(await upstream.text(), {
-      headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
-    });
-    ctx.waitUntil(cache.put(key, res.clone()));
+  try {
+    const cache = caches.default;
+    const key = new Request(`https://tutio.online/__feed/${name}`);
+    let res = await cache.match(key);
+    if (!res) {
+      // Only good answers are cached: a 404 or 5xx while a release is being published must
+      // not stick for five minutes.
+      const upstream = await fetch(LATEST + name, {
+        redirect: "follow",
+        cf: { cacheTtlByStatus: { "200-299": 300, "300-599": 0 } },
+      });
+      if (!upstream.ok) return null;
+      const text = await upstream.text();
+      JSON.parse(text); // a half-written or HTML answer is not a feed
+      res = new Response(text, {
+        headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
+      });
+      ctx.waitUntil(cache.put(key, res.clone()));
+    }
+    return res;
+  } catch {
+    return null;
   }
-  return res;
+}
+
+/** Where a feed says its file is, if that is one of this project's release files. */
+async function fileUrl(res, pick) {
+  try {
+    const url = pick(await res.json());
+    return typeof url === "string" && url.startsWith(OURS) ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 export default {
   async fetch(request, env, ctx) {
-    const { pathname } = new URL(request.url);
-    if (pathname === "/latest.json" || pathname === "/latest-android.json") {
-      const res = await feed(ctx, pathname.slice(1));
+    const url = new URL(request.url);
+    // "/download/" and "/download" are the same page.
+    const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : url.pathname;
+    if (path === "/latest.json" || path === "/latest-android.json") {
+      const res = await feed(ctx, path.slice(1));
       if (!res) return new Response("Feed unavailable", { status: 502 });
       const out = new Response(res.body, res);
       out.headers.set("Access-Control-Allow-Origin", "*");
       return out;
     }
-    if (pathname === "/download") {
-      const res = await feed(ctx);
-      const url = res ? (await res.json()).platforms?.["windows-x86_64-nsis"]?.url : null;
-      return Response.redirect(url ?? RELEASES, 302);
-    }
-    if (pathname === "/download/android") {
-      const res = await feed(ctx, "latest-android.json");
-      const url = res ? (await res.json()).url : null;
-      return Response.redirect(url ?? RELEASES, 302);
+    if (path === "/download" || path === "/download/android") {
+      const android = path === "/download/android";
+      const res = await feed(ctx, android ? "latest-android.json" : "latest.json");
+      const target = res
+        ? await fileUrl(res, (f) => (android ? f.url : f.platforms?.["windows-x86_64-nsis"]?.url))
+        : null;
+      return Response.redirect(target ?? RELEASES, 302);
     }
     return env.ASSETS.fetch(request);
   },

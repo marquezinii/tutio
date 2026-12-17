@@ -10,7 +10,7 @@ Where each thing lives and which check covers it: `CONTRIBUTING.md` (table at th
 Short version: `packages/ui` (the one interface), `crates/tutio-core` (add-ons, library,
 sync), `crates/tutio-stream` (torrents), `crates/tutio-shell` (Tauri commands shared by the
 apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/android`, `apps/tv`
-(empty), `site` (tutio.tv Worker), `supabase` (sync backend), `scripts`, `docs`.
+(empty), `site` (tutio.online Worker), `supabase` (sync backend), `scripts`, `docs`.
 
 ## Branches and releases (docs/releasing.md)
 
@@ -28,10 +28,39 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
 ## Checks before committing
 
 - Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`.
-- UI: `pnpm check` (0 errors). Texts go through `t("…")` in all five languages.
-- Scripts or workflows: `node --test scripts/release-plan.test.mjs`, and lint workflows with actionlint when changed.
+  `cargo test --workspace`. On a fresh checkout `--workspace` needs `pwsh
+  scripts/fetch-libmpv.ps1` once and `pnpm --filter @tutio/ui build` (the desktop app embeds
+  `packages/ui/build`). `tests/live_sync.rs` is `#[ignore]`: run it with `-- --ignored` against
+  the local stack (`npx supabase start`) when sync or `supabase/` changes.
+- UI: `pnpm check` (0 errors), `pnpm test:ui` (vitest; tests sit next to the code as `*.test.ts`)
+  and `pnpm --filter @tutio/ui e2e` (Playwright smoke flows over the mock; browsers from
+  `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version). Texts go through `t("…")` in all five languages:
+  `node --test scripts/i18n.test.mjs` (same keys and placeholders everywhere).
+- Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n). Lint workflows
+  with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
+  (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.
+- A dependency added, removed or bumped (Cargo, the UI's pnpm deps, Android Gradle): regenerate
+  `node scripts/third-party-notices.mjs` (CI fails on a stale `THIRD_PARTY_NOTICES.md`).
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
+## Deploys outside CI (ask the maintainer first)
+
+CI only builds and releases the apps. These go out by hand, and only with the maintainer's OK:
+- Supabase migrations and edge functions (`npx supabase db push`, `npx supabase functions deploy
+  …`), with the CLI; the Supabase MCP connector can't see this project. If `npx supabase start`
+  can't pull an image, delete `supabase/.temp/*-version` (linking pins the remote's versions).
+- The site: `node site/build.mjs`, then `npx wrangler deploy` in `site/`.
+- GitHub settings, rulesets and secrets.
+- One-off steps waiting for a release are listed at the top of `docs/releasing.md`.
+
+## Current plan
+
+Diagnosis of the whole project and the phased roadmap:
+`docs/superpowers/specs/2026-12-16-diagnostico-proxima-fase-design.md` (fixed findings carry a
+✔ and their commit). Phase 1 (`plans/2026-12-16-fase-1-fundacoes.md`) and phase 2
+(`plans/2026-12-17-fase-2-testes-estrutura.md`) are done. Phase 3 (TV) is on hold by the
+maintainer's call and needs its own design document first. Manual deploys still waiting are at
+the top of `docs/releasing.md`.
 
 ## Android
 
@@ -44,6 +73,9 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
   Emulator memory numbers are inflated (software GPU) and don't count.
 - `res/xml/network_security_config.xml` must keep allowing http: a dependency
   (rustls-platform-verifier) ships one that forbids it, which breaks http streams and subtitles.
+- More gotchas (debug APK size, stale native libs, test update feed): `apps/android/README.md`.
+- The 2026-12-14 Android spec and plan are history: they say `apps/tutio`, but the code ended up
+  as `apps/desktop` + `apps/android`.
 
 ## Never
 

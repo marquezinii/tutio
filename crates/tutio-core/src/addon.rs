@@ -110,12 +110,24 @@ impl Addon {
             url.push_str(&joined);
         }
         url.push_str(".json");
+        // A configured add-on's query (`?key=...`) goes with every request, at the end.
+        let without_fragment = self.transport_url.split('#').next().unwrap_or_default();
+        if let Some((_, query)) = without_fragment.split_once('?') {
+            url.push('?');
+            url.push_str(query);
+        }
         url
     }
 }
 
+/// The add-on's address without `/manifest.json`, its query and any `#fragment` (an address
+/// saved before fragments were dropped on install would otherwise send every request to
+/// the manifest).
 pub(crate) fn base_url(transport_url: &str) -> &str {
     transport_url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
         .trim_end_matches('/')
         .trim_end_matches("/manifest.json")
         .trim_end_matches('/')
@@ -132,6 +144,9 @@ impl Default for AddonClient {
         Self::new(Duration::from_secs(8))
     }
 }
+
+/// Largest add-on answer read: catalogs, metas and stream lists stay far below this.
+pub const MAX_ADDON_BODY: usize = 16 * 1024 * 1024;
 
 impl AddonClient {
     pub fn new(timeout: Duration) -> Self {
@@ -150,20 +165,34 @@ impl AddonClient {
     }
 
     async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
-        let res = self
+        let mut res = self
             .http
             .get(url)
             .send()
             .await
-            .map_err(|e| Error::Http(url.to_owned(), e))?;
+            .map_err(|e| Error::http(url.to_owned(), e))?;
         let status = res.status();
         if !status.is_success() {
             return Err(Error::Status(url.to_owned(), status.as_u16()));
         }
-        let bytes = res
-            .bytes()
+        // Read by chunks under a ceiling: a huge answer is refused, not read whole.
+        if res
+            .content_length()
+            .is_some_and(|n| n > MAX_ADDON_BODY as u64)
+        {
+            return Err(Error::TooLarge(url.to_owned()));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = res
+            .chunk()
             .await
-            .map_err(|e| Error::Http(url.to_owned(), e))?;
+            .map_err(|e| Error::http(url.to_owned(), e))?
+        {
+            if bytes.len() + chunk.len() > MAX_ADDON_BODY {
+                return Err(Error::TooLarge(url.to_owned()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
     }
 
@@ -186,11 +215,30 @@ impl AddonClient {
         extra: &[(&str, &str)],
     ) -> Result<Vec<MetaPreview>> {
         let url = addon.resource_url("catalog", kind, id, extra);
-        let mut metas = self.get_json::<CatalogResponse>(&url).await?.metas;
-        // Some add-ons list a title twice; the UI shows each once.
-        let mut seen = std::collections::HashSet::new();
-        metas.retain(|m| seen.insert(m.id.clone()));
-        Ok(metas)
+        // Repeats are kept: the next page's `skip` is the number of items the add-on sent, and
+        // counting only the unique ones would ask for (part of) the same page again. Whoever
+        // shows the list drops the repeats.
+        Ok(self.get_json::<CatalogResponse>(&url).await?.metas)
+    }
+
+    /// [`Self::catalog`] with its own time limit, for searches that fan out to many catalogs:
+    /// one slow add-on mustn't hold back every row.
+    pub async fn catalog_within(
+        &self,
+        addon: &Addon,
+        kind: &str,
+        id: &str,
+        extra: &[(&str, &str)],
+        limit: Duration,
+    ) -> Result<Vec<MetaPreview>> {
+        tokio::time::timeout(limit, self.catalog(addon, kind, id, extra))
+            .await
+            .unwrap_or_else(|_| {
+                Err(Error::Invalid(format!(
+                    "{} took too long to answer",
+                    crate::error::redact(&addon.transport_url)
+                )))
+            })
     }
 
     pub async fn meta(&self, addon: &Addon, kind: &str, id: &str) -> Result<Meta> {
@@ -225,12 +273,19 @@ pub fn normalize_transport_url(input: &str) -> Result<String> {
     if let Some(rest) = s.strip_prefix("stremio://") {
         s = format!("https://{rest}");
     }
-    if !s.ends_with("/manifest.json") {
-        s = format!("{}/manifest.json", s.trim_end_matches('/'));
-    }
-    let parsed = url::Url::parse(&s).map_err(|_| Error::InvalidUrl(input.to_owned()))?;
+    let mut parsed = url::Url::parse(&s).map_err(|_| Error::InvalidUrl(input.to_owned()))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(Error::InvalidUrl(input.to_owned()));
+    }
+    // A fragment never reaches the server, and left in place it would end up between the
+    // manifest name and every resource path.
+    parsed.set_fragment(None);
+    // The manifest name goes on the path; a query (?key=...) stays where it is.
+    let path = parsed.path().trim_end_matches('/').to_owned();
+    if path.ends_with("/manifest.json") {
+        parsed.set_path(&path);
+    } else {
+        parsed.set_path(&format!("{path}/manifest.json"));
     }
     Ok(parsed.to_string())
 }
@@ -274,10 +329,55 @@ mod tests {
     }
 
     #[test]
+    fn a_configured_addon_keeps_its_query_on_every_request() {
+        let mut a = addon(
+            r#"{"id":"x","version":"1","name":"X","resources":["stream"],"types":["movie"]}"#,
+        );
+        a.transport_url = normalize_transport_url("https://addon.example/cfg?key=1").unwrap();
+        assert_eq!(a.base_url(), "https://addon.example/cfg");
+        assert_eq!(
+            a.resource_url("stream", "movie", "tt1", &[]),
+            "https://addon.example/cfg/stream/movie/tt1.json?key=1"
+        );
+        assert_eq!(
+            a.resource_url("catalog", "movie", "top", &[("skip", "20")]),
+            "https://addon.example/cfg/catalog/movie/top/skip=20.json?key=1"
+        );
+        // Saved before install dropped fragments: requests still go to the right paths.
+        a.transport_url = "https://addon.example/cfg/manifest.json?key=1#a".into();
+        assert_eq!(
+            a.resource_url("stream", "movie", "tt1", &[]),
+            "https://addon.example/cfg/stream/movie/tt1.json?key=1"
+        );
+        a.transport_url = "https://addon.example/cfg/manifest.json#a".into();
+        assert_eq!(a.base_url(), "https://addon.example/cfg");
+    }
+
+    #[test]
     fn normalizes_transport_urls() {
         assert_eq!(
             normalize_transport_url(" stremio://addon.example/abc/ ").unwrap(),
             "https://addon.example/abc/manifest.json"
+        );
+        assert_eq!(
+            normalize_transport_url("https://addon.example/cfg?key=1").unwrap(),
+            "https://addon.example/cfg/manifest.json?key=1"
+        );
+        assert_eq!(
+            normalize_transport_url("https://addon.example/cfg/manifest.json?key=1").unwrap(),
+            "https://addon.example/cfg/manifest.json?key=1"
+        );
+        assert_eq!(
+            normalize_transport_url("https://addon.example/manifest.json/").unwrap(),
+            "https://addon.example/manifest.json"
+        );
+        assert_eq!(
+            normalize_transport_url("https://x/cfg?key=1#a").unwrap(),
+            "https://x/cfg/manifest.json?key=1"
+        );
+        assert_eq!(
+            normalize_transport_url("https://x/cfg#a").unwrap(),
+            "https://x/cfg/manifest.json"
         );
         assert!(normalize_transport_url("ftp://x/manifest.json").is_err());
         assert!(normalize_transport_url("not a url").is_err());

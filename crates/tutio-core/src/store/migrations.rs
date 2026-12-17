@@ -1,0 +1,450 @@
+//! The database schema, one migration per version, and opening a store (which brings an
+//! older database up to date).
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, TransactionBehavior};
+
+use super::Store;
+use crate::error::Result;
+const MIGRATIONS: &[&str] = &[
+    r#"
+    CREATE TABLE addons (
+        transport_url TEXT PRIMARY KEY,
+        position      INTEGER NOT NULL,
+        manifest      TEXT NOT NULL
+    );
+    CREATE TABLE library (
+        meta_id    TEXT PRIMARY KEY,
+        meta_type  TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        poster     TEXT,
+        added_at   INTEGER NOT NULL
+    );
+    CREATE TABLE progress (
+        video_id      TEXT PRIMARY KEY,
+        meta_id       TEXT NOT NULL,
+        meta_type     TEXT NOT NULL,
+        name          TEXT NOT NULL,
+        poster        TEXT,
+        position_secs REAL NOT NULL,
+        duration_secs REAL NOT NULL,
+        updated_at    INTEGER NOT NULL
+    );
+    CREATE INDEX progress_updated ON progress(updated_at DESC);
+    CREATE TABLE settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+"#,
+    r#"
+    ALTER TABLE progress ADD COLUMN background TEXT;
+"#,
+    // v3: profiles, watched marks, addon toggles and tombstones for future sync.
+    r#"
+    CREATE TABLE profiles (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        uid        TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+        name       TEXT NOT NULL,
+        color      TEXT NOT NULL DEFAULT '#8CA0C8',
+        position   INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );
+    INSERT INTO profiles (id, name, color, position, created_at, updated_at)
+    VALUES (1, 'Principal', '#8CA0C8', 0, strftime('%s','now'), strftime('%s','now'));
+
+    CREATE TABLE library_v3 (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        meta_id    TEXT NOT NULL,
+        meta_type  TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        poster     TEXT,
+        added_at   INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (profile_id, meta_id)
+    );
+    INSERT INTO library_v3 SELECT 1, meta_id, meta_type, name, poster, added_at, added_at FROM library;
+    DROP TABLE library;
+    ALTER TABLE library_v3 RENAME TO library;
+
+    CREATE TABLE progress_v3 (
+        profile_id    INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        video_id      TEXT NOT NULL,
+        meta_id       TEXT NOT NULL,
+        meta_type     TEXT NOT NULL,
+        name          TEXT NOT NULL,
+        poster        TEXT,
+        background    TEXT,
+        position_secs REAL NOT NULL,
+        duration_secs REAL NOT NULL,
+        updated_at    INTEGER NOT NULL,
+        PRIMARY KEY (profile_id, video_id)
+    );
+    INSERT INTO progress_v3
+        SELECT 1, video_id, meta_id, meta_type, name, poster, background,
+               position_secs, duration_secs, updated_at
+        FROM progress;
+    DROP TABLE progress;
+    ALTER TABLE progress_v3 RENAME TO progress;
+    CREATE INDEX progress_updated ON progress(profile_id, updated_at DESC);
+
+    CREATE TABLE watched (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        item_id    TEXT NOT NULL,
+        meta_id    TEXT NOT NULL,
+        meta_type  TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        marked_at  INTEGER NOT NULL,
+        PRIMARY KEY (profile_id, item_id)
+    );
+    CREATE INDEX watched_meta ON watched(profile_id, meta_id);
+
+    CREATE TABLE tombstones (
+        profile_id INTEGER NOT NULL,
+        kind       TEXT NOT NULL,
+        item_key   TEXT NOT NULL,
+        deleted_at INTEGER NOT NULL,
+        PRIMARY KEY (profile_id, kind, item_key)
+    );
+
+    ALTER TABLE addons ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1;
+"#,
+    // v4: built-in avatar per profile.
+    r#"
+    ALTER TABLE profiles ADD COLUMN avatar TEXT;
+"#,
+    // v5: the stream last used for each video, so "continue watching" can resume in one click.
+    r#"
+    ALTER TABLE progress ADD COLUMN stream TEXT;
+"#,
+    // v6: last good addon responses, so the home screen paints instantly at launch.
+    r#"
+    CREATE TABLE cache (
+        key        TEXT PRIMARY KEY,
+        value      TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+    );
+"#,
+    // v7: change tracking for cloud sync. `dirty` = changed locally since the last push.
+    r#"
+    ALTER TABLE profiles   ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE library    ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE progress   ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE watched    ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE tombstones ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE addons     ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE addons     ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+"#,
+    // v8: how each addon's links actually played on this device (automatic source choice).
+    // Local only: it describes this network, not the account.
+    r#"
+    CREATE TABLE source_stats (
+        addon      TEXT PRIMARY KEY,
+        ok         REAL NOT NULL DEFAULT 0,
+        fail       REAL NOT NULL DEFAULT 0,
+        avg_ms     REAL NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+    );
+    -- Account-level settings (`account.*`, e.g. the addon lock) sync to every device.
+    ALTER TABLE settings ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE settings ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;
+"#,
+    // v9: whether the account in the cloud already has this profile. The server takes at most
+    // 8 live profiles, so new ones only go up while there is room.
+    r#"
+    ALTER TABLE profiles ADD COLUMN in_cloud INTEGER NOT NULL DEFAULT 0;
+"#,
+    // v10: "continue watching" looks up each title's latest progress; without this index the
+    // home screen scanned the table once per title.
+    r#"
+    CREATE INDEX progress_meta ON progress(profile_id, meta_id, updated_at);
+"#,
+    // v11: profiles synced before v9 still said they weren't in the cloud, so the first sign-in
+    // steps could drop the account's own default profile. `dirty = 0` is only ever set by a
+    // push or a pull, so those profiles are the account's.
+    r#"
+    UPDATE profiles SET in_cloud = 1 WHERE dirty = 0 AND in_cloud = 0;
+"#,
+    // v12: the shell offers the stock Cinemeta add-on until `defaults.cinemeta` says it was
+    // offered. Copies from before that marker only offered it to an empty install: one that
+    // was used and has no Cinemeta had it removed (perhaps on another device, whose removal
+    // synced without leaving a trace here), so it must not come back by itself.
+    r#"
+    INSERT OR IGNORE INTO settings (key, value)
+    SELECT 'defaults.cinemeta', '1'
+    WHERE EXISTS (SELECT 1 FROM addons)
+       OR EXISTS (SELECT 1 FROM settings WHERE key IN ('defaults.opensubtitles', 'welcome_done'));
+"#,
+];
+
+/// The copy of the database taken before migrating from `version` (see [`back_up_before`]).
+fn backup_path(db: &Path, version: i64) -> PathBuf {
+    let mut name = db.as_os_str().to_owned();
+    name.push(format!(".v{version}.bak"));
+    PathBuf::from(name)
+}
+
+/// Copy an existing database before migrating it, so a migration that goes wrong on someone's
+/// data can be undone by hand. Only the latest copy is kept. Never stops the app from starting:
+/// a copy that fails is logged and the migration goes ahead.
+fn back_up_before(conn: &Connection, db: &Path, version: i64) {
+    let target = backup_path(db, version);
+    let mut partial = target.as_os_str().to_owned();
+    partial.push(".tmp");
+    let partial = PathBuf::from(partial);
+    // VACUUM INTO refuses to write over a file.
+    let _ = std::fs::remove_file(&partial);
+    let copied = conn
+        .execute("VACUUM INTO ?1", [partial.to_string_lossy()])
+        .map_err(|e| e.to_string());
+    if let Err(e) = copied {
+        tracing::warn!(error = %e, "could not copy the database before migrating it");
+        let _ = std::fs::remove_file(&partial);
+        return;
+    }
+    // Older copies go once the new one is complete.
+    if let (Some(dir), Some(stem)) = (db.parent(), db.file_name()) {
+        let stem = stem.to_string_lossy().into_owned();
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let old_copy = name
+                    .strip_prefix(&format!("{stem}.v"))
+                    .and_then(|rest| rest.strip_suffix(".bak"))
+                    .is_some_and(|v| v.parse::<i64>().is_ok());
+                if old_copy {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    if let Err(e) = std::fs::rename(&partial, &target) {
+        tracing::warn!(error = %e, "could not keep the copy of the database");
+        let _ = std::fs::remove_file(&partial);
+    }
+}
+
+impl Store {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        Self::init(conn, Some(path))
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, None)
+    }
+
+    /// Bring the schema up to date. `path` is the database file, for the copy taken before an
+    /// existing database is migrated (`None`: in memory, nothing to copy).
+    fn init(mut conn: Connection, path: Option<&Path>) -> Result<Self> {
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let target = MIGRATIONS.len() as i64;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        // VACUUM can't run inside a transaction, so the copy comes first.
+        if let Some(path) = path
+            && version > 0
+            && version < target
+        {
+            back_up_before(&conn, path, version);
+        }
+        // The version is read again under the write lock: two copies of the app starting at
+        // once would otherwise both see the old version and run the same migrations twice.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        }
+        tx.commit()?;
+        Ok(Self { conn })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::tests::P;
+
+    #[test]
+    fn migrations_are_idempotent_on_reopen() {
+        let dir = std::env::temp_dir().join(format!("tutio-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        Store::open(&path).unwrap().set_setting("k", "v").unwrap();
+        assert_eq!(
+            Store::open(&path).unwrap().setting("k").unwrap().as_deref(),
+            Some("v")
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn v2_databases_migrate_into_the_default_profile() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATIONS[0]).unwrap();
+        conn.execute_batch(MIGRATIONS[1]).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        conn.execute(
+            "INSERT INTO progress VALUES ('tt1', 'tt1', 'movie', 'One', NULL, 5.0, 100.0, 7, NULL)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO library VALUES ('tt2', 'movie', 'Two', NULL, 9)",
+            [],
+        )
+        .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        assert_eq!(s.progress(P, "tt1").unwrap().unwrap().position_secs, 5.0);
+        assert_eq!(s.library(P).unwrap()[0].meta_id, "tt2");
+        assert!(s.addons().unwrap().is_empty());
+    }
+
+    /// A database as an older Tutio left it.
+    fn at_version(conn: &Connection, version: usize) {
+        for sql in &MIGRATIONS[..version] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", version as i64)
+            .unwrap();
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tutio-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn profiles_synced_before_v9_count_as_the_accounts() {
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 10);
+        conn.execute_batch(
+            "UPDATE profiles SET dirty = 0;
+             INSERT INTO profiles (name, created_at, updated_at, dirty) VALUES ('New', 1, 1, 1);",
+        )
+        .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        let in_cloud: Vec<(String, bool)> = s
+            .conn
+            .prepare("SELECT name, in_cloud FROM profiles ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            in_cloud,
+            [("Principal".to_string(), true), ("New".to_string(), false)]
+        );
+    }
+
+    #[test]
+    fn a_used_database_does_not_get_cinemeta_back() {
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 10);
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('welcome_done', '1')",
+            [],
+        )
+        .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        assert_eq!(
+            s.setting("defaults.cinemeta").unwrap().as_deref(),
+            Some("1")
+        );
+
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 10);
+        conn.execute(
+            "INSERT INTO addons (transport_url, position, manifest) VALUES ('https://a', 0, '{}')",
+            [],
+        )
+        .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        assert!(s.setting("defaults.cinemeta").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_new_or_untouched_database_still_gets_cinemeta() {
+        // A first launch offline (nothing installed, the welcome not finished) tries again.
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 10);
+        let s = Store::init(conn, None).unwrap();
+        assert!(s.setting("defaults.cinemeta").unwrap().is_none());
+        let fresh = Store::open_in_memory().unwrap();
+        assert!(fresh.setting("defaults.cinemeta").unwrap().is_none());
+    }
+
+    #[test]
+    fn an_existing_database_is_copied_before_migrating() {
+        let dir = temp_dir("backup");
+        let path = dir.join("t.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            at_version(&conn, 10);
+            conn.execute("INSERT INTO settings (key, value) VALUES ('k', 'v')", [])
+                .unwrap();
+        }
+        std::fs::write(dir.join("t.db.v3.bak"), b"older copy").unwrap();
+        Store::open(&path).unwrap();
+        let copy = dir.join("t.db.v10.bak");
+        assert!(copy.exists(), "copy taken before migrating");
+        assert!(
+            !dir.join("t.db.v3.bak").exists(),
+            "only the latest copy is kept"
+        );
+        let old = Connection::open(&copy).unwrap();
+        let version: i64 = old
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 10, "the copy is the database as it was");
+        let kept: String = old
+            .query_row("SELECT value FROM settings WHERE key = 'k'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "v");
+        drop(old);
+        // Up to date: opening again copies nothing.
+        std::fs::remove_file(&copy).unwrap();
+        Store::open(&path).unwrap();
+        assert!(!copy.exists());
+        // A new database has nothing to copy.
+        Store::open(dir.join("new.db")).unwrap();
+        assert!(!dir.join("new.db.v0.bak").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn two_copies_of_the_app_starting_at_once_migrate_once() {
+        let dir = temp_dir("race");
+        let path = dir.join("t.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        }
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let (path, barrier) = (path.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    Store::open(&path).map(|_| ()).map_err(|e| e.to_string())
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap().unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.profiles().unwrap().len(), 1);
+        drop(s);
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

@@ -16,11 +16,15 @@ New-Item -ItemType Directory -Force -Path $Tmp, $Dest | Out-Null
 $Archive = Join-Path $Tmp $Asset
 
 Write-Host "Downloading $Asset"
-Invoke-WebRequest -Uri "https://github.com/zhongfly/mpv-winbuild/releases/download/$Tag/$Asset" -OutFile $Archive
+# GitHub's download servers sometimes answer 5xx for a moment; retry instead of failing the build.
+Invoke-WebRequest -Uri "https://github.com/zhongfly/mpv-winbuild/releases/download/$Tag/$Asset" -OutFile $Archive `
+  -MaximumRetryCount 5 -RetryIntervalSec 15
 
 $Actual = (Get-FileHash -Algorithm SHA256 $Archive).Hash.ToLower()
 if ($Actual -ne $Sha256) { throw "Checksum mismatch for $Asset (got $Actual)" }
 
 & 7z e $Archive "libmpv-2.dll" "-o$Dest" -y | Out-Null
 if (-not (Test-Path $Dll)) { throw "libmpv-2.dll not found in archive" }
+# Keep the archive's licence texts next to the DLL: everything in lib/ ships with the app.
+& 7z e $Archive "-o$Dest" "-ir!*LICENSE*" "-ir!*COPYING*" -y | Out-Null
 Write-Host "libmpv ready: $Dll"

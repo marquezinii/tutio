@@ -1,30 +1,33 @@
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
   import { api } from "$lib/api";
+  import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
   import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import SyncSection from "$lib/components/SyncSection.svelte";
-  import { LOCALES, errorText, locale, setLocale, t, type Locale } from "$lib/i18n/index.svelte";
+  import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
   import { PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
   import { page } from "$app/state";
+  import { afterNavigate, goto } from "$app/navigation";
   import { isAndroid, isMobile } from "$lib/platform";
-  import { autoUpdateEnabled, checkNow, setAutoUpdate } from "$lib/updater.svelte";
+  import { applyNow, checkNow, refreshUpdates, updates } from "$lib/updater.svelte";
   import { saveUi, ui, type PosterSize } from "$lib/ui.svelte";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
 
   const MAX_PROFILES = 8;
+  // mpv amplifies up to 130 %; Android's player stops at 100 %.
+  const MAX_VOLUME = isAndroid ? 100 : 130;
 
   let version = $state("");
-  let prefs = $state<PlayerPrefs>({});
+  const prefs = playerPrefs;
   let hidden = $state<string[]>([]);
   let catalogs = $state<CatalogRef[]>([]);
   let note = $state<string | null>(null);
   let backupBusy = $state(false);
-  let autoUpdate = $state(true);
-  let checking = $state(false);
+  let applying = $state(false);
   let access = $state<AddonsAccess | null>(null);
   let activeSection = $state("perfis");
 
@@ -99,7 +102,7 @@
 
   async function clearCache() {
     const n = await api.clearCache().catch(() => 0);
-    flash(t("settings.cacheCleared", { n }));
+    flash(tn("settings.cacheCleared", n));
   }
 
   let clearArmed = $state(false);
@@ -110,9 +113,16 @@
       return;
     }
     clearArmed = false;
-    const list = await api.continueWatching().catch(() => []);
-    for (const p of list) await api.removeProgress(p.metaId).catch(() => {});
-    flash(t("settings.continueCleared", { n: list.length }));
+    // The row lists 20 at a time: keep going until it is empty (bounded, in case a removal
+    // keeps failing).
+    let cleared = 0;
+    for (let round = 0; round < 50; round++) {
+      const list = await api.continueWatching().catch(() => []);
+      if (!list.length) break;
+      for (const p of list) await api.removeProgress(p.metaId).catch(() => {});
+      cleared += list.length;
+    }
+    flash(tn("settings.continueCleared", cleared));
   }
 
   // Profile editor: null = closed, 0 = new profile.
@@ -123,41 +133,31 @@
   let profileError = $state<string | null>(null);
   let armed = $state(false);
 
-  // "Add profile" from "who's watching?" opens the editor straight away.
-  let openedNew = false;
+  // "Add profile" from "who's watching?" opens the editor straight away, once: switching or
+  // deleting a profile remounts this page, and a ?new=1 still in the address would open an
+  // empty editor again. So it is read once here and then dropped from the address.
+  let openNew = page.url.searchParams.get("new") === "1";
   $effect(() => {
-    if (!openedNew && page.url.searchParams.get("new") === "1" && session.ready && session.profiles.length < MAX_PROFILES) {
-      openedNew = true;
+    if (openNew && session.ready && session.profiles.length < MAX_PROFILES) {
+      openNew = false;
       edit(null);
     }
+  });
+  afterNavigate(() => {
+    if (!page.url.searchParams.has("new")) return;
+    // A tick later: SvelteKit's own focus reset after a link to #perfis puts back the address
+    // it navigated to, on a timer queued just before this callback.
+    setTimeout(() => goto(page.url.pathname + page.url.hash, { replaceState: true, keepFocus: true, noScroll: true }).catch(() => {}));
   });
 
   $effect(() => {
     getVersion()
       .then((v) => (version = v))
       .catch(() => {});
-    api
-      .playerPrefs()
-      .then(
-        (p) =>
-          (prefs = {
-            hwdec: true,
-            subScale: 1,
-            subColor: "#FFFFFF",
-            subStyle: "outline",
-            subPos: 100,
-            volume: 100,
-            seekStep: 10,
-            autoNext: true,
-            torrents: "allow",
-            maxSizeGb: 0,
-            ...p,
-          }),
-      )
-      .catch(() => {});
+    loadPlayerPrefs().catch(() => {});
     api.homePrefs().then((h) => (hidden = h.hidden ?? [])).catch(() => {});
     api.board().then((b) => (catalogs = b)).catch(() => {});
-    autoUpdateEnabled().then((v) => (autoUpdate = v)).catch(() => {});
+    refreshUpdates();
     api.addonsAccess().then((a) => (access = a)).catch(() => {});
   });
 
@@ -195,8 +195,7 @@
   }
 
   async function savePrefs() {
-    await api.savePlayerPrefs(prefs);
-    flash(t("settings.playerSaved"));
+    if (await savePlayerPrefs()) flash(t("settings.playerSaved"));
   }
 
   const key = (c: CatalogRef) => `${c.transportUrl}|${c.type}|${c.id}`;
@@ -212,19 +211,49 @@
     await setLocale(code);
   }
 
-  async function toggleAutoUpdate() {
-    autoUpdate = !autoUpdate;
-    await setAutoUpdate(autoUpdate);
-  }
+  // Keep the update line current while Settings is open: a download runs, a background look
+  // starts, or the person flips Android's install switch in the system's settings.
+  $effect(() => {
+    const status = updates.status;
+    if (!status?.supported) return;
+    const timer = setInterval(refreshUpdates, status.busy ? 1000 : 5000);
+    return () => clearInterval(timer);
+  });
+
+  const upd = $derived(updates.status);
+  const updateLine = $derived.by(() => {
+    const s = upd;
+    if (!s) return null;
+    if (s.busy === "checking") return t("settings.checking");
+    if (s.busy === "downloading") {
+      return s.progress === null ? t("settings.updateDownloading") : `${t("settings.updateDownloading")} ${s.progress}%`;
+    }
+    if (s.ready) {
+      const version = s.ready;
+      if (s.blocked === "permission") return t("settings.updateNeedsPermission", { version });
+      if (s.blocked === "confirm") return t("settings.updateNeedsConfirm", { version });
+      if (s.blocked === "retry") return t("settings.updateNeedsRetry", { version });
+      if (s.error?.includes("update_install_failed")) return t("settings.updateInstallFailed", { version });
+      return t(isAndroid ? "settings.updateReadyAndroid" : "settings.updateReadyDesktop", { version });
+    }
+    if (s.error?.includes("update_metered")) return t("settings.updateWaitingWifi");
+    if (s.error) return t("settings.updateFailed");
+    if (s.upToDate) return t("settings.upToDate");
+    return null;
+  });
 
   async function checkUpdates() {
-    checking = true;
+    await checkNow().catch(() => flash(t("settings.updateFailed")));
+  }
+
+  async function applyUpdate() {
+    applying = true;
     try {
-      if (!(await checkNow())) flash(t("settings.upToDate"));
+      await applyNow();
     } catch {
-      flash(t("settings.updateFailed"));
+      flash(t("settings.updateApplyFailed"));
     } finally {
-      checking = false;
+      applying = false;
     }
   }
 
@@ -292,7 +321,7 @@
     try {
       const r = await api.importBackup(await file.text());
       await loadProfiles();
-      flash(t("settings.backupRestored", { profiles: r.profiles.length, addons: r.addonsAdded }));
+      flash(t("settings.backupRestored", { profiles: tn("count.profiles", r.profiles.length), addons: tn("count.addons", r.addonsAdded) }));
     } catch (err) {
       flash(errorText(err));
     } finally {
@@ -338,7 +367,7 @@
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           {#if p.id !== session.active}
-            <button class="btn small" onclick={() => switchProfile(p.id)}>{t("settings.useProfile")}</button>
+            <button class="btn small" onclick={() => switchProfile(p.id).catch(() => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
           {/if}
           <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
         </li>
@@ -371,8 +400,9 @@
           {#if draftAvatar === INITIAL_AVATAR}
             <span class="lbl">{t("settings.color")}</span>
             <div class="swatches" role="radiogroup" aria-label={t("settings.color")}>
-              {#each PROFILE_COLORS as c (c)}
-                <button role="radio" aria-checked={draftColor === c} aria-label={c} class:on={draftColor === c} style:background={c} onclick={() => (draftColor = c)}></button>
+              {#each PROFILE_COLORS as c, i (c)}
+                {@const label = t("settings.colorN", { n: i + 1 })}
+                <button role="radio" aria-checked={draftColor === c} aria-label={label} title={label} class:on={draftColor === c} style:background={c} onclick={() => (draftColor = c)}></button>
               {/each}
             </div>
           {/if}
@@ -383,7 +413,7 @@
               {editing === 0 ? t("settings.createProfile") : t("common.save")}
             </button>
             <button class="btn" onclick={() => (editing = null)}>{t("common.cancel")}</button>
-            {#if editingProfile && session.profiles.length > 1}
+            {#if editingProfile && session.profiles.length > 1 && editingProfile.id !== access?.ownerId}
               <button class="btn danger" class:armed onclick={() => removeProfile(editingProfile)}>
                 <Icon name="trash" size={16} />{armed ? t("settings.confirmDelete", { name: editingProfile.name }) : t("settings.deleteProfile")}
               </button>
@@ -486,12 +516,16 @@
         <span class="hint">{t("settings.autoNextHint")}</span>
       </label>
 
-      <span class="grid-label">{t("settings.startFullscreen")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.startFullscreen ?? false} onchange={(e) => setPref("startFullscreen", e.currentTarget.checked)} aria-label={t("settings.startFullscreen")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.startFullscreenHint")}</span>
-      </label>
+      <!-- Android always plays full screen, its player has no volume normaliser, chooses the
+           decoder itself and can't go past 100 %: those options would do nothing there. -->
+      {#if !isAndroid}
+        <span class="grid-label">{t("settings.startFullscreen")}</span>
+        <label class="switch">
+          <input type="checkbox" checked={prefs.startFullscreen ?? false} onchange={(e) => setPref("startFullscreen", e.currentTarget.checked)} aria-label={t("settings.startFullscreen")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.startFullscreenHint")}</span>
+        </label>
+      {/if}
 
       <label for="seekstep">{t("settings.seekStep")}</label>
       <select id="seekstep" class="field select" value={String(prefs.seekStep ?? 10)} onchange={(e) => setPref("seekStep", Number(e.currentTarget.value))}>
@@ -500,23 +534,25 @@
 
       <label for="volume">{t("settings.startVolume")}</label>
       <div class="range">
-        <input id="volume" type="range" min="10" max="130" step="5" bind:value={prefs.volume} onchange={savePrefs} />
-        <span>{prefs.volume ?? 100}%</span>
+        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={prefs.volume} onchange={savePrefs} />
+        <span>{Math.min(prefs.volume ?? 100, MAX_VOLUME)}%</span>
       </div>
 
-      <span class="grid-label">{t("settings.normalize")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.normalize ?? false} onchange={(e) => setPref("normalize", e.currentTarget.checked)} aria-label={t("settings.normalize")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.normalizeHint")}</span>
-      </label>
+      {#if !isAndroid}
+        <span class="grid-label">{t("settings.normalize")}</span>
+        <label class="switch">
+          <input type="checkbox" checked={prefs.normalize ?? false} onchange={(e) => setPref("normalize", e.currentTarget.checked)} aria-label={t("settings.normalize")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.normalizeHint")}</span>
+        </label>
 
-      <span class="grid-label">{t("settings.hwdec")}</span>
-      <label class="switch">
-        <input type="checkbox" bind:checked={prefs.hwdec} onchange={savePrefs} aria-label={t("settings.hwdec")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.hwdecHint")}</span>
-      </label>
+        <span class="grid-label">{t("settings.hwdec")}</span>
+        <label class="switch">
+          <input type="checkbox" bind:checked={prefs.hwdec} onchange={savePrefs} aria-label={t("settings.hwdec")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.hwdecHint")}</span>
+        </label>
+      {/if}
     </div>
   </section>
 
@@ -635,7 +671,7 @@
     </label>
     {#if catalogs.length}
       <ul class="rows">
-        {#each catalogs as c (key(c))}
+        {#each catalogs as c, i (`${key(c)}:${i}`)}
           <li>
             <label class="switch">
               <input type="checkbox" checked={!hidden.includes(key(c))} onchange={() => toggleCatalog(c)} />
@@ -665,18 +701,24 @@
   <section id="atualizacoes">
     <header>
       <h2>{t("settings.updates")}</h2>
+      <p>{t(isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
     </header>
-    <label class="switch">
-      <input type="checkbox" checked={autoUpdate} onchange={toggleAutoUpdate} />
-      <span class="track" aria-hidden="true"></span>
-      <span class="row-name">{t("settings.autoUpdate")}<small>{t("settings.autoUpdateHint")}</small></span>
-    </label>
-    <div class="row top">
-      <button class="btn" onclick={checkUpdates} disabled={checking}>
-        {checking ? t("settings.checking") : t("settings.checkNow")}
-      </button>
+    <div class="row top wrap">
+      {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid)}
+        <button class="btn primary" onclick={applyUpdate} disabled={applying}>
+          {t(upd.blocked === "permission" ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : "settings.updateRestart")}
+        </button>
+      {/if}
+      {#if upd?.supported}
+        <button class="btn" onclick={checkUpdates} disabled={!!upd.busy || applying}>
+          {upd.busy ? t("settings.checking") : t("settings.checkNow")}
+        </button>
+      {/if}
       {#if version}<span class="muted small ver">Tutio {version}</span>{/if}
     </div>
+    {#if upd?.supported && updateLine}
+      <p class="muted small update-line" role="status">{updateLine}</p>
+    {/if}
   </section>
 
   <section id="dados">
@@ -713,12 +755,17 @@
     <header><h2>{t("settings.shortcuts")}</h2></header>
     <dl>
       <dt>{t("shortcut.space")}</dt><dd>{t("shortcut.spaceDo")}</dd>
-      <dt>← / →</dt><dd>{t("shortcut.arrowsStep", { n: prefs.seekStep ?? 10 })}</dd>
+      <dt>← / → · J / L</dt><dd>{t("shortcut.arrowsStep", { n: prefs.seekStep ?? 10 })}</dd>
       <dt>Shift + ← / →</dt><dd>{t("shortcut.arrowsBig")}</dd>
-      <dt>↑ / ↓</dt><dd>{t("shortcut.volumeDo")}</dd>
+      <dt>0 – 9</dt><dd>{t("shortcut.percentDo")}</dd>
+      <dt>↑ / ↓ · {t("shortcut.wheel")}</dt><dd>{t("shortcut.volumeDo")}</dd>
       <dt>M</dt><dd>{t("shortcut.muteDo")}</dd>
+      <dt>C</dt><dd>{t("shortcut.subsDo")}</dd>
+      <dt>&lt; / &gt;</dt><dd>{t("shortcut.speedDo")}</dd>
+      <dt>Shift + N</dt><dd>{t("shortcut.nextDo")}</dd>
       <dt>{t("shortcut.full")}</dt><dd>{t("shortcut.fullDo")}</dd>
       <dt>Esc</dt><dd>{t("shortcut.escDo")}</dd>
+      <dt>/ · Ctrl + K</dt><dd>{t("shortcut.searchDo")}</dd>
     </dl>
   </section>
   {/if}
@@ -733,6 +780,7 @@
         <a class="btn small" href="https://github.com/marquezinii/tutio" target="_blank" rel="noreferrer">{t("settings.sourceCode")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/releases" target="_blank" rel="noreferrer">{t("settings.whatsNew")}</a>
+        <a class="btn small" href="/settings/licenses">{t("settings.notices")}</a>
       </div>
     </div>
   </section>
@@ -1088,6 +1136,10 @@
   .ver {
     margin-left: 6px;
   }
+  .update-line {
+    margin: 10px 0 0;
+    font-variant-numeric: tabular-nums;
+  }
   .select {
     width: min(320px, 100%);
     appearance: none;
@@ -1241,27 +1293,6 @@
   .err {
     color: var(--danger);
     margin: 0;
-  }
-  .toast {
-    position: fixed;
-    left: 50%;
-    bottom: 28px;
-    z-index: 60;
-    max-width: min(640px, 90vw);
-    padding: 12px 20px;
-    border-radius: 999px;
-    background: rgba(245, 245, 245, 0.95);
-    color: var(--ink);
-    font-weight: 600;
-    transform: translateX(-50%);
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
-    animation: toast 220ms var(--ease-out) both;
-  }
-  @keyframes toast {
-    from {
-      opacity: 0;
-      transform: translate(-50%, 10px);
-    }
   }
   @media (max-width: 760px) {
     .editor {

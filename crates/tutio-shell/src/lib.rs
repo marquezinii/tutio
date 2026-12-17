@@ -1,12 +1,15 @@
 //! The Tauri layer every Tutio app shares: the commands the UI calls, app state, background
-//! sync and clean exit. An app (`apps/desktop`, `apps/android`) only brings what differs on
-//! its platform, in a [`Platform`]: the video player, its own commands and its plugins.
+//! sync, silent updates and clean exit. An app (`apps/desktop`, `apps/android`) only brings
+//! what differs on its platform, in a [`Platform`]: the video player, its updater, its own
+//! commands and its plugins.
 
 pub mod commands;
 pub mod player;
 pub mod state;
+pub mod update;
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use tauri::ipc::Invoke;
@@ -17,21 +20,51 @@ pub use player::{BoxFuture, NewPlayer, Player, SharedPlayer};
 /// Process start, for the startup-time measurement reported by `app_ready`.
 pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
 
+/// The person closed Tutio (last window, or the app asked to exit). Not set when Windows
+/// ends the session (shutdown, sign-out) or an installer closes the app: those reach
+/// `RunEvent::Exit` without `ExitRequested`, and must not start an update's installer.
+static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Tutio is closing or an update is about to replace it: no new background sync starts
+/// (one cut off by the exit could leave a consumed sign-in token saved).
+pub(crate) static QUITTING: AtomicBool = AtomicBool::new(false);
+
 /// What one platform plugs into the shared app.
 pub struct Platform {
     /// Builds the video player the first time something plays.
     pub new_player: NewPlayer,
-    /// Names of the commands only this app has (its updater, system bars...).
+    /// How this app updates itself (`None`: it doesn't). Runs in the background, see [`update`].
+    pub updater: Option<Box<dyn update::Updater>>,
+    /// Names of the commands only this app has (system bars...).
     pub commands: &'static [&'static str],
     /// Their handler, from `tauri::generate_handler!`.
     pub handler: Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>,
     /// Runs first thing at startup, before the app state exists.
     pub on_start: fn(&AppHandle),
+    /// Whether the app is on screen: background sync waits while it isn't (on a phone, a
+    /// stopped app shouldn't use data or battery every two minutes).
+    pub in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>,
 }
 
-/// Logging to stderr/logcat, tuned with `TUTIO_LOG` (e.g. `TUTIO_LOG=debug`).
+/// For platforms whose app is always "on screen" while it runs (desktop windows).
+pub fn always_in_foreground(_: &AppHandle) -> BoxFuture<'static, bool> {
+    Box::pin(async { true })
+}
+
+/// The TLS backend every HTTPS client uses unless it names its own: aws-lc-rs, the one reqwest
+/// picks. Both it and ring are compiled in (different dependencies ask for each), and rustls
+/// can't choose between two on its own.
+fn install_tls_provider() {
+    // Err only means one is installed already.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
+/// Logging to stderr/logcat, tuned with `TUTIO_LOG` (e.g. `TUTIO_LOG=debug`), and the TLS
+/// backend; both run first thing at startup.
 pub fn init_logging() {
     STARTED.get_or_init(Instant::now);
+    install_tls_provider();
+    report_panics();
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("TUTIO_LOG")
@@ -40,80 +73,174 @@ pub fn init_logging() {
         .try_init();
 }
 
+/// logcat priorities (android/log.h).
+#[cfg(target_os = "android")]
+pub(crate) const LOG_INFO: i32 = 4;
+#[cfg(target_os = "android")]
+const LOG_ERROR: i32 = 6;
+
+/// One line in logcat, tag `Tutio`: stderr goes nowhere on Android.
+#[cfg(target_os = "android")]
+pub(crate) fn logcat(priority: i32, line: &str) {
+    use std::ffi::{CString, c_char, c_int};
+    #[link(name = "log")]
+    unsafe extern "C" {
+        fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+    if let Ok(text) = CString::new(line.replace('\0', " ")) {
+        // SAFETY: both pointers are NUL-terminated strings that outlive the call.
+        unsafe { __android_log_write(priority, c"Tutio".as_ptr(), text.as_ptr()) };
+    }
+}
+
+/// A panic aborts the process (panic = "abort"): leave a trace of it first, in the log and,
+/// on Windows, in a message box, instead of the app just vanishing.
+fn report_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(%info, "Tutio stopped on an internal error");
+        #[cfg(target_os = "android")]
+        logcat(
+            LOG_ERROR,
+            &format!("Tutio stopped on an internal error: {info}"),
+        );
+        #[cfg(windows)]
+        message_box(&format!("Tutio stopped on an internal error.\n\n{info}"));
+        default(info);
+    }));
+}
+
+#[cfg(windows)]
+fn message_box(text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide("Tutio"));
+    // SAFETY: both are NUL-terminated UTF-16 strings that outlive the call; no owner window.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
+}
+
+/// The app could not start (its data folder can't be opened, ...): say so instead of
+/// vanishing without a word, which is what a panic does in a windowed app.
+fn fatal_start(error: &dyn std::fmt::Display) -> ! {
+    tracing::error!(%error, "Tutio could not start");
+    #[cfg(target_os = "android")]
+    logcat(LOG_ERROR, &format!("Tutio could not start: {error}"));
+    #[cfg(windows)]
+    message_box(&format!("Tutio couldn't start.\n\n{error}"));
+    std::process::exit(1)
+}
+
 /// Builds and runs the app. `builder` already carries the app's own plugins.
 pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform: Platform) {
     STARTED.get_or_init(Instant::now);
     let Platform {
         new_player,
+        updater,
         commands: own_commands,
         handler: own_handler,
         on_start,
+        in_foreground,
     } = platform;
     let new_player = std::sync::Mutex::new(Some(new_player));
 
     let shared: Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
-            commands::addons_list,
-            commands::addon_install,
-            commands::addon_remove,
-            commands::addon_set_enabled,
-            commands::addons_reorder,
-            commands::board,
-            commands::discover_catalogs,
-            commands::cache_clear,
-            commands::catalog,
-            commands::meta,
-            commands::streams,
-            commands::auto_sources,
-            commands::source_report,
-            commands::source_stats_clear,
-            commands::addons_editable,
-            commands::search,
-            commands::profiles_list,
-            commands::profile_create,
-            commands::profile_update,
-            commands::profile_delete,
-            commands::profile_switch,
-            commands::continue_watching,
-            commands::progress_remove,
-            commands::watched_for,
-            commands::watched_set,
-            commands::setting_get,
-            commands::setting_set,
-            commands::subs_remember,
-            commands::import_sources,
-            commands::import_nuvio,
-            commands::import_stremio,
-            commands::backup_export,
-            commands::backup_import,
-            commands::app_ready,
-            commands::sync_status,
-            commands::sync_sign_up,
-            commands::sync_sign_in,
-            commands::sync_request_reset,
-            commands::sync_reset_password,
-            commands::sync_sign_out,
-            commands::sync_now,
-            commands::sync_delete_account,
-            commands::sync_configure,
-            commands::progress_get,
-            commands::progress_save,
-            commands::library_list,
-            commands::library_add,
-            commands::library_remove,
-            commands::play,
-            commands::player_command,
-            commands::player_set,
-            commands::player_stop,
-            commands::torrent_stats,
+            commands::addons::addons_list,
+            commands::addons::addon_install,
+            commands::addons::addon_remove,
+            commands::addons::addon_set_enabled,
+            commands::addons::addons_reorder,
+            commands::browse::board,
+            commands::browse::discover_catalogs,
+            commands::browse::cache_clear,
+            commands::browse::catalog,
+            commands::browse::meta,
+            commands::browse::streams,
+            commands::browse::auto_sources,
+            commands::browse::source_report,
+            commands::browse::source_stats_clear,
+            commands::addons::addons_editable,
+            commands::browse::search,
+            commands::profiles::profiles_list,
+            commands::profiles::profile_create,
+            commands::profiles::profile_update,
+            commands::profiles::profile_delete,
+            commands::profiles::profile_switch,
+            commands::library::continue_watching,
+            commands::library::progress_remove,
+            commands::library::watched_for,
+            commands::library::watched_set,
+            commands::settings::setting_get,
+            commands::settings::setting_set,
+            commands::playback::subtitles::subs_remember,
+            commands::backup::import_sources,
+            commands::backup::import_nuvio,
+            commands::backup::import_stremio,
+            commands::backup::backup_export,
+            commands::backup::backup_import,
+            commands::app::app_ready,
+            commands::app::open_link,
+            commands::app::start_error,
+            commands::sync::sync_status,
+            commands::sync::sync_sign_up,
+            commands::sync::sync_confirm_sign_up,
+            commands::sync::sync_sign_in,
+            commands::sync::sync_request_reset,
+            commands::sync::sync_reset_password,
+            commands::sync::sync_sign_out,
+            commands::sync::sync_now,
+            commands::sync::sync_delete_account,
+            commands::sync::sync_configure,
+            commands::update::update_status,
+            commands::update::update_check,
+            commands::update::update_apply,
+            commands::library::progress_get,
+            commands::library::progress_save,
+            commands::library::library_list,
+            commands::library::library_add,
+            commands::library::library_remove,
+            commands::playback::play::play,
+            commands::playback::play::player_command,
+            commands::playback::play::player_set,
+            commands::playback::play::player_stop,
+            commands::playback::play::torrent_stats,
         ]);
 
     builder
+        .plugin(tauri_plugin_opener::init())
+        .manage(commands::app::StartFailure::default())
+        .manage(update::Updates::new(updater))
         .setup(move |app| {
             on_start(app.handle());
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");
-            let state = state::AppState::init(app.handle(), new_player)?;
+            // Not `?`: an Err from setup becomes a panic inside Tauri, and the app would vanish.
+            let state = match state::AppState::init(app.handle(), new_player) {
+                Ok(state) => state,
+                // A phone has no message box: the page shows the reason (start_error) and
+                // every other command fails for want of the app state.
+                #[cfg(target_os = "android")]
+                Err(e) => {
+                    tracing::error!(error = %e, "Tutio could not start");
+                    logcat(LOG_ERROR, &format!("Tutio could not start: {e}"));
+                    app.state::<commands::app::StartFailure>()
+                        .set(e.to_string());
+                    return Ok(());
+                }
+                #[cfg(not(target_os = "android"))]
+                Err(e) => fatal_start(&e),
+            };
             app.manage(state);
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<state::AppState>().clear_stale_cache().await;
+            });
             // Background sync: shortly after launch, then every two minutes while signed in.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -125,12 +252,20 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                         .lock()
                         .unwrap()
                         .is_some();
-                    if signed_in {
-                        let _ = commands::run_sync(&handle).await;
+                    // A plugin call that never answers must not stop sync for good.
+                    let foreground = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        in_foreground(&handle),
+                    )
+                    .await
+                    .unwrap_or(true);
+                    if signed_in && foreground && !QUITTING.load(Ordering::SeqCst) {
+                        let _ = commands::sync::run_sync(&handle).await;
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(120)).await;
                 }
             });
+            spawn_update_loop(app.handle().clone(), in_foreground);
             Ok(())
         })
         .invoke_handler(move |invoke| {
@@ -141,30 +276,119 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             }
         })
         .build(context)
-        .expect("error while building Tutio")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                // Last chance to upload where the person stopped watching (bounded wait).
-                // Skipped when the token needs refreshing: cutting a refresh short at the
-                // deadline could leave a consumed token saved and sign the person out.
-                let signed_in = app
-                    .state::<state::AppState>()
-                    .sync_session
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|s| !s.needs_refresh());
-                if signed_in {
-                    let _ = tauri::async_runtime::block_on(tokio::time::timeout(
-                        std::time::Duration::from_secs(4),
-                        commands::run_sync(app),
-                    ));
+        .unwrap_or_else(|e| fatal_start(&e))
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { .. } => {
+                EXIT_REQUESTED.store(true, Ordering::SeqCst);
+            }
+            tauri::RunEvent::Exit => {
+                // No app state when the start failed: nothing to save.
+                if app.try_state::<state::AppState>().is_some() {
+                    tauri::async_runtime::block_on(wind_down(app));
                 }
-                // Tutio streams, it does not archive: drop torrents and their cache on exit.
-                let state = app.state::<state::AppState>();
-                if let Some(engine) = state.engine.get() {
-                    tauri::async_runtime::block_on(engine.shutdown());
+                // Last: a ready update installs now, as Tutio closes (it may end the
+                // process). Never while Windows shuts down: the installer would be killed
+                // halfway through copying files.
+                if EXIT_REQUESTED.load(Ordering::SeqCst) && !session_ending() {
+                    app.state::<update::Updates>().on_exit(app);
                 }
             }
+            _ => {}
         });
+}
+
+/// Windows is shutting down or signing out.
+fn session_ending() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+        // SAFETY: a plain query with no pointers.
+        unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// Saves and lets go of everything before Tutio closes, or before an update replaces it.
+/// Never takes long: every step has a deadline. Afterwards no background sync starts; call
+/// [`resume_after_wind_down`] if the app carries on after all (an update that didn't start).
+pub async fn wind_down(app: &AppHandle) {
+    QUITTING.store(true, Ordering::SeqCst);
+    let Some(state) = app.try_state::<state::AppState>() else {
+        return;
+    };
+    // Last chance to upload where the person stopped watching (bounded wait). Skipped when
+    // the token needs refreshing: cutting a refresh short at the deadline could leave a
+    // consumed token saved and sign the person out.
+    let signed_in = state
+        .sync_session
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|s| !s.needs_refresh());
+    if signed_in {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            commands::sync::run_sync(app),
+        )
+        .await;
+    }
+    // A sync already running (the background one) gets a moment to finish its round trip.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), state.sync_lock.lock()).await;
+    let player = state.player.lock().unwrap().clone();
+    if let Some(player) = player {
+        let _ = player.command(&["stop"]);
+    }
+    // Tutio streams, it does not archive: drop torrents and their cache. Bounded: a stuck
+    // shutdown must not leave an invisible process behind (and the update never installed).
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(15), state.stop_engine()).await;
+}
+
+/// The app goes on after [`wind_down`] (an update that couldn't start): sync again.
+pub fn resume_after_wind_down() {
+    QUITTING.store(false, Ordering::SeqCst);
+}
+
+/// Looks for updates in the background: a while after launch, then every few hours (sooner
+/// after a failure). Only while the app is on screen: a phone in someone's pocket shouldn't
+/// download anything.
+fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>) {
+    if !app.state::<update::Updates>().enabled() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        app.state::<update::Updates>().start(&app).await;
+        tokio::time::sleep(update::FIRST_CHECK).await;
+        let mut failures = 0u32;
+        loop {
+            let foreground =
+                tokio::time::timeout(std::time::Duration::from_secs(5), in_foreground(&app))
+                    .await
+                    .unwrap_or(true);
+            if !foreground {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                continue;
+            }
+            let status = app.state::<update::Updates>().check(&app, false).await;
+            failures = if status.error.is_some() {
+                failures.saturating_add(1)
+            } else {
+                0
+            };
+            tokio::time::sleep(update::next_check(failures)).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    // Two rustls backends are compiled in (ring and aws-lc-rs, via different dependencies):
+    // without a default, any code building a TLS config without naming one panics, and with
+    // panic = "abort" that closes the app.
+    #[test]
+    fn a_tls_provider_is_installed() {
+        super::install_tls_provider();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+        super::install_tls_provider(); // a second call is harmless
+    }
 }

@@ -5,7 +5,7 @@
 <h3 align="center">Your add-ons, Netflix-simple.</h3>
 
 <p align="center">
-  A light, fast media center for Windows that works with Stremio-compatible add-ons.<br/>
+  A light, fast media center for Windows and Android that works with Stremio-compatible add-ons.<br/>
   Press <b>Watch</b> and Tutio finds a source that plays. No server lists, no guesswork.
 </p>
 
@@ -14,6 +14,7 @@
   <a href="https://github.com/marquezinii/tutio/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/marquezinii/tutio/total?color=2b2f3e&style=for-the-badge"></a>
   <a href="LICENSE"><img alt="License GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-2b2f3e?style=for-the-badge"></a>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2b2f3e?style=for-the-badge&logo=windows">
+  <img alt="Android 7+" src="https://img.shields.io/badge/Android-7%2B-2b2f3e?style=for-the-badge&logo=android">
 </p>
 
 <p align="center">
@@ -34,11 +35,13 @@
 3. Windows may show "Windows protected your PC" because the installer is new and not yet
    code-signed with a paid certificate. Click **More info → Run anyway**.
 
-Tutio updates itself after that (Settings → Updates). Windows 10 and 11, 64-bit.
+After that Tutio keeps itself up to date: new versions download in the background and install
+when you close the app. Windows 10 and 11, 64-bit.
 
 **Android phones** (Android 7 or newer, 64-bit ARM): open the [latest release](https://github.com/marquezinii/tutio/releases/latest)
 on your phone and tap **`Tutio_<version>_arm64.apk`**. Tutio isn't on the Play Store yet, so
-Android asks you to allow installs from your browser the first time. Updates arrive inside the app.
+Android asks you to allow installs from your browser the first time. Updates download over Wi‑Fi
+and install while Tutio is in the background (Android 12+, once you allow it in Settings → Updates).
 
 ## Why Tutio
 
@@ -60,8 +63,9 @@ breaks the setup by accident.
 saved every few seconds and on exit. With the optional free sync it follows you to your other
 devices, so you can start on the PC and finish somewhere else.
 
-**Light.** One native process: no bundled browser, no Node server, no Java. About a 35 MB
-installer and around 200 MB of RAM while browsing, and the home screen is up in under a second.
+**Light.** One native process: no bundled browser, no Node server, no Java. On Windows, about a
+35 MB installer and around 200 MB of RAM while browsing, with the home screen up in under a
+second. On phones, a 20 MB app; the target is 150 MB of memory on the home screen.
 
 <p align="center">
   <img src="docs/screenshots/detail.png" alt="Title page" width="440" />
@@ -84,7 +88,7 @@ installer and around 200 MB of RAM while browsing, and the home screen is up in 
 | **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, volume levelling, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
 | **Torrents** | Built-in, in-process engine with seeking; nothing exposed beyond your PC |
 | **Languages** | English, Português (Brasil), Español, Français, Deutsch; follows your system |
-| **Updates** | Signed automatic updates, on by default; or update when you choose |
+| **Updates** | Signed, silent updates: downloaded in the background, installed when you're not using Tutio |
 | **Your data** | Full JSON export and restore. No ads, no tracking, no telemetry |
 
 ## How the automatic mode decides
@@ -107,9 +111,9 @@ broken add-on can't burn every try.
 | Status | Milestone |
 |:-:|---|
 | ✅ | **Windows alpha**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
+| ✅ | **Android phones alpha**: the same app, Media3 video, updates itself without a store |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), same app and features |
 | 📺 | **TVs**: Android TV and Google TV (including Chromecast with Google TV), then Samsung (Tizen) and LG (webOS). Remote-first interface |
-| 🧪 | **Android phones**: same app, Media3 video, updates itself without a store |
 | 👪 | **Family sharing across accounts**: let relatives with their own accounts inherit your add-ons |
 | 🎨 | Supporter themes and badges (cosmetic only; nothing is ever paywalled) |
 
@@ -130,8 +134,13 @@ open movies from the Blender Foundation (CC-BY).
 - Everything is stored locally first (SQLite in your user folder) and works offline.
 - Sync is opt-in. Only profiles, library, progress, seen marks and add-on URLs travel; stream
   links never leave your device. Rows are protected by per-user row-level security.
+- Add-on addresses travel as they are. Some add-ons put a personal key in the address (a debrid
+  key, for instance): with sync on, that key is stored in your cloud account, which only your
+  account can read. On the device, the add-on list and the sign-in session are kept in Tutio's local database
+  without extra encryption; moving them to the system's keychain is planned.
 - Delete your cloud account from Settings at any moment; it erases everything stored for it.
-- No analytics, no ads, no third-party trackers.
+- The app has no analytics, no ads and no third-party trackers. (The website, tutio.online,
+  counts visits with Cloudflare Web Analytics, which sets no cookies.)
 
 ## Building from source
 
@@ -167,7 +176,7 @@ crates/tutio-core     add-on protocol, aggregation, automatic source ranking, SQ
 crates/tutio-stream   torrent engine + local HTTP range server (librqbit)
 crates/tutio-player   libmpv runtime binding (dynamic loading)
 supabase/             optional cloud sync: schema with RLS, sign-up function
-site/                 tutio.tv (Cloudflare Worker)
+site/                 tutio.online (Cloudflare Worker)
 assets/               branding and app icons
 scripts/              release helpers (version stamp, libmpv, installer art)
 ```

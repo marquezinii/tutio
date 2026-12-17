@@ -5,11 +5,13 @@
 //   1. Manual run (workflow_dispatch): the platforms ticked in the form.
 //   2. "[skip release]" in the merge/commit message, or the PR label `sem-release`: nothing.
 //   3. PR labels `release:desktop`, `release:android`, `release:tv`: exactly those.
-//   4. Otherwise the files changed since the last release: each app ships when its own folder
-//      changed, and every app ships when shared code changed (UI, Rust crates, lockfiles).
+//   4. Otherwise the files changed since each app's last release: an app ships when its own
+//      folder or shared code (UI, Rust crates, lockfiles) changed since the release that last
+//      shipped it (a release that shipped only one app doesn't reset the other's changes).
 // Docs (any .md), the site, CI files and the like never ship anything by themselves.
 //
-//   node scripts/release-plan.mjs --base v1.2.2026 [--labels "a,b"] [--message "…"] [--manual "desktop,android"]
+//   node scripts/release-plan.mjs --base v1.2.2026 [--base-desktop v1.1.2026] [--base-android …]
+//     [--labels "a,b"] [--message "…"] [--manual "desktop,android"]
 // Prints `key=value` lines (desktop/android/tv=true|false, any=true|false, why=…) for $GITHUB_OUTPUT.
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -23,8 +25,8 @@ const OWN = {
   android: ["apps/android/"],
   tv: ["apps/tv/"],
 };
-// Paths every app is built from.
-const SHARED = [
+// Paths every app is built from (CI's path filters must cover them: release-plan.test.mjs).
+export const SHARED = [
   "packages/ui/",
   "crates/tutio-core/",
   "crates/tutio-shell/",
@@ -36,6 +38,12 @@ const SHARED = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
 ];
+
+/** Every path an app is built from: its own folders and the shared code. */
+export function appPaths(platform) {
+  if (!OWN[platform]) throw new Error(`unknown platform: ${platform}`);
+  return [...OWN[platform], ...SHARED];
+}
 
 const under = (file, prefixes) => prefixes.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
 
@@ -68,9 +76,13 @@ export function plan({ files = [], labels = [], message = "", manual = null, bui
   } else if (labels.some((l) => l.startsWith("release:"))) {
     chosen = new Set(labels.filter((l) => l.startsWith("release:")).map((l) => l.slice(8)));
     why = `labels ${labels.filter((l) => l.startsWith("release:")).join(", ")}`;
-  } else {
+  } else if (Array.isArray(files)) {
     chosen = fromFiles(files);
     why = chosen.size ? "files changed since the last release" : "nothing an app is built from changed";
+  } else {
+    // Files per platform, each since that platform's own last release.
+    chosen = new Set(PLATFORMS.filter((p) => fromFiles(files[p] ?? []).has(p)));
+    why = chosen.size ? "files changed since each app's last release" : "nothing an app is built from changed";
   }
   const result = Object.fromEntries(PLATFORMS.map((p) => [p, chosen.has(p) && buildable.includes(p)]));
   const dropped = [...chosen].filter((p) => !buildable.includes(p));
@@ -83,19 +95,22 @@ function arg(name) {
   return i > 0 ? process.argv[i + 1] : undefined;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && arg("paths")) {
+  // `--paths desktop`: the app's paths, one per line (for git log in the release notes).
+  console.log(appPaths(arg("paths")).join("\n"));
+} else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const base = arg("base");
   const manualArg = arg("manual");
-  let files = [];
-  if (base) {
-    files = execFileSync("git", ["diff", "--name-only", `${base}...HEAD`], { cwd: root, encoding: "utf8" })
-      .split("\n")
-      .filter(Boolean);
-  } else {
-    // First release ever: everything is new.
-    files = ["Cargo.toml"];
-  }
+  // --no-renames: a file moved out of an app's folder counts for that app too.
+  const diff = (from) =>
+    from
+      ? execFileSync("git", ["diff", "--name-only", "--no-renames", `${from}...HEAD`], { cwd: root, encoding: "utf8" })
+          .split("\n")
+          .filter(Boolean)
+      : // First release ever: everything is new.
+        ["Cargo.toml"];
+  const files = Object.fromEntries(PLATFORMS.map((p) => [p, diff(arg(`base-${p}`) || base)]));
   const result = plan({
     files,
     labels: (arg("labels") ?? "").split(",").map((s) => s.trim()).filter(Boolean),

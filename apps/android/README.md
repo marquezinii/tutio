@@ -13,10 +13,17 @@ What lives here, and only here:
   subtitles, fullscreen/rotation, brightness, system bar sizes.
 - `src-tauri/gen/android/app/build.gradle.kts`: Media3 and ffmpeg audio dependencies.
 - Launcher icons: `uv run scripts/android-icons.py .` redraws every `mipmap-*` from `assets/brand`.
-- `src-tauri/src/update.rs` + `updater.rs` + `UpdatePlugin.kt`: self-updates without a store. The
-  release publishes `latest-android.json` (`version`, `versionCode`, `url`, `sha256`, `notes`); the
-  app downloads the APK, checks the hash and hands it to the system installer. Debug builds can
-  point at a test feed: setting `update.feed` (e.g. `http://10.0.2.2:7000/latest-android.json`).
+- `src-tauri/src/update.rs` + `updater.rs` + `UpdatePlugin.kt`: silent self-updates without a
+  store. The release publishes `latest-android.json` (`version`, `versionCode`, `url`, `sha256`,
+  `notes`). The schedule (`crates/tutio-shell/src/update.rs`) looks 45 s after launch and every 6 h
+  while the app is on screen; the APK downloads only on unmetered networks (unless Settings →
+  Updates → Check), is hash-checked, and `UpdatePlugin.kt` installs it through PackageInstaller
+  when the whole app goes to the background with no video open. No tap needed on Android 12+
+  (`setRequireUserAction(USER_ACTION_NOT_REQUIRED)` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION`), but
+  only once Tutio's own "install unknown apps" switch is on: until then, and on Android 7–11 where
+  the system always asks, Settings → Updates shows the button. Nothing ever pops up by itself.
+  Debug builds can point at a test feed: setting `update.feed` (e.g.
+  `http://10.0.2.2:7000/latest-android.json`).
 - `src-tauri/tauri.conf.json`: identifier `app.tutio.android`, `versionCode` (stamped in CI by
   `scripts/set-version.mjs`; releases and `dev` builds are described in `docs/releasing.md`).
 
@@ -33,3 +40,21 @@ pnpm android:build                                 # arm64 APK for phones
 ```
 
 Debugging the page: open `chrome://inspect` with the phone connected; the app's WebView is listed.
+
+## Gotchas
+
+- A debug APK is about 1 GB (the Rust library isn't stripped). For a realistic size, strip the
+  `.so` and re-sign with the debug keystore, or build a release.
+- If the APK balloons, look for stale libraries in `src-tauri/gen/android/app/src/main/jniLibs/`
+  (one from before the monorepo split, `libtutio_desktop_lib.so`, was packed in by mistake once).
+- Driving a debug build from the computer: `adb forward tcp:9222
+  localabstract:webview_devtools_remote_<pid>`, then Chrome DevTools Protocol `Runtime.evaluate`
+  of `window.__TAURI_INTERNALS__.invoke(...)`. Release builds can't be driven this way: use taps,
+  screenshots or Maestro.
+- Emulator memory numbers are inflated (software GPU): measure on a real phone with
+  `scripts/android-measure.ps1`.
+- Smoke flow (local, not in CI): with the app installed on a phone or emulator in English,
+  `maestro test apps/android/maestro/smoke.yaml` (from PowerShell after `. C:\Tools\env.ps1`)
+  goes launch → "Who's watching?" → home → search → a title → Watch → the player screen. It needs
+  the network (Cinemeta) but no stream add-on: the player saying no source was found counts.
+  The interface's own smoke flows run in CI with Playwright: `pnpm --filter @tutio/ui e2e`.

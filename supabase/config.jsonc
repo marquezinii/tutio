@@ -268,10 +268,13 @@
       // "require_current_password": true,
       // Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
       "max_frequency": "1s",
-      // Number of characters used in the email OTP.
-      "otp_length": 6,
-      // Number of seconds before the email OTP expires (defaults to 1 hour).
-      "otp_expiry": 3600,
+      // Number of characters used in the email OTP. 8, not 6: verification is only limited
+      // per address, so guesses spread over a few thousand addresses had a real chance at a
+      // 6-digit recovery code within its life. The app's code fields take up to 10.
+      "otp_length": 8,
+      // Number of seconds before the email OTP expires (defaults to 1 hour). 15 minutes: a
+      // code shouldn't stay guessable for an hour.
+      "otp_expiry": 900,
 
       // Use a production-ready SMTP server
       // "smtp": {
@@ -287,6 +290,10 @@
       // Branded templates, one file per email with every app language inside (built by
       // scripts/email-templates.mjs; the language comes from user_metadata.locale).
       "template": {
+        "invite": {
+          "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Seu código do Tutio: {{ .Token }}{{ else if eq $l \"es\" }}Tu código de Tutio: {{ .Token }}{{ else if eq $l \"fr\" }}Votre code Tutio : {{ .Token }}{{ else if eq $l \"de\" }}Dein Tutio-Code: {{ .Token }}{{ else }}Your Tutio code: {{ .Token }}{{ end }}",
+          "content_path": "./supabase/templates/invite.html"
+        },
         "recovery": {
           "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Seu código do Tutio: {{ .Token }}{{ else if eq $l \"es\" }}Tu código de Tutio: {{ .Token }}{{ else if eq $l \"fr\" }}Votre code Tutio : {{ .Token }}{{ else if eq $l \"de\" }}Dein Tutio-Code: {{ .Token }}{{ else }}Your Tutio code: {{ .Token }}{{ end }}",
           "content_path": "./supabase/templates/recovery.html"
@@ -494,6 +501,38 @@
       // formatted with uppercase keywords, indent 2, max width 180, trailing commas,
       // and column/key alignment. Set to "null" to emit raw, unformatted SQL.
       // "format_options": "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":180,\"commaStyle\":\"trailing\"}",
+    }
+  },
+
+  // Production only (applied by `supabase config push` to this project; the local stack keeps
+  // Mailpit). Email goes through Resend on tutio.online. Its API key is the SMTP password and
+  // never lives in a file: export RESEND_API_KEY in the shell that runs the push.
+  "remotes": {
+    "production": {
+      "project_id": "ehrwblyhccstarumjtar",
+      "auth": {
+        "site_url": "https://tutio.online",
+        "additional_redirect_urls": [],
+        "rate_limit": {
+          // Resend's free plan sends 100 a day; codes need a few an hour at most per person.
+          "email_sent": 60
+        },
+        "email": {
+          "max_frequency": "30s",
+          "smtp": {
+            "enabled": true,
+            "host": "smtp.resend.com",
+            "port": 465,
+            "user": "resend",
+            "pass": "env(RESEND_API_KEY)",
+            "admin_email": "nao-responda@tutio.online",
+            "sender_name": "Tutio"
+          }
+        }
+      },
+      // The hosted pooler's own sizes, so a push leaves them alone.
+      "db": { "pooler": { "default_pool_size": 15, "max_client_conn": 200 } },
+      "storage": { "vector": { "enabled": false } }
     }
   }
 }

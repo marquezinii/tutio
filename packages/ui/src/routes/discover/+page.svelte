@@ -1,9 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { goto } from "$app/navigation";
+  import { page } from "$app/state";
   import { api } from "$lib/api";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import { genreLabel } from "$lib/genres";
-  import { locale, t } from "$lib/i18n/index.svelte";
+  import { locale, t, tn } from "$lib/i18n/index.svelte";
   import { typeLabel } from "$lib/playback.svelte";
   import type { DiscoverCatalog, MetaPreview } from "$lib/types";
 
@@ -19,7 +21,8 @@
   let sentinel = $state<HTMLElement | undefined>();
   // Bumped on every new selection so late pages from an old one are dropped.
   let generation = 0;
-  // Items the add-on has sent so far (before removing repeats): the next page's `skip`.
+  // Items the add-on has sent so far, repeats included (the backend keeps them so this
+  // count matches the add-on's own): the next page's `skip`.
   let offset = 0;
 
   const keyOf = (c: DiscoverCatalog) => `${c.transportUrl}|${c.id}`;
@@ -33,20 +36,34 @@
     return i < 0 ? 99 : i;
   }
 
-  $effect(() => {
+  // The list of catalogs couldn't be read (not the same as "no add-on installed").
+  let listFailed = $state(false);
+  function loadList() {
+    listFailed = false;
     api
       .discoverCatalogs()
       .then((list) => {
         catalogs = list;
         try {
-          const saved = JSON.parse(sessionStorage.getItem(SAVED) ?? "null") as Choice | null;
+          // "See all" on a home row links here with the row's catalog and genre.
+          const q = page.url.searchParams;
+          const linked: Choice | null = q.get("type")
+            ? { type: q.get("type") ?? "", catalog: q.get("catalog") ?? "", genre: q.get("genre") ?? "" }
+            : null;
+          const saved = linked ?? (JSON.parse(sessionStorage.getItem(SAVED) ?? "null") as Choice | null);
           if (saved && list.some((c) => c.type === saved.type)) choice = saved;
           else if (list.length && !list.some((c) => c.type === choice.type)) choice = { type: list[0].type, catalog: "", genre: "" };
         } catch {
           // Keep the defaults.
         }
       })
-      .catch(() => (catalogs = []));
+      .catch(() => {
+        listFailed = true;
+        catalogs = [];
+      });
+  }
+  $effect(() => {
+    loadList();
   });
 
   // A required genre (years in "New") always needs a value: default to the first option.
@@ -63,6 +80,11 @@
     // Everything below only reacts to the selection, not to the grid it fills.
     untrack(() => {
       sessionStorage.setItem(SAVED, saved);
+      // Back from a title returns to this choice, not to the one a "See all" link carried: the
+      // link's address leaves the history (a shallow replaceState would keep it in page.url).
+      if (page.url.searchParams.has("type")) {
+        goto("/discover", { replaceState: true, keepFocus: true, noScroll: true }).catch(() => {});
+      }
       generation++;
       offset = 0;
       items = [];
@@ -82,8 +104,14 @@
       const page = await api.catalog(c, offset, g || undefined);
       if (gen !== generation) return;
       offset += page.length;
+      // Each title once, also when the add-on lists it twice in the same page.
       const seen = new Set(items.map((m) => m.id));
-      const fresh = page.filter((m) => !seen.has(m.id));
+      const fresh: MetaPreview[] = [];
+      for (const m of page) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id);
+        fresh.push(m);
+      }
       items = [...items, ...fresh];
       // Catalogs without paging answer once; an empty or repeated page means the end.
       if (!c.paged || fresh.length === 0) done = true;
@@ -140,9 +168,9 @@
   <div class="head">
     <h1 class="page-title">{t("discover.title")}</h1>
     {#if types.length > 1}
-      <div class="tabs" role="tablist" aria-label={t("discover.type")}>
+      <div class="tabs" role="group" aria-label={t("discover.type")}>
         {#each types as type, i (`${type}:${i}`)}
-          <button role="tab" aria-selected={choice.type === type} class:active={choice.type === type} onclick={() => pickType(type)}>
+          <button aria-pressed={choice.type === type} class:active={choice.type === type} onclick={() => pickType(type)}>
             {typeLabel(type)}
           </button>
         {/each}
@@ -154,6 +182,11 @@
     <div class="poster-grid">
       {#each Array(18) as _, i (i)}<div class="ph skeleton"></div>{/each}
     </div>
+  {:else if listFailed}
+    <div class="empty">
+      <h2>{t("discover.loadFailed")}</h2>
+      <button class="btn primary" onclick={() => ((catalogs = null), loadList())}>{t("common.retry")}</button>
+    </div>
   {:else if catalogs.length === 0}
     <div class="empty">
       <h2>{t("discover.none")}</h2>
@@ -162,9 +195,9 @@
     </div>
   {:else}
     {#if forType.length > 1}
-      <div class="sorts" role="tablist" aria-label={t("discover.list")}>
-        {#each forType as c (keyOf(c))}
-          <button role="tab" aria-selected={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
+      <div class="sorts" role="group" aria-label={t("discover.list")}>
+        {#each forType as c, i (`${keyOf(c)}:${i}`)}
+          <button aria-pressed={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
             {c.name}{#if multiAddon}<small>{c.addonName}</small>{/if}
           </button>
         {/each}
@@ -172,12 +205,12 @@
     {/if}
 
     {#if current && current.genres.length}
-      <div class="chips scroll-x" role="listbox" aria-label={current.genreRequired ? t("discover.year") : t("discover.genre")}>
+      <div class="chips scroll-x" role="group" aria-label={current.genreRequired ? t("discover.year") : t("discover.genre")}>
         {#if !current.genreRequired}
-          <button role="option" aria-selected={genre === ""} class:active={genre === ""} onclick={() => pickGenre("")}>{t("discover.all")}</button>
+          <button aria-pressed={genre === ""} class:active={genre === ""} onclick={() => pickGenre("")}>{t("discover.all")}</button>
         {/if}
         {#each current.genres as g, i (`${g}:${i}`)}
-          <button role="option" aria-selected={genre === g} class:active={genre === g} onclick={() => pickGenre(g)}>
+          <button aria-pressed={genre === g} class:active={genre === g} onclick={() => pickGenre(g)}>
             {genreLabel(g, locale())}
           </button>
         {/each}
@@ -201,7 +234,7 @@
     {:else if done && items.length === 0}
       <p class="muted end">{t("discover.empty")}</p>
     {:else if done}
-      <p class="muted small end">{t("discover.end", { n: items.length })}</p>
+      <p class="muted small end">{tn("discover.end", items.length)}</p>
     {/if}
     <div bind:this={sentinel} class="sentinel" aria-hidden="true"></div>
   {/if}

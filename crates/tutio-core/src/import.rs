@@ -50,14 +50,19 @@ impl ImportedProfile {
     }
 }
 
-/// `tt123:1:2` → `tt123`; ids whose prefix contains a colon (`tmdb:42`, `kitsu:1:3`)
-/// keep everything before the season/episode pair.
+/// `tt123:1:2` → `tt123`; ids whose prefix contains a colon (`tmdb:42:1:2`) keep everything
+/// before the season/episode pair. Anime ids have no season: `kitsu:1376:12` (show, then
+/// episode) → `kitsu:1376`.
 pub fn meta_id_of(video_id: &str, kind: &str) -> String {
     if kind == "movie" {
         return video_id.to_owned();
     }
     let parts: Vec<&str> = video_id.split(':').collect();
     let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
+    if parts.len() == 3 && word(parts[0]) && numeric(parts[2]) {
+        return parts[..2].join(":");
+    }
     if parts.len() >= 3 && numeric(parts[parts.len() - 1]) && numeric(parts[parts.len() - 2]) {
         parts[..parts.len() - 2].join(":")
     } else {
@@ -127,7 +132,24 @@ fn unescape(s: &str) -> String {
         match chars.next() {
             Some('u') => {
                 let hex: String = chars.by_ref().take(4).collect();
-                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                let unit = u32::from_str_radix(&hex, 16).ok();
+                // Java writes characters beyond U+FFFF (emoji) as two escapes, a surrogate
+                // pair: `\uD83C\uDFAC` is one character.
+                if let Some(high @ 0xD800..=0xDBFF) = unit {
+                    let mut ahead = chars.clone();
+                    if ahead.next() == Some('\\') && ahead.next() == Some('u') {
+                        let low: String = ahead.by_ref().take(4).collect();
+                        if let Ok(low @ 0xDC00..=0xDFFF) = u32::from_str_radix(&low, 16)
+                            && let Some(ch) =
+                                char::from_u32(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00))
+                        {
+                            out.push(ch);
+                            chars = ahead;
+                            continue;
+                        }
+                    }
+                }
+                match unit.and_then(char::from_u32) {
                     Some(ch) => out.push(ch),
                     None => out.push_str(&hex),
                 }
@@ -326,8 +348,8 @@ async fn stremio_call(http: &reqwest::Client, method: &str, body: Value) -> Resu
         .json(&body)
         .send()
         .await
-        .map_err(|e| Error::Http(url.clone(), e))?;
-    let env: ApiEnvelope = res.json().await.map_err(|e| Error::Http(url.clone(), e))?;
+        .map_err(|e| Error::http(url.clone(), e))?;
+    let env: ApiEnvelope = res.json().await.map_err(|e| Error::http(url.clone(), e))?;
     if let Some(err) = env.error {
         let msg = err
             .get("message")
@@ -393,13 +415,13 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let (Some(id), Some(kind)) = (s(it, &["_id"]), s(it, &["type"])) else {
             continue;
         };
-        if it.get("temp").and_then(Value::as_bool).unwrap_or(false) {
-            continue;
-        }
         let name = s(it, &["name"]).unwrap_or_else(|| id.clone());
         let poster = s(it, &["poster"]);
+        // Stremio keeps anything played but never added as `removed + temp`, and shows it in
+        // continue watching; an item the user removed on purpose (`removed` alone) it hides.
         let removed = it.get("removed").and_then(Value::as_bool).unwrap_or(false);
-        if !removed {
+        let temp = it.get("temp").and_then(Value::as_bool).unwrap_or(false);
+        if !removed && !temp {
             data.library.push(LibraryItem {
                 meta_id: id.clone(),
                 meta_type: kind.clone(),
@@ -419,7 +441,7 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let offset = n(state, "timeOffset").unwrap_or(0.0);
         let duration = n(state, "duration").unwrap_or(0.0);
         let video = s(state, &["video_id"]).unwrap_or_else(|| id.clone());
-        if offset > 0.0 && duration > 0.0 {
+        if (!removed || temp) && kind != "other" && offset > 0.0 && duration > 0.0 {
             data.progress.push(Progress {
                 video_id: video,
                 meta_id: id.clone(),
@@ -473,9 +495,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn java_escapes_for_emoji_become_one_character() {
+        assert_eq!(unescape(r"Ana \uD83C\uDFAC"), "Ana \u{1F3AC}");
+        assert_eq!(unescape(r"Jos\u00e9"), "José");
+        // A lone half of a pair can't be shown: kept as written, as before.
+        assert_eq!(unescape(r"x\uD83Cy"), "xD83Cy");
+    }
+
+    #[test]
     fn meta_ids_from_video_ids() {
         assert_eq!(meta_id_of("tt1:2:3", "series"), "tt1");
         assert_eq!(meta_id_of("kitsu:44:1:5", "series"), "kitsu:44");
+        assert_eq!(meta_id_of("kitsu:1376:12", "series"), "kitsu:1376");
+        assert_eq!(meta_id_of("tt0944947:2:5", "series"), "tt0944947");
+        assert_eq!(meta_id_of("tmdb:42:1:2", "series"), "tmdb:42");
         assert_eq!(meta_id_of("tmdb:42", "movie"), "tmdb:42");
         assert_eq!(meta_id_of("tt9", "series"), "tt9");
     }
@@ -551,17 +584,28 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
              "state": {"timeOffset": 1000, "duration": 2000, "video_id": "tt2:1:4"}},
             {"_id": "tt3", "type": "movie", "name": "Three", "removed": true, "temp": false,
              "state": {"timesWatched": 2}},
-            {"_id": "tt4", "type": "movie", "name": "Temp", "temp": true}
+            {"_id": "tt4", "type": "series", "name": "Temp", "removed": true, "temp": true,
+             "state": {"timeOffset": 3000, "duration": 9000, "video_id": "tt4:2:5", "timesWatched": 0}},
+            {"_id": "tt5", "type": "movie", "name": "Played", "removed": true, "temp": true,
+             "state": {"timesWatched": 1}}
         ]);
         let p = stremio_to_profile(&addons, &items);
         assert_eq!(p.addon_urls, ["https://v3-cinemeta.strem.io/manifest.json"]);
+        // Only tt1 is really in the library: tt2/tt3 were removed, tt4/tt5 only played.
         assert_eq!(p.data.library.len(), 1);
         assert_eq!(p.data.library[0].added_at, 1_704_164_645);
-        assert_eq!(p.data.progress.len(), 2);
-        assert_eq!(p.data.progress[1].video_id, "tt2:1:4");
+        // tt2 was removed on purpose (Stremio hides it); tt4 was played but never added.
+        let ids: Vec<_> = p
+            .data
+            .progress
+            .iter()
+            .map(|x| x.video_id.as_str())
+            .collect();
+        assert_eq!(ids, ["tt1", "tt4:2:5"]);
         assert_eq!(p.data.progress[0].updated_at, 1_706_745_600);
-        assert_eq!(p.data.watched.len(), 1);
-        assert_eq!(p.data.watched[0].item_id, "tt3");
+        // Watched marks hold whether the item stayed in the library or not.
+        let seen: Vec<_> = p.data.watched.iter().map(|w| w.item_id.as_str()).collect();
+        assert_eq!(seen, ["tt3", "tt5"]);
     }
 
     #[test]

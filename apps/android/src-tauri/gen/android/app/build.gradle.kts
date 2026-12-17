@@ -103,6 +103,7 @@ dependencies {
     // AC3/EAC3/DTS/TrueHD tracks common in films that phones can't decode themselves.
     implementation("androidx.media3:media3-exoplayer:1.9.4")
     implementation("androidx.media3:media3-exoplayer-hls:1.9.4")
+    implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
     implementation("androidx.media3:media3-ui:1.9.4")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     // Kotlin half of rustls-platform-verifier (Android trust store for Rust's HTTPS). Must

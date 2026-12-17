@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tutio_core::Store;
 use tutio_core::store::{DEFAULT_PROFILE, Progress, WatchedItem};
-use tutio_core::sync::{Cloud, sync_once};
+use tutio_core::sync::{Cloud, SignUp, sync_once};
 
 fn progress(pos: f64, at: i64) -> Progress {
     Progress {
@@ -40,10 +40,23 @@ async fn main() {
 
     // Device A signs up and has some history.
     let a = Mutex::new(Store::open_in_memory().unwrap());
-    let sa = cloud
+    let sa = match cloud
         .sign_up(&http, &email, password, "en")
         .await
-        .expect("sign up");
+        .expect("sign up")
+    {
+        SignUp::SignedIn(s) => s,
+        SignUp::CodeSent => {
+            // The local stack's mail catcher shows the code: type it here.
+            println!("code emailed to {email} (http://127.0.0.1:54324); type it:");
+            let mut code = String::new();
+            std::io::stdin().read_line(&mut code).expect("code");
+            cloud
+                .confirm_sign_up(&http, &email, code.trim(), password)
+                .await
+                .expect("confirm")
+        }
+    };
     println!("signed up {} ({})", sa.email, sa.user_id);
     {
         let st = a.lock().unwrap();
@@ -65,7 +78,10 @@ async fn main() {
         )
         .unwrap();
     }
-    let (r, _, _) = sync_once(&http, &cloud, &sa, &a).await.expect("sync A");
+    let r = sync_once(&http, &cloud, &sa, &a)
+        .await
+        .expect("sync A")
+        .report;
     println!("A pushed {} rows", r.pushed);
     assert!(r.pushed >= 5);
 
@@ -75,7 +91,10 @@ async fn main() {
         .sign_in(&http, &email, password)
         .await
         .expect("sign in");
-    let (r, _, _) = sync_once(&http, &cloud, &sb, &b).await.expect("sync B");
+    let r = sync_once(&http, &cloud, &sb, &b)
+        .await
+        .expect("sync B")
+        .report;
     println!("B pulled {} rows", r.pulled);
     let (b_main, names) = {
         let st = b.lock().unwrap();

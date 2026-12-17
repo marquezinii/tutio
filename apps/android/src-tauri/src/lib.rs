@@ -8,6 +8,8 @@ pub mod translate;
 pub mod update;
 
 #[cfg(target_os = "android")]
+mod files;
+#[cfg(target_os = "android")]
 mod player;
 #[cfg(target_os = "android")]
 mod updater;
@@ -36,19 +38,18 @@ pub fn run() {
     tutio_shell::init_logging();
     let builder = tauri::Builder::default()
         .plugin(player::plugin())
-        .plugin(updater::plugin());
+        .plugin(updater::plugin())
+        .plugin(files::plugin());
     tutio_shell::run(
         builder,
         tauri::generate_context!(),
         tutio_shell::Platform {
             new_player: Box::new(player::create),
-            commands: &["device_insets", "update_check", "update_install"],
-            handler: Box::new(tauri::generate_handler![
-                player::device_insets,
-                updater::update_check,
-                updater::update_install
-            ]),
+            updater: Some(Box::new(updater::AndroidUpdater)),
+            commands: &["device_insets"],
+            handler: Box::new(tauri::generate_handler![player::device_insets]),
             on_start: init_tls,
+            in_foreground: player::in_foreground,
         },
     );
 }

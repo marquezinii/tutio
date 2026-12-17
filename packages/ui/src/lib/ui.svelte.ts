@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { settledStore } from "./prefs";
 
 export type PosterSize = "small" | "medium" | "large";
 
@@ -41,20 +42,38 @@ function apply() {
   root.classList.toggle("reduce-motion", ui.reduceMotion);
 }
 
-export async function loadUi() {
-  try {
+// Nothing is saved before the saved copy was read: one change would reset all the others.
+const store = settledStore<Partial<UiPrefs>>(
+  async () => {
     const raw = await api.setting("ui");
-    Object.assign(ui, DEFAULTS, raw ? (JSON.parse(raw) as Partial<UiPrefs>) : {});
-  } catch {
-    // Defaults are fine.
-  }
+    return raw ? (JSON.parse(raw) as Partial<UiPrefs>) : {};
+  },
+  (prefs) => api.setSetting("ui", JSON.stringify(prefs)),
+);
+
+function adopt(saved: Partial<UiPrefs>) {
+  Object.assign(ui, DEFAULTS, saved);
+}
+
+export async function loadUi() {
+  // Unreadable or unanswered: the defaults, for now.
+  adopt(await store.load().catch(() => ({})));
   apply();
 }
 
+/**
+ * Change some preferences and save them all. When the saved copy hasn't been read yet (the app
+ * didn't answer at launch) it is read first, so the change lands on it; nothing is saved while
+ * it still can't be read.
+ */
 export async function saveUi(patch: Partial<UiPrefs>) {
+  if (!store.settled) {
+    const saved = await store.load().catch(() => (store.settled ? {} : null));
+    if (saved) adopt(saved);
+  }
   Object.assign(ui, patch);
   apply();
-  await api.setSetting("ui", JSON.stringify(ui));
+  await store.save({ ...ui });
 }
 
 /** True when motion should be kept to a minimum (system setting or Tutio's own). */

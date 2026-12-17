@@ -1,5 +1,5 @@
 import { goto } from "$app/navigation";
-import { api } from "./api";
+import { loadPlayerPrefs } from "./playerPrefs.svelte";
 import type { MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
 import { t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
@@ -13,6 +13,8 @@ export interface PlaybackRequest {
   addonName?: string;
   /** Start at 0 even if there is saved progress ("Watch" next to "Resume"). */
   fromStart?: boolean;
+  /** Playback speed carried over from the previous episode (binge at 1.25×). Default 1. */
+  speed?: number;
   meta: MetaPreview;
   video?: Video;
   videoId: string;
@@ -24,12 +26,14 @@ export const playback = $state<{ request: PlaybackRequest | null }>({ request: n
 export const sourcePrefs = $state<{ mode: SourceMode }>({ mode: "auto" });
 
 export async function loadSourcePrefs() {
-  const p = await api.playerPrefs().catch(() => null);
-  sourcePrefs.mode = p?.sourceMode === "manual" ? "manual" : "auto";
+  const p = await loadPlayerPrefs();
+  sourcePrefs.mode = p.sourceMode === "manual" ? "manual" : "auto";
 }
 
 /** Same identity the backend uses (`stream_key`), to skip links already tried. */
 export function streamKey(s: Stream): string {
+  // Same order as the player's source(): a debrid link that also names its torrent is the link.
+  if (s.url && !s.url.startsWith("magnet:")) return s.url;
   if (s.infoHash) return `${s.infoHash.toLowerCase()}:${s.fileIdx ?? 4294967295}`;
   return s.url ?? "";
 }
@@ -40,7 +44,7 @@ export function streamKey(s: Stream): string {
  */
 export function episodeOf(videoId: string): Video | undefined {
   const parts = videoId.split(":");
-  if (parts.length < 3) return undefined;
+  if (parts.length < 3 || parts[0] === "kitsu") return undefined;
   const season = Number(parts[parts.length - 2]);
   const episode = Number(parts[parts.length - 1]);
   const plausible = Number.isInteger(season) && Number.isInteger(episode) && season >= 0 && season <= 100;
@@ -71,7 +75,9 @@ export function resume(p: Progress): boolean {
   playback.request = {
     stream,
     meta: { id: p.metaId, type: p.metaType, name: p.name, poster: p.poster, background: p.background, genres: [] },
-    video: episodeOf(p.videoId),
+    // An episode id without seasons (kitsu:12:5) is still an episode: the player needs it to
+    // find the next one.
+    video: episodeOf(p.videoId) ?? (p.videoId !== p.metaId ? { id: p.videoId } : undefined),
     videoId: p.videoId,
   };
   goto("/player");
@@ -90,12 +96,15 @@ export function formatTime(secs: number | null | undefined): string {
 
 const KNOWN_TYPES = ["movie", "series", "channel", "tv"] as const;
 
-/** Plural label for a content type ("Movies"); unknown addon types show as-is. */
+/** An add-on's own type ("anime", "podcasts") as a label: "Anime". */
+const capitalized = (type: string) => type.charAt(0).toLocaleUpperCase() + type.slice(1);
+
+/** Plural label for a content type ("Movies"); unknown addon types show as they come, capitalized. */
 export function typeLabel(type: string): string {
-  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}` as MessageKey) : type;
+  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}` as MessageKey) : capitalized(type);
 }
 
 /** Singular label for a content type ("Movie"). */
 export function typeLabelOne(type: string): string {
-  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}.one` as MessageKey) : type;
+  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}.one` as MessageKey) : capitalized(type);
 }

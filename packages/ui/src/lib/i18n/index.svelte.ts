@@ -54,9 +54,24 @@ export function locale(): Locale {
 export function t(key: MessageKey, vars?: Record<string, string | number>): string {
   let text: string = state.messages[key] ?? en[key] ?? key;
   if (vars) {
-    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v));
+    // A function replacement: names and queries ("R$ 10", "AC$$DC") are filled in as typed,
+    // never read as `$&`-style patterns.
+    for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, () => String(v));
   }
   return text;
+}
+
+/** Base keys that have `.one` and `.other` forms. */
+export type PluralKey = { [K in MessageKey]: K extends `${infer B}.one` ? B : never }[MessageKey];
+
+/**
+ * A text with a count, in the form the current language uses for it (`key.one`, `key.other`;
+ * French and Portuguese say 0 in the singular). `{n}` is the count.
+ */
+export function tn(key: PluralKey, count: number, vars: Record<string, string | number> = {}): string {
+  const form = new Intl.PluralRules(state.locale).select(count);
+  const exact = `${key}.${form}` as MessageKey;
+  return t(exact in en ? exact : (`${key}.other` as MessageKey), { n: count, ...vars });
 }
 
 /** Turn a backend error into a sentence in the current language when it carries a known code. */
@@ -67,7 +82,25 @@ export function errorText(e: unknown): string {
   return key && key in en ? t(key) : raw;
 }
 
-/** `Intl` date in the current language. */
+/**
+ * How long ago `seconds` (Unix time) was, in the current language: "5 minutes ago",
+ * "3 hours ago", "yesterday". Under a minute is "just now" (`sync.justNow`).
+ */
+export function timeAgo(seconds: number, now = Date.now() / 1000): string {
+  const mins = Math.floor((now - seconds) / 60);
+  if (mins < 1) return t("sync.justNow");
+  const rtf = new Intl.RelativeTimeFormat(state.locale, { numeric: "auto" });
+  if (mins < 60) return rtf.format(-mins, "minute");
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return rtf.format(-hours, "hour");
+  return rtf.format(-Math.floor(hours / 24), "day");
+}
+
+/**
+ * `Intl` date in the current language. Add-ons send release days as midnight UTC, which
+ * west of Greenwich is still the evening before: those are shown as the day they name.
+ */
 export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions) {
-  return new Date(iso).toLocaleDateString(state.locale, opts);
+  const dayOnly = /T00:00(:00(\.0+)?)?(Z|[+-]00:?00)$/.test(iso) || /^\d{4}-\d{2}-\d{2}$/.test(iso);
+  return new Date(iso).toLocaleDateString(state.locale, dayOnly ? { ...opts, timeZone: "UTC" } : opts);
 }

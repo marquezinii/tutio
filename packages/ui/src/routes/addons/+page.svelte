@@ -72,6 +72,26 @@
 
   const toggle = (a: Addon) => attempt(() => api.setAddonEnabled(a.transportUrl, !a.enabled));
 
+  /**
+   * An add-on's own settings page (keys, providers, languages), as Stremio opens it:
+   * `…/manifest.json` → `…/configure`, in the system browser. It hands back a new address,
+   * installed here like any other. Only https.
+   */
+  function configureUrl(a: Addon): string | null {
+    if (!a.manifest.behaviorHints.configurable) return null;
+    try {
+      const u = new URL(a.transportUrl);
+      if (u.protocol !== "https:" || !/\/manifest\.json$/.test(u.pathname)) return null;
+      u.pathname = u.pathname.replace(/\/manifest\.json$/, "/configure");
+      return u.toString();
+    } catch {
+      return null;
+    }
+  }
+  function configure(url: string) {
+    api.openLink(url).catch((e) => (error = String(e)));
+  }
+
   function move(i: number, dir: -1 | 1) {
     const j = i + dir;
     if (j < 0 || j >= addons.length) return;
@@ -132,6 +152,12 @@
           </div>
         </div>
         {#if editable}
+        {@const setup = configureUrl(a)}
+        {#if setup}
+          <button class="btn small" onclick={() => configure(setup)} title={t("addons.configureHint")}>
+            <Icon name="settings" size={16} /><span class="cfg">{t("addons.configure")}</span>
+          </button>
+        {/if}
         <label class="switch" title={a.enabled ? t("addons.enabled") : t("addons.disabled")}>
           <input type="checkbox" checked={a.enabled} onchange={() => toggle(a)} aria-label={t("addons.enable", { name: a.manifest.name })} />
           <span class="track" aria-hidden="true"></span>
@@ -252,6 +278,10 @@
     padding: 16px;
     border-radius: var(--radius-l);
     background: var(--ink-2);
+  }
+  /* Phones: the gear alone, the row is narrow. */
+  :global(html.mobile) .cfg {
+    display: none;
   }
   .logo {
     width: 52px;

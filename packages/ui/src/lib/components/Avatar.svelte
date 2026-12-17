@@ -8,7 +8,11 @@
     size = 32,
   }: { name: string; color: string; avatar?: string | null; size?: number } = $props();
   const art = $derived(avatarArt(avatar));
-  const initial = $derived((name.trim()[0] ?? "?").toUpperCase());
+  // The first character as people see it: "😀 Kids" or "👨‍👩‍👧 Home" must not split an emoji
+  // into half a surrogate pair.
+  const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter() : null;
+  const first = (s: string) => (segmenter ? segmenter.segment(s)[Symbol.iterator]().next().value?.segment : [...s][0]);
+  const initial = $derived((first(name.trim()) ?? "?").toUpperCase());
 </script>
 
 {#if art}

@@ -1,57 +1,338 @@
 package app.tutio.android
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
-import androidx.core.content.FileProvider
+import android.util.Log
+import android.webkit.WebView
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 @InvokeArg
-class InstallArgs {
+class StageArgs {
   lateinit var path: String
+  var versionCode: Long = 0
 }
 
 /**
- * Hands a downloaded, already verified Tutio APK to the system installer. Android shows its
- * own confirmation; Android signs-checks it against the installed app, so only our own
- * builds can update Tutio.
+ * Installs Tutio's own updates without asking. Rust downloads the APK and checks its SHA-256
+ * (`stage`); while the app is still on screen this copies it into a PackageInstaller session,
+ * and the next time Tutio sits in the background with nothing playing it only commits that
+ * session (quick, so the process isn't frozen halfway). Android installs it with no window and
+ * no tap when Tutio updates itself on Android 12+ and may install apps (the "install unknown
+ * apps" switch); it also checks the APK is signed like the installed app, so only our builds
+ * get in. Anything that would need a tap waits for the person in Settings instead.
  */
 @TauriPlugin
 class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
-  /**
-   * Android 8+: installing from an app needs a per-app switch. When it's off, open it and let
-   * the page explain; the person taps "Update now" again once it's on. Android 7 asks by itself.
-   * Checked before downloading, so a missing switch never costs a download.
-   */
-  @Command
-  fun canInstall(invoke: Invoke) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-      !activity.packageManager.canRequestPackageInstalls()
-    ) {
-      activity.startActivity(
-        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
-      )
-      invoke.reject("install_permission")
-      return
+  private val context: Context get() = activity.applicationContext
+
+  override fun load(webView: WebView) {
+    // The whole app went to the background (all activities stopped): the quiet moment.
+    Handler(Looper.getMainLooper()).post {
+      ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+        override fun onStop(owner: LifecycleOwner) = Updates.installQuietly(context)
+      })
     }
+  }
+
+  @Command
+  fun stage(invoke: Invoke) {
+    val args = invoke.parseArgs(StageArgs::class.java)
+    Updates.stage(context, args.path, args.versionCode)
     invoke.resolve()
   }
 
   @Command
-  fun install(invoke: Invoke) {
-    val args = invoke.parseArgs(InstallArgs::class.java)
-    val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", File(args.path))
-    val intent = Intent(Intent.ACTION_VIEW)
-      .setDataAndType(uri, "application/vnd.android.package-archive")
-      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    activity.startActivity(intent)
+  fun clear(invoke: Invoke) {
+    Updates.clear(context)
     invoke.resolve()
+  }
+
+  /** `blocked`: what keeps the staged update from installing by itself, if anything. */
+  @Command
+  fun state(invoke: Invoke) {
+    val result = JSObject()
+    Updates.blocked(context)?.let { result.put("blocked", it) }
+    invoke.resolve(result)
+  }
+
+  /**
+   * Whether downloading now could cost the person money. Wi-Fi behind a VPN counts as free
+   * (VPNs are marked metered by default since Android 10); no network at all counts as metered.
+   */
+  @Command
+  fun network(invoke: Invoke) {
+    val cm = context.getSystemService(ConnectivityManager::class.java)
+    val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+    val free = caps != null && (
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+        (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+          (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)))
+      )
+    val result = JSObject()
+    result.put("metered", !free)
+    invoke.resolve(result)
+  }
+
+  /** Android 8+: the per-app switch that lets Tutio install apps (its own updates). */
+  @Command
+  fun openPermission(invoke: Invoke) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      activity.startActivity(
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
+      )
+    }
+    invoke.resolve()
+  }
+
+  /** The person asked from Settings: install now, showing the system's confirmation if it wants one. */
+  @Command
+  fun installNow(invoke: Invoke) {
+    if (Updates.install(context, interactive = true)) invoke.resolve() else invoke.reject("no_pending_update")
+  }
+}
+
+/** The staged update, kept in preferences so it survives the process (and the install). */
+object Updates {
+  private const val TAG = "Tutio"
+  /** Quiet installs that failed for one build before waiting a day (Settings can still try). */
+  private const val MAX_QUIET_FAILURES = 3
+  private const val DAY_MS = 24 * 60 * 60 * 1000L
+  /** In the background this long before committing: a quick trip to another app (a link,
+   * the share sheet) and back doesn't get the app replaced under the person, and the sync the
+   * page starts on leaving (1.5 s in) has finished. Under the ~10 s after which Android may
+   * freeze a background app. */
+  private const val SETTLE_MS = 8000L
+  private val busy = AtomicBoolean(false)
+  private val main = Handler(Looper.getMainLooper())
+
+  private fun prefs(ctx: Context) = ctx.getSharedPreferences("tutio-update", Context.MODE_PRIVATE)
+
+  private fun staged(ctx: Context): File? =
+    prefs(ctx).getString("path", null)?.let(::File)?.takeIf { it.isFile }
+
+  private fun mayInstall(ctx: Context) =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ctx.packageManager.canRequestPackageInstalls()
+
+  /** Android 12 lets an app update itself without a tap (SessionParams.setRequireUserAction). */
+  private fun canBeSilent() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+  private fun inBackground() =
+    !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+  /** Too many quiet failures lately: wait a day before trying quietly again. */
+  private fun restingAfterFailures(ctx: Context): Boolean {
+    val p = prefs(ctx)
+    if (p.getInt("failures", 0) < MAX_QUIET_FAILURES) return false
+    if (System.currentTimeMillis() - p.getLong("failedAt", 0) > DAY_MS) {
+      p.edit().putInt("failures", 0).apply()
+      return false
+    }
+    return true
+  }
+
+  fun stage(ctx: Context, path: String, versionCode: Long) {
+    val p = prefs(ctx)
+    if (p.getLong("code", 0) != versionCode) {
+      abandonSession(ctx)
+      p.edit()
+        .putString("path", path)
+        .putLong("code", versionCode)
+        .putInt("failures", 0)
+        .remove("result")
+        .apply()
+    } else {
+      p.edit().putString("path", path).apply()
+    }
+    // Copy the APK into a session now, while the app runs: the background moment then only
+    // has to commit it.
+    if (!sessionReady(ctx)) background { prepareSession(ctx) }
+  }
+
+  fun clear(ctx: Context) {
+    abandonSession(ctx)
+    prefs(ctx).edit().clear().apply()
+  }
+
+  fun blocked(ctx: Context): String? = when {
+    staged(ctx) == null -> null
+    !mayInstall(ctx) -> "permission"
+    !canBeSilent() || prefs(ctx).getString("result", null) == "confirm" -> "confirm"
+    restingAfterFailures(ctx) -> "retry"
+    else -> null
+  }
+
+  fun installQuietly(ctx: Context) {
+    if (!canBeSilent()) return
+    main.postDelayed({
+      if (!inBackground() || PlayerPlugin.watching || !mayInstall(ctx)) return@postDelayed
+      // The system asked for a tap last time: it would again. Settings offers it instead.
+      if (prefs(ctx).getString("result", null) == "confirm") return@postDelayed
+      if (restingAfterFailures(ctx) || staged(ctx) == null) return@postDelayed
+      install(ctx, interactive = false)
+    }, SETTLE_MS)
+  }
+
+  /** Commits the update on a background thread. False when nothing is staged. */
+  fun install(ctx: Context, interactive: Boolean): Boolean {
+    if (staged(ctx) == null) return false
+    if (!busy.compareAndSet(false, true)) return true
+    Thread {
+      try {
+        val id = if (sessionReady(ctx)) prefs(ctx).getInt("session", -1) else prepareSessionLocked(ctx)
+        if (id < 0) return@Thread
+        commit(ctx, id, interactive)
+      } catch (e: Exception) {
+        Log.w(TAG, "update install could not start", e)
+        failed(ctx)
+      } finally {
+        busy.set(false)
+      }
+    }.start()
+    return true
+  }
+
+  private fun background(work: () -> Unit) {
+    if (!busy.compareAndSet(false, true)) return
+    Thread {
+      try {
+        work()
+      } catch (e: Exception) {
+        Log.w(TAG, "update session could not be prepared", e)
+      } finally {
+        busy.set(false)
+      }
+    }.start()
+  }
+
+  private fun prepareSession(ctx: Context) {
+    prepareSessionLocked(ctx)
+  }
+
+  private fun sessionReady(ctx: Context): Boolean {
+    val id = prefs(ctx).getInt("session", -1)
+    if (id < 0) return false
+    val info = ctx.packageManager.packageInstaller.getSessionInfo(id)
+    // Fully staged: setStagingProgress(1) shows as 0.8 overall (the rest is the system's).
+    return info != null && !info.isActive && info.progress >= 0.79f
+  }
+
+  /** A new session holding the staged APK, written and synced. Returns its id, or -1. */
+  private fun prepareSessionLocked(ctx: Context): Int {
+    val apk = staged(ctx) ?: return -1
+    abandonSession(ctx)
+    val installer = ctx.packageManager.packageInstaller
+    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+    params.setAppPackageName(ctx.packageName)
+    params.setSize(apk.length())
+    if (canBeSilent()) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+    val id = installer.createSession(params)
+    try {
+      installer.openSession(id).use { session ->
+        session.openWrite("tutio.apk", 0, apk.length()).use { out ->
+          apk.inputStream().use { it.copyTo(out) }
+          session.fsync(out)
+        }
+        session.setStagingProgress(1f)
+      }
+    } catch (e: Exception) {
+      installer.abandonSession(id)
+      throw e
+    }
+    prefs(ctx).edit().putInt("session", id).apply()
+    return id
+  }
+
+  private fun commit(ctx: Context, id: Int, interactive: Boolean) {
+    val done = Intent(ctx, UpdateReceiver::class.java).putExtra(UpdateReceiver.INTERACTIVE, interactive)
+    // Mutable: the system adds the status to it. Explicit, so that is allowed.
+    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+      (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+    ctx.packageManager.packageInstaller.openSession(id).use { session ->
+      // A committed session is spent whatever happens: a retry needs a new one.
+      prefs(ctx).edit().remove("session").apply()
+      session.commit(PendingIntent.getBroadcast(ctx, id, done, flags).intentSender)
+    }
+  }
+
+  private fun abandonSession(ctx: Context) {
+    val id = prefs(ctx).getInt("session", -1)
+    if (id < 0) return
+    prefs(ctx).edit().remove("session").apply()
+    try {
+      ctx.packageManager.packageInstaller.abandonSession(id)
+    } catch (_: Exception) {
+      // Already gone (committed, expired, or the system cleaned it up).
+    }
+  }
+
+  fun failed(ctx: Context) {
+    val p = prefs(ctx)
+    p.edit()
+      .putString("result", "failed")
+      .putInt("failures", p.getInt("failures", 0) + 1)
+      .putLong("failedAt", System.currentTimeMillis())
+      .apply()
+  }
+
+  fun result(ctx: Context, value: String?) {
+    val edit = prefs(ctx).edit()
+    if (value == null) edit.remove("result") else edit.putString("result", value)
+    edit.apply()
+  }
+}
+
+/** Hears how an install session ended. A successful self-update replaces the process first. */
+class UpdateReceiver : BroadcastReceiver() {
+  companion object {
+    const val INTERACTIVE = "interactive"
+  }
+
+  override fun onReceive(context: Context, intent: Intent) {
+    val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+    val interactive = intent.getBooleanExtra(INTERACTIVE, false)
+    when (status) {
+      PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+        Updates.result(context, "confirm")
+        // Only when the person asked (Settings): a quiet install never puts a window up.
+        if (interactive) {
+          val confirm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+          } else {
+            @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+          }
+          confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(context::startActivity)
+        }
+      }
+      PackageInstaller.STATUS_SUCCESS -> Updates.clear(context)
+      // The person said no to the system's window: theirs to change their mind on in Settings.
+      PackageInstaller.STATUS_FAILURE_ABORTED -> Updates.result(context, "confirm")
+      else -> {
+        Log.w("Tutio", "update install failed: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+        Updates.failed(context)
+      }
+    }
   }
 }

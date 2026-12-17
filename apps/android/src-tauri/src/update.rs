@@ -1,7 +1,7 @@
 //! Self-updates without a store: a small JSON feed next to each GitHub release says which
-//! APK is newest and its SHA-256. Tutio downloads it, checks the hash, and hands it to the
-//! system installer (Kotlin `UpdatePlugin`), which also checks it is signed like the
-//! installed app. Plain Rust, tested on any machine.
+//! APK is newest and its SHA-256. Tutio downloads it in the background, checks the hash, and
+//! hands it to the system installer (Kotlin `UpdatePlugin`), which also checks it is signed
+//! like the installed app. Plain Rust, tested on any machine.
 
 use std::path::{Path, PathBuf};
 
@@ -34,21 +34,54 @@ pub fn newer(feed: &Feed, current_code: u64) -> bool {
     feed.version_code > current_code
 }
 
-/// The feed, or `None` when there is none yet (404) or it can't be read: a broken feed must
-/// never stop the app, only skip this check. Network errors are errors (shown on demand).
-pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Option<Feed>> {
-    let resp = client.get(url).send().await?;
-    if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let body = resp.error_for_status()?.bytes().await?;
-    match serde_json::from_slice::<Feed>(&body) {
-        Ok(feed) => Ok(Some(feed)),
-        Err(e) => {
-            tracing::warn!(error = %e, "update feed unreadable");
-            Ok(None)
+/// One file per build, so an APK never passes for another release's.
+pub fn apk_name(version_code: u64) -> String {
+    format!("tutio-{version_code}.apk")
+}
+
+/// Whether `path` already holds the APK with this SHA-256 (an earlier run downloaded it and
+/// it hasn't installed yet): then there is nothing to download again.
+pub async fn already_downloaded(path: &Path, sha256: &str) -> bool {
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return false;
+    };
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        match tokio::io::AsyncReadExt::read(&mut file, &mut buf).await {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return false,
         }
     }
+    hex(&hasher.finalize()).eq_ignore_ascii_case(sha256.trim())
+}
+
+/// Deletes everything in `dir` but `keep` (older APKs, half downloads).
+pub async fn remove_others(dir: &Path, keep: Option<&Path>) {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        if Some(path.as_path()) != keep {
+            tokio::fs::remove_file(path).await.ok();
+        }
+    }
+}
+
+/// The feed. A missing (404) or unreadable one is an error, not "up to date": a Wi-Fi login
+/// page answering with HTML, or a release missing its feed, must not throw away an APK
+/// already downloaded, and the check retries sooner. A broken feed never stops the app.
+pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Feed> {
+    let body = client
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    serde_json::from_slice::<Feed>(&body).context("update feed unreadable")
 }
 
 /// Downloads `url` to `dest`, reporting `(downloaded, total)`, and checks its SHA-256.
@@ -64,20 +97,24 @@ pub async fn download_verified(
     if let Some(dir) = dest.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
-    let result = fetch_to(client, url, dest, &mut progress).await;
+    // Downloaded beside the real name and renamed once checked: `dest` is either a whole,
+    // verified APK or absent, never a half one an install could pick up.
+    let part = dest.with_extension("part");
+    let result = fetch_to(client, url, &part, &mut progress).await;
     let digest = match result {
         Ok(digest) => digest,
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "update download failed");
-            tokio::fs::remove_file(dest).await.ok();
+            tokio::fs::remove_file(&part).await.ok();
             bail!("update_download");
         }
     };
     if !digest.eq_ignore_ascii_case(sha256.trim()) {
-        tokio::fs::remove_file(dest).await.ok();
+        tokio::fs::remove_file(&part).await.ok();
         tracing::warn!(expected = sha256, got = digest, "update hash mismatch");
         bail!("update_corrupt");
     }
+    tokio::fs::rename(&part, dest).await?;
     Ok(dest.to_path_buf())
 }
 
@@ -138,6 +175,35 @@ mod tests {
         assert_eq!(version_code("garbage"), None);
     }
 
+    #[test]
+    fn apk_names_are_per_build() {
+        assert_eq!(apk_name(1_026_892), "tutio-1026892.apk");
+    }
+
+    #[tokio::test]
+    async fn a_finished_download_is_recognised_and_others_removed() {
+        let dir = std::env::temp_dir().join(format!("tutio-upd-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let keep = dir.join(apk_name(2));
+        std::fs::write(&keep, b"apk bytes").unwrap();
+        std::fs::write(dir.join(apk_name(1)), b"old").unwrap();
+        std::fs::write(dir.join("tutio-3.part"), b"half").unwrap();
+        let good = hex(&Sha256::digest(b"apk bytes"));
+        assert!(already_downloaded(&keep, &good).await);
+        assert!(already_downloaded(&keep, &good.to_uppercase()).await);
+        assert!(!already_downloaded(&keep, &"ab".repeat(32)).await);
+        assert!(!already_downloaded(&dir.join("missing.apk"), &good).await);
+        remove_others(&dir, Some(&keep)).await;
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(left, vec![keep]);
+        remove_others(&dir, None).await;
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     #[tokio::test]
     async fn feed_is_read() {
         let server = MockServer::start().await;
@@ -153,32 +219,29 @@ mod tests {
             &format!("{}/latest-android.json", server.uri()),
         )
         .await
-        .unwrap()
         .unwrap();
         assert_eq!(got.version_code, 1_016_000);
         assert_eq!(got.notes.as_deref(), Some("n"));
     }
 
     #[tokio::test]
-    async fn malformed_feed_is_none() {
+    async fn malformed_feed_is_an_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_string("<html>not json</html>"))
             .mount(&server)
             .await;
-        let got = fetch(&reqwest::Client::new(), &server.uri()).await.unwrap();
-        assert_eq!(got, None);
+        assert!(fetch(&reqwest::Client::new(), &server.uri()).await.is_err());
     }
 
     #[tokio::test]
-    async fn feed_404_is_none() {
+    async fn feed_404_is_an_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
-        let got = fetch(&reqwest::Client::new(), &server.uri()).await.unwrap();
-        assert_eq!(got, None);
+        assert!(fetch(&reqwest::Client::new(), &server.uri()).await.is_err());
     }
 
     #[tokio::test]
@@ -203,6 +266,7 @@ mod tests {
         .unwrap();
         assert_eq!(std::fs::read(&got).unwrap(), b"apk bytes");
         assert_eq!(last, 9);
+        assert!(!dest.with_extension("part").exists());
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -224,7 +288,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.to_string(), "update_download");
-        assert!(!dest.exists());
+        assert!(!dest.exists() && !dest.with_extension("part").exists());
     }
 
     #[tokio::test]
@@ -246,7 +310,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(err.to_string(), "update_corrupt");
-        assert!(!dest.exists());
+        assert!(!dest.exists() && !dest.with_extension("part").exists());
         std::fs::remove_dir_all(dir).ok();
     }
 }

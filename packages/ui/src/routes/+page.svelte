@@ -24,7 +24,14 @@
   const rows = $derived(buildRows(catalogs ?? [], discovered));
   const year = String(new Date().getFullYear());
 
-  type Row = { key: string; catalog: CatalogRef; genre?: string; title?: string; note?: string };
+  type Row = { key: string; catalog: CatalogRef; genre?: string; title?: string; note?: string; more?: string };
+
+  /** The Explore page opened on this catalog (and genre or year), for a row's "See all". */
+  function exploreLink(c: CatalogRef, genre?: string): string {
+    const q = new URLSearchParams({ type: c.type, catalog: `${c.transportUrl}|${c.id}` });
+    if (genre) q.set("genre", genre);
+    return `/discover?${q}`;
+  }
   const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
   const MOVIE_GENRES = ["Action", "Comedy", "Horror", "Animation", "Sci-Fi", "Thriller", "Romance", "Documentary", "Family"];
   const SERIES_GENRES = ["Crime", "Comedy", "Animation", "Documentary", "Reality-TV"];
@@ -39,12 +46,15 @@
     const find = (type: string, id: string) => discover.find((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
     const visible = (type: string, id: string) => board.some((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
     const add = (c: DiscoverCatalog | undefined, title: string, genre?: string, note = "") => {
-      if (c && (!genre || c.genres.includes(genre))) out.push({ key: `${c.type}|${c.id}|${genre ?? ""}`, catalog: c, genre, title, note });
+      if (c && (!genre || c.genres.includes(genre)))
+        out.push({ key: `${c.type}|${c.id}|${genre ?? ""}`, catalog: c, genre, title, note, more: exploreLink(c, genre) });
     };
     let cinemetaDone = false;
     for (const c of board) {
       if (c.transportUrl !== CINEMETA) {
-        out.push({ key: `${c.transportUrl}|${c.type}|${c.id}`, catalog: c });
+        // Only catalogs Explore can browse (no required filter it can't fill) get "See all".
+        const browsable = discover.find((d) => d.transportUrl === c.transportUrl && d.type === c.type && d.id === c.id);
+        out.push({ key: `${c.transportUrl}|${c.type}|${c.id}`, catalog: c, more: browsable ? exploreLink(c) : undefined });
         continue;
       }
       if (cinemetaDone) continue;
@@ -66,13 +76,21 @@
   let featured = $state<MetaPreview[]>([]);
   let importHint = $state(false);
 
+  // Loads overlap (first launch installs add-ons, sync lands): only the newest one shows.
+  let loadSeq = 0;
+  // The add-on list itself couldn't be read: an error to retry, not "install an add-on".
+  let boardFailed = $state(false);
   async function load() {
+    const mine = ++loadSeq;
     const [all, cw, home, discover] = await Promise.all([
-      api.board().catch(() => [] as CatalogRef[]),
+      api.board().catch(() => null),
       api.continueWatching().catch(() => [] as Progress[]),
       api.homePrefs().catch(() => ({ hidden: [] as string[] })),
       api.discoverCatalogs().catch(() => [] as DiscoverCatalog[]),
     ]);
+    if (mine !== loadSeq) return;
+    boardFailed = all === null;
+    if (all === null) return;
     const hidden = new Set(home.hidden ?? []);
     const board = all.filter((c) => !hidden.has(`${c.transportUrl}|${c.type}|${c.id}`));
     catalogs = board;
@@ -82,7 +100,9 @@
     // The hero shows the top of the first catalog that has wide artwork.
     for (const c of board.slice(0, 3)) {
       const items = await api.catalog(c).catch(() => [] as MetaPreview[]);
-      const wide = items.filter((m) => m.background).slice(0, 6);
+      if (mine !== loadSeq) return;
+      // Each title once: some add-ons list one twice.
+      const wide = items.filter((m, i) => m.background && items.findIndex((x) => x.id === m.id) === i).slice(0, 6);
       if (wide.length) {
         featured = wide;
         if (!reported) {
@@ -123,7 +143,12 @@
   });
 </script>
 
-{#if catalogs !== null && offered === 0}
+{#if boardFailed && catalogs === null}
+  <div class="welcome">
+    <h1>{t("home.loadFailed")}</h1>
+    <button class="btn primary" onclick={() => ((boardFailed = false), load())}>{t("common.retry")}</button>
+  </div>
+{:else if catalogs !== null && offered === 0}
   <div class="welcome">
     <img src="/brand/mark-dark-bg.png" alt="" width="80" height="80" />
     <h1>{t("home.welcome")}</h1>
@@ -159,7 +184,7 @@
     {/if}
 
     {#each rows as row, i (`${row.key}:${i}`)}
-      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} />
+      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} />
     {/each}
   </div>
 {/if}

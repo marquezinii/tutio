@@ -1,12 +1,18 @@
 package app.tutio.android
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -14,6 +20,7 @@ import android.webkit.WebView
 import android.view.Gravity
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -29,7 +36,9 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -44,6 +53,8 @@ import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
 
 /**
  * Video for the Android app. Media3 draws into a SurfaceView placed *behind* the Tauri
@@ -56,7 +67,15 @@ import org.json.JSONObject
  */
 @OptIn(UnstableApi::class)
 @TauriPlugin
-class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
+// `activity` follows the one on screen: Android may recreate it (a configuration change the
+// manifest doesn't declare), and views made for the old one would never show.
+class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
+  companion object {
+    /** A video is open (even paused): a silent update must not close it under the person. */
+    @Volatile
+    var watching = false
+  }
+
   private val main = Handler(Looper.getMainLooper())
   private var webView: WebView? = null
   private var host: FrameLayout? = null
@@ -75,32 +94,88 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
   private var lastDuration = -1.0
   private var volume = 100.0
   private var muted = false
+  // False while the app is in the background: nothing starts playing then (a source that
+  // finishes connecting after the person switched apps must not start sound behind them).
+  private var foreground = true
+
+  // ---- audio focus: ours, not Media3's. Media3's refuses to play at all while a call (WhatsApp,
+  // the phone line) holds the focus, and freezes the picture when one starts. ----
+  private val audio by lazy { activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+  private var focusRequest: AudioFocusRequest? = null
+  /** HELD: ours. PENDING: lost for a while or delayed; AUDIOFOCUS_GAIN comes by itself. */
+  private enum class Focus { NONE, PENDING, HELD }
+  private var focus = Focus.NONE
+  // Lowered for a short sound on phones that don't duck by themselves (Android 7).
+  private var ducked = false
+  // Paused by a ring, a call or another short interruption: play again on AUDIOFOCUS_GAIN,
+  // unless the person touched play/pause meanwhile or left the app.
+  private var resumeOnGain = false
+  // Audio mode as last seen: a call starting or ending is noticed from its change.
+  private var wasInCall = false
+  // The audio output was made during the current call. When a call or a ring starts, Android
+  // mutes every media player that exists at that moment until the call ends (Telecom calls:
+  // the phone line, and calling apps that go through it); a new output made afterwards plays.
+  private var freshAudioForCall = false
+  // Set when the address doesn't say what it is and the first try didn't recognise it.
+  private var forcedMime: String? = null
 
   // Subtitle look, merged from the page's partial updates (mpv property names translated in Rust).
   private val subStyle = JSONObject()
+
+  // A frame was drawn (or data is ready) for the current file. Until then the position is
+  // only where playback was asked to start: reporting it would tell the page the picture
+  // arrived, which stops its watchdog from moving on from a dead link.
+  private var started = false
 
   private val ticker = object : Runnable {
     override fun run() {
       val p = player ?: return
       if (p.playbackState != Player.STATE_IDLE) {
-        property("time-pos", p.currentPosition / 1000.0)
+        if (started || p.playbackState == Player.STATE_READY) property("time-pos", p.currentPosition / 1000.0)
         property("demuxer-cache-time", p.bufferedPosition / 1000.0)
         sendDuration()
+        watchCall()
       }
       main.postDelayed(this, 500)
     }
   }
   private val rebuild = Runnable { rebuildSource() }
 
-  override fun load(webView: WebView) {
+  override fun load(webView: WebView) = attach(webView)
+
+  // Tauri calls load() only for the first WebView. One made again with a recreated activity
+  // reaches plugins only here: events and the video would otherwise go to the dead one.
+  override fun onWebViewHistoryChanged(webView: WebView) {
+    if (webView !== this.webView) attach(webView)
+  }
+
+  override fun onResume(activity: AppCompatActivity) {
+    this.activity = activity
+  }
+
+  private fun attach(webView: WebView) {
     this.webView = webView
-    // The page lays out edge to edge; tell it where the system bars are (CSS px).
-    ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
+    // The page lays out edge to edge; tell it where the system bars and cutouts are (CSS px),
+    // on every side: in landscape the camera cutout sits left or right.
+    ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
       val d = activity.resources.displayMetrics.density
-      safeAreaJs = "document.documentElement.style.setProperty('--safe-top','${bars.top / d}px');" +
-        "document.documentElement.style.setProperty('--safe-bottom','${bars.bottom / d}px')"
+      // Edge to edge, the window no longer shrinks for the keyboard: shrink the page instead,
+      // so the field being typed in scrolls into view above it. The navigation bar is then
+      // under the keyboard, so the page needs no room for it.
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+      val bottom = if (ime > 0) 0 else bars.bottom
+      val css = mapOf("top" to bars.top, "bottom" to bottom, "left" to bars.left, "right" to bars.right)
+      safeAreaJs = css.entries.joinToString(";") { (side, px) ->
+        "document.documentElement.style.setProperty('--safe-$side','${px / d}px')"
+      }
       pushSafeArea()
+      (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+        if (lp.bottomMargin != ime) {
+          lp.bottomMargin = ime
+          view.layoutParams = lp
+        }
+      }
       insets
     }
     // The first insets can arrive before the page exists: repeat once it has loaded.
@@ -119,6 +194,8 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     val bars = insets?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
     o.put("top", (bars?.top ?: 0) / d)
     o.put("bottom", (bars?.bottom ?: 0) / d)
+    o.put("left", (bars?.left ?: 0) / d)
+    o.put("right", (bars?.right ?: 0) / d)
     invoke.resolve(o)
   }
 
@@ -192,13 +269,37 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       }
     }
 
-    override fun onRenderedFirstFrame() = event("playbackRestart")
+    override fun onRenderedFirstFrame() {
+      started = true
+      event("playbackRestart")
+    }
 
-    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
       property("pause", !playWhenReady)
+      keepScreenOn()
+    }
 
-    override fun onPlayerError(error: PlaybackException) =
+    override fun onPlayerError(error: PlaybackException) {
+      // A live stream left paused longer than its window (the app was in the background): the
+      // source is fine, so carry on at the live edge instead of reporting it broken.
+      if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+        player?.let {
+          it.seekToDefaultPosition()
+          it.prepare()
+        }
+        return
+      }
+      // Live and add-on streams are often HLS behind an address with no .m3u8 in it: Media3
+      // then reads the playlist as a plain file and fails. Try once more as HLS.
+      val unrecognised = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+      if (unrecognised && forcedMime == null && !loadedSent && url != null) {
+        forcedMime = MimeTypes.APPLICATION_M3U8
+        prepare(player?.currentPosition ?: 0L, player?.playWhenReady ?: foreground)
+        return
+      }
       endFile("error", "${error.errorCodeName}: ${error.message ?: ""}".trim())
+    }
 
     override fun onTracksChanged(tracks: Tracks) {
       applyWantedSub(tracks)
@@ -331,7 +432,7 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     val p = ExoPlayer.Builder(activity, renderers)
       .setAudioAttributes(
         AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
-        true,
+        false, // focus handled below ("audio focus")
       )
       .setHandleAudioBecomingNoisy(true)
       .build()
@@ -346,8 +447,33 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     // Transparent while a title is open so the video underneath shows; the page itself
     // stays opaque until the first frame (the `playing` class).
     webView?.setBackgroundColor(if (on) Color.TRANSPARENT else Color.rgb(13, 16, 25))
-    if (on) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    keepScreenOn()
+  }
+
+  /** The screen stays on while a film plays (or loads to play), not while it is paused. */
+  private fun keepScreenOn() {
+    val playing = host?.visibility == android.view.View.VISIBLE && player?.playWhenReady == true
+    if (playing) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  }
+
+  /**
+   * HLS or DASH named in the address but not as its extension: a query value
+   * (`?format=m3u8`, `?url=…/index.m3u8`) or a path segment (`/index.m3u8/token`). Folder
+   * names like `/hls/` say nothing: progressive files live under them too.
+   */
+  private fun streamMime(url: String): String? {
+    val uri = Uri.parse(url)
+    val path = uri.path?.lowercase() ?: ""
+    if (path.endsWith(".m3u8") || path.endsWith(".mpd")) return null // Media3 sees these itself
+    val parts = uri.pathSegments.map { it.lowercase() } +
+      uri.queryParameterNames.mapNotNull { uri.getQueryParameter(it)?.lowercase() }
+    fun names(ext: String) = parts.any { it == ext || it.endsWith(".$ext") }
+    return when {
+      names("m3u8") -> MimeTypes.APPLICATION_M3U8
+      names("mpd") -> MimeTypes.APPLICATION_MPD
+      else -> null
+    }
   }
 
   private fun subtitleMime(url: String): String {
@@ -372,8 +498,28 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       .setConnectTimeoutMs(15_000)
       .setReadTimeoutMs(20_000)
       .setDefaultRequestProperties(headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
-    val item = MediaItem.Builder().setUri(u).setSubtitleConfigurations(sideSubs.toList()).build()
-    p.setMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(http).createMediaSource(item), startMs)
+    val item = MediaItem.Builder()
+      .setUri(u)
+      .setMimeType(forcedMime ?: streamMime(u))
+      .setSubtitleConfigurations(sideSubs.toList())
+      .build()
+    // Subtitles are local files (downloaded by the Rust side): read from disk, they can't fail
+    // mid-film or receive the add-on's headers. Web addresses still go through `http`. Nothing
+    // else opens: a playlist from an add-on naming file://, content:// or asset:// addresses
+    // can't make the player read the app's own files.
+    val subtitleDir = File(activity.cacheDir, "subtitles").canonicalPath + File.separator
+    val sources = ResolvingDataSource.Factory(DefaultDataSource.Factory(activity, http)) { spec ->
+      when (spec.uri.scheme?.lowercase()) {
+        "http", "https" -> spec
+        "file" -> {
+          val path = spec.uri.path?.let { File(it).canonicalPath }
+          if (path == null || !path.startsWith(subtitleDir)) throw IOException("file outside the subtitle cache")
+          spec
+        }
+        else -> throw IOException("unsupported address")
+      }
+    }
+    p.setMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).createMediaSource(item), startMs)
     p.prepare()
     p.playWhenReady = playWhenReady
   }
@@ -383,6 +529,145 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     val p = player ?: return
     if (url == null) return
     prepare(p.currentPosition, p.playWhenReady)
+  }
+
+  // ---- audio focus ----------------------------------------------------------------
+
+  /** Ringing or in a call, on the phone line or in any calling app (they all switch the mode). */
+  private fun inCall() = audio.mode != AudioManager.MODE_NORMAL
+
+  private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+    when (change) {
+      AudioManager.AUDIOFOCUS_GAIN -> {
+        focus = Focus.HELD
+        ducked = false
+        applyVolume()
+        if (resumeOnGain) {
+          resumeOnGain = false
+          if (foreground && url != null) player?.playWhenReady = true
+        }
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+        ducked = true
+        applyVolume()
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+        // A ring, a call, the assistant, a voice message: pause for real (the page shows it and
+        // saves the spot) and pick up on AUDIOFOCUS_GAIN. Play still works meanwhile: setPlaying.
+        focus = Focus.PENDING
+        player?.let {
+          if (it.playWhenReady) {
+            resumeOnGain = true
+            it.playWhenReady = false
+          }
+        }
+      }
+      AudioManager.AUDIOFOCUS_LOSS -> {
+        // Another player took over for good: pause; only the person starts it again.
+        resumeOnGain = false
+        abandonFocus()
+        player?.let { if (it.playWhenReady) it.playWhenReady = false }
+      }
+    }
+  }
+
+  /**
+   * Right before playing. Outside a call: the focus. During one, nothing is asked (a calling
+   * app outside Android's Telecom would lose its focus to us), and the film plays with sound,
+   * through the call's device (earpiece, speaker or headset) and at most as loud as the call.
+   */
+  private fun readyToPlay() {
+    wasInCall = inCall()
+    if (!wasInCall) {
+      if (focus != Focus.HELD) requestFocus()
+      return
+    }
+    if (!freshAudioForCall) renewAudioOutput()
+    property("call-audio", true)
+  }
+
+  /**
+   * A new AudioTrack (a new player for the system): the one that existed when the call began is
+   * muted by Android until the call ends. A new session id makes Media3 flush and rebuild it.
+   */
+  private fun renewAudioOutput() {
+    freshAudioForCall = true
+    player?.setAudioSessionId(audio.generateAudioSessionId())
+  }
+
+  @SuppressLint("InlinedApi")
+  private fun requestFocus() {
+    val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(
+          android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+            .build(),
+        )
+        // Still locked by a call that is ending: AUDIOFOCUS_REQUEST_DELAYED, then GAIN.
+        .setAcceptsDelayedFocusGain(true)
+        .setWillPauseWhenDucked(false) // Android ducks us by itself
+        .setOnAudioFocusChangeListener(focusListener, main)
+        .build()
+        .also { focusRequest = it }
+      audio.requestAudioFocus(req)
+    } else {
+      @Suppress("DEPRECATION")
+      audio.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+    }
+    focus = when (result) {
+      AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> {
+        ducked = false
+        applyVolume()
+        Focus.HELD
+      }
+      AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> Focus.PENDING
+      else -> Focus.NONE // FAILED (Android 7 while a call ends): the ticker asks again
+    }
+  }
+
+  private fun abandonFocus() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      focusRequest?.let { audio.abandonAudioFocusRequest(it) }
+    } else {
+      @Suppress("DEPRECATION")
+      audio.abandonAudioFocus(focusListener)
+    }
+    focus = Focus.NONE
+  }
+
+  /** From the ticker (every 500 ms while on screen): a call starting or ending. */
+  private fun watchCall() {
+    val now = inCall()
+    if (now != wasInCall) {
+      wasInCall = now
+      freshAudioForCall = false
+      val p = player
+      // A call began and no focus loss paused us (we were playing without the focus, or the
+      // calling app didn't ask for it): pause as for any incoming call. The person may press play.
+      if (now && p != null && p.playWhenReady) {
+        resumeOnGain = false
+        p.playWhenReady = false
+      }
+      if (!now) property("call-audio", false)
+    }
+    // After the call: playing without the focus, so ask for it (Android 7 retries here).
+    if (!now && focus == Focus.NONE && player?.playWhenReady == true && foreground) requestFocus()
+  }
+
+  /** Every play/pause from the page. */
+  private fun setPlaying(on: Boolean) {
+    val p = player ?: return
+    resumeOnGain = false
+    val go = on && foreground
+    if (go) readyToPlay()
+    p.playWhenReady = go
+  }
+
+  private fun applyVolume() {
+    val v = if (muted) 0.0 else volume / 100.0 * (if (ducked) 0.2 else 1.0)
+    player?.volume = v.coerceIn(0.0, 1.0).toFloat()
   }
 
   // ---- commands -------------------------------------------------------------------
@@ -397,16 +682,26 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       headers = h?.keys()?.asSequence()?.associateWith { h.getString(it) } ?: emptyMap()
       sideSubs.clear()
       wantSub = null
+      forcedMime = null
       loadedSent = false
+      started = false
       ended = false
       lastDuration = -1.0
       main.removeCallbacks(rebuild)
       val start = args.optDouble("start", 0.0).let { if (it.isNaN()) 0.0 else it }
       showHost(true)
-      p.volume = if (muted) 0f else (volume / 100.0).coerceIn(0.0, 1.0).toFloat()
-      prepare((start * 1000).toLong(), true)
+      watching = true
+      resumeOnGain = false
+      if (foreground) readyToPlay()
+      applyVolume()
+      prepare((start * 1000).toLong(), foreground)
+      // Said every time: opened in the background, the title stays paused, and setting
+      // playWhenReady to the value it already had sends no event, so the page would show it
+      // as playing.
+      property("pause", !foreground)
       main.removeCallbacks(ticker)
-      main.post(ticker)
+      // In the background the ticker waits for onResume.
+      if (foreground) main.post(ticker)
       invoke.resolve()
     } catch (e: Exception) {
       invoke.reject(e.message)
@@ -424,20 +719,23 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     url = null
     sideSubs.clear()
     subtitleView?.setCues(emptyList())
+    resumeOnGain = false
+    abandonFocus()
     showHost(false)
+    watching = false
     endFile("stop")
     invoke.resolve()
   }
 
   @Command
   fun pause(invoke: Invoke) {
-    player?.playWhenReady = !invoke.getArgs().optBoolean("paused")
+    setPlaying(!invoke.getArgs().optBoolean("paused"))
     invoke.resolve()
   }
 
   @Command
   fun togglePause(invoke: Invoke) {
-    player?.let { it.playWhenReady = !it.playWhenReady }
+    player?.let { setPlaying(!it.playWhenReady) }
     invoke.resolve()
   }
 
@@ -449,6 +747,14 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
       val secs = args.optDouble("seconds", 0.0)
       val base = if (args.optBoolean("relative")) p.currentPosition else 0L
       var target = base + (secs * 1000).toLong()
+      // "percent": a share of the title (keys 0-9); unknown length, nothing to aim at.
+      if (args.has("percent")) {
+        if (p.duration == C.TIME_UNSET) {
+          invoke.resolve()
+          return
+        }
+        target = (p.duration * args.optDouble("percent", 0.0).coerceIn(0.0, 100.0) / 100.0).toLong()
+      }
       if (p.duration != C.TIME_UNSET) target = target.coerceAtMost(p.duration)
       p.seekTo(target.coerceAtLeast(0))
     }
@@ -458,14 +764,14 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun volume(invoke: Invoke) {
     volume = invoke.getArgs().optDouble("volume", 100.0).coerceIn(0.0, 130.0)
-    if (!muted) player?.volume = (volume / 100.0).coerceIn(0.0, 1.0).toFloat()
+    applyVolume()
     property("volume", volume)
     invoke.resolve()
   }
 
   private fun setMuted(m: Boolean) {
     muted = m
-    player?.volume = if (m) 0f else (volume / 100.0).coerceIn(0.0, 1.0).toFloat()
+    applyVolume()
     property("mute", m)
   }
 
@@ -530,8 +836,10 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     val subUrl = args.getString("url")
     val title = args.optString("title", "")
     val lang = args.optString("lang", "")
-    if (sideSubs.none { it.uri.toString() == subUrl }) {
-      sideSubs += MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
+    // A local file (the usual case) or a web address.
+    val uri = if (subUrl.startsWith("/")) Uri.fromFile(File(subUrl)) else Uri.parse(subUrl)
+    if (sideSubs.none { it.uri == uri }) {
+      sideSubs += MediaItem.SubtitleConfiguration.Builder(uri)
         .setMimeType(subtitleMime(subUrl))
         .setLanguage(lang.ifEmpty { null })
         .setLabel(title.ifEmpty { null })
@@ -618,7 +926,22 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
     } else {
       ctl.show(WindowInsetsCompat.Type.systemBars())
     }
+    // The player screen opening: the page starts its brightness swipe from here.
+    if (on) property("brightness", currentBrightness())
     invoke.resolve()
+  }
+
+  /** The window's own brightness while the swipe set one, else the system's (0..1). */
+  private fun currentBrightness(): Double {
+    val own = activity.window.attributes.screenBrightness
+    if (own >= 0f) return own.toDouble()
+    val system = try {
+      Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255.0
+    } catch (_: Exception) {
+      0.5
+    }
+    // Some phones count past 255.
+    return system.coerceIn(0.02, 1.0)
   }
 
   /** Screen brightness for the swipe gesture (0..1), or -1 to follow the system again. */
@@ -632,12 +955,37 @@ class PlayerPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   // Leaving the app pauses the film; the page saves the position on the `pause` event.
+  // The position ticker stops too: nothing moves while paused, and the page is hidden.
   override fun onPause() {
+    foreground = false
+    resumeOnGain = false
     player?.let { if (it.playWhenReady) it.playWhenReady = false }
+    main.removeCallbacks(ticker)
+  }
+
+  // Back in front: the film stays paused (the person presses play), as on leaving.
+  override fun onResume() {
+    foreground = true
+    // A call may have started or ended (or both) while away: rebuild the audio on the next play
+    // if one is on.
+    wasInCall = inCall()
+    freshAudioForCall = false
+    main.removeCallbacks(ticker)
+    if (player?.let { it.playbackState != Player.STATE_IDLE } == true) main.post(ticker)
+  }
+
+  /** Whether the app is on screen: background sync waits while it isn't. */
+  @Command
+  fun foreground(invoke: Invoke) {
+    val o = JSObject()
+    o.put("foreground", foreground)
+    invoke.resolve(o)
   }
 
   override fun onDestroy() {
     main.removeCallbacks(ticker)
+    watching = false
+    abandonFocus()
     player?.release()
     player = null
   }

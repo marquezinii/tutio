@@ -1,20 +1,19 @@
 <script lang="ts">
   import "@fontsource-variable/outfit";
   import "../app.css";
-  import { onNavigate } from "$app/navigation";
+  import { goto, onNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import ProfileGate from "$lib/components/ProfileGate.svelte";
   import BottomNav from "$lib/components/BottomNav.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { isAndroid, isMobile } from "$lib/platform";
-  import UpdateDialog from "$lib/components/UpdateDialog.svelte";
   import Welcome from "$lib/components/Welcome.svelte";
-  import { api, listen } from "$lib/api";
+  import { api, inTauri, listen } from "$lib/api";
   import { setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
-  import { startupCheck } from "$lib/updater.svelte";
   import { loadSourcePrefs } from "$lib/playback.svelte";
-  import { loadUi } from "$lib/ui.svelte";
+  import { watchUpdates } from "$lib/updater.svelte";
+  import { calm, loadUi } from "$lib/ui.svelte";
 
   let { children } = $props();
 
@@ -62,22 +61,75 @@
   }
 
   if (isMobile && typeof document !== "undefined") document.documentElement.classList.add("mobile");
+
+  // Links meant for a new window (terms, GitHub) go to the system browser: the Android
+  // WebView ignores target="_blank", and on Windows it would open a bare WebView window.
+  function openOutside(e: MouseEvent) {
+    if (!inTauri || e.defaultPrevented) return;
+    const a = (e.target as Element | null)?.closest?.("a[target=_blank]") as HTMLAnchorElement | null;
+    if (!a || !a.href.startsWith("https://")) return;
+    e.preventDefault();
+    api.openLink(a.href).catch(() => {});
+  }
+  if (typeof document !== "undefined") document.addEventListener("click", openOutside);
+
+  // "/" or Ctrl+K (Ctrl+F too: the WebView's find bar is no use here) opens search from anywhere
+  // but the player and text fields; on the search page it focuses the box.
+  function searchShortcut(e: KeyboardEvent) {
+    if (e.defaultPrevented || !ready || welcome || showGate || page.url.pathname.startsWith("/player")) return;
+    const typing = (e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
+    // Not while typing: an add-on address or a profile name half written would be lost.
+    if (typing) return;
+    const combo = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K" || e.key === "f" || e.key === "F");
+    const slash = e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (!combo && !slash) return;
+    e.preventDefault();
+    if (page.url.pathname.startsWith("/search")) {
+      const box = document.querySelector<HTMLInputElement>("main input");
+      box?.focus();
+      box?.select();
+    } else goto("/search");
+  }
+  if (typeof document !== "undefined") document.addEventListener("keydown", searchShortcut);
   // Edge to edge on Android: the system bars' real sizes (the page can reload, so ask each time).
   if (isAndroid) {
-    api.deviceInsets().then(({ top, bottom }) => {
-      document.documentElement.style.setProperty("--safe-top", `${top}px`);
-      document.documentElement.style.setProperty("--safe-bottom", `${bottom}px`);
+    api.deviceInsets().then(({ top, bottom, left = 0, right = 0 }) => {
+      const css = document.documentElement.style;
+      css.setProperty("--safe-top", `${top}px`);
+      css.setProperty("--safe-bottom", `${bottom}px`);
+      css.setProperty("--safe-left", `${left}px`);
+      css.setProperty("--safe-right", `${right}px`);
     }).catch(() => {});
   }
 
+  // The app couldn't open its data (Android: no message box there): say why, nothing else.
+  let startError = $state<string | null>(null);
+
   $effect(() => {
+    let stopped = false;
+    let cleanup: (() => void) | undefined;
+    api.startError().then((reason) => {
+      if (stopped) return;
+      if (reason) {
+        startError = reason;
+        setLocale(systemLocale()).catch(() => {});
+        return;
+      }
+      cleanup = start();
+    });
+    return () => {
+      stopped = true;
+      cleanup?.();
+    };
+  });
+
+  function start() {
     api.appReady("ui");
     initLocale().then(loadProfiles);
     checkWelcome();
     loadSourcePrefs();
     loadUi();
     const offSync = listen("sync-changed", () => loadProfiles());
-    startupCheck();
     // Leaving the app (Home on a phone, minimising on a PC) uploads where the person stopped, and
     // coming back pulls what other devices did meanwhile. Phones rarely get a clean exit: the
     // system freezes a backgrounded app. The short wait lets the player save its position first
@@ -89,19 +141,23 @@
       leaving = setTimeout(() => api.syncNow().catch(() => {}), delay);
     };
     document.addEventListener("visibilitychange", onVisibility);
+    const stopUpdates = isAndroid ? watchUpdates() : undefined;
     return () => {
+      stopUpdates?.();
       offSync.then((f) => f());
       document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(leaving);
     };
-  });
+  }
   const ready = $derived(session.ready && localeReady && welcome !== null);
   const showGate = $derived(ready && session.profiles.length > 1 && !session.chosen);
 
   // Quick cross-fade between pages (View Transitions API, GPU-composited).
   onNavigate((navigation) => {
-    if (!document.startViewTransition || navigation.to?.url.pathname.startsWith("/player")) return;
+    if (!document.startViewTransition || calm() || navigation.to?.url.pathname.startsWith("/player")) return;
     if (navigation.from?.url.pathname.startsWith("/player")) return;
+    // Same page, new address (Explore dropping a link's filters): nothing to fade.
+    if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;
     return new Promise((resolve) => {
       document.startViewTransition(async () => {
         resolve();
@@ -113,14 +169,22 @@
 
 <svelte:window bind:scrollY />
 
-{#if isPlayer}
+{#if startError}
+  <div class="start-error" role="alert">
+    <img src="/brand/mark-dark-bg.png" alt="" width="56" height="56" />
+    <h1>{t("start.failed")}</h1>
+    <p>{t("start.failedHelp")}</p>
+    <pre>{startError}</pre>
+  </div>
+{:else if isPlayer}
   <!-- Keyed by URL: "next episode" navigates to a new ?v= and gets a fresh player. -->
   {#key page.url.search}
     {@render children()}
   {/key}
 {:else if ready}
-  <TitleBar {solid} bare={!!welcome} />
-  <UpdateDialog />
+  <!-- Bare under the two full-screen dialogs: only the drag area and window controls, which
+       stay usable (nav links there would be dead behind them). -->
+  <TitleBar {solid} bare={!!welcome || showGate} />
   {#if welcome}
     <Welcome ondone={() => (welcome = false)} />
   {:else if showGate}
@@ -137,6 +201,26 @@
 {/if}
 
 <style>
+  .start-error {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 32px 24px;
+    text-align: center;
+  }
+  .start-error p {
+    max-width: 520px;
+    color: var(--muted, #b8bcc6);
+  }
+  .start-error pre {
+    max-width: 100%;
+    white-space: pre-wrap;
+    font-size: 13px;
+    opacity: 0.7;
+  }
   main {
     min-height: 100vh;
     padding-bottom: var(--bottomnav-h);

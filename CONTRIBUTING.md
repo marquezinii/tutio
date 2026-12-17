@@ -9,14 +9,14 @@ changes touch a single folder. This page tells you which one.
 
 | You want to change… | Look in | Check it with |
 |---|---|---|
-| Screens, layout, texts, translations | `packages/ui` | `pnpm check`, `pnpm ui:dev` |
+| Screens, layout, texts, translations | `packages/ui` | `pnpm check`, `pnpm test:ui`, `pnpm ui:dev` |
 | How add-ons, catalogs, sources, the library or sync work | `crates/tutio-core` | `cargo test -p tutio-core` |
 | Torrent streaming | `crates/tutio-stream` | `cargo test -p tutio-stream` |
 | Commands the UI calls, app state, background sync | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
 | Something only on Windows (video with libmpv, updater, installer, window) | `apps/desktop` | `pnpm dev` |
 | Something only on Android (video with Media3, system bars, back button) | `apps/android` | `pnpm android:dev` |
 | TVs | `apps/tv` (not started: open an issue first) | |
-| tutio.tv | `site` | `node site/build.mjs` |
+| tutio.online | `site` | `node site/build.mjs` |
 
 How the pieces fit:
 
@@ -32,8 +32,9 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
 - The player page speaks mpv's vocabulary (`set_property`, `command`). Each app translates it to
   its engine through the `Player` trait in `crates/tutio-shell/src/player.rs`, so source fallback,
   subtitles, next episode and progress work everywhere without changes.
-- A command only one app has (the Windows updater, Android's system bars) lives in that app and
-  is registered through `tutio_shell::Platform`.
+- A command only one app has (Android's system bars) lives in that app and is registered through
+  `tutio_shell::Platform`. Each app's updater plugs in there too (`Platform::updater`, the
+  `tutio_shell::update::Updater` trait); the schedule and the Settings commands are shared.
 
 ## Getting set up
 
@@ -59,6 +60,7 @@ is fine for layout work.
 - Rust: `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`.
 - Texts the person sees go through `t("...")` in all five languages
   (`packages/ui/src/lib/i18n`). English is enough to start; say so in the pull request.
+  `node --test scripts/i18n.test.mjs` lists missing texts and `{placeholders}` that differ.
 - Screenshots help a lot for anything visual, on a phone and on a computer if both changed.
 - Never commit add-on URLs with personal keys, signing keys or `.env` files.
 

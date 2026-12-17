@@ -1,8 +1,8 @@
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{OnceCell, RwLock};
+use tokio::sync::RwLock;
 use tutio_core::store::DEFAULT_PROFILE;
 use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store};
 use tutio_stream::StreamEngine;
@@ -16,7 +16,13 @@ pub struct AppState {
     pub addons: RwLock<Vec<Addon>>,
     /// Whose library, progress and seen marks are in use.
     pub profile: Mutex<i64>,
-    pub engine: OnceCell<StreamEngine>,
+    /// The torrent engine, started on the first torrent. Taken out by [`stop_engine`]
+    /// (exit, an update about to install): the next torrent starts a fresh one.
+    ///
+    /// [`stop_engine`]: Self::stop_engine
+    engine: Mutex<Option<Arc<StreamEngine>>>,
+    /// Held while an engine starts, so two first plays don't start two.
+    engine_start: tokio::sync::Mutex<()>,
     pub player: Mutex<Option<SharedPlayer>>,
     /// The app's own player (libmpv, Media3...), built on first playback.
     new_player: NewPlayer,
@@ -31,6 +37,9 @@ pub struct AppState {
     /// Bumped by every play/stop, so a slow attempt that finishes after the player moved on
     /// (automatic mode skipping a source) is discarded instead of hijacking playback.
     pub play_gen: std::sync::atomic::AtomicU64,
+    /// Held while `play` checks it is still current and loads, and while `player_stop` moves
+    /// the generation on and stops: a stop can't fall between a play's check and its load.
+    pub play_lock: Mutex<()>,
     cache_dir: PathBuf,
 }
 
@@ -45,32 +54,77 @@ pub const ADDONS_LOCKED: &str = "account.addons_locked";
 pub struct SyncStatus {
     pub last_sync: Option<i64>,
     pub error: Option<String>,
+    /// The last error was the server refusing this device's sign-in: signing in again (same
+    /// account) is the fix, and keeps what hasn't been sent yet.
+    pub needs_sign_in: bool,
+}
+
+impl SyncStatus {
+    pub fn failed(&mut self, e: &tutio_core::Error) {
+        self.error = Some(e.to_string());
+        self.needs_sign_in = e.is_auth_failure();
+    }
+
+    pub fn succeeded(&mut self, at: i64) {
+        self.last_sync = Some(at);
+        self.error = None;
+        self.needs_sign_in = false;
+    }
+}
+
+/// A self-hosted sync server from Settings: `Ok(None)` when both fields are empty (the official
+/// server), `Ok(Some((url, key)))` when both are filled and the address is safe to send a
+/// password to. The URL comes back normalized, without a trailing slash.
+pub fn custom_server(url: &str, key: &str) -> Result<Option<(String, String)>, &'static str> {
+    let (url, key) = (url.trim(), key.trim());
+    match (url.is_empty(), key.is_empty()) {
+        (true, true) => return Ok(None),
+        (false, false) => {}
+        _ => return Err("sync_server_incomplete"),
+    }
+    let parsed = url::Url::parse(url).map_err(|_| "sync_server_insecure")?;
+    let host = parsed.host().ok_or("sync_server_insecure")?;
+    let secure = match parsed.scheme() {
+        "https" => true,
+        // Plain http only where nobody else is on the way: this computer or the home network.
+        "http" => is_local_host(&host),
+        _ => false,
+    };
+    if !secure {
+        return Err("sync_server_insecure");
+    }
+    let normalized = parsed.as_str().trim_end_matches('/').to_owned();
+    Ok(Some((normalized, key.to_owned())))
+}
+
+/// Loopback, private LAN (RFC 1918), link-local, or IPv6 unique-local (fc00::/7).
+fn is_local_host(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(d) => *d == "localhost",
+        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        url::Host::Ipv6(ip) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+    }
 }
 
 /// The official backend is baked in at build time (`TUTIO_SUPABASE_URL` / `_KEY`);
-/// a self-hosted one can be set in Settings and wins over it.
+/// a self-hosted one can be set in Settings and wins over it. A self-hosted address that is
+/// set but incomplete or unsafe leaves sync unavailable: it never falls back to the official
+/// server, which would take a password typed for another one.
 pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
-    let custom = store
-        .setting("sync.url")
-        .ok()
-        .flatten()
-        .filter(|u| !u.trim().is_empty());
-    let custom_key = store
-        .setting("sync.key")
-        .ok()
-        .flatten()
-        .filter(|k| !k.trim().is_empty());
-    let (url, key) = match (custom, custom_key) {
-        (Some(u), Some(k)) => (u, k),
+    let url = store.setting("sync.url").ok().flatten().unwrap_or_default();
+    let key = store.setting("sync.key").ok().flatten().unwrap_or_default();
+    let (url, key) = if url.trim().is_empty() {
         // CI always defines these; they are empty until the official backend exists.
-        _ => (
+        (
             option_env!("TUTIO_SUPABASE_URL")
                 .filter(|v| !v.trim().is_empty())?
                 .to_owned(),
             option_env!("TUTIO_SUPABASE_KEY")
                 .filter(|v| !v.trim().is_empty())?
                 .to_owned(),
-        ),
+        )
+    } else {
+        custom_server(&url, &key).ok()??
     };
     Some(tutio_core::sync::Cloud {
         url: url.trim().to_owned(),
@@ -99,13 +153,13 @@ impl AppState {
             .setting("sync.session")?
             .and_then(|v| serde_json::from_str::<tutio_core::sync::Session>(&v).ok());
 
-        let first_run = addons.is_empty();
         let state = Self {
             store: Mutex::new(store),
             client: AddonClient::default(),
             addons: RwLock::new(addons),
             profile: Mutex::new(profile),
-            engine: OnceCell::new(),
+            engine: Default::default(),
+            engine_start: Default::default(),
             player: Mutex::new(None),
             cloud: Mutex::new(cloud),
             sync_session: Mutex::new(session),
@@ -113,38 +167,57 @@ impl AppState {
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
             play_gen: Default::default(),
+            play_lock: Mutex::new(()),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             new_player,
         };
 
-        // The same starting set as Stremio: catalog/metadata and subtitles. Copies installed
-        // before subtitles were supported get OpenSubtitles once; removing it later sticks.
-        const SUBS_OFFERED: &str = "defaults.opensubtitles";
-        let offered = state
-            .store
-            .lock()
-            .unwrap()
-            .setting(SUBS_OFFERED)
-            .ok()
-            .flatten()
-            .is_some();
-        let defaults: Vec<&'static str> = match (first_run, offered) {
-            (true, _) => vec![CINEMETA_URL, OPENSUBTITLES_URL],
-            (false, false) => vec![OPENSUBTITLES_URL],
-            (false, true) => vec![],
+        // The same starting set as Stremio: catalog/metadata and subtitles. Each is offered
+        // until it installs once (an offline first launch tries again next time), and never
+        // again after that: removing one sticks, and removing them all doesn't bring them back.
+        let defaults: Vec<&'static str> = {
+            let st = state.store.lock().unwrap();
+            let installed = |url: &str| {
+                state
+                    .addons
+                    .try_read()
+                    .is_ok_and(|a| a.iter().any(|a| a.transport_url == url))
+            };
+            [CINEMETA_URL, OPENSUBTITLES_URL]
+                .into_iter()
+                .filter(|url| {
+                    let key = default_marker(url);
+                    if st.setting(&key).ok().flatten().is_some() {
+                        return false;
+                    }
+                    // Already here, or removed by the person: settled.
+                    if installed(url) || st.addon_was_removed(url).unwrap_or(false) {
+                        let _ = st.set_setting(&key, "1");
+                        return false;
+                    }
+                    true
+                })
+                .collect()
         };
         if !defaults.is_empty() {
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
-                let state = handle.state::<AppState>();
+                // This runs before setup hands the state to Tauri (`manage` comes after `init`
+                // returns); `state()` would panic, and with panic=abort close the app.
+                let state = loop {
+                    if let Some(state) = handle.try_state::<AppState>() {
+                        break state;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                };
                 for url in defaults {
                     match state.install_addon(url).await {
                         Ok(_) => {
-                            let _ = state.store.lock().unwrap().mark_default_addon(url);
+                            let st = state.store.lock().unwrap();
+                            let _ = st.mark_default_addon(url);
                             // Marked only once it worked, so an offline first launch tries again.
-                            if url == OPENSUBTITLES_URL {
-                                let _ = state.store.lock().unwrap().set_setting(SUBS_OFFERED, "1");
-                            }
+                            let _ = st.set_setting(&default_marker(url), "1");
+                            drop(st);
                             let _ = handle.emit("addons-changed", ());
                         }
                         Err(e) => {
@@ -178,13 +251,13 @@ impl AppState {
         true
     }
 
-    /// The account owner is the oldest profile; it manages addons for the family.
+    /// The main profile manages add-ons for the family (the same one on every device).
     pub fn is_owner_profile(&self) -> bool {
         let active = *self.profile.lock().unwrap();
         let st = self.store.lock().unwrap();
-        st.profiles()
+        st.owner_profile_id()
             .ok()
-            .and_then(|ps| ps.iter().map(|p| p.id).min())
+            .flatten()
             .is_none_or(|owner| owner == active)
     }
 
@@ -226,7 +299,19 @@ impl AppState {
 
     pub async fn install_addon(&self, url: &str) -> anyhow::Result<Addon> {
         let addon = self.client.install(url).await?;
-        self.store.lock().unwrap().upsert_addon(&addon)?;
+        {
+            let st = self.store.lock().unwrap();
+            st.upsert_addon(&addon)?;
+            // Adding an add-on that is here but switched off switches it back on: the list
+            // shows it on, so the store (and the account) must say so too.
+            if st
+                .addons()?
+                .iter()
+                .any(|a| a.transport_url == addon.transport_url && !a.enabled)
+            {
+                st.set_addon_enabled(&addon.transport_url, true)?;
+            }
+        }
         let mut addons = self.addons.write().await;
         match addons
             .iter_mut()
@@ -238,10 +323,48 @@ impl AppState {
         Ok(addon)
     }
 
-    pub async fn engine(&self) -> anyhow::Result<&StreamEngine> {
-        self.engine
-            .get_or_try_init(|| StreamEngine::start(&self.cache_dir))
-            .await
+    /// The torrent engine, started if none is running.
+    pub async fn engine(&self) -> anyhow::Result<Arc<StreamEngine>> {
+        let _starting = self.engine_start.lock().await;
+        if let Some(engine) = self.running_engine() {
+            return Ok(engine);
+        }
+        let engine = Arc::new(StreamEngine::start(&self.cache_dir).await?);
+        *self.engine.lock().unwrap() = Some(engine.clone());
+        Ok(engine)
+    }
+
+    /// The torrent engine if one is running (nothing to close or report otherwise).
+    /// What a crash or a killed app left in the torrent cache: cleared while no engine runs
+    /// (holding the start lock, so a first play waits for it).
+    pub async fn clear_stale_cache(&self) {
+        let _starting = self.engine_start.lock().await;
+        if self.running_engine().is_some() {
+            return;
+        }
+        if let Err(e) = tutio_stream::clear_cache(&self.cache_dir).await {
+            tracing::warn!(error = %format!("{e:#}"), "stale torrent cache not cleared");
+        }
+    }
+
+    pub fn running_engine(&self) -> Option<Arc<StreamEngine>> {
+        self.engine.lock().unwrap().clone()
+    }
+
+    /// Stop every torrent and drop their cache. A later torrent starts a new engine, so the
+    /// app keeps working when an update that stopped it fails to install.
+    pub async fn stop_engine(&self) {
+        // Waits for an engine that is starting: it is stopped too, instead of landing in the
+        // slot after this ran (and deleting the cache under the next one). Not for ever: a
+        // start that hangs must not keep the app from closing or an update from installing.
+        let _starting =
+            tokio::time::timeout(std::time::Duration::from_secs(10), self.engine_start.lock())
+                .await
+                .ok();
+        let engine = self.engine.lock().unwrap().take();
+        if let Some(engine) = engine {
+            engine.shutdown().await;
+        }
     }
 
     /// The player is created lazily on first playback.
@@ -253,5 +376,87 @@ impl AppState {
         let player = (self.new_player)(app)?;
         *slot = Some(player.clone());
         Ok(player)
+    }
+}
+
+/// Device setting saying a stock add-on was offered here. OpenSubtitles keeps the key copies
+/// from before this marker already have.
+fn default_marker(url: &str) -> String {
+    if url == OPENSUBTITLES_URL {
+        "defaults.opensubtitles".into()
+    } else {
+        "defaults.cinemeta".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::custom_server;
+
+    fn url_of(url: &str) -> Result<Option<String>, &'static str> {
+        custom_server(url, "key").map(|s| s.map(|(u, _)| u))
+    }
+
+    #[test]
+    fn a_custom_server_needs_both_fields() {
+        assert_eq!(custom_server("", ""), Ok(None));
+        assert_eq!(custom_server("  ", " "), Ok(None));
+        assert_eq!(
+            custom_server("https://x.example", ""),
+            Err("sync_server_incomplete")
+        );
+        assert_eq!(custom_server("", "key"), Err("sync_server_incomplete"));
+        assert_eq!(
+            custom_server(" https://x.example/ ", " key "),
+            Ok(Some(("https://x.example".into(), "key".into())))
+        );
+    }
+
+    #[test]
+    fn https_anywhere_plain_http_only_at_home() {
+        for ok in [
+            "https://sync.example.com",
+            "https://203.0.113.5:8443/base",
+            "http://127.0.0.1:54321",
+            "http://127.8.9.10",
+            "http://10.0.0.2",
+            "http://172.16.0.1",
+            "http://172.31.255.254",
+            "http://192.168.1.20:8000",
+            "http://169.254.10.1",
+            "http://localhost:54321",
+            "http://LOCALHOST",
+            "http://[::1]:54321",
+            "http://[fd00::1]",
+            "http://[fc00::1]",
+        ] {
+            assert!(url_of(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "http://172.32.0.1",
+            "http://8.8.8.8",
+            "http://sync.example.com",
+            "http://localhost.example.com",
+            "http://[2001:db8::1]",
+            "ftp://192.168.1.2",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "sync.example.com",
+            "https://",
+        ] {
+            assert_eq!(url_of(bad), Err("sync_server_insecure"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_address_is_stored_without_a_trailing_slash() {
+        assert_eq!(
+            url_of("https://Sync.Example.com/"),
+            Ok(Some("https://sync.example.com".into()))
+        );
+        assert_eq!(
+            url_of("https://x.example/base/"),
+            Ok(Some("https://x.example/base".into()))
+        );
     }
 }

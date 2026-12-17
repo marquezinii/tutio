@@ -1,0 +1,44 @@
+# Smoke flow for the Android app: launch → (who's watching?) → home → search → a title → Watch →
+# the player screen. Local only (needs a device and the network for Cinemeta), not in CI.
+#   maestro test apps/android/maestro/smoke.yaml
+# Works with the app in English; it doesn't depend on which titles Cinemeta lists today.
+appId: app.tutio.android
+---
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "Who's watching\\?|Home"
+    timeout: 20000
+# Several profiles: pick the first one.
+- runFlow:
+    when:
+      visible: "Who's watching\\?"
+    commands:
+      - tapOn:
+          below: "Who's watching\\?"
+          index: 0
+# An update offer can cover the bottom bar.
+- runFlow:
+    when:
+      visible: "Not now"
+    commands:
+      - tapOn: "Not now"
+- assertVisible: "Home"
+- tapOn: "Search"
+- inputText: "Big Buck"
+- hideKeyboard
+- extendedWaitUntil:
+    visible: "Movies Cinemeta"
+    timeout: 15000
+- tapOn:
+    below: "Movies Cinemeta"
+    index: 0
+- extendedWaitUntil:
+    visible: "Watch"
+    timeout: 15000
+- tapOn: "Watch"
+# The player screen: playing, still looking for a source, or saying none was found.
+- extendedWaitUntil:
+    visible: "Choose another source|Pause|Play|Finding the best source.*|Loading.*"
+    timeout: 30000
+- back

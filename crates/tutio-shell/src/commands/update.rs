@@ -1,0 +1,30 @@
+//! What Settings can ask about updates. Updates themselves run in the background
+//! (`crate::update`); the page never offers, asks or shows anything on its own.
+
+use tauri::{AppHandle, Manager};
+
+use super::{CmdResult, err};
+use crate::update::{UpdateStatus, Updates};
+
+/// Where updates stand. Also re-reads what may block a ready one (Android's install switch,
+/// which the person may have just turned on).
+#[tauri::command]
+pub async fn update_status(app: AppHandle) -> UpdateStatus {
+    let updates = app.state::<Updates>();
+    updates.refresh_blocked(&app).await;
+    updates.status()
+}
+
+/// "Check for updates": looks now and, when there is one, downloads it (even on mobile data:
+/// the person asked).
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> UpdateStatus {
+    app.state::<Updates>().check(&app, true).await
+}
+
+/// Installs the ready update now, at the person's request: the desktop restarts into it, and
+/// Android installs it (or opens the switch it needs first).
+#[tauri::command]
+pub async fn update_apply(app: AppHandle) -> CmdResult<()> {
+    app.state::<Updates>().apply(&app).await.map_err(err)
+}

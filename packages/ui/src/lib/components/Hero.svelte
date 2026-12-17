@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
+  import { locale, t } from "$lib/i18n/index.svelte";
+  import { genreLabel } from "$lib/genres";
   import { api } from "$lib/api";
   import type { MetaPreview } from "$lib/types";
   import { calm, ui } from "$lib/ui.svelte";
@@ -45,10 +46,21 @@
     index = (i + items.length) % items.length;
   }
 
+  // The button flips at once and goes back if the call fails. Clicks while a call is out are
+  // ignored, so a double click can't send add and remove in a race.
+  const saving = new Set<string>();
   async function toggleSaved(m: MetaPreview) {
-    if (saved[m.id]) await api.removeFromLibrary(m.id);
-    else await api.addToLibrary(m);
-    saved = { ...saved, [m.id]: !saved[m.id] };
+    if (saving.has(m.id)) return;
+    saving.add(m.id);
+    const next = !saved[m.id];
+    saved = { ...saved, [m.id]: next };
+    try {
+      await (next ? api.addToLibrary(m) : api.removeFromLibrary(m.id));
+    } catch {
+      saved = { ...saved, [m.id]: !next };
+    } finally {
+      saving.delete(m.id);
+    }
   }
 
   const href = (m: MetaPreview) => `/detail/${encodeURIComponent(m.type)}/${encodeURIComponent(m.id)}`;
@@ -64,6 +76,9 @@
     onmouseenter={() => (paused = true)}
     onmouseleave={() => (paused = document.hidden)}
     onfocusin={() => (paused = true)}
+    onfocusout={(e) => {
+      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) paused = document.hidden;
+    }}
   >
     <div class="art" aria-hidden="true">
       {#each items as m, i (`${m.id}:${i}`)}
@@ -96,7 +111,7 @@
         <div class="facts">
           {#if current.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{current.imdbRating}</span>{/if}
           {#if year(current)}<span>{year(current)}</span>{/if}
-          {#each current.genres.slice(0, 2) as g, i (`${g}:${i}`)}<span class="genre">{g}</span>{/each}
+          {#each current.genres.slice(0, 2) as g, i (`${g}:${i}`)}<span class="genre">{genreLabel(g, locale())}</span>{/each}
         </div>
         {#if current.description}<p class="desc">{current.description}</p>{/if}
         <div class="actions">

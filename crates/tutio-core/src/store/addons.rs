@@ -1,0 +1,261 @@
+//! Installed add-ons: their manifests, order and on/off switch.
+
+use rusqlite::params;
+
+use super::{AddonEntry, Store};
+use crate::addon::Addon;
+use crate::error::Result;
+impl Store {
+    // ---- addons -------------------------------------------------------------
+
+    /// Every installed addon in user order, enabled or not.
+    pub fn addons(&self) -> Result<Vec<Addon>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT transport_url, manifest, enabled FROM addons ORDER BY position")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (transport_url, manifest, enabled) = row?;
+            match serde_json::from_str(&manifest) {
+                Ok(manifest) => out.push(Addon {
+                    transport_url,
+                    manifest,
+                    enabled,
+                }),
+                Err(e) => {
+                    tracing::warn!(url = %crate::error::redact(&transport_url), error = %e, "skipping corrupt addon row")
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Insert or refresh an addon. New addons go to the end of the list.
+    pub fn upsert_addon(&self, addon: &Addon) -> Result<()> {
+        let manifest = serde_json::to_string(&addon.manifest)?;
+        self.conn.execute(
+            "INSERT INTO addons (transport_url, position, manifest, enabled, updated_at)
+             VALUES (?1, (SELECT COALESCE(MAX(position) + 1, 0) FROM addons), ?2, ?3,
+                     MAX(CAST(strftime('%s','now') AS INTEGER), COALESCE((SELECT deleted_at + 1 FROM tombstones
+                       WHERE profile_id = 0 AND kind = 'addon' AND item_key = ?1), 0)))
+             ON CONFLICT(transport_url) DO UPDATE SET manifest = excluded.manifest",
+            params![addon.transport_url, manifest, addon.enabled],
+        )?;
+        // Installed again after a removal: the removal must not be synced any more.
+        self.clear_tombstone(0, "addon", &addon.transport_url)
+    }
+
+    /// An add-on Tutio installed by itself (Cinemeta, OpenSubtitles) carries no decision of the
+    /// person's: dated 0, it loses to whatever the account says (removed, disabled, moved).
+    pub fn mark_default_addon(&self, transport_url: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE addons SET updated_at = 0 WHERE transport_url = ?1",
+            [transport_url],
+        )?;
+        Ok(())
+    }
+
+    /// Whether the person removed this add-on (its deletion is remembered).
+    pub fn addon_was_removed(&self, transport_url: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM tombstones WHERE profile_id = 0 AND kind = 'addon'
+               AND item_key = ?1)",
+            [transport_url],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn remove_addon(&self, transport_url: &str) -> Result<()> {
+        self.tombstone(0, "addon", transport_url)?;
+        self.conn.execute(
+            "DELETE FROM addons WHERE transport_url = ?1",
+            [transport_url],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_addon_enabled(&self, transport_url: &str, enabled: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE addons SET enabled = ?2,
+               updated_at = MAX(CAST(strftime('%s','now') AS INTEGER), updated_at + 1), dirty = 1
+             WHERE transport_url = ?1",
+            params![transport_url, enabled],
+        )?;
+        Ok(())
+    }
+
+    /// Store a new order. URLs not listed keep their relative order after the listed ones.
+    pub fn reorder_addons(&mut self, ordered: &[String]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE addons SET position = position + 100000", [])?;
+        for (i, url) in ordered.iter().enumerate() {
+            tx.execute(
+                "UPDATE addons SET position = ?2,
+                   updated_at = MAX(CAST(strftime('%s','now') AS INTEGER), updated_at + 1), dirty = 1
+                 WHERE transport_url = ?1",
+                params![url, i as i64],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Restoring a backup, once its add-ons are installed: each one gets the switch it had
+    /// (off ones stay off) and they take the backup's order, ahead of add-ons only this device
+    /// has. Nothing is touched where it already matches, so a restore doesn't send the whole
+    /// list to the account again.
+    pub fn restore_addon_choices(&mut self, entries: &[AddonEntry]) -> Result<()> {
+        let installed = self.addons()?;
+        let spelled = |url: &str| {
+            crate::addon::normalize_transport_url(url).unwrap_or_else(|_| url.to_owned())
+        };
+        let mut wanted: Vec<String> = Vec::new();
+        for e in entries {
+            let url = spelled(&e.transport_url);
+            let Some(here) = installed.iter().find(|a| a.transport_url == url) else {
+                continue;
+            };
+            if here.enabled != e.enabled {
+                self.set_addon_enabled(&url, e.enabled)?;
+            }
+            if !wanted.contains(&url) {
+                wanted.push(url);
+            }
+        }
+        let current: Vec<String> = installed
+            .into_iter()
+            .map(|a| a.transport_url)
+            .filter(|u| wanted.contains(u))
+            .collect();
+        if current != wanted {
+            self.reorder_addons(&wanted)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addon(url: &str, id: &str) -> Addon {
+        Addon {
+            transport_url: url.into(),
+            manifest: serde_json::from_value(serde_json::json!({"id": id, "name": id})).unwrap(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn addons_keep_insertion_order_and_upsert_in_place() {
+        let s = Store::open_in_memory().unwrap();
+        s.upsert_addon(&addon("https://a/manifest.json", "a"))
+            .unwrap();
+        s.upsert_addon(&addon("https://b/manifest.json", "b"))
+            .unwrap();
+        s.upsert_addon(&addon("https://a/manifest.json", "a2"))
+            .unwrap();
+        let ids: Vec<_> = s
+            .addons()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.manifest.id)
+            .collect();
+        assert_eq!(ids, ["a2", "b"]);
+        s.remove_addon("https://a/manifest.json").unwrap();
+        assert_eq!(s.addons().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn addons_can_be_disabled_and_reordered() {
+        let mut s = Store::open_in_memory().unwrap();
+        for id in ["a", "b", "c"] {
+            s.upsert_addon(&addon(&format!("https://{id}/manifest.json"), id))
+                .unwrap();
+        }
+        s.set_addon_enabled("https://b/manifest.json", false)
+            .unwrap();
+        s.reorder_addons(&[
+            "https://c/manifest.json".into(),
+            "https://a/manifest.json".into(),
+        ])
+        .unwrap();
+        let got: Vec<_> = s
+            .addons()
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.manifest.id, a.enabled))
+            .collect();
+        assert_eq!(
+            got,
+            [("c".into(), true), ("a".into(), true), ("b".into(), false)]
+        );
+    }
+
+    #[test]
+    fn a_restore_brings_back_switched_off_addons_in_their_order() {
+        let mut s = Store::open_in_memory().unwrap();
+        for id in ["a", "b", "c", "local"] {
+            s.upsert_addon(&addon(&format!("https://{id}/manifest.json"), id))
+                .unwrap();
+        }
+        let entry = |id: &str, enabled| AddonEntry {
+            transport_url: format!("https://{id}/manifest.json"),
+            enabled,
+        };
+        s.restore_addon_choices(&[
+            entry("c", true),
+            entry("b", false),
+            entry("gone", true),
+            entry("a", true),
+        ])
+        .unwrap();
+        let got: Vec<_> = s
+            .addons()
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.manifest.id, a.enabled))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("c".into(), true),
+                ("b".into(), false),
+                ("a".into(), true),
+                ("local".into(), true)
+            ]
+        );
+    }
+
+    #[test]
+    fn restoring_the_same_choices_changes_nothing() {
+        let mut s = Store::open_in_memory().unwrap();
+        for id in ["a", "b"] {
+            s.upsert_addon(&addon(&format!("https://{id}/manifest.json"), id))
+                .unwrap();
+        }
+        s.conn.execute("UPDATE addons SET dirty = 0", []).unwrap();
+        let entries: Vec<AddonEntry> = ["a", "b"]
+            .iter()
+            .map(|id| AddonEntry {
+                transport_url: format!("https://{id}/manifest.json"),
+                enabled: true,
+            })
+            .collect();
+        s.restore_addon_choices(&entries).unwrap();
+        let dirty: i64 = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM addons WHERE dirty = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(dirty, 0, "nothing to send to the account");
+    }
+}

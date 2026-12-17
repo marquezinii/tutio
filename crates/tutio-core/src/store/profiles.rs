@@ -1,0 +1,128 @@
+//! Profiles: the people sharing the app, each with their own library and history.
+
+use rusqlite::params;
+
+use super::{MAX_PROFILES, Profile, ProfileData, Store, now};
+use crate::error::{Error, Result};
+impl Store {
+    // ---- profiles -----------------------------------------------------------
+
+    pub fn profiles(&self) -> Result<Vec<Profile>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, uid, name, color, position, avatar FROM profiles ORDER BY position, id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Profile {
+                id: r.get(0)?,
+                uid: r.get(1)?,
+                name: r.get(2)?,
+                color: r.get(3)?,
+                position: r.get(4)?,
+                avatar: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn create_profile(&self, name: &str, color: &str, avatar: Option<&str>) -> Result<Profile> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("profile name is empty".into()));
+        }
+        if self.profiles()?.len() >= MAX_PROFILES {
+            return Err(Error::Invalid("profile_limit".into()));
+        }
+        let t = now();
+        self.conn.execute(
+            "INSERT INTO profiles (name, color, avatar, position, created_at, updated_at)
+             VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position) + 1, 0) FROM profiles), ?4, ?4)",
+            params![name, color, avatar, t],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.profiles()?
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| Error::Invalid("profile vanished after insert".into()))
+    }
+
+    pub fn update_profile(
+        &self,
+        id: i64,
+        name: &str,
+        color: &str,
+        avatar: Option<&str>,
+    ) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Invalid("profile name is empty".into()));
+        }
+        self.conn.execute(
+            "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4,
+               updated_at = MAX(?5, updated_at + 1), dirty = 1
+             WHERE id = ?1",
+            params![id, name, color, avatar, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Restoring a backup: the profile gets back the avatar and the place in the list it had
+    /// there. What the backup doesn't say (older backups) stays as it is.
+    pub fn restore_profile_look(&self, id: i64, data: &ProfileData) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET avatar = COALESCE(?2, avatar), position = COALESCE(?3, position),
+               updated_at = MAX(?4, updated_at + 1), dirty = 1
+             WHERE id = ?1
+               AND NOT (avatar IS COALESCE(?2, avatar) AND position IS COALESCE(?3, position))",
+            params![id, data.avatar, data.position, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a profile and all of its data. The last remaining profile cannot be deleted.
+    pub fn delete_profile(&self, id: i64) -> Result<()> {
+        let profiles = self.profiles()?;
+        if profiles.len() <= 1 {
+            return Err(Error::Invalid("the last profile cannot be deleted".into()));
+        }
+        if let Some(p) = profiles.iter().find(|p| p.id == id) {
+            self.tombstone(0, "profile", &p.uid)?;
+        }
+        for table in ["library", "progress", "watched", "tombstones"] {
+            self.conn
+                .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;
+        }
+        self.conn
+            .execute("DELETE FROM profiles WHERE id = ?1", [id])?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::tests::P;
+
+    #[test]
+    fn profiles_keep_data_apart_and_delete_cleanly() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Ana", "#ff0000", Some("fox")).unwrap();
+        assert_eq!(kid.avatar.as_deref(), Some("fox"));
+        s.add_to_library(P, "tt1", "movie", "One", None).unwrap();
+        s.add_to_library(kid.id, "tt2", "movie", "Two", None)
+            .unwrap();
+        assert_eq!(s.library(P).unwrap().len(), 1);
+        assert_eq!(s.library(kid.id).unwrap()[0].meta_id, "tt2");
+        s.delete_profile(kid.id).unwrap();
+        assert_eq!(s.profiles().unwrap().len(), 1);
+        assert!(s.delete_profile(P).is_err(), "the last profile stays");
+        assert!(s.create_profile("  ", "#000", None).is_err());
+        for i in 0..7 {
+            s.create_profile(&format!("p{i}"), "#000", None).unwrap();
+        }
+        assert_eq!(s.profiles().unwrap().len(), MAX_PROFILES);
+        assert!(
+            s.create_profile("ninth", "#000", None).is_err(),
+            "eight at most"
+        );
+    }
+}

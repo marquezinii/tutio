@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { playerKeyAction, type KeyContext } from "./keys";
+
+const ctx: KeyContext = { step: 10, duration: 3600, menuOpen: false, fullscreen: false, onButton: false };
+const key = (k: string, extra: { shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean } = {}) => ({
+  key: k,
+  shiftKey: false,
+  ctrlKey: false,
+  altKey: false,
+  metaKey: false,
+  ...extra,
+});
+
+describe("player keys", () => {
+  it("play_and_pause", () => {
+    for (const k of [" ", "k", "K"]) expect(playerKeyAction(key(k), ctx)).toEqual({ kind: "toggle" });
+    // On a focused button Space presses the button instead.
+    expect(playerKeyAction(key(" "), { ...ctx, onButton: true })).toBeNull();
+    expect(playerKeyAction(key("k"), { ...ctx, onButton: true })).toEqual({ kind: "toggle" });
+  });
+
+  it("seeking", () => {
+    expect(playerKeyAction(key("ArrowRight"), ctx)).toEqual({ kind: "seek", by: 10 });
+    expect(playerKeyAction(key("ArrowLeft"), ctx)).toEqual({ kind: "seek", by: -10 });
+    expect(playerKeyAction(key("ArrowRight", { shiftKey: true }), ctx)).toEqual({ kind: "seek", by: 60 });
+    expect(playerKeyAction(key("ArrowLeft", { shiftKey: true }), ctx)).toEqual({ kind: "seek", by: -60 });
+    expect(playerKeyAction(key("l"), { ...ctx, step: 15 })).toEqual({ kind: "seek", by: 15 });
+    expect(playerKeyAction(key("J"), ctx)).toEqual({ kind: "seek", by: -10 });
+  });
+
+  it("numbers_jump_through_the_title", () => {
+    expect(playerKeyAction(key("3"), ctx)).toEqual({ kind: "jump", fraction: 0.3 });
+    expect(playerKeyAction(key("0"), ctx)).toEqual({ kind: "jump", fraction: 0 });
+    expect(playerKeyAction(key("5"), { ...ctx, duration: 0 })).toBeNull();
+  });
+
+  it("volume_mute_subtitles_speed", () => {
+    expect(playerKeyAction(key("ArrowUp"), ctx)).toEqual({ kind: "volume", by: 5 });
+    expect(playerKeyAction(key("ArrowDown"), ctx)).toEqual({ kind: "volume", by: -5 });
+    expect(playerKeyAction(key("m"), ctx)).toEqual({ kind: "mute" });
+    expect(playerKeyAction(key("C"), ctx)).toEqual({ kind: "subtitles" });
+    expect(playerKeyAction(key(">"), ctx)).toEqual({ kind: "speed", by: 1 });
+    expect(playerKeyAction(key("<"), ctx)).toEqual({ kind: "speed", by: -1 });
+  });
+
+  it("next_fullscreen_and_escape", () => {
+    expect(playerKeyAction(key("N", { shiftKey: true }), ctx)).toEqual({ kind: "nextEpisode" });
+    expect(playerKeyAction(key("n"), ctx)).toBeNull();
+    expect(playerKeyAction(key("f"), ctx)).toEqual({ kind: "fullscreen" });
+    expect(playerKeyAction(key("Escape"), { ...ctx, menuOpen: true })).toEqual({ kind: "closeMenu" });
+    expect(playerKeyAction(key("Escape"), { ...ctx, fullscreen: true })).toEqual({ kind: "fullscreen" });
+    expect(playerKeyAction(key("Escape"), ctx)).toEqual({ kind: "back" });
+  });
+
+  it("system_shortcuts_are_left_alone", () => {
+    expect(playerKeyAction(key("f", { ctrlKey: true }), ctx)).toBeNull();
+    expect(playerKeyAction(key("ArrowLeft", { altKey: true }), ctx)).toBeNull();
+    expect(playerKeyAction(key("k", { metaKey: true }), ctx)).toBeNull();
+  });
+});
