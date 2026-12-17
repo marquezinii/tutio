@@ -15,19 +15,19 @@
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "@fontsource-variable/outfit": "^5.3.0",
+    "@fontsource-variable/outfit": "^5.3.1",
     "@tauri-apps/api": "^2"
   },
   "devDependencies": {
-    "@playwright/test": "1.64.1",
+    "@playwright/test": "1.66.0",
     "@sveltejs/adapter-static": "^3.0.10",
     "@sveltejs/kit": "^2.65.1",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "happy-dom": "^21.0.4",
-    "svelte": "^5.56.3",
-    "svelte-check": "^4.6.0",
+    "svelte": "^5.61.0",
+    "svelte-check": "^4.8.0",
     "typescript": "~6.0.3",
-    "vite": "^8.0.16",
+    "vite": "^8.4.3",
     "vitest": "^5.1.2"
   },
   "private": true
