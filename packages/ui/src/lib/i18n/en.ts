@@ -332,6 +332,7 @@ export const en = {
   "err.youtube_unsupported": "YouTube streams aren't supported yet.",
   "err.no_playable_source": "This stream has no playable source.",
   "err.no_peers": "No peers answered. The torrent may be dead.",
+  "err.torrent_busy": "This torrent is still closing from the last play. Try again in a moment.",
   "err.no_space": "Not enough free space on this device for this source.",
   "err.update_corrupt": "The download arrived damaged and was discarded. Try again in a moment.",
   "err.update_download": "The download was interrupted. Check your connection and try again.",

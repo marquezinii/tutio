@@ -323,6 +323,7 @@ export default {
   "err.youtube_unsupported": "Les flux YouTube ne sont pas encore pris en charge.",
   "err.no_playable_source": "Ce flux n'a pas de source lisible.",
   "err.no_peers": "Aucun pair n'a répondu. Le torrent est peut-être mort.",
+  "err.torrent_busy": "Ce torrent est encore en train de se fermer depuis la dernière lecture. Réessayez dans un instant.",
   "err.no_space": "Pas assez d'espace libre sur l'appareil pour cette source.",
   "err.update_corrupt": "Le téléchargement est arrivé endommagé et a été supprimé. Réessayez dans un instant.",
   "err.update_download": "Le téléchargement a été interrompu. Vérifiez votre connexion et réessayez.",

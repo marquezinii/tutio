@@ -297,6 +297,9 @@ impl AppState {
     /// Stop every torrent and drop their cache. A later torrent starts a new engine, so the
     /// app keeps working when an update that stopped it fails to install.
     pub async fn stop_engine(&self) {
+        // Waits for an engine that is starting: it is stopped too, instead of landing in the
+        // slot after this ran (and deleting the cache under the next one).
+        let _starting = self.engine_start.lock().await;
         let engine = self.engine.lock().unwrap().take();
         if let Some(engine) = engine {
             engine.shutdown().await;

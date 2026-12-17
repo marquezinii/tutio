@@ -214,7 +214,14 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                         .lock()
                         .unwrap()
                         .is_some();
-                    if signed_in && in_foreground(&handle).await {
+                    // A plugin call that never answers must not stop sync for good.
+                    let foreground = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        in_foreground(&handle),
+                    )
+                    .await
+                    .unwrap_or(true);
+                    if signed_in && foreground {
                         let _ = commands::sync::run_sync(&handle).await;
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(120)).await;

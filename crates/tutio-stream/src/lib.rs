@@ -199,6 +199,50 @@ impl Holders {
     }
 }
 
+/// The "closing" mark of one delete in progress, ended when this is dropped: also when the
+/// close's future is cancelled half-way, so later opens never wait on a delete that is gone.
+struct Closing<'a> {
+    holders: &'a Mutex<Holders>,
+    key: &'a str,
+}
+
+impl<'a> Closing<'a> {
+    fn new(holders: &'a Mutex<Holders>, key: &'a str) -> Self {
+        Self { holders, key }
+    }
+}
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut h) = self.holders.lock() {
+            h.closed(self.key);
+        }
+    }
+}
+
+/// How long an open waits for a close of the same torrent to finish deleting it.
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Wait until no close of this torrent is still deleting it, then hold it. Returns whether it
+/// had to wait (the torrent seen before may be gone); gives up after `limit`.
+async fn wait_and_hold(
+    holders: &Mutex<Holders>,
+    key: &str,
+    limit: std::time::Duration,
+) -> Result<bool> {
+    let started = std::time::Instant::now();
+    let mut waited = false;
+    while !holders.lock().unwrap().hold(key) {
+        if started.elapsed() >= limit {
+            tracing::warn!(key, "torrent still closing, open gave up");
+            anyhow::bail!("torrent_busy");
+        }
+        waited = true;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Ok(waited)
+}
+
 impl StreamEngine {
     /// Start the torrent session and the local HTTP server.
     ///
@@ -270,12 +314,12 @@ impl StreamEngine {
         // deleting it finishes first, so this open never gets a stream pulled away from it.
         let wanted = source.info_hash().and_then(|h| Id20::from_str(&h).ok());
         if let Some(id) = wanted {
-            self.hold(&id.as_string()).await;
+            wait_and_hold(&self.holders, &id.as_string(), CLOSE_WAIT).await?;
         }
         // A torrent already in the session (the next episode of the same pack) needs no new
         // metadata round trip.
         let existing = wanted.and_then(|id| session.get(TorrentIdOrHash::Hash(id)));
-        let (handle, added) = match existing {
+        let (mut handle, mut added) = match existing {
             Some(handle) => (handle, false),
             None => match self.add(source).await {
                 Ok(added) => added,
@@ -288,8 +332,17 @@ impl StreamEngine {
             },
         };
         let info_hash = handle.info_hash().as_string();
-        if wanted.is_none() {
-            self.hold(&info_hash).await;
+        // No hash known up front (a link without one): held only now. If a close of the same
+        // torrent was deleting it meanwhile, the handle above may be the one that went: add
+        // it again.
+        if wanted.is_none() && wait_and_hold(&self.holders, &info_hash, CLOSE_WAIT).await? {
+            match self.add(source).await {
+                Ok(again) => (handle, added) = again,
+                Err(e) => {
+                    self.let_go(&info_hash, None).await;
+                    return Err(e);
+                }
+            }
         }
         match self.prepare(&handle, source, hint).await {
             Ok((file_idx, file_name, file_len)) => Ok(OpenedStream {
@@ -338,19 +391,13 @@ impl StreamEngine {
         Ok((handle, added))
     }
 
-    /// Wait until no close of this torrent is still deleting it, then hold it.
-    async fn hold(&self, key: &str) {
-        while !self.holders.lock().unwrap().hold(key) {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    }
-
     /// Drop the hold of an open that failed. The torrent goes only when this call added it
     /// and nothing else holds it.
     async fn let_go(&self, key: &str, added: Option<&Arc<librqbit::ManagedTorrent>>) {
         if !self.holders.lock().unwrap().release(key) {
             return;
         }
+        let _closing = Closing::new(&self.holders, key);
         if let Some(handle) = added {
             self.state
                 .session
@@ -358,7 +405,6 @@ impl StreamEngine {
                 .await
                 .ok();
         }
-        self.holders.lock().unwrap().closed(key);
     }
 
     async fn prepare(
@@ -419,13 +465,11 @@ impl StreamEngine {
         if !self.holders.lock().unwrap().release(&key) {
             return Ok(());
         }
-        let result = self
-            .state
+        let _closing = Closing::new(&self.holders, &key);
+        self.state
             .session
             .delete(TorrentIdOrHash::Hash(id), true)
-            .await;
-        self.holders.lock().unwrap().closed(&key);
-        result
+            .await
     }
 
     /// Stop every torrent and the HTTP server, then delete the cache. Called on app exit.
@@ -732,6 +776,37 @@ async fn stream_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A close whose future is dropped half-way (cancelled) still ends its "closing" mark:
+    /// otherwise every later open of that torrent would wait forever.
+    #[test]
+    fn a_dropped_close_does_not_block_opens() {
+        let holders = Mutex::new(Holders::default());
+        assert!(holders.lock().unwrap().hold("abc"));
+        assert!(holders.lock().unwrap().release("abc"));
+        {
+            let _closing = Closing::new(&holders, "abc");
+            assert!(!holders.lock().unwrap().hold("abc"));
+        } // dropped here, as a cancelled close would be
+        assert!(holders.lock().unwrap().hold("abc"));
+    }
+
+    /// A delete that never ends gives a clear error after a while, not an endless spinner.
+    #[tokio::test]
+    async fn waiting_for_a_stuck_close_gives_up() {
+        let holders = Mutex::new(Holders::default());
+        assert!(holders.lock().unwrap().hold("abc"));
+        assert!(holders.lock().unwrap().release("abc")); // closing, never closed
+        let started = std::time::Instant::now();
+        let r = wait_and_hold(&holders, "abc", std::time::Duration::from_millis(200)).await;
+        assert!(r.is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        holders.lock().unwrap().closed("abc");
+        let waited = wait_and_hold(&holders, "abc", std::time::Duration::from_millis(200))
+            .await
+            .unwrap();
+        assert!(!waited, "no wait needed");
+    }
 
     /// A close that started (it will delete the torrent) and an open of the same torrent
     /// arriving meanwhile: the open waits for the delete to finish and then holds a fresh

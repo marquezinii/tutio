@@ -323,6 +323,7 @@ export default {
   "err.youtube_unsupported": "Todavía no se admiten streams de YouTube.",
   "err.no_playable_source": "Este stream no tiene una fuente reproducible.",
   "err.no_peers": "Ningún par respondió. Puede que el torrent esté muerto.",
+  "err.torrent_busy": "Este torrent todavía se está cerrando de la última vez. Inténtalo de nuevo en un momento.",
   "err.no_space": "No hay espacio libre suficiente en el dispositivo para esta fuente.",
   "err.update_corrupt": "La descarga llegó dañada y se descartó. Inténtalo de nuevo en un momento.",
   "err.update_download": "La descarga se interrumpió. Revisa tu conexión e inténtalo de nuevo.",
