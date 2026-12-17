@@ -332,6 +332,8 @@ export const en = {
   "err.youtube_unsupported": "YouTube streams aren't supported yet.",
   "err.no_playable_source": "This stream has no playable source.",
   "err.no_peers": "No peers answered. The torrent may be dead.",
+  "start.failed": "Tutio couldn't start",
+  "start.failedHelp": "Its data on this device can't be read. Restarting the device may help. If it doesn't, clearing the app's storage in the system settings starts Tutio fresh: what was synced comes back when you sign in, the rest is lost.",
   "err.torrent_busy": "This torrent is still closing from the last play. Try again in a moment.",
   "err.no_space": "Not enough free space on this device for this source.",
   "err.update_corrupt": "The download arrived damaged and was discarded. Try again in a moment.",

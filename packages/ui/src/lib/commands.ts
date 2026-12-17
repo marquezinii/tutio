@@ -62,6 +62,7 @@ export type Commands = {
   meta: Cmd<{ kind: string; id: string }, Meta>;
   open_link: Cmd<{ url: string }, void>;
   app_ready: Cmd<{ stage: string }, void>;
+  start_error: Cmd<None, string | null>;
   auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null }, Candidate[]>;
   source_report: Cmd<{ addonUrl: string; ok: boolean; ms: number }, void>;
   source_stats_clear: Cmd<None, void>;
@@ -132,6 +133,7 @@ const names: { [K in CommandName]: true } = {
   meta: true,
   open_link: true,
   app_ready: true,
+  start_error: true,
   auto_sources: true,
   source_report: true,
   source_stats_clear: true,

@@ -323,6 +323,8 @@ export default {
   "err.youtube_unsupported": "YouTube-Streams werden noch nicht unterstützt.",
   "err.no_playable_source": "Dieser Stream hat keine abspielbare Quelle.",
   "err.no_peers": "Kein Peer hat geantwortet. Der Torrent ist vielleicht tot.",
+  "start.failed": "Tutio konnte nicht starten",
+  "start.failedHelp": "Seine Daten auf diesem Gerät lassen sich nicht lesen. Ein Neustart des Geräts kann helfen. Sonst startet Tutio neu, wenn du in den Systemeinstellungen den Speicher der App löschst: Synchronisiertes kommt nach der Anmeldung zurück, der Rest geht verloren.",
   "err.torrent_busy": "Dieser Torrent wird von der letzten Wiedergabe noch geschlossen. Versuch es gleich noch einmal.",
   "err.no_space": "Nicht genug freier Speicher auf dem Gerät für diese Quelle.",
   "err.update_corrupt": "Der Download kam beschädigt an und wurde verworfen. Versuch es gleich noch einmal.",

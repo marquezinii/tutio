@@ -172,6 +172,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::backup::backup_import,
             commands::app::app_ready,
             commands::app::open_link,
+            commands::app::start_error,
             commands::sync::sync_status,
             commands::sync::sync_sign_up,
             commands::sync::sync_confirm_sign_up,
@@ -196,12 +197,26 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
 
     builder
         .plugin(tauri_plugin_opener::init())
+        .manage(commands::app::StartFailure::default())
         .setup(move |app| {
             on_start(app.handle());
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");
             // Not `?`: an Err from setup becomes a panic inside Tauri, and the app would vanish.
-            let state =
-                state::AppState::init(app.handle(), new_player).unwrap_or_else(|e| fatal_start(&e));
+            let state = match state::AppState::init(app.handle(), new_player) {
+                Ok(state) => state,
+                // A phone has no message box: the page shows the reason (start_error) and
+                // every other command fails for want of the app state.
+                #[cfg(target_os = "android")]
+                Err(e) => {
+                    tracing::error!(error = %e, "Tutio could not start");
+                    logcat(LOG_ERROR, &format!("Tutio could not start: {e}"));
+                    app.state::<commands::app::StartFailure>()
+                        .set(e.to_string());
+                    return Ok(());
+                }
+                #[cfg(not(target_os = "android"))]
+                Err(e) => fatal_start(&e),
+            };
             app.manage(state);
             // Background sync: shortly after launch, then every two minutes while signed in.
             let handle = app.handle().clone();
@@ -243,8 +258,11 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                 // Last chance to upload where the person stopped watching (bounded wait).
                 // Skipped when the token needs refreshing: cutting a refresh short at the
                 // deadline could leave a consumed token saved and sign the person out.
-                let signed_in = app
-                    .state::<state::AppState>()
+                // No app state when the start failed: nothing to save.
+                let Some(state) = app.try_state::<state::AppState>() else {
+                    return;
+                };
+                let signed_in = state
                     .sync_session
                     .lock()
                     .unwrap()
@@ -257,7 +275,6 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                     ));
                 }
                 // Tutio streams, it does not archive: drop torrents and their cache on exit.
-                let state = app.state::<state::AppState>();
                 tauri::async_runtime::block_on(state.stop_engine());
             }
         });

@@ -103,7 +103,28 @@
     }).catch(() => {});
   }
 
+  // The app couldn't open its data (Android: no message box there): say why, nothing else.
+  let startError = $state<string | null>(null);
+
   $effect(() => {
+    let stopped = false;
+    let cleanup: (() => void) | undefined;
+    api.startError().then((reason) => {
+      if (stopped) return;
+      if (reason) {
+        startError = reason;
+        setLocale(systemLocale()).catch(() => {});
+        return;
+      }
+      cleanup = start();
+    });
+    return () => {
+      stopped = true;
+      cleanup?.();
+    };
+  });
+
+  function start() {
     api.appReady("ui");
     initLocale().then(loadProfiles);
     checkWelcome();
@@ -127,7 +148,7 @@
       document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(leaving);
     };
-  });
+  }
   const ready = $derived(session.ready && localeReady && welcome !== null);
   const showGate = $derived(ready && session.profiles.length > 1 && !session.chosen);
 
@@ -148,7 +169,14 @@
 
 <svelte:window bind:scrollY />
 
-{#if isPlayer}
+{#if startError}
+  <div class="start-error" role="alert">
+    <img src="/brand/mark-dark-bg.png" alt="" width="56" height="56" />
+    <h1>{t("start.failed")}</h1>
+    <p>{t("start.failedHelp")}</p>
+    <pre>{startError}</pre>
+  </div>
+{:else if isPlayer}
   <!-- Keyed by URL: "next episode" navigates to a new ?v= and gets a fresh player. -->
   {#key page.url.search}
     {@render children()}
@@ -172,6 +200,26 @@
 {/if}
 
 <style>
+  .start-error {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 32px 24px;
+    text-align: center;
+  }
+  .start-error p {
+    max-width: 520px;
+    color: var(--muted, #b8bcc6);
+  }
+  .start-error pre {
+    max-width: 100%;
+    white-space: pre-wrap;
+    font-size: 13px;
+    opacity: 0.7;
+  }
   main {
     min-height: 100vh;
     padding-bottom: var(--bottomnav-h);

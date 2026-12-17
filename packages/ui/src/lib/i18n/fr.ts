@@ -323,6 +323,8 @@ export default {
   "err.youtube_unsupported": "Les flux YouTube ne sont pas encore pris en charge.",
   "err.no_playable_source": "Ce flux n'a pas de source lisible.",
   "err.no_peers": "Aucun pair n'a répondu. Le torrent est peut-être mort.",
+  "start.failed": "Tutio n'a pas pu démarrer",
+  "start.failedHelp": "Ses données sur cet appareil sont illisibles. Redémarrer l'appareil peut aider. Sinon, effacer le stockage de l'app dans les réglages du système relance Tutio à zéro : ce qui était synchronisé revient à la connexion, le reste est perdu.",
   "err.torrent_busy": "Ce torrent est encore en train de se fermer depuis la dernière lecture. Réessayez dans un instant.",
   "err.no_space": "Pas assez d'espace libre sur l'appareil pour cette source.",
   "err.update_corrupt": "Le téléchargement est arrivé endommagé et a été supprimé. Réessayez dans un instant.",

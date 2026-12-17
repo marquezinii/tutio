@@ -107,6 +107,7 @@ const handlers: Handlers = {
     window.open(url, "_blank", "noopener");
   },
   app_ready: () => {},
+  start_error: () => null,
   auto_sources: () => [],
   source_report: () => {},
   source_stats_clear: () => {},

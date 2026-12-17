@@ -117,6 +117,8 @@ export const api = {
   syncDeleteAccount: () => invoke("sync_delete_account"),
   syncConfigure: (url: string, key: string) => invoke("sync_configure", { url, key }),
   appReady: (stage: string) => invoke("app_ready", { stage }).catch(() => {}),
+  /** Why the app couldn't start (Android), else null. */
+  startError: () => invoke("start_error").catch(() => null),
   /** A web page in the system browser (the app's WebView can't open new windows). */
   openLink: (url: string) => invoke("open_link", { url }),
   updateCheck: () =>
