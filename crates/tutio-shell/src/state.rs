@@ -298,8 +298,12 @@ impl AppState {
     /// app keeps working when an update that stopped it fails to install.
     pub async fn stop_engine(&self) {
         // Waits for an engine that is starting: it is stopped too, instead of landing in the
-        // slot after this ran (and deleting the cache under the next one).
-        let _starting = self.engine_start.lock().await;
+        // slot after this ran (and deleting the cache under the next one). Not for ever: a
+        // start that hangs must not keep the app from closing or an update from installing.
+        let _starting =
+            tokio::time::timeout(std::time::Duration::from_secs(10), self.engine_start.lock())
+                .await
+                .ok();
         let engine = self.engine.lock().unwrap().take();
         if let Some(engine) = engine {
             engine.shutdown().await;
