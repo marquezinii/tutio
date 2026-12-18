@@ -74,6 +74,20 @@ async fn was_rejected(app: &AppHandle, sha256: &str) -> bool {
         .is_ok_and(|s| s.trim().eq_ignore_ascii_case(sha256.trim()))
 }
 
+/// Kotlin's view: what is staged, this app's versionCode, whether a video is open.
+async fn kotlin_state(app: &AppHandle) -> Option<Value> {
+    kotlin(app, "state", json!({})).await.ok()
+}
+
+/// This app's versionCode, from Android; the version name's build number if Android can't say.
+fn installed_code(app: &AppHandle, state: Option<&Value>) -> u64 {
+    state
+        .and_then(|s| s.get("installedCode"))
+        .and_then(Value::as_u64)
+        .or_else(|| update::version_code(&app.package_info().version.to_string()))
+        .unwrap_or(0)
+}
+
 /// Kotlin's reason for refusing an APK, as the page shows it. Anything else (a timeout, the
 /// plugin missing) is not a verdict on the file.
 fn rejection(e: &anyhow::Error) -> Option<&'static str> {
@@ -102,8 +116,13 @@ impl AndroidUpdater {
         progress: Progress<'_>,
     ) -> anyhow::Result<Option<String>> {
         let dir = updates_dir(app)?;
-        let current = app.package_info().version.to_string();
-        let current_code = update::version_code(&current).unwrap_or(0);
+        let state = kotlin_state(app).await;
+        let watching = state
+            .as_ref()
+            .and_then(|s| s.get("watching"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let current_code = installed_code(app, state.as_ref());
         let feed: Feed = update::fetch(&http(), &feed_url(app))
             .await
             .map_err(|e| anyhow::anyhow!("update_check: {e:#}"))?;
@@ -123,6 +142,11 @@ impl AndroidUpdater {
             anyhow::bail!("update_mismatch");
         }
         if !update::already_downloaded(&apk, &feed.sha256).await {
+            // Not in the middle of a film: the download competes with the stream. The
+            // person's own "Check for updates" goes ahead.
+            if !manual && watching {
+                anyhow::bail!("update_watching");
+            }
             // Tens of MB nobody asked for: only on Wi-Fi (or another unmetered network),
             // unless the person pressed "Check for updates".
             if !manual && metered(app).await {
@@ -137,7 +161,11 @@ impl AndroidUpdater {
         let staged = kotlin(
             app,
             "stage",
-            json!({ "path": apk.to_string_lossy(), "versionCode": feed.version_code }),
+            json!({
+                "path": apk.to_string_lossy(),
+                "versionCode": feed.version_code,
+                "version": feed.version,
+            }),
         )
         .await;
         if let Err(e) = staged {
@@ -165,6 +193,30 @@ async fn metered(app: &AppHandle) -> bool {
 }
 
 impl Updater for AndroidUpdater {
+    /// At launch: APKs of builds already installed (an update went in) are spent.
+    fn start<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let state = kotlin_state(app).await;
+            let installed = installed_code(app, state.as_ref());
+            if let Ok(dir) = updates_dir(app)
+                && installed > 0
+            {
+                update::remove_installed(&dir, installed).await;
+            }
+            None
+        })
+    }
+
+    fn restored<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let state = kotlin_state(app).await?;
+            state
+                .get("ready")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+    }
+
     fn prepare<'a>(
         &'a self,
         app: &'a AppHandle,
@@ -194,12 +246,20 @@ impl Updater for AndroidUpdater {
     /// otherwise install now (the system may show its own confirmation on older Android).
     fn apply<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
-            if matches!(
-                self.blocked(app).await.as_deref(),
-                Some("permission" | "autoblocker")
-            ) {
-                kotlin(app, "openPermission", json!({})).await?;
-                return Ok(());
+            let state = kotlin_state(app).await.unwrap_or_default();
+            // Nothing staged any more (installed meanwhile, or cleared): don't wind the app
+            // down for nothing.
+            if state.get("ready").and_then(Value::as_str).is_none() {
+                anyhow::bail!("no_pending_update");
+            }
+            match state.get("blocked").and_then(Value::as_str) {
+                Some("permission" | "autoblocker") => {
+                    kotlin(app, "openPermission", json!({})).await?;
+                    return Ok(());
+                }
+                // Signed by another key: installing would only fail again.
+                Some("incompatible") => anyhow::bail!("update_signature"),
+                _ => {}
             }
             tutio_shell::wind_down(app).await;
             kotlin(app, "installNow", json!({})).await?;

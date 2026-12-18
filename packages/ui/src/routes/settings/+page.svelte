@@ -244,6 +244,7 @@
       return t(isAndroid ? "settings.updateReadyAndroid" : "settings.updateReadyDesktop", { version });
     }
     if (s.error?.includes("update_metered")) return t("settings.updateWaitingWifi");
+    if (s.error?.includes("update_watching")) return t("settings.updateWaitingPlayback");
     if (s.error?.includes("update_signature")) return t("settings.updateSignature");
     if (s.error?.includes("update_mismatch")) return t("settings.updateMismatch");
     if (s.error) return t("settings.updateFailed");

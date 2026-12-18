@@ -6,9 +6,11 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
+use reqwest::StatusCode;
+use reqwest::header::{CONTENT_RANGE, RANGE};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Published by the release workflow (`scripts/android-feed.mjs`).
 pub const FEED_URL: &str =
@@ -48,13 +50,31 @@ pub async fn already_downloaded(path: &Path, sha256: &str) -> bool {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
-        match tokio::io::AsyncReadExt::read(&mut file, &mut buf).await {
+        match file.read(&mut buf).await {
             Ok(0) => break,
             Ok(n) => hasher.update(&buf[..n]),
             Err(_) => return false,
         }
     }
     hex(&hasher.finalize()).eq_ignore_ascii_case(sha256.trim())
+}
+
+/// The build an APK (or its half download) in the updates folder is for.
+fn build_of(name: &str) -> Option<u64> {
+    name.strip_prefix("tutio-")?.split('.').next()?.parse().ok()
+}
+
+/// Deletes the APKs, and half downloads, of builds already installed: an update went in since.
+pub async fn remove_installed(dir: &Path, installed: u64) {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name();
+        if build_of(&name.to_string_lossy()).is_some_and(|build| build <= installed) {
+            tokio::fs::remove_file(entry.path()).await.ok();
+        }
+    }
 }
 
 /// Deletes everything in `dir` but `keep` (older APKs, half downloads).
@@ -87,6 +107,11 @@ pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Feed> 
 /// Downloads `url` to `dest`, reporting `(downloaded, total)`, and checks its SHA-256.
 /// Errors carry stable codes the page translates: `update_download` when the connection
 /// fails or drops, `update_corrupt` when the file doesn't match (it is deleted).
+///
+/// A download cut short (the app frozen in the background, Wi-Fi gone) is kept and the next
+/// look asks only for the rest (HTTP Range); the hash at the end covers the whole file either
+/// way. The half download remembers which file it is (`.part.sha256`), so a rebuilt release
+/// starts over.
 pub async fn download_verified(
     client: &reqwest::Client,
     url: &str,
@@ -100,38 +125,77 @@ pub async fn download_verified(
     // Downloaded beside the real name and renamed once checked: `dest` is either a whole,
     // verified APK or absent, never a half one an install could pick up.
     let part = dest.with_extension("part");
-    let result = fetch_to(client, url, &part, &mut progress).await;
-    let digest = match result {
+    let tag = dest.with_extension("part.sha256");
+    let same_file = tokio::fs::read_to_string(&tag)
+        .await
+        .is_ok_and(|s| s.trim().eq_ignore_ascii_case(sha256.trim()));
+    if !same_file {
+        tokio::fs::remove_file(&part).await.ok();
+        tokio::fs::write(&tag, sha256.trim()).await?;
+    }
+    let digest = match fetch_to(client, url, &part, &mut progress).await {
         Ok(digest) => digest,
+        // The part stays: the next look continues it.
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "update download failed");
-            tokio::fs::remove_file(&part).await.ok();
             bail!("update_download");
         }
     };
     if !digest.eq_ignore_ascii_case(sha256.trim()) {
         tokio::fs::remove_file(&part).await.ok();
+        tokio::fs::remove_file(&tag).await.ok();
         tracing::warn!(expected = sha256, got = digest, "update hash mismatch");
         bail!("update_corrupt");
     }
     tokio::fs::rename(&part, dest).await?;
+    tokio::fs::remove_file(&tag).await.ok();
     Ok(dest.to_path_buf())
 }
 
-/// Streams the body to `dest` and returns its SHA-256 in hex.
+/// Streams the body to `dest`, after what is already there when the server sends just the
+/// rest, and returns the SHA-256 of the whole file in hex.
 async fn fetch_to(
     client: &reqwest::Client,
     url: &str,
     dest: &Path,
     progress: &mut impl FnMut(u64, Option<u64>),
 ) -> anyhow::Result<String> {
-    let mut resp = client.get(url).send().await?.error_for_status()?;
-    let total = resp.content_length();
-    let mut file = tokio::fs::File::create(dest)
+    let mut have = tokio::fs::metadata(dest)
         .await
-        .context("creating update file")?;
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let mut resp = request(client, url, have).await?;
+    if have > 0 && resp.status() == StatusCode::RANGE_NOT_SATISFIABLE {
+        // What is there doesn't fit this file: start over.
+        have = 0;
+        resp = request(client, url, 0).await?;
+    }
+    let mut resp = resp.error_for_status()?;
     let mut hasher = Sha256::new();
-    let mut downloaded = 0u64;
+    let resumed = have > 0 && resp.status() == StatusCode::PARTIAL_CONTENT;
+    let (mut file, total) = if resumed {
+        let (start, total) = content_range(&resp).context("partial answer without a range")?;
+        if start != have {
+            tokio::fs::remove_file(dest).await.ok();
+            bail!("server resumed at {start}, not {have}");
+        }
+        hash_into(dest, &mut hasher).await?;
+        let file = tokio::fs::OpenOptions::new()
+            .append(true)
+            .open(dest)
+            .await
+            .context("opening update file")?;
+        (file, total)
+    } else {
+        // The whole file (nothing kept, or the server ignored the range).
+        have = 0;
+        let file = tokio::fs::File::create(dest)
+            .await
+            .context("creating update file")?;
+        (file, resp.content_length())
+    };
+    let mut downloaded = have;
+    progress(downloaded, total);
     while let Some(chunk) = resp.chunk().await? {
         hasher.update(&chunk);
         file.write_all(&chunk).await?;
@@ -142,6 +206,39 @@ async fn fetch_to(
     Ok(hex(&hasher.finalize()))
 }
 
+async fn request(
+    client: &reqwest::Client,
+    url: &str,
+    from: u64,
+) -> reqwest::Result<reqwest::Response> {
+    let mut req = client.get(url);
+    if from > 0 {
+        req = req.header(RANGE, format!("bytes={from}-"));
+    }
+    req.send().await
+}
+
+/// `Content-Range: bytes <start>-<end>/<total>`: where the answer starts, and the whole size
+/// when the server says it.
+fn content_range(resp: &reqwest::Response) -> Option<(u64, Option<u64>)> {
+    let value = resp.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+    let (span, total) = value.strip_prefix("bytes ")?.split_once('/')?;
+    let start = span.split_once('-')?.0.trim().parse().ok()?;
+    Some((start, total.trim().parse().ok()))
+}
+
+async fn hash_into(path: &Path, hasher: &mut Sha256) -> anyhow::Result<()> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -149,8 +246,14 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tutio-upd-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     fn feed(code: u64) -> Feed {
         Feed {
@@ -267,6 +370,180 @@ mod tests {
         assert_eq!(std::fs::read(&got).unwrap(), b"apk bytes");
         assert_eq!(last, 9);
         assert!(!dest.with_extension("part").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_cut_download_continues_where_it_stopped() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("range", "bytes=4-"))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header("content-range", "bytes 4-8/9")
+                    .set_body_bytes(b"bytes".to_vec()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = temp("resume");
+        let dest = dir.join("t.apk");
+        let good = hex(&Sha256::digest(b"apk bytes"));
+        std::fs::write(dest.with_extension("part"), b"apk ").unwrap();
+        std::fs::write(dest.with_extension("part.sha256"), &good).unwrap();
+        let mut seen = Vec::new();
+        let got = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            |d, t| seen.push((d, t)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), b"apk bytes");
+        assert_eq!(seen.first(), Some(&(4, Some(9))));
+        assert_eq!(seen.last(), Some(&(9, Some(9))));
+        assert!(!dest.with_extension("part").exists());
+        assert!(!dest.with_extension("part.sha256").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_server_ignoring_the_range_sends_it_all_again() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"apk bytes".to_vec()))
+            .mount(&server)
+            .await;
+        let dir = temp("norange");
+        let dest = dir.join("t.apk");
+        let good = hex(&Sha256::digest(b"apk bytes"));
+        std::fs::write(dest.with_extension("part"), b"apk ").unwrap();
+        std::fs::write(dest.with_extension("part.sha256"), &good).unwrap();
+        let got = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), b"apk bytes");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_half_download_of_another_file_starts_over() {
+        let server = MockServer::start().await;
+        // Asking for a range would get the wrong bytes: only a whole request is answered.
+        Mock::given(method("GET"))
+            .and(header("range", "bytes=4-"))
+            .respond_with(ResponseTemplate::new(206).insert_header("content-range", "bytes 4-8/9"))
+            .expect(0)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"apk bytes".to_vec()))
+            .mount(&server)
+            .await;
+        let dir = temp("other");
+        let dest = dir.join("t.apk");
+        let good = hex(&Sha256::digest(b"apk bytes"));
+        std::fs::write(dest.with_extension("part"), b"old!").unwrap();
+        std::fs::write(dest.with_extension("part.sha256"), "ab".repeat(32)).unwrap();
+        let got = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), b"apk bytes");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_range_the_server_refuses_restarts_the_download() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("range", "bytes=20-"))
+            .respond_with(ResponseTemplate::new(416))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"apk bytes".to_vec()))
+            .mount(&server)
+            .await;
+        let dir = temp("416");
+        let dest = dir.join("t.apk");
+        let good = hex(&Sha256::digest(b"apk bytes"));
+        std::fs::write(dest.with_extension("part"), [0u8; 20]).unwrap();
+        std::fs::write(dest.with_extension("part.sha256"), &good).unwrap();
+        let got = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), b"apk bytes");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_keeps_what_arrived() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("range", "bytes=4-"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let dir = temp("dropped");
+        let dest = dir.join("t.apk");
+        let good = hex(&Sha256::digest(b"apk bytes"));
+        std::fs::write(dest.with_extension("part"), b"apk ").unwrap();
+        std::fs::write(dest.with_extension("part.sha256"), &good).unwrap();
+        let err = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.to_string(), "update_download");
+        assert_eq!(std::fs::read(dest.with_extension("part")).unwrap(), b"apk ");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn apks_of_installed_builds_are_removed() {
+        let dir = temp("installed");
+        for name in [
+            "tutio-10.apk",
+            "tutio-11.part",
+            "tutio-11.part.sha256",
+            "tutio-12.apk",
+            "notes.txt",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        remove_installed(&dir, 11).await;
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, vec!["notes.txt", "tutio-12.apk"]);
         std::fs::remove_dir_all(dir).ok();
     }
 

@@ -16,12 +16,16 @@ What lives here, and only here:
 - `src-tauri/src/update.rs` + `updater.rs` + `UpdatePlugin.kt`: silent self-updates without a
   store. The release publishes `latest-android.json` (`version`, `versionCode`, `url`, `sha256`,
   `notes`). The schedule (`crates/tutio-shell/src/update.rs`) looks 45 s after launch and every 6 h
-  while the app is on screen; the APK downloads only on unmetered networks (unless Settings →
-  Updates → Check), is hash-checked, and `stage` in `UpdatePlugin.kt` only takes it if it is
+  while the app is on screen; the APK downloads only on unmetered networks and with no video
+  open (unless Settings → Updates → Check). A cut download is kept (`tutio-<code>.part`, its
+  SHA-256 beside it) and the next look asks for the rest with an HTTP Range. The APK is
+  hash-checked, and `stage` in `UpdatePlugin.kt` only takes it if it is
   this app, the versionCode the feed announced, newer than the installed one and signed by the
   same key (else `update_mismatch` / `update_signature`, and Rust doesn't download that file
   again: `update-rejected` holds its SHA-256). What it can't read passes, since Android checks
-  it again when installing. It then installs it through PackageInstaller
+  it again when installing. Kotlin remembers what is staged, so a restart (even offline) shows
+  it in Settings again; APKs of builds already installed are deleted at launch. It then installs
+  it through PackageInstaller
   when the whole app goes to the background with no video open (8 s later, so a quick trip to
   another app doesn't replace it; coming back cancels the timer). When the page sends the
   person elsewhere on purpose (`api.openLink`, the backup file picker, the screens waiting for

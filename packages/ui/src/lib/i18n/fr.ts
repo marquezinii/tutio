@@ -185,6 +185,7 @@ export default {
   "settings.updateInstallFailed": "La dernière mise à jour ne s’est pas installée. Tutio réessaie tout seul quand vous le fermez.",
   "settings.updateNeedsRetry": "La version {version} est prête mais ne s’est pas installée toute seule. Touchez Installer maintenant pour réessayer.",
   "settings.updateWaitingWifi": "Une nouvelle version est sortie. Elle se télécharge dès que vous êtes en Wi‑Fi, ou maintenant si vous recherchez des mises à jour.",
+  "settings.updateWaitingPlayback": "Une nouvelle version est disponible. Elle se télécharge une fois votre visionnage terminé, ou maintenant si vous recherchez les mises à jour.",
   "settings.updateRestart": "Redémarrer et mettre à jour",
   "settings.updateAllow": "Autoriser les mises à jour",
   "settings.updateAutoBlocker": "Si cette option refuse de s’activer, sur les téléphones Samsung le Blocage automatique peut en être la cause : désactivez-le dans Paramètres › Sécurité et confidentialité › Blocage automatique (ainsi que l’option qui le réactive tout seul).",

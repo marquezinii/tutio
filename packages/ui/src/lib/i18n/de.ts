@@ -185,6 +185,7 @@ export default {
   "settings.updateInstallFailed": "Das letzte Update wurde nicht installiert. Tutio versucht es beim Schließen von selbst erneut.",
   "settings.updateNeedsRetry": "Version {version} ist bereit, hat sich aber nicht von selbst installiert. Tippe auf „Jetzt installieren“, um es erneut zu versuchen.",
   "settings.updateWaitingWifi": "Eine neue Version ist da. Sie wird geladen, sobald du im WLAN bist, oder jetzt, wenn du nach Updates suchst.",
+  "settings.updateWaitingPlayback": "Eine neue Version ist da. Sie wird geladen, wenn du fertig geschaut hast, oder jetzt, wenn du nach Updates suchst.",
   "settings.updateRestart": "Neu starten und aktualisieren",
   "settings.updateAllow": "Updates erlauben",
   "settings.updateAutoBlocker": "Lässt sich diese Option nicht einschalten, kann auf Samsung-Handys die Automatische Sperre der Grund sein: Schalte sie unter Einstellungen › Sicherheit und Datenschutz › Automatische Sperre aus (und auch die Option, die sie von selbst wieder einschaltet).",

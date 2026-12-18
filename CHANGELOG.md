@@ -19,6 +19,9 @@ release is published; each GitHub release also lists every commit.
 - Android: Settings explains what stops an update: a full phone, Samsung's Auto Blocker, a copy
   from somewhere else, or Android's developer verification. On Xiaomi phones that refuse silent
   installs, the Install button now asks the system the ordinary way.
+- Android: an update download cut short (Wi-Fi gone, the app closed) picks up where it stopped
+  instead of starting over; nothing downloads while you're watching; and an update that was
+  ready still shows in Settings after a restart, even offline.
 - Android: if the system won't let Tutio install by itself (Android 7–11, or the "install
   unknown apps" switch is off), a small dot on Settings shows an update is waiting, and
   Settings › Updates has the button. Updates download only on Wi-Fi unless you check by hand.

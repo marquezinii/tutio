@@ -167,6 +167,10 @@ impl Updater for DesktopUpdater {
         Box::pin(self.restore(app))
     }
 
+    fn restored<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move { self.staged().map(|s| s.update.version.clone()) })
+    }
+
     fn prepare<'a>(
         &'a self,
         app: &'a AppHandle,

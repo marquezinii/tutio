@@ -185,6 +185,7 @@ export default {
   "settings.updateInstallFailed": "La última actualización no se instaló. Tutio lo vuelve a intentar solo cuando lo cierres.",
   "settings.updateNeedsRetry": "La versión {version} está lista, pero no se instaló sola. Toca Instalar ahora para intentarlo de nuevo.",
   "settings.updateWaitingWifi": "Salió una versión nueva. Se descarga cuando estés en Wi‑Fi, o ahora si buscas actualizaciones.",
+  "settings.updateWaitingPlayback": "Hay una versión nueva. Se descarga cuando termines de ver, o ahora si buscas actualizaciones.",
   "settings.updateRestart": "Reiniciar y actualizar",
   "settings.updateAllow": "Permitir actualizaciones",
   "settings.updateAutoBlocker": "Si esa opción no se activa, en los teléfonos Samsung puede deberse al Bloqueador automático: desactívalo en Ajustes › Seguridad y privacidad › Bloqueador automático (y también la opción que lo vuelve a activar solo).",

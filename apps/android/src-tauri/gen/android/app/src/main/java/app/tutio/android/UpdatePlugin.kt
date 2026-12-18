@@ -43,6 +43,8 @@ import java.util.concurrent.Executors
 class StageArgs {
   lateinit var path: String
   var versionCode: Long = 0
+  /** Its version name, for Settings after a restart. */
+  var version: String? = null
 }
 
 @InvokeArg
@@ -88,7 +90,7 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun stage(invoke: Invoke) {
     val args = invoke.parseArgs(StageArgs::class.java)
-    Updates.stage(context, args.path, args.versionCode) { problem ->
+    Updates.stage(context, args.path, args.versionCode, args.version) { problem ->
       if (problem == null) invoke.resolve() else invoke.reject(problem)
     }
   }
@@ -99,11 +101,18 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
-  /** `blocked`: what keeps the staged update from installing by itself, if anything. */
+  /**
+   * `blocked`: what keeps the staged update from installing by itself, if anything; `ready`:
+   * the version staged (an earlier run's too); `installedCode`: this app's versionCode;
+   * `watching`: a video is open.
+   */
   @Command
   fun state(invoke: Invoke) {
     val result = JSObject()
     Updates.blocked(context)?.let { result.put("blocked", it) }
+    Updates.readyVersion(context)?.let { result.put("ready", it) }
+    result.put("installedCode", Updates.installedCode(context))
+    result.put("watching", PlayerPlugin.watching)
     invoke.resolve(result)
   }
 
@@ -208,7 +217,7 @@ object Updates {
   private fun inBackground() =
     !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
-  private fun installedCode(ctx: Context): Long {
+  fun installedCode(ctx: Context): Long {
     @Suppress("DEPRECATION")
     val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
     return PackageInfoCompat.getLongVersionCode(info)
@@ -246,7 +255,7 @@ object Updates {
    * [done] gets null, or the error the page shows. What can't be read here passes: Android
    * checks it again when installing, and a wrong refusal would stop every update for good.
    */
-  fun stage(ctx: Context, path: String, versionCode: Long, done: (String?) -> Unit) {
+  fun stage(ctx: Context, path: String, versionCode: Long, version: String?, done: (String?) -> Unit) {
     worker.execute {
       val problem = try {
         checkApk(ctx, File(path), versionCode)
@@ -265,12 +274,13 @@ object Updates {
         p.edit()
           .putString("path", path)
           .putLong("code", versionCode)
+          .putString("version", version)
           .putInt("failures", 0)
           .remove("result")
           .remove("confirmAt")
           .apply()
       } else {
-        p.edit().putString("path", path).apply()
+        p.edit().putString("path", path).putString("version", version).apply()
       }
       done(null)
       prepareLocked(ctx)
@@ -278,14 +288,17 @@ object Updates {
   }
 
   /** Copies the staged APK into a session while the app runs, when it will install by itself:
-   * the background moment then only has to commit it. Otherwise "Install now" writes it. */
+   * the background moment then only has to commit it. Otherwise "Install now" writes it. Not
+   * during a video: tens of MB written beside the stream; the next return to the app does it. */
   fun prepareAhead(ctx: Context) {
     worker.execute { prepareLocked(ctx) }
   }
 
   private fun prepareLocked(ctx: Context) {
     try {
-      if (staged(ctx) != null && quietPossible(ctx) && !sessionReady(ctx)) prepareSessionLocked(ctx)
+      if (staged(ctx) != null && !PlayerPlugin.watching && quietPossible(ctx) && !sessionReady(ctx)) {
+        prepareSessionLocked(ctx)
+      }
     } catch (e: Exception) {
       Log.w(TAG, "update session could not be prepared", e)
     }
@@ -321,6 +334,12 @@ object Updates {
     if (info == null) return emptySet()
     val certs = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
     return certs.orEmpty().map { it.toCharsString() }.toSet()
+  }
+
+  /** The version staged and still to install, if any. */
+  fun readyVersion(ctx: Context): String? {
+    if (staged(ctx) == null || alreadyInstalled(ctx)) return null
+    return prefs(ctx).getString("version", null)
   }
 
   /** Forgets the staged update. Keeps what was learned about the phone itself. */

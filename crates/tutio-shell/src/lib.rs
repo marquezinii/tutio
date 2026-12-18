@@ -385,8 +385,8 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
                     failures = 0;
                     update::next_check(0)
                 }
-                // Held back on mobile data: nothing failed, and Wi-Fi may be back soon.
-                Some("update_metered") => update::RETRY,
+                // Held back (mobile data, a video playing): nothing failed, look again soon.
+                Some("update_metered" | "update_watching") => update::RETRY,
                 Some(_) => {
                     failures = failures.saturating_add(1);
                     update::next_check(failures)

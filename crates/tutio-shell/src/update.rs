@@ -32,6 +32,12 @@ pub trait Updater: Send + Sync + 'static {
         Box::pin(async { None })
     }
 
+    /// After [`Updater::start`]: the version an earlier run left ready to install, so Settings
+    /// shows it (and its button) before the first look, even offline.
+    fn restored<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
     /// Asks the feed for a newer build and, when there is one, downloads it, verifies it and
     /// keeps it ready to install. Returns the version that is ready (`None`: up to date).
     /// `manual` is the person pressing "Check for updates": it may use mobile data.
@@ -159,6 +165,16 @@ impl Tracker {
         });
     }
 
+    /// A version an earlier run left ready; a look that already ran knows better.
+    fn restore(&self, version: String) {
+        self.edit(|s| {
+            if s.checked_at.is_none() && s.ready.is_none() {
+                s.ready = Some(version);
+                s.up_to_date = false;
+            }
+        });
+    }
+
     fn set_error(&self, error: Option<String>) {
         self.edit(|s| s.error = error);
     }
@@ -233,6 +249,11 @@ impl Updates {
         let _running = self.tracker.running.lock().await;
         let problem = updater.start(app).await;
         self.tracker.set_error(problem);
+        if let Some(version) = updater.restored(app).await {
+            self.tracker.restore(version);
+            let blocked = updater.blocked(app).await;
+            self.tracker.set_blocked(blocked);
+        }
     }
 
     /// Asks the platform again what stops the ready update (the person may have just
@@ -344,6 +365,18 @@ mod tests {
         let s = t.status();
         assert!(s.up_to_date);
         assert_eq!((s.ready, s.blocked), (None, None));
+    }
+
+    #[test]
+    fn a_restored_update_shows_until_a_look_knows_better() {
+        let t = Tracker::supported();
+        t.restore("1.2.2026".into());
+        assert_eq!(t.status().ready.as_deref(), Some("1.2.2026"));
+        t.finish(&Ok(None), 1);
+        assert_eq!(t.status().ready, None);
+        // A look already ran: its answer stands.
+        t.restore("1.2.2026".into());
+        assert_eq!(t.status().ready, None);
     }
 
     #[test]

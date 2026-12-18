@@ -191,6 +191,7 @@ export const en = {
   "settings.updateInstallFailed": "The last update didn't install. Tutio tries again on its own when you close it.",
   "settings.updateNeedsRetry": "Version {version} is ready but didn't install by itself. Tap Install now to try again.",
   "settings.updateWaitingWifi": "A new version is out. It downloads once you're on Wi‑Fi, or now if you check for updates.",
+  "settings.updateWaitingPlayback": "A new version is out. It downloads after you finish watching, or now if you check for updates.",
   "settings.updateRestart": "Restart and update",
   "settings.updateAllow": "Allow updates",
   "settings.updateAutoBlocker": "If that switch won't turn on, on Samsung phones Auto Blocker may be why: turn it off in Settings › Security and privacy › Auto Blocker (and the option that turns it back on by itself).",
