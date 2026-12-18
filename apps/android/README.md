@@ -103,7 +103,9 @@ What lives here, and only here:
 
 - JDK 21 (newer JDKs are too new for the Android Gradle plugin).
 - Android SDK with platform 36, build-tools 36 and NDK 30; `ANDROID_HOME` and `NDK_HOME` set.
-- Rust targets: `rustup target add aarch64-linux-android x86_64-linux-android`.
+- Rust targets: `rustup target add aarch64-linux-android x86_64-linux-android`, run inside the
+  repository so they go to the pinned toolchain (`rust-toolchain.toml`). Run it again after
+  that file's version changes.
 
 ```bash
 pnpm android:dev                                   # emulator or phone over USB

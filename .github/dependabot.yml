@@ -18,6 +18,11 @@ updates:
     groups:
       cargo-minor:
         update-types: [minor, patch]
+  - package-ecosystem: rust-toolchain
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
   - package-ecosystem: npm
     directory: /
     target-branch: dev

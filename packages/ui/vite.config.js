@@ -9,6 +9,18 @@ export default defineConfig(() => ({
   test: {
     include: ["src/**/*.test.ts"],
   },
+  // Pre-bundle every Tauri API module up front (src/lib/tauri-deps.test.ts keeps the list
+  // complete). Some are imported only by lazily loaded pages: on a cold cache (a fresh clone,
+  // CI) Vite found them late, re-optimized and reloaded the page mid-run, breaking the e2e flows.
+  optimizeDeps: {
+    include: [
+      "@tauri-apps/api/app",
+      "@tauri-apps/api/core",
+      "@tauri-apps/api/event",
+      "@tauri-apps/api/webview",
+      "@tauri-apps/api/window",
+    ],
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

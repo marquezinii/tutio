@@ -142,7 +142,8 @@ usam filmes abertos da Blender Foundation (CC-BY).
 
 ## Compilar o código
 
-Requisitos: Rust (stable), Node 22 com pnpm e, no Windows, o
+Requisitos: Rust, Node e pnpm nas versões de `rust-toolchain.toml`, `.node-version` e
+`package.json` e, no Windows, o 7-Zip e o
 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (já vem no Windows 11).
 
 ```bash

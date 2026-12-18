@@ -1,5 +1,5 @@
 // Builds tutio.online into site/dist: Portuguese at /, English at /en/.
-// Run: node site/build.mjs   (deploy: cd site && npx wrangler deploy)
+// Run: node site/build.mjs   (deploy: pnpm wrangler deploy, the pinned wrangler run in site/)
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

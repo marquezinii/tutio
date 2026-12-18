@@ -11,6 +11,15 @@ $Dest = Join-Path $Root "apps/desktop/src-tauri/lib"
 $Dll  = Join-Path $Dest "libmpv-2.dll"
 if (Test-Path $Dll) { Write-Host "libmpv already present: $Dll"; exit 0 }
 
+# 7-Zip unpacks the archive. Its installer doesn't put 7z on PATH, so look in its usual folder
+# too, and say so before downloading anything rather than failing after.
+$SevenZip = (Get-Command 7z -ErrorAction SilentlyContinue)?.Source
+if (-not $SevenZip) {
+  $SevenZip = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") |
+    Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+}
+if (-not $SevenZip) { throw "7-Zip is needed to unpack libmpv: install it (winget install 7zip.7zip) and run this again." }
+
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) "tutio-libmpv"
 New-Item -ItemType Directory -Force -Path $Tmp, $Dest | Out-Null
 $Archive = Join-Path $Tmp $Asset
@@ -23,8 +32,8 @@ Invoke-WebRequest -Uri "https://github.com/zhongfly/mpv-winbuild/releases/downlo
 $Actual = (Get-FileHash -Algorithm SHA256 $Archive).Hash.ToLower()
 if ($Actual -ne $Sha256) { throw "Checksum mismatch for $Asset (got $Actual)" }
 
-& 7z e $Archive "libmpv-2.dll" "-o$Dest" -y | Out-Null
+& $SevenZip e $Archive "libmpv-2.dll" "-o$Dest" -y | Out-Null
 if (-not (Test-Path $Dll)) { throw "libmpv-2.dll not found in archive" }
 # Keep the archive's licence texts next to the DLL: everything in lib/ ships with the app.
-& 7z e $Archive "-o$Dest" "-ir!*LICENSE*" "-ir!*COPYING*" -y | Out-Null
+& $SevenZip e $Archive "-o$Dest" "-ir!*LICENSE*" "-ir!*COPYING*" -y | Out-Null
 Write-Host "libmpv ready: $Dll"

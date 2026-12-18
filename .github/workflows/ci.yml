@@ -50,6 +50,7 @@ jobs:
           filters: |
             tooling:
               - scripts/**
+              - .node-version
               - .github/**
               - site/**
               # Command lists and the capabilities that allow them (commands.test.mjs).
@@ -67,6 +68,7 @@ jobs:
               - apps/android/src-tauri/gen/android/app/build.gradle.kts
             shared: &shared
               - Cargo.toml
+              - rust-toolchain.toml
               - Cargo.lock
               - .github/workflows/ci.yml
               - .github/actions/**
@@ -77,12 +79,14 @@ jobs:
               - crates/tutio-player/**
             ui:
               - .github/workflows/ci.yml
+              - .node-version
               - package.json
               - pnpm-lock.yaml
               - pnpm-workspace.yaml
               - packages/ui/**
             desktop:
               - *shared
+              - .node-version
               - crates/**
               - packages/ui/**
               - package.json
@@ -93,6 +97,7 @@ jobs:
               - scripts/fetch-libmpv.ps1
             android:
               - *shared
+              - .node-version
               - crates/tutio-core/**
               - crates/tutio-stream/**
               - crates/tutio-shell/**
@@ -112,16 +117,17 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - run: node --test "scripts/*.test.mjs"
-      - run: node site/build.mjs
-      # The notices list every crate and package the apps ship: regenerated, they must match.
-      - name: Rust (stable, through the runner's rustup)
-        run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      # Every node step runs on the pinned Node (.node-version), not the runner image's own.
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
+      - run: node --test "scripts/*.test.mjs"
+      - run: node site/build.mjs
+      # The notices list every crate and package the apps ship: regenerated, they must match.
+      - name: Rust (the version in rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
       - run: pnpm install --frozen-lockfile
       - run: node scripts/third-party-notices.mjs --check
       # actionlint at a fixed version, checked against its published SHA-256 before it runs.
@@ -145,8 +151,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: Rust (stable, through the runner's rustup)
-        run: rustup toolchain install stable --profile minimal --no-self-update -c clippy,rustfmt && rustup default stable
+      - name: Rust (the version in rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy -p tutio-core -p tutio-stream -p tutio-player --all-targets -- -D warnings
@@ -164,7 +170,7 @@ jobs:
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @tutio/ui check
@@ -190,13 +196,13 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: Rust (stable, through the runner's rustup)
-        run: rustup toolchain install stable --profile minimal --no-self-update -c clippy,rustfmt && rustup default stable
+      - name: Rust (the version in rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pwsh scripts/fetch-libmpv.ps1
@@ -214,6 +220,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
       # A development version: newer than every release so far, older than the next one, so a
       # phone with this build still gets the next public update.
       - id: version
@@ -241,7 +250,6 @@ jobs:
           export CXX_aarch64_linux_android="$bin/aarch64-linux-android24-clang++"
           export AR_aarch64_linux_android="$bin/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android24-clang"
-          rustup component add clippy
           cargo clippy --target aarch64-linux-android -p tutio-android -p tutio-shell --all-targets -- -D warnings
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

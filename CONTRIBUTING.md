@@ -38,7 +38,11 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
 
 ## Getting set up
 
-Rust (stable), Node 22 and pnpm. Then, from the repository root:
+Rust, Node and pnpm, at the versions the repository pins so your build matches CI's:
+`rust-toolchain.toml` (rustup installs it by itself on the first `cargo` command),
+`.node-version` (read by fnm, nvm-windows, Volta and others) and `packageManager` in
+`package.json` (Corepack, or `npm i -g pnpm@<that version>`). On Windows, also 7-Zip for
+`scripts/fetch-libmpv.ps1`. Then, from the repository root:
 
 ```bash
 pnpm install
@@ -49,6 +53,10 @@ pnpm android:dev   # Android: see apps/android/README.md for the SDK, NDK and JD
 
 Most UI work can be done with `pnpm ui:dev` alone. Calls to the Rust side fail there, which
 is fine for layout work.
+
+Working on sync or `supabase/`? `pnpm supabase start` runs the backend locally in Docker, with
+the migrations applied (the Supabase CLI's version is pinned in `package.json`). The
+end-to-end sync tests run against it; see the top of `crates/tutio-core/tests/live_sync.rs`.
 
 ## Before you open a pull request
 

@@ -37,6 +37,8 @@ export const SHARED = [
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
+  ".node-version",
+  "rust-toolchain.toml",
 ];
 
 /** Every path an app is built from: its own folders and the shared code. */

@@ -31,7 +31,14 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
   `cargo test --workspace`. On a fresh checkout `--workspace` needs `pwsh
   scripts/fetch-libmpv.ps1` once and `pnpm --filter @tutio/ui build` (the desktop app embeds
   `packages/ui/build`). `tests/live_sync.rs` is `#[ignore]`: run it with `-- --ignored` against
-  the local stack (`npx supabase start`) when sync or `supabase/` changes.
+  the local stack (`pnpm supabase start`) when sync or `supabase/` changes, with
+  `TUTIO_LIVE_URL`, `TUTIO_LIVE_KEY`, `TUTIO_LIVE_MAIL` and `TUTIO_LIVE_SECRET_KEY` taken from
+  `pnpm supabase status -o env` (the secret key lets a full run get past the sign-up limits).
+- Toolchains are pinned, here and in CI: Rust in `rust-toolchain.toml` (Dependabot bumps it),
+  Node in `.node-version`, pnpm in `package.json` (`packageManager`), the Supabase CLI and
+  wrangler in the root `package.json` scripts. Change a version there, nowhere else; a new
+  root file every app is built from goes in `SHARED` (`scripts/release-plan.mjs`) and CI's
+  path filters (a test checks they agree).
 - UI: `pnpm check` (0 errors), `pnpm test:ui` (vitest; tests sit next to the code as `*.test.ts`)
   and `pnpm --filter @tutio/ui e2e` (Playwright smoke flows over the mock; browsers from
   `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version). Texts go through `t("…")` in all five languages:
@@ -46,10 +53,12 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
 ## Deploys outside CI (ask the maintainer first)
 
 CI only builds and releases the apps. These go out by hand, and only with the maintainer's OK:
-- Supabase migrations and edge functions (`npx supabase db push`, `npx supabase functions deploy
-  …`), with the CLI; the Supabase MCP connector can't see this project. If `npx supabase start`
-  can't pull an image, delete `supabase/.temp/*-version` (linking pins the remote's versions).
-- The site: `node site/build.mjs`, then `npx wrangler deploy` in `site/`.
+- Supabase migrations and edge functions (`pnpm supabase db push`, `pnpm supabase functions
+  deploy …`), with the pinned CLI; the Supabase MCP connector can't see this project. If
+  `pnpm supabase start` can't pull an image, delete `supabase/.temp/*-version` (linking pins the
+  remote's versions). On Windows `supabase_vector` restarts in a loop (Docker Desktop doesn't
+  give it the Docker API): only Studio's logs miss it, sync and tests don't.
+- The site: `node site/build.mjs`, then `pnpm wrangler deploy` (runs in `site/`).
 - GitHub settings, rulesets and secrets.
 - One-off steps waiting for a release are listed at the top of `docs/releasing.md`.
 

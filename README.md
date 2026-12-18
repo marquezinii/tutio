@@ -144,7 +144,8 @@ open movies from the Blender Foundation (CC-BY).
 
 ## Building from source
 
-Requirements: Rust (stable), Node 22 with pnpm, and on Windows the
+Requirements: Rust, Node and pnpm at the versions in `rust-toolchain.toml`, `.node-version` and
+`package.json`, and on Windows 7-Zip and the
 [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11).
 
 ```bash
