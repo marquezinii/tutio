@@ -246,13 +246,20 @@ impl Updater for AndroidUpdater {
     /// otherwise install now (the system may show its own confirmation on older Android).
     fn apply<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
-            let state = kotlin_state(app).await.unwrap_or_default();
             // Nothing staged any more (installed meanwhile, or cleared): don't wind the app
-            // down for nothing.
-            if state.get("ready").and_then(Value::as_str).is_none() {
+            // down for nothing. If Kotlin can't say, go ahead: the install itself will tell.
+            let state = kotlin_state(app).await;
+            if state
+                .as_ref()
+                .is_some_and(|s| s.get("ready").and_then(Value::as_str).is_none())
+            {
                 anyhow::bail!("no_pending_update");
             }
-            match state.get("blocked").and_then(Value::as_str) {
+            match state
+                .as_ref()
+                .and_then(|s| s.get("blocked"))
+                .and_then(Value::as_str)
+            {
                 Some("permission" | "autoblocker") => {
                     kotlin(app, "openPermission", json!({})).await?;
                     return Ok(());
