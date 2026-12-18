@@ -5,8 +5,8 @@
          system's PackageInstaller, with no tap on Android 12+ (both permissions are needed). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
-    <!-- The update notification when an update needs a tap (UpdatePlugin.kt). Never asked for:
-         on Android 13+ it shows only if the person turned Tutio's notifications on. -->
+    <!-- The update notification when an update needs a tap (UpdatePlugin.kt). Android 13+
+         asks only someone whose update waits for a tap (UpdateNotice.askForNotifications). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- No cloud backup: the store holds the sync sign-in token and add-on URLs that can carry

@@ -26,6 +26,7 @@ import android.provider.Settings
 import android.util.Log
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.pm.PackageInfoCompat
@@ -83,9 +84,8 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   private val context: Context get() = activity.applicationContext
 
   override fun load(webView: WebView) {
-    // Opened from the update notification (a cold start). Nothing waiting any more (installed
-    // meanwhile): its notification is stale.
-    UpdateNotice.opened(context, activity.intent)
+    // Nothing waiting any more (installed meanwhile): its notification is stale. A tap on it is
+    // picked up by MainActivity.
     UpdateNotice.opening(context)
     if (Updates.readyVersion(context) == null) UpdateNotice.cancel(context)
     // The whole app went to the background (all activities stopped): the quiet moment.
@@ -105,13 +105,11 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   // later: a quick swipe from recent apps ends the process before that.
   override fun onStop(activity: AppCompatActivity) = Updates.scheduleQuiet(context)
 
-  // Opened from the update notification while the app was running.
-  override fun onNewIntent(intent: Intent) = UpdateNotice.opened(context, intent)
-
   // Back on screen: neither the timer nor the job may install now. A good moment to write the
   // session ahead, if the person just allowed installs in Android's settings.
   override fun onResume(activity: AppCompatActivity) {
     Updates.cancelQuiet(context)
+    Updates.backFromSettings(context)
     Updates.prepareAhead(context)
   }
 
@@ -182,6 +180,7 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   fun notice(invoke: Invoke) {
     val args = invoke.parseArgs(NoticeArgs::class.java)
     UpdateNotice.setTexts(context, args)
+    UpdateNotice.askForNotifications(activity)
     val result = JSObject()
     result.put("requested", UpdateNotice.takeRequest())
     if (UpdateNotice.reason(context) != null) {
@@ -196,8 +195,8 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
     UpdateNotice.seen(context)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       // Turning the switch on would otherwise install the update under the person while they
-      // are still in Android's settings.
-      Updates.hold(context, 10 * 60 * 1000L)
+      // are still in Android's settings. Ends when they come back (onResume).
+      Updates.holdForSettings(context)
       activity.startActivity(
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
       )
@@ -234,6 +233,7 @@ object Updates {
   private const val COMMIT_GRACE_MS = 2 * 60 * 1000L
   /** The longest the page may hold quiet installs back. */
   private const val MAX_HOLD_MS = 30 * 60 * 1000L
+  private const val SETTINGS_HOLD_MS = 10 * 60 * 1000L
   /** Set by the developer-verification check when an install fails (Android 16.1+). */
   private const val VERIFICATION_REASON = "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON"
   private const val VERIFICATION_NETWORK = 1
@@ -440,11 +440,27 @@ object Updates {
     edit.apply()
   }
 
+  /** Tutio sent the person to Android's install switch: no quiet install while they are there,
+   * ten minutes at most (they may go home from there instead of coming back). Kept apart from
+   * the page's holds: coming back ends this one only, and leaving Tutio afterwards is the next
+   * quiet moment. */
+  fun holdForSettings(ctx: Context) {
+    prefs(ctx).edit().putLong("settingsHoldUntil", SystemClock.elapsedRealtime() + SETTINGS_HOLD_MS).apply()
+  }
+
+  fun backFromSettings(ctx: Context) {
+    val p = prefs(ctx)
+    if (p.contains("settingsHoldUntil")) p.edit().remove("settingsHoldUntil").apply()
+  }
+
   /** What is left of a hold; 0 when none (or the phone restarted since: the clock went back). */
   private fun holdLeft(ctx: Context): Long {
-    val left = prefs(ctx).getLong("holdUntil", 0) - SystemClock.elapsedRealtime()
-    return if (left in 1..MAX_HOLD_MS) left else 0
+    val now = SystemClock.elapsedRealtime()
+    val p = prefs(ctx)
+    return maxOf(left(p.getLong("holdUntil", 0) - now), left(p.getLong("settingsHoldUntil", 0) - now))
   }
+
+  private fun left(ms: Long) = if (ms in 1..MAX_HOLD_MS) ms else 0L
 
   fun installQuietly(ctx: Context) {
     if (!canBeSilent(ctx)) return
@@ -688,6 +704,11 @@ object UpdateNotice {
   private const val REMIND_MS = 3 * 24 * 60 * 60 * 1000L
   /** How long after pressing Install the new version still opens by itself. */
   private const val REOPEN_MS = 5 * 60 * 1000L
+  /** Request code of the notifications prompt; its answer needs no handling. */
+  private const val ASK_CODE = 0x7475
+  /** Prompts closed without an answer before Tutio stops asking. */
+  private const val ASKS = 3
+  private const val ASK_AGAIN_MS = 24 * 60 * 60 * 1000L
 
   /** Opened from the notification and not yet handed to the page. */
   @Volatile private var requested = false
@@ -758,6 +779,37 @@ object UpdateNotice {
       "confirm" -> "install"
       "permission", "autoblocker" -> "allow"
       else -> null
+    }
+  }
+
+  /** Android 13+ starts apps with notifications off. Ask someone whose update waits for a tap,
+   * as Tutio opens (the page calls `notice` then): leaving the app afterwards is when the
+   * notification would come. An answer ends it ("Don't allow" leaves Android's rationale flag
+   * set; "Allow" turns them on); a prompt closed without one (Home, back) is asked again a day
+   * later at the soonest, three times at most. */
+  fun askForNotifications(activity: Activity) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    try {
+      val ctx = activity.applicationContext
+      val p = prefs(ctx)
+      val asks = p.getInt("asks", 0)
+      if (asks >= ASKS) return
+      val permission = android.Manifest.permission.POST_NOTIFICATIONS
+      if (NotificationManagerCompat.from(ctx).areNotificationsEnabled() ||
+        (asks > 0 && ActivityCompat.shouldShowRequestPermissionRationale(activity, permission))
+      ) {
+        if (asks > 0) p.edit().putInt("asks", ASKS).apply()
+        return
+      }
+      // Closing the prompt brings the page back, which calls `notice` again at once.
+      if (asks > 0 && System.currentTimeMillis() - p.getLong("askedAt", 0) in 0 until ASK_AGAIN_MS) return
+      if (reason(ctx) == null || PlayerPlugin.watching || Updates.busyElsewhere(ctx)) return
+      p.edit().putInt("asks", asks + 1).putLong("askedAt", System.currentTimeMillis()).commit()
+      activity.runOnUiThread {
+        ActivityCompat.requestPermissions(activity, arrayOf(permission), ASK_CODE)
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "notification permission not asked", e)
     }
   }
 

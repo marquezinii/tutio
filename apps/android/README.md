@@ -29,9 +29,11 @@ What lives here, and only here:
   when the whole app goes to the background with no video open (8 s later, so a quick trip to
   another app doesn't replace it; coming back cancels the timer). When the page sends the
   person elsewhere on purpose (`api.openLink`, the backup file picker, the screens waiting for
-  an emailed code, the "install unknown apps" switch) it calls `update_hold`: no quiet install
-  until the hold ends, and if they are still away then, the job below installs it. If the process ends first (swiped away from recent apps), a
-  JobScheduler job (`UpdateJob`, asked for when the activity stops, cancelled when it comes
+  an emailed code) it calls `update_hold`: no quiet install until the hold ends, and if they
+  are still away then, the job below installs it. Android's "install unknown apps" switch has
+  its own hold (`openPermission`, 10 min at most) that ends as they come back: turning the
+  switch on doesn't install under them, and leaving Tutio afterwards does. If the process ends
+  first (swiped away from recent apps), a JobScheduler job (`UpdateJob`, asked for when the activity stops, cancelled when it comes
   back) starts a fresh process 10–20 s later that only commits the session already written.
   To test it: `adb shell cmd jobscheduler get-job-state app.tutio.android 1953853540` after
   leaving the app, and `adb shell pm set-silent-updates-policy --throttle-time 0` (Android
@@ -44,9 +46,13 @@ What lives here, and only here:
   one reminder 3 days later, and after 3 days a dismissible notice on the home page
   (`UpdateNotice.svelte`). The page hands the texts over in the app's language
   (`update_notice`). A tap opens Tutio with a one-time token (MainActivity is exported) and the
-  page installs as the Settings button does. Android 13+ shows it only if Tutio's notifications
-  are on (never asked for). After an install the person started, the new version reopens Tutio
-  (`UpdatedReceiver`, MY_PACKAGE_REPLACED): directly before Android 10 (seen on 7.0 and 8.0), through
+  page installs as the Settings button does. Android 13+ starts apps with notifications off:
+  Tutio asks as it opens with an update waiting for a tap; an answer ends it (a prompt closed
+  without one comes back a day later at the soonest, three times at most). The tap is picked up by
+  `MainActivity`: with the process gone but the task kept, Android recreates the activity and
+  hands the notification's intent over through onNewIntent before any plugin is loaded. After
+  an install the person started, the new version reopens Tutio (`UpdatedReceiver`,
+  MY_PACKAGE_REPLACED): directly before Android 10 (seen on 7.0 and 8.0), through
   a notification ("Tutio was updated, tap to open it", its own id) on 10+, which forbids opening
   from the background. Android 11 restarts Tutio when the install
   switch is turned on; the ready update is restored. Test it: `adb shell dumpsys notification

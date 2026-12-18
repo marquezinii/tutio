@@ -28,7 +28,8 @@ release is published; each GitHub release also lists every commit.
 - Android: when an update needs your tap, a quiet notification says so the first time you leave
   Tutio (once more a few days later), and after a few days a small notice on the home page
   offers it too. Tapping either installs it; afterwards Tutio opens again by itself (Android 7
-  to 9) or with one more tap on a notification (Android 10 and newer).
+  to 9) or with one more tap on a notification (Android 10 and newer). On Android 13 and newer
+  Tutio asks whether it may send notifications, only when an update is waiting for you.
 - Android 7: Tutio no longer closes as soon as it opens.
 - A failed install is retried and shown in Settings instead of failing silently; updates never
   install while the computer shuts down.
