@@ -40,7 +40,11 @@ async function feed(ctx, name = "latest.json") {
 async function fileUrl(res, pick) {
   try {
     const url = pick(await res.json());
-    return typeof url === "string" && url.startsWith(OURS) ? url : null;
+    if (typeof url !== "string") return null;
+    // Checked once resolved: the redirect resolves dot segments, which would otherwise lead
+    // from this project's release files to another repository's.
+    const href = new URL(url).href;
+    return href.startsWith(OURS) ? href : null;
   } catch {
     return null;
   }

@@ -139,6 +139,9 @@ test("downloads_fall_back_to_the_releases_page", async () => {
   // A feed without the installer, or with a URL that isn't a string.
   upstream["latest.json"] = json({ version: "1", platforms: {} });
   assert.equal((await get("/download")).headers.get("Location"), RELEASES);
+  upstream["latest-android.json"] = json({ url: "not a url" });
+  assert.equal((await get("/download/android")).headers.get("Location"), RELEASES);
+  cache.clear();
   upstream["latest-android.json"] = json({ url: 42 });
   assert.equal((await get("/download/android")).headers.get("Location"), RELEASES);
 });
@@ -151,13 +154,23 @@ test("every_other_path_is_a_static_page", async () => {
   assert.equal(fetched.length, 0, "GitHub is never asked for a static page");
 });
 
-// Suspected weakness, see docs/characterization-2026-12.md: the prefix check runs on the raw
-// string, so dot segments after it can still lead to another repository's release files.
-test(
-  "a_feed_url_cannot_climb_out_of_this_projects_releases",
-  { skip: "suspected bug (docs/characterization-2026-12.md)" },
-  async () => {
-    upstream["latest.json"] = json(desktopFeed(`${OURS}../../../../other/repo/releases/download/v1/x.exe`));
-    assert.equal((await get("/download")).headers.get("Location"), RELEASES);
-  },
-);
+// Was a bug (docs/characterization-2026-12.md): the prefix was checked on the raw string, and
+// the redirect normalizes dot segments, so they led to another repository's release files.
+test("a_feed_url_cannot_climb_out_of_this_projects_releases", async () => {
+  for (const url of [
+    `${OURS}../../../../other/repo/releases/download/v1/x.exe`,
+    `${OURS}%2e%2e/%2e%2e/%2e%2e/%2e%2e/other/repo/releases/download/v1/x.exe`,
+    `${OURS}v1/..%2F..%2F..%2F..%2Fother/x.exe`,
+  ]) {
+    upstream["latest.json"] = json(desktopFeed(url));
+    cache.clear();
+    const location = (await get("/download")).headers.get("Location");
+    assert.ok(location === RELEASES || location.startsWith(OURS), `${url} -> ${location}`);
+    assert.ok(!new URL(location).pathname.includes("/other/"), `${url} -> ${location}`);
+  }
+});
+
+test("a_release_file_url_with_a_query_still_redirects", async () => {
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1.2.2026/Tutio_setup.exe?x=1`));
+  assert.equal((await get("/download")).headers.get("Location"), `${OURS}v1.2.2026/Tutio_setup.exe?x=1`);
+});
