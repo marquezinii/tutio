@@ -9,9 +9,6 @@
 
 ## Pending
 
-- **Add the `TUTIO_TMDB_TOKEN` secret** (see the table at the end) before the next release, so
-  the apps show titles and posters in the person's language. Without it they build and work as
-  before.
 - **Decide on Android developer verification before its 2027 global rollout.** Since
   2026-09-30 Google enforces it only for installs from a few partner stores; sideloaded APKs
   like Tutio's aren't affected yet. Once it reaches all sources, installing *or updating* an
