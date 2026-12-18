@@ -56,8 +56,9 @@ CI only builds and releases the apps. These go out by hand, and only with the ma
 - Supabase migrations and edge functions (`pnpm supabase db push`, `pnpm supabase functions
   deploy …`), with the pinned CLI; the Supabase MCP connector can't see this project. If
   `pnpm supabase start` can't pull an image, delete `supabase/.temp/*-version` (linking pins the
-  remote's versions). On Windows `supabase_vector` restarts in a loop (Docker Desktop doesn't
-  give it the Docker API): only Studio's logs miss it, sync and tests don't.
+  remote's versions). On Windows `supabase_vector` restarts in a loop (its log: listing the
+  running containers through the Docker API fails): only Studio's logs miss it, sync and
+  tests don't.
 - The site: `node site/build.mjs`, then `pnpm wrangler deploy` (runs in `site/`).
 - GitHub settings, rulesets and secrets.
 - One-off steps waiting for a release are listed at the top of `docs/releasing.md`.
