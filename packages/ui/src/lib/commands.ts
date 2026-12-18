@@ -43,9 +43,21 @@ export interface UpdateStatus {
   /** Error code of the last look, if it failed. */
   error: string | null;
   /** Android: what keeps `ready` from installing by itself. `autoblocker`: no install
-   * permission, and Samsung's Auto Blocker is likely why; `incompatible`: this copy was signed
-   * by another key; `unverified`: Android's developer verification blocked it. */
-  blocked: "permission" | "autoblocker" | "confirm" | "retry" | "space" | "incompatible" | "unverified" | null;
+   * permission, and Samsung's Auto Blocker is likely why; `restricted`: a device policy
+   * (parental controls, a work profile) forbids installing apps; `incompatible`: this copy was
+   * signed by another key; `device`: this phone can't take the build; `unverified`: Android's
+   * developer verification blocked it. */
+  blocked:
+    | "permission"
+    | "autoblocker"
+    | "restricted"
+    | "confirm"
+    | "retry"
+    | "space"
+    | "incompatible"
+    | "device"
+    | "unverified"
+    | null;
   /** Unix seconds of the last finished look. */
   checkedAt: number | null;
 }
@@ -63,8 +75,10 @@ export interface NoticeTexts {
 export interface UpdateNotice {
   /** Tutio was just opened from the update notification: install now. */
   requested: boolean;
-  /** Unix ms the ready update has waited for the person (Android), if it does. */
+  /** Unix ms the ready update has waited for the person (Android), if it does ... */
   waitingSince: number | null;
+  /** ... and which version that is (a newer one staged since starts its own count). */
+  waitingVersion?: string | null;
 }
 
 export interface SearchRow {

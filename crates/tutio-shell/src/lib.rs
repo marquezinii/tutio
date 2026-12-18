@@ -368,9 +368,13 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
         // and an app reopened after days should look at once, not hours later.
         let mut next = std::time::SystemTime::now();
         loop {
-            if std::time::SystemTime::now() < next {
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                continue;
+            // Still waiting; a clock put back (set wrong at boot, then corrected) shortens it.
+            if let Ok(left) = next.duration_since(std::time::SystemTime::now()) {
+                if left <= update::RECHECK {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    continue;
+                }
+                next = std::time::SystemTime::now();
             }
             let foreground =
                 tokio::time::timeout(std::time::Duration::from_secs(5), in_foreground(&app))

@@ -23,6 +23,9 @@ pub const RECHECK: Duration = Duration::from_secs(6 * 3600);
 /// After a failure (offline, feed down) the next try comes sooner, doubling up to `RECHECK`.
 pub const RETRY: Duration = Duration::from_secs(15 * 60);
 
+/// How long "Install now" waits for a look that is running.
+const APPLY_WAIT: Duration = Duration::from_secs(15);
+
 /// Reports `(downloaded, total)` bytes while a package downloads.
 pub type Progress<'a> = &'a (dyn Fn(u64, Option<u64>) + Send + Sync);
 
@@ -50,13 +53,9 @@ pub trait Updater: Send + Sync + 'static {
         progress: Progress<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Option<String>>>;
 
-    /// Why a ready update can't install by itself, if something stops it. Android's:
-    /// `permission` (Tutio may not install apps; `autoblocker` when Samsung's Auto Blocker is
-    /// likely why), `confirm` (the system wants a tap), `retry` (quiet installs kept failing:
-    /// the person can try from Settings), `space` (the phone is full), `incompatible` (this
-    /// copy was signed by another key) or `unverified` (Android's developer verification
-    /// blocked it).
-    fn blocked<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
+    /// What the platform holds right now: the version staged to install and what stops it
+    /// installing by itself. `None` when it can't say (the status stays as it is).
+    fn staged<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<Staged>> {
         Box::pin(async { None })
     }
 
@@ -79,6 +78,21 @@ pub trait Updater: Send + Sync + 'static {
     /// Tutio is closing; this runs last, after sync and cleanup. The desktop installs here.
     /// May not return.
     fn on_exit(&self, _app: &AppHandle) {}
+}
+
+/// What the platform has staged (see [`Updater::staged`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Staged {
+    /// The version that installs (`None`: nothing staged; an update went in, or was dropped).
+    pub ready: Option<String>,
+    /// Why it can't install by itself, if something stops it. Android's: `permission` (Tutio
+    /// may not install apps; `autoblocker` when Samsung's Auto Blocker is likely why,
+    /// `restricted` when a device policy forbids it), `confirm` (the system wants a tap),
+    /// `retry` (quiet installs kept failing: the person can try from Settings), `space` (the
+    /// phone is full), `incompatible` (this copy was signed by another key), `device` (this
+    /// phone can't take the build) or `unverified` (Android's developer verification blocked
+    /// it).
+    pub blocked: Option<String>,
 }
 
 /// The update notification's words, in the app's language (Android posts it while the page
@@ -107,8 +121,11 @@ pub struct NoticeTexts {
 pub struct Notice {
     /// The person opened Tutio from the notification: install now.
     pub requested: bool,
-    /// Unix milliseconds since the update has been ready, while it waits for the person.
+    /// Unix milliseconds since the update has been waiting for the person ...
     pub waiting_since: Option<i64>,
+    /// ... and the version that waits (a newer one staged since starts its own count).
+    #[serde(default)]
+    pub waiting_version: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -133,7 +150,7 @@ pub struct UpdateStatus {
     pub up_to_date: bool,
     /// Why the last look failed (an error code the page translates), if it did.
     pub error: Option<String>,
-    /// What stops `ready` from installing by itself (see [`Updater::blocked`]).
+    /// What stops `ready` from installing by itself (see [`Staged::blocked`]).
     pub blocked: Option<String>,
     /// Unix seconds of the last finished look.
     pub checked_at: Option<i64>,
@@ -217,8 +234,15 @@ impl Tracker {
         self.edit(|s| s.error = error);
     }
 
-    fn set_blocked(&self, blocked: Option<String>) {
-        self.edit(|s| s.blocked = s.ready.as_ref().and(blocked));
+    /// The platform's word on what is staged wins: what it no longer holds won't install.
+    fn sync(&self, staged: Staged) {
+        self.edit(|s| {
+            if staged.ready.is_some() {
+                s.up_to_date = false;
+            }
+            s.ready = staged.ready;
+            s.blocked = s.ready.as_ref().and(staged.blocked);
+        });
     }
 }
 
@@ -277,7 +301,7 @@ impl Updates {
             tracing::info!(%version, "update ready, installs at the next quiet moment");
         }
         self.tracker.finish(&result, now());
-        self.refresh_blocked(app).await;
+        self.refresh(app).await;
         self.status()
     }
 
@@ -289,20 +313,23 @@ impl Updates {
         self.tracker.set_error(problem);
         if let Some(version) = updater.restored(app).await {
             self.tracker.restore(version);
-            let blocked = updater.blocked(app).await;
-            self.tracker.set_blocked(blocked);
+        }
+        if let Some(staged) = updater.staged(app).await {
+            self.tracker.sync(staged);
         }
     }
 
-    /// Asks the platform again what stops the ready update (the person may have just
-    /// allowed installs in Android's settings).
-    pub async fn refresh_blocked(&self, app: &AppHandle) {
+    /// Asks the platform again what is staged and what stops it (the person may have just
+    /// allowed installs in Android's settings, or the update went in some other way). Not
+    /// while a look runs: it is about to stage something else.
+    pub async fn refresh(&self, app: &AppHandle) {
         let Some(updater) = &self.updater else { return };
-        if self.tracker.status().ready.is_none() {
+        if self.tracker.status().busy.is_some() {
             return;
         }
-        let blocked = updater.blocked(app).await;
-        self.tracker.set_blocked(blocked);
+        if let Some(staged) = updater.staged(app).await {
+            self.tracker.sync(staged);
+        }
     }
 
     pub async fn hold(&self, app: &AppHandle, ms: u64) {
@@ -326,8 +353,12 @@ impl Updates {
         if self.tracker.status().ready.is_none() {
             anyhow::bail!("no_pending_update");
         }
-        // Not while a look runs: it could be replacing the package being installed.
-        let _running = self.tracker.running.lock().await;
+        // Not while a look runs: it could be replacing the package being installed. A look
+        // that is downloading a newer build can take minutes: say so instead of waiting.
+        let Ok(_running) = tokio::time::timeout(APPLY_WAIT, self.tracker.running.lock()).await
+        else {
+            anyhow::bail!("update_busy");
+        };
         let result = updater.apply(app).await;
         // Still here on Android (installs in the background), or the install didn't start.
         crate::resume_after_wind_down();
@@ -392,7 +423,10 @@ mod tests {
         assert!(!s.up_to_date && s.busy.is_none() && s.error.is_none());
         assert_eq!(s.checked_at, Some(10));
 
-        t.set_blocked(Some("permission".into()));
+        t.sync(Staged {
+            ready: Some("1.5.2026".into()),
+            blocked: Some("permission".into()),
+        });
         t.begin();
         t.finish(&Err(anyhow::anyhow!("update_download")), 20);
         let s = t.status();
@@ -405,7 +439,10 @@ mod tests {
     fn up_to_date_clears_what_was_ready() {
         let t = Tracker::supported();
         t.finish(&Ok(Some("1.5.2026".into())), 1);
-        t.set_blocked(Some("confirm".into()));
+        t.sync(Staged {
+            ready: Some("1.5.2026".into()),
+            blocked: Some("confirm".into()),
+        });
         t.finish(&Ok(None), 2);
         let s = t.status();
         assert!(s.up_to_date);
@@ -427,8 +464,39 @@ mod tests {
     #[test]
     fn nothing_is_blocked_without_a_ready_update() {
         let t = Tracker::supported();
-        t.set_blocked(Some("permission".into()));
+        t.sync(Staged {
+            ready: None,
+            blocked: Some("permission".into()),
+        });
         assert_eq!(t.status().blocked, None);
+    }
+
+    #[test]
+    fn what_the_platform_no_longer_holds_is_not_ready() {
+        // A failed look keeps `ready`; the platform then says nothing is staged (its file is
+        // gone, or the update went in another way): Settings must not offer it any more.
+        let t = Tracker::supported();
+        t.finish(&Ok(Some("1.5.2026".into())), 1);
+        t.finish(&Err(anyhow::anyhow!("update_mismatch")), 2);
+        assert_eq!(t.status().ready.as_deref(), Some("1.5.2026"));
+        t.sync(Staged::default());
+        let s = t.status();
+        assert_eq!((s.ready, s.blocked), (None, None));
+        assert_eq!(s.error.as_deref(), Some("update_mismatch"));
+    }
+
+    #[test]
+    fn the_platform_names_what_is_staged() {
+        let t = Tracker::supported();
+        t.finish(&Ok(None), 1);
+        t.sync(Staged {
+            ready: Some("1.6.2026".into()),
+            blocked: Some("confirm".into()),
+        });
+        let s = t.status();
+        assert_eq!(s.ready.as_deref(), Some("1.6.2026"));
+        assert_eq!(s.blocked.as_deref(), Some("confirm"));
+        assert!(!s.up_to_date);
     }
 
     #[test]

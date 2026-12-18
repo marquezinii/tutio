@@ -215,13 +215,15 @@
     <ProfileGate />
   {:else}
     <!-- Keyed by profile so every page reloads its data after a switch. -->
+    {@const notice = isMobile && page.url.pathname === "/" && noticeDue()}
     {#key session.active}
-      <main>
+      <!-- Room below the last row for the update notice, which floats over the page. -->
+      <main class:with-notice={notice}>
         {@render children()}
       </main>
     {/key}
     {#if isMobile}<BottomNav />{/if}
-    {#if isMobile && page.url.pathname === "/" && noticeDue()}<UpdateNotice />{/if}
+    {#if notice}<UpdateNotice />{/if}
   {/if}
 {/if}
 
@@ -249,6 +251,9 @@
   main {
     min-height: 100vh;
     padding-bottom: var(--bottomnav-h);
+  }
+  main.with-notice {
+    padding-bottom: calc(var(--bottomnav-h) + 84px);
   }
   :global(::view-transition-old(root)),
   :global(::view-transition-new(root)) {

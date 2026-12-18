@@ -9,7 +9,7 @@ vi.mock("./api", () => ({ api: { updateNotice, updateStatus, updateApply } }));
 vi.mock("$app/navigation", () => ({ goto }));
 vi.mock("./i18n/index.svelte", () => ({ t: (key: string) => `<${key}>` }));
 
-const { noticeDue, snoozeNotice, syncNotice, updateNeedsTap, updates } = await import("./updater.svelte");
+const { applyNow, noticeDue, snoozeNotice, syncNotice, updateNeedsTap, updates } = await import("./updater.svelte");
 
 const DAY = 86_400_000;
 const now = 1_800_000_000_000;
@@ -23,7 +23,10 @@ describe("update notice", () => {
     vi.clearAllMocks();
     updates.status = null;
     updates.waitingSince = null;
+    updates.waitingVersion = null;
     updates.snooze = null;
+    updates.applying = false;
+    vi.stubGlobal("location", { pathname: "/" });
   });
 
   it("only_a_tap_the_person_can_give_counts", () => {
@@ -31,7 +34,10 @@ describe("update notice", () => {
     expect(updateNeedsTap()).toBe("install");
     updates.status = status("1.2.2026", "autoblocker");
     expect(updateNeedsTap()).toBe("allow");
-    for (const blocked of ["space", "incompatible", "unverified", "retry", null] as const) {
+    // Quiet installs kept failing: the person's own try lets Android say why.
+    updates.status = status("1.2.2026", "retry");
+    expect(updateNeedsTap()).toBe("install");
+    for (const blocked of ["space", "incompatible", "device", "restricted", "unverified", null] as const) {
       updates.status = status("1.2.2026", blocked);
       expect(updateNeedsTap()).toBeNull();
     }
@@ -46,6 +52,22 @@ describe("update notice", () => {
     expect(noticeDue(now)).toBe(true);
     updates.status = status("1.2.2026", null); // installs by itself after all
     expect(noticeDue(now)).toBe(false);
+  });
+
+  it("days_counted_for_another_version_dont_count", () => {
+    updates.status = status("1.3.2026", "confirm");
+    updates.waitingSince = now - 5 * DAY;
+    updates.waitingVersion = "1.2.2026"; // Android's count is for the one staged before
+    expect(noticeDue(now)).toBe(false);
+    updates.waitingVersion = "1.3.2026";
+    expect(noticeDue(now)).toBe(true);
+  });
+
+  it("a_later_from_the_future_has_run_out", () => {
+    updates.status = status("1.2.2026", "confirm");
+    updates.waitingSince = now - 4 * DAY;
+    updates.snooze = { version: "1.2.2026", at: now + 30 * DAY }; // the clock was put back
+    expect(noticeDue(now)).toBe(true);
   });
 
   it("later_hides_it_for_a_week_for_that_version", () => {
@@ -73,8 +95,56 @@ describe("update notice", () => {
     // Opened cold: the backend picks up the ready update a moment later.
     updateStatus.mockResolvedValueOnce(status(null, null)).mockResolvedValue(status("1.2.2026", "confirm"));
     await syncNotice();
-    expect(goto).toHaveBeenCalledWith("/settings");
+    expect(goto).toHaveBeenCalledWith("/settings#atualizacoes");
     expect(updateApply).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_tap_on_the_notification_never_closes_a_video", async () => {
+    vi.stubGlobal("location", { pathname: "/player" });
+    updateNotice.mockResolvedValueOnce({ requested: true, waitingSince: now - DAY });
+    updateStatus.mockResolvedValue(status("1.2.2026", "confirm"));
+    await syncNotice();
+    expect(goto).not.toHaveBeenCalled();
+    expect(updateApply).not.toHaveBeenCalled();
+  });
+
+  it("installs_from_the_notification_even_if_settings_wont_open", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    goto.mockRejectedValueOnce(new Error("navigation aborted"));
+    updateNotice.mockResolvedValueOnce({ requested: true, waitingSince: now - DAY });
+    updateStatus.mockResolvedValue(status("1.2.2026", "confirm"));
+    await syncNotice();
+    expect(updateApply).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives_up_when_nothing_turns_up_ready", async () => {
+    vi.useFakeTimers();
+    updateNotice.mockResolvedValueOnce({ requested: true, waitingSince: null });
+    updateStatus.mockResolvedValue(status(null, null));
+    const done = syncNotice();
+    await vi.advanceTimersByTimeAsync(31_000);
+    await done;
+    vi.useRealTimers();
+    expect(updateStatus.mock.calls.length).toBeGreaterThan(10);
+    expect(updateStatus.mock.calls.length).toBeLessThanOrEqual(60);
+    expect(updateApply).not.toHaveBeenCalled();
+  });
+
+  it("a_failed_install_lets_go_and_shows_where_it_stands", async () => {
+    updateApply.mockRejectedValueOnce(new Error("update_busy"));
+    updateStatus.mockResolvedValue(status("1.2.2026", "confirm"));
+    await expect(applyNow()).rejects.toThrow("update_busy");
+    expect(updates.applying).toBe(false);
+    expect(updateStatus).toHaveBeenCalledTimes(1);
+    expect(updates.status?.ready).toBe("1.2.2026");
+  });
+
+  it("a_broken_later_is_ignored", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ version: 3 }) });
+    vi.resetModules();
+    const fresh = await import("./updater.svelte");
+    expect(fresh.updates.snooze).toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it("a_failing_bridge_changes_nothing", async () => {

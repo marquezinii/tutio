@@ -237,16 +237,30 @@ const handlers: Handlers = {
     throw new Error("browser preview cannot install updates");
   },
   update_hold: () => {},
-  update_notice: () => ({
-    requested: false,
-    waitingSince: new URLSearchParams(location.search).get("update") === "notice" ? Date.now() - 4 * 86_400_000 : null,
-  }),
+  update_notice: () => {
+    const notice = new URLSearchParams(location.search).get("update") === "notice";
+    return {
+      requested: false,
+      waitingSince: notice ? Date.now() - 4 * 86_400_000 : null,
+      waitingVersion: notice ? mockUpdate().ready : null,
+    };
+  },
   device_insets: () => ({ top: 0, bottom: 0 }),
 };
 
 function mockUpdate(): RetOf<"update_status"> {
   const flag = new URLSearchParams(location.search).get("update");
-  const states = ["permission", "autoblocker", "confirm", "retry", "space", "incompatible", "unverified"] as const;
+  const states = [
+    "permission",
+    "autoblocker",
+    "restricted",
+    "confirm",
+    "retry",
+    "space",
+    "incompatible",
+    "device",
+    "unverified",
+  ] as const;
   const blocked = flag === "notice" ? "confirm" : (states.find((s) => s === flag) ?? null);
   return {
     supported: flag !== null,

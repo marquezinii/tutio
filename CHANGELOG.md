@@ -30,6 +30,15 @@ release is published; each GitHub release also lists every commit.
   offers it too. Tapping either installs it; afterwards Tutio opens again by itself (Android 7
   to 9) or with one more tap on a notification (Android 10 and newer). On Android 13 and newer
   Tutio asks whether it may send notifications, only when an update is waiting for you.
+- Android: updates hold up better. A phone without room for the download is told so instead of
+  being filled up; a broken download isn't fetched again and again; a newer version that turns
+  out bad no longer throws away the one already waiting; and "Install now" during a download
+  says to wait a moment. Settings names more cases: a phone whose Android is too old for the
+  new version, and phones where parental controls or a work profile forbid installing apps.
+- Android: a tap on an old update notification never closes the video you're watching, and the
+  notification goes away once you're back in Tutio. Updates that keep failing on their own are
+  offered to you instead of waiting a day. On Android 7–11, leaving Android's install
+  confirmation and tapping Install again brings it back instead of a screen that does nothing.
 - Android 7: Tutio no longer closes as soon as it opens.
 - A failed install is retried and shown in Settings instead of failing silently; updates never
   install while the computer shuts down.

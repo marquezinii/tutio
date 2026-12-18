@@ -12,7 +12,7 @@ use crate::update::{Notice, NoticeTexts, UpdateStatus, Updates};
 #[tauri::command]
 pub async fn update_status(app: AppHandle) -> UpdateStatus {
     let updates = app.state::<Updates>();
-    updates.refresh_blocked(&app).await;
+    updates.refresh(&app).await;
     updates.status()
 }
 

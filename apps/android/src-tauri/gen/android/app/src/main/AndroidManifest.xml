@@ -8,6 +8,9 @@
     <!-- The update notification when an update needs a tap (UpdatePlugin.kt). Android 13+
          asks only someone whose update waits for a tap (UpdateNotice.askForNotifications). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Whether a network is metered (updates download only on Wi-Fi by themselves). It also
+         arrives through a dependency; declared here so it can't silently go away. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- No cloud backup: the store holds the sync sign-in token and add-on URLs that can carry
          personal keys, and a restored token would trip the server's token-reuse check. -->

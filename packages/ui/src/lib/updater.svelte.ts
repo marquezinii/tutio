@@ -21,7 +21,13 @@ type Snooze = { version: string; at: number };
 
 function readSnooze(): Snooze | null {
   try {
-    return JSON.parse(localStorage.getItem(SNOOZE_KEY) ?? "null") as Snooze | null;
+    const value: unknown = JSON.parse(localStorage.getItem(SNOOZE_KEY) ?? "null");
+    const ok =
+      typeof value === "object" &&
+      value !== null &&
+      typeof (value as Snooze).version === "string" &&
+      typeof (value as Snooze).at === "number";
+    return ok ? (value as Snooze) : null;
   } catch {
     return null;
   }
@@ -30,12 +36,15 @@ function readSnooze(): Snooze | null {
 export const updates = $state<{
   status: UpdateStatus | null;
   waitingSince: number | null;
+  /** The version `waitingSince` is about. */
+  waitingVersion: string | null;
   snooze: Snooze | null;
   /** An install the person asked for is starting (Settings, the notice, the notification). */
   applying: boolean;
 }>({
   status: null,
   waitingSince: null,
+  waitingVersion: null,
   applying: false,
   snooze: typeof localStorage !== "undefined" ? readSnooze() : null,
 });
@@ -74,12 +83,13 @@ export function watchUpdates(): () => void {
   };
 }
 
-/** What only the person can do for the ready update: tap Android's "Install", or turn on
- * Tutio's install switch. Null when it installs by itself, or a tap wouldn't help. */
+/** What only the person can do for the ready update: tap Android's "Install" (also after quiet
+ * installs kept failing: Android then says why), or turn on Tutio's install switch. Null when it
+ * installs by itself, or a tap wouldn't help. */
 export function updateNeedsTap(): "install" | "allow" | null {
   const s = updates.status;
   if (!s?.ready) return null;
-  if (s.blocked === "confirm") return "install";
+  if (s.blocked === "confirm" || s.blocked === "retry") return "install";
   if (s.blocked === "permission" || s.blocked === "autoblocker") return "allow";
   return null;
 }
@@ -89,8 +99,11 @@ export function noticeDue(now = Date.now()): boolean {
   const s = updates.status;
   const since = updates.waitingSince;
   if (!s?.ready || !updateNeedsTap() || since === null || now - since < NOTICE_AFTER_MS) return false;
+  // Android counted for another version (a newer one was staged since): not this one's days.
+  if (updates.waitingVersion && updates.waitingVersion !== s.ready) return false;
   const later = updates.snooze;
-  return !(later && later.version === s.ready && now - later.at < SNOOZE_MS);
+  // A "later" from the future (the clock was put back) has run out.
+  return !(later && later.version === s.ready && now >= later.at && now - later.at < SNOOZE_MS);
 }
 
 export function snoozeNotice() {
@@ -124,20 +137,23 @@ export async function syncNotice() {
     return;
   }
   updates.waitingSince = notice.waitingSince;
+  updates.waitingVersion = notice.waitingVersion ?? null;
   if (notice.requested) await installFromNotice();
 }
 
+/** How long a tap on the notification waits for the backend to say what is ready (opened cold,
+ * it picks up what an earlier run left a moment later). */
+const REQUEST_WAIT_MS = 30_000;
+
 async function installFromNotice() {
-  await goto("/settings");
-  // Opened cold: the backend may still be picking up the update an earlier run left ready.
-  for (let i = 0; i < 10; i++) {
+  // Never with a video open: installing closes it. The tap came from a notification left over
+  // from before; the dot and Settings still offer the update.
+  if (typeof location !== "undefined" && location.pathname.startsWith("/player")) return;
+  await goto("/settings#atualizacoes").catch((e) => console.warn("Settings not opened for the update", e));
+  for (let waited = 0; waited < REQUEST_WAIT_MS; waited += 500) {
     const s = await refreshUpdates();
     if (s?.ready) {
-      try {
-        await applyNow();
-      } catch (e) {
-        console.warn("update from the notification failed", e);
-      }
+      await applyNow().catch((e) => console.warn("update from the notification failed", e));
       return;
     }
     await new Promise((r) => setTimeout(r, 500));
@@ -168,6 +184,7 @@ export async function applyNow() {
     await api.updateApply();
   } finally {
     updates.applying = false;
+    // Whatever happened (an install that couldn't start, nothing staged any more): show it.
+    await refreshUpdates();
   }
-  await refreshUpdates();
 }

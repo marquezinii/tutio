@@ -6,14 +6,22 @@
   /** Android, home page: an update has waited days for a tap (see noticeDue). One line, one
    * button, and "later" for a week. */
   const allow = $derived(updateNeedsTap() === "allow");
+  /** The last tap couldn't install: say so instead of a button that seems to do nothing. */
+  let failed = $state(false);
 
   async function install() {
-    await applyNow().catch((e) => console.warn("update from the home notice failed", e));
+    failed = false;
+    await applyNow().catch((e) => {
+      console.warn("update from the home notice failed", e);
+      failed = true;
+    });
   }
 </script>
 
 <div class="notice" role="status">
-  <p>{t("update.noticeHome", { version: updates.status?.ready ?? "" })}</p>
+  <p>
+    {failed ? t("settings.updateApplyFailed") : t("update.noticeHome", { version: updates.status?.ready ?? "" })}
+  </p>
   <button class="go" disabled={updates.applying} onclick={install}>
     {allow ? t("settings.updateAllow") : t("settings.updateInstall")}
   </button>
@@ -64,8 +72,9 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    /* Android's 48 dp touch target, around an 18 px icon. */
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
     color: var(--slate);
   }

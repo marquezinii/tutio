@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import android.webkit.WebView
@@ -29,6 +30,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.IntentCompat
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.os.HandlerCompat
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -42,6 +44,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -108,6 +111,9 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   // Back on screen: neither the timer nor the job may install now. A good moment to write the
   // session ahead, if the person just allowed installs in Android's settings.
   override fun onResume(activity: AppCompatActivity) {
+    // The person is in the app: the notification has done its job (and a tap on it later,
+    // mid-film, would close the video). The dot and the home notice take over.
+    UpdateNotice.cancel(context)
     Updates.cancelQuiet(context)
     Updates.backFromSettings(context)
     Updates.prepareAhead(context)
@@ -139,6 +145,8 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
     Updates.readyVersion(context)?.let { result.put("ready", it) }
     result.put("installedCode", Updates.installedCode(context))
     result.put("watching", PlayerPlugin.watching)
+    // Room for a download (Rust keeps updates in the app's own data, on this partition).
+    result.put("freeBytes", context.filesDir.usableSpace)
     invoke.resolve(result)
   }
 
@@ -174,7 +182,7 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   /**
    * The notification's texts in the app's language (the page sends them; Kotlin has no
    * translations). Answers `requested` (Tutio was opened from the notification: install now)
-   * and `waitingSince` (Unix ms the update has been ready, while it needs the person).
+   * and, while the update needs the person, `waitingSince` (Unix ms) and `waitingVersion`.
    */
   @Command
   fun notice(invoke: Invoke) {
@@ -184,7 +192,8 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
     val result = JSObject()
     result.put("requested", UpdateNotice.takeRequest())
     if (UpdateNotice.reason(context) != null) {
-      Updates.readySince(context)?.let { result.put("waitingSince", it) }
+      result.put("waitingSince", UpdateNotice.waitingSince(context))
+      Updates.readyVersion(context)?.let { result.put("waitingVersion", it) }
     }
     invoke.resolve(result)
   }
@@ -234,6 +243,8 @@ object Updates {
   /** The longest the page may hold quiet installs back. */
   private const val MAX_HOLD_MS = 30 * 60 * 1000L
   private const val SETTINGS_HOLD_MS = 10 * 60 * 1000L
+  /** Beyond the APK's own size: what installing needs besides (as in Rust's download check). */
+  private const val SPACE_MARGIN = 32 * 1024 * 1024L
   /** Set by the developer-verification check when an install fails (Android 16.1+). */
   private const val VERIFICATION_REASON = "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON"
   private const val VERIFICATION_NETWORK = 1
@@ -245,6 +256,11 @@ object Updates {
   /** Writing sessions and committing them, one at a time and in order: "Install now" tapped
    * while the session is still being written waits for it instead of doing nothing. */
   private val worker = Executors.newSingleThreadExecutor()
+  /** Android's confirmation for the session committed last, while it waits for the person
+   * (this process only). The person may leave it with Home: Android 11 keeps that screen in
+   * its own task and brings it back in front of any newer one, so "Install now" shows this one
+   * again instead of committing a new session the old screen would hide. */
+  @Volatile private var confirmation: Pair<Int, Intent>? = null
 
   private fun prefs(ctx: Context) = ctx.getSharedPreferences("tutio-update", Context.MODE_PRIVATE)
 
@@ -321,7 +337,6 @@ object Updates {
         p.edit()
           .putString("path", path)
           .putLong("code", versionCode)
-          .putLong("stagedAt", System.currentTimeMillis())
           .putString("version", version)
           .putInt("failures", 0)
           .remove("result")
@@ -349,13 +364,15 @@ object Updates {
       }
     } catch (e: Exception) {
       Log.w(TAG, "update session could not be prepared", e)
+      if (outOfSpace(ctx, e)) failed(ctx, "space")
     }
   }
 
+  @Suppress("DEPRECATION")
   private fun checkApk(ctx: Context, apk: File, code: Long): String? {
     val pm = ctx.packageManager
     val signed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-    val flags = if (signed) PackageManager.GET_SIGNING_CERTIFICATES else 0
+    val flags = if (signed) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
     val archive = pm.getPackageArchiveInfo(apk.path, flags)
     if (archive == null) {
       Log.w(TAG, "update APK not readable here; Android checks it when installing")
@@ -365,7 +382,17 @@ object Updates {
     if (archive.packageName != ctx.packageName || archiveCode != code || archiveCode <= installedCode(ctx)) {
       return "update_mismatch"
     }
-    if (signed) {
+    // A build for a newer Android than this phone's: it would fail at every install.
+    if ((archive.applicationInfo?.minSdkVersion ?: 0) > Build.VERSION.SDK_INT) return "update_device"
+    if (!signed) {
+      // Android 7-8.1: no rotation yet, the signer must simply be the same.
+      val theirs = archive.signatures.orEmpty().map { it.toCharsString() }.toSet()
+      val ours = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
+        .signatures.orEmpty().map { it.toCharsString() }.toSet()
+      if (theirs.isNotEmpty() && ours.isNotEmpty() && theirs.intersect(ours).isEmpty()) {
+        return "update_signature"
+      }
+    } else {
       val installed = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
       val theirs = signers(archive.signingInfo)
       val ours = signers(installed.signingInfo)
@@ -393,21 +420,13 @@ object Updates {
   /** The staged build's versionCode (0: none). */
   fun stagedCode(ctx: Context): Long = prefs(ctx).getLong("code", 0)
 
-  /** Since when the staged update has been ready (Unix ms), if one is. Builds staged before
-   * this was kept count from now. */
-  fun readySince(ctx: Context): Long? {
-    if (readyVersion(ctx) == null) return null
-    val p = prefs(ctx)
-    if (!p.contains("stagedAt")) p.edit().putLong("stagedAt", System.currentTimeMillis()).apply()
-    return p.getLong("stagedAt", 0)
-  }
-
   /** Inside a hold (the page sent the person elsewhere on purpose) or right after a commit
    * (Android is installing it, or showing its own screen): not the moment for a notification. */
   fun busyElsewhere(ctx: Context) = holdLeft(ctx) > 0 || committing(ctx)
 
   /** Forgets the staged update. Keeps what was learned about the phone itself. */
   fun clear(ctx: Context) {
+    confirmation = null
     UpdateNotice.cancel(ctx)
     abandonSession(ctx)
     val p = prefs(ctx)
@@ -415,17 +434,47 @@ object Updates {
     p.edit().clear().apply { noSilent?.let { putString("noSilent", it) } }.apply()
   }
 
+  /** What keeps the staged update from installing by itself, most decisive first: what no tap
+   * fixes (`unverified`, `incompatible`: another key's copy, `device`: this phone can't take
+   * the build), the install switch (`restricted` when a parent or employer turned it off),
+   * a full phone, then a tap. */
   fun blocked(ctx: Context): String? {
     if (staged(ctx) == null) return null
     val result = prefs(ctx).getString("result", null)
     return when {
-      !mayInstall(ctx) -> if (autoBlockerLikely()) "autoblocker" else "permission"
-      result == "unverified" || result == "incompatible" -> result
+      result == "unverified" || result == "incompatible" || result == "device" -> result
+      !mayInstall(ctx) -> when {
+        restricted(ctx) -> "restricted"
+        autoBlockerLikely() -> "autoblocker"
+        else -> "permission"
+      }
+      result == "space" && !roomFor(ctx) -> "space"
       !canBeSilent(ctx) || waitingForTap(ctx) -> "confirm"
-      result == "space" -> "space"
       restingAfterFailures(ctx) -> "retry"
       else -> null
     }
+  }
+
+  /** Family Link, a work profile or another device policy forbids installing apps: the
+   * switch can't be turned on, so Tutio doesn't ask for it. */
+  private fun restricted(ctx: Context): Boolean {
+    val um = ctx.getSystemService(UserManager::class.java) ?: return false
+    return um.hasUserRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES) ||
+      (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        um.hasUserRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY))
+  }
+
+  /** Room for installing the staged APK: its copy in a session, and a margin. */
+  private fun roomFor(ctx: Context): Boolean {
+    val apk = staged(ctx) ?: return true
+    return ctx.filesDir.usableSpace >= apk.length() + SPACE_MARGIN
+  }
+
+  /** An install that broke off because the phone is full. */
+  private fun outOfSpace(ctx: Context, e: Exception): Boolean {
+    val text = generateSequence<Throwable>(e) { it.cause }.joinToString { it.message.orEmpty() }
+    return (e is IOException && (text.contains("ENOSPC") || text.contains("No space", ignoreCase = true))) ||
+      !roomFor(ctx)
   }
 
   /** No quiet install until [ms] from now (at most half an hour, 0 lets go). In preferences, so
@@ -435,10 +484,17 @@ object Updates {
     if (ms <= 0) {
       edit.remove("holdUntil")
     } else {
-      edit.putLong("holdUntil", SystemClock.elapsedRealtime() + ms.coerceAtMost(MAX_HOLD_MS))
+      // Two reasons to wait (a link, then the emailed code): the later end counts.
+      val now = SystemClock.elapsedRealtime()
+      val until = now + ms.coerceAtMost(MAX_HOLD_MS)
+      val current = prefs(ctx).getLong("holdUntil", 0)
+      edit.putLong("holdUntil", if (left(current - now) > 0) maxOf(current, until) else until)
     }
     edit.apply()
   }
+
+  /** In the background, kept from installing only by a hold: the job looks again when it ends. */
+  fun heldInBackground(ctx: Context) = inBackground() && holdLeft(ctx) > 0
 
   /** Tutio sent the person to Android's install switch: no quiet install while they are there,
    * ten minutes at most (they may go home from there instead of coming back). Kept apart from
@@ -478,7 +534,7 @@ object Updates {
   private fun quietPossible(ctx: Context): Boolean {
     if (!canBeSilent(ctx) || !mayInstall(ctx)) return false
     val result = prefs(ctx).getString("result", null)
-    if (result == "unverified" || result == "incompatible" || waitingForTap(ctx)) return false
+    if (result == "unverified" || result == "incompatible" || result == "device" || waitingForTap(ctx)) return false
     if (restingAfterFailures(ctx) || staged(ctx) == null) return false
     if (alreadyInstalled(ctx)) {
       clear(ctx)
@@ -492,10 +548,11 @@ object Updates {
   private fun alreadyInstalled(ctx: Context): Boolean =
     prefs(ctx).getLong("code", 0) in 1..installedCode(ctx)
 
-  /** This build was committed moments ago and Android is still installing it. */
+  /** A build was committed moments ago and Android is still installing it (a newer one staged
+   * meanwhile waits: committing it now would trip the limit, or abandon the one going in). */
   private fun committing(ctx: Context): Boolean {
     val p = prefs(ctx)
-    if (p.getLong("committedCode", 0) != p.getLong("code", -1)) return false
+    if (!p.contains("committedAt")) return false
     // Negative: the phone restarted since, so that install is long over.
     val since = SystemClock.elapsedRealtime() - p.getLong("committedAt", 0)
     return since in 0 until COMMIT_GRACE_MS
@@ -539,6 +596,7 @@ object Updates {
       try {
         // Already going in: Android closes the app any moment now.
         if (committing(ctx)) return@execute
+        if (interactive && showPendingConfirmation(ctx)) return@execute
         if (!interactive && !quietInstallDue(ctx)) return@execute
         val id = if (sessionReady(ctx)) prefs(ctx).getInt("session", -1) else prepareSessionLocked(ctx)
         if (id < 0) return@execute
@@ -548,7 +606,7 @@ object Updates {
         if (done == null) cancelQuiet(ctx)
       } catch (e: Exception) {
         Log.w(TAG, "update install could not start", e)
-        failed(ctx)
+        failed(ctx, if (outOfSpace(ctx, e)) "space" else "failed")
       } finally {
         done?.invoke()
       }
@@ -556,9 +614,29 @@ object Updates {
     return true
   }
 
+  fun awaitConfirmation(session: Int, intent: Intent) {
+    confirmation = session to intent
+  }
+
+  fun forgetConfirmation() {
+    confirmation = null
+  }
+
+  private fun showPendingConfirmation(ctx: Context): Boolean {
+    val (id, intent) = confirmation ?: return false
+    if (!isLastCommit(ctx, id) || ctx.packageManager.packageInstaller.getSessionInfo(id) == null) {
+      confirmation = null
+      return false
+    }
+    UpdateNotice.expectReopen(ctx)
+    return showSystemScreen(ctx, intent)
+  }
+
   private fun sessionReady(ctx: Context): Boolean {
     val id = prefs(ctx).getInt("session", -1)
     if (id < 0) return false
+    // Written from another file (the same build downloaded again): write it anew.
+    if (prefs(ctx).getString("sessionOf", null) != staged(ctx)?.let(::stamp)) return false
     val info = ctx.packageManager.packageInstaller.getSessionInfo(id)
     // Fully staged: setStagingProgress(1) shows as 0.8 overall (the rest is the system's).
     return info != null && !info.isActive && info.progress >= 0.79f
@@ -571,7 +649,13 @@ object Updates {
     val apk = staged(ctx) ?: return -1
     abandonSession(ctx)
     val installer = ctx.packageManager.packageInstaller
+    val p = prefs(ctx)
+    confirmation = null
+    val inFlight = if (committing(ctx)) p.getInt("lastSession", -1) else -1
     for (other in installer.mySessions) {
+      if (other.sessionId == inFlight) continue
+      // Tutio's own cleanup: the "aborted" it sends back is not the person saying no.
+      if (other.sessionId == p.getInt("lastSession", -1)) p.edit().remove("lastSession").commit()
       try {
         installer.abandonSession(other.sessionId)
       } catch (_: Exception) {
@@ -596,13 +680,26 @@ object Updates {
       installer.abandonSession(id)
       throw e
     }
-    prefs(ctx).edit().putInt("session", id).putBoolean("sessionSilent", silent).apply()
+    // Cleared or replaced while it was written: it is for nothing.
+    if (staged(ctx)?.path != apk.path) {
+      installer.abandonSession(id)
+      return -1
+    }
+    prefs(ctx).edit().putInt("session", id).putBoolean("sessionSilent", silent).putString("sessionOf", stamp(apk)).apply()
     return id
   }
+
+  private fun stamp(apk: File) = "${apk.path}:${apk.length()}:${apk.lastModified()}"
+
+  /** Whether a session's status is about the install Tutio last committed (not one it
+   * abandoned, or an older one). */
+  fun isLastCommit(ctx: Context, session: Int) =
+    session >= 0 && session == prefs(ctx).getInt("lastSession", -1)
 
   private fun commit(ctx: Context, id: Int, interactive: Boolean) {
     val p = prefs(ctx)
     val done = Intent(ctx, UpdateReceiver::class.java)
+      .putExtra(UpdateReceiver.SESSION, id)
       .putExtra(UpdateReceiver.INTERACTIVE, interactive)
       .putExtra(UpdateReceiver.SILENT, p.getBoolean("sessionSilent", false))
     // Mutable: the system adds the status to it. Explicit, so that is allowed.
@@ -615,6 +712,7 @@ object Updates {
       // and synchronously: a successful install ends this process.
       p.edit()
         .remove("session")
+        .putInt("lastSession", id)
         .putLong("committedCode", p.getLong("code", 0))
         .putLong("committedAt", SystemClock.elapsedRealtime())
         .commit()
@@ -669,14 +767,24 @@ object Updates {
   }
 
   /** The system's own screen for a pending install (its confirmation, or why it was blocked).
-   * Only when the person asked: a quiet install never puts a window up. */
-  fun showSystemScreen(ctx: Context, intent: Intent) {
-    val screen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-    } else {
-      @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+   * Only when the person asked: a quiet install never puts a window up. False when it couldn't
+   * be shown (Android 10+ won't open it once Tutio is in the background). */
+  fun showSystemScreen(ctx: Context, intent: Intent): Boolean {
+    val screen = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+      ?: return false
+    if (inBackground() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return false
+    // It opens the installer, nothing of Tutio's: no access to Tutio's files goes with it.
+    screen.removeFlags(
+      Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+    )
+    return try {
+      ctx.startActivity(screen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      true
+    } catch (e: Exception) {
+      Log.w(TAG, "install screen not shown", e)
+      false
     }
-    screen?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(ctx::startActivity)
   }
 
   internal fun verificationReason(intent: Intent) = intent.getIntExtra(VERIFICATION_REASON, -1)
@@ -772,14 +880,32 @@ object UpdateNotice {
     }
   }
 
-  /** What a tap would do, when the update waits for the person: `install` or `allow`. */
+  /** What a tap would do, when the update waits for the person: `install` or `allow`.
+   * Quiet installs that kept failing (`retry`) count too: the person's own try lets Android
+   * show what stops it. */
   fun reason(ctx: Context): String? {
     if (Updates.readyVersion(ctx) == null) return null
     return when (Updates.blocked(ctx)) {
-      "confirm" -> "install"
+      "confirm", "retry" -> "install"
       "permission", "autoblocker" -> "allow"
       else -> null
     }
+  }
+
+  /** Since when (Unix ms) the staged build has waited for the person: from the first time it
+   * needed them, per build, so a newer one starts its own count. */
+  fun waitingSince(ctx: Context): Long {
+    val p = prefs(ctx)
+    val code = Updates.stagedCode(ctx)
+    if (p.getLong("waitCode", 0) != code) {
+      p.edit().putLong("waitCode", code).putLong("waitAt", System.currentTimeMillis()).apply()
+    }
+    return p.getLong("waitAt", System.currentTimeMillis())
+  }
+
+  /** An install the person started ended without going in: nothing to reopen after. */
+  fun forgetReopen(ctx: Context) {
+    prefs(ctx).edit().remove("reopenAt").apply()
   }
 
   /** Android 13+ starts apps with notifications off. Ask someone whose update waits for a tap,
@@ -823,21 +949,25 @@ object UpdateNotice {
     cancel(ctx)
   }
 
-  fun showIfWaiting(ctx: Context) {
+  /** [now]: the person just asked for this install and Android's own screen couldn't open
+   * (Tutio is in the background by then): the notification stands in for it, whatever was
+   * posted before. */
+  fun showIfWaiting(ctx: Context, now: Boolean = false) {
     try {
       val why = reason(ctx)
       if (why == null) {
         cancel(ctx)
         return
       }
+      waitingSince(ctx)
       // Not with a video open (a tap would close it), nor while the person is somewhere
       // Tutio sent them, or Android is installing or asking already.
-      if (PlayerPlugin.watching || Updates.busyElsewhere(ctx)) return
+      if (PlayerPlugin.watching || (!now && Updates.busyElsewhere(ctx))) return
       val p = prefs(ctx)
       val code = Updates.stagedCode(ctx)
-      val now = System.currentTimeMillis()
+      val time = System.currentTimeMillis()
       val count = if (p.getLong("code", 0) == code) p.getInt("count", 0) else 0
-      val due = count == 0 || (count == 1 && now - p.getLong("at", 0) >= REMIND_MS)
+      val due = now || count == 0 || (count == 1 && time - p.getLong("at", 0) >= REMIND_MS)
       if (!due) return
       val manager = NotificationManagerCompat.from(ctx)
       if (!manager.areNotificationsEnabled()) return
@@ -867,7 +997,8 @@ object UpdateNotice {
         .setPriority(NotificationCompat.PRIORITY_LOW)
         .build()
       // Written before posting: a second stop moments later must not post it twice.
-      p.edit().putLong("code", code).putInt("count", count + 1).putLong("at", now).putString(TOKEN, token).commit()
+      p.edit().putLong("code", code).putInt("count", maxOf(count, if (now) 1 else count + 1)).putLong("at", time)
+        .putString(TOKEN, token).commit()
       manager.notify(ID, notification)
     } catch (e: Exception) {
       // SecurityException included (notifications turned off as it was posted).
@@ -930,7 +1061,11 @@ object UpdateNotice {
 class UpdateJob : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
     val ctx = applicationContext
-    if (!Updates.quietInstallDue(ctx)) return false
+    if (!Updates.quietInstallDue(ctx)) {
+      // Held a while longer (the person renewed it, or another link): come back when it ends.
+      if (Updates.heldInBackground(ctx)) Handler(Looper.getMainLooper()).post { Updates.scheduleQuiet(ctx) }
+      return false
+    }
     return Updates.install(ctx, interactive = false) { jobFinished(params, false) }
   }
 
@@ -949,6 +1084,7 @@ class UpdatedReceiver : BroadcastReceiver() {
 /** Hears how an install session ended. A successful self-update replaces the process first. */
 class UpdateReceiver : BroadcastReceiver() {
   companion object {
+    const val SESSION = "session"
     const val INTERACTIVE = "interactive"
     /** The session asked for no tap (USER_ACTION_NOT_REQUIRED). */
     const val SILENT = "silent"
@@ -960,9 +1096,22 @@ class UpdateReceiver : BroadcastReceiver() {
     val interactive = intent.getBooleanExtra(INTERACTIVE, false)
     val silent = intent.getBooleanExtra(SILENT, false)
     val verification = Updates.verificationReason(intent)
+    val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, intent.getIntExtra(SESSION, -1))
+    // A session Tutio abandoned itself, or an older one: not news about the current install.
+    // A success always is (the new version is in, whichever session brought it).
+    if (status != PackageInstaller.STATUS_SUCCESS && !Updates.isLastCommit(context, session)) {
+      Log.i("Tutio", "update session $session ended (status=$status), not the current one")
+      return
+    }
     Updates.settled(context, status, message)
     if (status != PackageInstaller.STATUS_SUCCESS) {
       Log.w("Tutio", "update install ended: status=$status verification=$verification $message")
+    }
+    if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+      Updates.awaitConfirmation(session, intent)
+    } else {
+      Updates.forgetConfirmation()
+      if (status != PackageInstaller.STATUS_SUCCESS) UpdateNotice.forgetReopen(context)
     }
     when {
       status == PackageInstaller.STATUS_SUCCESS -> Updates.clear(context)
@@ -986,13 +1135,23 @@ class UpdateReceiver : BroadcastReceiver() {
       }
       status == PackageInstaller.STATUS_PENDING_USER_ACTION -> {
         Updates.result(context, "confirm")
-        // A quiet install that turns out to need a tap: say so (the app is in the background).
-        if (interactive) Updates.showSystemScreen(context, intent) else UpdateNotice.showIfWaiting(context)
+        // The person asked: Android's screen. A quiet install that turns out to need a tap, or
+        // a screen Android won't open from the background: the notification says so.
+        if (!interactive) {
+          UpdateNotice.showIfWaiting(context)
+        } else if (!Updates.showSystemScreen(context, intent)) {
+          UpdateNotice.showIfWaiting(context, now = true)
+        }
       }
       // The person said no to the system's window: theirs to change their mind on in Settings.
-      status == PackageInstaller.STATUS_FAILURE_ABORTED -> Updates.result(context, "confirm")
+      // A quiet one the system broke off counts toward the day's rest, so it isn't retried at
+      // every quiet moment.
+      status == PackageInstaller.STATUS_FAILURE_ABORTED ->
+        if (interactive) Updates.result(context, "confirm") else Updates.failed(context)
       // Signed by another key (a copy from elsewhere): only reinstalling from the site helps.
-      status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> Updates.result(context, "incompatible")
+      status == PackageInstaller.STATUS_FAILURE_CONFLICT -> Updates.result(context, "incompatible")
+      // This phone can't take the build (a newer Android needed, or a policy forbids it).
+      status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> Updates.result(context, "device")
       status == PackageInstaller.STATUS_FAILURE_STORAGE -> Updates.failed(context, "space")
       else -> Updates.failed(context)
     }

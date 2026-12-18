@@ -17,12 +17,22 @@ What lives here, and only here:
   store. The release publishes `latest-android.json` (`version`, `versionCode`, `url`, `sha256`,
   `notes`). The schedule (`crates/tutio-shell/src/update.rs`) looks 45 s after launch and every 6 h
   while the app is on screen; the APK downloads only on unmetered networks and with no video
-  open (unless Settings → Updates → Check). A cut download is kept (`tutio-<code>.part`, its
-  SHA-256 beside it) and the next look asks for the rest with an HTTP Range. The APK is
-  hash-checked, and `stage` in `UpdatePlugin.kt` only takes it if it is
-  this app, the versionCode the feed announced, newer than the installed one and signed by the
-  same key (else `update_mismatch` / `update_signature`, and Rust doesn't download that file
-  again: `update-rejected` holds its SHA-256). What it can't read passes, since Android checks
+  open (unless Settings → Updates → Check). The feed is refused unless it holds together
+  (`versionCode` matches `version`, a 64-hex SHA-256, https in release builds, under 64 KB).
+  A cut download is kept (`tutio-<code>.part`, its
+  SHA-256 beside it) and the next look asks for the rest with an HTTP Range (a server that
+  ignores it, answers 206 without a range, or 416 for a part already whole is handled; parts of
+  other builds are deleted). Before downloading, the phone must have room for the rest, the
+  session's copy and 32 MB (`freeBytes` from Kotlin): otherwise `update_space`, and a disk that
+  fills anyway deletes the part instead of leaving the phone full. An APK whose hash doesn't
+  match twice in a row (`update-corrupt`) isn't downloaded again by automatic looks, only by
+  Check. The APK is hash-checked, and `stage` in `UpdatePlugin.kt` (60 s at most) only takes it
+  if it is
+  this app, the versionCode the feed announced, newer than the installed one, for this phone's
+  Android (`minSdkVersion`) and signed by the
+  same key (else `update_mismatch` / `update_device` / `update_signature`, and Rust doesn't
+  download that file again: `update-rejected` holds its SHA-256; the update already waiting
+  stays). "Install now" during a download waits 15 s for it, then says so (`update_busy`). What it can't read passes, since Android checks
   it again when installing. Kotlin remembers what is staged, so a restart (even offline) shows
   it in Settings again; APKs of builds already installed are deleted at launch. It then installs
   it through PackageInstaller
@@ -62,8 +72,20 @@ What lives here, and only here:
   blank page. Real phones update it from the Play Store (Android 7 gets up to Chrome 119).
   How an install ended is kept (`lastStatus`, `lastMessage` in `shared_prefs/tutio-update.xml`,
   readable with `adb shell run-as app.tutio.android cat …`) and sorted for Settings: another
-  key's copy (`incompatible`), a full phone (`space`), Android's developer verification
-  (`unverified`; verifier offline is retried, not counted). Where "no tap" doesn't hold:
+  key's copy (`incompatible`, STATUS_FAILURE_CONFLICT), a build this phone can't take
+  (`device`, STATUS_FAILURE_INCOMPATIBLE), a full phone (`space`, also when writing the session
+  runs out of room), Android's developer verification (`unverified`; verifier offline is
+  retried, not counted), a device policy that forbids installing apps (`restricted`: no button,
+  no notification). Only the session Tutio committed last counts (`EXTRA_SESSION_ID`): the
+  "aborted" Android sends for sessions Tutio abandons itself isn't the person saying no. Quiet
+  installs that keep failing (`retry`) are offered to the person like a tap. Coming back to
+  Tutio clears the update notification (the dot and the notice take over); an install the
+  person asked for whose confirmation Android won't open from the background (10+) becomes the
+  notification instead. A confirmation left open (Home) is shown again by "Install now"
+  rather than a new session: Android 11 brings the old screen back in front of the new one,
+  and its Install then does nothing (its session was abandoned). That screen is remembered
+  only while Tutio's process lives: if Android ends it meanwhile, the next tap still meets the
+  old screen once. Where "no tap" doesn't hold:
   Xiaomi's HyperOS refuses such sessions ("Permission denied"; reported, not seen here): Tutio
   remembers it until the next system update and uses ordinary sessions, so Settings offers the
   button. Samsung's Auto Blocker (One UI 6.1.1+) can keep the install switch off: on those

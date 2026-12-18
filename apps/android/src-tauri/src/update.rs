@@ -36,6 +36,49 @@ pub fn newer(feed: &Feed, current_code: u64) -> bool {
     feed.version_code > current_code
 }
 
+/// A feed that contradicts itself is a broken release, not an update: its versionCode must be
+/// its version's build, its hash a SHA-256, and its APK on https (debug builds may use a local
+/// test server).
+fn validate(feed: &Feed) -> anyhow::Result<()> {
+    if version_code(&feed.version) != Some(feed.version_code) {
+        bail!(
+            "version {} is not build {}",
+            feed.version,
+            feed.version_code
+        );
+    }
+    let sha = feed.sha256.trim();
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("not a SHA-256: {sha}");
+    }
+    if !feed.url.starts_with("https://") && !cfg!(debug_assertions) {
+        bail!("not https: {}", feed.url);
+    }
+    Ok(())
+}
+
+/// Room the download and the install need beyond the APK itself: Android copies it into an
+/// install session, and the phone must not be left without a byte to spare.
+pub const SPACE_MARGIN: u64 = 32 * 1024 * 1024;
+
+/// Whether `free` bytes leave room for the `rest` still to download of an APK of `total`
+/// bytes, its copy in the install session, and a margin.
+pub fn room_for(free: u64, rest: u64, total: u64) -> bool {
+    free >= rest.saturating_add(total).saturating_add(SPACE_MARGIN)
+}
+
+/// The phone has no room for the update (see [`room_for`]), or filled up while it downloaded.
+#[derive(Debug)]
+pub struct NoSpace;
+
+impl std::fmt::Display for NoSpace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("not enough space for the update")
+    }
+}
+
+impl std::error::Error for NoSpace {}
+
 /// One file per build, so an APK never passes for another release's.
 pub fn apk_name(version_code: u64) -> String {
     format!("tutio-{version_code}.apk")
@@ -77,6 +120,20 @@ pub async fn remove_installed(dir: &Path, installed: u64) {
     }
 }
 
+/// Deletes the half downloads of builds other than `build`: a release that came out before
+/// the last one finished downloading would otherwise leave its part behind for good.
+pub async fn remove_other_parts(dir: &Path, build: u64) {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.contains(".part") && build_of(&name) != Some(build) {
+            tokio::fs::remove_file(entry.path()).await.ok();
+        }
+    }
+}
+
 /// Deletes everything in `dir` but `keep` (older APKs, half downloads).
 pub async fn remove_others(dir: &Path, keep: Option<&Path>) {
     let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
@@ -94,19 +151,26 @@ pub async fn remove_others(dir: &Path, keep: Option<&Path>) {
 /// page answering with HTML, or a release missing its feed, must not throw away an APK
 /// already downloaded, and the check retries sooner. A broken feed never stops the app.
 pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Feed> {
-    let body = client
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
-    serde_json::from_slice::<Feed>(&body).context("update feed unreadable")
+    // A few hundred bytes; whatever answers with more is not the feed.
+    const MAX: usize = 64 * 1024;
+    let mut resp = client.get(url).send().await?.error_for_status()?;
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        body.extend_from_slice(&chunk);
+        if body.len() > MAX {
+            bail!("update feed too large");
+        }
+    }
+    let feed = serde_json::from_slice::<Feed>(&body).context("update feed unreadable")?;
+    validate(&feed).context("update feed invalid")?;
+    Ok(feed)
 }
 
 /// Downloads `url` to `dest`, reporting `(downloaded, total)`, and checks its SHA-256.
 /// Errors carry stable codes the page translates: `update_download` when the connection
-/// fails or drops, `update_corrupt` when the file doesn't match (it is deleted).
+/// fails or drops, `update_corrupt` when the file doesn't match (it is deleted),
+/// `update_space` when the phone has no room for it (`free` bytes, when known; what was
+/// downloaded is deleted, the phone needs the space more).
 ///
 /// A download cut short (the app frozen in the background, Wi-Fi gone) is kept and the next
 /// look asks only for the rest (HTTP Range); the hash at the end covers the whole file either
@@ -117,6 +181,7 @@ pub async fn download_verified(
     url: &str,
     sha256: &str,
     dest: &Path,
+    free: Option<u64>,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> anyhow::Result<PathBuf> {
     if let Some(dir) = dest.parent() {
@@ -133,8 +198,14 @@ pub async fn download_verified(
         tokio::fs::remove_file(&part).await.ok();
         tokio::fs::write(&tag, sha256.trim()).await?;
     }
-    let digest = match fetch_to(client, url, &part, &mut progress).await {
+    let digest = match fetch_to(client, url, &part, sha256, free, &mut progress).await {
         Ok(digest) => digest,
+        Err(e) if is_no_space(&e) => {
+            tokio::fs::remove_file(&part).await.ok();
+            tokio::fs::remove_file(&tag).await.ok();
+            tracing::warn!(error = %format!("{e:#}"), "no room for the update");
+            bail!("update_space");
+        }
         // The part stays: the next look continues it.
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "update download failed");
@@ -152,12 +223,23 @@ pub async fn download_verified(
     Ok(dest.to_path_buf())
 }
 
+fn is_no_space(e: &anyhow::Error) -> bool {
+    e.is::<NoSpace>()
+        || e.chain().any(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull)
+        })
+}
+
 /// Streams the body to `dest`, after what is already there when the server sends just the
 /// rest, and returns the SHA-256 of the whole file in hex.
 async fn fetch_to(
     client: &reqwest::Client,
     url: &str,
     dest: &Path,
+    sha256: &str,
+    free: Option<u64>,
     progress: &mut impl FnMut(u64, Option<u64>),
 ) -> anyhow::Result<String> {
     let mut have = tokio::fs::metadata(dest)
@@ -166,7 +248,15 @@ async fn fetch_to(
         .unwrap_or(0);
     let mut resp = request(client, url, have).await?;
     if have > 0 && resp.status() == StatusCode::RANGE_NOT_SATISFIABLE {
-        // What is there doesn't fit this file: start over.
+        // Nothing after what is there: it may be the whole file already (the app stopped
+        // between the last byte and the rename). Otherwise it doesn't fit: start over.
+        let mut hasher = Sha256::new();
+        hash_into(dest, &mut hasher).await?;
+        let digest = hex(&hasher.finalize());
+        if digest.eq_ignore_ascii_case(sha256.trim()) {
+            progress(have, Some(have));
+            return Ok(digest);
+        }
         have = 0;
         resp = request(client, url, 0).await?;
     }
@@ -174,7 +264,10 @@ async fn fetch_to(
     let mut hasher = Sha256::new();
     let resumed = have > 0 && resp.status() == StatusCode::PARTIAL_CONTENT;
     let (mut file, total) = if resumed {
-        let (start, total) = content_range(&resp).context("partial answer without a range")?;
+        let Some((start, total)) = content_range(&resp) else {
+            tokio::fs::remove_file(dest).await.ok();
+            bail!("partial answer without a range");
+        };
         if start != have {
             tokio::fs::remove_file(dest).await.ok();
             bail!("server resumed at {start}, not {have}");
@@ -194,6 +287,11 @@ async fn fetch_to(
             .context("creating update file")?;
         (file, resp.content_length())
     };
+    if let (Some(free), Some(total)) = (free, total)
+        && !room_for(free, total.saturating_sub(have), total)
+    {
+        return Err(NoSpace.into());
+    }
     let mut downloaded = have;
     progress(downloaded, total);
     while let Some(chunk) = resp.chunk().await? {
@@ -203,6 +301,15 @@ async fn fetch_to(
         progress(downloaded, total);
     }
     file.flush().await?;
+    // A connection that ends early isn't a corrupt file: keep it, the next look continues.
+    if let Some(total) = total
+        && downloaded < total
+    {
+        bail!("ended at {downloaded} of {total} bytes");
+    }
+    // On disk before it is renamed and staged: a power cut must not leave a short APK that
+    // passes for the verified one.
+    file.sync_all().await?;
     Ok(hex(&hasher.finalize()))
 }
 
@@ -313,7 +420,10 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/latest-android.json"))
             .respond_with(ResponseTemplate::new(200).set_body_string(
-                r#"{"version":"1.1016000.2026","versionCode":1016000,"url":"u","sha256":"ab","notes":"n"}"#,
+                format!(
+                    r#"{{"version":"1.1016000.2026","versionCode":1016000,"url":"https://e.invalid/t.apk","sha256":"{}","notes":"n"}}"#,
+                    "ab".repeat(32)
+                ),
             ))
             .mount(&server)
             .await;
@@ -363,6 +473,7 @@ mod tests {
             &server.uri(),
             &good,
             &dest,
+            None,
             |d, _| last = d,
         )
         .await
@@ -397,6 +508,7 @@ mod tests {
             &server.uri(),
             &good,
             &dest,
+            None,
             |d, t| seen.push((d, t)),
         )
         .await
@@ -426,6 +538,7 @@ mod tests {
             &server.uri(),
             &good,
             &dest,
+            None,
             |_, _| {},
         )
         .await
@@ -459,6 +572,7 @@ mod tests {
             &server.uri(),
             &good,
             &dest,
+            None,
             |_, _| {},
         )
         .await
@@ -490,6 +604,7 @@ mod tests {
             &server.uri(),
             &good,
             &dest,
+            None,
             |_, _| {},
         )
         .await
@@ -516,6 +631,7 @@ mod tests {
             &server.uri(),
             &good,
             &dest,
+            None,
             |_, _| {},
         )
         .await
@@ -560,6 +676,7 @@ mod tests {
             &server.uri(),
             "ab",
             &dest,
+            None,
             |_, _| {},
         )
         .await
@@ -582,12 +699,209 @@ mod tests {
             &server.uri(),
             &"ab".repeat(32),
             &dest,
+            None,
             |_, _| {},
         )
         .await
         .unwrap_err();
         assert_eq!(err.to_string(), "update_corrupt");
         assert!(!dest.exists() && !dest.with_extension("part").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_feed_that_contradicts_itself_is_refused() {
+        let sha = "ab".repeat(32);
+        for body in [
+            // versionCode isn't the version's build
+            format!(
+                r#"{{"version":"1.5.2026","versionCode":6,"url":"https://e/t.apk","sha256":"{sha}"}}"#
+            ),
+            // not a SHA-256
+            r#"{"version":"1.5.2026","versionCode":5,"url":"https://e/t.apk","sha256":"ab"}"#
+                .into(),
+            // far more than a feed
+            format!(
+                r#"{{"version":"1.5.2026","versionCode":5,"url":"https://e/t.apk","sha256":"{sha}","notes":"{}"}}"#,
+                "x".repeat(70_000)
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(body.clone()))
+                .mount(&server)
+                .await;
+            assert!(
+                fetch(&reqwest::Client::new(), &server.uri()).await.is_err(),
+                "accepted {}",
+                &body[..body.len().min(80)]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_part_that_is_already_whole_is_not_downloaded_again() {
+        // The app stopped between the last byte and the rename: the server has nothing after
+        // it (416), and the part is the file.
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("range", "bytes=9-"))
+            .respond_with(ResponseTemplate::new(416))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let dir = temp("whole");
+        let dest = dir.join("t.apk");
+        let good = hex(&Sha256::digest(b"apk bytes"));
+        std::fs::write(dest.with_extension("part"), b"apk bytes").unwrap();
+        std::fs::write(dest.with_extension("part.sha256"), &good).unwrap();
+        let got = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), b"apk bytes");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_ends_early_keeps_the_part() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("range", "bytes=4-"))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header("content-range", "bytes 4-99/100")
+                    .set_body_bytes(b"bytes".to_vec()),
+            )
+            .mount(&server)
+            .await;
+        let dir = temp("short");
+        let dest = dir.join("t.apk");
+        let good = "ab".repeat(32);
+        std::fs::write(dest.with_extension("part"), b"apk ").unwrap();
+        std::fs::write(dest.with_extension("part.sha256"), &good).unwrap();
+        let err = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.to_string(), "update_download");
+        assert_eq!(
+            std::fs::read(dest.with_extension("part")).unwrap(),
+            b"apk bytes"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_partial_answer_without_a_range_starts_over() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(206).set_body_bytes(b"bytes".to_vec()))
+            .mount(&server)
+            .await;
+        let dir = temp("range-missing");
+        let dest = dir.join("t.apk");
+        let good = hex(&Sha256::digest(b"apk bytes"));
+        std::fs::write(dest.with_extension("part"), b"apk ").unwrap();
+        std::fs::write(dest.with_extension("part.sha256"), &good).unwrap();
+        let err = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.to_string(), "update_download");
+        assert!(!dest.with_extension("part").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn no_room_is_update_space_and_frees_what_was_there() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"apk bytes".to_vec()))
+            .mount(&server)
+            .await;
+        let dir = temp("space");
+        let dest = dir.join("t.apk");
+        let good = hex(&Sha256::digest(b"apk bytes"));
+        let err = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            Some(1024),
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.to_string(), "update_space");
+        assert!(
+            !dest.with_extension("part").exists() && !dest.with_extension("part.sha256").exists()
+        );
+        // With room it goes through.
+        let got = download_verified(
+            &reqwest::Client::new(),
+            &server.uri(),
+            &good,
+            &dest,
+            Some(SPACE_MARGIN + 18),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), b"apk bytes");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn room_counts_the_rest_the_session_copy_and_a_margin() {
+        assert!(room_for(SPACE_MARGIN + 30, 10, 20));
+        assert!(!room_for(SPACE_MARGIN + 29, 10, 20));
+        assert!(!room_for(0, 0, u64::MAX));
+    }
+
+    #[tokio::test]
+    async fn parts_of_other_builds_are_removed() {
+        let dir = temp("parts");
+        for name in [
+            "tutio-10.apk",
+            "tutio-11.part",
+            "tutio-11.part.sha256",
+            "tutio-12.part",
+            "tutio-12.part.sha256",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        remove_other_parts(&dir, 12).await;
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            vec!["tutio-10.apk", "tutio-12.part", "tutio-12.part.sha256"]
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 }
