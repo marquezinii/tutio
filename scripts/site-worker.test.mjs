@@ -90,6 +90,9 @@ test("a_missing_broken_or_unreachable_feed_is_a_502_and_is_not_cached", async ()
   assert.equal((await get("/latest.json")).status, 502);
   upstream["latest.json"] = () => new Response("oops", { status: 503 });
   assert.equal((await get("/latest.json")).status, 502);
+  // An error page that happens to be JSON is still not a feed.
+  upstream["latest.json"] = () => new Response('{"message":"Not Found"}', { status: 404 });
+  assert.equal((await get("/latest.json")).status, 502);
   // A half-written or HTML answer is not a feed.
   upstream["latest.json"] = () => new Response("<html>rate limited</html>", { status: 200 });
   assert.equal((await get("/latest.json")).status, 502);

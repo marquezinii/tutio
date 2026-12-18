@@ -385,7 +385,12 @@ mod tests {
                  "extra": [{"name": "genre", "isRequired": true, "options": ["2026", "2025"]}]},
                 {"type": "movie", "id": "nogenres", "extraRequired": ["genre"]},
                 {"type": "movie", "id": "search", "extra": [{"name": "search", "isRequired": true}]},
-                {"type": "movie", "id": "plain"}
+                {"type": "movie", "id": "plain"},
+                {"type": "series", "id": "calendar", "extraRequired": ["calendarVideosIds"]},
+                {"type": "movie", "id": "skipreq", "extra": [{"name": "skip", "isRequired": true}]},
+                // Offers genres, but also needs ids: still out.
+                {"type": "series", "id": "lastvideos", "extra": [{"name": "genre", "options": ["Drama"]},
+                 {"name": "lastVideosIds", "isRequired": true}]}
             ]),
         );
         let got = discover_catalogs(&[a]);

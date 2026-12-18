@@ -393,6 +393,10 @@ mod tests {
         );
         assert!(a.supports(Resource::Meta, "series", "kitsu:1"));
         assert!(!a.supports(Resource::Meta, "movie", "kitsu:1"));
+        assert!(
+            !a.supports(Resource::Meta, "series", "tt1"),
+            "the manifest's prefixes apply"
+        );
         assert!(a.supports(Resource::Stream, "series", "tt1"));
         assert!(!a.supports(Resource::Stream, "series", "kitsu:1"));
 
