@@ -27,9 +27,16 @@ function readSnooze(): Snooze | null {
   }
 }
 
-export const updates = $state<{ status: UpdateStatus | null; waitingSince: number | null; snooze: Snooze | null }>({
+export const updates = $state<{
+  status: UpdateStatus | null;
+  waitingSince: number | null;
+  snooze: Snooze | null;
+  /** An install the person asked for is starting (Settings, the notice, the notification). */
+  applying: boolean;
+}>({
   status: null,
   waitingSince: null,
+  applying: false,
   snooze: typeof localStorage !== "undefined" ? readSnooze() : null,
 });
 
@@ -155,6 +162,12 @@ export async function checkNow(): Promise<UpdateStatus> {
 /** Installs the ready update now (desktop: restarts into it; Android: installs, or opens the
  * switch Tutio needs first). */
 export async function applyNow() {
-  await api.updateApply();
+  if (updates.applying) return;
+  updates.applying = true;
+  try {
+    await api.updateApply();
+  } finally {
+    updates.applying = false;
+  }
   await refreshUpdates();
 }

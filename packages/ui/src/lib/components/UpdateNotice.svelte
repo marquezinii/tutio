@@ -5,24 +5,16 @@
 
   /** Android, home page: an update has waited days for a tap (see noticeDue). One line, one
    * button, and "later" for a week. */
-  let busy = $state(false);
   const allow = $derived(updateNeedsTap() === "allow");
 
   async function install() {
-    busy = true;
-    try {
-      await applyNow();
-    } catch (e) {
-      console.warn("update from the home notice failed", e);
-    } finally {
-      busy = false;
-    }
+    await applyNow().catch((e) => console.warn("update from the home notice failed", e));
   }
 </script>
 
 <div class="notice" role="status">
   <p>{t("update.noticeHome", { version: updates.status?.ready ?? "" })}</p>
-  <button class="go" disabled={busy} onclick={install}>
+  <button class="go" disabled={updates.applying} onclick={install}>
     {allow ? t("settings.updateAllow") : t("settings.updateInstall")}
   </button>
   <button class="later" aria-label={t("update.noticeLater")} title={t("update.noticeLater")} onclick={snoozeNotice}>

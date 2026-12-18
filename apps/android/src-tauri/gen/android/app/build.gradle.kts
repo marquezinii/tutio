@@ -114,4 +114,16 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
+// Jackson 2.14+ (Tauri asks for 2.15) links java.lang.BootstrapMethodError, which Android 7
+// doesn't have: Tauri's plugin bridge crashed as Tutio started there. 2.13 is the last line
+// that runs on Android 7, and Tauri only uses its long-standing basics (ObjectMapper, JsonNode).
+configurations.all {
+    resolutionStrategy.force(
+        "com.fasterxml.jackson.core:jackson-databind:2.13.5",
+        "com.fasterxml.jackson.core:jackson-core:2.13.5",
+        "com.fasterxml.jackson.core:jackson-annotations:2.13.5",
+        "com.fasterxml.jackson.datatype:jackson-datatype-json-org:2.13.5",
+    )
+}
+
 apply(from = file("tauri.build.gradle.kts"))

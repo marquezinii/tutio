@@ -28,7 +28,6 @@
   let catalogs = $state<CatalogRef[]>([]);
   let note = $state<string | null>(null);
   let backupBusy = $state(false);
-  let applying = $state(false);
   let access = $state<AddonsAccess | null>(null);
   let activeSection = $state("perfis");
 
@@ -257,14 +256,7 @@
   }
 
   async function applyUpdate() {
-    applying = true;
-    try {
-      await applyNow();
-    } catch {
-      flash(t("settings.updateApplyFailed"));
-    } finally {
-      applying = false;
-    }
+    await applyNow().catch(() => flash(t("settings.updateApplyFailed")));
   }
 
   /** A new profile starts on an avatar nobody at home is using yet. */
@@ -734,12 +726,12 @@
       <!-- Another key's copy can't install over this one: no button that would fail again. -->
       {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid) && upd.blocked !== "incompatible"}
         {@const allow = upd.blocked === "permission" || upd.blocked === "autoblocker"}
-        <button class="btn primary" onclick={applyUpdate} disabled={applying}>
+        <button class="btn primary" onclick={applyUpdate} disabled={updates.applying}>
           {t(allow ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : "settings.updateRestart")}
         </button>
       {/if}
       {#if upd?.supported}
-        <button class="btn" onclick={checkUpdates} disabled={!!upd.busy || applying}>
+        <button class="btn" onclick={checkUpdates} disabled={!!upd.busy || updates.applying}>
           {upd.busy ? t("settings.checking") : t("settings.checkNow")}
         </button>
       {/if}
