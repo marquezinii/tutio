@@ -76,6 +76,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .node-version
+          # Only node scripts here, before pnpm is set up: no package cache to look for.
+          package-manager-cache: false
       # verify-minisign.mjs carries the updater key's pin: a commit that changes the key fails here.
       - run: node --test scripts/release-plan.test.mjs scripts/verify-minisign.test.mjs
       - name: Releases come from main

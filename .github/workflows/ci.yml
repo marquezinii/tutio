@@ -223,6 +223,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .node-version
+          # Only node scripts here, before pnpm is set up: no package cache to look for.
+          package-manager-cache: false
       # A development version: newer than every release so far, older than the next one, so a
       # phone with this build still gets the next public update.
       - id: version
