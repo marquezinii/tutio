@@ -102,4 +102,50 @@ mod tests {
             assert!(!other.is_auth_failure(), "{other}");
         }
     }
+
+    /// Only scheme, host and port survive, whatever the address carries.
+    #[test]
+    fn redact_keeps_scheme_host_and_port_only() {
+        assert_eq!(redact("https://host"), "https://host/…");
+        assert_eq!(redact("http://h:8080/x/y?z=1#f"), "http://h:8080/…");
+        assert_eq!(redact("https://u:p@ss@h/k"), "https://h/…");
+        assert_eq!(redact("https://h?key=SECRET"), "https://h/…");
+        assert_eq!(redact("https://h#SECRET"), "https://h/…");
+        assert_eq!(
+            redact("http://[::1]:7000/KEY/manifest.json"),
+            "http://[::1]:7000/…"
+        );
+        assert_eq!(redact(""), "an add-on");
+        // Every variant that carries a URL goes through it.
+        let url = "https://h/SECRET/manifest.json";
+        for e in [
+            Error::Status(url.into(), 500),
+            Error::TooLarge(url.into()),
+            Error::Parse(url.into(), serde_json::from_str::<u8>("x").unwrap_err()),
+        ] {
+            let text = e.to_string();
+            assert!(
+                !text.contains("SECRET") && text.contains("https://h/…"),
+                "{text}"
+            );
+        }
+        // `InvalidUrl` shows what the person typed, as typed.
+        assert_eq!(
+            Error::InvalidUrl("ftp://x".into()).to_string(),
+            "invalid addon URL: ftp://x"
+        );
+    }
+
+    #[test]
+    fn every_known_dead_session_code_is_an_auth_failure() {
+        for code in [
+            "session_expired",
+            "bad_jwt",
+            "no_authorization",
+            "user_not_found",
+        ] {
+            assert!(Error::Invalid(code.into()).is_auth_failure(), "{code}");
+        }
+        assert!(!Error::TooLarge("https://x".into()).is_auth_failure());
+    }
 }

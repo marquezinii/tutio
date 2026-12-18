@@ -184,3 +184,90 @@ async fn ask(
     }
     Some(answer)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(kind: &str, id: &str, tmdb_id: Option<&str>) -> LocalizeItem {
+        LocalizeItem {
+            kind: kind.into(),
+            id: id.into(),
+            tmdb_id: tmdb_id.map(Into::into),
+        }
+    }
+
+    /// Where TMDB's id comes from without asking the network, in order: what the add-on
+    /// sent, a `tmdb:` id, then an earlier lookup (`0` = TMDB doesn't know the title).
+    #[test]
+    fn the_tmdb_id_is_found_without_the_network_when_possible() {
+        let s = Store::open_in_memory().unwrap();
+        // Not a movie or a series: nothing to look up.
+        assert_eq!(known_id(&s, &item("channel", "tt1", Some("5"))), Some(None));
+        assert_eq!(
+            known_id(&s, &item("movie", "tt1", Some(" 603 "))),
+            Some(Some(603))
+        );
+        assert_eq!(
+            known_id(&s, &item("tv", "tt1", Some("1399"))),
+            Some(Some(1399))
+        );
+        // An id the add-on sent that isn't a number is ignored.
+        assert_eq!(known_id(&s, &item("movie", "tt1", Some("abc"))), None);
+        assert_eq!(
+            known_id(&s, &item("series", "tmdb:1399:1:2", None)),
+            Some(Some(1399))
+        );
+        assert_eq!(known_id(&s, &item("movie", "tmdb:oops", None)), Some(None));
+        // Never looked up: needs the network.
+        assert_eq!(known_id(&s, &item("movie", "tt2", None)), None);
+        s.cache_put("tmdbid|movie|tt2", "550").unwrap();
+        assert_eq!(known_id(&s, &item("movie", "tt2", None)), Some(Some(550)));
+        s.cache_put("tmdbid|movie|tt3", "0").unwrap();
+        assert_eq!(known_id(&s, &item("movie", "tt3", None)), Some(None));
+        s.cache_put("tmdbid|movie|tt4", "junk").unwrap();
+        assert_eq!(
+            known_id(&s, &item("movie", "tt4", None)),
+            None,
+            "asked again"
+        );
+        // The lookup is remembered per type: the same id as a series is another title.
+        assert_eq!(known_id(&s, &item("series", "tt2", None)), None);
+    }
+
+    /// Answers are cached by TMDB's own id and the language, never by the add-on's id.
+    #[test]
+    fn answers_are_keyed_by_tmdb_id_and_language() {
+        assert_eq!(
+            answer_key("pt-BR", "movie", 603).as_deref(),
+            Some("tmdb|pt-BR|movie|603")
+        );
+        assert_eq!(
+            answer_key("de", "series", 1399).as_deref(),
+            Some("tmdb|de|tv|1399")
+        );
+        assert_eq!(
+            answer_key("de", "tv", 1399),
+            answer_key("de", "series", 1399)
+        );
+        assert_eq!(answer_key("de", "channel", 1), None);
+        assert_eq!(id_key(&item("movie", "tt1", None)), "tmdbid|movie|tt1");
+
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(cached_answer(&s, "pt-BR", "movie", 603), None);
+        s.cache_put("tmdb|pt-BR|movie|603", "not json").unwrap();
+        assert_eq!(
+            cached_answer(&s, "pt-BR", "movie", 603),
+            None,
+            "unreadable: ask again"
+        );
+        let answer = Localized::default();
+        s.cache_put(
+            "tmdb|pt-BR|movie|603",
+            &serde_json::to_string(&answer).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cached_answer(&s, "pt-BR", "movie", 603), Some(answer));
+        assert_eq!(cached_answer(&s, "es", "movie", 603), None, "per language");
+    }
+}

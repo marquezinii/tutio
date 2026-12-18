@@ -137,4 +137,73 @@ mod tests {
             stream: None,
         }
     }
+
+    /// Settings tied to this device's sign-in never go into backups or sync.
+    #[test]
+    fn device_secrets_are_the_sign_in_and_the_active_profile() {
+        for key in ["sync.session", "sync.cloud", "sync.", "active_profile"] {
+            assert!(is_device_secret(key), "{key}");
+        }
+        for key in [
+            "account.owner",
+            "player",
+            "home",
+            "active_profile_x",
+            "async.x",
+        ] {
+            assert!(!is_device_secret(key), "{key}");
+        }
+    }
+
+    /// A change is dated now, but always after the version it replaces, even when that one
+    /// was written by a device whose clock runs ahead.
+    #[test]
+    fn a_change_is_dated_after_what_it_replaces() {
+        let t = now();
+        assert!(stamp(None) >= t);
+        assert!(stamp(Some(t - 100)) >= t, "an old version: now");
+        let ahead = t + 10_000;
+        assert_eq!(
+            stamp(Some(ahead)),
+            ahead + 1,
+            "a version from the future: just after it"
+        );
+        assert_eq!(stamp(Some(i64::MAX)), i64::MAX, "no overflow");
+    }
+
+    /// Deleting a row written by a device whose clock runs ahead dates the deletion after the
+    /// row, or the cloud (last writer wins) would bring the row back.
+    #[test]
+    fn a_deletion_is_dated_after_the_row_it_removes() {
+        let s = Store::open_in_memory().unwrap();
+        let ahead = now() + 10_000;
+        s.conn
+            .execute(
+                "INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at)
+                 VALUES (?1, 'tt1', 'tt1', 'movie', 'One', ?2)",
+                params![P, ahead],
+            )
+            .unwrap();
+        s.unset_watched(P, "tt1").unwrap();
+        let deleted_at: i64 = s
+            .conn
+            .query_row(
+                "SELECT deleted_at FROM tombstones WHERE kind = 'watched' AND item_key = 'tt1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(deleted_at, ahead + 1);
+        // Deleting again (another device's copy came back) moves the date on, never back.
+        s.tombstone(P, "watched", "tt1").unwrap();
+        let again: i64 = s
+            .conn
+            .query_row(
+                "SELECT deleted_at FROM tombstones WHERE kind = 'watched' AND item_key = 'tt1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(again, ahead + 2);
+    }
 }

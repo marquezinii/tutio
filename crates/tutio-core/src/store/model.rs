@@ -125,3 +125,82 @@ pub struct MergeCounts {
     pub progress: usize,
     pub watched: usize,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::tests::progress;
+
+    fn at(position_secs: f64, duration_secs: f64) -> Progress {
+        Progress {
+            duration_secs,
+            ..progress("tt1", "tt1", position_secs)
+        }
+    }
+
+    /// Finished from 92% on (where the credits usually start); an unknown length never is.
+    #[test]
+    fn a_title_counts_as_finished_from_92_percent() {
+        assert!(at(92.0, 100.0).is_finished());
+        assert!(at(100.0, 100.0).is_finished());
+        assert!(at(150.0, 100.0).is_finished(), "past the end too");
+        assert!(!at(91.9, 100.0).is_finished());
+        assert!(!at(0.0, 100.0).is_finished());
+        assert!(!at(50.0, 0.0).is_finished(), "no duration known");
+        assert!(!at(50.0, -1.0).is_finished());
+    }
+
+    /// The backup file's shape is a public contract: files written by any version must load.
+    #[test]
+    fn the_backup_file_uses_camel_case_and_tolerates_missing_parts() {
+        let minimal = r#"{"format":"tutio-backup","version":1,"exportedAt":7,"addons":[],
+            "profiles":[{"name":"Ana"}]}"#;
+        let b: Backup = serde_json::from_str(minimal).unwrap();
+        assert!(b.settings.is_empty());
+        let ana = &b.profiles[0];
+        assert_eq!(ana.color, None);
+        assert!(ana.library.is_empty() && ana.progress.is_empty() && ana.watched.is_empty());
+
+        // Older progress rows have no artwork, date or stream.
+        let p: Progress = serde_json::from_str(
+            r#"{"videoId":"v","metaId":"m","metaType":"movie","name":"N","poster":null,
+                "positionSecs":1.0,"durationSecs":2.0}"#,
+        )
+        .unwrap();
+        assert_eq!((p.background, p.updated_at, p.stream), (None, 0, None));
+        let w: WatchedItem =
+            serde_json::from_str(r#"{"itemId":"i","metaId":"m","metaType":"movie","name":"N"}"#)
+                .unwrap();
+        assert_eq!(w.marked_at, 0);
+
+        let json = serde_json::to_value(Backup {
+            format: BACKUP_FORMAT.into(),
+            version: 1,
+            exported_at: 7,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"format":"tutio-backup","version":1,"exportedAt":7,
+                "addons":[],"profiles":[],"settings":{}})
+        );
+    }
+
+    /// Add-ons and profiles are the backup itself: a file without them is not a backup.
+    #[test]
+    fn a_backup_without_addons_or_profiles_is_refused() {
+        assert!(
+            serde_json::from_str::<Backup>(
+                r#"{"format":"tutio-backup","version":1,"exportedAt":7,"profiles":[]}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<Backup>(
+                r#"{"format":"tutio-backup","version":1,"exportedAt":7,"addons":[]}"#
+            )
+            .is_err()
+        );
+    }
+}

@@ -1,0 +1,160 @@
+// Characterization tests for the tutio.online Worker (site/worker.js): the download redirects,
+// the updater feeds it relays, and what it caches. GitHub and the Cloudflare cache are faked.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
+
+const { default: worker } = await import("../site/worker.js");
+
+const LATEST = "https://github.com/marquezinii/tutio/releases/latest/download/";
+const RELEASES = "https://github.com/marquezinii/tutio/releases/latest";
+const OURS = "https://github.com/marquezinii/tutio/releases/download/";
+
+const realFetch = globalThis.fetch;
+let upstream; // name -> () => Response | throws
+let fetched; // [url, init]
+let cache; // key url -> Response
+let waited; // promises handed to ctx.waitUntil
+
+beforeEach(() => {
+  upstream = {};
+  fetched = [];
+  cache = new Map();
+  waited = [];
+  globalThis.fetch = async (url, init) => {
+    fetched.push([url, init]);
+    const name = url.slice(LATEST.length);
+    if (!upstream[name]) return new Response("Not Found", { status: 404 });
+    return upstream[name]();
+  };
+  globalThis.caches = {
+    default: {
+      match: async (req) => cache.get(req.url)?.clone(),
+      put: async (req, res) => {
+        cache.set(req.url, res);
+      },
+    },
+  };
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  delete globalThis.caches;
+});
+
+const env = { ASSETS: { fetch: async (req) => new Response(`asset ${new URL(req.url).pathname}`) } };
+
+async function get(path) {
+  const ctx = { waitUntil: (p) => waited.push(p) };
+  const res = await worker.fetch(new Request(`https://tutio.online${path}`), env, ctx);
+  await Promise.all(waited);
+  return res;
+}
+
+const json = (value) => () =>
+  new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+
+const desktopFeed = (url) => ({
+  version: "1.2.2026",
+  platforms: { "windows-x86_64": { url }, "windows-x86_64-nsis": { url } },
+});
+
+test("the_windows_feed_is_relayed_with_cors_and_cached_for_five_minutes", async () => {
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1/Tutio.exe`));
+  const res = await get("/latest.json");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(res.headers.get("Content-Type"), "application/json");
+  assert.equal(res.headers.get("Cache-Control"), "public, max-age=300");
+  assert.equal((await res.json()).version, "1.2.2026");
+  // Asked from GitHub's "latest" release, with only good answers kept by Cloudflare's own cache.
+  assert.equal(fetched[0][0], `${LATEST}latest.json`);
+  assert.deepEqual(fetched[0][1].cf, { cacheTtlByStatus: { "200-299": 300, "300-599": 0 } });
+  assert.ok(cache.has("https://tutio.online/__feed/latest.json"));
+  // The next request is answered from the cache.
+  const again = await get("/latest.json");
+  assert.equal((await again.json()).version, "1.2.2026");
+  assert.equal(fetched.length, 1);
+});
+
+test("the_android_feed_has_its_own_route_and_cache_entry", async () => {
+  upstream["latest-android.json"] = json({ version: "1.3.2026", url: `${OURS}v1/Tutio.apk` });
+  const res = await get("/latest-android.json");
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).version, "1.3.2026");
+  assert.ok(cache.has("https://tutio.online/__feed/latest-android.json"));
+  assert.ok(!cache.has("https://tutio.online/__feed/latest.json"));
+});
+
+test("a_missing_broken_or_unreachable_feed_is_a_502_and_is_not_cached", async () => {
+  // 404 while a release is being published.
+  assert.equal((await get("/latest.json")).status, 502);
+  upstream["latest.json"] = () => new Response("oops", { status: 503 });
+  assert.equal((await get("/latest.json")).status, 502);
+  // A half-written or HTML answer is not a feed.
+  upstream["latest.json"] = () => new Response("<html>rate limited</html>", { status: 200 });
+  assert.equal((await get("/latest.json")).status, 502);
+  upstream["latest.json"] = () => {
+    throw new TypeError("network down");
+  };
+  const res = await get("/latest.json");
+  assert.equal(res.status, 502);
+  assert.equal(await res.text(), "Feed unavailable");
+  assert.equal(cache.size, 0);
+  // Once GitHub answers again, the feed is served right away (nothing bad stuck).
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1/Tutio.exe`));
+  assert.equal((await get("/latest.json")).status, 200);
+});
+
+test("download_redirects_to_the_newest_windows_installer", async () => {
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1.2.2026/Tutio_setup.exe`));
+  for (const path of ["/download", "/download/", "/download//"]) {
+    const res = await get(path);
+    assert.equal(res.status, 302, path);
+    assert.equal(res.headers.get("Location"), `${OURS}v1.2.2026/Tutio_setup.exe`, path);
+  }
+});
+
+test("download_android_redirects_to_the_newest_apk", async () => {
+  upstream["latest-android.json"] = json({ url: `${OURS}v1.3.2026/Tutio.apk` });
+  const res = await get("/download/android/");
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("Location"), `${OURS}v1.3.2026/Tutio.apk`);
+});
+
+test("downloads_only_ever_redirect_to_this_projects_release_files", async () => {
+  upstream["latest.json"] = json(desktopFeed("https://evil.example/Tutio.exe"));
+  upstream["latest-android.json"] = json({ url: "https://github.com/someone/else/releases/download/v1/x.apk" });
+  assert.equal((await get("/download")).headers.get("Location"), RELEASES);
+  assert.equal((await get("/download/android")).headers.get("Location"), RELEASES);
+});
+
+test("downloads_fall_back_to_the_releases_page", async () => {
+  // No feed at all.
+  let res = await get("/download");
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("Location"), RELEASES);
+  // A feed without the installer, or with a URL that isn't a string.
+  upstream["latest.json"] = json({ version: "1", platforms: {} });
+  assert.equal((await get("/download")).headers.get("Location"), RELEASES);
+  upstream["latest-android.json"] = json({ url: 42 });
+  assert.equal((await get("/download/android")).headers.get("Location"), RELEASES);
+});
+
+test("every_other_path_is_a_static_page", async () => {
+  for (const path of ["/", "/privacy", "/download/windows", "/latest.json.bak"]) {
+    const res = await get(path);
+    assert.equal(await res.text(), `asset ${path}`, path);
+  }
+  assert.equal(fetched.length, 0, "GitHub is never asked for a static page");
+});
+
+// Suspected weakness, see docs/characterization-2026-12.md: the prefix check runs on the raw
+// string, so dot segments after it can still lead to another repository's release files.
+test(
+  "a_feed_url_cannot_climb_out_of_this_projects_releases",
+  { skip: "suspected bug (docs/characterization-2026-12.md)" },
+  async () => {
+    upstream["latest.json"] = json(desktopFeed(`${OURS}../../../../other/repo/releases/download/v1/x.exe`));
+    assert.equal((await get("/download")).headers.get("Location"), RELEASES);
+  },
+);

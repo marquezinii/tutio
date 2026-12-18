@@ -79,3 +79,155 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::tests::P;
+
+    fn dated(s: &Store, meta_id: &str, added_at: i64) {
+        s.put_library(
+            P,
+            &LibraryItem {
+                meta_id: meta_id.into(),
+                meta_type: "movie".into(),
+                name: meta_id.into(),
+                poster: None,
+                added_at,
+            },
+        )
+        .unwrap();
+    }
+
+    fn updated_at(s: &Store, profile: i64, meta_id: &str) -> i64 {
+        s.conn
+            .query_row(
+                "SELECT updated_at FROM library WHERE profile_id = ?1 AND meta_id = ?2",
+                params![profile, meta_id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn stones(s: &Store, profile: i64, meta_id: &str) -> i64 {
+        s.conn
+            .query_row(
+                "SELECT COUNT(*) FROM tombstones
+                 WHERE profile_id = ?1 AND kind = 'library' AND item_key = ?2",
+                params![profile, meta_id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// "My list" shows the newest addition first, whatever order the rows were written in.
+    #[test]
+    fn the_list_is_newest_first() {
+        let s = Store::open_in_memory().unwrap();
+        dated(&s, "tt2", 2_000);
+        dated(&s, "tt3", 3_000);
+        dated(&s, "tt1", 1_000);
+        let ids: Vec<_> = s
+            .library(P)
+            .unwrap()
+            .into_iter()
+            .map(|i| i.meta_id)
+            .collect();
+        assert_eq!(ids, ["tt3", "tt2", "tt1"]);
+    }
+
+    /// A backup or an import keeps the date the title was added on; a fresh add is dated now.
+    #[test]
+    fn an_imported_item_keeps_its_date_and_a_new_one_is_dated_now() {
+        let s = Store::open_in_memory().unwrap();
+        dated(&s, "tt1", 1_234);
+        dated(&s, "tt2", 0);
+        s.add_to_library(P, "tt3", "series", "Three", Some("p.jpg"))
+            .unwrap();
+        let list = s.library(P).unwrap();
+        let at = |id: &str| list.iter().find(|i| i.meta_id == id).unwrap().added_at;
+        assert_eq!(at("tt1"), 1_234);
+        assert!(at("tt2") >= now() - 5, "0 means now");
+        assert!(at("tt3") >= now() - 5);
+        let three = list.iter().find(|i| i.meta_id == "tt3").unwrap();
+        assert_eq!(
+            (
+                three.meta_type.as_str(),
+                three.name.as_str(),
+                three.poster.as_deref()
+            ),
+            ("series", "Three", Some("p.jpg"))
+        );
+    }
+
+    /// Adding a title that is already there refreshes its name, keeps the poster it had when
+    /// the new one is missing, and keeps the date it was first added and its type.
+    #[test]
+    fn adding_again_updates_the_name_and_keeps_poster_date_and_type() {
+        let s = Store::open_in_memory().unwrap();
+        dated(&s, "tt1", 1_000);
+        s.add_to_library(P, "tt1", "movie", "Old", Some("old.jpg"))
+            .unwrap();
+        let first = updated_at(&s, P, "tt1");
+        s.add_to_library(P, "tt1", "series", "New", None).unwrap();
+        let item = &s.library(P).unwrap()[0];
+        assert_eq!(item.name, "New");
+        assert_eq!(item.poster.as_deref(), Some("old.jpg"));
+        assert_eq!(item.added_at, 1_000);
+        assert_eq!(item.meta_type, "movie", "the first type stays");
+        assert!(
+            updated_at(&s, P, "tt1") > first,
+            "each change gets a newer date"
+        );
+        s.add_to_library(P, "tt1", "movie", "New", Some("new.jpg"))
+            .unwrap();
+        assert_eq!(s.library(P).unwrap()[0].poster.as_deref(), Some("new.jpg"));
+    }
+
+    /// Removing leaves a tombstone so the deletion can travel; adding back takes it away and
+    /// dates the row after it.
+    #[test]
+    fn removing_leaves_a_tombstone_and_adding_back_clears_it() {
+        let s = Store::open_in_memory().unwrap();
+        s.add_to_library(P, "tt1", "movie", "One", None).unwrap();
+        s.remove_from_library(P, "tt1").unwrap();
+        assert!(s.library(P).unwrap().is_empty());
+        assert_eq!(stones(&s, P, "tt1"), 1);
+        let deleted_at: i64 = s
+            .conn
+            .query_row(
+                "SELECT deleted_at FROM tombstones WHERE kind = 'library' AND item_key = 'tt1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        s.add_to_library(P, "tt1", "movie", "One", None).unwrap();
+        assert_eq!(stones(&s, P, "tt1"), 0);
+        assert!(updated_at(&s, P, "tt1") > deleted_at);
+    }
+
+    /// Current behaviour: removing a title that isn't in the list still records a deletion
+    /// (harmless: it only tells other devices to drop something they may not have).
+    #[test]
+    fn removing_an_absent_title_still_records_a_deletion() {
+        let s = Store::open_in_memory().unwrap();
+        s.remove_from_library(P, "tt404").unwrap();
+        assert_eq!(stones(&s, P, "tt404"), 1);
+    }
+
+    /// Each profile has its own list: the same title, added and removed in one, is untouched
+    /// in the other.
+    #[test]
+    fn lists_are_per_profile() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", "#000000", None).unwrap();
+        s.add_to_library(P, "tt1", "movie", "Mine", None).unwrap();
+        s.add_to_library(kid.id, "tt1", "movie", "Theirs", None)
+            .unwrap();
+        s.remove_from_library(kid.id, "tt1").unwrap();
+        assert_eq!(s.library(P).unwrap()[0].name, "Mine");
+        assert!(s.library(kid.id).unwrap().is_empty());
+        assert_eq!(stones(&s, P, "tt1"), 0);
+        assert_eq!(stones(&s, kid.id, "tt1"), 1);
+    }
+}

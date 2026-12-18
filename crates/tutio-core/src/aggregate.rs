@@ -323,4 +323,118 @@ mod tests {
             .collect();
         assert_eq!(ids, ["a", "b"]);
     }
+
+    fn addon_with(url: &str, name: &str, catalogs: serde_json::Value) -> Addon {
+        Addon {
+            transport_url: url.into(),
+            manifest: serde_json::from_value(serde_json::json!({
+                "id": name, "name": name, "types": ["movie"], "catalogs": catalogs
+            }))
+            .unwrap(),
+            enabled: true,
+        }
+    }
+
+    /// The home board shows every catalog that needs nothing extra, add-on by add-on in the
+    /// person's order, named by the catalog (or its id when it has no name).
+    #[test]
+    fn the_board_lists_catalogs_that_need_nothing_in_addon_order() {
+        let a = addon_with(
+            "https://a/manifest.json",
+            "A",
+            serde_json::json!([
+                {"type": "movie", "id": "top", "name": "Popular"},
+                {"type": "series", "id": "search", "extra": [{"name": "search", "isRequired": true}]},
+                {"type": "movie", "id": "byyear", "extraRequired": ["genre"]},
+                {"type": "movie", "id": "paged", "extra": [{"name": "skip"}]}
+            ]),
+        );
+        let b = addon_with(
+            "https://b/manifest.json",
+            "B",
+            serde_json::json!([{"type": "series", "id": "new"}]),
+        );
+        let rows: Vec<_> = board_catalogs(&[a, b])
+            .into_iter()
+            .map(|c| (c.addon_name, c.kind, c.id, c.name))
+            .collect();
+        let row = |a: &str, k: &str, i: &str, n: &str| {
+            (a.to_string(), k.to_string(), i.to_string(), n.to_string())
+        };
+        assert_eq!(
+            rows,
+            [
+                row("A", "movie", "top", "Popular"),
+                row("A", "movie", "paged", "paged"),
+                row("B", "series", "new", "new"),
+            ]
+        );
+    }
+
+    /// Explore takes browsable catalogs and those whose only requirement is a genre it can
+    /// offer; anything that needs an id or a query stays out.
+    #[test]
+    fn explore_takes_catalogs_that_need_at_most_a_genre() {
+        let a = addon_with(
+            "https://a/manifest.json",
+            "A",
+            serde_json::json!([
+                {"type": "movie", "id": "top", "name": "Popular",
+                 "extra": [{"name": "genre", "options": ["Action", "Drama"]}, {"name": "skip"}]},
+                {"type": "movie", "id": "year", "name": "New",
+                 "extra": [{"name": "genre", "isRequired": true, "options": ["2026", "2025"]}]},
+                {"type": "movie", "id": "nogenres", "extraRequired": ["genre"]},
+                {"type": "movie", "id": "search", "extra": [{"name": "search", "isRequired": true}]},
+                {"type": "movie", "id": "plain"}
+            ]),
+        );
+        let got = discover_catalogs(&[a]);
+        let ids: Vec<_> = got.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["top", "year", "plain"]);
+        let top = &got[0];
+        assert_eq!(top.genres, ["Action", "Drama"]);
+        assert!(!top.genre_required && top.paged);
+        let year = &got[1];
+        assert!(year.genre_required && !year.paged);
+        assert_eq!(year.name, "New");
+        let plain = &got[2];
+        assert!(plain.genres.is_empty() && !plain.genre_required && !plain.paged);
+        assert_eq!(plain.name, "plain");
+        assert_eq!(
+            serde_json::to_value(plain).unwrap(),
+            serde_json::json!({"transportUrl": "https://a/manifest.json", "addonName": "A",
+                "type": "movie", "id": "plain", "name": "plain", "genres": [],
+                "genreRequired": false, "paged": false})
+        );
+    }
+
+    /// The shape the UI reads (`AddonResult` in packages/ui/src/lib/types.ts), and the
+    /// add-on's own address taken out of error messages.
+    #[test]
+    fn addon_results_have_the_shape_the_ui_reads() {
+        let a = addon_with(
+            "https://addon.example/KEY123/manifest.json",
+            "A",
+            serde_json::json!([]),
+        );
+        let ok = AddonResult::new(&a, Ok(vec![1, 2]));
+        assert_eq!(
+            serde_json::to_value(&ok).unwrap(),
+            serde_json::json!({"addonId": "A", "addonName": "A",
+                "addonUrl": "https://addon.example/KEY123/manifest.json",
+                "status": "ok", "data": [1, 2]})
+        );
+        let err: AddonResult<Vec<i32>> = AddonResult::new(
+            &a,
+            Err(Error::Invalid(
+                "could not read https://addon.example/KEY123/stream/movie/tt1.json".into(),
+            )),
+        );
+        assert_eq!(
+            serde_json::to_value(&err).unwrap(),
+            serde_json::json!({"addonId": "A", "addonName": "A",
+                "addonUrl": "https://addon.example/KEY123/manifest.json",
+                "status": "err", "message": "could not read <addon>/stream/movie/tt1.json"})
+        );
+    }
 }

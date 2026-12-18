@@ -1,0 +1,137 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Outside the desktop app (tests, a plain browser in dev) every call goes to `./mock`: that is
+// the seam where the arguments each backend command receives can be read.
+const mockInvoke = vi.fn(async (..._args: unknown[]): Promise<unknown> => null);
+vi.mock("./mock", () => ({ mockInvoke, seedPreview: vi.fn() }));
+
+const { api, inTauri, AWAY_MS } = await import("./api");
+const { cacheSize, cached } = await import("./cache");
+
+const calls = () => mockInvoke.mock.calls.map(([cmd, args]) => [cmd, args]);
+
+beforeEach(() => {
+  mockInvoke.mockReset();
+  mockInvoke.mockResolvedValue(null);
+});
+
+it("tests_run_outside_the_app", () => {
+  expect(inTauri).toBe(false);
+});
+
+describe("arguments sent to the backend", () => {
+  it("player_switches_are_sent_as_mpv_yes_and_no", async () => {
+    await api.playerSet("pause", true);
+    await api.playerSet("mute", false);
+    await api.playerSet("volume", 55);
+    await api.playerSet("sid", "no");
+    expect(calls()).toEqual([
+      ["player_set", { name: "pause", value: "yes" }],
+      ["player_set", { name: "mute", value: "no" }],
+      ["player_set", { name: "volume", value: "55" }],
+      ["player_set", { name: "sid", value: "no" }],
+    ]);
+  });
+
+  it("player_commands_are_sent_as_strings", async () => {
+    await api.playerCommand("seek", 10, "relative");
+    expect(calls()).toEqual([["player_command", { args: ["seek", "10", "relative"] }]]);
+  });
+
+  it("source_reports_send_whole_non_negative_milliseconds_and_never_throw", async () => {
+    await api.sourceReport("https://a/manifest.json", true, 1234.6);
+    await api.sourceReport("https://a/manifest.json", false, -50);
+    await api.sourceReport("https://a/manifest.json", false);
+    expect(calls()).toEqual([
+      ["source_report", { addonUrl: "https://a/manifest.json", ok: true, ms: 1235 }],
+      ["source_report", { addonUrl: "https://a/manifest.json", ok: false, ms: 0 }],
+      ["source_report", { addonUrl: "https://a/manifest.json", ok: false, ms: 0 }],
+    ]);
+    mockInvoke.mockRejectedValueOnce(new Error("store busy"));
+    await expect(api.sourceReport("x", true, 1)).resolves.toBeUndefined();
+  });
+
+  it("missing_optional_values_are_sent_as_null", async () => {
+    await api.addToLibrary({ id: "tt1", type: "movie", name: "One" } as never);
+    await api.importStremio({ authKey: "k" });
+    await api.play({ url: "https://x" } as never);
+    await api.catalog({ transportUrl: "https://a/manifest.json", type: "movie", id: "top" } as never);
+    expect(calls()).toEqual([
+      ["library_add", { metaId: "tt1", metaType: "movie", name: "One", poster: null }],
+      ["import_stremio", { email: null, password: null, authKey: "k" }],
+      ["play", { request: { stream: { url: "https://x" }, resumeAt: null, kind: null, videoId: null } }],
+      ["catalog", { transportUrl: "https://a/manifest.json", kind: "movie", id: "top", skip: 0, genre: null }],
+    ]);
+  });
+
+  it("sign_in_and_sign_up_carry_the_apps_language", async () => {
+    await api.syncSignIn("a@b.c", "pw");
+    await api.syncSignUp("a@b.c", "pw");
+    await api.syncConfirmSignUp("a@b.c", "123456", "pw");
+    await api.syncResetPassword("a@b.c", "123456", "pw");
+    await api.syncSignOut("Me");
+    expect(calls()).toEqual([
+      ["sync_sign_in", { email: "a@b.c", password: "pw", locale: "en" }],
+      ["sync_sign_up", { email: "a@b.c", password: "pw", locale: "en" }],
+      ["sync_confirm_sign_up", { email: "a@b.c", code: "123456", password: "pw", locale: "en" }],
+      ["sync_reset_password", { email: "a@b.c", code: "123456", password: "pw", locale: "en" }],
+      ["sync_sign_out", { defaultName: "Me", force: false }],
+    ]);
+  });
+
+  it("opening_a_link_holds_quiet_updates_for_ten_minutes_first", async () => {
+    await api.openLink("https://tutio.online");
+    expect(AWAY_MS).toBe(600_000);
+    expect(calls()).toEqual([
+      ["update_hold", { ms: 600_000 }],
+      ["open_link", { url: "https://tutio.online" }],
+    ]);
+  });
+});
+
+describe("saved preferences", () => {
+  it("unset_preferences_read_as_empty_and_are_saved_as_json", async () => {
+    mockInvoke.mockResolvedValueOnce(null).mockResolvedValueOnce('{"rows":["a"]}');
+    expect(await api.playerPrefs()).toEqual({});
+    expect(await api.homePrefs()).toEqual({ rows: ["a"] });
+    await api.savePlayerPrefs({ volume: 50 } as never);
+    expect(mockInvoke).toHaveBeenLastCalledWith("setting_set", { key: "player", value: '{"volume":50}' });
+  });
+
+  it("unreadable_saved_preferences_throw_a_syntax_error", async () => {
+    mockInvoke.mockResolvedValueOnce("{bad");
+    await expect(api.playerPrefs()).rejects.toBeInstanceOf(SyntaxError);
+  });
+});
+
+describe("cached reads", () => {
+  it("a_title_page_is_asked_once_within_three_minutes", async () => {
+    mockInvoke.mockResolvedValue({ id: "tt9" });
+    await api.meta("movie", "tt9");
+    await api.meta("movie", "tt9");
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("changing_addons_or_importing_forgets_cached_pages", async () => {
+    for (const change of [
+      () => api.installAddon("https://a"),
+      () => api.removeAddon("https://a"),
+      () => api.setAddonEnabled("https://a", false),
+      () => api.reorderAddons([]),
+      () => api.importNuvio(false),
+      () => api.importStremio({}),
+      () => api.importBackup("{}"),
+      () => api.clearCache(),
+    ]) {
+      await cached("k", 60_000, async () => 1);
+      expect(cacheSize()).toBeGreaterThan(0);
+      await change();
+      expect(cacheSize()).toBe(0);
+    }
+  });
+
+  it("streams_are_never_asked_outside_the_app", async () => {
+    expect(await api.streams("movie", "tt1", () => {})).toBe(0);
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+});

@@ -143,3 +143,197 @@ impl Outbox {
         self.len() == 0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn session(expires_at: i64) -> Session {
+        Session {
+            access_token: "a".into(),
+            refresh_token: "r".into(),
+            expires_at,
+            user_id: "u".into(),
+            email: "e@x".into(),
+        }
+    }
+
+    /// The token is refreshed when it has two minutes or less left (or has already expired).
+    #[test]
+    fn a_session_is_refreshed_within_two_minutes_of_expiring() {
+        assert!(!session(now() + 3_600).needs_refresh());
+        assert!(!session(now() + 200).needs_refresh());
+        assert!(session(now() + 100).needs_refresh());
+        assert!(session(now() - 10).needs_refresh());
+    }
+
+    /// The rows go to the server as they are: their field names are the columns of the
+    /// cloud tables (supabase/migrations), so renaming one breaks sync with every device.
+    #[test]
+    fn rows_travel_with_the_server_column_names() {
+        let keys = |v: Value| -> Vec<String> {
+            let mut k: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        let profile = ProfileRow {
+            uid: "u".into(),
+            name: "Ana".into(),
+            color: "#fff".into(),
+            avatar: None,
+            position: 0,
+            updated_at: 1,
+            deleted: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&profile).unwrap(),
+            json!({"uid":"u","name":"Ana","color":"#fff","avatar":null,"position":0,
+                   "updated_at":1,"deleted":false})
+        );
+        let library = LibraryRow {
+            profile_uid: "u".into(),
+            meta_id: "tt1".into(),
+            meta_type: "movie".into(),
+            name: "One".into(),
+            poster: Some("p".into()),
+            added_at: 1,
+            updated_at: 2,
+            deleted: true,
+        };
+        assert_eq!(
+            keys(serde_json::to_value(&library).unwrap()),
+            [
+                "added_at",
+                "deleted",
+                "meta_id",
+                "meta_type",
+                "name",
+                "poster",
+                "profile_uid",
+                "updated_at"
+            ]
+        );
+        let progress = ProgressRow {
+            profile_uid: "u".into(),
+            video_id: "tt1:1:1".into(),
+            meta_id: "tt1".into(),
+            meta_type: "series".into(),
+            name: "One".into(),
+            poster: None,
+            background: None,
+            position_secs: 1.5,
+            duration_secs: 3.0,
+            updated_at: 2,
+            deleted: false,
+        };
+        assert_eq!(
+            keys(serde_json::to_value(&progress).unwrap()),
+            [
+                "background",
+                "deleted",
+                "duration_secs",
+                "meta_id",
+                "meta_type",
+                "name",
+                "position_secs",
+                "poster",
+                "profile_uid",
+                "updated_at",
+                "video_id"
+            ]
+        );
+        let watched = WatchedRow {
+            profile_uid: "u".into(),
+            item_id: "tt1".into(),
+            meta_id: "tt1".into(),
+            meta_type: "movie".into(),
+            name: "One".into(),
+            marked_at: 1,
+            updated_at: 2,
+            deleted: false,
+        };
+        assert_eq!(
+            keys(serde_json::to_value(&watched).unwrap()),
+            [
+                "deleted",
+                "item_id",
+                "marked_at",
+                "meta_id",
+                "meta_type",
+                "name",
+                "profile_uid",
+                "updated_at"
+            ]
+        );
+        let addon = AddonRow {
+            transport_url: "https://a/manifest.json".into(),
+            position: 0,
+            enabled: true,
+            updated_at: 1,
+            deleted: false,
+        };
+        assert_eq!(
+            keys(serde_json::to_value(&addon).unwrap()),
+            [
+                "deleted",
+                "enabled",
+                "position",
+                "transport_url",
+                "updated_at"
+            ]
+        );
+        let setting = SettingRow {
+            key: OWNER_KEY.into(),
+            value: "u".into(),
+            updated_at: 1,
+        };
+        assert_eq!(
+            serde_json::to_value(&setting).unwrap(),
+            json!({"key":"account.owner","value":"u","updated_at":1})
+        );
+        assert!(
+            OWNER_KEY.starts_with(ACCOUNT_PREFIX),
+            "the owner is an account setting"
+        );
+    }
+
+    /// The saved sign-in and the backend address are kept in camelCase on the device: a
+    /// rename would sign everybody out on update.
+    #[test]
+    fn the_saved_sign_in_reads_back() {
+        let saved =
+            r#"{"accessToken":"a","refreshToken":"r","expiresAt":5,"userId":"u","email":"e@x"}"#;
+        assert_eq!(serde_json::from_str::<Session>(saved).unwrap(), session(5));
+        let cloud: Cloud = serde_json::from_str(r#"{"url":"https://x","anonKey":"k"}"#).unwrap();
+        assert_eq!(cloud.anon_key, "k");
+        assert_eq!(
+            serde_json::to_value(SyncReport {
+                pulled: 1,
+                pushed: 2
+            })
+            .unwrap(),
+            json!({"pulled":1,"pushed":2})
+        );
+    }
+
+    #[test]
+    fn the_outbox_counts_every_table() {
+        let mut out = Outbox::default();
+        assert!(out.is_empty());
+        out.settings.push(SettingRow {
+            key: "account.x".into(),
+            value: "1".into(),
+            updated_at: 1,
+        });
+        out.addons.push(AddonRow {
+            transport_url: "https://a/manifest.json".into(),
+            position: 0,
+            enabled: true,
+            updated_at: 1,
+            deleted: false,
+        });
+        assert_eq!(out.len(), 2);
+        assert!(!out.is_empty());
+    }
+}

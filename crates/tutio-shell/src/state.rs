@@ -414,6 +414,33 @@ fn default_marker(url: &str) -> String {
 mod tests {
     use super::custom_server;
 
+    use super::SyncStatus;
+
+    /// Settings shows the last outcome: a failure keeps the last good date, a refused
+    /// sign-in asks for a new one, and a success clears both.
+    #[test]
+    fn the_sync_status_remembers_the_last_outcome() {
+        let mut st = SyncStatus::default();
+        st.succeeded(10);
+        st.failed(&tutio_core::Error::Invalid("sync_failed".into()));
+        assert_eq!(st.last_sync, Some(10));
+        assert_eq!(st.error.as_deref(), Some("sync_failed"));
+        assert!(!st.needs_sign_in);
+        st.failed(&tutio_core::Error::Invalid(
+            "refresh_token_not_found".into(),
+        ));
+        assert!(st.needs_sign_in);
+        st.succeeded(20);
+        assert_eq!(
+            (st.last_sync, st.error.as_deref(), st.needs_sign_in),
+            (Some(20), None, false)
+        );
+        assert_eq!(
+            serde_json::to_value(&st).unwrap(),
+            serde_json::json!({"lastSync": 20, "error": null, "needsSignIn": false})
+        );
+    }
+
     fn url_of(url: &str) -> Result<Option<String>, &'static str> {
         custom_server(url, "key").map(|s| s.map(|(u, _)| u))
     }
