@@ -3,7 +3,7 @@ import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event
 import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { cacheClear, cached } from "./cache";
-import type { ArgsOf, CommandName, RetOf } from "./commands";
+import type { ArgsOf, CommandName, NoticeTexts, RetOf } from "./commands";
 import type {
   Addon,
   AddonsAccess,
@@ -137,6 +137,7 @@ export const api = {
   updateStatus: () => invoke("update_status"),
   updateCheck: () => invoke("update_check"),
   updateApply: () => invoke("update_apply"),
+  updateNotice: (texts: NoticeTexts) => invoke("update_notice", { texts }),
   /** No quiet install (Android) for `ms`: the page sends the person to another app and wants
    * to find them where they were. 0 lets go. */
   holdUpdates,

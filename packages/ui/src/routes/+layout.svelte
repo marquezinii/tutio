@@ -9,10 +9,11 @@
   import { isAndroid, isMobile } from "$lib/platform";
   import Welcome from "$lib/components/Welcome.svelte";
   import { api, inTauri, listen } from "$lib/api";
-  import { setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
+  import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
   import { loadSourcePrefs } from "$lib/playback.svelte";
-  import { watchUpdates } from "$lib/updater.svelte";
+  import { noticeDue, syncNotice, watchUpdates } from "$lib/updater.svelte";
+  import UpdateNotice from "$lib/components/UpdateNotice.svelte";
   import { calm, loadUi } from "$lib/ui.svelte";
   import { loadLocalize } from "$lib/localize.svelte";
 
@@ -156,7 +157,7 @@
       leaving = setTimeout(() => api.syncNow().catch(() => {}), delay);
     };
     document.addEventListener("visibilitychange", onVisibility);
-    const stopUpdates = isAndroid ? watchUpdates() : undefined;
+    const stopUpdates = isMobile ? watchUpdates() : undefined;
     return () => {
       stopUpdates?.();
       offSync.then((f) => f());
@@ -165,6 +166,14 @@
     };
   }
   const ready = $derived(session.ready && localeReady && welcome !== null);
+
+  // Android: the update notification's words follow the app's language; this also picks up a
+  // tap on that notification that started the app.
+  $effect(() => {
+    if (!isMobile || !localeReady) return;
+    locale();
+    void syncNotice();
+  });
   const showGate = $derived(ready && session.profiles.length > 1 && !session.chosen);
 
   // Quick cross-fade between pages (View Transitions API, GPU-composited).
@@ -212,6 +221,7 @@
       </main>
     {/key}
     {#if isMobile}<BottomNav />{/if}
+    {#if isMobile && page.url.pathname === "/" && noticeDue()}<UpdateNotice />{/if}
   {/if}
 {/if}
 

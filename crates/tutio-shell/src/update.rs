@@ -1,7 +1,9 @@
 //! Silent self-updates, the part every app shares: when to look, what to tell Settings, and
-//! when a ready update may install. Nobody is asked or shown a thing: a newer build is found,
-//! downloaded and checked in the background, and installs at a moment nobody is using Tutio
-//! (on the desktop when it closes, on Android when it goes to the background).
+//! when a ready update may install. A newer build is found, downloaded and checked in the
+//! background, and installs at a moment nobody is using Tutio (on the desktop when it closes,
+//! on Android when it goes to the background). Only when Android won't let it install without
+//! the person (older Android, the install switch off) does Tutio say so: a notification when
+//! the app is left, and after a few days a small notice on the home page.
 //!
 //! Each app brings the platform half as an [`Updater`]: where the feed is, how a package is
 //! verified and kept, and how it gets installed.
@@ -9,7 +11,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use crate::player::BoxFuture;
@@ -64,6 +66,12 @@ pub trait Updater: Send + Sync + 'static {
         Box::pin(async {})
     }
 
+    /// The page hands over the update notification's texts in the app's language, and learns
+    /// whether the person opened Tutio from that notification (Android).
+    fn notice<'a>(&'a self, _app: &'a AppHandle, _texts: NoticeTexts) -> BoxFuture<'a, Notice> {
+        Box::pin(async { Notice::default() })
+    }
+
     /// The person asked for the ready update now (Settings). May not return: the app
     /// restarts into the new version.
     fn apply<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>>;
@@ -71,6 +79,36 @@ pub trait Updater: Send + Sync + 'static {
     /// Tutio is closing; this runs last, after sync and cleanup. The desktop installs here.
     /// May not return.
     fn on_exit(&self, _app: &AppHandle) {}
+}
+
+/// The update notification's words, in the app's language (Android posts it while the page
+/// may not be running, so the page hands them over beforehand).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoticeTexts {
+    /// The notification channel's name in Android's settings.
+    pub channel: String,
+    pub title: String,
+    /// Body when a tap on Android's own screen installs it.
+    pub install: String,
+    /// Body when Tutio first needs the "install unknown apps" switch.
+    pub allow: String,
+    /// Android 10+, after an install the person started: "Tutio was updated" ...
+    #[serde(default)]
+    pub updated: String,
+    /// ... "tap to open it" (Android won't let the app reopen itself).
+    #[serde(default)]
+    pub open: String,
+}
+
+/// What Android says back about the update notification.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    /// The person opened Tutio from the notification: install now.
+    pub requested: bool,
+    /// Unix milliseconds since the update has been ready, while it waits for the person.
+    pub waiting_since: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -270,6 +308,13 @@ impl Updates {
     pub async fn hold(&self, app: &AppHandle, ms: u64) {
         if let Some(updater) = &self.updater {
             updater.hold(app, ms).await;
+        }
+    }
+
+    pub async fn notice(&self, app: &AppHandle, texts: NoticeTexts) -> Notice {
+        match &self.updater {
+            Some(updater) => updater.notice(app, texts).await,
+            None => Notice::default(),
         }
     }
 

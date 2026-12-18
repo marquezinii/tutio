@@ -204,6 +204,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::update::update_check,
             commands::update::update_apply,
             commands::update::update_hold,
+            commands::update::update_notice,
             commands::library::progress_get,
             commands::library::progress_save,
             commands::library::library_list,

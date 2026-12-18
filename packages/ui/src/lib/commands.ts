@@ -50,6 +50,23 @@ export interface UpdateStatus {
   checkedAt: number | null;
 }
 
+/** The update notification's words, in the app's language (Android posts it by itself). */
+export interface NoticeTexts {
+  channel: string;
+  title: string;
+  install: string;
+  allow: string;
+  updated: string;
+  open: string;
+}
+
+export interface UpdateNotice {
+  /** Tutio was just opened from the update notification: install now. */
+  requested: boolean;
+  /** Unix ms the ready update has waited for the person (Android), if it does. */
+  waitingSince: number | null;
+}
+
 export interface SearchRow {
   catalog: CatalogRef;
   result: AddonResult<MetaPreview[]>;
@@ -131,6 +148,7 @@ export type Commands = {
   update_check: Cmd<None, UpdateStatus>;
   update_apply: Cmd<None, void>;
   update_hold: Cmd<{ ms: number }, void>;
+  update_notice: Cmd<{ texts: NoticeTexts }, UpdateNotice>;
   // The apps' own commands (apps/*/src-tauri/src/lib.rs).
   device_insets: Cmd<None, Insets>;
 };
@@ -203,6 +221,7 @@ const names: { [K in CommandName]: true } = {
   update_check: true,
   update_apply: true,
   update_hold: true,
+  update_notice: true,
   device_insets: true,
 };
 export const COMMANDS = Object.keys(names) as CommandName[];

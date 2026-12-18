@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Wry};
 use tutio_shell::BoxFuture;
-use tutio_shell::update::{Progress, Updater};
+use tutio_shell::update::{Notice, NoticeTexts, Progress, Updater};
 
 use crate::update::{self, Feed};
 
@@ -239,6 +239,18 @@ impl Updater for AndroidUpdater {
     fn hold<'a>(&'a self, app: &'a AppHandle, ms: u64) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             kotlin(app, "hold", json!({ "ms": ms })).await.ok();
+        })
+    }
+
+    fn notice<'a>(&'a self, app: &'a AppHandle, texts: NoticeTexts) -> BoxFuture<'a, Notice> {
+        Box::pin(async move {
+            match kotlin(app, "notice", json!(texts)).await {
+                Ok(answer) => serde_json::from_value(answer).unwrap_or_default(),
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "update notice unavailable");
+                    Notice::default()
+                }
+            }
         })
     }
 

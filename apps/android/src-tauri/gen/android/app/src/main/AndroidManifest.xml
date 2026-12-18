@@ -5,6 +5,9 @@
          system's PackageInstaller, with no tap on Android 12+ (both permissions are needed). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- The update notification when an update needs a tap (UpdatePlugin.kt). Never asked for:
+         on Android 13+ it shows only if the person turned Tutio's notifications on. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- No cloud backup: the store holds the sync sign-in token and add-on URLs that can carry
          personal keys, and a restored token would trip the server's token-reuse check. -->
@@ -31,6 +34,16 @@
         <receiver
           android:name=".UpdateReceiver"
           android:exported="false" />
+
+        <!-- Tutio's new version is in: after an install the person started, opens Tutio again
+             (UpdatePlugin.kt). Only the system sends it. -->
+        <receiver
+          android:name=".UpdatedReceiver"
+          android:exported="false">
+          <intent-filter>
+            <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+          </intent-filter>
+        </receiver>
 
         <!-- Commits a waiting update when the app was swiped away before it could
              (UpdatePlugin.kt). Only the system's job scheduler may bind it. -->

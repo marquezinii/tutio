@@ -38,7 +38,20 @@ What lives here, and only here:
   allows one silent update per 30 s; `--reset` afterwards). No tap needed on Android 12+
   (`setRequireUserAction(USER_ACTION_NOT_REQUIRED)` + `UPDATE_PACKAGES_WITHOUT_USER_ACTION`), but
   only once Tutio's own "install unknown apps" switch is on: until then, and on Android 7–11 where
-  the system always asks, Settings → Updates shows the button. Nothing ever pops up by itself.
+  the system always asks, Settings → Updates shows the button. Then, and only then, Tutio speaks
+  up (`UpdateNotice` in `UpdatePlugin.kt`): a quiet notification the first time the whole app
+  goes to the background after the update is ready (not with a video open, not during a hold),
+  one reminder 3 days later, and after 3 days a dismissible notice on the home page
+  (`UpdateNotice.svelte`). The page hands the texts over in the app's language
+  (`update_notice`). A tap opens Tutio with a one-time token (MainActivity is exported) and the
+  page installs as the Settings button does. Android 13+ shows it only if Tutio's notifications
+  are on (never asked for). After an install the person started, the new version reopens Tutio
+  (`UpdatedReceiver`, MY_PACKAGE_REPLACED): directly before Android 10 (seen on 8.0), through
+  a notification ("Tutio was updated, tap to open it", its own id) on 10+, which forbids opening
+  from the background. Android 11 restarts Tutio when the install
+  switch is turned on; the ready update is restored. Test it: `adb shell dumpsys notification
+  --noredact`, and on images whose WebView can't run the page (google_apis images ship an old
+  one: Chrome 83 on API 30), drive the commands over CDP.
   How an install ended is kept (`lastStatus`, `lastMessage` in `shared_prefs/tutio-update.xml`,
   readable with `adb shell run-as app.tutio.android cat …`) and sorted for Settings: another
   key's copy (`incompatible`), a full phone (`space`), Android's developer verification

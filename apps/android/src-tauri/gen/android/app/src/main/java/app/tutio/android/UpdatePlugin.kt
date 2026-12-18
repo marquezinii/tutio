@@ -1,6 +1,8 @@
 package app.tutio.android
 
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.job.JobInfo
 import android.app.job.JobParameters
@@ -24,6 +26,8 @@ import android.provider.Settings
 import android.util.Log
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.os.HandlerCompat
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -37,6 +41,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.Executors
 
 @InvokeArg
@@ -52,6 +57,16 @@ class HoldArgs {
   var ms: Long = 0
 }
 
+@InvokeArg
+class NoticeArgs {
+  var channel: String = ""
+  var title: String = ""
+  var install: String = ""
+  var allow: String = ""
+  var updated: String = ""
+  var open: String = ""
+}
+
 /**
  * Installs Tutio's own updates without asking. Rust downloads the APK and checks its SHA-256;
  * `stage` checks it is a newer Tutio signed like this one and, while the app is still on
@@ -59,18 +74,28 @@ class HoldArgs {
  * with nothing playing, only that session is committed (quick, so the process isn't frozen
  * halfway). Android installs it with no window and no tap when Tutio updates itself on Android
  * 12+ and may install apps (the "install unknown apps" switch). Anything that would need a tap
- * waits for the person in Settings instead. If the process dies before that moment (swiped away
- * from recent apps), [UpdateJob] commits it.
+ * waits for the person instead: Settings, a notification when the app is left ([UpdateNotice]),
+ * and a notice on the home page after a few days. If the process dies before the quiet moment
+ * (swiped away from recent apps), [UpdateJob] commits it.
  */
 @TauriPlugin
 class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   private val context: Context get() = activity.applicationContext
 
   override fun load(webView: WebView) {
+    // Opened from the update notification (a cold start). Nothing waiting any more (installed
+    // meanwhile): its notification is stale.
+    UpdateNotice.opened(context, activity.intent)
+    UpdateNotice.opening(context)
+    if (Updates.readyVersion(context) == null) UpdateNotice.cancel(context)
     // The whole app went to the background (all activities stopped): the quiet moment.
     Handler(Looper.getMainLooper()).post {
       ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-        override fun onStop(owner: LifecycleOwner) = Updates.installQuietly(context)
+        override fun onStop(owner: LifecycleOwner) {
+          Updates.installQuietly(context)
+          // Also the moment to tell the person about an update only they can install.
+          UpdateNotice.showIfWaiting(context)
+        }
       })
     }
   }
@@ -79,6 +104,9 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   // commits the update a little later. Here, not on the process-wide stop, which comes 0.7 s
   // later: a quick swipe from recent apps ends the process before that.
   override fun onStop(activity: AppCompatActivity) = Updates.scheduleQuiet(context)
+
+  // Opened from the update notification while the app was running.
+  override fun onNewIntent(intent: Intent) = UpdateNotice.opened(context, intent)
 
   // Back on screen: neither the timer nor the job may install now. A good moment to write the
   // session ahead, if the person just allowed installs in Android's settings.
@@ -145,9 +173,27 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve(result)
   }
 
+  /**
+   * The notification's texts in the app's language (the page sends them; Kotlin has no
+   * translations). Answers `requested` (Tutio was opened from the notification: install now)
+   * and `waitingSince` (Unix ms the update has been ready, while it needs the person).
+   */
+  @Command
+  fun notice(invoke: Invoke) {
+    val args = invoke.parseArgs(NoticeArgs::class.java)
+    UpdateNotice.setTexts(context, args)
+    val result = JSObject()
+    result.put("requested", UpdateNotice.takeRequest())
+    if (UpdateNotice.reason(context) != null) {
+      Updates.readySince(context)?.let { result.put("waitingSince", it) }
+    }
+    invoke.resolve(result)
+  }
+
   /** Android 8+: the per-app switch that lets Tutio install apps (its own updates). */
   @Command
   fun openPermission(invoke: Invoke) {
+    UpdateNotice.seen(context)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       // Turning the switch on would otherwise install the update under the person while they
       // are still in Android's settings.
@@ -162,6 +208,7 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   /** The person asked from Settings: install now, showing the system's confirmation if it wants one. */
   @Command
   fun installNow(invoke: Invoke) {
+    UpdateNotice.seen(context)
     if (Updates.install(context, interactive = true)) invoke.resolve() else invoke.reject("no_pending_update")
   }
 }
@@ -274,6 +321,7 @@ object Updates {
         p.edit()
           .putString("path", path)
           .putLong("code", versionCode)
+          .putLong("stagedAt", System.currentTimeMillis())
           .putString("version", version)
           .putInt("failures", 0)
           .remove("result")
@@ -342,8 +390,25 @@ object Updates {
     return prefs(ctx).getString("version", null)
   }
 
+  /** The staged build's versionCode (0: none). */
+  fun stagedCode(ctx: Context): Long = prefs(ctx).getLong("code", 0)
+
+  /** Since when the staged update has been ready (Unix ms), if one is. Builds staged before
+   * this was kept count from now. */
+  fun readySince(ctx: Context): Long? {
+    if (readyVersion(ctx) == null) return null
+    val p = prefs(ctx)
+    if (!p.contains("stagedAt")) p.edit().putLong("stagedAt", System.currentTimeMillis()).apply()
+    return p.getLong("stagedAt", 0)
+  }
+
+  /** Inside a hold (the page sent the person elsewhere on purpose) or right after a commit
+   * (Android is installing it, or showing its own screen): not the moment for a notification. */
+  fun busyElsewhere(ctx: Context) = holdLeft(ctx) > 0 || committing(ctx)
+
   /** Forgets the staged update. Keeps what was learned about the phone itself. */
   fun clear(ctx: Context) {
+    UpdateNotice.cancel(ctx)
     abandonSession(ctx)
     val p = prefs(ctx)
     val noSilent = p.getString("noSilent", null)
@@ -527,6 +592,8 @@ object Updates {
     // Mutable: the system adds the status to it. Explicit, so that is allowed.
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or
       (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+    // The person asked: once the new version is in, bring them back to Tutio.
+    if (interactive) UpdateNotice.expectReopen(ctx)
     ctx.packageManager.packageInstaller.openSession(id).use { session ->
       // A committed session is spent whatever happens: a retry needs a new one. Written now,
       // and synchronously: a successful install ends this process.
@@ -602,6 +669,206 @@ object Updates {
 }
 
 /**
+ * The one thing the updater ever says by itself: when an update can't install without the
+ * person (Android 7-11 always ask; Android 12+ until Tutio may install apps), a notification
+ * the first time the app is left after it is ready, and once more a few days later if it is
+ * still waiting. Never while the person is in the app, never for something a tap won't fix.
+ * A tap opens Tutio, whose page installs it the way the Settings button does. On Android 13+
+ * it shows only if the person allowed Tutio's notifications (Tutio doesn't ask); the page's
+ * notice on the home page covers the rest.
+ */
+object UpdateNotice {
+  private const val TAG = "Tutio"
+  private const val CHANNEL = "updates"
+  private const val ID = 0x74757065 // "tupe"
+  /** Its own id: the install's success, which may arrive after it, clears the other one. */
+  private const val ID_UPDATED = 0x74757066
+  const val ACTION = "app.tutio.android.INSTALL_UPDATE"
+  private const val TOKEN = "token"
+  private const val REMIND_MS = 3 * 24 * 60 * 60 * 1000L
+  /** How long after pressing Install the new version still opens by itself. */
+  private const val REOPEN_MS = 5 * 60 * 1000L
+
+  /** Opened from the notification and not yet handed to the page. */
+  @Volatile private var requested = false
+
+  /** Separate from the update's preferences: those are wiped when an update is cleared. */
+  private fun prefs(ctx: Context) = ctx.getSharedPreferences("tutio-notice", Context.MODE_PRIVATE)
+
+  fun setTexts(ctx: Context, texts: NoticeArgs) {
+    if (texts.title.isBlank()) return
+    val p = prefs(ctx)
+    val renamed = p.getString("channel", null) != texts.channel
+    p.edit()
+      .putString("channel", texts.channel)
+      .putString("title", texts.title)
+      .putString("install", texts.install)
+      .putString("allow", texts.allow)
+      .putString("updated", texts.updated)
+      .putString("open", texts.open)
+      .apply()
+    if (renamed) ensureChannel(ctx)
+  }
+
+  /** The person asked for this install (Settings, the notice, the notification): once the new
+   * version is in, bring them back to Tutio instead of leaving them on the home screen. */
+  fun expectReopen(ctx: Context) {
+    prefs(ctx).edit().putLong("reopenAt", System.currentTimeMillis()).commit()
+  }
+
+  /** The new version is installed (MY_PACKAGE_REPLACED, in the new process). Android 7-9 open
+   * Tutio again; Android 10+ won't let an app open itself from the background, so a
+   * notification offers it. Only right after an install the person started. */
+  fun updated(ctx: Context) {
+    val p = prefs(ctx)
+    val at = p.getLong("reopenAt", 0)
+    p.edit().remove("reopenAt").apply()
+    if (System.currentTimeMillis() - at !in 0..REOPEN_MS) return
+    val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        ctx.startActivity(open)
+        return
+      }
+      val manager = NotificationManagerCompat.from(ctx)
+      if (!manager.areNotificationsEnabled()) return
+      ensureChannel(ctx)
+      val tap = PendingIntent.getActivity(
+        ctx, 1, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      val notification = NotificationCompat.Builder(ctx, CHANNEL)
+        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+        .setContentTitle(p.getString("updated", null)?.takeIf { it.isNotBlank() } ?: "Tutio was updated")
+        .setContentText(p.getString("open", null)?.takeIf { it.isNotBlank() } ?: "Tap to open it.")
+        .setContentIntent(tap)
+        .setAutoCancel(true)
+        .setTimeoutAfter(REOPEN_MS)
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .build()
+      manager.notify(ID_UPDATED, notification)
+    } catch (e: Exception) {
+      Log.w(TAG, "Tutio not reopened after its update", e)
+    }
+  }
+
+  /** What a tap would do, when the update waits for the person: `install` or `allow`. */
+  fun reason(ctx: Context): String? {
+    if (Updates.readyVersion(ctx) == null) return null
+    return when (Updates.blocked(ctx)) {
+      "confirm" -> "install"
+      "permission", "autoblocker" -> "allow"
+      else -> null
+    }
+  }
+
+  /** The person acted on this update already (Settings or the home notice): the notification
+   * only comes back as the later reminder. */
+  fun seen(ctx: Context) {
+    val p = prefs(ctx)
+    val code = Updates.stagedCode(ctx)
+    if (code == 0L || (p.getLong("code", 0) == code && p.getInt("count", 0) > 0)) return
+    p.edit().putLong("code", code).putInt("count", 1).putLong("at", System.currentTimeMillis()).apply()
+    cancel(ctx)
+  }
+
+  fun showIfWaiting(ctx: Context) {
+    try {
+      val why = reason(ctx)
+      if (why == null) {
+        cancel(ctx)
+        return
+      }
+      // Not with a video open (a tap would close it), nor while the person is somewhere
+      // Tutio sent them, or Android is installing or asking already.
+      if (PlayerPlugin.watching || Updates.busyElsewhere(ctx)) return
+      val p = prefs(ctx)
+      val code = Updates.stagedCode(ctx)
+      val now = System.currentTimeMillis()
+      val count = if (p.getLong("code", 0) == code) p.getInt("count", 0) else 0
+      val due = count == 0 || (count == 1 && now - p.getLong("at", 0) >= REMIND_MS)
+      if (!due) return
+      val manager = NotificationManagerCompat.from(ctx)
+      if (!manager.areNotificationsEnabled()) return
+      ensureChannel(ctx)
+      val token = UUID.randomUUID().toString()
+      val open = Intent(ctx, MainActivity::class.java)
+        .setAction(ACTION)
+        .putExtra(TOKEN, token)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      val tap = PendingIntent.getActivity(
+        ctx, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      val title = p.getString("title", null) ?: "A new version of Tutio is ready"
+      val body = if (why == "install") {
+        p.getString("install", null) ?: "Tap to install it."
+      } else {
+        p.getString("allow", null) ?: "Tap to let Tutio install its updates."
+      }
+      val notification = NotificationCompat.Builder(ctx, CHANNEL)
+        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        .setContentIntent(tap)
+        .setAutoCancel(true)
+        .setOnlyAlertOnce(true)
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .build()
+      // Written before posting: a second stop moments later must not post it twice.
+      p.edit().putLong("code", code).putInt("count", count + 1).putLong("at", now).putString(TOKEN, token).commit()
+      manager.notify(ID, notification)
+    } catch (e: Exception) {
+      // SecurityException included (notifications turned off as it was posted).
+      Log.w(TAG, "update notification not shown", e)
+    }
+  }
+
+  fun cancel(ctx: Context) {
+    try {
+      NotificationManagerCompat.from(ctx).cancel(ID)
+    } catch (e: Exception) {
+      Log.w(TAG, "update notification not cancelled", e)
+    }
+  }
+
+  /** The activity got [intent]. Only our own notification counts: MainActivity is exported,
+   * so the token it carries must be the one last posted (and is good once). */
+  fun opened(ctx: Context, intent: Intent?) {
+    if (intent?.action != ACTION) return
+    val token = intent.getStringExtra(TOKEN)
+    val p = prefs(ctx)
+    if (token != null && token == p.getString(TOKEN, null)) {
+      p.edit().remove(TOKEN).apply()
+      requested = true
+    }
+    intent.action = null
+  }
+
+  /** Tutio is open: "Tutio was updated, tap to open it" has done its job. */
+  fun opening(ctx: Context) {
+    try {
+      NotificationManagerCompat.from(ctx).cancel(ID_UPDATED)
+    } catch (e: Exception) {
+      Log.w(TAG, "update notification not cancelled", e)
+    }
+  }
+
+  fun takeRequest(): Boolean {
+    val was = requested
+    requested = false
+    return was
+  }
+
+  /** Android 8+: the channel, named in the app's language, quiet (no sound). */
+  private fun ensureChannel(ctx: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val name = prefs(ctx).getString("channel", null)?.takeIf { it.isNotBlank() } ?: "Updates"
+    val channel = NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW)
+    ctx.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+  }
+}
+
+/**
  * The quiet install's second chance. Swiping Tutio away from recent apps (or Android reclaiming
  * memory) ends the process, and the timer in [Updates.installQuietly] with it. This job, asked
  * for when the activity stops and cancelled when it comes back, then starts a fresh process a
@@ -618,6 +885,13 @@ class UpdateJob : JobService() {
   // Stopped early: the install looks again right before committing, and leaving the app next
   // time asks for another job.
   override fun onStopJob(params: JobParameters) = false
+}
+
+/** Tutio's new version is in (sent to the new version itself). */
+class UpdatedReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) UpdateNotice.updated(context)
+  }
 }
 
 /** Hears how an install session ended. A successful self-update replaces the process first. */
@@ -660,7 +934,8 @@ class UpdateReceiver : BroadcastReceiver() {
       }
       status == PackageInstaller.STATUS_PENDING_USER_ACTION -> {
         Updates.result(context, "confirm")
-        if (interactive) Updates.showSystemScreen(context, intent)
+        // A quiet install that turns out to need a tap: say so (the app is in the background).
+        if (interactive) Updates.showSystemScreen(context, intent) else UpdateNotice.showIfWaiting(context)
       }
       // The person said no to the system's window: theirs to change their mind on in Settings.
       status == PackageInstaller.STATUS_FAILURE_ABORTED -> Updates.result(context, "confirm")
