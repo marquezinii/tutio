@@ -49,8 +49,8 @@ describe("loadProfiles", () => {
   it("a_profile_without_uid_draws_from_its_id", async () => {
     profiles.mockResolvedValue({ profiles: [profile(7, null, "")], active: 7 });
     await loadProfiles();
-    const { profileAvatar } = await import("./avatars");
-    expect(session.profiles[0].avatar).toBe(profileAvatar(null, "7"));
+    // "7" draws another picture than an empty uid would ("a38").
+    expect(session.profiles[0].avatar).toBe("a07");
   });
 
   it("the_app_is_never_left_blank_when_profiles_cannot_be_read", async () => {

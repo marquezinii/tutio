@@ -11,7 +11,7 @@ written as a skipped test asserting the correct behaviour and listed under *Susp
 
 | Suite | Before | After |
 |---|---|---|
-| `cargo test --workspace` | 203 passed, 10 ignored | 236 passed, 10 ignored |
+| `cargo test --workspace` | 203 passed, 10 ignored | 250 passed, 10 ignored |
 | `pnpm test:ui` (Vitest) | 62 passed (15 files) | 103 passed, 1 skipped (20 files) |
 | `node --test "scripts/*.test.mjs"` | 37 passed | 53 passed, 1 skipped |
 | `pnpm --filter @tutio/ui e2e` (Playwright) | 3 passed | 3 passed |
@@ -25,6 +25,7 @@ run: nothing in sync or `supabase/` changed.
 
 | Area | File | Behaviour |
 |---|---|---|
+| Account flows | `crates/tutio-core/tests/auth_flows.rs` (fake GoTrue) | The request each step sends (token grants, the sign-up function, verify, user, recover, logout, account deletion); a weak or too-long password refused before anything is sent; sign-up waits for the emailed code, older servers sign in at once; the function sets the first password, is tried twice, then the user endpoint; a refused code is neither retried nor worked around; resetting to the same password succeeds; sign-out is `scope=local`; which answer becomes which `err.*` code, and a dead refresh counts as an auth failure |
 | Sync wire | `crates/tutio-core/src/sync/wire.rs` | Row field names are the server's columns; the saved sign-in reads back (camelCase); a token is refreshed with ≤ 2 min left; the outbox counts every table |
 | Backup file | `crates/tutio-core/src/store/model.rs` | camelCase shape, missing optional parts tolerated, a file without `addons` or `profiles` refused; "finished" from 92 %, never with an unknown duration |
 | Local library | `crates/tutio-core/src/store/library.rs` | Newest first; imported dates kept, `0` = now; re-adding updates the name, keeps poster, first date and type; removal leaves a tombstone and re-adding clears it; lists are per profile; removing an absent title still records a deletion |
@@ -48,7 +49,7 @@ assertion (a compile error doesn't count), then the file is restored. The driver
 throwaway script, not in the repository) applied each one, ran only the tests named, and
 restored the file; `git status` was clean afterwards.
 
-**31 of 31 mutations caught.**
+**38 of 38 mutations caught.**
 
 | # | Where | Bug put in | Failing test |
 |---|---|---|---|
@@ -83,6 +84,13 @@ restored the file; `git status` was clean afterwards.
 | M29 | `ui api.ts` | Switching an add-on off keeps cached pages | `changing_addons_or_importing_forgets_cached_pages` |
 | M30 | `ui playerPrefs.svelte.ts` | A reload keeps keys the saved copy dropped | `a_reload_replaces_the_copy_and_drops_keys_it_no_longer_has` |
 | M31 | `ui i18n/index.svelte.ts` | Error codes no longer translated | `backend_error_codes_become_sentences_and_the_rest_stays_as_sent` |
+| M32 | `sync/auth.rs` | A wrong password reported as a server failure | `a_wrong_password_and_a_dead_refresh_are_told_apart` |
+| M33 | `sync/auth.rs` | The sign-up finish step not retried | `a_failing_function_is_tried_twice_then_the_password_is_set_directly` |
+| M34 | `sync/auth.rs` | Sign-out ends every device's session | `signing_out_ends_only_this_devices_session` |
+| M35 | `sync/auth.rs` | Resetting to the same password refused | `resetting_to_the_same_password_still_succeeds` |
+| M36 | `sync/auth.rs` | A pasted code not trimmed | `confirming_spends_the_code_then_the_function_sets_the_first_password` |
+| M37 | `sync/auth.rs` | A weak password sent to the server | `a_weak_or_too_long_password_is_refused_before_anything_is_sent` |
+| M38 | `ui session.svelte.ts` | A profile without uid ignores its id | `a_profile_without_uid_draws_from_its_id` |
 
 ## Suspected bugs
 
@@ -107,12 +115,28 @@ Written as skipped tests that assert the correct behaviour; remove the skip with
   word has no translation is shown raw even if a later one has one. Backend errors carry one code
   today.
 - `aggregate::redact` strips the add-on's base from error messages by string match; for a
-  transport URL with a query (`…/manifest.json?key=…`) the match never happens. No leak today,
-  because every error built from a URL already shows only scheme and host (`error::redact`).
+  transport URL with a query (`…/manifest.json?key=…`) the match never happens. No leak today:
+  every error variant that carries a URL shows only scheme and host (`error::redact`), and the
+  three `Error::Invalid(format!(…))` sites in the code interpolate a redacted host
+  (`addon.rs`), a local Nuvio folder and a Stremio method name (`import.rs`), never an address.
 - `known_id` in `localize.rs` takes a `tmdb_id` of `"0"` from an add-on as TMDB id 0 (one
   wasted request per language, then cached), while a cached `0` means "TMDB doesn't know it".
 
 ## Not covered, and why
+
+Critical code that still has few tests and was not reached in this round (next candidates):
+
+- `crates/tutio-core/src/sync/rest.rs` (2 tests) and the push/pull loop in `sync/mod.rs`: the
+  REST side of sync is exercised end to end only by `live_sync.rs`, which needs the local
+  Supabase stack and doesn't run in CI. A wiremock pass like `auth_flows.rs` would fit.
+- `crates/tutio-shell/src/commands/sync.rs` (1 test) and `commands/backup.rs` (1 test): Tauri
+  commands that need an `AppState`, which can't be built without a Tauri app; the core logic
+  under them (`sync`, `store/backup.rs`) is tested.
+- `crates/tutio-stream` (1736 lines, 19 tests): already the densest suite; not reviewed here.
+- `supabase/functions/tutio-signup` (Deno) and the SQL migrations: no Deno or SQL test harness
+  in the repository; the sign-up function is covered only by `live_sync.rs`.
+
+Out of reach by design:
 
 - `apps/android/src-tauri/src/updater.rs`, `files.rs`, `player.rs`: only compile for Android
   (`#[cfg(target_os = "android")]`), so a test there would never run on a PC or in CI. The
