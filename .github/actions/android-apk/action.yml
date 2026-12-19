@@ -117,6 +117,12 @@ runs:
             a, b = (dict(flat(json.load(open(f)))) for f in (files[0], files[-1]))
             changed = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
             print(d.split("build_")[-1], "->", changed)
+            # File paths only (no values of any variable): which ones the build scripts watch.
+            if "run-build-script" in d and any("RerunIfChanged" in k for k in changed):
+                for f in (files[0], files[-1]):
+                    for l in json.load(open(f)).get("local", []):
+                        if "RerunIfChanged" in l:
+                            print("   paths:", [p.replace(os.getcwd(), ".") for p in l["RerunIfChanged"]["paths"]])
         PY
     - id: out
       shell: bash
