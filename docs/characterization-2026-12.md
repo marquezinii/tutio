@@ -33,8 +33,8 @@ Also run once against the local Supabase stack (`pnpm supabase start`):
 container had stopped on its own the day before; `docker start supabase_edge_runtime_Tutio`
 brought the sign-up function back.) The tenth ignored test,
 `tmdb::live_home_alone_in_brazilian_portuguese`, asks the real TMDB and needs
-`TUTIO_TMDB_TOKEN`, which only exists as a GitHub secret; the TMDB client has 13 tests against a
-fake server.
+`TUTIO_TMDB_TOKEN`, which only exists as a GitHub secret: CI's core job now runs it with that
+secret (skipped where it is empty, as on forks' pull requests).
 
 The Maestro flow had gone stale: a fresh install now opens on a welcome screen, which the flow
 didn't know. It now taps "Get started" when that screen shows, and passed both from cleared data
@@ -178,8 +178,10 @@ with the test turned on (red before the fix, green after).
    `…/tutio/releases/download/../../../../other/repo/releases/download/v1/x.exe` passed the check
    and redirected to `github.com/other/repo/…`. Low severity: it needed a tampered feed on this
    project's own release. The URL is now resolved before the check. Test:
-   `site-worker.test.mjs` › `a_feed_url_cannot_climb_out_of_this_projects_releases`. **Live only
-   after the site is deployed** (manual, listed at the top of `docs/releasing.md`).
+   `site-worker.test.mjs` › `a_feed_url_cannot_climb_out_of_this_projects_releases`. Deployed
+   with the maintainer's OK on 2026-12-18 (Worker version `33036d06`); `/download`,
+   `/download/` and `/download/android` checked live afterwards (302 to this project's release
+   files).
 
 ## Observations (not pinned, not bugs today)
 
@@ -209,7 +211,6 @@ than by unit tests:
   core functions they call.
 - Supabase SQL (migrations, row caps, the throttle function): `tests/live_sync.rs` against the
   local stack, run in this round; not in CI (it needs Docker).
-- `tmdb::live_home_alone_in_brazilian_portuguese` needs the TMDB token (a GitHub secret).
 - Svelte pages and components: covered by the Playwright smoke flows; their logic sits in the
   `lib` modules tested above.
 

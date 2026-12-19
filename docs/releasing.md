@@ -9,10 +9,6 @@
 
 ## Pending
 
-- **Deploy the site (maintainer's OK first).** `site/worker.js` now resolves a feed's
-  download URL before checking it is this project's (dot segments could lead to another
-  repository's release files). CI doesn't deploy the site: `node site/build.mjs`, then
-  `pnpm wrangler deploy`.
 - **Decide on Android developer verification before its 2027 global rollout.** Since
   2026-09-30 Google enforces it only for installs from a few partner stores; sideloaded APKs
   like Tutio's aren't affected yet. Once it reaches all sources, installing *or updating* an

@@ -159,6 +159,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy -p tutio-core -p tutio-stream -p tutio-player --all-targets -- -D warnings
       - run: cargo test -p tutio-core -p tutio-stream -p tutio-player
+      # The one test against the real TMDB, with the token the app builds use. Skipped where the
+      # secret is empty (pull requests from forks).
+      - name: TMDB live check
+        env:
+          TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
+        run: |
+          if [ -z "$TUTIO_TMDB_TOKEN" ]; then echo "no TMDB token: skipped"; exit 0; fi
+          cargo test -p tutio-core --lib tmdb::live -- --ignored
 
   ui:
     name: Interface (packages/ui)
