@@ -287,7 +287,7 @@ IDs estáveis para o plano e para issues futuras. Prioridade MoSCoW: **M** (deve
 | ID | Requisito | Prio | Critério de aceite |
 |---|---|---|---|
 | **P-1** | Mensagem única: README (en e pt-BR), site (pt-BR e en), descrição do repositório e texto da loja futura dizem a mesma promessa da seção 2.2, para o configurador, citando Windows **e** Android | M | As cinco fontes têm o mesmo título e as mesmas três razões (automático, família, leve). Nenhuma diz "só Windows". O site já explica o SmartScreen no FAQ; passa a dizer também, junto do botão de download, uma frase sobre o aviso do Windows e outra sobre a permissão do Android |
-| **P-2** | Canal de retorno sem conta GitHub: em Configurações › Sobre, "Relatar um problema" oferece e-mail (`contato@tutio.online`, `mailto:` com versão, sistema e plataforma preenchidos, **sem** dados pessoais nem URLs de add-on) além do GitHub | M | Abrir o link no Windows e no Android abre o cliente de e-mail com assunto e corpo preenchidos; o corpo não contém URL de add-on nem e-mail da conta; texto nos 5 idiomas |
+| **P-2** | Canal de retorno sem conta GitHub: em Configurações › Sobre, "Relatar um problema" oferece e-mail (`contact@tutio.online`, `mailto:` com versão, sistema e plataforma preenchidos, **sem** dados pessoais nem URLs de add-on) além do GitHub | M | Abrir o link no Windows e no Android abre o cliente de e-mail com assunto e corpo preenchidos; o corpo não contém URL de add-on nem e-mail da conta; texto nos 5 idiomas |
 | **P-3** | Medição agregada de instalações ativas: o Worker de `tutio.online` conta pedidos do feed de atualização por dia e por plataforma, **sem IP, sem identificador, sem cookie** | S | Uma consulta mostra contagens diárias por plataforma; o código não grava nada que identifique um aparelho; a página de privacidade do site diz o que é contado. **A verificar** se o Workers Analytics Engine cabe no plano grátis. O Android passa a buscar o feed em `tutio.online` primeiro, com o GitHub como reserva, como o desktop já faz |
 | **P-4** | Rodada de teste com pessoas de fora: roteiro curto para o Felipe convidar 5 a 10 configuradores e coletar o que quebrou | M | Existe `docs/product/teste-com-usuarios.md` com convite, roteiro de tarefas e as 5 perguntas; o envio é feito pelo Felipe |
 | **P-5** | Script de sinais (`scripts/product-signals.mjs`) que imprime, só com dados agregados e públicos ou do dono: downloads de instalador e APK por release (sem os arquivos de feed), estrelas, issues abertas por gente de fora | S | Roda com `gh` logado; não grava nada no repositório; testado com `node --test` usando respostas gravadas |
@@ -348,7 +348,7 @@ servidor.
 | Instalações ativas por dia (pedidos do feed por plataforma). Conta verificações, não pessoas: cada abertura do app, a nova checagem a cada 6 h e as checagens manuais somam; a página do site não conta | P-3 | Uma linha de base medida; depois, crescimento mês a mês (comparar tendência, não ler como número de pessoas) |
 | Contas de sync criadas por pessoas de fora | Contagem agregada no Supabase (leitura do dono) | ≥ 5 |
 | Testadores que ainda usam depois de 2 semanas | P-4 (resposta direta) | ≥ 3 de 5 a 10 |
-| Issues ou e-mails de pessoas de fora | GitHub + `contato@` | ≥ 5 |
+| Issues ou e-mails de pessoas de fora | GitHub + `contact@` | ≥ 5 |
 | Estrelas no GitHub | GitHub | Sinal fraco; acompanhar, não perseguir |
 
 **Critério de decisão no fim da fase** (para a próxima rodada de produto):

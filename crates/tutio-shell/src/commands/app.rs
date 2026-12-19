@@ -7,7 +7,7 @@ use tauri::{AppHandle, State};
 use super::{CmdResult, err};
 /// Called by the UI once the home screen has painted: logs time since process start.
 /// The project's public contact address: the only one a `mailto:` link may write to.
-const CONTACT: &str = "contato@tutio.online";
+const CONTACT: &str = "contact@tutio.online";
 
 /// Links the page may open outside the app: any https page, or an email to [`CONTACT`] with
 /// at most a subject and a body (no other recipients, no `cc`/`bcc`).
@@ -86,15 +86,17 @@ mod tests {
 
     #[test]
     fn mailto_only_to_our_address() {
-        assert!(link_allowed("mailto:contato@tutio.online?subject=a&body=b"));
-        assert!(link_allowed("mailto:contato@tutio.online"));
+        assert!(link_allowed("mailto:contact@tutio.online?subject=a&body=b"));
+        assert!(link_allowed("mailto:contact@tutio.online"));
         for bad in [
             "mailto:outro@x.com",
-            "mailto:contato@tutio.online?bcc=x@y.z",
-            "mailto:contato@tutio.online?to=x@y.z",
-            "mailto:contato@tutio.online?subject=a&cc=x@y.z",
-            "mailto:contato@tutio.online,x@y.z",
-            "mailto:CONTATO@tutio.online.evil.com",
+            // The old Portuguese-only address is no longer the app's.
+            "mailto:contato@tutio.online",
+            "mailto:contact@tutio.online?bcc=x@y.z",
+            "mailto:contact@tutio.online?to=x@y.z",
+            "mailto:contact@tutio.online?subject=a&cc=x@y.z",
+            "mailto:contact@tutio.online,x@y.z",
+            "mailto:CONTACT@tutio.online.evil.com",
             "file:///c:/",
             "http://tutio.online",
             "javascript:alert(1)",

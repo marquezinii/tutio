@@ -6,8 +6,8 @@ const body = (link: string) => decodeURIComponent(new URL(link).searchParams.get
 describe("report a problem by email", () => {
   it("starts_with_our_address", () => {
     const link = feedbackMailto({ version: "1.2.2026", platform: "windows", os: "Windows NT 10.0" });
-    expect(CONTACT).toBe("contato@tutio.online");
-    expect(link.startsWith("mailto:contato@tutio.online?subject=")).toBe(true);
+    expect(CONTACT).toBe("contact@tutio.online");
+    expect(link.startsWith("mailto:contact@tutio.online?subject=")).toBe(true);
   });
 
   it("encodes_version_and_platform", () => {

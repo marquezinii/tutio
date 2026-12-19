@@ -18,7 +18,7 @@ const INLINE_SCRIPT = `
 const SCRIPT_HASH = `sha256-${createHash("sha256").update(INLINE_SCRIPT).digest("base64")}`;
 const SITE = "https://tutio.online";
 const GITHUB = "https://github.com/marquezinii/tutio";
-const CONTACT = "contato@tutio.online";
+const CONTACT = "contact@tutio.online";
 const UPDATED = { "pt-BR": "19 de dezembro de 2026", en: "December 19, 2026" };
 
 const L = {

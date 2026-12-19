@@ -5,7 +5,7 @@
 import { t } from "./i18n/index.svelte";
 
 /** The project's public contact address (also on tutio.online). */
-export const CONTACT = "contato@tutio.online";
+export const CONTACT = "contact@tutio.online";
 
 export type FeedbackInfo = { version: string; platform: "windows" | "android" | "web"; os: string };
 

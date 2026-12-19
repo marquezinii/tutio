@@ -30,7 +30,7 @@ Worker + `node --test` (site), Node script com `gh` (sinais).
 - Textos de interface passam por `t("…")` nos cinco idiomas (en, pt-BR, es, fr, de);
   `node --test scripts/i18n.test.mjs` verde.
 - Nenhum texto (README, site, app, roteiro de teste) cita add-on de pirataria pelo nome.
-- Endereço de contato: `contato@tutio.online` (já público no site). Nunca o e-mail pessoal do
+- Endereço de contato: `contact@tutio.online` (já público no site). Nunca o e-mail pessoal do
   mantenedor.
 - Código, comentários e mensagens de commit em inglês; trailer
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Trabalho no `dev`; nunca merge na
@@ -64,23 +64,23 @@ Worker + `node --test` (site), Node script com `gh` (sinais).
 - Modify: `packages/ui/src/lib/i18n/{en,pt-BR,es,fr,de}.ts`
 
 **Interfaces:**
-- Produces: `export const CONTACT = "contato@tutio.online"`;
+- Produces: `export const CONTACT = "contact@tutio.online"`;
   `export function feedbackMailto(info: { version: string; platform: "windows" | "android" | "web"; os: string }): string` em `feedback.ts`.
 - Produces (Rust): `pub(crate) fn link_allowed(url: &str) -> bool` em `commands/app.rs`;
   `open_link` passa a chamar essa função no lugar da checagem inline.
 
 - [ ] **Step 1: Testes do Rust** em `commands/app.rs` (`#[cfg(test)]`):
   - `https_links_still_open`: `link_allowed("https://github.com/marquezinii/tutio")` é `true`.
-  - `mailto_only_to_our_address`: `true` para `mailto:contato@tutio.online?subject=a&body=b`;
-    `false` para `mailto:outro@x.com`, `mailto:contato@tutio.online?bcc=x@y.z`,
-    `mailto:contato@tutio.online?to=x@y.z`, `mailto:contato@tutio.online,x@y.z`, `file:///c:/`,
+  - `mailto_only_to_our_address`: `true` para `mailto:contact@tutio.online?subject=a&body=b`;
+    `false` para `mailto:outro@x.com`, `mailto:contact@tutio.online?bcc=x@y.z`,
+    `mailto:contact@tutio.online?to=x@y.z`, `mailto:contact@tutio.online,x@y.z`, `file:///c:/`,
     `http://tutio.online`.
 - [ ] **Step 2:** `cargo test -p tutio-shell link_allowed` → FAIL (função não existe).
 - [ ] **Step 3:** Implementar `link_allowed`: https com host (regra atual) **ou** `mailto:` cujo
-  caminho é exatamente `contato@tutio.online` e cujas chaves de query são só `subject` e `body`.
+  caminho é exatamente `contact@tutio.online` e cujas chaves de query são só `subject` e `body`.
 - [ ] **Step 4:** `cargo test -p tutio-shell` → PASS.
 - [ ] **Step 5: Testes da UI** em `feedback.test.ts`:
-  - `starts with our address`: resultado começa com `mailto:contato@tutio.online?subject=`.
+  - `starts with our address`: resultado começa com `mailto:contact@tutio.online?subject=`.
   - `encodes version and platform`: com `version: "1.2.2026"`, `platform: "android"`,
     `os: "Android 14 & co"`, o corpo decodificado contém `1.2.2026`, `android` e
     `Android 14 & co`, e o link não contém `&` cru dentro do valor do corpo.
@@ -91,7 +91,7 @@ Worker + `node --test` (site), Node script com `gh` (sinais).
   `t("feedback.subject")` e `t("feedback.body", { version, platform, os })`. O corpo tem as
   três linhas de contexto e as perguntas "O que aconteceu?" e "O que você esperava?".
 - [ ] **Step 8:** Em `+layout.svelte`, `openOutside` também envia ao `api.openLink` links
-  `a[target=_blank]` que começam com `mailto:contato@tutio.online`. Em Configurações › Sobre, um
+  `a[target=_blank]` que começam com `mailto:contact@tutio.online`. Em Configurações › Sobre, um
   botão `t("settings.reportByEmail")` com `href={feedbackMailto(…)}` e `target="_blank"`, ao lado
   do link do GitHub (que fica).
 - [ ] **Step 9:** Chaves `feedback.subject`, `feedback.body` e `settings.reportByEmail` nos cinco
@@ -219,7 +219,7 @@ Worker + `node --test` (site), Node script com `gh` (sinais).
   Stremio ou adicionar um add-on; criar um perfil para outra pessoa; assistir algo do começo e
   parar no meio; continuar em outro aparelho); e cinco perguntas, feitas depois de duas semanas
   (ainda usa? onde assiste? o que quebrou? o que fez falta? usaria no lugar do que usava?).
-  Respostas por e-mail para `contato@tutio.online`. Nenhum add-on citado pelo nome.
+  Respostas por e-mail para `contact@tutio.online`. Nenhum add-on citado pelo nome.
 - [ ] **Step 2:** Revisar contra as Global Constraints (sem add-on pelo nome, sem e-mail pessoal).
 - [ ] **Step 3:** Commit (`docs(product): outside tester script`).
 - [ ] **Step 4: (Felipe)** escolher e convidar 5 a 10 pessoas (D-2) e anotar a data de início.

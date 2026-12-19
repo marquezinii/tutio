@@ -9,7 +9,7 @@ Please **don't open a public issue** for a security problem. Report it privately
 
 - On GitHub: the repository's **Security** tab › **Report a vulnerability** (private
   vulnerability reporting), when it is enabled.
-- Otherwise by email to **contato@tutio.online**, with "security" in the subject.
+- Otherwise by email to **contact@tutio.online**, with "security" in the subject.
 
 Tell us what you found, how to reproduce it and what an attacker could do with it. You'll get
 an answer within a week. Once a fix ships, we'll credit you in the release notes if you'd like.
@@ -31,5 +31,5 @@ the fixed version on their own.
 ---
 
 **Português:** não abra uma issue pública para falhas de segurança. Reporte em particular pela
-aba **Security** do repositório (quando estiver ativa) ou pelo e-mail **contato@tutio.online**,
+aba **Security** do repositório (quando estiver ativa) ou pelo e-mail **contact@tutio.online**,
 com "segurança" no assunto. Resposta em até uma semana.
