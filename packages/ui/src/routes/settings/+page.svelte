@@ -14,7 +14,7 @@
   import { afterNavigate, goto } from "$app/navigation";
   import { isAndroid, isMobile } from "$lib/platform";
   import { applyNow, checkNow, refreshUpdates, updates } from "$lib/updater.svelte";
-  import { saveUi, ui, type PosterSize } from "$lib/ui.svelte";
+  import { saveUi, ui, type PosterSize, type UiPrefs } from "$lib/ui.svelte";
   import { canLocalize } from "$lib/localize.svelte";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
@@ -102,8 +102,11 @@
   ];
 
   async function clearCache() {
-    const n = await api.clearCache().catch(() => 0);
-    flash(tn("settings.cacheCleared", n));
+    try {
+      flash(tn("settings.cacheCleared", await api.clearCache()));
+    } catch (e) {
+      flash(errorText(e));
+    }
   }
 
   let clearArmed = $state(false);
@@ -114,14 +117,22 @@
       return;
     }
     clearArmed = false;
-    // The row lists 20 at a time: keep going until it is empty (bounded, in case a removal
-    // keeps failing).
+    // The row lists 20 at a time: keep going until it is empty. The first failure stops it
+    // and is told: counting failed removals as cleared went round the same list 50 times and
+    // reported a thousand cleared.
     let cleared = 0;
-    for (let round = 0; round < 50; round++) {
-      const list = await api.continueWatching().catch(() => []);
-      if (!list.length) break;
-      for (const p of list) await api.removeProgress(p.metaId).catch(() => {});
-      cleared += list.length;
+    try {
+      for (let round = 0; round < 50; round++) {
+        const list = await api.continueWatching();
+        if (!list.length) break;
+        for (const p of list) {
+          await api.removeProgress(p.metaId);
+          cleared += 1;
+        }
+      }
+    } catch (e) {
+      flash(errorText(e));
+      return;
     }
     flash(tn("settings.continueCleared", cleared));
   }
@@ -176,8 +187,12 @@
   }
 
   async function clearSourceHistory() {
-    await api.clearSourceStats().catch(() => {});
-    flash(t("settings.sourceHistoryCleared"));
+    try {
+      await api.clearSourceStats();
+      flash(t("settings.sourceHistoryCleared"));
+    } catch (e) {
+      flash(errorText(e));
+    }
   }
 
   async function toggleAddonLock() {
@@ -220,9 +235,32 @@
   }
 
   async function changeLanguage(e: Event) {
-    const code = (e.currentTarget as HTMLSelectElement).value as Locale;
-    await api.setSetting("language", code);
-    await setLocale(code);
+    const select = e.currentTarget as HTMLSelectElement;
+    const code = select.value as Locale;
+    try {
+      await api.setSetting("language", code);
+      await setLocale(code);
+    } catch {
+      flash(t("settings.languageFailed"));
+    }
+    // The list changed itself: when the language didn't, `locale()` didn't either and Svelte
+    // wouldn't put the list back.
+    select.value = locale();
+  }
+
+  // Look-and-feel choices: a change that couldn't be saved goes back (lib/ui.svelte.ts) and is
+  // told.
+  async function saveLook(patch: Partial<UiPrefs>) {
+    // Failed and "nothing saved" (the saved copy couldn't be read) read the same to the person.
+    if (!(await saveUi(patch).catch(() => false))) flash(t("settings.notSaved"));
+  }
+  type Switch = { [K in keyof UiPrefs]: UiPrefs[K] extends boolean ? K : never }[keyof UiPrefs];
+  async function saveSwitch(k: Switch, e: Event) {
+    const box = e.currentTarget as HTMLInputElement;
+    await saveLook({ [k]: box.checked });
+    // The switch flipped itself; when the change went back, `ui[k]` ends where it started and
+    // Svelte wouldn't touch the box: set it to what is kept.
+    box.checked = ui[k];
   }
 
   // Keep the update line current while Settings is open: a download runs, a background look
@@ -654,20 +692,20 @@
       <span class="grid-label">{t("settings.posterSize")}</span>
       <div class="seg" role="radiogroup" aria-label={t("settings.posterSize")}>
         {#each [["small", "settings.sizeSmall"], ["medium", "settings.sizeMedium"], ["large", "settings.sizeLarge"]] as [v, label] (v)}
-          <button role="radio" aria-checked={ui.posterSize === v} class:on={ui.posterSize === v} onclick={() => saveUi({ posterSize: v as PosterSize })}>{t(label as MessageKey)}</button>
+          <button role="radio" aria-checked={ui.posterSize === v} class:on={ui.posterSize === v} onclick={() => saveLook({ posterSize: v as PosterSize })}>{t(label as MessageKey)}</button>
         {/each}
       </div>
 
       <span class="grid-label">{t("settings.heroAutoplay")}</span>
       <label class="switch">
-        <input type="checkbox" checked={ui.heroAutoplay} onchange={(e) => saveUi({ heroAutoplay: e.currentTarget.checked })} aria-label={t("settings.heroAutoplay")} />
+        <input type="checkbox" checked={ui.heroAutoplay} onchange={(e) => saveSwitch("heroAutoplay", e)} aria-label={t("settings.heroAutoplay")} />
         <span class="track" aria-hidden="true"></span>
         <span class="hint">{t("settings.heroAutoplayHint")}</span>
       </label>
 
       <span class="grid-label">{t("settings.reduceMotion")}</span>
       <label class="switch">
-        <input type="checkbox" checked={ui.reduceMotion} onchange={(e) => saveUi({ reduceMotion: e.currentTarget.checked })} aria-label={t("settings.reduceMotion")} />
+        <input type="checkbox" checked={ui.reduceMotion} onchange={(e) => saveSwitch("reduceMotion", e)} aria-label={t("settings.reduceMotion")} />
         <span class="track" aria-hidden="true"></span>
         <span class="hint">{t("settings.reduceMotionHint")}</span>
       </label>
@@ -680,27 +718,27 @@
       <p>{t("settings.homeText")}</p>
     </header>
     <label class="switch spaced">
-      <input type="checkbox" checked={ui.showContinue} onchange={(e) => saveUi({ showContinue: e.currentTarget.checked })} />
+      <input type="checkbox" checked={ui.showContinue} onchange={(e) => saveSwitch("showContinue", e)} />
       <span class="track" aria-hidden="true"></span>
       <span class="row-name">{t("settings.showContinue")}<small>{t("settings.showContinueHint")}</small></span>
     </label>
     <label class="switch spaced">
-      <input type="checkbox" checked={ui.showMyList} onchange={(e) => saveUi({ showMyList: e.currentTarget.checked })} />
+      <input type="checkbox" checked={ui.showMyList} onchange={(e) => saveSwitch("showMyList", e)} />
       <span class="track" aria-hidden="true"></span>
       <span class="row-name">{t("settings.showMyList")}<small>{t("settings.showMyListHint")}</small></span>
     </label>
     <label class="switch spaced">
-      <input type="checkbox" checked={ui.showTop10} onchange={(e) => saveUi({ showTop10: e.currentTarget.checked })} />
+      <input type="checkbox" checked={ui.showTop10} onchange={(e) => saveSwitch("showTop10", e)} />
       <span class="track" aria-hidden="true"></span>
       <span class="row-name">{t("settings.showTop10")}<small>{t("settings.showTop10Hint")}</small></span>
     </label>
     <label class="switch spaced">
-      <input type="checkbox" checked={ui.showReleases} onchange={(e) => saveUi({ showReleases: e.currentTarget.checked })} />
+      <input type="checkbox" checked={ui.showReleases} onchange={(e) => saveSwitch("showReleases", e)} />
       <span class="track" aria-hidden="true"></span>
       <span class="row-name">{t("settings.showReleases")}<small>{t("settings.showReleasesHint")}</small></span>
     </label>
     <label class="switch spaced">
-      <input type="checkbox" checked={ui.showGenres} onchange={(e) => saveUi({ showGenres: e.currentTarget.checked })} />
+      <input type="checkbox" checked={ui.showGenres} onchange={(e) => saveSwitch("showGenres", e)} />
       <span class="track" aria-hidden="true"></span>
       <span class="row-name">{t("settings.showGenres")}<small>{t("settings.showGenresHint")}</small></span>
     </label>
@@ -733,7 +771,7 @@
     </select>
     {#if canLocalize()}
       <label class="switch spaced">
-        <input type="checkbox" checked={ui.localizedArt} onchange={(e) => saveUi({ localizedArt: e.currentTarget.checked })} />
+        <input type="checkbox" checked={ui.localizedArt} onchange={(e) => saveSwitch("localizedArt", e)} />
         <span class="track" aria-hidden="true"></span>
         <span class="row-name">{t("settings.localizedArt")}<small>{t("settings.localizedArtHint")}</small></span>
       </label>

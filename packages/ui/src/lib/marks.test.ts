@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { restoreMarks, saveMarks } from "./marks";
+import { TouchedMarks, landSeen, restoreMarks, saveMarks } from "./marks";
 
 const ids = (s: Set<string>) => [...s].sort();
 
@@ -65,5 +65,46 @@ describe("saving seen marks", () => {
     const { s, on } = screen(["a", "b"]);
     await saveMarks(async () => {}, ["b"], new Set(["a"]), on("X"));
     expect(ids(s.marks)).toEqual(["a", "b"]);
+  });
+});
+
+describe("seen marks read when the title opens", () => {
+  // The read and a click race: the click is saved, so the screen must keep it.
+  it("a_mark_clicked_before_the_read_answers_is_kept", () => {
+    expect(ids(landSeen(["a", "b"], new Set(["c"]), new Set(["c"])))).toEqual(["a", "b", "c"]);
+  });
+
+  it("an_unmark_clicked_before_the_read_answers_is_kept", () => {
+    // Marked, then unmarked again before the read was in: the read still has it.
+    expect(ids(landSeen(["a", "b", "c"], new Set(), new Set(["c"])))).toEqual(["a", "b"]);
+  });
+
+  it("marks_nobody_touched_come_from_the_read", () => {
+    expect(ids(landSeen(["a", "b"], new Set(), new Set()))).toEqual(["a", "b"]);
+  });
+});
+
+describe("marks changed on screen while the read is out", () => {
+  it("a_change_counts_as_touched", () => {
+    const t = new TouchedMarks();
+    t.touch(["a", "b"]);
+    expect(ids(t.ids)).toEqual(["a", "b"]);
+  });
+
+  // Clicked before the read, then the save failed: the screen went back to before the read
+  // (nothing), so the read must decide that mark again.
+  it("a_failed_save_lets_the_read_decide_again", () => {
+    const t = new TouchedMarks();
+    const rev = t.touch(["a"]);
+    t.release(["a"], rev);
+    expect(ids(landSeen(["a"], new Set(), t.ids))).toEqual(["a"]);
+  });
+
+  it("a_failed_save_does_not_release_a_newer_change", () => {
+    const t = new TouchedMarks();
+    const first = t.touch(["a", "b"]);
+    t.touch(["b"]);
+    t.release(["a", "b"], first);
+    expect(ids(t.ids)).toEqual(["b"]);
   });
 });

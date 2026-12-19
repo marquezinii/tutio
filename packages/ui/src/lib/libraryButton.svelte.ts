@@ -53,6 +53,16 @@ export class LibraryButton {
     );
   }
 
+  /** The button was pressed for `m`, the title on screen: while the library couldn't be read
+   * it asks again; while its answer is still out nothing happens; else `toggle`. */
+  async press(m: MetaPreview): Promise<void> {
+    if (this.saved === null) {
+      if (this.failed) this.refresh();
+      return;
+    }
+    await this.toggle(m);
+  }
+
   /** Adds or removes `m`, the title on screen. The button flips at once; if the save fails it
    * goes back (unless something newer landed meanwhile) and the error is passed on. */
   async toggle(m: MetaPreview): Promise<void> {

@@ -152,7 +152,29 @@
 
   function dismissHint() {
     importHint = false;
-    api.setSetting("import_hint_dismissed", "1");
+    // Not told on purpose: the hint is gone for now, and if the choice didn't save it simply
+    // shows again next time, where it can be dismissed again.
+    api.setSetting("import_hint_dismissed", "1").catch(() => {});
+  }
+
+  // A short message over the page (a one-tap action that didn't work).
+  let toast = $state<string | null>(null);
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  function notify(text: string) {
+    toast = text;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast = null), 3000);
+  }
+  $effect(() => () => clearTimeout(toastTimer));
+
+  async function removeResume(p: Progress) {
+    try {
+      await api.removeProgress(p.metaId);
+    } catch {
+      notify(t("home.removeFailed"));
+      return;
+    }
+    await load();
   }
 
   $effect(() => {
@@ -196,7 +218,7 @@
     </nav>
   {/if}
   {#if featured === null || featured.length}
-    <Hero items={featured ?? []} onlibrary={refreshSaved} />
+    <Hero items={featured ?? []} onlibrary={refreshSaved} onerror={notify} />
   {/if}
 
   <div class="rows" class:bare={featured?.length === 0}>
@@ -216,7 +238,7 @@
     {#if resume.length && ui.showContinue}
       <Shelf title={t("home.continue")} tall>
         {#each resume as p (p.videoId)}
-          <ResumeCard item={p} onremove={() => api.removeProgress(p.metaId).then(load)} />
+          <ResumeCard item={p} onremove={() => removeResume(p)} />
         {/each}
       </Shelf>
     {/if}
@@ -234,6 +256,7 @@
     {/each}
   </div>
 {/if}
+{#if toast}<div class="toast" role="status">{toast}</div>{/if}
 
 <style>
   .all-hidden {

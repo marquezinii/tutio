@@ -169,4 +169,37 @@ describe("the title page's library button", () => {
     await flush();
     expect(b.saved).toBe(true);
   });
+
+  // The button's click: asks the library again after a failed read, sends nothing while the
+  // answer is still out, adds or removes once it is known.
+  it("a_press_after_a_failed_read_asks_again", async () => {
+    const b = button();
+    b.open("A");
+    reads[0].reject(new Error("store locked"));
+    await flush();
+    await b.press(title("A"));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(add).not.toHaveBeenCalled();
+    expect(b.failed).toBe(false);
+  });
+
+  it("a_press_while_the_read_is_out_does_nothing", async () => {
+    const b = button();
+    b.open("A");
+    await b.press(title("A"));
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("a_press_once_known_saves", async () => {
+    const b = button();
+    b.open("A");
+    reads[0].resolve([]);
+    await flush();
+    const click = b.press(title("A"));
+    expect(add).toHaveBeenCalledTimes(1);
+    saves[0].resolve();
+    await click;
+    expect(b.saved).toBe(true);
+  });
 });

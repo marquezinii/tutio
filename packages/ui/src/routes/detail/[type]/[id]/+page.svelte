@@ -10,7 +10,7 @@
   import { page } from "$app/state";
   import { api, listen } from "$lib/api";
   import { LibraryButton } from "$lib/libraryButton.svelte";
-  import { saveMarks } from "$lib/marks";
+  import { TouchedMarks, landSeen, saveMarks } from "$lib/marks";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { formatTime, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
@@ -42,6 +42,9 @@
   let logoFailed = $state(false);
   let sourcesEl = $state<HTMLElement | null>(null);
   let seen = $state<Set<string>>(new Set());
+  // Items marked or unmarked on this title since its seen marks were asked for: the answer
+  // can't overwrite them (lib/marks.ts `landSeen`).
+  let touched = new TouchedMarks();
   // Where this movie / selected episode was left off, when it can resume in one click.
   let resumable = $state<Progress | null>(null);
   // Automatic mode hides the links list until the person asks to pick by hand.
@@ -132,10 +135,11 @@
       });
     library.open(i);
     seen = new Set();
+    touched = new TouchedMarks();
     const seenLoad = api
       .watchedFor(i)
       .then((w) => {
-        if (!stale) seen = new Set(w);
+        if (!stale) seen = landSeen(w, seen, touched.ids);
       })
       .catch(() => {});
     // A series opens on the season where the person is, once both answers are in.
@@ -233,6 +237,9 @@
   /** Saves seen marks; if that fails, those marks go back to what is really saved (only
    * those: another mark made meanwhile stays), unless the page moved on to another title. */
   async function saveSeen(items: WatchedItem[], on: boolean, prev: Set<string>) {
+    const ids = items.map((x) => x.itemId);
+    const marks = touched;
+    const rev = marks.touch(ids);
     const title = titleSeq;
     const screen = {
       current: () => title === titleSeq,
@@ -240,8 +247,10 @@
       set: (marks: Set<string>) => ((seen = marks), (earlier = [])),
     };
     try {
-      await saveMarks(() => api.setWatched(items, on), items.map((x) => x.itemId), prev, screen);
+      await saveMarks(() => api.setWatched(items, on), ids, prev, screen);
     } catch (e) {
+      // Those marks went back to what is saved: a read still out may set them again.
+      marks.release(ids, rev);
       notify(errorText(e));
     }
   }
@@ -283,12 +292,8 @@
   // While the library couldn't be read, a click asks again instead.
   async function toggleLibrary() {
     if (!meta) return;
-    if (library.saved === null) {
-      if (library.failed) library.refresh();
-      return;
-    }
     try {
-      await library.toggle(meta);
+      await library.press(meta);
     } catch (e) {
       notify(errorText(e));
     }

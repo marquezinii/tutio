@@ -1,21 +1,28 @@
 <script lang="ts">
   import { locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
-  import { api } from "$lib/api";
+  import { api, listen } from "$lib/api";
+  import { HeroPause } from "$lib/heroPause.svelte";
+  import { LibraryButton } from "$lib/libraryButton.svelte";
   import type { MetaPreview } from "$lib/types";
   import { calm, ui } from "$lib/ui.svelte";
   import { isMobile } from "$lib/platform";
   import { HOLD_MS, localized, request } from "$lib/localize.svelte";
   import Icon from "./Icon.svelte";
 
-  // `onlibrary`: a title was added to or removed from the library from here.
-  let { items, onlibrary }: { items: MetaPreview[]; onlibrary?: () => void } = $props();
+  // `onlibrary`: a title was added to or removed from the library from here. `onerror`: a
+  // short message for the person (the page shows it).
+  let {
+    items,
+    onlibrary,
+    onerror,
+  }: { items: MetaPreview[]; onlibrary?: () => void; onerror?: (text: string) => void } = $props();
 
   const SLIDE_MS = 9000;
   let index = $state(0);
-  let paused = $state(false);
+  // Mouse over it, keyboard focus in it or a hidden window hold the slide (never a tap).
+  const pause = new HeroPause();
   let loaded = $state<Record<string, boolean>>({});
-  let saved = $state<Record<string, boolean>>({});
   let logoFailed = $state<Record<string, boolean>>({});
   // Rotation stops with reduced motion or when the person turned it off in Settings.
   const rotate = $derived(!calm() && ui.heroAutoplay);
@@ -40,13 +47,23 @@
   const near = (i: number) =>
     i === index || i === (index + 1) % items.length || i === (index - 1 + items.length) % items.length;
 
+  // The Library button follows the title on screen, with the title page's rules
+  // (lib/libraryButton.svelte.ts): unknown until the library answers for it, a late answer
+  // can't undo a newer click, a failed read or save is told.
+  const library = new LibraryButton(
+    { list: () => api.library(), add: (m) => api.addToLibrary(m), remove: (id) => api.removeFromLibrary(id) },
+    () => onerror?.(t("detail.libraryReadFailed")),
+  );
+  const currentId = $derived(current?.id);
   $effect(() => {
-    api
-      .library()
-      .then((l) => {
-        saved = Object.fromEntries(l.map((x) => [x.metaId, true]));
-      })
-      .catch(() => {});
+    if (currentId) library.open(currentId);
+  });
+  // Another device changed the library: the button follows, like the My List row below.
+  $effect(() => {
+    const off = listen("sync-changed", () => library.refresh());
+    return () => {
+      off.then((f) => f());
+    };
   });
 
   // A refresh (sync, add-on change) can shorten the list under the current slide.
@@ -56,7 +73,8 @@
 
   // Pause the rotation while the window is hidden, so it never burns cycles in the tray.
   $effect(() => {
-    const onVis = () => (paused = document.hidden);
+    const onVis = () => pause.visibility(document.hidden);
+    onVis();
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   });
@@ -65,21 +83,14 @@
     index = (i + items.length) % items.length;
   }
 
-  // The button flips at once and goes back if the call fails. Clicks while a call is out are
-  // ignored, so a double click can't send add and remove in a race.
-  const saving = new Set<string>();
+  // The button flips at once and goes back, with a message, if the save fails.
   async function toggleSaved(m: MetaPreview) {
-    if (saving.has(m.id)) return;
-    saving.add(m.id);
-    const next = !saved[m.id];
-    saved = { ...saved, [m.id]: next };
+    const known = library.saved !== null;
     try {
-      await (next ? api.addToLibrary(m) : api.removeFromLibrary(m.id));
-      onlibrary?.();
+      await library.press(m);
+      if (known) onlibrary?.();
     } catch {
-      saved = { ...saved, [m.id]: !next };
-    } finally {
-      saving.delete(m.id);
+      onerror?.(t("library.saveFailed"));
     }
   }
 
@@ -111,12 +122,10 @@
     onpointercancel={() => (swipe = null)}
     aria-roledescription={t("hero.carousel")}
     aria-label={t("hero.label")}
-    onmouseenter={() => (paused = true)}
-    onmouseleave={() => (paused = document.hidden)}
-    onfocusin={() => (paused = true)}
-    onfocusout={(e) => {
-      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) paused = document.hidden;
-    }}
+    onpointerenter={(e) => pause.pointerEnter(e.pointerType)}
+    onpointerleave={(e) => pause.pointerLeave(e.pointerType)}
+    onfocusin={(e) => pause.focusIn((e.target as Element).matches(":focus-visible"))}
+    onfocusout={(e) => pause.focusOut(!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null))}
   >
     {#if isMobile && current.background}
       <!-- The artwork's colours, blurred, glow behind the card (static: drawn once per slide). -->
@@ -161,9 +170,14 @@
           {#if description}<p class="desc">{description}</p>{/if}
           <div class="actions">
             <a class="btn primary" href={href(current)}><Icon name="tplay" size={18} fill />{t("action.watch")}</a>
-            <button class="btn glass" onclick={() => toggleSaved(current)}>
-              <Icon name={saved[current.id] ? "check" : "plus"} size={18} />
-              {saved[current.id] ? t("action.inLibrary") : t("action.library")}
+            <button
+              class="btn glass"
+              onclick={() => toggleSaved(current)}
+              aria-pressed={library.saved ?? undefined}
+              disabled={library.saved === null && !library.failed}
+            >
+              <Icon name={library.saved ? "check" : "plus"} size={18} />
+              {library.saved ? t("action.inLibrary") : t("action.library")}
             </button>
           </div>
         </div>
@@ -171,7 +185,7 @@
     </div>
 
     {#if items.length > 1}
-      <div class="dots" class:paused>
+      <div class="dots" class:paused={pause.paused}>
         {#each items as m, i (`${m.id}:${i}`)}
           <button
             class:active={i === index}

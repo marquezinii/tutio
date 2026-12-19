@@ -274,7 +274,18 @@ function mockUpdate(): RetOf<"update_status"> {
   };
 }
 
+// `?fail=library_add,setting_set:language` in the first address: those commands fail (a
+// setting only for that key), to see and test how the screens tell a failed save. Read once:
+// moving between pages drops the query.
+const failing = new Set(
+  (typeof location !== "undefined" ? (new URLSearchParams(location.search).get("fail") ?? "") : "").split(",").filter(Boolean),
+);
+
 export async function mockInvoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ? [] : [ArgsOf<K>]): Promise<RetOf<K>> {
+  const key = (args[0] as { key?: unknown } | undefined)?.key;
+  if (failing.has(cmd) || (typeof key === "string" && failing.has(`${cmd}:${key}`))) {
+    throw new Error(`mock_failure: ${cmd}`);
+  }
   const run = handlers[cmd] as (a: ArgsOf<K> | undefined) => Promise<RetOf<K>> | RetOf<K>;
   return run(args[0]);
 }

@@ -80,16 +80,32 @@ export async function loadUi() {
 /**
  * Change some preferences and save them all. When the saved copy hasn't been read yet (the app
  * didn't answer at launch) it is read first, so the change lands on it; nothing is saved while
- * it still can't be read.
+ * it still can't be read. True once saved. Not saved (false) or failed (thrown): the change is
+ * put back, unless a newer change to the same preference was made meanwhile.
  */
-export async function saveUi(patch: Partial<UiPrefs>) {
+export async function saveUi(patch: Partial<UiPrefs>): Promise<boolean> {
   if (!store.settled) {
     const saved = await store.load().catch(() => (store.settled ? {} : null));
     if (saved) adopt(saved);
   }
+  const before: Partial<UiPrefs> = {};
+  for (const k of Object.keys(patch) as (keyof UiPrefs)[]) Object.assign(before, { [k]: ui[k] });
   Object.assign(ui, patch);
   apply();
-  await store.save({ ...ui });
+  const putBack = () => {
+    for (const k of Object.keys(patch) as (keyof UiPrefs)[]) {
+      if (ui[k] === patch[k]) Object.assign(ui, { [k]: before[k] });
+    }
+    apply();
+  };
+  try {
+    if (await store.save({ ...ui })) return true;
+  } catch (e) {
+    putBack();
+    throw e;
+  }
+  putBack();
+  return false;
 }
 
 /** True when motion should be kept to a minimum (system setting or Tutio's own). */

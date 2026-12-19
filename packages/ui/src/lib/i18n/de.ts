@@ -404,6 +404,7 @@ export default {
   "err.main_profile": "Das Hauptprofil kann nicht gelöscht werden: Es verwaltet die Add-ons der Familie.",
   "err.sync_failed": "Die Synchronisierung wurde nicht abgeschlossen. Sie versucht es gleich erneut.",
   "err.sync_full": "Dein Konto hat sein Speicherlimit erreicht, daher bleiben einige Änderungen nur auf diesem Gerät. Entferne aus Bibliothek oder Verlauf, was du nicht mehr brauchst.",
+  "err.sync_server_full": "Die Synchronisierung pausiert: Auf dem Server ist gerade kein Platz mehr. Was du änderst, bleibt auf diesem Gerät und wird hochgeladen, sobald wieder Platz ist.",
   "err.no_pending_update": "Es wartet kein Update auf die Installation.",
   "err.too_many_signups": "Von dieser Verbindung wurden zu viele Konten erstellt. Versuche es in einer Stunde erneut.",
   "common.retry": "Erneut versuchen",
@@ -558,4 +559,9 @@ export default {
   "settings.localizedArt": "Titel und Cover in deiner Sprache",
   "settings.localizedArtHint": "Offizielle Titel, Inhaltsangaben, Poster und Logos von TMDB in der Sprache der App. Ohne offizielle Fassung bleibt das Original.",
   "settings.tmdbNotice": "Dieses Produkt verwendet die TMDB-API, wird aber von TMDB weder unterstützt noch zertifiziert.",
+  "library.saveFailed": "Die Mediathek konnte nicht aktualisiert werden. Versuche es gleich noch einmal.",
+  "home.removeFailed": "Konnte nicht aus „Weiterschauen“ entfernt werden. Versuche es gleich noch einmal.",
+  "settings.notSaved": "Die Änderung konnte nicht gespeichert werden. Versuche es gleich noch einmal.",
+  "settings.languageFailed": "Die Sprache konnte nicht geändert werden. Versuche es gleich noch einmal.",
+  "player.changeFailed": "Der Player hat das nicht übernommen. Versuche es noch einmal.",
 } satisfies Messages;

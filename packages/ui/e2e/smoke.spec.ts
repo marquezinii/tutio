@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 
 // A small, fixed Cinemeta: the mock backend reads its catalogs and titles from there.
 // Posters only, unless `wide`: then the titles also have the artwork the home hero shows.
@@ -43,14 +43,19 @@ async function fixedCinemeta(page: Page, wide = false) {
   });
 }
 
-/** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
-async function openHome(page: Page, wide = false) {
+/** Opens the app with the mock's sample data, past "Who's watching?" when it shows. `fail`:
+ * mock commands that fail (`library_add`, `setting_set:language`…). `touch`: the profile is
+ * picked with a tap, so no mouse is left resting over the page (a phone has none). */
+async function openHome(page: Page, wide = false, fail = "", touch = false) {
   await fixedCinemeta(page, wide);
-  await page.goto("/?seed");
+  await page.goto(fail ? `/?seed&fail=${fail}` : "/?seed");
   const gate = page.getByRole("dialog", { name: "Who's watching?" });
   const card = page.locator("a.card").first();
   await expect(gate.or(card)).toBeVisible();
-  if (await gate.isVisible()) await gate.getByRole("button", { name: /Felipe/ }).click();
+  if (await gate.isVisible()) {
+    const felipe = gate.getByRole("button", { name: /Felipe/ });
+    await (touch ? felipe.tap() : felipe.click());
+  }
   await expect(card).toBeVisible();
 }
 
@@ -110,4 +115,104 @@ test("settings change the subtitle size", async ({ page }) => {
   await page.getByRole("link", { name: "Home" }).first().click();
   await page.getByRole("link", { name: "Settings" }).first().click();
   await expect(page.getByLabel("Subtitle size")).toHaveValue("1.5");
+});
+
+/** Errors the page didn't handle (an unhandled rejection included) while `run` ran. */
+async function pageErrors(page: Page, run: () => Promise<void>) {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await run();
+  return errors;
+}
+
+test("the hero's library button tells when a save fails and goes back", async ({ page }) => {
+  await openHome(page, true, "library_add");
+  const hero = page.getByRole("region", { name: "Featured" });
+  const errors = await pageErrors(page, async () => {
+    await hero.getByRole("button", { name: "Library", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Couldn't update your library" })).toBeVisible();
+  });
+  await expect(hero.getByRole("button", { name: "Library", exact: true })).toHaveAttribute("aria-pressed", "false");
+  expect(errors).toEqual([]);
+});
+
+test("removing a resume card that fails tells the person", async ({ page }) => {
+  await openHome(page, false, "progress_remove");
+  const remove = page.getByRole("button", { name: /^Remove .+ from Continue watching$/ }).first();
+  const errors = await pageErrors(page, async () => {
+    await remove.click();
+    await expect(page.getByRole("status").filter({ hasText: "Couldn't remove it" })).toBeVisible();
+  });
+  expect(errors).toEqual([]);
+});
+
+test("a language that can't be saved is told and the choice goes back", async ({ page }) => {
+  await openHome(page, false, "setting_set:language");
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const select = page.getByLabel("Language", { exact: true });
+  const errors = await pageErrors(page, async () => {
+    await select.selectOption("pt-BR");
+    await expect(page.getByRole("status").filter({ hasText: "Couldn't change the language" })).toBeVisible();
+  });
+  await expect(select).toHaveValue("en");
+  expect(errors).toEqual([]);
+});
+
+test("a home switch that can't be saved is told and flips back", async ({ page }) => {
+  await openHome(page, false, "setting_set:ui");
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const box = page.getByRole("checkbox", { name: /Show Top 10 rows/ });
+  await expect(box).toBeChecked();
+  const errors = await pageErrors(page, async () => {
+    await page.getByText("Show Top 10 rows").click();
+    await expect(page.getByRole("status").filter({ hasText: "Couldn't save that change" })).toBeVisible();
+  });
+  await expect(box).toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+// A removal that fails stops the clearing and says so. Failures were counted as cleared: the
+// same list went round fifty times and "Removed 1000 titles" showed while nothing was removed.
+test("clearing Continue watching that fails says so, not how many went", async ({ page }) => {
+  await openHome(page, false, "progress_remove");
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const row = page.locator(".maint").filter({ hasText: "Clear Continue watching" });
+  await row.getByRole("button", { name: "Clear" }).click();
+  const errors = await pageErrors(page, async () => {
+    await row.getByRole("button", { name: "Press again to clear" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "mock_failure" })).toBeVisible();
+  });
+  await expect(page.getByText(/Removed \d+ titles? from Continue watching/)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// Someone moving through the page with the keyboard keeps the slide they reached.
+test("keyboard focus in the hero holds its slide", async ({ page }) => {
+  await openHome(page, true);
+  await page.mouse.move(640, 715); // off the hero: a resting mouse holds it too
+  const hero = page.getByRole("region", { name: "Featured" });
+  const library = hero.getByRole("button", { name: "Library", exact: true });
+  await expect(library).toBeEnabled();
+  await expect(page.locator(".hero .dots")).not.toHaveClass(/paused/);
+  await hero.getByRole("link", { name: "Watch" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(library).toBeFocused();
+  await expect(page.locator(".hero .dots")).toHaveClass(/paused/);
+});
+
+test.describe("on a phone", () => {
+  const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
+  test.use(phone);
+
+  // A tap focuses the dot and nothing ever blurs it on a phone: rotation must not stop for good.
+  test("the hero keeps rotating after a tap on its dots", async ({ page }) => {
+    await openHome(page, true, "", true);
+    const dots = page.locator(".hero .dots");
+    await expect(dots).not.toHaveClass(/paused/);
+    await dots.getByRole("button").nth(1).tap();
+    await expect(dots.getByRole("button").nth(1)).toHaveAttribute("aria-current", "true");
+    await expect(dots).not.toHaveClass(/paused/);
+    // It moves on by itself (SLIDE_MS is 9 s).
+    await expect(dots.getByRole("button").nth(2)).toHaveAttribute("aria-current", "true", { timeout: 15_000 });
+  });
 });

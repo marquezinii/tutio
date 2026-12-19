@@ -413,6 +413,7 @@ export const en = {
   "err.main_profile": "The main profile can't be deleted: it holds the family's add-ons.",
   "err.sync_failed": "Sync couldn't finish. It will try again shortly.",
   "err.sync_full": "Your account has reached its storage limit, so some changes stay on this device only. Remove what you no longer need from your library or history.",
+  "err.sync_server_full": "Sync is paused: the server is out of space for now. What you change stays on this device and goes up once there's room again.",
   "err.no_pending_update": "There's no update waiting to be installed.",
   "err.too_many_signups": "Too many accounts were created from this connection. Try again in an hour.",
   "common.retry": "Try again",
@@ -567,6 +568,11 @@ export const en = {
   "settings.localizedArt": "Titles and posters in your language",
   "settings.localizedArtHint": "Official titles, synopses, posters and logos from TMDB in the app's language. Without an official version, the original stays.",
   "settings.tmdbNotice": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+  "library.saveFailed": "Couldn't update your library. Try again in a moment.",
+  "home.removeFailed": "Couldn't remove it from Continue watching. Try again in a moment.",
+  "settings.notSaved": "Couldn't save that change. Try again in a moment.",
+  "settings.languageFailed": "Couldn't change the language. Try again in a moment.",
+  "player.changeFailed": "The player didn't take that. Try again.",
 } as const;
 
 export type MessageKey = keyof typeof en;

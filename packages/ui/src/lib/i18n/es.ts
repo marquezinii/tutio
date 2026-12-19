@@ -404,6 +404,7 @@ export default {
   "err.main_profile": "El perfil principal no se puede eliminar: guarda los complementos de la familia.",
   "err.sync_failed": "La sincronización no pudo terminar. Lo volverá a intentar en breve.",
   "err.sync_full": "Tu cuenta llegó a su límite de almacenamiento, así que algunos cambios quedan solo en este dispositivo. Quita de tu biblioteca o historial lo que ya no necesites.",
+  "err.sync_server_full": "La sincronización está en pausa: el servidor se quedó sin espacio por ahora. Lo que cambies queda en este dispositivo y se sube cuando vuelva a haber espacio.",
   "err.no_pending_update": "No hay ninguna actualización pendiente de instalar.",
   "err.too_many_signups": "Se crearon demasiadas cuentas desde esta conexión. Inténtalo de nuevo en una hora.",
   "common.retry": "Reintentar",
@@ -558,4 +559,9 @@ export default {
   "settings.localizedArt": "Títulos y portadas en tu idioma",
   "settings.localizedArtHint": "Títulos, sinopsis, pósteres y logos oficiales de TMDB en el idioma de la app. Sin versión oficial, se mantiene el original.",
   "settings.tmdbNotice": "Este producto usa la API de TMDB, pero TMDB no lo respalda ni lo certifica.",
+  "library.saveFailed": "No se pudo actualizar tu biblioteca. Inténtalo de nuevo en un momento.",
+  "home.removeFailed": "No se pudo quitar de Seguir viendo. Inténtalo de nuevo en un momento.",
+  "settings.notSaved": "No se pudo guardar ese cambio. Inténtalo de nuevo en un momento.",
+  "settings.languageFailed": "No se pudo cambiar el idioma. Inténtalo de nuevo en un momento.",
+  "player.changeFailed": "El reproductor no aceptó el cambio. Inténtalo de nuevo.",
 } satisfies Messages;

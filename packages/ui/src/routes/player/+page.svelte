@@ -16,6 +16,7 @@
   import { nextEpisode } from "$lib/episodes";
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
   import { playerKeyAction } from "$lib/player/keys";
+  import { sendToPlayer } from "$lib/playerSend";
   import { focusIn, menuKey } from "$lib/a11y";
   import { isAndroid, isMobile } from "$lib/platform";
   import Icon from "$lib/components/Icon.svelte";
@@ -500,9 +501,13 @@
   }
 
   function setSpeed(v: number) {
+    const was = speed;
     speed = v;
     menu = null;
-    api.playerSet("speed", v).catch(() => {});
+    // Shown at once; put back (and told) when the player refused it.
+    sendToPlayer(api.playerSet("speed", v), playerFailed, false, () => {
+      if (speed === v) speed = was;
+    });
     flash("speed", `${v}×`);
   }
 
@@ -552,9 +557,13 @@
 
   function changeVolume(delta: number) {
     const v = Math.min(130, Math.max(0, volume + delta));
-    // Ahead of the player's own report, so quick steps add up instead of repeating one value.
+    // Ahead of the player's own report, so quick steps add up instead of repeating one value;
+    // a step that didn't land is taken back (unless a newer one moved it on).
+    const before = volume;
     volume = engine.volume = v;
-    api.playerSet("volume", v);
+    sendToPlayer(api.playerSet("volume", v), playerFailed, true, () => {
+      if (volume === v) volume = engine.volume = before;
+    });
     flash(v === 0 ? "mute" : "volume", `${v}%`);
   }
 
@@ -584,17 +593,29 @@
     goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}${q}`, { replaceState: true });
   }
 
-  const togglePause = () => api.playerCommand("cycle", "pause");
-  const seek = (secs: number) => api.playerCommand("seek", secs, "relative");
+  /** A change the player didn't take, told on the picture (longer than a volume tick's). */
+  function playerFailed(e: unknown) {
+    flash("info", String(e).includes("player_busy") ? errorText(e) : t("player.changeFailed"), 2500);
+  }
+  const command = (...args: (string | number)[]) => sendToPlayer(api.playerCommand(...args), playerFailed);
+  const togglePause = () => command("cycle", "pause");
+  const seek = (secs: number) => command("seek", secs, "relative");
   async function toggleFullscreen() {
-    fullscreen = !(await isFull());
-    await setFull(fullscreen);
+    try {
+      const next = !(await isFull());
+      await setFull(next);
+      fullscreen = next;
+    } catch (e) {
+      playerFailed(e);
+    }
   }
   function setVolume(e: Event) {
-    api.playerSet("volume", Number((e.currentTarget as HTMLInputElement).value));
+    const slider = e.currentTarget as HTMLInputElement;
+    // The slider moved itself: one that didn't land goes back to what the player has.
+    sendToPlayer(api.playerSet("volume", Number(slider.value)), playerFailed, true, () => (slider.value = String(volume)));
   }
   function selectTrack(kind: "aid" | "sid", id: number | "no") {
-    api.playerSet(kind, String(id));
+    sendToPlayer(api.playerSet(kind, String(id)), playerFailed);
     menu = null;
     // Like Netflix: the profile's next titles start the way it left subtitles (off, or on in
     // that language) instead of switching them back on by themselves.
@@ -631,11 +652,12 @@
     const delta = dy / (innerHeight * 0.6);
     if (drag.left) {
       brightness = Math.min(1, Math.max(0.02, drag.base + delta));
-      api.playerSet("brightness", brightness.toFixed(2));
+      sendToPlayer(api.playerSet("brightness", brightness.toFixed(2)), playerFailed, true);
       flash("star", `${Math.round(brightness * 100)}%`);
     } else {
       const v = Math.round(Math.min(100, Math.max(0, drag.base + delta * 100)));
-      api.playerSet("volume", v);
+      // Not ahead of the player here: its own report moves the slider once a step lands.
+      sendToPlayer(api.playerSet("volume", v), playerFailed, true);
       flash(v === 0 ? "mute" : "volume", `${v}%`);
     }
   }
@@ -689,14 +711,14 @@
         seek(action.by);
         break;
       case "jump":
-        api.playerCommand("seek", Math.round(action.fraction * 100), "absolute-percent");
+        command("seek", Math.round(action.fraction * 100), "absolute-percent");
         break;
       case "volume":
         e.preventDefault();
         changeVolume(action.by);
         break;
       case "mute":
-        api.playerCommand("cycle", "mute");
+        command("cycle", "mute");
         flash(muted ? "volume" : "mute", muted ? `${volume}%` : t("player.mute"));
         break;
       case "subtitles":
@@ -861,7 +883,7 @@
     {/if}
 
     <div class="bottom">
-      <Seekbar {time} {duration} {buffered} onseek={(s) => api.playerCommand("seek", s, "absolute")} />
+      <Seekbar {time} {duration} {buffered} onseek={(s) => command("seek", s, "absolute")} />
       <div class="bar">
         <button onclick={() => seek(-step)} aria-label={t("player.rewindN", { n: step })} title={t("player.rewindN", { n: step })}><Icon name="rewind" /></button>
         <button class="play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")}>
@@ -875,7 +897,7 @@
         {/if}
         {#if !isMobile}
         <div class="vol">
-          <button onclick={() => api.playerCommand("cycle", "mute")} aria-label={t("player.mute")}>
+          <button onclick={() => command("cycle", "mute")} aria-label={t("player.mute")}>
             <Icon name={muted || volume === 0 ? "mute" : "volume"} />
           </button>
           <input type="range" min="0" max="130" value={volume} oninput={setVolume} aria-label={t("player.volume")} />
