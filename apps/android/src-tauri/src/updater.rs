@@ -111,13 +111,10 @@ async fn note_corrupt(app: &AppHandle, sha256: &str) {
     }
 }
 
-async fn was_rejected(app: &AppHandle, sha256: &str) -> bool {
-    let Ok(file) = rejected_file(app) else {
-        return false;
-    };
-    tokio::fs::read_to_string(file)
-        .await
-        .is_ok_and(|s| update::is_rejected(&s, sha256))
+async fn was_rejected(app: &AppHandle, sha256: &str) -> Option<&'static str> {
+    let file = rejected_file(app).ok()?;
+    let record = tokio::fs::read_to_string(file).await.ok()?;
+    update::rejected_for(&record, sha256)
 }
 
 /// Kotlin's view: what is staged, this app's versionCode, whether a video is open.
@@ -193,8 +190,8 @@ impl AndroidUpdater {
         };
         let apk = dir.join(update::apk_name(feed.version_code));
         // A build Kotlin refused: not again. Whatever is staged from before still installs.
-        if was_rejected(app, &feed.sha256).await {
-            anyhow::bail!("update_mismatch");
+        if let Some(why) = was_rejected(app, &feed.sha256).await {
+            anyhow::bail!(why);
         }
         if !update::already_downloaded(&apk, &feed.sha256).await {
             // Not in the middle of a film: the download competes with the stream. The
@@ -247,7 +244,9 @@ impl AndroidUpdater {
             tracing::warn!(error = %format!("{e:#}"), "update APK refused");
             tokio::fs::remove_file(&apk).await.ok();
             if let Ok(file) = rejected_file(app) {
-                tokio::fs::write(file, &feed.sha256).await.ok();
+                tokio::fs::write(file, update::rejected_record(&feed.sha256, why))
+                    .await
+                    .ok();
             }
             anyhow::bail!(why);
         }

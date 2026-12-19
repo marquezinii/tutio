@@ -95,9 +95,24 @@ pub fn corrupt_record(sha256: &str, failures: u32) -> String {
     format!("{} {failures}", sha256.trim())
 }
 
-/// Whether the record of the APK Kotlin last refused names this one.
-pub fn is_rejected(record: &str, sha256: &str) -> bool {
-    record.trim().eq_ignore_ascii_case(sha256.trim())
+/// The record of the APK Kotlin last refused, and why (`rejection`'s code).
+pub fn rejected_record(sha256: &str, why: &str) -> String {
+    format!("{} {why}", sha256.trim())
+}
+
+/// Why Kotlin refused this APK, when the record names it. Records from before the reason was
+/// kept (the hash alone) read as a mismatch.
+pub fn rejected_for(record: &str, sha256: &str) -> Option<&'static str> {
+    let mut words = record.split_whitespace();
+    if !words.next()?.eq_ignore_ascii_case(sha256.trim()) {
+        return None;
+    }
+    Some(
+        words
+            .next()
+            .and_then(rejection)
+            .unwrap_or("update_mismatch"),
+    )
 }
 
 /// Kotlin's reason for refusing an APK, found in its error, as the page shows it. Anything else
@@ -963,11 +978,25 @@ mod tests {
         assert_eq!(corrupt_failures(SHA, SHA), 0);
     }
 
+    /// A refusal is remembered with its reason: the next check says why again (a phone too old,
+    /// another key), not "not the announced version" for all of them. Records from before the
+    /// reason was kept read as a mismatch.
     #[test]
-    fn a_refused_apk_is_known_by_its_hash() {
-        assert!(is_rejected(&format!("{SHA}\n"), &SHA.to_uppercase()));
-        assert!(!is_rejected("", SHA));
-        assert!(!is_rejected(&"cd".repeat(32), SHA));
+    fn a_refused_apk_keeps_its_reason() {
+        for why in ["update_signature", "update_mismatch", "update_device"] {
+            let record = rejected_record(SHA, why);
+            assert_eq!(rejected_for(&record, &SHA.to_uppercase()), Some(why));
+            assert_eq!(rejected_for(&record, &"cd".repeat(32)), None);
+        }
+        assert_eq!(
+            rejected_for(&format!("{SHA}\n"), SHA),
+            Some("update_mismatch")
+        );
+        assert_eq!(
+            rejected_for(&format!("{SHA} junk"), SHA),
+            Some("update_mismatch")
+        );
+        assert_eq!(rejected_for("", SHA), None);
     }
 
     #[test]
