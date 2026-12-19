@@ -704,7 +704,15 @@ object Updates {
         .putLong("committedCode", p.getLong("code", 0))
         .putLong("committedAt", SystemClock.elapsedRealtime())
         .commit()
-      session.commit(PendingIntent.getBroadcast(ctx, id, done, flags).intentSender)
+      try {
+        session.commit(PendingIntent.getBroadcast(ctx, id, done, flags).intentSender)
+      } catch (e: Exception) {
+        // Never committed: nothing is installing, so nothing may wait for it (the next install
+        // and "Install now" would be skipped for COMMIT_GRACE_MS). The caller reports the failure.
+        p.edit().remove("committedAt").commit()
+        runCatching { session.abandon() }
+        throw e
+      }
     }
   }
 
