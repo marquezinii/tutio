@@ -562,6 +562,7 @@ export const en = {
   "settings.showTop10": "Show Top 10 rows",
   "settings.showTop10Hint": "The ten most popular movies and series, ranked.",
   "detail.trailerFailed": "Couldn't open the trailer.",
+  "detail.libraryReadFailed": "Couldn't read your library. Press Library to try again.",
   "settings.localizedArt": "Titles and posters in your language",
   "settings.localizedArtHint": "Official titles, synopses, posters and logos from TMDB in the app's language. Without an official version, the original stays.",
   "settings.tmdbNotice": "This product uses the TMDB API but is not endorsed or certified by TMDB.",

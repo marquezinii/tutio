@@ -553,6 +553,7 @@ export default {
   "settings.showTop10": "Mostrar filas Top 10",
   "settings.showTop10Hint": "Las diez películas y series más populares, en orden.",
   "detail.trailerFailed": "No se pudo abrir el tráiler.",
+  "detail.libraryReadFailed": "No se pudo leer tu biblioteca. Pulsa Biblioteca para intentarlo de nuevo.",
   "settings.localizedArt": "Títulos y portadas en tu idioma",
   "settings.localizedArtHint": "Títulos, sinopsis, pósteres y logos oficiales de TMDB en el idioma de la app. Sin versión oficial, se mantiene el original.",
   "settings.tmdbNotice": "Este producto usa la API de TMDB, pero TMDB no lo respalda ni lo certifica.",

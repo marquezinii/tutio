@@ -8,12 +8,14 @@
   import { calm } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { api } from "$lib/api";
+  import { api, listen } from "$lib/api";
+  import { LibraryButton } from "$lib/libraryButton.svelte";
+  import { saveMarks } from "$lib/marks";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { formatTime, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
   import { untrack } from "svelte";
-  import type { DiscoverCatalog, LibraryItem, Meta, Progress, Stream, Video, WatchedItem } from "$lib/types";
+  import type { DiscoverCatalog, Meta, Progress, Stream, Video, WatchedItem } from "$lib/types";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -24,7 +26,18 @@
   let selected = $state<Video | null>(null);
   let groups = $state<{ addon: string; addonUrl?: string; streams: Stream[]; error?: string }[]>([]);
   let loadingStreams = $state(false);
-  let inLibrary = $state(false);
+  // In the library or not, per title: unknown (button disabled) until the library answers.
+  const library = new LibraryButton(
+    { list: () => api.library(), add: (m) => api.addToLibrary(m), remove: (id) => api.removeFromLibrary(id) },
+    () => notify(t("detail.libraryReadFailed")),
+  );
+  // Another device changed the library: the button follows.
+  $effect(() => {
+    const off = listen("sync-changed", () => library.refresh());
+    return () => {
+      off.then((f) => f());
+    };
+  });
   let bgLoaded = $state(false);
   let logoFailed = $state(false);
   let sourcesEl = $state<HTMLElement | null>(null);
@@ -81,6 +94,9 @@
 
   // Bumped on every request so late answers for a previous episode/title are dropped.
   let streamSeq = 0;
+  // Bumped when the title changes: a seen mark that fails to save for the previous one
+  // mustn't touch this one's marks.
+  let titleSeq = 0;
 
   $effect(() => {
     const [t, i] = [type, id];
@@ -95,6 +111,7 @@
     bgLoaded = false;
     logoFailed = false;
     streamSeq++;
+    titleSeq++;
     loadingStreams = false;
     seasonPicked = false;
     earlier = [];
@@ -113,12 +130,7 @@
         if (!stale) error = String(e);
         return false;
       });
-    api
-      .library()
-      .then((l: LibraryItem[]) => {
-        if (!stale) inLibrary = l.some((x) => x.metaId === i);
-      })
-      .catch(() => {});
+    library.open(i);
     seen = new Set();
     const seenLoad = api
       .watchedFor(i)
@@ -218,13 +230,18 @@
     await saveSeen([{ itemId, metaId: meta.id, metaType: meta.type, name }], on, prev);
   }
 
-  /** Saves seen marks; if that fails, the screen goes back to what is really saved. */
+  /** Saves seen marks; if that fails, those marks go back to what is really saved (only
+   * those: another mark made meanwhile stays), unless the page moved on to another title. */
   async function saveSeen(items: WatchedItem[], on: boolean, prev: Set<string>) {
+    const title = titleSeq;
+    const screen = {
+      current: () => title === titleSeq,
+      get: () => seen,
+      set: (marks: Set<string>) => ((seen = marks), (earlier = [])),
+    };
     try {
-      await api.setWatched(items, on);
+      await saveMarks(() => api.setWatched(items, on), items.map((x) => x.itemId), prev, screen);
     } catch (e) {
-      seen = prev;
-      earlier = [];
       notify(errorText(e));
     }
   }
@@ -262,23 +279,18 @@
     );
   }
 
-  // The button flips at once and goes back if the call fails. Clicks while a call is out are
-  // ignored, so a double click can't send add and remove in a race.
-  let savingLibrary = false;
+  // The button flips at once and goes back if the save fails (lib/libraryButton.svelte.ts).
+  // While the library couldn't be read, a click asks again instead.
   async function toggleLibrary() {
-    if (!meta || savingLibrary) return;
-    savingLibrary = true;
-    const m = meta;
-    const next = !inLibrary;
-    inLibrary = next;
+    if (!meta) return;
+    if (library.saved === null) {
+      if (library.failed) library.refresh();
+      return;
+    }
     try {
-      await (next ? api.addToLibrary(m) : api.removeFromLibrary(m.id));
+      await library.toggle(meta);
     } catch (e) {
-      // Not if the page moved on to another title meanwhile.
-      if (meta?.id === m.id) inLibrary = !next;
       notify(errorText(e));
-    } finally {
-      savingLibrary = false;
     }
   }
 
@@ -421,9 +433,14 @@
           </div>
           <!-- Desktop: more pill buttons in the same line. Phone: icon-over-label tiles. -->
           <div class="more-acts">
-            <button class="btn glass" onclick={toggleLibrary} aria-pressed={inLibrary}>
-              <Icon name={inLibrary ? "check" : "plus"} size={18} />
-              <span>{inLibrary ? t("action.inLibrary") : t("action.library")}</span>
+            <button
+              class="btn glass"
+              onclick={toggleLibrary}
+              aria-pressed={library.saved ?? undefined}
+              disabled={library.saved === null && !library.failed}
+            >
+              <Icon name={library.saved ? "check" : "plus"} size={18} />
+              <span>{library.saved ? t("action.inLibrary") : t("action.library")}</span>
             </button>
             {#if !isSeries}
               <button class="btn glass" onclick={() => toggleSeen(meta!.id, meta!.name)} aria-pressed={seen.has(meta.id)}>

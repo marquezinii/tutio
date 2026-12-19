@@ -1,0 +1,172 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LibraryButton } from "./libraryButton.svelte";
+import type { LibraryItem, MetaPreview } from "./types";
+
+/** A promise the test settles by hand. */
+function later<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
+}
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const item = (metaId: string) => ({ metaId, metaType: "movie", name: metaId, addedAt: 1 }) as LibraryItem;
+const title = (id: string): MetaPreview => ({ id, type: "movie", name: id, genres: [] });
+
+let reads: ReturnType<typeof later<LibraryItem[]>>[];
+let saves: ReturnType<typeof later<void>>[];
+const list = vi.fn(() => {
+  const r = later<LibraryItem[]>();
+  reads.push(r);
+  return r.promise;
+});
+const add = vi.fn((_m: MetaPreview) => {
+  const s = later<void>();
+  saves.push(s);
+  return s.promise;
+});
+const remove = vi.fn((_id: string) => {
+  const s = later<void>();
+  saves.push(s);
+  return s.promise;
+});
+const readFailed = vi.fn();
+const button = () => new LibraryButton({ list, add, remove }, readFailed);
+
+beforeEach(() => {
+  reads = [];
+  saves = [];
+  vi.clearAllMocks();
+});
+
+describe("the title page's library button", () => {
+  it("is_unknown_until_the_library_answers", async () => {
+    const b = button();
+    b.open("A");
+    expect(b.saved).toBeNull();
+    reads[0].resolve([item("A")]);
+    await flush();
+    expect(b.saved).toBe(true);
+  });
+
+  it("a_title_change_forgets_the_previous_titles_state", async () => {
+    const b = button();
+    b.open("A");
+    reads[0].resolve([item("A")]);
+    await flush();
+    expect(b.saved).toBe(true);
+    b.open("B");
+    expect(b.saved).toBeNull();
+  });
+
+  it("a_late_answer_for_an_older_title_is_ignored", async () => {
+    const b = button();
+    b.open("A");
+    b.open("B");
+    reads[0].resolve([item("A"), item("B")]);
+    await flush();
+    expect(b.saved).toBeNull();
+    reads[1].resolve([]);
+    await flush();
+    expect(b.saved).toBe(false);
+  });
+
+  // While the state is unknown a click can't know whether it means add or remove.
+  it("a_click_while_unknown_sends_nothing", async () => {
+    const b = button();
+    b.open("A");
+    await b.toggle(title("A"));
+    expect(add).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(b.saved).toBeNull();
+  });
+
+  // The library is read again (sync landed): the click made before that answer wins.
+  it("a_click_made_before_the_answer_wins_over_the_late_list", async () => {
+    const b = button();
+    b.open("A");
+    reads[0].resolve([]);
+    await flush();
+    b.refresh();
+    const click = b.toggle(title("A"));
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(b.saved).toBe(true);
+    reads[1].resolve([]);
+    await flush();
+    expect(b.saved).toBe(true);
+    saves[0].resolve();
+    await click;
+    expect(b.saved).toBe(true);
+  });
+
+  it("a_failed_save_goes_back_and_is_reported", async () => {
+    const b = button();
+    b.open("A");
+    reads[0].resolve([item("A")]);
+    await flush();
+    const click = b.toggle(title("A"));
+    expect(remove).toHaveBeenCalledWith("A");
+    expect(b.saved).toBe(false);
+    saves[0].reject(new Error("disk full"));
+    await expect(click).rejects.toThrow("disk full");
+    expect(b.saved).toBe(true);
+  });
+
+  // A → B → A: the save made on the first visit failing must not undo what the second read.
+  it("a_failed_save_from_an_earlier_visit_does_not_undo_a_newer_state", async () => {
+    const b = button();
+    b.open("A");
+    reads[0].resolve([]);
+    await flush();
+    const click = b.toggle(title("A"));
+    b.open("B");
+    b.open("A");
+    reads[2].resolve([item("A")]);
+    await flush();
+    expect(b.saved).toBe(true);
+    saves[0].reject(new Error("offline"));
+    await expect(click).rejects.toThrow("offline");
+    expect(b.saved).toBe(true);
+  });
+
+  it("a_save_still_out_for_one_title_does_not_block_the_next", async () => {
+    const b = button();
+    b.open("A");
+    reads[0].resolve([]);
+    await flush();
+    void b.toggle(title("A"));
+    b.open("B");
+    reads[1].resolve([item("B")]);
+    await flush();
+    void b.toggle(title("B"));
+    expect(remove).toHaveBeenCalledWith("B");
+    expect(b.saved).toBe(false);
+  });
+
+  it("a_double_click_sends_one_save", async () => {
+    const b = button();
+    b.open("A");
+    reads[0].resolve([]);
+    await flush();
+    void b.toggle(title("A"));
+    void b.toggle(title("A"));
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+    expect(b.saved).toBe(true);
+  });
+
+  it("a_failed_read_is_reported_and_can_be_asked_again", async () => {
+    const b = button();
+    b.open("A");
+    reads[0].reject(new Error("store locked"));
+    await flush();
+    expect(b.saved).toBeNull();
+    expect(b.failed).toBe(true);
+    expect(readFailed).toHaveBeenCalledTimes(1);
+    b.refresh();
+    expect(b.failed).toBe(false);
+    reads[1].resolve([item("A")]);
+    await flush();
+    expect(b.saved).toBe(true);
+  });
+});
