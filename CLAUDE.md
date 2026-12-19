@@ -34,6 +34,10 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
   the local stack (`pnpm supabase start`) when sync or `supabase/` changes, with
   `TUTIO_LIVE_URL`, `TUTIO_LIVE_KEY`, `TUTIO_LIVE_MAIL` and `TUTIO_LIVE_SECRET_KEY` taken from
   `pnpm supabase status -o env` (the secret key lets a full run get past the sign-up limits).
+  `crates/tutio-player/tests/real_mpv.rs` drives the shipped libmpv (Windows only).
+- Android: the Kotlin plugins' Android-free rules live in `Rules.kt`, tested on the JVM with
+  `gradlew.bat :app:testUniversalDebugUnitTest` in `apps/android/src-tauri/gen/android`
+  (PowerShell). The emulator smoke flow is `apps/android/maestro/smoke.yaml` (local only).
 - Toolchains are pinned, here and in CI: Rust in `rust-toolchain.toml` (Dependabot bumps it),
   Node in `.node-version`, pnpm in `package.json` (`packageManager`), the Supabase CLI and
   wrangler in the root `package.json` scripts. Change a version there, nowhere else; a new

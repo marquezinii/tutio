@@ -14,7 +14,7 @@ então a maioria das mudanças mexe numa pasta só. Esta página diz qual.
 | Streaming de torrent | `crates/tutio-stream` | `cargo test -p tutio-stream` |
 | Comandos que a interface chama, estado do app, sync em segundo plano | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
 | Algo só do Windows (vídeo com libmpv, atualizador, instalador, janela) | `apps/desktop` | `pnpm dev` |
-| Algo só do Android (vídeo com Media3, barras do sistema, botão voltar) | `apps/android` | `pnpm android:dev` |
+| Algo só do Android (vídeo com Media3, barras do sistema, botão voltar) | `apps/android` | `pnpm android:dev`, `cargo test -p tutio-android`, `gradlew :app:testUniversalDebugUnitTest` (em `src-tauri/gen/android`) |
 | TVs | `apps/tv` (ainda não começou: abra uma issue antes) | |
 | tutio.online | `site` | `node site/build.mjs` |
 

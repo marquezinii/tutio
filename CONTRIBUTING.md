@@ -14,7 +14,7 @@ changes touch a single folder. This page tells you which one.
 | Torrent streaming | `crates/tutio-stream` | `cargo test -p tutio-stream` |
 | Commands the UI calls, app state, background sync | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
 | Something only on Windows (video with libmpv, updater, installer, window) | `apps/desktop` | `pnpm dev` |
-| Something only on Android (video with Media3, system bars, back button) | `apps/android` | `pnpm android:dev` |
+| Something only on Android (video with Media3, system bars, back button) | `apps/android` | `pnpm android:dev`, `cargo test -p tutio-android`, `gradlew :app:testUniversalDebugUnitTest` (in `src-tauri/gen/android`) |
 | TVs | `apps/tv` (not started: open an issue first) | |
 | tutio.online | `site` | `node site/build.mjs` |
 

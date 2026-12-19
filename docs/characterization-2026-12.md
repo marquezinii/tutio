@@ -7,22 +7,25 @@ catalog selection, profiles), integrations (add-on HTTP, TMDB ids, GitHub feeds)
 error paths. Behaviour that looked wrong was **not** pinned: it was first written as a skipped
 test asserting the correct behaviour, then fixed in a commit of its own (*Bugs found*).
 
-Production code changed only for those two fixes and one behaviour-preserving extraction
-(`restorable_setting` in `crates/tutio-shell/src/commands/backup.rs`, pulled out of the
-`backup_import` command so the rule can be tested). Tests reach code that can't run on its own
+Production code changed only for those two fixes and three behaviour-preserving extractions
+that let a test reach a rule: `restorable_setting` (out of the `backup_import` command), the
+Android updater's record and refusal rules (out of `updater.rs`, which only compiles for Android,
+into `update.rs`), and the Kotlin plugins' Android-free rules (into `Rules.kt`). Tests reach code that can't run on its own
 through seams that stay out of production: `AppState::for_tests` (`#[cfg(test)]`), wiremock
-backends, a copied tree for the release scripts, and a resolve hook plus a fake `Deno` for the
-sign-up function.
+backends, a copied tree for the release scripts, a resolve hook plus a fake `Deno` for the
+sign-up function, and Media3's language normalizer passed to `baseLang` (it needs Android).
 
 ## Suites, before and after
 
 | Suite | Before | After |
 |---|---|---|
-| `cargo test --workspace` | 203 passed, 10 ignored | 263 passed, 10 ignored |
+| `cargo test --workspace` | 203 passed, 10 ignored | 273 passed, 10 ignored |
 | `pnpm test:ui` (Vitest) | 62 passed (15 files) | 104 passed (20 files) |
 | `node --test "scripts/*.test.mjs"` | 37 passed | 64 passed |
 | `pnpm --filter @tutio/ui e2e` (Playwright) | 3 passed | 3 passed |
 | `pnpm check` | 0 errors | 0 errors |
+| `gradlew :app:testUniversalDebugUnitTest` (Kotlin, JVM) | no tests | 9 passed |
+| `apps/android/maestro/smoke.yaml` on the `tutio_phone` emulator | failed (no welcome screen step) | passed, fresh install and returning |
 | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` | clean | clean |
 
 Also run once against the local Supabase stack (`pnpm supabase start`):
@@ -32,6 +35,11 @@ brought the sign-up function back.) The tenth ignored test,
 `tmdb::live_home_alone_in_brazilian_portuguese`, asks the real TMDB and needs
 `TUTIO_TMDB_TOKEN`, which only exists as a GitHub secret; the TMDB client has 13 tests against a
 fake server.
+
+The Maestro flow had gone stale: a fresh install now opens on a welcome screen, which the flow
+didn't know. It now taps "Get started" when that screen shows, and passed both from cleared data
+and with the app already set up, on a debug APK built from this round's code (launch, home,
+search, a title, Watch, the player screen; no crash in logcat).
 
 ## What is now pinned
 
@@ -56,6 +64,9 @@ fake server.
 | UI ↔ backend | `packages/ui/src/lib/api.test.ts` | Arguments each command gets (mpv yes/no, whole non-negative ms, nulls for missing values, the app's language on sign-in), updates held before opening a link, unset preferences read as `{}`, cached pages forgotten after add-on changes and imports |
 | Profiles | `packages/ui/src/lib/session.test.ts` | Avatars drawn for profiles without one, a lone profile counts as chosen, a failed switch reloads, rethrows and keeps the current profile |
 | Player prefs | `packages/ui/src/lib/playerPrefs.test.ts` | Defaults the backend assumes, saved values over defaults, nothing saved while unreadable by the app, bad JSON may be replaced |
+| libmpv | `crates/tutio-player/tests/real_mpv.rs` (the shipped libmpv, null outputs, Windows) | A file loads and reports its length, ends with keep-open, pause and seek arrive as property changes, resuming only past one second, a file that can't open ends with an error, mpv errors name the command, the last handle shuts mpv down |
+| Android updater | `apps/android/src-tauri/src/update.rs` | Failed downloads counted per APK (another APK's record counts as none), a refused APK known by its hash, only Kotlin's verdicts on the file are refusals, the installed build from Android then the version name |
+| Android plugins | `Rules.kt` → `app/src/test/.../RulesTest.kt` (JVM) | Languages compared by their base (`pob`/`pb` are Portuguese), stream types named in a segment or query, subtitle types by ending (SubRip by default), language lists; quiet installs: holds of at most 30 min where the later end counts, three failures rest a day, a tap waited for a day, Android's final answers, a commit still installing for 2 min |
 | Avatars, tracks, genres, texts | `avatars.test.ts`, `langs.test.ts`, `i18n/i18n.test.ts` | The uid → avatar draw (same on every device), the shipped set, the small-picture boundary; track language names and labels; genre labels; backend error codes as sentences; "just now"/minute/hour/day boundaries; dates with a real time follow the local zone |
 
 ## Regression proof
@@ -65,7 +76,7 @@ assertion (a compile error doesn't count), then the file is restored. The driver
 throwaway script, not in the repository) applied each one, ran only the tests named, and
 restored the file; `git status` was clean afterwards.
 
-**54 of 54 mutations caught.**
+**72 of 72 mutations caught** (M64–M72 in Kotlin, by a separate driver that runs Gradle).
 
 | # | Where | Bug put in | Failing test |
 |---|---|---|---|
@@ -123,12 +134,34 @@ restored the file; `git status` was clean afterwards.
 | M52 | `tutio-signup` | A taken address told apart | `a_taken_address_gets_the_same_answer_and_no_email` |
 | M53 | `tutio-signup` | `finish` accepts old sessions | `finish_refuses_everything_else` |
 | M54 | `tutio-stream` | A cut stream keeps serving (both `token.cancelled()` branches removed) | `a_cut_stream_ends_and_a_dropped_one_frees_its_place` |
+| M55 | `tutio-player` | Resumes from under a second | `a_resume_point_starts_playback_there_and_a_short_one_starts_at_zero` |
+| M56 | `tutio-player` | Dropping the player leaves mpv running | `dropping_the_last_handle_shuts_mpv_down` |
+| M57 | `tutio-player` (`ffi.rs`) | A failed file carries no error text | `a_file_that_cannot_open_ends_with_an_error` |
+| M58 | `tutio-player` | The last frame isn't kept at the end (`keep-open=no`) | `a_file_loads_reports_its_length_and_ends` |
+| M59 | `tutio-player` | Pause observed as text | `pausing_and_seeking_are_reported_as_property_changes` |
+| M60 | android `update.rs` | Another APK's failures counted | `failed_downloads_are_counted_per_apk` |
+| M61 | android `update.rs` | The refused hash compared exactly (case, newline) | `a_refused_apk_is_known_by_its_hash` |
+| M62 | android `update.rs` | A refusal wrapped by the plugin call goes unread | `only_kotlins_verdicts_on_the_file_are_refusals` |
+| M63 | android `update.rs` | No fallback to the version name | `the_installed_build_comes_from_android_then_the_version_name` |
+| M64 | `Rules.kt` | `pob`/`pb` not Portuguese | `languages_are_compared_by_their_base` |
+| M65 | `Rules.kt` | `pt_BR` not reduced | `languages_are_compared_by_their_base` |
+| M66 | `Rules.kt` | Folder names taken as stream types | `a_link_names_its_stream_type_in_a_segment_or_a_query` |
+| M67 | `Rules.kt` | `.xml` subtitles read as SubRip | `subtitles_are_typed_by_their_ending_and_default_to_subrip` |
+| M68 | `Rules.kt` | A stale hold (after a restart) still holds | `a_hold_lasts_at_most_half_an_hour_and_the_later_end_counts` |
+| M69 | `Rules.kt` | A second reason cuts the first hold short | `a_hold_lasts_at_most_half_an_hour_and_the_later_end_counts` |
+| M70 | `Rules.kt` | Rest only after four failures | `three_quiet_failures_rest_for_a_day` |
+| M71 | `Rules.kt` | A tap waited for forever | `a_tap_asked_for_is_waited_for_a_day` |
+| M72 | `Rules.kt` | An install from before a restart still blocks | `a_commit_is_still_installing_for_two_minutes` |
 
 The first version of `a_cut_stream_ends_and_a_dropped_one_frees_its_place` also capped how
 much arrives after the cut; it passed on Windows and failed on Linux CI (7 chunks instead of at
 most 5). The cap was a guess of the test, not a promise of the code: the serving task's
 `select!` picks among ready branches at random, so a player that keeps reading may get a few more
 chunks. The test now asserts only what the code promises, that the body ends.
+
+The first `real_mpv.rs` pinned the first length mpv reported; for a generated clip that is an
+estimate refined while it is read (1.6, 2.4, 2.9 s), so it failed on a second run. The test now
+waits for the reported length to reach the clip's, and passed 8 runs in a row.
 
 ## Bugs found (fixed)
 
@@ -163,19 +196,20 @@ with the test turned on (red before the fix, green after).
 
 ## Not covered, and why
 
-Everything critical that runs on a PC is now covered; what is left can't run here or in CI:
+What is left is glue that only runs inside a real app, and it is exercised end to end rather
+than by unit tests:
 
-- `apps/android/src-tauri/src/updater.rs`, `files.rs`, `player.rs`: only compile for Android
-  (`#[cfg(target_os = "android")]`), so a test there would never run on a PC or in CI. The
-  decisions they rely on live in `update.rs`, which has 23 tests.
-- Kotlin plugins (`PlayerPlugin`, `UpdatePlugin`, `FilesPlugin`): the repository has no JVM test
-  harness; adding one is a separate decision.
-- `crates/tutio-player` (libmpv FFI): needs a real player and a window.
-- Supabase SQL (migrations, row caps, the throttle function): exercised end to end by
-  `tests/live_sync.rs` against the local stack, run in this round (see above); not in CI.
+- `apps/android/src-tauri/src/updater.rs`, `files.rs`, `player.rs` and the Kotlin plugins' calls
+  into Android (preferences, the package installer, Media3, the system bars): their rules moved
+  to `update.rs` and `Rules.kt` and are tested; the glue runs in the Maestro flow on the
+  emulator (local, not in CI). The self-update install itself needs two signed builds; its recipe
+  is in the maintainer's Android notes.
 - The Tauri commands themselves (`commands/sync.rs`, `backup_import`, …) need a running Tauri app;
   the rules inside them are tested through `AppState::for_tests`, `restorable_setting` and the
   core functions they call.
+- Supabase SQL (migrations, row caps, the throttle function): `tests/live_sync.rs` against the
+  local stack, run in this round; not in CI (it needs Docker).
+- `tmdb::live_home_alone_in_brazilian_portuguese` needs the TMDB token (a GitHub secret).
 - Svelte pages and components: covered by the Playwright smoke flows; their logic sits in the
   `lib` modules tested above.
 
@@ -183,3 +217,6 @@ Everything critical that runs on a PC is now covered; what is left can't run her
 
 - CI runs the Node tests when `supabase/functions/**` changes (`.github/workflows/ci.yml`,
   `tooling` filter), so `signup-function.test.mjs` runs when the function does.
+- CI's Android job runs the Kotlin unit tests; CI's Windows job already runs `real_mpv.rs` (it
+  fetches libmpv).
+- `CONTRIBUTING.md` (both languages) and `CLAUDE.md` list the new checks.

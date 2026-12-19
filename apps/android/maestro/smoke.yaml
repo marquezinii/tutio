@@ -7,8 +7,14 @@ appId: app.tutio.android
 - launchApp:
     stopApp: true
 - extendedWaitUntil:
-    visible: "Who's watching\\?|Home"
+    visible: "Who's watching\\?|Home|Get started"
     timeout: 20000
+# A fresh install (or cleared data) opens on the welcome screen.
+- runFlow:
+    when:
+      visible: "Get started"
+    commands:
+      - tapOn: "Get started"
 # Several profiles: pick the first one.
 - runFlow:
     when:
