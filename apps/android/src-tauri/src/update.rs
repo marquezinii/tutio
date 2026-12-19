@@ -12,9 +12,14 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// Published by the release workflow (`scripts/android-feed.mjs`).
-pub const FEED_URL: &str =
-    "https://github.com/marquezinii/tutio/releases/latest/download/latest-android.json";
+/// Published by the release workflow (`scripts/android-feed.mjs`) next to each GitHub release,
+/// and relayed by tutio.online, which is asked first (as the desktop app does): it counts how
+/// many installs ask each day, by platform only. GitHub stays the fallback, so an outage of
+/// the site never stops an update.
+pub const FEED_URLS: [&str; 2] = [
+    "https://tutio.online/latest-android.json",
+    "https://github.com/marquezinii/tutio/releases/latest/download/latest-android.json",
+];
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -262,6 +267,19 @@ pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Feed> 
     let feed = serde_json::from_slice::<Feed>(&body).context("update feed unreadable")?;
     validate(&feed).context("update feed invalid")?;
     Ok(feed)
+}
+
+/// The first good feed among `urls`, asked in order. Each must pass [`fetch`]'s checks; the
+/// error, when none does, names every address and why it failed.
+pub async fn fetch_first(client: &reqwest::Client, urls: &[String]) -> anyhow::Result<Feed> {
+    let mut failures = Vec::new();
+    for url in urls {
+        match fetch(client, url).await {
+            Ok(feed) => return Ok(feed),
+            Err(e) => failures.push(format!("{url}: {e:#}")),
+        }
+    }
+    bail!("no update feed answered ({})", failures.join("; "))
 }
 
 /// Downloads `url` to `dest`, reporting `(downloaded, total)`, and checks its SHA-256.
@@ -533,6 +551,70 @@ mod tests {
         .unwrap();
         assert_eq!(got.version_code, 1_016_000);
         assert_eq!(got.notes.as_deref(), Some("n"));
+    }
+
+    fn feed_body(code: u64) -> String {
+        format!(
+            r#"{{"version":"1.{code}.2026","versionCode":{code},"url":"https://e.invalid/t.apk","sha256":"{}"}}"#,
+            "ab".repeat(32)
+        )
+    }
+
+    async fn serving(status: u16, body: &str) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn first_feed_wins() {
+        let first = serving(200, &feed_body(1_016_001)).await;
+        let second = serving(200, &feed_body(1_016_002)).await;
+        let got = fetch_first(&reqwest::Client::new(), &[first.uri(), second.uri()])
+            .await
+            .unwrap();
+        assert_eq!(got.version_code, 1_016_001);
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_github_when_first_feed_fails() {
+        let github = serving(200, &feed_body(1_016_002)).await;
+        for (status, body) in [
+            (502, "Feed unavailable"),
+            (200, "<html>wifi login</html>"),
+            (200, "{\"version\":"),
+        ] {
+            let site = serving(status, body).await;
+            let got = fetch_first(&reqwest::Client::new(), &[site.uri(), github.uri()])
+                .await
+                .unwrap();
+            assert_eq!(got.version_code, 1_016_002, "after {status} {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn all_feeds_failing_is_an_error() {
+        let a = serving(404, "").await;
+        let b = serving(404, "").await;
+        let err = fetch_first(&reqwest::Client::new(), &[a.uri(), b.uri()])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(&a.uri()) && err.contains(&b.uri()), "{err}");
+    }
+
+    #[test]
+    fn feed_urls_are_ours() {
+        assert!(FEED_URLS[0].starts_with("https://tutio.online/"));
+        assert!(FEED_URLS[1].starts_with("https://github.com/marquezinii/tutio/"));
+        assert!(
+            FEED_URLS
+                .iter()
+                .all(|u| u.ends_with("/latest-android.json"))
+        );
     }
 
     #[tokio::test]

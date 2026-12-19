@@ -51,8 +51,9 @@ async fn kotlin_within(
 /// versionCode) on a worker that may be writing an install session at the same time.
 const STAGE_LIMIT: Duration = Duration::from_secs(60);
 
-/// The release feed. Debug builds may point at a test feed with the `update.feed` setting.
-fn feed_url(app: &AppHandle) -> String {
+/// The release feeds, tried in order. Debug builds may point at a test feed with the
+/// `update.feed` setting, which is then the only one.
+fn feed_urls(app: &AppHandle) -> Vec<String> {
     if cfg!(debug_assertions)
         && let Some(state) = app.try_state::<tutio_shell::state::AppState>()
     {
@@ -64,10 +65,10 @@ fn feed_url(app: &AppHandle) -> String {
             .ok()
             .flatten();
         if let Some(url) = custom.filter(|u| !u.is_empty()) {
-            return url;
+            return vec![url];
         }
     }
-    update::FEED_URL.to_owned()
+    update::FEED_URLS.iter().map(|u| (*u).to_owned()).collect()
 }
 
 /// In the app's own data, not its cache: Android may empty the cache at any time, and a
@@ -175,7 +176,7 @@ impl AndroidUpdater {
             .and_then(|s| s.get("freeBytes"))
             .and_then(Value::as_u64);
         let client = http()?;
-        let feed: Feed = update::fetch(client, &feed_url(app))
+        let feed: Feed = update::fetch_first(client, &feed_urls(app))
             .await
             .map_err(|e| anyhow::anyhow!("update_check: {e:#}"))?;
         // APKs left in the cache by the builds before this one.

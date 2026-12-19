@@ -120,8 +120,10 @@ The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/re
 6. **publish**: every feed that didn't ship is copied from the previous release, unchanged,
    then the draft is published and marked *Latest* (refused if a newer release exists).
 
-Why step 6 matters: installed apps poll `releases/latest/download/latest.json` (Windows) and
-`latest-android.json` (Android), and tutio.online's `/download` routes read the same feeds. A release
+Why step 6 matters: installed apps poll `latest.json` (Windows) and `latest-android.json`
+(Android), first through tutio.online (which relays `releases/latest/download/…` and counts
+requests per platform) and then straight from GitHub; tutio.online's `/download` routes read the
+same feeds. A release
 that ships only Android still carries the Windows feed from before, which points at the old
 installer with the old version, so PCs see nothing new and phones update.
 
