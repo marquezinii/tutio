@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -46,6 +47,8 @@ pub struct AppState {
     pub tmdb_gate: tokio::sync::Semaphore,
     /// TMDB failures in a row: past a few, it rests for a few minutes.
     pub tmdb_breaker: Mutex<crate::commands::localize::Breaker>,
+    /// A player build holds `player` (see [`AppState::player_now`]).
+    player_building: AtomicBool,
     cache_dir: PathBuf,
 }
 
@@ -189,6 +192,7 @@ impl AppState {
             tmdb,
             tmdb_gate: tokio::sync::Semaphore::new(crate::commands::localize::PARALLEL),
             tmdb_breaker: Default::default(),
+            player_building: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             new_player,
         };
@@ -391,25 +395,72 @@ impl AppState {
         }
     }
 
-    /// The player is created lazily on first playback.
+    /// The player, created on first use. Waits for a build running elsewhere: for async
+    /// commands. Commands on the main thread use [`Self::player_now`].
     pub fn player(&self, app: &AppHandle) -> anyhow::Result<SharedPlayer> {
-        shared_or_built(&self.player, || (self.new_player)(app))
+        shared_or_built(&self.player, &self.player_building, || {
+            (self.new_player)(app)
+        })
+    }
+
+    /// The player, for sync commands (they run on the main thread): `player_busy` instead of
+    /// waiting while it is being built elsewhere, since building it waits for the main thread.
+    pub fn player_now(&self, app: &AppHandle) -> anyhow::Result<SharedPlayer> {
+        shared_or_built_now(&self.player, &self.player_building, || {
+            (self.new_player)(app)
+        })
     }
 }
 
-/// What `slot` holds, else what `build` makes, kept there. `build` runs without the slot held:
-/// building the player waits for the main thread (the window handle), and the main thread runs
-/// the sync player commands, which take the slot: held, the two waited on each other for ever.
-/// Two builds at once (rare) keep the first one done.
+/// What `slot` holds, else what `build` makes, kept there. Built under the slot, so there is
+/// only ever one (the page sets a property on mount while `play` starts; two builds meant two
+/// mpv instances on the window). `building` says a build holds the slot.
 fn shared_or_built<T: Clone>(
     slot: &Mutex<Option<T>>,
+    building: &AtomicBool,
     build: impl FnOnce() -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    if let Some(p) = slot.lock().unwrap().as_ref() {
+    fill(&mut slot.lock().unwrap(), building, build)
+}
+
+/// As [`shared_or_built`], but never waits for a build held elsewhere (`player_busy`): the
+/// build may be waiting for this very thread. A slot held only for a moment (a clone) is
+/// waited for.
+fn shared_or_built_now<T: Clone>(
+    slot: &Mutex<Option<T>>,
+    building: &AtomicBool,
+    build: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    loop {
+        match slot.try_lock() {
+            Ok(mut held) => return fill(&mut held, building, build),
+            // A builder sets `building` right after taking the slot: seen here, or the slot
+            // comes free.
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if building.load(Ordering::SeqCst) {
+                    anyhow::bail!("player_busy");
+                }
+                std::thread::yield_now();
+            }
+            Err(std::sync::TryLockError::Poisoned(e)) => {
+                return fill(&mut e.into_inner(), building, build);
+            }
+        }
+    }
+}
+
+fn fill<T: Clone>(
+    held: &mut Option<T>,
+    building: &AtomicBool,
+    build: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    if let Some(p) = held.as_ref() {
         return Ok(p.clone());
     }
-    let built = build()?;
-    Ok(slot.lock().unwrap().get_or_insert(built).clone())
+    building.store(true, Ordering::SeqCst);
+    let built = build();
+    building.store(false, Ordering::SeqCst);
+    Ok(held.insert(built?).clone())
 }
 
 /// Device setting saying a stock add-on was offered here. OpenSubtitles keeps the key copies
@@ -446,6 +497,7 @@ impl AppState {
             tmdb: None,
             tmdb_gate: tokio::sync::Semaphore::new(crate::commands::localize::PARALLEL),
             tmdb_breaker: Default::default(),
+            player_building: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             new_player: Box::new(|_| anyhow::bail!("no player in tests")),
         }
@@ -474,32 +526,72 @@ mod tests {
         assert!(state.active_torrent.lock().unwrap().is_none());
     }
 
-    /// The player is built without holding its slot: building it waits for the main thread
-    /// (the window handle), and the main thread runs the sync player commands, which take the
-    /// slot. Holding it meanwhile froze the app for good.
+    /// One player, ever: a second caller while the first builds waits for it and gets the
+    /// same one. (The page sets a property on mount while `play` starts: two builds meant two
+    /// mpv instances on the window, and the one dropped told the page playback had ended.)
     #[test]
-    fn the_player_is_built_without_holding_its_slot() {
+    fn the_player_is_built_once_even_when_asked_twice_at_once() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
         let slot = std::sync::Mutex::new(None::<u32>);
-        let got = super::shared_or_built(&slot, || {
-            assert!(slot.try_lock().is_ok(), "the slot is free while building");
+        let building = AtomicBool::new(false);
+        let builds = AtomicU32::new(0);
+        let build = || {
+            builds.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(50));
             Ok(7)
+        };
+        std::thread::scope(|s| {
+            let a = s.spawn(|| super::shared_or_built(&slot, &building, build).unwrap());
+            let b = s.spawn(|| super::shared_or_built(&slot, &building, build).unwrap());
+            assert_eq!((a.join().unwrap(), b.join().unwrap()), (7, 7));
         });
-        assert_eq!(got.unwrap(), 7);
-        assert_eq!(*slot.lock().unwrap(), Some(7));
-        // Built: the same one comes back, nothing is built again.
-        let again = super::shared_or_built(&slot, || anyhow::bail!("built twice"));
-        assert_eq!(again.unwrap(), 7);
-        // Another thread finished first: its player wins, ours is dropped.
-        let slot = std::sync::Mutex::new(None::<u32>);
-        let got = super::shared_or_built(&slot, || {
-            *slot.lock().unwrap() = Some(1);
-            Ok(2)
-        });
-        assert_eq!(got.unwrap(), 1);
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
         // A failed build leaves the slot empty for the next try.
         let slot = std::sync::Mutex::new(None::<u32>);
-        assert!(super::shared_or_built(&slot, || anyhow::bail!("no libmpv")).is_err());
+        assert!(super::shared_or_built(&slot, &building, || anyhow::bail!("no libmpv")).is_err());
         assert!(slot.lock().unwrap().is_none());
+        assert!(!building.load(Ordering::SeqCst));
+    }
+
+    /// The main thread never waits for a build running elsewhere: building waits for the main
+    /// thread (the window handle), so waiting there froze the app for good. It is told the
+    /// player is busy instead, and builds the player itself when nobody else is.
+    #[test]
+    fn the_main_thread_never_waits_for_a_build_elsewhere() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc;
+        let slot = std::sync::Mutex::new(None::<u32>);
+        let building = AtomicBool::new(false);
+        let (started_tx, started) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+        let (slot_ref, building_ref) = (&slot, &building);
+        std::thread::scope(|s| {
+            let builder = s.spawn(move || {
+                super::shared_or_built(slot_ref, building_ref, move || {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok(1)
+                })
+            });
+            started.recv().unwrap();
+            let now = super::shared_or_built_now(&slot, &building, || Ok(2));
+            assert_eq!(
+                now.unwrap_err().to_string(),
+                "player_busy",
+                "answered without waiting"
+            );
+            release.send(()).unwrap();
+            assert_eq!(builder.join().unwrap().unwrap(), 1);
+        });
+        assert_eq!(
+            super::shared_or_built_now(&slot, &building, || Ok(3)).unwrap(),
+            1
+        );
+        let empty = std::sync::Mutex::new(None::<u32>);
+        assert_eq!(
+            super::shared_or_built_now(&empty, &building, || Ok(4)).unwrap(),
+            4
+        );
     }
 
     /// The main profile: the account's choice when set, else the first profile. Only it may

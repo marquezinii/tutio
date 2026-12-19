@@ -376,6 +376,7 @@ export const en = {
   "start.failed": "Tutio couldn't start",
   "start.failedHelp": "Its data on this device can't be read. Restarting the device may help. If it doesn't, clearing the app's storage in the system settings starts Tutio fresh: what was synced comes back when you sign in, the rest is lost.",
   "err.torrent_busy": "This torrent is still closing from the last play. Try again in a moment.",
+  "err.player_busy": "The player is still starting. Try again in a moment.",
   "err.no_space": "Not enough free space on this device for this source.",
   "player.finding": "Finding the best source…",
   "player.tryingNext": "That source didn't work. Trying another… ({n})",

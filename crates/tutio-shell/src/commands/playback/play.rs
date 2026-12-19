@@ -260,7 +260,12 @@ pub fn player_command(app: AppHandle, state: Shared<'_>, args: Vec<String>) -> C
     if !allowed_command(&args) {
         return Err("player_command_refused".into());
     }
-    state.player(&app).map_err(err)?.command(&args).map_err(err)
+    // A sync command runs on the main thread: never wait there for a build elsewhere.
+    state
+        .player_now(&app)
+        .map_err(err)?
+        .command(&args)
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -269,7 +274,7 @@ pub fn player_set(app: AppHandle, state: Shared<'_>, name: String, value: String
         return Err("player_command_refused".into());
     }
     state
-        .player(&app)
+        .player_now(&app)
         .map_err(err)?
         .set_property(&name, &value)
         .map_err(err)

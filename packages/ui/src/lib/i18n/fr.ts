@@ -367,6 +367,7 @@ export default {
   "start.failed": "Tutio n'a pas pu démarrer",
   "start.failedHelp": "Ses données sur cet appareil sont illisibles. Redémarrer l'appareil peut aider. Sinon, effacer le stockage de l'app dans les réglages du système relance Tutio à zéro : ce qui était synchronisé revient à la connexion, le reste est perdu.",
   "err.torrent_busy": "Ce torrent est encore en train de se fermer depuis la dernière lecture. Réessayez dans un instant.",
+  "err.player_busy": "Le lecteur démarre encore. Réessayez dans un instant.",
   "err.no_space": "Pas assez d'espace libre sur l'appareil pour cette source.",
   "player.finding": "Recherche de la meilleure source…",
   "player.tryingNext": "Cette source n'a pas marché. Essai d'une autre… ({n})",

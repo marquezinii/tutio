@@ -367,6 +367,7 @@ export default {
   "start.failed": "Tutio no pudo abrirse",
   "start.failedHelp": "Sus datos en este dispositivo no se pueden leer. Reiniciar el dispositivo puede ayudar. Si no, borrar el almacenamiento de la app en los ajustes del sistema hace que Tutio empiece de cero: lo sincronizado vuelve al iniciar sesión, el resto se pierde.",
   "err.torrent_busy": "Este torrent todavía se está cerrando de la última vez. Inténtalo de nuevo en un momento.",
+  "err.player_busy": "El reproductor aún se está iniciando. Inténtalo de nuevo en un momento.",
   "err.no_space": "No hay espacio libre suficiente en el dispositivo para esta fuente.",
   "player.finding": "Buscando la mejor fuente…",
   "player.tryingNext": "Esa fuente no funcionó. Probando otra… ({n})",

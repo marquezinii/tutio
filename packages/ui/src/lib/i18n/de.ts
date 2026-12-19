@@ -367,6 +367,7 @@ export default {
   "start.failed": "Tutio konnte nicht starten",
   "start.failedHelp": "Seine Daten auf diesem Gerät lassen sich nicht lesen. Ein Neustart des Geräts kann helfen. Sonst startet Tutio neu, wenn du in den Systemeinstellungen den Speicher der App löschst: Synchronisiertes kommt nach der Anmeldung zurück, der Rest geht verloren.",
   "err.torrent_busy": "Dieser Torrent wird von der letzten Wiedergabe noch geschlossen. Versuch es gleich noch einmal.",
+  "err.player_busy": "Der Player startet noch. Versuche es gleich noch einmal.",
   "err.no_space": "Nicht genug freier Speicher auf dem Gerät für diese Quelle.",
   "player.finding": "Die beste Quelle wird gesucht…",
   "player.tryingNext": "Diese Quelle hat nicht funktioniert. Nächste wird versucht… ({n})",
