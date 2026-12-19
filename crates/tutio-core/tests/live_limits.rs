@@ -365,3 +365,26 @@ async fn one_network_cannot_block_an_address_for_everyone() {
     assert_eq!(from_attacker, 5, "5 an hour per address from one network");
     assert!(victim, "the person's own network still gets a code");
 }
+
+/// The storage check sizes the database's files: it stays out of the API, where any signed-in
+/// person could have the server do it on demand.
+#[tokio::test]
+#[ignore = "talks to the local backend"]
+async fn the_storage_check_is_not_on_the_api() {
+    let Some(local) = local() else { return };
+    let (id, s) = local.account().await;
+    for name in ["tutio_storage_full", "storage_full"] {
+        let status = local
+            .http
+            .post(format!("{}/rest/v1/rpc/{name}", local.cloud.url))
+            .header("apikey", &local.cloud.anon_key)
+            .bearer_auth(&s.access_token)
+            .json(&json!({}))
+            .send()
+            .await
+            .expect("rpc")
+            .status();
+        assert_eq!(status.as_u16(), 404, "{name}");
+    }
+    local.drop_account(&id).await;
+}
