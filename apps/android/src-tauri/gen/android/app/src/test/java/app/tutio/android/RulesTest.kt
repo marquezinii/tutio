@@ -182,6 +182,14 @@ class RulesTest {
     // A parent or employer forbids installing apps: until they don't.
     assertEquals("restricted", r(incompatible, -111))
     assertEquals("restricted", r(incompatible, null, "INSTALL_FAILED_USER_RESTRICTED: User is restricted"))
+    // Messages as an Android 7 emulator (API 24, the app's minSdk) gave them for a session install
+    // (2026-12-19): an APK signed with another key over the installed app, and an arm64-only APK
+    // on an x86_64 phone.
+    assertEquals(
+      "incompatible",
+      r(conflict, null, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package app.tutio.android signatures do not match the previously installed version; ignoring!"),
+    )
+    assertEquals("device", r(incompatible, null, "INSTALL_FAILED_NO_MATCHING_ABIS: Failed to extract native libraries, res=-113"))
     // Not detailed: not taken as final.
     assertEquals("failed", r(incompatible, null))
     assertEquals("failed", r(incompatible, null, "something else"))
