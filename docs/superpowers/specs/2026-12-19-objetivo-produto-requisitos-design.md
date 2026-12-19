@@ -345,7 +345,7 @@ servidor.
 
 | Sinal | Fonte | Meta da fase (até 2027-01-31) |
 |---|---|---|
-| Instalações ativas por dia (pedidos do feed por plataforma) | P-3 | Uma linha de base medida; depois, crescimento mês a mês |
+| Instalações ativas por dia (pedidos do feed por plataforma). Conta verificações, não pessoas: cada abertura do app, a nova checagem a cada 6 h e as checagens manuais somam; a página do site não conta | P-3 | Uma linha de base medida; depois, crescimento mês a mês (comparar tendência, não ler como número de pessoas) |
 | Contas de sync criadas por pessoas de fora | Contagem agregada no Supabase (leitura do dono) | ≥ 5 |
 | Testadores que ainda usam depois de 2 semanas | P-4 (resposta direta) | ≥ 3 de 5 a 10 |
 | Issues ou e-mails de pessoas de fora | GitHub + `contato@` | ≥ 5 |

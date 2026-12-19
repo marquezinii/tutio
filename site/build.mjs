@@ -13,7 +13,7 @@ const INLINE_SCRIPT = `
   const bar = document.querySelector(".top");
   addEventListener("scroll", () => bar.classList.toggle("scrolled", scrollY > 8), { passive: true });
   const v = document.querySelector("[data-version]");
-  if (v) fetch("/latest.json").then((r) => r.json()).then((j) => { v.textContent = v.dataset.version + " " + j.version; }).catch(() => {});
+  if (v) fetch("/latest.json?site").then((r) => r.json()).then((j) => { v.textContent = v.dataset.version + " " + j.version; }).catch(() => {});
 `;
 const SCRIPT_HASH = `sha256-${createHash("sha256").update(INLINE_SCRIPT).digest("base64")}`;
 const SITE = "https://tutio.online";

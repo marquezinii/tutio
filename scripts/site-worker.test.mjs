@@ -243,3 +243,29 @@ test("a failing data point never breaks the feed", async () => {
   assert.equal(res.status, 200);
   assert.equal((await res.json()).version, "1.2.2026");
 });
+
+// The site's own page asks for the feed to show the current version: a visit is not an install.
+test("the site's own version lookup is not counted", async () => {
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1/Tutio.exe`));
+  const { points, env: e } = counting();
+  const res = await getWith("/latest.json?site", e);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).version, "1.2.2026");
+  assert.deepEqual(points, []);
+});
+
+test("the home page asks for the feed as the site, not as an app", async () => {
+  const { readFileSync } = await import("node:fs");
+  const build = readFileSync(new URL("../site/build.mjs", import.meta.url), "utf8");
+  assert.match(build, /fetch\("\/latest\.json\?site"\)/);
+  assert.doesNotMatch(build, /fetch\("\/latest\.json"\)/);
+});
+
+// Request headers (with the client's IP) would otherwise sit in Workers Logs for days,
+// which the privacy policy says is not kept.
+test("workers logs keep no invocation logs", async () => {
+  const { readFileSync } = await import("node:fs");
+  const text = readFileSync(new URL("../site/wrangler.jsonc", import.meta.url), "utf8");
+  const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
+  assert.equal(config.observability?.logs?.invocation_logs, false);
+});

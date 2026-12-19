@@ -15,10 +15,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// Published by the release workflow (`scripts/android-feed.mjs`) next to each GitHub release,
 /// and relayed by tutio.online, which counts how many installs ask each day, by platform only.
 /// Both are asked and the newest feed wins ([`fetch_newest`]): an outage of the site never
-/// stops an update, and an old feed from it never holds one back.
+/// stops an update, and an old feed from it never holds one back. GitHub comes first, so it
+/// also wins a tie: a site feed with the same version but another file can't take its place.
 pub const FEED_URLS: [&str; 2] = [
-    "https://tutio.online/latest-android.json",
     "https://github.com/marquezinii/tutio/releases/latest/download/latest-android.json",
+    "https://tutio.online/latest-android.json",
 ];
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -287,7 +288,8 @@ pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Feed> 
     Ok(feed)
 }
 
-/// The newest good feed among `urls`. All are asked, so a mirror answering with an old feed
+/// The newest good feed among `urls`; on a tie, the one asked first. All are asked, so a
+/// mirror answering with an old feed
 /// (a stale cache, a bug, someone else in control of it) can't hold an update back; each must
 /// pass [`fetch`]'s checks. The error, when none does, names every address and why it failed.
 pub async fn fetch_newest(client: &reqwest::Client, urls: &[String]) -> anyhow::Result<Feed> {
@@ -661,10 +663,27 @@ mod tests {
         assert!(err.contains(&a.uri()) && err.contains(&b.uri()), "{err}");
     }
 
+    // Same versionCode, different file: a mirror's feed must not win a tie over GitHub's, or a
+    // wrong hash there would fail every check while the real update waits.
+    #[tokio::test]
+    async fn on_a_tie_the_first_feed_wins() {
+        let github = serving(200, &feed_body(1_016_002)).await;
+        let other = format!(
+            r#"{{"version":"1.1016002.2026","versionCode":1016002,"url":"https://e.invalid/t.apk","sha256":"{}"}}"#,
+            "cd".repeat(32)
+        );
+        let site = serving(200, &other).await;
+        let got = fetch_newest(&reqwest::Client::new(), &[github.uri(), site.uri()])
+            .await
+            .unwrap();
+        assert_eq!(got.sha256, "ab".repeat(32));
+    }
+
     #[test]
     fn feed_urls_are_ours() {
-        assert!(FEED_URLS[0].starts_with("https://tutio.online/"));
-        assert!(FEED_URLS[1].starts_with("https://github.com/marquezinii/tutio/"));
+        // GitHub first: it is the source of truth and wins ties (see above).
+        assert!(FEED_URLS[0].starts_with("https://github.com/marquezinii/tutio/"));
+        assert!(FEED_URLS[1].starts_with("https://tutio.online/"));
         assert!(
             FEED_URLS
                 .iter()

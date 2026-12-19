@@ -72,7 +72,8 @@ export default {
     if (path === "/latest.json" || path === "/latest-android.json") {
       const res = await feed(ctx, path.slice(1));
       if (!res) return new Response("Feed unavailable", { status: 502 });
-      count(env, path === "/latest-android.json" ? "android" : "windows");
+      // The site's own page asks with "?site" to show the version: a visit, not an install.
+      if (!url.search) count(env, path === "/latest-android.json" ? "android" : "windows");
       const out = new Response(res.body, res);
       out.headers.set("Access-Control-Allow-Origin", "*");
       return out;
