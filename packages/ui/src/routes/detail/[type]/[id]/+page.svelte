@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { errorText, formatDate, locale, t } from "$lib/i18n/index.svelte";
+  import { errorText, errorTextOr, formatDate, locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
   import { trailerLink } from "$lib/trailer";
@@ -139,7 +139,9 @@
     const seenLoad = api
       .watchedFor(i)
       .then((w) => {
-        if (!stale) seen = landSeen(w, seen, touched.ids);
+        if (stale) return;
+        touched.landed(w);
+        seen = landSeen(w, seen, touched.ids);
       })
       .catch(() => {});
     // A series opens on the season where the person is, once both answers are in.
@@ -247,7 +249,9 @@
       set: (marks: Set<string>) => ((seen = marks), (earlier = [])),
     };
     try {
-      await saveMarks(() => api.setWatched(items, on), ids, prev, screen);
+      // Back to what is saved: a read that landed after this change knows it better than
+      // the screen before the change did.
+      await saveMarks(() => api.setWatched(items, on), ids, () => marks.savedBefore(rev, prev), screen);
     } catch (e) {
       // Those marks went back to what is saved: a read still out may set them again.
       marks.release(ids, rev);
@@ -295,7 +299,7 @@
     try {
       await library.press(meta);
     } catch (e) {
-      notify(errorText(e));
+      notify(errorTextOr(e, "library.saveFailed"));
     }
   }
 

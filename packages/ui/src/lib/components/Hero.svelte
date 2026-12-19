@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { locale, t } from "$lib/i18n/index.svelte";
+  import { errorTextOr, locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
   import { api, listen } from "$lib/api";
   import { HeroPause } from "$lib/heroPause.svelte";
@@ -53,6 +53,8 @@
   const library = new LibraryButton(
     { list: () => api.library(), add: (m) => api.addToLibrary(m), remove: (id) => api.removeFromLibrary(id) },
     () => onerror?.(t("detail.libraryReadFailed")),
+    // Read once, not on every slide: the button follows its own clicks and sync.
+    { remember: true },
   );
   const currentId = $derived(current?.id);
   $effect(() => {
@@ -89,8 +91,8 @@
     try {
       await library.press(m);
       if (known) onlibrary?.();
-    } catch {
-      onerror?.(t("library.saveFailed"));
+    } catch (e) {
+      onerror?.(errorTextOr(e, "library.saveFailed"));
     }
   }
 

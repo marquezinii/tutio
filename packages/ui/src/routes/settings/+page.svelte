@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { switchLanguage } from "$lib/language";
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api } from "$lib/api";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
@@ -237,12 +238,8 @@
   async function changeLanguage(e: Event) {
     const select = e.currentTarget as HTMLSelectElement;
     const code = select.value as Locale;
-    try {
-      await api.setSetting("language", code);
-      await setLocale(code);
-    } catch {
-      flash(t("settings.languageFailed"));
-    }
+    const shown = await switchLanguage(code, locale(), setLocale, (l) => api.setSetting("language", l));
+    if (!shown) flash(t("settings.languageFailed"));
     // The list changed itself: when the language didn't, `locale()` didn't either and Svelte
     // wouldn't put the list back.
     select.value = locale();

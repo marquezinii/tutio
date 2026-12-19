@@ -24,11 +24,17 @@ export interface MarksOnScreen {
  * back to how they were `before` (see `restoreMarks`), unless the page moved on to another
  * title meanwhile, and the error is passed on.
  */
-export async function saveMarks(save: () => Promise<unknown>, items: string[], before: Set<string>, screen: MarksOnScreen) {
+export async function saveMarks(
+  save: () => Promise<unknown>,
+  items: string[],
+  before: Set<string> | (() => Set<string>),
+  screen: MarksOnScreen,
+) {
   try {
     await save();
   } catch (e) {
-    if (screen.current()) screen.set(restoreMarks(screen.get(), items, before));
+    const was = typeof before === "function" ? before() : before;
+    if (screen.current()) screen.set(restoreMarks(screen.get(), items, was));
     throw e;
   }
 }
@@ -50,6 +56,20 @@ export function landSeen(loaded: Iterable<string>, now: Set<string>, touched: Se
 export class TouchedMarks {
   #revs = new Map<string, number>();
   #rev = 0;
+  #loaded: Set<string> | null = null;
+  #loadedRev = 0;
+
+  /** The read of the title's marks landed: what is saved, as of now. */
+  landed(loaded: Iterable<string>) {
+    this.#loaded = new Set(loaded);
+    this.#loadedRev = ++this.#rev;
+  }
+
+  /** What a change made at `rev` goes back to when its save fails: what a read that landed
+   * after it says is saved, else `prev`, the screen before the change. */
+  savedBefore(rev: number, prev: Set<string>): Set<string> {
+    return this.#loaded && this.#loadedRev > rev ? this.#loaded : prev;
+  }
 
   /** `ids` were marked or unmarked on screen; the revision is for `release`. */
   touch(ids: string[]): number {

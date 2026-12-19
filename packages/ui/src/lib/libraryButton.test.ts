@@ -203,3 +203,38 @@ describe("the title page's library button", () => {
     expect(b.saved).toBe(true);
   });
 });
+
+// The home hero moves to another title every few seconds: it reads the library once and
+// answers each slide from what it knows, following its own clicks and sync.
+describe("a button that remembers the library (the hero)", () => {
+  it("each_slide_answers_from_one_read", async () => {
+    const b = new LibraryButton({ list, add, remove }, () => {}, { remember: true });
+    b.open("a");
+    reads[0].resolve([item("b")]);
+    await flush();
+    expect(b.saved).toBe(false);
+    b.open("b");
+    expect(b.saved).toBe(true);
+    b.open("c");
+    expect(b.saved).toBe(false);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("its_own_clicks_and_a_refresh_keep_it_current", async () => {
+    const b = new LibraryButton({ list, add, remove }, () => {}, { remember: true });
+    b.open("a");
+    reads[0].resolve([]);
+    await flush();
+    const click = b.toggle(title("a"));
+    saves[0].resolve();
+    await click;
+    b.open("b");
+    b.open("a");
+    expect(b.saved).toBe(true);
+    // Another device removed it.
+    b.refresh();
+    reads[1].resolve([]);
+    await flush();
+    expect(b.saved).toBe(false);
+  });
+});

@@ -39,6 +39,34 @@ describe("ui prefs", () => {
     expect(ui.posterSize).toBe("large");
   });
 
+  // Every save writes all the prefs: a later change's save carries an earlier one too. When the
+  // earlier save fails and the later one lands, the earlier change is saved: it must stay.
+  it("a_failed_save_keeps_a_change_a_later_save_carried", async () => {
+    let fail!: (e: Error) => void;
+    setSetting.mockImplementationOnce(() => new Promise((_, rej) => (fail = rej)));
+    const first = saveUi({ showMyList: false });
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    const second = saveUi({ showReleases: false });
+    fail(new Error("offline"));
+    await expect(first).rejects.toThrow("offline");
+    await expect(second).resolves.toBe(true);
+    const saved = JSON.parse(setSetting.mock.calls.at(-1)![1]);
+    expect(saved).toMatchObject({ showMyList: false, showReleases: false });
+    expect(ui.showMyList).toBe(false);
+    expect(ui.showReleases).toBe(false);
+  });
+
+  // And when that later save fails too, both go back to what is saved.
+  it("when_every_save_fails_all_their_changes_go_back", async () => {
+    setSetting.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+    const before = { showContinue: ui.showContinue, localizedArt: ui.localizedArt };
+    const first = saveUi({ showContinue: !before.showContinue });
+    const second = saveUi({ localizedArt: !before.localizedArt });
+    await expect(first).rejects.toThrow("offline");
+    await expect(second).rejects.toThrow("offline");
+    expect({ showContinue: ui.showContinue, localizedArt: ui.localizedArt }).toEqual(before);
+  });
+
   it("a_save_that_works_says_so", async () => {
     await expect(saveUi({ showGenres: false })).resolves.toBe(true);
     expect(ui.showGenres).toBe(false);

@@ -108,3 +108,22 @@ describe("marks changed on screen while the read is out", () => {
     expect(ids(t.ids)).toEqual(["b"]);
   });
 });
+
+// A read that lands between a click and its failed save says what is really saved: the mark
+// goes back to that, not to what the screen showed before the click (the read hadn't come).
+describe("what a failed mark goes back to", () => {
+  it("a_read_that_landed_after_the_click_decides", () => {
+    const marks = new TouchedMarks();
+    const rev = marks.touch(["e1"]);
+    marks.landed(["e1", "e2"]);
+    expect([...marks.savedBefore(rev, new Set())]).toEqual(["e1", "e2"]);
+  });
+
+  it("before_any_read_or_with_an_older_one_the_screen_before_the_click_decides", () => {
+    const marks = new TouchedMarks();
+    const prev = new Set(["e3"]);
+    expect(marks.savedBefore(marks.touch(["e1"]), prev)).toBe(prev);
+    marks.landed(["e9"]);
+    expect(marks.savedBefore(marks.touch(["e1"]), prev)).toBe(prev);
+  });
+});

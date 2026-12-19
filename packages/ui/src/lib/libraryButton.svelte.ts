@@ -22,15 +22,26 @@ export class LibraryButton {
   #rev = 0;
   // Titles with a save still out: a double click can't send add and remove in a race.
   #saving = new Set<string>();
+  // With `remember`: the library's titles as last read, kept up to date by this button's own
+  // saves, so a new title on screen needs no read (the hero changes title every few seconds).
+  #known: Set<string> | null = null;
 
   constructor(
     private backend: LibraryBackend,
     private onReadFailed: (e: unknown) => void = () => {},
+    private options: { remember?: boolean } = {},
   ) {}
 
-  /** A title came on screen: its state is unknown until the library answers. */
+  /** A title came on screen: its state is unknown until the library answers (or, with
+   * `remember`, known from the last read). */
   open(metaId: string) {
     this.#title = metaId;
+    if (this.#known) {
+      ++this.#rev;
+      this.failed = false;
+      this.saved = this.#known.has(metaId);
+      return;
+    }
     this.saved = null;
     this.refresh();
   }
@@ -43,7 +54,9 @@ export class LibraryButton {
     this.failed = false;
     this.backend.list().then(
       (l) => {
-        if (rev === this.#rev) this.saved = l.some((x) => x.metaId === title);
+        if (rev !== this.#rev) return;
+        this.saved = l.some((x) => x.metaId === title);
+        if (this.options.remember) this.#known = new Set(l.map((x) => x.metaId));
       },
       (e) => {
         if (rev !== this.#rev || this.saved !== null) return;
@@ -73,6 +86,8 @@ export class LibraryButton {
     this.#saving.add(m.id);
     try {
       await (next ? this.backend.add(m) : this.backend.remove(m.id));
+      if (next) this.#known?.add(m.id);
+      else this.#known?.delete(m.id);
     } catch (e) {
       if (rev === this.#rev) this.saved = !next;
       throw e;
