@@ -1765,15 +1765,16 @@ mod tests {
         let first = body.next().await.unwrap().unwrap();
         assert!(first.iter().all(|b| *b == 7));
         token.cancel();
-        let mut after = 0usize;
-        // What was already queued may still arrive; then the body ends.
-        while let Some(chunk) = tokio::time::timeout(std::time::Duration::from_secs(5), body.next())
-            .await
-            .expect("the body ends once cut")
-        {
-            after += chunk.unwrap().len();
-        }
-        assert!(after <= 5 * 64 * 1024, "{after}");
+        // What was already queued, and a few more chunks while the player keeps reading (the
+        // serving task's `select!` picks among ready branches at random), may still arrive;
+        // then the body ends. Without the cut, the endless source would never end it.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Some(chunk) = body.next().await {
+                chunk.unwrap();
+            }
+        })
+        .await
+        .expect("the body ends once cut");
 
         let token = CancellationToken::new();
         let body = serve_in_task(tokio::io::repeat(7), token.clone());

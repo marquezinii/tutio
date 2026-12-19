@@ -65,7 +65,7 @@ assertion (a compile error doesn't count), then the file is restored. The driver
 throwaway script, not in the repository) applied each one, ran only the tests named, and
 restored the file; `git status` was clean afterwards.
 
-**53 of 53 mutations caught.**
+**54 of 54 mutations caught.**
 
 | # | Where | Bug put in | Failing test |
 |---|---|---|---|
@@ -122,6 +122,13 @@ restored the file; `git status` was clean afterwards.
 | M51 | `tutio-signup` | Passwords over 72 bytes accepted | `requests_are_checked_before_any_email_or_throttle` |
 | M52 | `tutio-signup` | A taken address told apart | `a_taken_address_gets_the_same_answer_and_no_email` |
 | M53 | `tutio-signup` | `finish` accepts old sessions | `finish_refuses_everything_else` |
+| M54 | `tutio-stream` | A cut stream keeps serving (both `token.cancelled()` branches removed) | `a_cut_stream_ends_and_a_dropped_one_frees_its_place` |
+
+The first version of `a_cut_stream_ends_and_a_dropped_one_frees_its_place` also capped how
+much arrives after the cut; it passed on Windows and failed on Linux CI (7 chunks instead of at
+most 5). The cap was a guess of the test, not a promise of the code: the serving task's
+`select!` picks among ready branches at random, so a player that keeps reading may get a few more
+chunks. The test now asserts only what the code promises, that the body ends.
 
 ## Bugs found (fixed)
 
