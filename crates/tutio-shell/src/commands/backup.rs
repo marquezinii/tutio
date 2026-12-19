@@ -291,6 +291,16 @@ fn prune_safety_copies(dir: &Path, kind: &str, keep: usize) {
     }
 }
 
+/// Whether a backup's setting is restored here: never this device's sign-in, never choices
+/// keyed by another device's profile ids, and account-wide ones only by the main profile.
+fn restorable_setting(key: &str, owner: bool) -> bool {
+    let account = key.starts_with(tutio_core::sync::ACCOUNT_PREFIX);
+    // `subs.choice.<id>` is keyed by this device's profile ids, which mean other
+    // people on another device.
+    let per_profile = key.starts_with("subs.choice.");
+    !tutio_core::store::is_device_secret(key) && !per_profile && (owner || !account)
+}
+
 /// Restore a backup produced by [`backup_export`] (merged, nothing is deleted).
 #[tauri::command]
 pub async fn backup_import(
@@ -308,11 +318,7 @@ pub async fn backup_import(
         let owner = state.is_owner_profile();
         let store = state.store.lock().unwrap();
         for (k, v) in &backup.settings {
-            let account = k.starts_with(tutio_core::sync::ACCOUNT_PREFIX);
-            // `subs.choice.<id>` is keyed by this device's profile ids, which mean other
-            // people on another device.
-            let per_profile = k.starts_with("subs.choice.");
-            if !tutio_core::store::is_device_secret(k) && !per_profile && (owner || !account) {
+            if restorable_setting(k, owner) {
                 store.set_setting(k, v).map_err(err)?;
             }
         }
@@ -386,5 +392,41 @@ mod tests {
         .unwrap();
         assert_eq!(back.exported_at, 400);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// What a restored backup may set on this device.
+    #[test]
+    fn a_backup_restores_only_what_belongs_to_whoever_restores_it() {
+        for key in ["player", "home", "ui.lang", "update.feed"] {
+            assert!(restorable_setting(key, false), "{key}");
+            assert!(restorable_setting(key, true), "{key}");
+        }
+        // Account-wide choices (the family lock, the main profile): the main profile's only.
+        for key in ["account.addons_locked", "account.owner"] {
+            assert!(!restorable_setting(key, false), "{key}");
+            assert!(restorable_setting(key, true), "{key}");
+        }
+        // Never this device's sign-in, its active profile, or choices keyed by another
+        // device's profile ids.
+        for key in [
+            "sync.session",
+            "sync.cloud",
+            "active_profile",
+            "subs.choice.3",
+        ] {
+            assert!(!restorable_setting(key, true), "{key}");
+            assert!(!restorable_setting(key, false), "{key}");
+        }
+    }
+
+    /// Imports name add-ons by host only: their addresses often carry personal tokens.
+    #[test]
+    fn addons_are_named_by_host_only() {
+        assert_eq!(
+            addon_label("https://torrentio.example/realdebrid=KEY/manifest.json"),
+            "torrentio.example"
+        );
+        assert_eq!(addon_label("http://127.0.0.1:7000/x"), "127.0.0.1");
+        assert_eq!(addon_label("not a url"), "addon");
     }
 }
