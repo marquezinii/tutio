@@ -99,18 +99,13 @@ async fn corrupt_count(app: &AppHandle, sha256: &str) -> u32 {
     let Ok(text) = tokio::fs::read_to_string(file).await else {
         return 0;
     };
-    match text.split_once(' ') {
-        Some((sha, count)) if sha.eq_ignore_ascii_case(sha256.trim()) => {
-            count.trim().parse().unwrap_or(0)
-        }
-        _ => 0,
-    }
+    update::corrupt_failures(&text, sha256)
 }
 
 async fn note_corrupt(app: &AppHandle, sha256: &str) {
     let count = corrupt_count(app, sha256).await.saturating_add(1);
     if let Ok(file) = corrupt_file(app) {
-        tokio::fs::write(file, format!("{} {count}", sha256.trim()))
+        tokio::fs::write(file, update::corrupt_record(sha256, count))
             .await
             .ok();
     }
@@ -122,7 +117,7 @@ async fn was_rejected(app: &AppHandle, sha256: &str) -> bool {
     };
     tokio::fs::read_to_string(file)
         .await
-        .is_ok_and(|s| s.trim().eq_ignore_ascii_case(sha256.trim()))
+        .is_ok_and(|s| update::is_rejected(&s, sha256))
 }
 
 /// Kotlin's view: what is staged, this app's versionCode, whether a video is open.
@@ -132,20 +127,13 @@ async fn kotlin_state(app: &AppHandle) -> Option<Value> {
 
 /// This app's versionCode, from Android; the version name's build number if Android can't say.
 fn installed_code(app: &AppHandle, state: Option<&Value>) -> u64 {
-    state
-        .and_then(|s| s.get("installedCode"))
-        .and_then(Value::as_u64)
-        .or_else(|| update::version_code(&app.package_info().version.to_string()))
-        .unwrap_or(0)
+    update::installed_code(state, &app.package_info().version.to_string())
 }
 
 /// Kotlin's reason for refusing an APK, as the page shows it. Anything else (a timeout, the
 /// plugin missing) is not a verdict on the file.
 fn rejection(e: &anyhow::Error) -> Option<&'static str> {
-    let text = format!("{e:#}");
-    ["update_signature", "update_mismatch", "update_device"]
-        .into_iter()
-        .find(|code| text.contains(code))
+    update::rejection(&format!("{e:#}"))
 }
 
 /// One client for the feed and the APK. A server that stops answering mid-download must not

@@ -79,6 +79,45 @@ impl std::fmt::Display for NoSpace {
 
 impl std::error::Error for NoSpace {}
 
+/// How many downloads in a row of the APK with this SHA-256 failed their check, read from the
+/// `<sha256> <failures>` record the updater keeps; a record for another APK counts as none.
+pub fn corrupt_failures(record: &str, sha256: &str) -> u32 {
+    match record.split_once(' ') {
+        Some((sha, count)) if sha.eq_ignore_ascii_case(sha256.trim()) => {
+            count.trim().parse().unwrap_or(0)
+        }
+        _ => 0,
+    }
+}
+
+/// The record of `failures` downloads in a row of this APK that failed their check.
+pub fn corrupt_record(sha256: &str, failures: u32) -> String {
+    format!("{} {failures}", sha256.trim())
+}
+
+/// Whether the record of the APK Kotlin last refused names this one.
+pub fn is_rejected(record: &str, sha256: &str) -> bool {
+    record.trim().eq_ignore_ascii_case(sha256.trim())
+}
+
+/// Kotlin's reason for refusing an APK, found in its error, as the page shows it. Anything else
+/// (a timeout, the plugin missing) is not a verdict on the file.
+pub fn rejection(error: &str) -> Option<&'static str> {
+    ["update_signature", "update_mismatch", "update_device"]
+        .into_iter()
+        .find(|code| error.contains(code))
+}
+
+/// This app's versionCode: Android's answer (`installedCode` in Kotlin's state), else the
+/// build number of the version name, else 0.
+pub fn installed_code(state: Option<&serde_json::Value>, version: &str) -> u64 {
+    state
+        .and_then(|s| s.get("installedCode"))
+        .and_then(serde_json::Value::as_u64)
+        .or_else(|| version_code(version))
+        .unwrap_or(0)
+}
+
 /// One file per build, so an APK never passes for another release's.
 pub fn apk_name(version_code: u64) -> String {
     format!("tutio-{version_code}.apk")
@@ -903,5 +942,60 @@ mod tests {
             vec!["tutio-10.apk", "tutio-12.part", "tutio-12.part.sha256"]
         );
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    const SHA: &str = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
+
+    #[test]
+    fn failed_downloads_are_counted_per_apk() {
+        assert_eq!(corrupt_failures("", SHA), 0);
+        let one = corrupt_record(&format!(" {SHA}\n"), 1);
+        assert_eq!(one, format!("{SHA} 1"));
+        assert_eq!(corrupt_failures(&one, SHA), 1);
+        // The hash is compared without case or surrounding spaces; the count tolerates a newline.
+        assert_eq!(
+            corrupt_failures(&format!("{} 2\n", SHA.to_uppercase()), &format!(" {SHA} ")),
+            2
+        );
+        // Another APK's failures, or an unreadable count, are none for this one.
+        assert_eq!(corrupt_failures(&format!("{} 5", "cd".repeat(32)), SHA), 0);
+        assert_eq!(corrupt_failures(&format!("{SHA} two"), SHA), 0);
+        assert_eq!(corrupt_failures(SHA, SHA), 0);
+    }
+
+    #[test]
+    fn a_refused_apk_is_known_by_its_hash() {
+        assert!(is_rejected(&format!("{SHA}\n"), &SHA.to_uppercase()));
+        assert!(!is_rejected("", SHA));
+        assert!(!is_rejected(&"cd".repeat(32), SHA));
+    }
+
+    #[test]
+    fn only_kotlins_verdicts_on_the_file_are_refusals() {
+        for code in ["update_signature", "update_mismatch", "update_device"] {
+            assert_eq!(rejection(&format!("stage: {code}: details")), Some(code));
+        }
+        assert_eq!(rejection("timed out after 60s"), None);
+        assert_eq!(rejection("plugin not found"), None);
+        assert_eq!(rejection("update_corrupt"), None);
+    }
+
+    #[test]
+    fn the_installed_build_comes_from_android_then_the_version_name() {
+        let state = serde_json::json!({ "installedCode": 41 });
+        assert_eq!(installed_code(Some(&state), "1.40.2026"), 41);
+        assert_eq!(installed_code(None, "1.40.2026"), 40);
+        assert_eq!(
+            installed_code(Some(&serde_json::json!({})), "1.40.2026"),
+            40
+        );
+        assert_eq!(
+            installed_code(
+                Some(&serde_json::json!({ "installedCode": "41" })),
+                "1.40.2026"
+            ),
+            40
+        );
+        assert_eq!(installed_code(None, "dev"), 0);
     }
 }
