@@ -193,7 +193,8 @@ with the test turned on (red before the fix, green after).
   every error variant that carries a URL shows only scheme and host (`error::redact`), and the
   three `Error::Invalid(format!(…))` sites in the code interpolate a redacted host
   (`addon.rs`), a local Nuvio folder and a Stremio method name (`import.rs`), never an address.
-- `known_id` in `localize.rs` takes a `tmdb_id` of `"0"` from an add-on as TMDB id 0 (one
+- ~~`known_id` in `localize.rs` takes a `tmdb_id` of `"0"` from an add-on as TMDB id 0~~ (fixed
+  in `c13bc68`, third bug-hunt round: it shared one cached empty answer for a month) (one
   wasted request per language, then cached), while a cached `0` means "TMDB doesn't know it".
 
 ## Not covered, and why
