@@ -382,12 +382,20 @@ pub async fn sync_once(
     };
     let mut done = Outbox::default();
     let mut failure = None;
+    // Deletions go up first, in batches of their own: they free room, so a table over its
+    // cap (its new rows refused) can still shrink. Behind the refused new rows they never
+    // left, and the table stayed full for good.
     macro_rules! push {
         ($field:ident, $table:literal) => {
-            match cloud.push(http, session, $table, &out.$field).await {
-                Ok(()) => done.$field = out.$field.clone(),
-                Err(e) => {
-                    failure.get_or_insert(e);
+            let (gone, live): (Vec<_>, Vec<_>) =
+                out.$field.iter().cloned().partition(|r| r.deleted);
+            for rows in [gone, live] {
+                match cloud.push(http, session, $table, &rows).await {
+                    Ok(()) => done.$field.extend(rows),
+                    Err(e) => {
+                        failure.get_or_insert(e);
+                        break;
+                    }
                 }
             }
         };
@@ -406,7 +414,13 @@ pub async fn sync_once(
     push!(library, "library");
     push!(progress, "progress");
     push!(watched, "watched");
-    push!(settings, "settings");
+    // Settings are never deleted, only changed.
+    match cloud.push(http, session, "settings", &out.settings).await {
+        Ok(()) => done.settings = out.settings.clone(),
+        Err(e) => {
+            failure.get_or_insert(e);
+        }
+    }
     report.pushed = done.len();
     let st = store.lock().unwrap();
     st.mark_pushed(&done)?;

@@ -18,6 +18,8 @@ const USER: &str = "user1";
 struct Backend {
     rows: Vec<(String, Value)>,
     refuse: HashSet<String>,
+    /// Tables over their cap: any batch with a live row is refused, deletions still land.
+    full: HashSet<String>,
     clock: u64,
 }
 
@@ -57,6 +59,10 @@ impl Respond for Fake {
                     .set_body_string(format!(r#"{{"message":"row limit reached for {table}"}}"#));
             }
             let rows: Vec<Value> = serde_json::from_slice(&req.body).unwrap();
+            if db.full.contains(&table) && rows.iter().any(|r| r["deleted"] == json!(false)) {
+                return ResponseTemplate::new(400)
+                    .set_body_string(format!(r#"{{"message":"row limit reached for {table}"}}"#));
+            }
             for r in rows {
                 db.add(&table, r);
             }
@@ -440,4 +446,51 @@ async fn pulls_reread_two_minutes_before_the_cursor() {
     assert_eq!(get("order"), "synced_at.asc,profile_uid,meta_id");
     assert_eq!(get("limit"), "1000");
     assert_eq!(get("offset"), "0");
+}
+
+/// A table over its cap: its new rows are refused until it shrinks, so the person deletes
+/// some. Those deletions must still go up; they used to travel behind the refused new rows
+/// and the table stayed stuck for good.
+#[tokio::test]
+async fn deletions_reach_a_full_table_ahead_of_new_rows() {
+    let (_server, db, cloud, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    {
+        let st = store.lock().unwrap();
+        let me = st.profiles().unwrap()[0].id;
+        st.add_to_library(me, "tt0000001", "movie", "Old", None)
+            .unwrap();
+    }
+    sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    db.lock().unwrap().full.insert("library".into());
+    {
+        let st = store.lock().unwrap();
+        let me = st.profiles().unwrap()[0].id;
+        st.remove_from_library(me, "tt0000001").unwrap();
+        st.add_to_library(me, "tt0000002", "movie", "New", None)
+            .unwrap();
+    }
+    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    let refused = out.push_error.expect("the new row was refused").to_string();
+    assert!(refused.contains("sync_full"), "{refused}");
+    let gone = db
+        .lock()
+        .unwrap()
+        .rows
+        .iter()
+        .filter(|(t, r)| {
+            t == "library" && r["meta_id"] == "tt0000001" && r["deleted"] == json!(true)
+        })
+        .count();
+    assert_eq!(gone, 1, "the deletion went up");
+    let left = store.lock().unwrap().outbox().unwrap();
+    assert_eq!(left.library.len(), 1, "only the new row waits");
+    assert!(!left.library[0].deleted);
 }
