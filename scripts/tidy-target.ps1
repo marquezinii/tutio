@@ -37,11 +37,19 @@ function Get-SizeGB([string]$path) {
 }
 
 # rustup reads rust-toolchain.toml from here, so this is the toolchain the builds use.
-$toolchain = (& rustc -vV) -join "`n"
+# A native command's failure doesn't throw under 'Stop': check it, or an empty answer would be
+# stamped and every later run would compare against nothing.
+$toolchain = ((& rustc -vV) -join "`n").Trim()
+if ($LASTEXITCODE -ne 0) { throw "tidy-target: 'rustc -vV' failed ($LASTEXITCODE); the toolchain is unknown, nothing done" }
+if (-not $toolchain) { throw "tidy-target: 'rustc -vV' printed nothing; the toolchain is unknown, nothing done" }
+
+# The toolchain of the last run. An empty stamp says nothing: treat it as missing. (-join, not a
+# [string] cast: Get-Content -Raw on an empty file returns nothing, and that casts to $null.)
+$previous = if (Test-Path -LiteralPath $stamp) { ((Get-Content -LiteralPath $stamp -Raw) -join '').Trim() } else { '' }
 
 $reason = $null
 if ($Force) { $reason = 'asked to' }
-elseif ((Test-Path $stamp) -and ((Get-Content $stamp -Raw).Trim() -ne $toolchain.Trim())) {
+elseif ($previous -and ($previous -ne $toolchain)) {
   $reason = 'the Rust toolchain changed'
 }
 else {
