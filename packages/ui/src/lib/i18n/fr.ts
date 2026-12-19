@@ -165,6 +165,7 @@ export default {
   "settings.hwdec": "Décodage matériel",
   "settings.hwdecHint": "Utilise le GPU. Désactivez-le seulement si la vidéo saccade ou si les couleurs sont fausses.",
   "settings.playerSaved": "Préférences du lecteur enregistrées",
+  "settings.homeNotSaved": "Impossible d’enregistrer les rangées de l’écran d’accueil. Réessayez dans un instant.",
   "settings.home": "Écran d'accueil",
   "settings.homeText": "Choisissez les rangées affichées sur l'accueil. Elles suivent l'ordre des extensions.",
   "settings.noCatalogs": "Aucun catalogue installé.",

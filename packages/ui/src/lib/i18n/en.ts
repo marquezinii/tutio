@@ -171,6 +171,7 @@ export const en = {
   "settings.hwdec": "Hardware decoding",
   "settings.hwdecHint": "Uses the GPU. Turn it off only if video stutters or colors look wrong.",
   "settings.playerSaved": "Player preferences saved",
+  "settings.homeNotSaved": "Couldn't save the home screen rows. Try again in a moment.",
   "settings.home": "Home screen",
   "settings.homeText": "Choose which rows show on Home. They follow the add-on order.",
   "settings.noCatalogs": "No catalogs installed.",

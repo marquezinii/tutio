@@ -3,6 +3,7 @@
   import { AWAY_MS, api } from "$lib/api";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
   import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
+  import { loadHiddenRows, toggleHomeRow } from "$lib/homePrefs";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import SyncSection from "$lib/components/SyncSection.svelte";
@@ -155,7 +156,9 @@
       .then((v) => (version = v))
       .catch(() => {});
     loadPlayerPrefs().catch(() => {});
-    api.homePrefs().then((h) => (hidden = h.hidden ?? [])).catch(() => {});
+    loadHiddenRows()
+      .then((h) => (hidden = h))
+      .catch(() => {});
     api.board().then((b) => (catalogs = b)).catch(() => {});
     refreshUpdates();
     api.addonsAccess().then((a) => (access = a)).catch(() => {});
@@ -199,10 +202,19 @@
   }
 
   const key = (c: CatalogRef) => `${c.transportUrl}|${c.type}|${c.id}`;
+  // Saved on the saved copy, never on what this page drew: until that copy is read, the
+  // switches show every row on, and saving that would drop every row hidden before, on every
+  // device (the setting is synced).
   async function toggleCatalog(c: CatalogRef) {
-    const k = key(c);
-    hidden = hidden.includes(k) ? hidden.filter((h) => h !== k) : [...hidden, k];
-    await api.saveHomePrefs({ hidden });
+    try {
+      const next = await toggleHomeRow(key(c));
+      if (next) hidden = next;
+      else flash(t("settings.homeNotSaved"));
+    } catch (e) {
+      flash(errorText(e));
+    }
+    // The switch flipped itself: put it back where the saved rows say.
+    hidden = [...hidden];
   }
 
   async function changeLanguage(e: Event) {

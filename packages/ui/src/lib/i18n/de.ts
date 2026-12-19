@@ -165,6 +165,7 @@ export default {
   "settings.hwdec": "Hardware-Dekodierung",
   "settings.hwdecHint": "Nutzt die GPU. Nur ausschalten, wenn das Video ruckelt oder die Farben falsch aussehen.",
   "settings.playerSaved": "Player-Einstellungen gespeichert",
+  "settings.homeNotSaved": "Die Reihen des Startbildschirms konnten nicht gespeichert werden. Versuche es gleich noch einmal.",
   "settings.home": "Startseite",
   "settings.homeText": "Wähle, welche Reihen auf der Startseite erscheinen. Sie folgen der Reihenfolge der Add-ons.",
   "settings.noCatalogs": "Keine Kataloge installiert.",

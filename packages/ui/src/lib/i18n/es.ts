@@ -165,6 +165,7 @@ export default {
   "settings.hwdec": "Decodificación por hardware",
   "settings.hwdecHint": "Usa la GPU. Desactívala solo si el video se traba o los colores se ven mal.",
   "settings.playerSaved": "Preferencias del reproductor guardadas",
+  "settings.homeNotSaved": "No se pudieron guardar las filas de la pantalla de inicio. Inténtalo de nuevo en un momento.",
   "settings.home": "Pantalla de inicio",
   "settings.homeText": "Elige qué filas aparecen en Inicio. Siguen el orden de los complementos.",
   "settings.noCatalogs": "No hay catálogos instalados.",

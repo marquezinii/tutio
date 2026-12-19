@@ -165,6 +165,7 @@ export default {
   "settings.hwdec": "Decodificação por hardware",
   "settings.hwdecHint": "Usa a GPU. Desligue só se o vídeo travar ou ficar com cores erradas.",
   "settings.playerSaved": "Preferências do player salvas",
+  "settings.homeNotSaved": "Não deu para salvar as fileiras da tela inicial. Tente de novo daqui a pouco.",
   "settings.home": "Tela inicial",
   "settings.homeText": "Escolha quais fileiras aparecem no Início. A ordem segue a dos addons.",
   "settings.noCatalogs": "Nenhum catálogo instalado.",
