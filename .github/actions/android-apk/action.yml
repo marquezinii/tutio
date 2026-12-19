@@ -36,6 +36,13 @@ runs:
       with:
         # Pushes save; pull requests only read (ci.yml, "Caches").
         save-if: ${{ github.event_name == 'push' }}
+        # wry's and tauri's build scripts write Kotlin files into this (git-ignored) folder and
+        # watch them. On a fresh checkout the first write lands a few ms after the build began,
+        # so Tauri's second Rust pass (run by Gradle) found them newer, rebuilt wry and tauri and
+        # everything above them: about two minutes. Kept with the target folder (mtimes and all),
+        # they stay older than the fingerprints and neither pass rebuilds them.
+        cache-directories: apps/android/src-tauri/gen/android/app/src/main/java/app/tutio/android/generated
+        key: kotlin-generated
     - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
       with:
         distribution: temurin
@@ -83,15 +90,7 @@ runs:
         TUTIO_SUPABASE_URL: ${{ inputs.supabase-url }}
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
         TUTIO_TMDB_TOKEN: ${{ inputs.tmdb-token }}
-      run: |
-        # TEMP: why Cargo rebuilds on Tauri's second pass. The verbose log stays in a file; only
-        # Cargo's "Dirty <crate>: <reason>" lines are printed, cut after an env variable's NAME.
-        set -o pipefail
-        CARGO_TERM_VERBOSE=true CARGO_TERM_COLOR=never \
-          pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci \
-          > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "^error|BUILD FAILED|warning: unused" "$RUNNER_TEMP/build.log" | head -50; exit 1; }
-        grep -n -E "Finished|android-studio-script" "$RUNNER_TEMP/build.log" | cut -c1-120 || true
-        sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/build.log" | grep -n -E "^ +Dirty " | sed -E 's/(the env variable [A-Za-z0-9_]+).*/\1 changed/' | cut -c1-300 || true
+      run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
     - id: out
       shell: bash
       run: |
