@@ -53,6 +53,8 @@ jobs:
               - .node-version
               - .github/**
               - site/**
+              # The sign-up function, run under Node by signup-function.test.mjs.
+              - supabase/functions/**
               # Command lists and the capabilities that allow them (commands.test.mjs).
               - crates/tutio-shell/src/lib.rs
               - apps/*/src-tauri/src/lib.rs
