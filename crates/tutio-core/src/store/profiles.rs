@@ -83,6 +83,33 @@ impl Store {
         Ok(())
     }
 
+    /// Puts `id` first in the list, keeping the others' order: with no main profile recorded,
+    /// the first one is the main one, and a restore must not hand that over.
+    pub fn keep_first(&self, id: i64) -> Result<()> {
+        let min_other: Option<i64> = self.conn.query_row(
+            "SELECT MIN(position) FROM profiles WHERE id != ?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        let Some(min_other) = min_other else {
+            return Ok(());
+        };
+        if min_other < 1 {
+            self.conn.execute(
+                "UPDATE profiles SET position = position + ?2,
+                   updated_at = MAX(?3, updated_at + 1), dirty = 1
+                 WHERE id != ?1",
+                params![id, 1 - min_other, now()],
+            )?;
+        }
+        self.conn.execute(
+            "UPDATE profiles SET position = ?2, updated_at = MAX(?3, updated_at + 1), dirty = 1
+             WHERE id = ?1 AND position != ?2",
+            params![id, (min_other - 1).max(0), now()],
+        )?;
+        Ok(())
+    }
+
     /// Deletes a profile and all of its data. The last remaining profile cannot be deleted.
     pub fn delete_profile(&self, id: i64) -> Result<()> {
         let profiles = self.profiles()?;
@@ -107,6 +134,35 @@ mod tests {
     use super::*;
     use crate::store::ProfileData;
     use crate::store::tests::P;
+
+    /// `keep_first` puts one profile first and keeps the others' order, ties included.
+    #[test]
+    fn keep_first_moves_one_profile_and_keeps_the_rest() {
+        let s = Store::open_in_memory().unwrap();
+        let b = s.create_profile("B", "#000", None).unwrap().id;
+        let c = s.create_profile("C", "#000", None).unwrap().id;
+        let at = |id: i64, position: i64| {
+            s.restore_profile_look(
+                id,
+                &ProfileData {
+                    position: Some(position),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        };
+        at(P, 0);
+        at(b, 0);
+        at(c, 3);
+        s.keep_first(c).unwrap();
+        let order: Vec<i64> = s.profiles().unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(order, [c, P, b]);
+        assert_eq!(s.owner_profile_id().unwrap(), Some(c));
+        // Already first: nothing changes.
+        s.keep_first(c).unwrap();
+        let again: Vec<i64> = s.profiles().unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(again, order);
+    }
 
     /// A backup's place in the list is only an order: a huge one (a hand-edited or damaged
     /// file) once made the next new profile's place overflow into a value the list can't

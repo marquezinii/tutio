@@ -55,6 +55,13 @@ fn merge_people(
     let mut reports = Vec::new();
     let mut urls: Vec<String> = Vec::new();
     let mut adopted = false;
+    // The main profile before the restore. A fresh install has nothing to guard: the backup's
+    // order (its main profile first) is restored as it was.
+    let main = if store.is_pristine()? {
+        None
+    } else {
+        store.owner_profile_id()?
+    };
     for person in imported {
         // `own`: the person's own profile, which also takes their avatar and place in the
         // list (a backup has them); not the active one standing in for them.
@@ -126,6 +133,13 @@ fn merge_people(
                 urls.push(u.clone());
             }
         }
+    }
+    // Restored places in the list never hand over the main profile (with none recorded, the
+    // first one is it): the family lock and the "can't delete" guard stay where they were.
+    if let Some(main) = main
+        && store.owner_profile_id()? != Some(main)
+    {
+        store.keep_first(main)?;
     }
     Ok((reports, urls))
 }
@@ -422,6 +436,45 @@ mod tests {
         assert_eq!(ana.id, active, "the first person took the device's profile");
         let bia = profiles.iter().find(|p| p.name == "Bia").unwrap();
         assert_eq!(store.library(bia.id).unwrap().len(), 1);
+    }
+
+    /// A restore never changes which profile is the main one. With no main profile recorded
+    /// (a device that never signed in), the main one is the first in the list; restored places
+    /// in the list once moved it, and with it the family lock and the "can't delete" guard: a
+    /// child's profile could make itself the main one by importing a backup.
+    #[test]
+    fn a_restore_never_changes_the_main_profile() {
+        let store = tutio_core::Store::open_in_memory().unwrap();
+        let ana = store.profiles().unwrap()[0].id;
+        store
+            .add_to_library(ana, "tt0", "movie", "Mine", None)
+            .unwrap();
+        let bia = store.create_profile("Bia", "#8CA0C8", None).unwrap().id;
+        assert_eq!(store.owner_profile_id().unwrap(), Some(ana));
+        let mut first = person("Bia", &["tt1"]);
+        first.data.position = Some(0);
+        let mut later = person(&store.profiles().unwrap()[0].name, &[]);
+        later.data.position = Some(5);
+        merge_people(&store, bia, &[first, later], true).unwrap();
+        assert_eq!(store.owner_profile_id().unwrap(), Some(ana));
+        // Bia keeps her history and the rest of the restored order.
+        assert_eq!(store.library(bia).unwrap().len(), 1);
+    }
+
+    /// On a fresh install the backup's order comes back as it was, its main profile first.
+    #[test]
+    fn a_fresh_install_takes_the_backups_order() {
+        let store = tutio_core::Store::open_in_memory().unwrap();
+        let active = store.profiles().unwrap()[0].id;
+        let mut bia = person("Bia", &["tt1"]);
+        bia.data.position = Some(1);
+        let mut ana = person("Ana", &["tt2"]);
+        ana.data.position = Some(0);
+        merge_people(&store, active, &[bia, ana], true).unwrap();
+        let main = store.owner_profile_id().unwrap().unwrap();
+        let profiles = store.profiles().unwrap();
+        let main = profiles.iter().find(|p| p.id == main).unwrap();
+        assert_eq!(main.name, "Ana");
     }
 
     /// Past the profile limit, or without a name, a person lands in the active profile; any
