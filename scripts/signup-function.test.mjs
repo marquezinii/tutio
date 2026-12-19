@@ -21,7 +21,8 @@ function fakeAdmin() {
     rpc: async () => ({ data: true, error: null }),
     invite: async (email) => ({ data: { user: { id: `id-${email}` } }, error: null }),
     update: async () => ({ error: null }),
-    getUser: async () => ({ data: { user: null }, error: new Error("bad jwt") }),
+    // What GoTrue answers for a token that isn't a live session (supabase-js: AuthApiError).
+    getUser: async () => ({ data: { user: null }, error: Object.assign(new Error("bad jwt"), { status: 403 }) }),
   };
   const admin = {
     calls,
@@ -211,4 +212,28 @@ test("finish_refuses_everything_else", async () => {
   assert.deepEqual(admin.calls, []);
   admin.answers.update = async () => ({ error: new Error("x") });
   assert.deepEqual(await finish(), { status: 400, body: { code: "signup_failed" } });
+});
+
+// The code is spent and the address confirmed by the time `finish` runs: refusing the session
+// for a moment's trouble on the server's side ("code invalid") made the app give up, leaving
+// an account with no password that only "forgot password" could recover. A failure to check
+// the session is a failure to try again (the app then sets the password itself).
+test("finish_says_try_again_when_the_session_couldnt_be_checked", async () => {
+  const finish = () => call({ action: "finish", access_token: token(30), password: "secret123" });
+  for (const status of [500, 502, 503, undefined, 0]) {
+    admin.answers.getUser = async () => ({
+      data: { user: null },
+      error: Object.assign(new Error("upstream"), { status }),
+    });
+    assert.deepEqual(await finish(), { status: 503, body: { code: "sync_auth_failed" } }, `status ${status}`);
+  }
+  for (const status of [401, 403, 404]) {
+    admin.answers.getUser = async () => ({
+      data: { user: null },
+      error: Object.assign(new Error("bad jwt"), { status }),
+    });
+    assert.deepEqual(await finish(), { status: 401, body: { code: "sync_code_invalid" } }, `status ${status}`);
+  }
+  admin.answers.getUser = async () => ({ data: { user: null }, error: null });
+  assert.deepEqual(await finish(), { status: 401, body: { code: "sync_code_invalid" } });
 });

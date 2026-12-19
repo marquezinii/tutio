@@ -118,6 +118,11 @@ function tokenAge(accessToken: string): number {
 async function finish(accessToken: string, password: string) {
   const { data, error } = await admin.auth.getUser(accessToken);
   const user = data?.user;
+  // Only a session GoTrue refuses is "invalid". Anything else (GoTrue down, a network error)
+  // is "try again": the code is spent by now, and the app answers a refusal by giving up,
+  // which would leave the account with no password.
+  const status = (error as { status?: number } | null)?.status ?? 0;
+  if (error && !(status >= 400 && status < 500)) return reply(503, { code: "sync_auth_failed" });
   if (error || !user) return reply(401, { code: "sync_code_invalid" });
   const confirmedAgo = (Date.now() - Date.parse(user.email_confirmed_at ?? "")) / 1000;
   const fresh = tokenAge(accessToken) < FINISH_WINDOW_S && confirmedAgo < FINISH_WINDOW_S + 300;
