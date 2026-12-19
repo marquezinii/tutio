@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  // Report the launch time once, the first time Home has its hero.
+  // Report the launch time once, the first time Home has settled its hero (or that it has none).
   let reported = false;
 </script>
 
@@ -8,6 +8,7 @@
   import { genreLabel } from "$lib/genres";
   import { typeLabel } from "$lib/playback.svelte";
   import { api, listen } from "$lib/api";
+  import { pickFeatured } from "$lib/featured";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Hero from "$lib/components/Hero.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -94,7 +95,9 @@
   const savedMetas = $derived(
     saved.map((i): MetaPreview => ({ id: i.metaId, type: i.metaType, name: i.name, poster: i.poster, genres: [] })),
   );
-  let featured = $state<MetaPreview[]>([]);
+  // The hero's titles. `null`: still looking (placeholder); `[]`: none of the rows has wide
+  // artwork (or they failed), so there's no hero and the rows start at the top.
+  let featured = $state<MetaPreview[] | null>(null);
   let importHint = $state(false);
   let pageY = $state(0);
 
@@ -126,20 +129,14 @@
     discovered = discover;
     resume = cw;
     saved = newestFirst(lib);
-    // The hero shows the top of the first catalog that has wide artwork.
-    for (const c of board.slice(0, 3)) {
-      const items = await api.catalog(c).catch(() => [] as MetaPreview[]);
-      if (mine !== loadSeq) return;
-      // Each title once: some add-ons list one twice.
-      const wide = items.filter((m, i) => m.background && items.findIndex((x) => x.id === m.id) === i).slice(0, 6);
-      if (wide.length) {
-        featured = wide;
-        if (!reported) {
-          reported = true;
-          requestAnimationFrame(() => api.appReady("home"));
-        }
-        break;
-      }
+    // The hero shows the top of the first catalog that has wide artwork. A refresh keeps the
+    // current one up until the new answer is in, so a sync doesn't flash the placeholder.
+    const picked = await pickFeatured(board, (c) => api.catalog(c), () => mine !== loadSeq);
+    if (picked === undefined) return;
+    featured = picked;
+    if (!reported) {
+      reported = true;
+      requestAnimationFrame(() => api.appReady("home"));
     }
   }
 
@@ -198,9 +195,11 @@
       <a class="chip" href="/discover">{t("home.categories")}<Icon name="right" size={14} /></a>
     </nav>
   {/if}
-  <Hero items={featured} onlibrary={refreshSaved} />
+  {#if featured === null || featured.length}
+    <Hero items={featured ?? []} onlibrary={refreshSaved} />
+  {/if}
 
-  <div class="rows">
+  <div class="rows" class:bare={featured?.length === 0}>
     {#if catalogs !== null && catalogs.length === 0}
       <p class="muted all-hidden">{t("home.allHidden")} <a href="/settings#inicio">{t("home.showRows")}</a></p>
     {/if}
@@ -253,6 +252,16 @@
   :global(html.mobile) .rows {
     margin-top: 22px;
     padding-bottom: 24px;
+  }
+  /* No hero: the rows start below the top bar, like a page without one. */
+  .rows.bare,
+  :global(html.mobile) .rows.bare {
+    margin-top: 0;
+    padding-top: calc(var(--topbar-h) + 28px);
+  }
+  /* Phone: and below the category chips under it. */
+  :global(html.mobile) .rows.bare {
+    padding-top: calc(var(--topbar-h) + 64px);
   }
   .hint {
     display: flex;

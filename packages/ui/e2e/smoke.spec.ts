@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 // A small, fixed Cinemeta: the mock backend reads its catalogs and titles from there.
-const titles = (type: string) =>
+// Posters only, unless `wide`: then the titles also have the artwork the home hero shows.
+const titles = (type: string, wide = false) =>
   Array.from({ length: 8 }, (_, i) => ({
     id: `tt${type === "movie" ? 100 : 200}${i}`,
     type,
@@ -9,9 +10,10 @@ const titles = (type: string) =>
     releaseInfo: "2024",
     description: "A title served by the smoke test.",
     genres: ["Drama"],
+    ...(wide ? { background: "data:image/gif;base64,R0lGODlhAQABAAAAACw=" } : {}),
   }));
 
-async function fixedCinemeta(page: Page) {
+async function fixedCinemeta(page: Page, wide = false) {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, async (route) => {
     const url = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body });
@@ -31,7 +33,7 @@ async function fixedCinemeta(page: Page) {
         ],
       });
     const catalog = path.match(/\/catalog\/(movie|series)\//);
-    if (catalog) return json({ metas: titles(catalog[1]) });
+    if (catalog) return json({ metas: titles(catalog[1], wide) });
     const meta = path.match(/\/meta\/(movie|series)\/([^/]+)\.json$/);
     if (meta) {
       const found = titles(meta[1]).find((m) => m.id === meta[2]) ?? titles(meta[1])[0];
@@ -42,8 +44,8 @@ async function fixedCinemeta(page: Page) {
 }
 
 /** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
-async function openHome(page: Page) {
-  await fixedCinemeta(page);
+async function openHome(page: Page, wide = false) {
+  await fixedCinemeta(page, wide);
   await page.goto("/?seed");
   const gate = page.getByRole("dialog", { name: "Who's watching?" });
   const card = page.locator("a.card").first();
@@ -58,6 +60,24 @@ test("home shows rows of titles", async ({ page }) => {
   await expect(page.getByText("Film 1").first()).toBeVisible();
 });
 
+// Add-ons without wide artwork: the hero gives way to the rows instead of a placeholder that
+// shimmers forever.
+test("home without wide artwork shows no endless hero placeholder", async ({ page }) => {
+  await openHome(page);
+  await expect(page.locator(".hero.placeholder")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Featured" })).toHaveCount(0);
+  // The first row is not tucked under the top bar.
+  const first = page.locator("a.card").first();
+  const box = await first.boundingBox();
+  expect(box!.y).toBeGreaterThan(60);
+});
+
+test("home with wide artwork features it", async ({ page }) => {
+  await openHome(page, true);
+  await expect(page.getByRole("region", { name: "Featured" })).toBeVisible();
+  await expect(page.locator(".hero.placeholder")).toHaveCount(0);
+});
+
 test("a title opens and lists its sources", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();
@@ -67,6 +87,17 @@ test("a title opens and lists its sources", async ({ page }) => {
   // The mock has no streams: the list ends in its empty state, with a way to add add-ons.
   await expect(sources.getByRole("status")).toBeVisible();
   await expect(sources.getByRole("link", { name: /add-ons/i })).toBeVisible();
+});
+
+test("a title's library button adds it once the library has answered", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  const button = page.getByRole("button", { name: "Library", exact: true });
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await button.click();
+  const saved = page.getByRole("button", { name: "In library" });
+  await expect(saved).toHaveAttribute("aria-pressed", "true");
 });
 
 test("settings change the subtitle size", async ({ page }) => {
