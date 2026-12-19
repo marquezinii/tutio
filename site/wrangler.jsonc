@@ -10,6 +10,9 @@
     "run_worker_first": ["/download", "/download/", "/download/android", "/download/android/", "/latest.json", "/latest-android.json"]
   },
   "observability": { "enabled": true },
+  // How many apps ask for updates each day, per platform (worker.js count()). Free plan:
+  // 100,000 points a day; nothing that identifies a device is written.
+  "analytics_engine_datasets": [{ "binding": "FEEDS", "dataset": "tutio_feeds" }],
   // tutio.online and www. www redirects to tutio.online through a redirect rule on the zone,
   // since static pages are served before the Worker runs. The workers.dev address stays off:
   // its subdomain is the account's name.

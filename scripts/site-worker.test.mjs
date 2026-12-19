@@ -174,3 +174,72 @@ test("a_release_file_url_with_a_query_still_redirects", async () => {
   upstream["latest.json"] = json(desktopFeed(`${OURS}v1.2.2026/Tutio_setup.exe?x=1`));
   assert.equal((await get("/download")).headers.get("Location"), `${OURS}v1.2.2026/Tutio_setup.exe?x=1`);
 });
+
+// Phase 4 (P-3): how many installed apps ask for updates each day, by platform. Nothing that
+// tells one device or person from another is written.
+function counting(throws = false) {
+  const points = [];
+  return {
+    points,
+    env: {
+      ...env,
+      FEEDS: {
+        writeDataPoint: (p) => {
+          if (throws) throw new Error("analytics down");
+          points.push(p);
+        },
+      },
+    },
+  };
+}
+
+async function getWith(path, withEnv, init) {
+  const ctx = { waitUntil: (p) => waited.push(p) };
+  const res = await worker.fetch(new Request(`https://tutio.online${path}`, init), withEnv, ctx);
+  await Promise.all(waited);
+  return res;
+}
+
+test("feed requests are counted by platform", async () => {
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1/Tutio.exe`));
+  upstream["latest-android.json"] = json({ version: "1.3.2026", url: `${OURS}v1/Tutio.apk` });
+  const { points, env: e } = counting();
+  assert.equal((await getWith("/latest.json", e)).status, 200);
+  assert.equal((await getWith("/latest-android.json", e)).status, 200);
+  assert.deepEqual(points, [
+    { blobs: ["windows"], indexes: ["windows"] },
+    { blobs: ["android"], indexes: ["android"] },
+  ]);
+});
+
+test("points carry nothing that identifies a device", async () => {
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1/Tutio.exe`));
+  const { points, env: e } = counting();
+  const headers = { "CF-Connecting-IP": "203.0.113.9", "User-Agent": "Tutio/1.2 (Windows NT 10.0)" };
+  await getWith("/latest.json", e, { headers, cf: { country: "BR" } });
+  assert.deepEqual(points, [{ blobs: ["windows"], indexes: ["windows"] }]);
+});
+
+test("downloads, pages and failed feeds are not counted", async () => {
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1/Tutio.exe`));
+  const { points, env: e } = counting();
+  await getWith("/download", e);
+  await getWith("/", e);
+  await getWith("/privacidade", e);
+  assert.equal((await getWith("/latest-android.json", e)).status, 502); // GitHub had no feed
+  assert.deepEqual(points, []);
+});
+
+test("feed works without the analytics binding", async () => {
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1/Tutio.exe`));
+  const res = await getWith("/latest.json", env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).version, "1.2.2026");
+});
+
+test("a failing data point never breaks the feed", async () => {
+  upstream["latest.json"] = json(desktopFeed(`${OURS}v1/Tutio.exe`));
+  const res = await getWith("/latest.json", counting(true).env);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).version, "1.2.2026");
+});

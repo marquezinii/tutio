@@ -188,6 +188,7 @@ const LEGAL = {
 <p>O Tutio é um projeto de código aberto mantido por um desenvolvedor independente no Brasil, que é o controlador dos dados para fins da Lei Geral de Proteção de Dados (LGPD). Contato e encarregado: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Sem conta</h2>
 <p>Sem conta, nada do que você faz no Tutio sai do seu computador. O app conversa apenas com os add-ons que você instalou (que recebem pedidos do seu computador, como qualquer site) e verifica se há atualizações em tutio.online e no GitHub.</p>
+<p>Quando o app pergunta se há versão nova, o site conta quantas vezes isso acontece por dia, separando Windows e Android. Só esse número é guardado: nem o endereço IP, nem o aparelho, nem nada que diferencie uma pessoa da outra. Serve para sabermos quantas instalações estão em uso.</p>
 <h2>Com conta</h2>
 <p>Se você criar uma conta, guardamos:</p>
 <ul>
@@ -254,6 +255,7 @@ const LEGAL = {
 <p>Tutio is an open source project kept by an independent developer in Brazil, who is the data controller under Brazil's data protection law (LGPD). Contact and data protection officer: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Without an account</h2>
 <p>Without an account, nothing you do in Tutio leaves your computer. The app only talks to the add-ons you installed (which receive requests from your computer, like any website) and checks for updates at tutio.online and on GitHub.</p>
+<p>When the app asks whether there's a new version, the site counts how many times that happens each day, Windows and Android apart. Only that number is kept: no IP address, no device, nothing that tells one person from another. It tells us how many installs are in use.</p>
 <h2>With an account</h2>
 <p>If you create an account, we keep:</p>
 <ul>
