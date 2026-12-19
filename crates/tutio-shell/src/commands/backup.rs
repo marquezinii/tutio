@@ -58,7 +58,9 @@ fn merge_people(
     for person in imported {
         // `own`: the person's own profile, which also takes their avatar and place in the
         // list (a backup has them); not the active one standing in for them.
-        let (target, own) = if separate {
+        // A person without a name (a damaged or hand-edited file) can't have a profile of
+        // their own: their history goes to the active profile, as when profiles are full.
+        let (target, own) = if separate && !person.data.name.trim().is_empty() {
             match store
                 .profiles()?
                 .into_iter()
@@ -422,8 +424,8 @@ mod tests {
         assert_eq!(store.library(bia.id).unwrap().len(), 1);
     }
 
-    /// Past the profile limit the rest lands in the active profile; anything else failing is
-    /// an error, not a silent merge into whoever is active.
+    /// Past the profile limit, or without a name, a person lands in the active profile; any
+    /// other failure to create their profile (the database) is an error, not a silent merge.
     #[test]
     fn only_the_profile_limit_merges_into_the_active_profile() {
         let store = tutio_core::Store::open_in_memory().unwrap();
@@ -445,11 +447,22 @@ mod tests {
                 .iter()
                 .any(|i| i.meta_id == "tt9")
         );
+        // A person without a name lands in the active profile too, and the rest still lands.
         let store = tutio_core::Store::open_in_memory().unwrap();
         store
             .add_to_library(active, "tt0", "movie", "Mine", None)
             .unwrap();
-        assert!(merge_people(&store, active, &[person("   ", &[])], true).is_err());
+        let people = [person("   ", &["tt5"]), person("Dani", &["tt6"])];
+        let (reports, _) = merge_people(&store, active, &people, true).unwrap();
+        assert_eq!(reports.len(), 2);
+        assert!(
+            store
+                .library(active)
+                .unwrap()
+                .iter()
+                .any(|i| i.meta_id == "tt5")
+        );
+        assert_eq!(store.profiles().unwrap().len(), 2);
     }
 
     #[test]
