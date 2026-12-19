@@ -205,16 +205,18 @@
   // Saved on the saved copy, never on what this page drew: until that copy is read, the
   // switches show every row on, and saving that would drop every row hidden before, on every
   // device (the setting is synced).
-  async function toggleCatalog(c: CatalogRef) {
+  async function toggleCatalog(c: CatalogRef, e: Event) {
+    const box = e.currentTarget as HTMLInputElement;
     try {
       const next = await toggleHomeRow(key(c));
       if (next) hidden = next;
       else flash(t("settings.homeNotSaved"));
-    } catch (e) {
-      flash(errorText(e));
+    } catch (err) {
+      flash(errorText(err));
     }
-    // The switch flipped itself: put it back where the saved rows say.
-    hidden = [...hidden];
+    // The switch flipped itself; when nothing was saved, `checked` doesn't change, so Svelte
+    // wouldn't touch the box: set it to what the saved rows say.
+    box.checked = !hidden.includes(key(c));
   }
 
   async function changeLanguage(e: Event) {
@@ -707,7 +709,7 @@
         {#each catalogs as c, i (`${key(c)}:${i}`)}
           <li>
             <label class="switch">
-              <input type="checkbox" checked={!hidden.includes(key(c))} onchange={() => toggleCatalog(c)} />
+              <input type="checkbox" checked={!hidden.includes(key(c))} onchange={(e) => toggleCatalog(c, e)} />
               <span class="track" aria-hidden="true"></span>
               <span class="row-name">{c.name}<small>{typeLabel(c.type)}, {c.addonName}</small></span>
             </label>
