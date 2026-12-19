@@ -1,5 +1,6 @@
 package app.tutio.android
 
+import android.content.pm.PackageInstaller
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.Util
 
@@ -86,4 +87,82 @@ internal object UpdateRules {
    * the phone restarted since, so that install is long over. */
   fun committing(committedAt: Long?, now: Long) =
     committedAt != null && (now - committedAt) in 0 until COMMIT_GRACE_MS
+
+  /**
+   * A value of the elapsed clock (SystemClock.elapsedRealtime, which starts over at every boot)
+   * saved during boot [savedBoot], as boot [boot] sees it: absent when it is from another boot,
+   * however current it looks. Boots are Settings.Global.BOOT_COUNT; null when the phone doesn't
+   * say, or the value is from before boots were kept: then the clock's own checks decide (a
+   * commit later than now, a hold further off than [MAX_HOLD_MS]).
+   */
+  fun thisBoot(value: Long?, savedBoot: Int?, boot: Int?): Long? =
+    if (savedBoot != null && boot != null && savedBoot != boot) null else value
+
+  /**
+   * "Install now" would replace the app with no step the person can cancel, so stopping the
+   * video and the torrent engine first is worth it. Only when nothing keeps the update from
+   * installing by itself ([blocked] null: Android 12+, the install switch on, no tap asked for
+   * lately, quiet tries not failing), no dialog of Android's for the last commit is waiting to
+   * be shown again, the session already written (if any) asks for no tap, and no commit is
+   * still going in.
+   */
+  fun silentInstall(blocked: String?, confirmationPending: Boolean, readySessionSilent: Boolean?, committing: Boolean) =
+    blocked == null && !confirmationPending && readySessionSilent != false && !committing
+
+  /*
+   * Android's internal install results (PackageManager.INSTALL_FAILED_*, hidden from apps; the
+   * status intent carries one as "android.content.pm.extra.LEGACY_STATUS", and its
+   * EXTRA_STATUS_MESSAGE starts with its name: PackageManager.installStatusToString). Values
+   * and their public statuses from AOSP frameworks/base core/java/android/content/pm/
+   * PackageManager.java (installStatusToPublicStatus). The public statuses are coarse
+   * (developer.android.com/reference/android/content/pm/PackageInstaller): STATUS_FAILURE_CONFLICT
+   * "conflicts (or is inconsistent with) another package already installed" covers another
+   * signing key (-7) but also REPLACE_COULDNT_DELETE, ALREADY_EXISTS, CONFLICTING_PROVIDER and
+   * DUPLICATE_PERMISSION; STATUS_FAILURE_INCOMPATIBLE "fundamentally incompatible with this
+   * device" covers too old an Android (-12) but also USER_RESTRICTED, a policy.
+   */
+  const val INSTALL_FAILED_UPDATE_INCOMPATIBLE = -7
+  const val INSTALL_FAILED_USER_RESTRICTED = -111
+  /** This phone can't take the build, whatever is tried: MISSING_SHARED_LIBRARY, OLDER_SDK,
+   * NEWER_SDK, CPU_ABI_INCOMPATIBLE, MISSING_FEATURE, DEPRECATED_SDK_VERSION, NO_MATCHING_ABIS. */
+  private val DEVICE_CANT_TAKE = mapOf(
+    "INSTALL_FAILED_MISSING_SHARED_LIBRARY" to -9,
+    "INSTALL_FAILED_OLDER_SDK" to -12,
+    "INSTALL_FAILED_NEWER_SDK" to -14,
+    "INSTALL_FAILED_CPU_ABI_INCOMPATIBLE" to -16,
+    "INSTALL_FAILED_MISSING_FEATURE" to -17,
+    "INSTALL_FAILED_DEPRECATED_SDK_VERSION" to -29,
+    "INSTALL_FAILED_NO_MATCHING_ABIS" to -113,
+  )
+  private val LEGACY_NAMES = DEVICE_CANT_TAKE + mapOf(
+    "INSTALL_FAILED_UPDATE_INCOMPATIBLE" to INSTALL_FAILED_UPDATE_INCOMPATIBLE,
+    "INSTALL_FAILED_USER_RESTRICTED" to INSTALL_FAILED_USER_RESTRICTED,
+  )
+
+  /** The internal result: Android's [legacyStatus], else the name [message] starts with. */
+  private fun legacy(legacyStatus: Int?, message: String?): Int? =
+    legacyStatus ?: message?.substringBefore(':')?.trim()?.let(LEGACY_NAMES::get)
+
+  /**
+   * What an install that ended with the failure [status] says about the staged build: a kind
+   * [refusesQuietly] takes as final (`incompatible`: another key's copy is installed, `device`:
+   * this phone can't take it), or one that counts toward the day's rest and is tried again
+   * (`space`, `restricted`: a parent or employer forbids installing apps for now, `failed`).
+   * Only Android's detailed result makes a verdict final: a bare CONFLICT or INCOMPATIBLE may
+   * be transient or a policy.
+   */
+  fun resultFor(status: Int, legacyStatus: Int?, message: String?): String {
+    val code = legacy(legacyStatus, message)
+    return when (status) {
+      PackageInstaller.STATUS_FAILURE_STORAGE -> "space"
+      PackageInstaller.STATUS_FAILURE_CONFLICT ->
+        if (code == INSTALL_FAILED_UPDATE_INCOMPATIBLE) "incompatible" else "failed"
+      PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> when (code) {
+        in DEVICE_CANT_TAKE.values -> "device"
+        INSTALL_FAILED_USER_RESTRICTED -> "restricted"
+        else -> "failed"
+      }
+      else -> "failed"
+    }
+  }
 }

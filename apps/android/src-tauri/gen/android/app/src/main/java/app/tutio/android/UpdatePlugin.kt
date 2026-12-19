@@ -12,6 +12,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.pm.SigningInfo
@@ -136,13 +137,15 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   /**
    * `blocked`: what keeps the staged update from installing by itself, if anything; `ready`:
    * the version staged (an earlier run's too); `installedCode`: this app's versionCode;
-   * `watching`: a video is open.
+   * `watching`: a video is open; `silent`: "Install now" would replace the app with no step
+   * the person can cancel (Rust winds the app down first only then).
    */
   @Command
   fun state(invoke: Invoke) {
     val result = JSObject()
     Updates.blocked(context)?.let { result.put("blocked", it) }
     Updates.readyVersion(context)?.let { result.put("ready", it) }
+    result.put("silent", Updates.installsSilently(context))
     result.put("installedCode", Updates.installedCode(context))
     result.put("watching", PlayerPlugin.watching)
     // Room for a download (Rust keeps updates in the app's own data, on this partition).
@@ -255,6 +258,34 @@ object Updates {
   @Volatile private var confirmation: Pair<Int, Intent>? = null
 
   private fun prefs(ctx: Context) = ctx.getSharedPreferences("tutio-update", Context.MODE_PRIVATE)
+
+  /** Which boot this is (Settings.Global.BOOT_COUNT, API 24+); null when the phone doesn't say. */
+  private fun boot(ctx: Context): Int? = try {
+    Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }
+  } catch (e: Exception) {
+    Log.w(TAG, "boot count unknown", e)
+    null
+  }
+
+  /** Beside each value of the elapsed clock (holds, the last commit): the boot it is from. */
+  private const val BOOT = "Boot"
+
+  /** The elapsed-clock value saved under [key], unless it is from another boot (the clock
+   * started over, so it would look current): [UpdateRules.thisBoot]. */
+  private fun clockValue(ctx: Context, key: String): Long? {
+    val p = prefs(ctx)
+    val value = if (p.contains(key)) p.getLong(key, 0) else null
+    val savedBoot = if (p.contains(key + BOOT)) p.getInt(key + BOOT, -1).takeIf { it >= 0 } else null
+    return UpdateRules.thisBoot(value, savedBoot, boot(ctx))
+  }
+
+  private fun SharedPreferences.Editor.putClock(ctx: Context, key: String, value: Long): SharedPreferences.Editor {
+    putLong(key, value)
+    boot(ctx)?.let { putInt(key + BOOT, it) } ?: remove(key + BOOT)
+    return this
+  }
+
+  private fun SharedPreferences.Editor.removeClock(key: String): SharedPreferences.Editor = remove(key).remove(key + BOOT)
 
   private fun staged(ctx: Context): File? =
     prefs(ctx).getString("path", null)?.let(::File)?.takeIf { it.isFile }
@@ -415,6 +446,22 @@ object Updates {
    * (Android is installing it, or showing its own screen): not the moment for a notification. */
   fun busyElsewhere(ctx: Context) = holdLeft(ctx) > 0 || committing(ctx)
 
+  /** "Install now" would replace the app with no step the person can cancel: a session that
+   * asks for no tap, nothing keeping it from going in. Anything else may bring up Android's
+   * dialog (or fail), and the app must not be wound down for it. */
+  fun installsSilently(ctx: Context): Boolean = try {
+    readyVersion(ctx) != null && UpdateRules.silentInstall(
+      blocked = blocked(ctx),
+      confirmationPending = confirmation != null,
+      readySessionSilent = if (sessionReady(ctx)) prefs(ctx).getBoolean("sessionSilent", false) else null,
+      committing = committing(ctx),
+    )
+  } catch (e: Exception) {
+    // Not known: not silent (the rest of the state still answers).
+    Log.w(TAG, "whether the update installs silently is unknown", e)
+    false
+  }
+
   /** Forgets the staged update. Keeps what was learned about the phone itself. */
   fun clear(ctx: Context) {
     confirmation = null
@@ -427,18 +474,19 @@ object Updates {
 
   /** What keeps the staged update from installing by itself, most decisive first: what no tap
    * fixes (`unverified`, `incompatible`: another key's copy, `device`: this phone can't take
-   * the build), the install switch (`restricted` when a parent or employer turned it off),
-   * a full phone, then a tap. */
+   * the build), the install switch (`restricted` when a parent or employer turned it off, or
+   * Android refused an install for such a policy that is still on), a full phone, then a tap. */
   fun blocked(ctx: Context): String? {
     if (staged(ctx) == null) return null
     val result = prefs(ctx).getString("result", null)
     return when {
-      result == "unverified" || result == "incompatible" || result == "device" -> result
+      UpdateRules.refusesQuietly(result) -> result
       !mayInstall(ctx) -> when {
         restricted(ctx) -> "restricted"
         autoBlockerLikely() -> "autoblocker"
         else -> "permission"
       }
+      result == "restricted" && restricted(ctx) -> "restricted"
       result == "space" && !roomFor(ctx) -> "space"
       !canBeSilent(ctx) || waitingForTap(ctx) -> "confirm"
       restingAfterFailures(ctx) -> "retry"
@@ -450,7 +498,9 @@ object Updates {
    * switch can't be turned on, so Tutio doesn't ask for it. */
   private fun restricted(ctx: Context): Boolean {
     val um = ctx.getSystemService(UserManager::class.java) ?: return false
-    return um.hasUserRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES) ||
+    // DISALLOW_INSTALL_APPS: what Android answers INSTALL_FAILED_USER_RESTRICTED for.
+    return um.hasUserRestriction(UserManager.DISALLOW_INSTALL_APPS) ||
+      um.hasUserRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES) ||
       (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
         um.hasUserRestriction(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY))
   }
@@ -473,11 +523,11 @@ object Updates {
   fun hold(ctx: Context, ms: Long) {
     val edit = prefs(ctx).edit()
     if (ms <= 0) {
-      edit.remove("holdUntil")
+      edit.removeClock("holdUntil")
     } else {
       // Two reasons to wait (a link, then the emailed code): the later end counts.
       val now = SystemClock.elapsedRealtime()
-      edit.putLong("holdUntil", UpdateRules.holdUntil(now, ms, prefs(ctx).getLong("holdUntil", 0)))
+      edit.putClock(ctx, "holdUntil", UpdateRules.holdUntil(now, ms, clockValue(ctx, "holdUntil") ?: 0))
     }
     edit.apply()
   }
@@ -490,19 +540,21 @@ object Updates {
    * the page's holds: coming back ends this one only, and leaving Tutio afterwards is the next
    * quiet moment. */
   fun holdForSettings(ctx: Context) {
-    prefs(ctx).edit().putLong("settingsHoldUntil", SystemClock.elapsedRealtime() + SETTINGS_HOLD_MS).apply()
+    prefs(ctx).edit().putClock(ctx, "settingsHoldUntil", SystemClock.elapsedRealtime() + SETTINGS_HOLD_MS).apply()
   }
 
   fun backFromSettings(ctx: Context) {
     val p = prefs(ctx)
-    if (p.contains("settingsHoldUntil")) p.edit().remove("settingsHoldUntil").apply()
+    if (p.contains("settingsHoldUntil")) p.edit().removeClock("settingsHoldUntil").apply()
   }
 
-  /** What is left of a hold; 0 when none (or the phone restarted since: the clock went back). */
+  /** What is left of a hold; 0 when none (or set before the phone restarted). */
   private fun holdLeft(ctx: Context): Long {
     val now = SystemClock.elapsedRealtime()
-    val p = prefs(ctx)
-    return maxOf(left(p.getLong("holdUntil", 0) - now), left(p.getLong("settingsHoldUntil", 0) - now))
+    return maxOf(
+      left((clockValue(ctx, "holdUntil") ?: 0) - now),
+      left((clockValue(ctx, "settingsHoldUntil") ?: 0) - now),
+    )
   }
 
   private fun left(ms: Long) = UpdateRules.left(ms)
@@ -539,11 +591,8 @@ object Updates {
 
   /** A build was committed moments ago and Android is still installing it (a newer one staged
    * meanwhile waits: committing it now would trip the limit, or abandon the one going in). */
-  private fun committing(ctx: Context): Boolean {
-    val p = prefs(ctx)
-    val at = if (p.contains("committedAt")) p.getLong("committedAt", 0) else null
-    return UpdateRules.committing(at, SystemClock.elapsedRealtime())
-  }
+  private fun committing(ctx: Context): Boolean =
+    UpdateRules.committing(clockValue(ctx, "committedAt"), SystemClock.elapsedRealtime())
 
 
   /** Android 12+: asks for [UpdateJob] in case the process dies before the quiet moment's timer
@@ -702,14 +751,14 @@ object Updates {
         .remove("session")
         .putInt("lastSession", id)
         .putLong("committedCode", p.getLong("code", 0))
-        .putLong("committedAt", SystemClock.elapsedRealtime())
+        .putClock(ctx, "committedAt", SystemClock.elapsedRealtime())
         .commit()
       try {
         session.commit(PendingIntent.getBroadcast(ctx, id, done, flags).intentSender)
       } catch (e: Exception) {
         // Never committed: nothing is installing, so nothing may wait for it (the next install
         // and "Install now" would be skipped for COMMIT_GRACE_MS). The caller reports the failure.
-        p.edit().remove("committedAt").commit()
+        p.edit().removeClock("committedAt").commit()
         runCatching { session.abandon() }
         throw e
       }
@@ -735,7 +784,7 @@ object Updates {
       .putString("lastMessage", message?.take(300))
       .putLong("lastAt", System.currentTimeMillis())
       .remove("committedCode")
-      .remove("committedAt")
+      .removeClock("committedAt")
       .apply()
   }
 
@@ -1144,12 +1193,17 @@ class UpdateReceiver : BroadcastReceiver() {
       // every quiet moment.
       status == PackageInstaller.STATUS_FAILURE_ABORTED ->
         if (interactive) Updates.result(context, "confirm") else Updates.failed(context)
-      // Signed by another key (a copy from elsewhere): only reinstalling from the site helps.
-      status == PackageInstaller.STATUS_FAILURE_CONFLICT -> Updates.result(context, "incompatible")
-      // This phone can't take the build (a newer Android needed, or a policy forbids it).
-      status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> Updates.result(context, "device")
-      status == PackageInstaller.STATUS_FAILURE_STORAGE -> Updates.failed(context, "space")
-      else -> Updates.failed(context)
+      // Final verdicts (signed by another key: only reinstalling from the site helps; this
+      // phone can't take the build) stop the tries; anything else counts toward the day's rest.
+      else -> {
+        val legacy = if (intent.hasExtra(LEGACY_STATUS)) intent.getIntExtra(LEGACY_STATUS, 0) else null
+        val kind = UpdateRules.resultFor(status, legacy, message)
+        if (UpdateRules.refusesQuietly(kind)) Updates.result(context, kind) else Updates.failed(context, kind)
+      }
     }
   }
 }
+
+/** Android's internal install result on the status intent (PackageInstaller.EXTRA_LEGACY_STATUS,
+ * a system API: not in the SDK, but filled in by PackageInstallerSession for every app). */
+private const val LEGACY_STATUS = "android.content.pm.extra.LEGACY_STATUS"

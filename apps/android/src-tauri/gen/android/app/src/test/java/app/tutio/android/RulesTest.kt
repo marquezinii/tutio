@@ -1,5 +1,6 @@
 package app.tutio.android
 
+import android.content.pm.PackageInstaller
 import androidx.media3.common.MimeTypes
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -109,5 +110,87 @@ class RulesTest {
     assertFalse(UpdateRules.committing(0, 2 * min))
     // The clock went back: the phone restarted, that install is long over.
     assertFalse(UpdateRules.committing(500, 100))
+  }
+
+  @Test
+  fun a_clock_value_from_another_boot_is_absent() {
+    // Same boot: kept.
+    assertEquals(42L, UpdateRules.thisBoot(42L, savedBoot = 7, boot = 7))
+    // Another boot: gone, however current it looks by the clock (which started over).
+    assertNull(UpdateRules.thisBoot(42L, savedBoot = 7, boot = 8))
+    // The phone doesn't say which boot this is, or the value is from before boots were kept:
+    // kept, and the clock's own checks decide (a value later than now, a hold too far off).
+    assertEquals(42L, UpdateRules.thisBoot(42L, savedBoot = 7, boot = null))
+    assertEquals(42L, UpdateRules.thisBoot(42L, savedBoot = null, boot = 8))
+    assertNull(UpdateRules.thisBoot(null, savedBoot = 7, boot = 7))
+
+    // A commit two minutes into the last boot, read a minute into this one, isn't installing.
+    val committedAt = UpdateRules.thisBoot(2 * min, savedBoot = 7, boot = 8)
+    assertFalse(UpdateRules.committing(committedAt, 3 * min))
+    // Without boot counts the clock's check is what is left: a commit "later" than now.
+    assertFalse(UpdateRules.committing(UpdateRules.thisBoot(5 * min, 7, null), 3 * min))
+    // A ten-minute hold set a minute into the last boot isn't one this boot.
+    val until = UpdateRules.thisBoot(11 * min, savedBoot = 7, boot = 8) ?: 0L
+    assertEquals(0L, UpdateRules.left(until - 2 * min))
+    // A new hold ends where it asks, not at a later end left from the last boot.
+    val stale = UpdateRules.thisBoot(27 * min, savedBoot = 7, boot = 8) ?: 0L
+    assertEquals(7 * min, UpdateRules.holdUntil(2 * min, 5 * min, stale))
+    val current = UpdateRules.thisBoot(27 * min, savedBoot = 8, boot = 8) ?: 0L
+    assertEquals(27 * min, UpdateRules.holdUntil(2 * min, 5 * min, current))
+  }
+
+  @Test
+  fun install_now_is_silent_only_when_nothing_may_ask_the_person() {
+    assertTrue(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = null, committing = false))
+    assertTrue(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = true, committing = false))
+    // Android 7-11, a phone that refuses silent sessions, a tap asked for lately, quiet tries
+    // that kept failing, a full phone, a policy, the install switch: a dialog, or a failure.
+    for (b in listOf("confirm", "retry", "space", "restricted", "permission", "autoblocker", "unverified", "incompatible", "device")) {
+      assertFalse(b, UpdateRules.silentInstall(b, confirmationPending = false, readySessionSilent = null, committing = false))
+    }
+    // Android's dialog for the last commit is shown again instead.
+    assertFalse(UpdateRules.silentInstall(null, confirmationPending = true, readySessionSilent = null, committing = false))
+    // A session written to ask is committed as it is.
+    assertFalse(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = false, committing = false))
+    // Installing already: "Install now" does nothing, Android may still be asking.
+    assertFalse(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = null, committing = true))
+  }
+
+  @Test
+  fun only_final_install_failures_are_terminal() {
+    val conflict = PackageInstaller.STATUS_FAILURE_CONFLICT
+    val incompatible = PackageInstaller.STATUS_FAILURE_INCOMPATIBLE
+    fun r(status: Int, legacy: Int?, message: String? = null) = UpdateRules.resultFor(status, legacy, message)
+
+    // Another key's copy is installed: final.
+    assertEquals("incompatible", r(conflict, -7))
+    assertEquals(
+      "incompatible",
+      r(conflict, null, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package app.tutio.android signatures do not match newer version; ignoring!"),
+    )
+    // Transient or fixable conflicts (the old version couldn't be removed, another app holds a
+    // provider or a permission), or a conflict Android didn't detail: another try later.
+    for (legacy in listOf(-10, -1, -13, -112, null)) assertEquals("$legacy", "failed", r(conflict, legacy))
+    assertEquals("failed", r(conflict, null, "INSTALL_FAILED_REPLACE_COULDNT_DELETE: x"))
+    // The legacy code wins over a message that says otherwise.
+    assertEquals("failed", r(conflict, -10, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: x"))
+
+    // This phone can't take the build (too old or too new an Android, no matching ABI, a
+    // missing feature or library, a target this Android no longer installs): final.
+    for (legacy in listOf(-12, -14, -16, -17, -9, -29, -113)) assertEquals("$legacy", "device", r(incompatible, legacy))
+    assertEquals("device", r(incompatible, null, "INSTALL_FAILED_OLDER_SDK: Requires newer sdk version #36"))
+    // A parent or employer forbids installing apps: until they don't.
+    assertEquals("restricted", r(incompatible, -111))
+    assertEquals("restricted", r(incompatible, null, "INSTALL_FAILED_USER_RESTRICTED: User is restricted"))
+    // Not detailed: not taken as final.
+    assertEquals("failed", r(incompatible, null))
+    assertEquals("failed", r(incompatible, null, "something else"))
+
+    assertEquals("space", r(PackageInstaller.STATUS_FAILURE_STORAGE, -4))
+    assertEquals("failed", r(PackageInstaller.STATUS_FAILURE, -110))
+    assertEquals("failed", r(PackageInstaller.STATUS_FAILURE_BLOCKED, null))
+
+    for (kind in listOf("incompatible", "device")) assertTrue(kind, UpdateRules.refusesQuietly(kind))
+    for (kind in listOf("failed", "space", "restricted")) assertFalse(kind, UpdateRules.refusesQuietly(kind))
   }
 }

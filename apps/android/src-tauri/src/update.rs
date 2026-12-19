@@ -133,6 +133,50 @@ pub fn installed_code(state: Option<&serde_json::Value>, version: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// What "Install now" does, from Kotlin's `state` (None: Kotlin didn't answer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plan {
+    /// Say why instead (a stable code the page translates).
+    Refuse(&'static str),
+    /// Open Android's "install unknown apps" switch.
+    OpenPermission,
+    /// Install; `wind_down`: stop playback and the torrent engine first.
+    Install { wind_down: bool },
+}
+
+/// Winding down (the video stops, the torrent engine and its cache go) only pays when Android
+/// is certain to replace the app with no step the person can cancel: a silent session, which
+/// Kotlin reports as `silent: true`. Otherwise (Android 7-11, phones that refuse silent
+/// sessions, a tap asked for lately, a Kotlin that didn't answer) the system's dialog may come
+/// up and be dismissed; nothing is stopped for it. If the install does go in, Android ends the
+/// process as it does for a quiet install: the next start clears the torrent cache
+/// (`clear_stale_cache`), and where the person stopped watching was saved on this phone by the
+/// player page (as it plays and when it is left; "Install now" is outside it), so only its
+/// upload waits for the next sync.
+pub fn apply_plan(state: Option<&serde_json::Value>) -> Plan {
+    // Nothing staged any more (installed meanwhile, or cleared): don't wind the app down for
+    // nothing. If Kotlin can't say, go ahead: the install itself will tell.
+    if state.is_some_and(|s| s.get("ready").and_then(serde_json::Value::as_str).is_none()) {
+        return Plan::Refuse("no_pending_update");
+    }
+    match state
+        .and_then(|s| s.get("blocked"))
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("permission" | "autoblocker") => Plan::OpenPermission,
+        // No tap will help: installing would only fail again.
+        Some("incompatible") => Plan::Refuse("update_signature"),
+        Some("device") => Plan::Refuse("update_device"),
+        Some("restricted") => Plan::Refuse("update_restricted"),
+        _ => Plan::Install {
+            wind_down: state
+                .and_then(|s| s.get("silent"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        },
+    }
+}
+
 /// One file per build, so an APK never passes for another release's.
 pub fn apk_name(version_code: u64) -> String {
     format!("tutio-{version_code}.apk")
@@ -1007,6 +1051,61 @@ mod tests {
         assert_eq!(rejection("timed out after 60s"), None);
         assert_eq!(rejection("plugin not found"), None);
         assert_eq!(rejection("update_corrupt"), None);
+    }
+
+    /// "Install now" stops the video and the torrent engine only when Android will replace the
+    /// app without a step the person can cancel (a silent session). A confirmation the person
+    /// may dismiss, or a Kotlin that didn't say, leaves the app as it is: if the install goes
+    /// in, Android ends the process anyway and the next start clears the torrent cache.
+    #[test]
+    fn install_now_winds_down_only_before_a_silent_install() {
+        use serde_json::json;
+        let silent = json!({ "ready": "1.5.2026", "silent": true });
+        assert_eq!(apply_plan(Some(&silent)), Plan::Install { wind_down: true });
+        for state in [
+            // Android 7-11, Xiaomi, or a tap asked for lately: the system's dialog comes up.
+            json!({ "ready": "1.5.2026", "blocked": "confirm", "silent": false }),
+            json!({ "ready": "1.5.2026", "silent": false }),
+            // Kotlin of another shape: not a promise of silence.
+            json!({ "ready": "1.5.2026" }),
+            json!({ "ready": "1.5.2026", "silent": "true" }),
+            // Quiet tries kept failing, or the phone is full: the install may well fail again.
+            json!({ "ready": "1.5.2026", "blocked": "retry", "silent": false }),
+        ] {
+            assert_eq!(
+                apply_plan(Some(&state)),
+                Plan::Install { wind_down: false },
+                "{state}"
+            );
+        }
+        // Kotlin didn't answer: installNow still tries, but nothing is stopped blindly.
+        assert_eq!(apply_plan(None), Plan::Install { wind_down: false });
+    }
+
+    #[test]
+    fn install_now_refuses_or_opens_the_switch_as_before() {
+        use serde_json::json;
+        let with =
+            |blocked: &str| json!({ "ready": "1.5.2026", "blocked": blocked, "silent": true });
+        assert_eq!(
+            apply_plan(Some(&json!({ "silent": true }))),
+            Plan::Refuse("no_pending_update")
+        );
+        for b in ["permission", "autoblocker"] {
+            assert_eq!(apply_plan(Some(&with(b))), Plan::OpenPermission);
+        }
+        assert_eq!(
+            apply_plan(Some(&with("incompatible"))),
+            Plan::Refuse("update_signature")
+        );
+        assert_eq!(
+            apply_plan(Some(&with("device"))),
+            Plan::Refuse("update_device")
+        );
+        assert_eq!(
+            apply_plan(Some(&with("restricted"))),
+            Plan::Refuse("update_restricted")
+        );
     }
 
     #[test]

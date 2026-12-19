@@ -331,34 +331,22 @@ impl Updater for AndroidUpdater {
 
     /// The person tapped the button in Settings: without the install switch, open it;
     /// otherwise install now (the system may show its own confirmation on older Android).
+    /// The app winds down first only before a silent install (`update::apply_plan`).
     fn apply<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
-            // Nothing staged any more (installed meanwhile, or cleared): don't wind the app
-            // down for nothing. If Kotlin can't say, go ahead: the install itself will tell.
             let state = kotlin_state(app).await;
-            if state
-                .as_ref()
-                .is_some_and(|s| s.get("ready").and_then(Value::as_str).is_none())
-            {
-                anyhow::bail!("no_pending_update");
-            }
-            match state
-                .as_ref()
-                .and_then(|s| s.get("blocked"))
-                .and_then(Value::as_str)
-            {
-                Some("permission" | "autoblocker") => {
+            match update::apply_plan(state.as_ref()) {
+                update::Plan::Refuse(why) => anyhow::bail!(why),
+                update::Plan::OpenPermission => {
                     kotlin(app, "openPermission", json!({})).await?;
-                    return Ok(());
                 }
-                // No tap will help: installing would only fail again.
-                Some("incompatible") => anyhow::bail!("update_signature"),
-                Some("device") => anyhow::bail!("update_device"),
-                Some("restricted") => anyhow::bail!("update_restricted"),
-                _ => {}
+                update::Plan::Install { wind_down } => {
+                    if wind_down {
+                        tutio_shell::wind_down(app).await;
+                    }
+                    kotlin(app, "installNow", json!({})).await?;
+                }
             }
-            tutio_shell::wind_down(app).await;
-            kotlin(app, "installNow", json!({})).await?;
             Ok(())
         })
     }
