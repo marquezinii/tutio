@@ -228,6 +228,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.desktop == 'true'
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -274,6 +275,7 @@ jobs:
       contents: write
     needs: [plan, windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # Only what the signer and the feed read: no build code, nothing to install.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -330,6 +332,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -355,6 +358,7 @@ jobs:
       contents: write
     needs: [plan, android]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # Only what the signing action, the size check and the feed read: no build code.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -411,6 +415,7 @@ jobs:
       && needs.plan.result == 'success'
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Carry over the feeds of apps that did not ship, then publish
         env:

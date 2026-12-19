@@ -33,10 +33,25 @@ runs:
       shell: bash
       run: rustup toolchain install --no-self-update && rustup target add aarch64-linux-android
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        # Pushes save; pull requests only read (ci.yml, "Caches").
+        save-if: ${{ github.event_name == 'push' }}
     - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
       with:
         distribution: temurin
         java-version: 21
+    # Gradle's own download, the Android Gradle plugin and every dependency: a minute and more
+    # fetched again on every run without it. Keyed on the build files as they are in git
+    # (tauri.settings.gradle, written by the build, comes later), saved after the build.
+    - name: Gradle cache
+      id: gradle-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('apps/android/src-tauri/gen/android/**/*.gradle.kts', 'apps/android/src-tauri/gen/android/gradle.properties', 'apps/android/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
+        restore-keys: gradle-${{ runner.os }}-
     - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
     - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
       with:
@@ -69,6 +84,14 @@ runs:
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
         TUTIO_TMDB_TOKEN: ${{ inputs.tmdb-token }}
       run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
+    - name: Gradle cache (save)
+      if: github.event_name == 'push' && steps.gradle-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
     # Without keystore.properties (never written in CI) Gradle leaves the release APK unsigned
     # (app/build.gradle.kts).
     - id: out
