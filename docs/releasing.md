@@ -9,13 +9,11 @@
 
 ## Pending
 
-- **Deploy the site for phase 4** (`node site/build.mjs`, then `pnpm wrangler deploy`): it turns
-  on the daily count of updater-feed requests per platform (Analytics Engine dataset
-  `tutio_feeds`, created on the first write), turns off Workers invocation logs, and publishes
-  the new home page copy and privacy paragraph. Deploy it **before** the first Android release
-  with the new feed order, so phones are counted from day one. A day later, the baseline:
-  `SELECT blob1 AS platform, count() AS checks FROM tutio_feeds WHERE timestamp > NOW() -
-  INTERVAL '1' DAY GROUP BY platform` in the Analytics Engine SQL API.
+- **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
+  (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
+  contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
+  AS checks FROM tutio_feeds WHERE timestamp > NOW() - INTERVAL '1' DAY GROUP BY platform` in the
+  Analytics Engine SQL API. Delete this item once the baseline is in the phase 4 results doc.
 - **GitHub repository description**: still says "for Windows"; the product spec's promise covers
   Windows and Android (spec requirement P-1).
 
