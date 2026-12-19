@@ -951,3 +951,45 @@ async fn an_account_has_a_byte_budget_and_deletions_keep_only_their_key() {
     cloud.delete_account(&http, &session).await.expect("delete");
     result
 }
+
+/// The sign-up throttle takes requests one at a time: a burst of parallel calls from one
+/// connection gets through only as many times as the limits allow (3 new addresses an hour).
+/// Without a lock every call counted before any recorded, and the whole burst got through.
+/// Local stack only: it needs the secret key to call the throttle directly.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn a_burst_of_sign_ups_cannot_outrun_the_throttle() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let Some(_turn) = sign_up_turn(&cloud, &http).await else {
+        eprintln!("TUTIO_LIVE_SECRET_KEY not set: skipping");
+        return;
+    };
+    let key = std::env::var("TUTIO_LIVE_SECRET_KEY").unwrap();
+    let ip = format!("203.0.113.{}", nonce() % 200 + 1);
+    let calls = (0..60).map(|i| {
+        let (http, cloud, key, ip) = (&http, &cloud, &key, &ip);
+        async move {
+            let res = http
+                .post(format!("{}/rest/v1/rpc/tutio_signup_allowed", cloud.url))
+                .header("apikey", key)
+                .bearer_auth(key)
+                .json(&serde_json::json!({
+                    "p_ip": ip,
+                    "p_net": ip,
+                    "p_email": format!("burst-{i}-{}@example.com", nonce()),
+                }))
+                .send()
+                .await
+                .expect("throttle call");
+            assert!(res.status().is_success(), "{}", res.status());
+            res.json::<bool>().await.expect("a boolean")
+        }
+    });
+    let allowed = futures::future::join_all(calls)
+        .await
+        .into_iter()
+        .filter(|ok| *ok)
+        .count();
+    assert_eq!(allowed, 3, "3 new addresses an hour per connection");
+}
