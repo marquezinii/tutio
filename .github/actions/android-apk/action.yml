@@ -83,7 +83,15 @@ runs:
         TUTIO_SUPABASE_URL: ${{ inputs.supabase-url }}
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
         TUTIO_TMDB_TOKEN: ${{ inputs.tmdb-token }}
+        CARGO_LOG: cargo::core::compiler::fingerprint=info
       run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
+    - name: TEMP fingerprint env
+      shell: bash
+      run: |
+        cd target/aarch64-linux-android/release/build
+        for f in wry/*/fingerprint/run-build-script-*.json tauri/*/fingerprint/run-build-script-*.json tutio-android/*/fingerprint/run-build-script-*.json; do
+          echo "== $f"; python3 -c "import json,sys;[print(' ',l['RerunIfEnvChanged']['var'],'=',str(l['RerunIfEnvChanged']['val'])[:120]) for l in json.load(open(sys.argv[1])).get('local',[]) if 'RerunIfEnvChanged' in l]" "$f"
+        done
     - name: Gradle cache (save)
       if: github.event_name == 'push' && steps.gradle-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
