@@ -83,8 +83,9 @@ the top of `docs/releasing.md`.
 
 Product, positioning and requirements (competitors, personas, requirement IDs P-/F-/N-, success
 metrics that never track anyone): `docs/superpowers/specs/2026-12-19-objetivo-produto-requisitos-design.md`.
-Phase 4 (`plans/2026-12-19-fase-4-produto-validacao.md`) validates demand before new features
-and waits for the maintainer's OK on that spec's decisions (D-1..D-7).
+Phase 4 (`plans/2026-12-19-fase-4-produto-validacao.md`) validates demand before new features:
+tasks 1-6 are done (approved 2026-12-19 with the defaults D-1..D-7); the maintainer's outside
+actions and the 2027-01-31 close-out (task 7) remain.
 
 ## Android
 

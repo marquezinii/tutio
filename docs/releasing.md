@@ -9,6 +9,16 @@
 
 ## Pending
 
+- **Deploy the site for phase 4** (`node site/build.mjs`, then `pnpm wrangler deploy`): it turns
+  on the daily count of updater-feed requests per platform (Analytics Engine dataset
+  `tutio_feeds`, created on the first write), turns off Workers invocation logs, and publishes
+  the new home page copy and privacy paragraph. Deploy it **before** the first Android release
+  with the new feed order, so phones are counted from day one. A day later, the baseline:
+  `SELECT blob1 AS platform, count() AS checks FROM tutio_feeds WHERE timestamp > NOW() -
+  INTERVAL '1' DAY GROUP BY platform` in the Analytics Engine SQL API.
+- **GitHub repository description**: still says "for Windows"; the product spec's promise covers
+  Windows and Android (spec requirement P-1).
+
 - **Optional: an Environment for the signing secrets.** The keys only reach the `*-sign` jobs
   now; a GitHub Environment limited to `main` holding `TAURI_SIGNING_*` and `ANDROID_KEY*`
   would also keep them from a workflow edited on another branch. GitHub settings: yours.

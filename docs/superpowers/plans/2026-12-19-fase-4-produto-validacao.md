@@ -2,8 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Estado: esperando o OK do Felipe** na especificação (em especial as decisões D-1, D-2 e D-6).
-> Nenhuma tarefa começa antes disso. As tarefas marcadas **(Felipe)** são ações externas que só
+> **Estado (2026-12-19):** aprovado pelo Felipe; tarefas 1 a 6 feitas no `dev`. Faltam as
+> ações do Felipe (deploy do site, descrição do repositório, convites da tarefa 6) e o
+> fechamento da tarefa 7 em 2027-01-31. As tarefas marcadas **(Felipe)** são ações externas que só
 > ele faz: divulgação, configurações do GitHub, deploy do site.
 
 **Goal:** Descobrir se alguém além do mantenedor quer o Tutio, com mensagem única, um canal de
