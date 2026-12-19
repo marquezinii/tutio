@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result, redact};
+use crate::types::{lenient_vec, or_default};
 
 pub const API: &str = "https://api.themoviedb.org/3";
 /// Image sizes: desktop rows show posters up to ~240 px wide (x2 on dense screens), logos
@@ -99,19 +100,19 @@ pub fn media(kind: &str) -> Option<&'static str> {
     }
 }
 
-// ---- wire shapes (only what is read) ---------------------------------------------------------
+// ---- wire shapes (only what is read; an odd field costs its own item, never the answer) ---------------------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
 pub struct Details {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub translations: Translations,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub images: Images,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub struct Translations {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub translations: Vec<Translation>,
 }
 
@@ -121,7 +122,7 @@ pub struct Translation {
     pub iso_639_1: Option<String>,
     #[serde(default)]
     pub iso_3166_1: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub data: TranslationData,
 }
 
@@ -139,9 +140,9 @@ pub struct TranslationData {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct Images {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub posters: Vec<Image>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub logos: Vec<Image>,
 }
 
@@ -153,17 +154,17 @@ pub struct Image {
     pub iso_639_1: Option<String>,
     #[serde(default)]
     pub iso_3166_1: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub vote_average: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub vote_count: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct Found {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     movie_results: Vec<FoundItem>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     tv_results: Vec<FoundItem>,
 }
 
@@ -340,6 +341,31 @@ mod tests {
 
     fn pt_br() -> Lang {
         Lang::from_locale("pt-BR").unwrap()
+    }
+
+    /// One odd field (a `null` vote, an item of the wrong shape) costs that image or item,
+    /// not the whole title's answer (which would also count as TMDB failing).
+    #[test]
+    fn odd_fields_cost_only_their_own_item() {
+        let d = details(json!({
+            "translations": { "translations": [
+                { "iso_639_1": "pt", "iso_3166_1": "BR", "data": null },
+                "junk",
+                { "iso_639_1": "pt", "iso_3166_1": "BR", "data": { "title": "Esqueceram de Mim" } },
+            ]},
+            "images": { "posters": [
+                { "file_path": "/pt.jpg", "iso_639_1": "pt", "vote_average": null, "vote_count": null },
+                7,
+            ], "logos": null },
+        }));
+        let l = pick(&d, &pt_br());
+        assert_eq!(l.name.as_deref(), Some("Esqueceram de Mim"));
+        assert!(l.poster.as_deref().is_some_and(|p| p.ends_with("/pt.jpg")));
+        let f: Found = serde_json::from_value(
+            json!({ "movie_results": [{ "title": "no id" }, { "id": 771 }] }),
+        )
+        .unwrap();
+        assert_eq!(f.movie_results.first().map(|f| f.id), Some(771));
     }
 
     #[test]
