@@ -145,6 +145,42 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
 
+  # The updater's signer (scripts/sign-minisign.mjs, used by release.yml's windows-sign) with
+  # the real key, on pushes that touch the release tooling: a signer that can't open the key or
+  # makes a signature installed apps would refuse is found here, not halfway through a release.
+  # Signs a throwaway file; nothing is uploaded. Like the sign jobs, it runs no build code and
+  # installs nothing (scripts/workflow-secrets.test.mjs).
+  updater-signer:
+    name: Updater signer (real key)
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.tooling == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.node-version
+            /scripts/sign-minisign.mjs
+            /scripts/verify-minisign.mjs
+            /apps/desktop/src-tauri/tauri.conf.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Sign a throwaway file
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          probe="$RUNNER_TEMP/signer-probe.bin"
+          head -c 4096 /dev/urandom > "$probe"
+          # Writes the .sig only once it verifies against the pinned key with this version.
+          node scripts/sign-minisign.mjs "$probe" 1.0.2026
+          test -s "$probe.sig"
+          rm -f "$probe" "$probe.sig"
+
   core:
     name: Core crates (Linux)
     needs: changes
