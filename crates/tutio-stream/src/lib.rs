@@ -105,15 +105,47 @@ impl TorrentSource {
         }
     }
 
-    /// The info hash, when it can be read without asking the network.
+    /// The info hash (40 lowercase hex digits), when it can be read without asking the
+    /// network: hex, or a magnet's base32 form of the same 20 bytes.
     fn info_hash(&self) -> Option<String> {
         let hash = match self {
             Self::InfoHash { info_hash, .. } => info_hash.as_str(),
-            Self::Magnet(m) => magnet_param(m, "xt")?.strip_prefix("urn:btih:")?,
+            Self::Magnet(m) => {
+                let xt = magnet_param(m, "xt")?;
+                let (urn, hash) = xt.split_at_checked("urn:btih:".len())?;
+                if !urn.eq_ignore_ascii_case("urn:btih:") {
+                    return None;
+                }
+                if hash.len() == 32 {
+                    return base32_hex(hash);
+                }
+                hash
+            }
         };
         (hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
             .then(|| hash.to_ascii_lowercase())
     }
+}
+
+/// RFC 4648 base32 (no padding, any case) of 20 bytes, as lowercase hex.
+fn base32_hex(text: &str) -> Option<String> {
+    let mut bits: u64 = 0;
+    let mut held = 0;
+    let mut hex = String::with_capacity(40);
+    for b in text.bytes() {
+        let v = match b.to_ascii_uppercase() {
+            c @ b'A'..=b'Z' => c - b'A',
+            c @ b'2'..=b'7' => c - b'2' + 26,
+            _ => return None,
+        };
+        bits = (bits << 5) | u64::from(v);
+        held += 5;
+        if held >= 8 {
+            held -= 8;
+            hex.push_str(&format!("{:02x}", (bits >> held) & 0xff));
+        }
+    }
+    (hex.len() == 40).then_some(hex)
 }
 
 fn magnet_param<'a>(magnet: &'a str, key: &str) -> Option<&'a str> {
@@ -1802,11 +1834,33 @@ mod tests {
             None
         );
         assert_eq!(m("not a magnet").info_hash(), None);
-        // A base32 hash (32 letters) isn't read without the network.
+        // A base32 hash (32 letters) is the same 20 bytes: read too, so the torrent is held
+        // before it is added, like a hex one (a close of the same torrent can't remove it from
+        // under this play). Any case in the prefix.
         assert_eq!(
-            m("magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567").info_hash(),
+            m("magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+                .info_hash()
+                .as_deref(),
+            Some("00443214c74254b635cf84653a56d7c675be77df")
+        );
+        assert_eq!(
+            m("magnet:?xt=urn:btih:abcdefghijklmnopqrstuvwxyz234567")
+                .info_hash()
+                .as_deref(),
+            Some("00443214c74254b635cf84653a56d7c675be77df")
+        );
+        assert_eq!(
+            m(&format!("magnet:?xt=urn:BTIH:{hash}"))
+                .info_hash()
+                .as_deref(),
+            Some(&*hash.to_lowercase())
+        );
+        // Not base32 (a 1, an 8) or the wrong length: needs the network.
+        assert_eq!(
+            m("magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234561").info_hash(),
             None
         );
+        assert_eq!(m("magnet:?xt=urn:btih:ABCDEFGH").info_hash(), None);
         let source = TorrentSource::InfoHash {
             info_hash: hash.into(),
             file_idx: None,
