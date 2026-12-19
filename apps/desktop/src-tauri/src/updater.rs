@@ -21,7 +21,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,10 @@ enum LastInstall {
 #[derive(Default)]
 pub struct DesktopUpdater {
     staged: Mutex<Option<Package>>,
+    /// The feed's answer while its download waits (a video, a metered connection): the looks
+    /// every few minutes until it may go ahead don't ask the feed again (tutio.online counts
+    /// feed requests as a rough number of installed copies).
+    held: Mutex<Option<(Update, Instant)>>,
 }
 
 impl DesktopUpdater {
@@ -134,15 +138,9 @@ impl DesktopUpdater {
         problem
     }
 
-    async fn prepare_inner(
-        &self,
-        app: &AppHandle,
-        manual: bool,
-        progress: Progress<'_>,
-    ) -> anyhow::Result<Option<String>> {
-        let dir = updates_dir(app)?;
-        let found = app
-            .updater_builder()
+    /// Asks the feed for a build newer than this one.
+    async fn ask_feed(&self, app: &AppHandle) -> anyhow::Result<Option<Update>> {
+        app.updater_builder()
             .timeout(CHECK_TIMEOUT)
             .configure_client(|c| {
                 c.connect_timeout(CONNECT_TIMEOUT)
@@ -151,7 +149,24 @@ impl DesktopUpdater {
             .build()?
             .check()
             .await
-            .context("update_check")?;
+            .context("update_check")
+    }
+
+    async fn prepare_inner(
+        &self,
+        app: &AppHandle,
+        manual: bool,
+        progress: Progress<'_>,
+    ) -> anyhow::Result<Option<String>> {
+        let dir = updates_dir(app)?;
+        let held = self.held.lock().unwrap().take();
+        let held = held
+            .filter(|(_, since)| !manual && since.elapsed() < tutio_shell::update::RECHECK)
+            .map(|(update, _)| update);
+        let found = match held {
+            Some(update) => Some(update),
+            None => self.ask_feed(app).await?,
+        };
         let Some(mut update) = found else {
             // Up to date: whatever an earlier version left to install is spent.
             self.set_staged(None);
@@ -180,11 +195,18 @@ impl DesktopUpdater {
         if !reused {
             // Tens of MB nobody asked for: not in the middle of a film (the stream needs the
             // line) and not on a metered connection. The person's own check goes ahead.
-            if !manual && watching(app).await {
-                anyhow::bail!("update_watching");
-            }
-            if !manual && metered().await {
-                anyhow::bail!("update_metered");
+            let wait = if manual {
+                None
+            } else if watching(app).await {
+                Some("update_watching")
+            } else if metered().await {
+                Some("update_metered")
+            } else {
+                None
+            };
+            if let Some(why) = wait {
+                *self.held.lock().unwrap() = Some((update, Instant::now()));
+                anyhow::bail!(why);
             }
             update.timeout = None; // the check's limit; the download only has the read one
             let mut downloaded = 0u64;

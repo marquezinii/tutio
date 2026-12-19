@@ -80,7 +80,8 @@ jobs:
           # Only node scripts here, before pnpm is set up: no package cache to look for.
           package-manager-cache: false
       # verify-minisign.mjs carries the updater key's pin: a commit that changes the key fails here.
-      - run: node --test scripts/release-plan.test.mjs scripts/verify-minisign.test.mjs
+      # desktop-updater-config: no release whose Windows updates would show a window or a prompt.
+      - run: node --test scripts/release-plan.test.mjs scripts/verify-minisign.test.mjs scripts/desktop-updater-config.test.mjs
       - name: Releases come from main
         if: github.ref != 'refs/heads/main'
         run: |

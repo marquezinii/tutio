@@ -66,7 +66,8 @@ jobs:
               - apps/*/src-tauri/src/lib.rs
               - apps/*/src-tauri/capabilities/**
               - packages/ui/src/lib/commands.ts
-              # The updater key, checked against its pin by verify-minisign.test.mjs.
+              # The updater key, checked against its pin by verify-minisign.test.mjs, and what
+              # keeps Windows updates silent (desktop-updater-config.test.mjs).
               - apps/desktop/src-tauri/tauri.conf.json
               # What THIRD_PARTY_NOTICES.md is generated from.
               - THIRD_PARTY_NOTICES.md
