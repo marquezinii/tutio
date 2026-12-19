@@ -35,7 +35,7 @@ function clientIp(req: Request): string {
   return chain.at(-1) ?? "unknown";
 }
 
-// The network an address belongs to: IPv4 /24, IPv6 /64 (IPv4-mapped IPv6 counts as the
+// The network an address belongs to: IPv4 /24, IPv6 /48 (IPv4-mapped IPv6 counts as the
 // IPv4 address). Limits per network stop one host with many addresses from using up the
 // day's sign-ups for everyone. Anything that doesn't parse cleanly is its own bucket.
 const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
@@ -78,7 +78,8 @@ function network(raw: string): string {
     const n = (parseInt(g[6], 16) << 16) | parseInt(g[7], 16);
     return v4Net([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."))!;
   }
-  return g.slice(0, 4).join(":") + "::/64";
+  // A /48: homes usually get a /56 or more, so a /64 let one home count as many networks.
+  return g.slice(0, 3).join(":") + "::/48";
 }
 
 // Sending an email takes longer than finding the address taken: answer no sooner than this

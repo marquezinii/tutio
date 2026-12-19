@@ -159,8 +159,11 @@ test("the_client_address_is_the_one_the_proxy_saw", async () => {
 test("limits_apply_per_network", async () => {
   const net = async (ip) => (await throttledAs({ "cf-connecting-ip": ip }))[1];
   assert.equal(await net("010.1.2.3"), "10.1.2.0/24");
-  assert.equal(await net("2001:DB8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
-  assert.equal(await net("2001:db8::1"), "2001:db8:0:0::/64");
+  // IPv6 by /48: homes usually get a /56 or more, so a /64 let one home count as 256
+  // networks (or more).
+  assert.equal(await net("2001:DB8:1:2:3:4:5:6"), "2001:db8:1::/48");
+  assert.equal(await net("2001:db8:1:ff00::9"), "2001:db8:1::/48");
+  assert.equal(await net("2001:db8::1"), "2001:db8:0::/48");
   // IPv4-compatible addresses (::a.b.c.d, so ::1 too) count as IPv4 hosts.
   assert.equal(await net("::1"), "0.0.0.0/24");
   // IPv4 inside IPv6 is the IPv4 host.

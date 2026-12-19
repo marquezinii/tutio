@@ -20,6 +20,8 @@ struct Backend {
     refuse: HashSet<String>,
     /// Tables over their cap: any batch with a live row is refused, deletions still land.
     full: HashSet<String>,
+    /// The whole server is over its storage ceiling: batches with live rows are refused.
+    server_full: bool,
     clock: u64,
 }
 
@@ -59,6 +61,10 @@ impl Respond for Fake {
                     .set_body_string(format!(r#"{{"message":"row limit reached for {table}"}}"#));
             }
             let rows: Vec<Value> = serde_json::from_slice(&req.body).unwrap();
+            if db.server_full && rows.iter().any(|r| r["deleted"] == json!(false)) {
+                return ResponseTemplate::new(400)
+                    .set_body_string(r#"{"message":"server storage full"}"#);
+            }
             if db.full.contains(&table) && rows.iter().any(|r| r["deleted"] == json!(false)) {
                 return ResponseTemplate::new(400)
                     .set_body_string(format!(r#"{{"message":"row limit reached for {table}"}}"#));
@@ -493,4 +499,27 @@ async fn deletions_reach_a_full_table_ahead_of_new_rows() {
     let left = store.lock().unwrap().outbox().unwrap();
     assert_eq!(left.library.len(), 1, "only the new row waits");
     assert!(!left.library[0].deleted);
+}
+
+/// The server says its storage is full: the app tells it apart from the account being full
+/// (a different message: deleting your own things isn't what's needed), and deletions still go.
+#[tokio::test]
+async fn a_full_server_is_told_apart_from_a_full_account() {
+    let (_server, db, cloud, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    db.lock().unwrap().server_full = true;
+    {
+        let st = store.lock().unwrap();
+        let me = st.profiles().unwrap()[0].id;
+        st.add_to_library(me, "tt0000009", "movie", "New", None)
+            .unwrap();
+    }
+    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    let refused = out.push_error.expect("refused").to_string();
+    assert!(refused.contains("sync_server_full"), "{refused}");
 }

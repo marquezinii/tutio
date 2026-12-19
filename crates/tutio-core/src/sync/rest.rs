@@ -135,6 +135,11 @@ impl Cloud {
                 if body.contains("row limit reached") {
                     return Err(Error::Invalid("sync_full".into()));
                 }
+                // The whole server near its storage quota (20261219020000): new rows wait,
+                // deletions still go up.
+                if body.contains("server storage full") {
+                    return Err(Error::Invalid("sync_server_full".into()));
+                }
                 return Err(Error::Status(url.clone(), code));
             }
         }

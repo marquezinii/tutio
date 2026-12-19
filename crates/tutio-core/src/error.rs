@@ -96,6 +96,7 @@ mod tests {
         for other in [
             Error::Invalid("sync_failed".into()),
             Error::Invalid("sync_full".into()),
+            Error::Invalid("sync_server_full".into()),
             Error::Status("https://x.supabase.co/rest/v1/library".into(), 500),
             Error::Status("https://x.supabase.co/rest/v1/library".into(), 403),
         ] {
