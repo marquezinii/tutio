@@ -19,7 +19,7 @@ const SCRIPT_HASH = `sha256-${createHash("sha256").update(INLINE_SCRIPT).digest(
 const SITE = "https://tutio.online";
 const GITHUB = "https://github.com/marquezinii/tutio";
 const CONTACT = "contato@tutio.online";
-const UPDATED = { "pt-BR": "6 de dezembro de 2026", en: "December 6, 2026" };
+const UPDATED = { "pt-BR": "19 de dezembro de 2026", en: "December 19, 2026" };
 
 const L = {
   "pt-BR": {
@@ -29,12 +29,12 @@ const L = {
     description:
       "O Tutio junta filmes e séries dos seus add-ons num app leve e bonito para Windows e Android. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
     nav: { features: "Recursos", faq: "Perguntas", download: "Baixar" },
-    h1: "Seu cinema em casa, sem bagunça.",
-    lead: "O Tutio junta os filmes e séries dos seus add-ons num app leve para Windows e celulares Android. Ele escolhe a melhor fonte sozinho, lembra onde cada pessoa parou e não tem um anúncio sequer.",
+    h1: "Configure uma vez. Depois é só apertar Assistir.",
+    lead: "O Tutio é um media center grátis e leve para Windows e celulares Android, compatível com os add-ons do Stremio. Ele escolhe a melhor fonte sozinho, troca quando uma falha e leva os seus add-ons para os aparelhos da família inteira. Sem um anúncio sequer.",
     download: "Baixar para Windows",
     android: "Baixar para Android",
     github: "Ver o código",
-    meta: "Grátis e de código aberto, para Windows 10 e 11 (64 bits) e Android 7 ou mais novo. No Android, permita a instalação quando o celular pedir: o app não está na Play Store.",
+    meta: "Grátis e de código aberto, para Windows 10 e 11 (64 bits) e Android 7 ou mais novo. No Windows, se aparecer o aviso de app desconhecido, clique em \"Mais informações\" e em \"Executar assim mesmo\". No Android, permita a instalação quando o celular pedir: o app não está na Play Store.",
     version: "Versão",
     shotAlt: "Tela inicial do Tutio, com um filme em destaque e a fileira Continuar assistindo",
     features: [
@@ -46,13 +46,13 @@ const L = {
       },
       {
         h: "Cada um com o seu perfil.",
-        p: "Até oito perfis por casa, cada um com a sua lista, o seu progresso e o que já assistiu. Quem cria a conta instala os add-ons uma vez, e todo mundo recebe.",
+        p: "Quem cria a conta instala os add-ons uma vez, e todos os perfis e aparelhos da família recebem, com a opção de travar para ninguém bagunçar. Até oito perfis por casa, cada um com a sua lista, o seu progresso e o que já assistiu.",
         img: "profiles",
         alt: "Tela Quem está assistindo, com quatro perfis",
       },
       {
-        h: "Continua de onde parou, em qualquer computador.",
-        p: "Com uma conta grátis, a sua lista e o ponto de cada episódio vão junto para os seus outros computadores. Sem conta, tudo funciona igual e fica só neste aqui.",
+        h: "Leve no PC e no celular.",
+        p: "Um app nativo pequeno, sem navegador embutido: abre rápido no PC e não pesa no celular. Com uma conta grátis, a sua lista e o ponto de cada episódio vão junto para os seus outros aparelhos. Sem conta, tudo funciona igual e fica só neste aqui.",
         img: "rows",
         alt: "Fileiras de filmes lançados no ano e filmes populares",
       },
@@ -85,14 +85,14 @@ const L = {
         "O Tutio vem com filmes e séries?",
         "Não. O Tutio é um player: o conteúdo vem dos add-ons que você instala. Ele já vem com catálogos e legendas gratuitos (Cinemeta e OpenSubtitles). Você escolhe os outros add-ons e é responsável pelo que assiste.",
       ],
-      ["Preciso criar conta?", "Não. A conta só serve para sincronizar entre computadores. Sem ela, o Tutio funciona completo."],
+      ["Preciso criar conta?", "Não. A conta só serve para sincronizar entre aparelhos. Sem ela, o Tutio funciona completo."],
       [
         "O Windows disse que o app é desconhecido. É seguro?",
         `É o aviso do SmartScreen para apps novos que ainda não têm certificado pago. Clique em "Mais informações" e depois em "Executar assim mesmo". O código é aberto e cada versão é compilada pelo GitHub, à vista de todos, em <a href="${GITHUB}/releases">${GITHUB.replace("https://", "")}/releases</a>.`,
       ],
       ["Tem para Mac, Linux, TV ou celular?", "Tem para Windows e para celulares Android. Linux é o próximo; TV está nos planos. Mac ainda não."],
       ["Esqueci a senha. E agora?", 'Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.'],
-      ["Como peço ajuda ou aviso de um erro?", `Abra uma issue no <a href="${GITHUB}/issues">GitHub</a> ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>.`],
+      ["Como peço ajuda ou aviso de um erro?", `No app, em Configurações › Sobre, toque em "Relatar por e-mail". Ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>, ou abra uma issue no <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
     closing: "Pronto para a próxima sessão?",
     footer: { privacy: "Privacidade", terms: "Termos", contact: "Contato", source: "Código-fonte", tagline: "Feito no Brasil, com código aberto." },
@@ -106,12 +106,12 @@ const L = {
     description:
       "Tutio brings films and series from your add-ons together in a light, good-looking app for Windows and Android. It picks the best source on its own, has a profile for everyone at home and shows no ads. Free and open source.",
     nav: { features: "Features", faq: "FAQ", download: "Download" },
-    h1: "Your home cinema, minus the mess.",
-    lead: "Tutio brings the films and series from your add-ons together in a light app for Windows and Android phones. It picks the best source on its own, remembers where everyone stopped and doesn't show a single ad.",
+    h1: "Set it up once. Then just press Watch.",
+    lead: "Tutio is a free, light media center for Windows and Android phones that works with Stremio add-ons. It picks the best source on its own, switches when one fails and brings your add-ons to every device in the family. Not a single ad.",
     download: "Download for Windows",
     android: "Download for Android",
     github: "View the code",
-    meta: "Free and open source, for Windows 10 and 11 (64-bit) and Android 7 or newer. On Android, allow the install when your phone asks: the app isn't on the Play Store.",
+    meta: "Free and open source, for Windows 10 and 11 (64-bit) and Android 7 or newer. On Windows, if it warns about an unrecognized app, click \"More info\", then \"Run anyway\". On Android, allow the install when your phone asks: the app isn't on the Play Store.",
     version: "Version",
     shotAlt: "Tutio's home screen, with a featured film and the Continue watching row",
     features: [
@@ -123,13 +123,13 @@ const L = {
       },
       {
         h: "A profile for everyone.",
-        p: "Up to eight profiles per home, each with its own list, progress and watched marks. Whoever makes the account installs the add-ons once, and everyone gets them.",
+        p: "Whoever makes the account installs the add-ons once, and every profile and device in the family gets them, with a lock so nobody breaks the setup. Up to eight profiles per home, each with its own list, progress and watched marks.",
         img: "profiles",
         alt: "Who's watching screen with four profiles",
       },
       {
-        h: "Pick up where you left off, on any computer.",
-        p: "With a free account, your list and the spot in every episode follow you to your other computers. Without one, everything works the same and stays on this computer.",
+        h: "Light on the PC and the phone.",
+        p: "A small native app with no bundled browser: quick to open on the PC and easy on the phone. With a free account, your list and the spot in every episode follow you to your other devices. Without one, everything works the same and stays on this one.",
         img: "rows",
         alt: "Rows of this year's films and popular films",
       },
@@ -162,14 +162,14 @@ const L = {
         "Does Tutio come with films and series?",
         "No. Tutio is a player: content comes from the add-ons you install. It ships with free catalogs and subtitles (Cinemeta and OpenSubtitles). You choose any other add-ons and are responsible for what you watch.",
       ],
-      ["Do I need an account?", "No. An account only syncs between computers. Without one, Tutio is complete."],
+      ["Do I need an account?", "No. An account only syncs between devices. Without one, Tutio is complete."],
       [
         "Windows says the app is unrecognised. Is it safe?",
         `That's SmartScreen's notice for new apps without a paid certificate yet. Click "More info", then "Run anyway". The code is open and every version is built by GitHub in the open, at <a href="${GITHUB}/releases">${GITHUB.replace("https://", "")}/releases</a>.`,
       ],
       ["Is there a Mac, Linux, TV or phone version?", "Tutio runs on Windows and Android phones. Linux is next and TVs are planned. No Mac version yet."],
       ["I forgot my password.", 'On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.'],
-      ["How do I get help or report a bug?", `Open an issue on <a href="${GITHUB}/issues">GitHub</a> or write to <a href="mailto:${CONTACT}">${CONTACT}</a>.`],
+      ["How do I get help or report a bug?", `In the app, go to Settings › About and tap "Report by email". Or write to <a href="mailto:${CONTACT}">${CONTACT}</a>, or open an issue on <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
     closing: "Ready for movie night?",
     footer: { privacy: "Privacy", terms: "Terms", contact: "Contact", source: "Source code", tagline: "Made in Brazil, in the open." },
