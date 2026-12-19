@@ -111,4 +111,19 @@ release is published; each GitHub release also lists every commit.
 - A torrent setting saved with a bad network port no longer blocks every torrent.
 - Binge-watching a season pack no longer fills the disk with episodes already watched.
 - "Last sync" shows hours and days, not only minutes.
+- Titles and posters in your language come back by themselves after a moment offline, instead
+  of staying in the add-on's language until Tutio restarts; new releases get their translated
+  title within days.
+- Settings › Home screen: switching one row on or off no longer brings back every row you had
+  hidden, on every device.
+- A damaged or hand-edited backup can no longer keep Tutio from opening, and restoring a family
+  backup on a new install keeps everyone's profile.
+- Sync: when your account is full, what you delete to make room now reaches the server.
+- Signing up: trouble on the server right after you type the code no longer leaves the new
+  account without a password.
+- The home page no longer shows an endless placeholder when your add-ons have no wide artwork.
+- A title's Library button no longer shows the previous title's state, and Search's "Popular"
+  list follows the add-ons you have.
+- Android: an update that was set aside says why again later (a phone too old for it, a copy
+  signed differently), instead of "not the announced version".
 - Many smaller fixes to accessibility, translations and Android layouts.

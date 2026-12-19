@@ -9,6 +9,12 @@
 
 ## Pending
 
+- **Supabase: the sign-up throttle lock** (`supabase/migrations/20261219010000_signup_throttle_one_at_a_time.sql`,
+  third bug-hunt round): `pnpm supabase db push`. Works with every installed app; until then
+  parallel sign-up requests can pass the throttle's limits.
+- **Supabase: the sign-up function's `finish`** answers 503 when it couldn't check the session
+  (it said "code invalid", stranding the account without a password):
+  `pnpm supabase functions deploy tutio-signup --no-verify-jwt`. Works with every installed app.
 - **Decide on Android developer verification before its 2027 global rollout.** Since
   2026-09-30 Google enforces it only for installs from a few partner stores; sideloaded APKs
   like Tutio's aren't affected yet. Once it reaches all sources, installing *or updating* an
