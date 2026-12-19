@@ -166,7 +166,9 @@ jobs:
           TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
         run: |
           if [ -z "$TUTIO_TMDB_TOKEN" ]; then echo "no TMDB token: skipped"; exit 0; fi
-          cargo test -p tutio-core --lib tmdb::live -- --ignored
+          # Must run exactly one test: a filter that matches nothing would pass silently.
+          cargo test -p tutio-core --lib live_home_alone_in_brazilian_portuguese -- --ignored | tee tmdb.log
+          grep -q "test result: ok. 1 passed" tmdb.log
 
   ui:
     name: Interface (packages/ui)
