@@ -81,6 +81,11 @@ Diagnosis of the whole project and the phased roadmap:
 maintainer's call and needs its own design document first. Manual deploys still waiting are at
 the top of `docs/releasing.md`.
 
+Product, positioning and requirements (competitors, personas, requirement IDs P-/F-/N-, success
+metrics that never track anyone): `docs/superpowers/specs/2026-12-19-objetivo-produto-requisitos-design.md`.
+Phase 4 (`plans/2026-12-19-fase-4-produto-validacao.md`) validates demand before new features
+and waits for the maintainer's OK on that spec's decisions (D-1..D-7).
+
 ## Android
 
 - Toolchain is in `C:\Tools` (read its README's Android note). Run Gradle/Tauri/Java from
