@@ -270,4 +270,32 @@ mod tests {
         assert_eq!(cached_answer(&s, "pt-BR", "movie", 603), Some(answer));
         assert_eq!(cached_answer(&s, "es", "movie", 603), None, "per language");
     }
+
+    /// Only the service failing counts towards giving up (network, refused token, server
+    /// errors); an id TMDB doesn't have (404, 422) is that title's answer, and a success
+    /// starts the count again.
+    #[test]
+    fn only_service_failures_count_towards_giving_up() {
+        use tutio_core::Error;
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let count = || state.tmdb_failures.load(Ordering::Relaxed);
+        let down = || Error::Status("https://api.themoviedb.org/3/x".into(), 503);
+        assert_eq!(tally::<u32>(&state, Err(down())), None);
+        assert_eq!(
+            tally::<u32>(&state, Err(Error::Invalid("offline".into()))),
+            None
+        );
+        assert_eq!(count(), 2);
+        for missing in [404, 422] {
+            let e = Error::Status("https://api.themoviedb.org/3/x".into(), missing);
+            assert_eq!(tally::<u32>(&state, Err(e)), Some(0), "{missing}");
+        }
+        assert_eq!(count(), 2, "a missing title isn't the service failing");
+        assert_eq!(tally(&state, Ok(7u32)), Some(7));
+        assert_eq!(count(), 0);
+        for _ in 0..GIVE_UP_AFTER + 2 {
+            tally::<u32>(&state, Err(down()));
+        }
+        assert_eq!(count(), GIVE_UP_AFTER + 2);
+    }
 }

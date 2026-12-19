@@ -1733,4 +1733,90 @@ mod tests {
         );
         assert_eq!(s.file_idx(), Some(1));
     }
+
+    /// The type the player is told for each file (anything unknown is plain bytes).
+    #[test]
+    fn files_are_served_with_their_video_type() {
+        for (name, kind) in [
+            ("a/Film.MP4", "video/mp4"),
+            ("x.m4v", "video/mp4"),
+            ("x.webm", "video/webm"),
+            ("Show.S01E01.mkv", "video/x-matroska"),
+            ("x.avi", "video/x-msvideo"),
+            ("x.mov", "video/quicktime"),
+            ("x.ts", "video/mp2t"),
+            ("x.m2ts", "video/mp2t"),
+            ("x.wmv", "application/octet-stream"),
+            ("readme", "application/octet-stream"),
+        ] {
+            assert_eq!(content_type(name), kind, "{name}");
+        }
+        assert!(is_video("Film.MKV") && is_video("dir.mkv/film.ts"));
+        assert!(!is_video("film.mkv.part") && !is_video("mkv"));
+    }
+
+    /// A stream whose place was taken (or that ended) stops at once, even while the player
+    /// isn't reading it; and a player that hangs up frees its place.
+    #[tokio::test]
+    async fn a_cut_stream_ends_and_a_dropped_one_frees_its_place() {
+        use tokio_stream::StreamExt as _;
+        let token = CancellationToken::new();
+        let mut body = serve_in_task(tokio::io::repeat(7), token.clone()).into_data_stream();
+        let first = body.next().await.unwrap().unwrap();
+        assert!(first.iter().all(|b| *b == 7));
+        token.cancel();
+        let mut after = 0usize;
+        // What was already queued may still arrive; then the body ends.
+        while let Some(chunk) = tokio::time::timeout(std::time::Duration::from_secs(5), body.next())
+            .await
+            .expect("the body ends once cut")
+        {
+            after += chunk.unwrap().len();
+        }
+        assert!(after <= 5 * 64 * 1024, "{after}");
+
+        let token = CancellationToken::new();
+        let body = serve_in_task(tokio::io::repeat(7), token.clone());
+        drop(body);
+        tokio::time::timeout(std::time::Duration::from_secs(5), token.cancelled())
+            .await
+            .expect("the place is freed when the player hangs up");
+    }
+
+    #[test]
+    fn magnets_and_hashes_name_their_torrent_and_file() {
+        let m = |s: &str| TorrentSource::Magnet(s.into());
+        let hash = "ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD";
+        assert_eq!(
+            m(&format!("magnet:?xt=urn:btih:{hash}&so=2-4")).file_idx(),
+            Some(2)
+        );
+        assert_eq!(
+            m(&format!("magnet:?XT=urn:btih:{hash}&SO= 7 ")).file_idx(),
+            Some(7)
+        );
+        assert_eq!(m(&format!("magnet:?xt=urn:btih:{hash}")).file_idx(), None);
+        assert_eq!(
+            m(&format!("magnet:?xt=urn:btih:{hash}&so=x")).file_idx(),
+            None
+        );
+        assert_eq!(m("not a magnet").info_hash(), None);
+        // A base32 hash (32 letters) isn't read without the network.
+        assert_eq!(
+            m("magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567").info_hash(),
+            None
+        );
+        let source = TorrentSource::InfoHash {
+            info_hash: hash.into(),
+            file_idx: None,
+            sources: vec![],
+        };
+        assert_eq!(source.info_hash().as_deref(), Some(&*hash.to_lowercase()));
+        assert_eq!(source.file_idx(), None);
+        assert_eq!(
+            source.to_magnet(),
+            format!("magnet:?xt=urn:btih:{}", hash.to_lowercase())
+        );
+        assert_eq!(encode_query_value("a b/é~"), "a%20b%2F%C3%A9~");
+    }
 }

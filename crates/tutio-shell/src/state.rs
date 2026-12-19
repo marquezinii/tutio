@@ -410,9 +410,91 @@ fn default_marker(url: &str) -> String {
     }
 }
 
+/// Test seam: the state without a Tauri app (no player, no TMDB, nothing on disk but the
+/// store given).
+#[cfg(test)]
+impl AppState {
+    pub(crate) fn for_tests(store: Store) -> Self {
+        let profile = store.profiles().unwrap()[0].id;
+        Self {
+            store: Mutex::new(store),
+            client: AddonClient::default(),
+            addons: RwLock::new(Vec::new()),
+            profile: Mutex::new(profile),
+            engine: Default::default(),
+            engine_start: Default::default(),
+            player: Mutex::new(None),
+            cloud: Mutex::new(None),
+            sync_session: Mutex::new(None),
+            sync_status: Mutex::new(SyncStatus::default()),
+            sync_lock: tokio::sync::Mutex::new(()),
+            active_torrent: Mutex::new(None),
+            play_gen: Default::default(),
+            play_lock: Mutex::new(()),
+            tmdb: None,
+            tmdb_gate: tokio::sync::Semaphore::new(crate::commands::localize::PARALLEL),
+            tmdb_failures: Default::default(),
+            cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
+            new_player: Box::new(|_| anyhow::bail!("no player in tests")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::custom_server;
+
+    use super::{ADDONS_LOCKED, AppState};
+    use tutio_core::Store;
+    use tutio_core::sync::OWNER_KEY;
+
+    /// The main profile: the account's choice when set, else the first profile. Only it may
+    /// change add-ons once the family lock is on; anyone may while it is off.
+    #[test]
+    fn only_the_main_profile_changes_locked_addons() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let (first, kid) = {
+            let st = state.store.lock().unwrap();
+            let kid = st.create_profile("Kid", "#000000", None).unwrap();
+            (st.profiles().unwrap()[0].clone(), kid)
+        };
+        assert!(
+            state.is_owner_profile(),
+            "no choice recorded: the first profile"
+        );
+        *state.profile.lock().unwrap() = kid.id;
+        assert!(!state.is_owner_profile());
+        assert_eq!(state.check_addons_editable(), Ok(()), "unlocked: anyone");
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(ADDONS_LOCKED, "1")
+            .unwrap();
+        assert_eq!(state.check_addons_editable(), Err("addons_locked".into()));
+        *state.profile.lock().unwrap() = first.id;
+        assert_eq!(state.check_addons_editable(), Ok(()));
+        // The account names the kid as main profile (synced from another device).
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(OWNER_KEY, &kid.uid)
+            .unwrap();
+        assert!(!state.is_owner_profile());
+        *state.profile.lock().unwrap() = kid.id;
+        assert_eq!(state.check_addons_editable(), Ok(()));
+        // A main profile this device doesn't have: the first one stands in.
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(OWNER_KEY, "gone")
+            .unwrap();
+        assert!(!state.is_owner_profile());
+        *state.profile.lock().unwrap() = first.id;
+        assert!(state.is_owner_profile());
+    }
 
     use super::SyncStatus;
 
