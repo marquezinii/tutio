@@ -83,7 +83,15 @@ runs:
         TUTIO_SUPABASE_URL: ${{ inputs.supabase-url }}
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
         TUTIO_TMDB_TOKEN: ${{ inputs.tmdb-token }}
-      run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
+      run: |
+        # TEMP: why Cargo rebuilds on Tauri's second pass. The verbose log stays in a file; only
+        # Cargo's "Dirty <crate>: <reason>" lines are printed, cut after an env variable's NAME.
+        set -o pipefail
+        CARGO_TERM_VERBOSE=true \
+          pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci \
+          > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "^error|BUILD FAILED|warning: unused" "$RUNNER_TEMP/build.log" | head -50; exit 1; }
+        grep -n -E "Finished|android-studio-script" "$RUNNER_TEMP/build.log" | cut -c1-120 || true
+        grep -n -E "^ +Dirty " "$RUNNER_TEMP/build.log" | sed -E 's/(the env variable [A-Za-z0-9_]+).*/\1 changed/' | cut -c1-300 || true
     - id: out
       shell: bash
       run: |
