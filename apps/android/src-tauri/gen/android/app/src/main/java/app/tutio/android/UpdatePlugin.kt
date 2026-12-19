@@ -224,9 +224,6 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
 /** The staged update, kept in preferences so it survives the process (and the install). */
 object Updates {
   private const val TAG = "Tutio"
-  /** Quiet installs that failed for one build before waiting a day (Settings can still try). */
-  private const val MAX_QUIET_FAILURES = 3
-  private const val DAY_MS = 24 * 60 * 60 * 1000L
   /** In the background this long before committing: a quick trip to another app (a link,
    * the share sheet) and back doesn't get the app replaced under the person, and the sync the
    * page starts on leaving (1.5 s in) has finished. Under the ~10 s after which Android may
@@ -237,11 +234,6 @@ object Updates {
    * the deadline keeps Android from moving it to a much later batch. */
   private const val JOB_DELAY_MS = SETTLE_MS + 2_000
   private const val JOB_WINDOW_MS = 120_000L
-  /** A commit this recent is still installing: another one would trip Android's limit of one
-   * silent update every 30 s, which then asks for a tap ("confirm") for this build. */
-  private const val COMMIT_GRACE_MS = 2 * 60 * 1000L
-  /** The longest the page may hold quiet installs back. */
-  private const val MAX_HOLD_MS = 30 * 60 * 1000L
   private const val SETTINGS_HOLD_MS = 10 * 60 * 1000L
   /** Beyond the APK's own size: what installing needs besides (as in Rust's download check). */
   private const val SPACE_MARGIN = 32 * 1024 * 1024L
@@ -295,8 +287,8 @@ object Updates {
   /** Too many quiet failures lately: wait a day before trying quietly again. */
   private fun restingAfterFailures(ctx: Context): Boolean {
     val p = prefs(ctx)
-    if (p.getInt("failures", 0) < MAX_QUIET_FAILURES) return false
-    if (System.currentTimeMillis() - p.getLong("failedAt", 0) > DAY_MS) {
+    if (!UpdateRules.tooManyFailures(p.getInt("failures", 0))) return false
+    if (UpdateRules.restOver(p.getLong("failedAt", 0), System.currentTimeMillis())) {
       p.edit().putInt("failures", 0).apply()
       return false
     }
@@ -307,8 +299,7 @@ object Updates {
    * asked (a busy verifier, another installer's claim) may have passed. */
   private fun waitingForTap(ctx: Context): Boolean {
     val p = prefs(ctx)
-    if (p.getString("result", null) != "confirm") return false
-    return System.currentTimeMillis() - p.getLong("confirmAt", 0) < DAY_MS
+    return UpdateRules.waitingForTap(p.getString("result", null), p.getLong("confirmAt", 0), System.currentTimeMillis())
   }
 
   /**
@@ -486,9 +477,7 @@ object Updates {
     } else {
       // Two reasons to wait (a link, then the emailed code): the later end counts.
       val now = SystemClock.elapsedRealtime()
-      val until = now + ms.coerceAtMost(MAX_HOLD_MS)
-      val current = prefs(ctx).getLong("holdUntil", 0)
-      edit.putLong("holdUntil", if (left(current - now) > 0) maxOf(current, until) else until)
+      edit.putLong("holdUntil", UpdateRules.holdUntil(now, ms, prefs(ctx).getLong("holdUntil", 0)))
     }
     edit.apply()
   }
@@ -516,7 +505,7 @@ object Updates {
     return maxOf(left(p.getLong("holdUntil", 0) - now), left(p.getLong("settingsHoldUntil", 0) - now))
   }
 
-  private fun left(ms: Long) = if (ms in 1..MAX_HOLD_MS) ms else 0L
+  private fun left(ms: Long) = UpdateRules.left(ms)
 
   fun installQuietly(ctx: Context) {
     if (!canBeSilent(ctx)) return
@@ -534,7 +523,7 @@ object Updates {
   private fun quietPossible(ctx: Context): Boolean {
     if (!canBeSilent(ctx) || !mayInstall(ctx)) return false
     val result = prefs(ctx).getString("result", null)
-    if (result == "unverified" || result == "incompatible" || result == "device" || waitingForTap(ctx)) return false
+    if (UpdateRules.refusesQuietly(result) || waitingForTap(ctx)) return false
     if (restingAfterFailures(ctx) || staged(ctx) == null) return false
     if (alreadyInstalled(ctx)) {
       clear(ctx)
@@ -552,11 +541,10 @@ object Updates {
    * meanwhile waits: committing it now would trip the limit, or abandon the one going in). */
   private fun committing(ctx: Context): Boolean {
     val p = prefs(ctx)
-    if (!p.contains("committedAt")) return false
-    // Negative: the phone restarted since, so that install is long over.
-    val since = SystemClock.elapsedRealtime() - p.getLong("committedAt", 0)
-    return since in 0 until COMMIT_GRACE_MS
+    val at = if (p.contains("committedAt")) p.getLong("committedAt", 0) else null
+    return UpdateRules.committing(at, SystemClock.elapsedRealtime())
   }
+
 
   /** Android 12+: asks for [UpdateJob] in case the process dies before the quiet moment's timer
    * fires, or after a hold ends with the person still away. Runs in the activity's onStop, so

@@ -359,12 +359,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     property("sid", sid)
   }
 
-  /** "spa", "es-ES" and "es" are one language; so are "por", "pob" and "pt-BR". */
-  private fun baseLang(l: String?): String? {
-    if (l.isNullOrBlank()) return null
-    val n = (Util.normalizeLanguageCode(l) ?: l).lowercase().substringBefore('-').substringBefore('_')
-    return if (n == "pob" || n == "pb") "pt" else n
-  }
+  private fun baseLang(l: String?): String? = MediaRules.baseLang(l)
 
   /**
    * Like mpv's `subs-with-matching-audio=forced` on desktop: an automatically chosen subtitle
@@ -464,27 +459,11 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
    */
   private fun streamMime(url: String): String? {
     val uri = Uri.parse(url)
-    val path = uri.path?.lowercase() ?: ""
-    if (path.endsWith(".m3u8") || path.endsWith(".mpd")) return null // Media3 sees these itself
-    val parts = uri.pathSegments.map { it.lowercase() } +
-      uri.queryParameterNames.mapNotNull { uri.getQueryParameter(it)?.lowercase() }
-    fun names(ext: String) = parts.any { it == ext || it.endsWith(".$ext") }
-    return when {
-      names("m3u8") -> MimeTypes.APPLICATION_M3U8
-      names("mpd") -> MimeTypes.APPLICATION_MPD
-      else -> null
-    }
+    val parts = uri.pathSegments + uri.queryParameterNames.mapNotNull { uri.getQueryParameter(it) }
+    return MediaRules.streamMime(uri.path, parts)
   }
 
-  private fun subtitleMime(url: String): String {
-    val path = Uri.parse(url).path?.lowercase() ?: ""
-    return when {
-      path.endsWith(".vtt") -> MimeTypes.TEXT_VTT
-      path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
-      path.endsWith(".ttml") || path.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
-      else -> MimeTypes.APPLICATION_SUBRIP
-    }
-  }
+  private fun subtitleMime(url: String): String = MediaRules.subtitleMime(Uri.parse(url).path)
 
   private fun prepare(startMs: Long, playWhenReady: Boolean) {
     val p = player ?: return
@@ -798,7 +777,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     val p = player ?: ensurePlayer()
     val args = invoke.getArgs()
     val b = p.trackSelectionParameters.buildUpon()
-    fun list(s: String) = s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray()
+    fun list(s: String) = MediaRules.languageList(s)
     if (args.has("audio")) b.setPreferredAudioLanguages(*list(args.getString("audio")))
     if (args.has("subs")) b.setPreferredTextLanguages(*list(args.getString("subs")))
     p.trackSelectionParameters = b.build()

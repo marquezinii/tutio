@@ -244,6 +244,10 @@ jobs:
           tmdb-token: ${{ secrets.TUTIO_TMDB_TOKEN }}
       # The mpv-to-Media3 translation is plain Rust, tested on the runner itself.
       - run: cargo test -p tutio-android
+      # The Kotlin plugins' Android-free rules (Rules.kt), on the plain JVM (no device).
+      - name: Kotlin unit tests
+        working-directory: apps/android/src-tauri/gen/android
+        run: bash gradlew :app:testUniversalDebugUnitTest --console=plain
       - run: cargo fmt --all --check
       # Lint the Android build itself (its own crate and tutio-shell's Android-only code), with
       # the NDK compilers the APK build used. The UI is already built, which tauri-build needs.
