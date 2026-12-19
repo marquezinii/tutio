@@ -339,7 +339,13 @@ pub async fn wind_down(app: &AppHandle) {
     }
     // A sync already running (the background one) gets a moment to finish its round trip.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), state.sync_lock.lock()).await;
-    let player = state.player.lock().unwrap().clone();
+    // As `player_stop` does: a play still connecting gives up instead of loading a stream
+    // from the engine stopped below.
+    let player = {
+        let _turn = state.play_lock.lock().unwrap();
+        state.play_gen.fetch_add(1, Ordering::SeqCst);
+        state.player.lock().unwrap().clone()
+    };
     if let Some(player) = player {
         let _ = player.command(&["stop"]);
     }

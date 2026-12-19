@@ -383,6 +383,9 @@ impl AppState {
                 .await
                 .ok();
         let engine = self.engine.lock().unwrap().take();
+        // The playing torrent went with its engine: a later play mustn't close the same hash
+        // on the next engine (it would delete the stream it just opened).
+        self.active_torrent.lock().unwrap().take();
         if let Some(engine) = engine {
             engine.shutdown().await;
         }
@@ -390,14 +393,23 @@ impl AppState {
 
     /// The player is created lazily on first playback.
     pub fn player(&self, app: &AppHandle) -> anyhow::Result<SharedPlayer> {
-        let mut slot = self.player.lock().unwrap();
-        if let Some(p) = slot.as_ref() {
-            return Ok(p.clone());
-        }
-        let player = (self.new_player)(app)?;
-        *slot = Some(player.clone());
-        Ok(player)
+        shared_or_built(&self.player, || (self.new_player)(app))
     }
+}
+
+/// What `slot` holds, else what `build` makes, kept there. `build` runs without the slot held:
+/// building the player waits for the main thread (the window handle), and the main thread runs
+/// the sync player commands, which take the slot: held, the two waited on each other for ever.
+/// Two builds at once (rare) keep the first one done.
+fn shared_or_built<T: Clone>(
+    slot: &Mutex<Option<T>>,
+    build: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    if let Some(p) = slot.lock().unwrap().as_ref() {
+        return Ok(p.clone());
+    }
+    let built = build()?;
+    Ok(slot.lock().unwrap().get_or_insert(built).clone())
 }
 
 /// Device setting saying a stock add-on was offered here. OpenSubtitles keeps the key copies
@@ -447,6 +459,48 @@ mod tests {
     use super::{ADDONS_LOCKED, AppState};
     use tutio_core::Store;
     use tutio_core::sync::OWNER_KEY;
+
+    /// Stopping the engine forgets the torrent that was playing on it: the next play of the
+    /// same hash runs on a new engine, and closing the old one's would delete it there.
+    #[test]
+    fn stopping_the_engine_forgets_the_playing_torrent() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        *state.active_torrent.lock().unwrap() = Some("ab".repeat(20));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(state.stop_engine());
+        assert!(state.active_torrent.lock().unwrap().is_none());
+    }
+
+    /// The player is built without holding its slot: building it waits for the main thread
+    /// (the window handle), and the main thread runs the sync player commands, which take the
+    /// slot. Holding it meanwhile froze the app for good.
+    #[test]
+    fn the_player_is_built_without_holding_its_slot() {
+        let slot = std::sync::Mutex::new(None::<u32>);
+        let got = super::shared_or_built(&slot, || {
+            assert!(slot.try_lock().is_ok(), "the slot is free while building");
+            Ok(7)
+        });
+        assert_eq!(got.unwrap(), 7);
+        assert_eq!(*slot.lock().unwrap(), Some(7));
+        // Built: the same one comes back, nothing is built again.
+        let again = super::shared_or_built(&slot, || anyhow::bail!("built twice"));
+        assert_eq!(again.unwrap(), 7);
+        // Another thread finished first: its player wins, ours is dropped.
+        let slot = std::sync::Mutex::new(None::<u32>);
+        let got = super::shared_or_built(&slot, || {
+            *slot.lock().unwrap() = Some(1);
+            Ok(2)
+        });
+        assert_eq!(got.unwrap(), 1);
+        // A failed build leaves the slot empty for the next try.
+        let slot = std::sync::Mutex::new(None::<u32>);
+        assert!(super::shared_or_built(&slot, || anyhow::bail!("no libmpv")).is_err());
+        assert!(slot.lock().unwrap().is_none());
+    }
 
     /// The main profile: the account's choice when set, else the first profile. Only it may
     /// change add-ons once the family lock is on; anyone may while it is off.
