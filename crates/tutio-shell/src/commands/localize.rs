@@ -8,7 +8,7 @@
 //! add-on that sends a wrong TMDB id for an IMDb id only mislabels its own card, it can't
 //! change what another add-on's card for that IMDb id shows.
 
-use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use serde::Deserialize;
@@ -22,9 +22,47 @@ use crate::state::{AppState, Shared};
 const MAX_AGE: i64 = 30 * 24 * 3600;
 /// Requests to TMDB at once, across every batch.
 pub const PARALLEL: usize = 6;
-/// Failures in a row after which TMDB isn't asked again until the app restarts (offline, the
-/// token revoked): every card would otherwise wait on its own timeout.
+/// Failures in a row after which TMDB rests (offline, the token revoked): every card would
+/// otherwise wait on its own timeout.
 const GIVE_UP_AFTER: u32 = 4;
+/// How long TMDB isn't asked after giving up. Then one more failure is enough to rest again,
+/// so a revoked token costs a few requests every few minutes, and only while cards ask.
+const REST: Duration = Duration::from_secs(5 * 60);
+/// How long "TMDB doesn't know this IMDb id" is believed: new releases get their IMDb link on
+/// TMDB days after they show up in catalogs.
+const UNKNOWN_MAX_AGE: i64 = 2 * 24 * 3600;
+
+/// Whether TMDB is being asked: failures in a row past `GIVE_UP_AFTER` make it rest for
+/// `REST`, a success forgets them.
+#[derive(Debug, Default)]
+pub struct Breaker {
+    failures: u32,
+    resting_until: Option<Instant>,
+}
+
+impl Breaker {
+    fn allows(&self, now: Instant) -> bool {
+        self.resting_until.is_none_or(|until| now >= until)
+    }
+
+    fn succeeded(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Counts a failure; true when this one makes it give up after asking normally (to log
+    /// once, not for every request that was already out).
+    fn failed(&mut self, now: Instant) -> bool {
+        self.failures += 1;
+        if self.failures < GIVE_UP_AFTER {
+            return false;
+        }
+        let was_asking = self.resting_until.is_none();
+        self.resting_until = Some(now + REST);
+        // After the rest, the first failure sends it back to rest.
+        self.failures = GIVE_UP_AFTER - 1;
+        was_asking
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,38 +144,48 @@ fn cached_answer(store: &Store, locale: &str, kind: &str, id: u64) -> Option<Loc
 }
 
 /// TMDB's id for an item without asking the network: sent along, `tmdb:123`, or found before
-/// (kept, it never changes; `0` remembers that TMDB doesn't know the title). `Some(None)`: no
-/// TMDB title; `None`: needs a lookup.
+/// (kept, it never changes; `0` remembers for a while that TMDB doesn't know the title).
+/// `Some(None)`: no TMDB title; `None`: needs a lookup. An id of 0 is no id (TMDB starts at 1).
 fn known_id(store: &Store, item: &LocalizeItem) -> Option<Option<u64>> {
     if tmdb::media(&item.kind).is_none() {
         return Some(None);
     }
-    if let Some(id) = item.tmdb_id.as_deref().and_then(|s| s.trim().parse().ok()) {
+    let sent = item.tmdb_id.as_deref().and_then(|s| s.trim().parse().ok());
+    if let Some(id) = sent.filter(|&id: &u64| id != 0) {
         return Some(Some(id));
     }
     if let Some(rest) = item.id.strip_prefix("tmdb:") {
-        return Some(rest.split(':').next().and_then(|n| n.parse().ok()));
+        let id = rest.split(':').next().and_then(|n| n.parse().ok());
+        return Some(id.filter(|&id: &u64| id != 0));
     }
-    let (v, _) = store.cache_get(&id_key(item)).ok()??;
-    let id = v.parse::<u64>().ok()?;
-    Some((id != 0).then_some(id))
+    let (v, age) = store.cache_get(&id_key(item)).ok()??;
+    id_from_cache(&v, age)
 }
 
-/// Counts a TMDB answer: failures in a row stop the asking for this run. Only the service
+/// A remembered lookup: the id, or `0` for "TMDB doesn't know it" while that is recent enough
+/// to believe.
+fn id_from_cache(value: &str, age: i64) -> Option<Option<u64>> {
+    match value.parse::<u64>().ok()? {
+        0 if age > UNKNOWN_MAX_AGE => None,
+        0 => Some(None),
+        id => Some(Some(id)),
+    }
+}
+
+/// Counts a TMDB answer: failures in a row make it rest (`Breaker`). Only the service
 /// failing counts (network, refused token, rate limit, server errors). An id TMDB doesn't have
 /// (404, 422: an add-on may send a wrong one) is that title's answer, "nothing in this
 /// language", so one add-on can't switch the feature off for everybody's cards.
 fn tally<T: Default>(state: &AppState, r: tutio_core::Result<T>) -> Option<T> {
     match r {
         Ok(v) => {
-            state.tmdb_failures.store(0, Ordering::Relaxed);
+            state.tmdb_breaker.lock().unwrap().succeeded();
             Some(v)
         }
         Err(tutio_core::Error::Status(_, 404 | 422)) => Some(T::default()),
         Err(e) => {
-            let n = state.tmdb_failures.fetch_add(1, Ordering::Relaxed) + 1;
-            if n == GIVE_UP_AFTER {
-                tracing::warn!(error = %e, "TMDB keeps failing: titles stay as the add-ons send them");
+            if state.tmdb_breaker.lock().unwrap().failed(Instant::now()) {
+                tracing::warn!(error = %e, "TMDB keeps failing: titles stay as the add-ons send them for a while");
             }
             None
         }
@@ -151,7 +199,7 @@ async fn ask(
     locale: &str,
     item: &LocalizeItem,
 ) -> Option<Localized> {
-    if state.tmdb_failures.load(Ordering::Relaxed) >= GIVE_UP_AFTER {
+    if !state.tmdb_breaker.lock().unwrap().allows(Instant::now()) {
         return None;
     }
     let known = known_id(&state.store.lock().unwrap(), item);
@@ -278,7 +326,7 @@ mod tests {
     fn only_service_failures_count_towards_giving_up() {
         use tutio_core::Error;
         let state = AppState::for_tests(Store::open_in_memory().unwrap());
-        let count = || state.tmdb_failures.load(Ordering::Relaxed);
+        let count = || state.tmdb_breaker.lock().unwrap().failures;
         let down = || Error::Status("https://api.themoviedb.org/3/x".into(), 503);
         assert_eq!(tally::<u32>(&state, Err(down())), None);
         assert_eq!(
@@ -293,9 +341,65 @@ mod tests {
         assert_eq!(count(), 2, "a missing title isn't the service failing");
         assert_eq!(tally(&state, Ok(7u32)), Some(7));
         assert_eq!(count(), 0);
-        for _ in 0..GIVE_UP_AFTER + 2 {
+        for _ in 0..GIVE_UP_AFTER {
             tally::<u32>(&state, Err(down()));
         }
-        assert_eq!(count(), GIVE_UP_AFTER + 2);
+        assert!(!state.tmdb_breaker.lock().unwrap().allows(Instant::now()));
+    }
+
+    /// An add-on sending `moviedb_id: 0` hasn't told us anything: the IMDb id is looked up as
+    /// if it had sent nothing, instead of every such title sharing id 0's empty answer.
+    #[test]
+    fn a_tmdb_id_of_zero_is_no_id() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(known_id(&s, &item("movie", "tt1", Some("0"))), None);
+        assert_eq!(known_id(&s, &item("movie", "tt1", Some(" 0 "))), None);
+        assert_eq!(known_id(&s, &item("series", "tmdb:0", None)), Some(None));
+    }
+
+    /// "TMDB doesn't know this IMDb id" is remembered a while, not for the cache's month: new
+    /// releases get their IMDb link on TMDB days after they show up in the catalogs.
+    #[test]
+    fn a_title_tmdb_did_not_know_is_looked_up_again_later() {
+        assert_eq!(
+            id_from_cache("550", MAX_AGE),
+            Some(Some(550)),
+            "ids never change"
+        );
+        assert_eq!(id_from_cache("0", 60), Some(None));
+        assert_eq!(id_from_cache("0", UNKNOWN_MAX_AGE), Some(None));
+        assert_eq!(id_from_cache("0", UNKNOWN_MAX_AGE + 1), None, "asked again");
+        assert_eq!(id_from_cache("junk", 0), None);
+    }
+
+    /// Giving up on TMDB lasts a rest, not the whole run: a phone that opened offline (or lost
+    /// Wi-Fi for a moment while six requests were out) gets localized titles back by itself.
+    #[test]
+    fn giving_up_on_tmdb_lasts_a_rest_not_the_whole_run() {
+        let t0 = Instant::now();
+        let mut b = Breaker::default();
+        assert!(b.allows(t0));
+        for n in 1..GIVE_UP_AFTER {
+            assert!(!b.failed(t0), "{n}");
+            assert!(b.allows(t0));
+        }
+        assert!(b.failed(t0), "gives up (and says so) once");
+        assert!(!b.allows(t0));
+        assert!(!b.allows(t0 + REST - Duration::from_secs(1)));
+        // A request still in flight failing meanwhile doesn't log again.
+        assert!(!b.failed(t0));
+        let later = t0 + REST * 2;
+        assert!(b.allows(later), "tried again after the rest");
+        // One more failure right away is enough to rest again.
+        b.failed(later);
+        assert!(!b.allows(later));
+        // A success forgets the failures.
+        let after = later + REST * 2;
+        assert!(b.allows(after));
+        b.succeeded();
+        for _ in 1..GIVE_UP_AFTER {
+            b.failed(after);
+        }
+        assert!(b.allows(after));
     }
 }
