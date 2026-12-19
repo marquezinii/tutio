@@ -61,7 +61,10 @@ fn save_session(state: &crate::state::AppState, session: Option<&tutio_core::syn
     let value = session
         .and_then(|s| serde_json::to_string(s).ok())
         .unwrap_or_default();
-    let _ = store.set_setting("sync.session", &value);
+    // Kept in memory either way; a failed write only costs the sign-in at the next start.
+    if let Err(e) = store.set_setting("sync.session", &value) {
+        tracing::warn!(error = %e, "the sync session couldn't be saved: signed out at the next start");
+    }
     *state.sync_session.lock().unwrap() = session.cloned();
 }
 
@@ -105,7 +108,12 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
             for row in &outcome.install {
                 if let Ok(addon) = state.client.install(&row.transport_url).await {
                     let store = state.store.lock().unwrap();
-                    let _ = store.upsert_addon(&addon);
+                    // Only an add-on actually saved leaves the waiting list: otherwise it would
+                    // never be tried again.
+                    if let Err(e) = store.upsert_addon(&addon) {
+                        tracing::warn!(error = %e, "a synced add-on couldn't be saved: it waits for the next sync");
+                        continue;
+                    }
                     let _ = store.adopt_synced_addon(row);
                     let _ = store.drop_pending_addon(&session.user_id, &row.transport_url);
                     installed += 1;

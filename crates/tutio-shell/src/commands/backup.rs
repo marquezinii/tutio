@@ -175,7 +175,12 @@ async fn apply_import(
                 report.addons_added += 1;
             }
             Err(e) => {
-                tracing::warn!(url = %tutio_core::error::redact(url), error = %e, "imported addon could not be installed");
+                // `InvalidUrl` repeats the address as given, personal key included.
+                let error = match &e {
+                    tutio_core::Error::InvalidUrl(_) => "invalid addon URL".to_owned(),
+                    e => e.to_string(),
+                };
+                tracing::warn!(url = %tutio_core::error::redact(url), %error, "imported addon could not be installed");
                 report.addons_failed.push(addon_label(url));
             }
         }
