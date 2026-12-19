@@ -3,6 +3,9 @@
 use rusqlite::params;
 
 use super::{MAX_PROFILES, Profile, ProfileData, Store, now};
+
+/// The highest place in the profile list a backup can restore (places are only an order).
+pub const MAX_POSITION: i64 = 1000;
 use crate::error::{Error, Result};
 impl Store {
     // ---- profiles -----------------------------------------------------------
@@ -66,14 +69,16 @@ impl Store {
     }
 
     /// Restoring a backup: the profile gets back the avatar and the place in the list it had
-    /// there. What the backup doesn't say (older backups) stays as it is.
+    /// there. What the backup doesn't say (older backups) stays as it is. The place is only an
+    /// order, kept within `0..=MAX_POSITION`: a huge one would overflow the next new profile's.
     pub fn restore_profile_look(&self, id: i64, data: &ProfileData) -> Result<()> {
+        let position = data.position.map(|p| p.clamp(0, MAX_POSITION));
         self.conn.execute(
             "UPDATE profiles SET avatar = COALESCE(?2, avatar), position = COALESCE(?3, position),
                updated_at = MAX(?4, updated_at + 1), dirty = 1
              WHERE id = ?1
                AND NOT (avatar IS COALESCE(?2, avatar) AND position IS COALESCE(?3, position))",
-            params![id, data.avatar, data.position, now()],
+            params![id, data.avatar, position, now()],
         )?;
         Ok(())
     }
@@ -100,7 +105,30 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::ProfileData;
     use crate::store::tests::P;
+
+    /// A backup's place in the list is only an order: a huge one (a hand-edited or damaged
+    /// file) once made the next new profile's place overflow into a value the list can't
+    /// read, and the app couldn't start again.
+    #[test]
+    fn a_backup_place_in_the_list_cannot_break_it() {
+        let s = Store::open_in_memory().unwrap();
+        for position in [i64::MAX, i64::MIN, -5] {
+            let look = ProfileData {
+                position: Some(position),
+                ..Default::default()
+            };
+            s.restore_profile_look(P, &look).unwrap();
+            s.create_profile(&format!("after {position}"), "#000", None)
+                .unwrap();
+            let list = s.profiles().unwrap();
+            assert!(
+                list.iter()
+                    .all(|p| (0..=MAX_POSITION + MAX_PROFILES as i64).contains(&p.position))
+            );
+        }
+    }
 
     #[test]
     fn profiles_keep_data_apart_and_delete_cleanly() {

@@ -23,7 +23,7 @@ impl Store {
                 params![profile, p.meta_id],
                 |r| r.get(0),
             )?;
-            now().max(newest.map_or(0, |n| n + 1))
+            now().max(newest.map_or(0, |n| n.saturating_add(1)))
         };
         let was_finished: bool = self
             .conn

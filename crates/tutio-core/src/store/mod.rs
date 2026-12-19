@@ -32,6 +32,15 @@ pub fn is_device_secret(key: &str) -> bool {
 
 pub const MAX_PROFILES: usize = 8;
 
+/// The latest date a backup or an import may carry (the end of year 9999): later ones (a
+/// damaged or hand-edited file) would overflow the "one second later" of the next change.
+const LATEST_DATE: i64 = 253_402_300_799;
+
+/// A date from a file: within `0..=LATEST_DATE`.
+fn sane_date(at: i64) -> i64 {
+    at.clamp(0, LATEST_DATE)
+}
+
 /// The date of a local change: now, but always after the version it replaces (`previous`),
 /// so a device whose clock runs behind still wins with the newer change.
 fn stamp(previous: Option<i64>) -> i64 {
