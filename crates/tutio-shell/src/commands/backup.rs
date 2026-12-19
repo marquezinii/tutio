@@ -43,6 +43,91 @@ pub struct ProfileReport {
     counts: MergeCounts,
 }
 
+/// Lands each imported person's history: with `separate`, in the profile of the same name
+/// (created when missing), else in the active profile (`active`). Returns what landed where and
+/// the add-on addresses they used, without repeats.
+fn merge_people(
+    store: &tutio_core::Store,
+    active: i64,
+    imported: &[ImportedProfile],
+    separate: bool,
+) -> anyhow::Result<(Vec<ProfileReport>, Vec<String>)> {
+    let mut reports = Vec::new();
+    let mut urls: Vec<String> = Vec::new();
+    let mut adopted = false;
+    for person in imported {
+        // `own`: the person's own profile, which also takes their avatar and place in the
+        // list (a backup has them); not the active one standing in for them.
+        let (target, own) = if separate {
+            match store
+                .profiles()?
+                .into_iter()
+                .find(|p| p.name.eq_ignore_ascii_case(&person.data.name))
+            {
+                Some(p) => (p.id, true),
+                // A fresh install (one profile, nothing watched, listed or saved): adopt the
+                // first imported person as the main profile. A profile with a history of
+                // its own keeps its name, and the person gets a profile of their own. Only
+                // once: the adopted person may have no history either, and the next one
+                // would rename them away.
+                None if !adopted && store.is_pristine()? => {
+                    adopted = true;
+                    let color = person
+                        .data
+                        .color
+                        .clone()
+                        .unwrap_or_else(|| "#8CA0C8".into());
+                    let avatar = person.data.avatar.clone().or_else(|| {
+                        store
+                            .profiles()
+                            .ok()?
+                            .into_iter()
+                            .find(|p| p.id == active)
+                            .and_then(|p| p.avatar)
+                    });
+                    store.update_profile(active, &person.data.name, &color, avatar.as_deref())?;
+                    (active, true)
+                }
+                None => {
+                    let color = person
+                        .data
+                        .color
+                        .clone()
+                        .unwrap_or_else(|| "#8CA0C8".into());
+                    match store.create_profile(
+                        &person.data.name,
+                        &color,
+                        person.data.avatar.as_deref(),
+                    ) {
+                        Ok(p) => (p.id, true),
+                        // Over the profile limit: merge the rest into the active profile.
+                        Err(tutio_core::Error::Invalid(why)) if why == "profile_limit" => {
+                            (active, false)
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
+        } else {
+            (active, false)
+        };
+        if own {
+            store.restore_profile_look(target, &person.data)?;
+        }
+        let counts = store.merge_profile_data(target, &person.data)?;
+        reports.push(ProfileReport {
+            name: person.data.name.clone(),
+            counts,
+        });
+        for u in &person.addon_urls {
+            if !urls.contains(u) {
+                urls.push(u.clone());
+            }
+        }
+    }
+    Ok((reports, urls))
+}
+
 /// Merge imported profiles. With `separate`, each one lands in a Tutio profile of the
 /// same name (created when missing); otherwise everything goes to the active profile.
 async fn apply_import(
@@ -51,80 +136,12 @@ async fn apply_import(
     separate: bool,
 ) -> anyhow::Result<ImportReport> {
     let mut report = ImportReport::default();
-    let mut urls: Vec<String> = Vec::new();
-    {
+    let mut urls = {
         let store = state.store.lock().unwrap();
-        let active = state.profile();
-        for person in &imported {
-            // `own`: the person's own profile, which also takes their avatar and place in the
-            // list (a backup has them); not the active one standing in for them.
-            let (target, own) = if separate {
-                match store
-                    .profiles()?
-                    .into_iter()
-                    .find(|p| p.name.eq_ignore_ascii_case(&person.data.name))
-                {
-                    Some(p) => (p.id, true),
-                    // A fresh install (one profile, nothing watched, listed or saved): adopt the
-                    // first imported person as the main profile. A profile with a history of
-                    // its own keeps its name, and the person gets a profile of their own.
-                    None if store.is_pristine()? => {
-                        let color = person
-                            .data
-                            .color
-                            .clone()
-                            .unwrap_or_else(|| "#8CA0C8".into());
-                        let avatar = person.data.avatar.clone().or_else(|| {
-                            store
-                                .profiles()
-                                .ok()?
-                                .into_iter()
-                                .find(|p| p.id == active)
-                                .and_then(|p| p.avatar)
-                        });
-                        store.update_profile(
-                            active,
-                            &person.data.name,
-                            &color,
-                            avatar.as_deref(),
-                        )?;
-                        (active, true)
-                    }
-                    None => {
-                        let color = person
-                            .data
-                            .color
-                            .clone()
-                            .unwrap_or_else(|| "#8CA0C8".into());
-                        match store.create_profile(
-                            &person.data.name,
-                            &color,
-                            person.data.avatar.as_deref(),
-                        ) {
-                            Ok(p) => (p.id, true),
-                            // Over the profile limit: merge the rest into the active profile.
-                            Err(_) => (active, false),
-                        }
-                    }
-                }
-            } else {
-                (active, false)
-            };
-            if own {
-                store.restore_profile_look(target, &person.data)?;
-            }
-            let counts = store.merge_profile_data(target, &person.data)?;
-            report.profiles.push(ProfileReport {
-                name: person.data.name.clone(),
-                counts,
-            });
-            for u in &person.addon_urls {
-                if !urls.contains(u) {
-                    urls.push(u.clone());
-                }
-            }
-        }
-    }
+        let (reports, urls) = merge_people(&store, state.profile(), &imported, separate)?;
+        report.profiles = reports;
+        urls
+    };
 
     // A locked family setup keeps its addons; the history still comes in.
     if state.check_addons_editable().is_err() {
@@ -355,6 +372,80 @@ pub async fn backup_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn person(name: &str, listed: &[&str]) -> ImportedProfile {
+        ImportedProfile {
+            data: tutio_core::store::ProfileData {
+                name: name.into(),
+                library: listed
+                    .iter()
+                    .map(|id| tutio_core::store::LibraryItem {
+                        meta_id: (*id).into(),
+                        meta_type: "movie".into(),
+                        name: (*id).into(),
+                        poster: None,
+                        added_at: 1,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            addon_urls: vec![],
+        }
+    }
+
+    /// Restoring a family on a fresh install: the first person takes the device's empty
+    /// profile, every other one gets their own. A first person with no history once left the
+    /// device "fresh", so the second renamed that same profile and the first one was lost.
+    #[test]
+    fn restoring_on_a_fresh_install_keeps_every_person() {
+        let store = tutio_core::Store::open_in_memory().unwrap();
+        let active = store.profiles().unwrap()[0].id;
+        let people = [
+            person("Ana", &[]),
+            person("Bia", &["tt1"]),
+            person("Caio", &[]),
+        ];
+        let (reports, _) = merge_people(&store, active, &people, true).unwrap();
+        assert_eq!(reports.len(), 3);
+        let profiles = store.profiles().unwrap();
+        let mut names: Vec<_> = profiles.iter().map(|p| p.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Ana", "Bia", "Caio"]);
+        let ana = profiles.iter().find(|p| p.name == "Ana").unwrap();
+        assert_eq!(ana.id, active, "the first person took the device's profile");
+        let bia = profiles.iter().find(|p| p.name == "Bia").unwrap();
+        assert_eq!(store.library(bia.id).unwrap().len(), 1);
+    }
+
+    /// Past the profile limit the rest lands in the active profile; anything else failing is
+    /// an error, not a silent merge into whoever is active.
+    #[test]
+    fn only_the_profile_limit_merges_into_the_active_profile() {
+        let store = tutio_core::Store::open_in_memory().unwrap();
+        let active = store.profiles().unwrap()[0].id;
+        store
+            .add_to_library(active, "tt0", "movie", "Mine", None)
+            .unwrap();
+        let people: Vec<_> = (0..8).map(|i| person(&format!("p{i}"), &["tt9"])).collect();
+        let (reports, _) = merge_people(&store, active, &people, true).unwrap();
+        assert_eq!(reports.len(), 8);
+        assert_eq!(
+            store.profiles().unwrap().len(),
+            tutio_core::store::MAX_PROFILES
+        );
+        assert!(
+            store
+                .library(active)
+                .unwrap()
+                .iter()
+                .any(|i| i.meta_id == "tt9")
+        );
+        let store = tutio_core::Store::open_in_memory().unwrap();
+        store
+            .add_to_library(active, "tt0", "movie", "Mine", None)
+            .unwrap();
+        assert!(merge_people(&store, active, &[person("   ", &[])], true).is_err());
+    }
 
     #[test]
     fn only_the_newest_safety_copies_stay() {
