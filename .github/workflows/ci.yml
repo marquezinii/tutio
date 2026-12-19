@@ -161,7 +161,12 @@ jobs:
       - run: cargo test -p tutio-core -p tutio-stream -p tutio-player
       # The one test against the real TMDB, with the token the app builds use. Skipped where the
       # secret is empty (pull requests from forks).
+      # A release ships only when CI on main succeeded, and this step depends on a third party
+      # (an outage, a rate limit, an edited title): on main its failure shows on the step but
+      # doesn't fail the run, so it can't hold back every release, fix-forward ones included.
+      # On dev and on pull requests (into main too) it still fails CI.
       - name: TMDB live check
+        continue-on-error: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         env:
           TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
         run: |

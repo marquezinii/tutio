@@ -54,8 +54,11 @@ After a release, bring `dev` up to date if `main` got anything `dev` doesn't hav
    Only a release builds the Windows installer, so this is also where its size limit (45 MB)
    is checked; worth a dry run before merging a change that adds weight (a new library, a
    bigger libmpv). The APK's limit (25 MB) is checked on every push.
-2. **`[skip release]`** in the merge message or in the merged PR's title, or the PR label
-   **`sem-release`**: nothing.
+2. **`[skip release]`** in the merge/commit message's subject line (its first line) or on a line
+   of its own in it, anywhere in the merged PR's title, or the PR label **`sem-release`**:
+   nothing. Quoted inside a sentence of a commit body it doesn't count: a squash merge of `dev`
+   carries every commit's body, and those may talk about the token. The workflow doesn't read
+   the PR's description apart from the commit message.
 3. PR labels **`release:desktop`**, **`release:android`**, **`release:tv`**: exactly those.
 4. Otherwise **the files changed since each app's last release** (the release its feed points
    at, so a release that shipped only Android doesn't hide earlier Windows changes):
@@ -75,7 +78,8 @@ The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/re
 `.github/workflows/release.yml`, on every push to `main` (manual runs too, and only from `main`):
 
 1. **plan**: waits for CI on the same commit (a red or cancelled CI ships nothing; on `main` CI
-   runs every job, not only those for what changed), checks the
+   runs every job, not only those for what changed; there the live TMDB check alone may fail
+   without failing the run, so a TMDB outage can't hold back a release), checks the
    commit is still the tip of `main` (re-running an old run publishes nothing), runs the rules above, picks the version (`scripts/set-version.mjs`:
    `1.<minutes since 2025-01-01 UTC>.<year>`, always growing, so updaters can tell which is
    newer) and opens a **draft** release `v<version>` with notes for what ships.
