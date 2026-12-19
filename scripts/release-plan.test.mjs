@@ -203,3 +203,29 @@ test("live_tmdb_check_cannot_fail_ci_on_main", async () => {
   assert.match(coe, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
   assert.ok(!step.some((l) => /^\s+if:/.test(l)), "the TMDB live check must still run on main");
 });
+
+// A dry run and a real release can wait on the same CI run and pick the same version. The dry
+// run deletes its draft by tag at the end, so its tag must never be a real release's, and file
+// names come from the version, not from the tag.
+test("a_dry_run_drafts_under_a_tag_of_its_own", async () => {
+  const { readFileSync } = await import("node:fs");
+  const release = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const lines = release.split("\n");
+  const start = lines.findIndex((l) => l.trim() === "- name: Version");
+  assert.ok(start >= 0, "no Version step in release.yml");
+  const indent = lines[start].indexOf("-");
+  const step = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.trim() && l.search(/\S/) <= indent) break;
+    step.push(l);
+  }
+  const text = step.join("\n");
+  assert.match(text, /DRY_RUN: \$\{\{ inputs\.dry-run \}\}/);
+  assert.match(text, /if \[ "\$DRY_RUN" = "true" \]; then tag="\$tag-dry-run"; fi/);
+  assert.match(text, /echo "tag=\$tag" >> "\$GITHUB_OUTPUT"/);
+  assert.ok(!/echo "tag=v\$v"/.test(text), "the tag is written once, after the dry-run suffix");
+  // Asset names never come from the tag (a dry run's ends in -dry-run).
+  assert.ok(!/\$\{TAG#v\}_/.test(release), "a file name built from the tag");
+  // publish deletes (dry run) or publishes by that same tag.
+  assert.match(release, /gh release delete "\$TAG"/);
+});

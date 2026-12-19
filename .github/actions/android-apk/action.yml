@@ -1,22 +1,14 @@
 name: Build the Android APK
 description: >
-  Builds Tutio's phone APK (arm64) at a given version. Signs it with the release key when one is
-  passed; without a key the APK is unsigned (it builds, but phones won't install it).
+  Builds Tutio's phone APK (arm64) at a given version, unsigned. The release key never comes
+  near this build (pnpm, cargo, Gradle and their plugins all run here): the job that calls it
+  uploads the APK and .github/actions/android-sign signs it in a job of its own.
   Used by ci.yml (development builds) and release.yml (public releases).
 
 inputs:
   version:
     description: Version to stamp (1.<build>.<year>); the build number becomes the versionCode.
     required: true
-  keystore-b64:
-    description: Release keystore, base64 (secret ANDROID_KEYSTORE_B64). Empty = unsigned.
-    default: ""
-  keystore-password:
-    description: Keystore password (secret ANDROID_KEYSTORE_PASSWORD).
-    default: ""
-  key-alias:
-    description: Key alias in the keystore (secret ANDROID_KEY_ALIAS).
-    default: ""
   supabase-url:
     description: Official sync backend baked into the app (secret TUTIO_SUPABASE_URL).
     default: ""
@@ -28,11 +20,8 @@ inputs:
     default: ""
 outputs:
   apk:
-    description: Path of the built APK, renamed Tutio_<version>_arm64.apk.
+    description: Path of the built (unsigned) APK, renamed Tutio_<version>_arm64.apk.
     value: ${{ steps.out.outputs.apk }}
-  signed:
-    description: "true when the APK carries the release signature."
-    value: ${{ steps.out.outputs.signed }}
   ndk:
     description: The NDK the APK was built with (for linting with the same compilers).
     value: ${{ steps.ndk.outputs.home }}
@@ -57,18 +46,6 @@ runs:
       run: pnpm install --frozen-lockfile
     - shell: bash
       run: node scripts/set-version.mjs "${{ inputs.version }}"
-    # Gradle signs the release APK when keystore.properties exists (see app/build.gradle.kts).
-    - name: Signing key
-      shell: bash
-      env:
-        KEY_B64: ${{ inputs.keystore-b64 }}
-        KEY_PASSWORD: ${{ inputs.keystore-password }}
-        KEY_ALIAS: ${{ inputs.key-alias }}
-      run: |
-        if [ -z "$KEY_B64" ]; then echo "No signing key: building an unsigned APK."; exit 0; fi
-        echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/tutio-android.jks"
-        printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$RUNNER_TEMP/tutio-android.jks" "$KEY_PASSWORD" "$KEY_ALIAS" \
-          > apps/android/src-tauri/gen/android/keystore.properties
     # A pinned NDK (the one development uses), not whichever is newest on the runner image:
     # a new image must not change the native code under a release. Installed only if missing.
     - name: NDK
@@ -92,22 +69,20 @@ runs:
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
         TUTIO_TMDB_TOKEN: ${{ inputs.tmdb-token }}
       run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
+    # Without keystore.properties (never written in CI) Gradle leaves the release APK unsigned
+    # (app/build.gradle.kts).
     - id: out
       shell: bash
       run: |
         dir=apps/android/src-tauri/gen/android/app/build/outputs/apk/universal/release
         apk="Tutio_${{ inputs.version }}_arm64.apk"
-        if [ -f "$dir/app-universal-release.apk" ]; then
-          cp "$dir/app-universal-release.apk" "$apk"
-          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          "$apksigner" verify --print-certs "$apk" | head -3
-          echo "signed=true" >> "$GITHUB_OUTPUT"
-        else
-          cp "$dir/app-universal-release-unsigned.apk" "$apk"
-          echo "signed=false" >> "$GITHUB_OUTPUT"
+        if [ ! -f "$dir/app-universal-release-unsigned.apk" ]; then
+          echo "::error::no unsigned release APK in $dir (is a keystore.properties lying around?)"
+          ls -l "$dir" || true
+          exit 1
         fi
+        cp "$dir/app-universal-release-unsigned.apk" "$apk"
         echo "apk=$apk" >> "$GITHUB_OUTPUT"
-        rm -f apps/android/src-tauri/gen/android/keystore.properties
     # Android 15+ phones with 16 KB memory pages need the native libraries aligned to 16 KB.
     - name: 16 KB alignment
       shell: bash

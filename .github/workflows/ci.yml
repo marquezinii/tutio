@@ -5,7 +5,8 @@ name: CI
 # the APK. See CONTRIBUTING.md for what lives where, docs/releasing.md for branches and releases.
 #
 # On `dev` (the development branch) the Android job also leaves a signed, installable APK as a
-# build artifact, so a change can be tried on a phone before it is released.
+# build artifact, so a change can be tried on a phone before it is released. The APK is built
+# without the key and signed in a job of its own (android-sign), which runs no build code.
 on:
   push:
     branches: [main, dev]
@@ -233,6 +234,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -246,14 +249,11 @@ jobs:
       # phone with this build still gets the next public update.
       - id: version
         run: echo "version=$(node scripts/set-version.mjs | tail -1)" >> "$GITHUB_OUTPUT"
+      # Unsigned: the release key never meets the build (android-sign below signs it).
       - id: build
         uses: ./.github/actions/android-apk
         with:
           version: ${{ steps.version.outputs.version }}
-          # Secrets are empty on pull requests from forks: those get an unsigned APK.
-          keystore-b64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
           supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
           supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
           tmdb-token: ${{ secrets.TUTIO_TMDB_TOKEN }}
@@ -274,8 +274,51 @@ jobs:
           export AR_aarch64_linux_android="$bin/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android24-clang"
           cargo clippy --target aarch64-linux-android -p tutio-android -p tutio-shell --all-targets -- -D warnings
+      # Pull requests keep this one (unsigned: phones won't install it). On pushes it is only the
+      # hand-off to android-sign, which leaves the signed tutio-android-<version>.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: tutio-android-${{ steps.version.outputs.version }}${{ steps.build.outputs.signed != 'true' && '-unsigned' || '' }}
+          name: tutio-android-${{ steps.version.outputs.version }}-unsigned
           path: ${{ steps.build.outputs.apk }}
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'push' && 3 || 14 }}
+
+  # Signs the APK the android job built, for trying a change on a phone. Pushes only (the
+  # repository's own branches): pull requests get the unsigned APK, and the key stays out of
+  # every job that runs project or dependency code (scripts/workflow-secrets.test.mjs).
+  android-sign:
+    name: Android app (signed APK)
+    needs: android
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      # Only what the signing action and its size check read; nothing here builds or installs.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.node-version
+            /.github/actions/android-sign/
+            /scripts/size-gate.mjs
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tutio-android-${{ needs.android.outputs.version }}-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - uses: ./.github/actions/android-sign
+        with:
+          apk: ${{ runner.temp }}/unsigned/Tutio_${{ needs.android.outputs.version }}_arm64.apk
+          out: Tutio_${{ needs.android.outputs.version }}_arm64.apk
+          keystore-b64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tutio-android-${{ needs.android.outputs.version }}
+          path: Tutio_${{ needs.android.outputs.version }}_arm64.apk
+          if-no-files-found: error
           retention-days: 14

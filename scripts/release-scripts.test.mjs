@@ -147,9 +147,8 @@ function minisignKey() {
   const pub = `untrusted comment: minisign public key\n${Buffer.concat([Buffer.from("Ed"), keyId, pk]).toString("base64")}\n`;
   return { privateKey, keyId, pub: Buffer.from(pub).toString("base64") };
 }
-function minisign(data, { privateKey, keyId }) {
+function minisign(data, { privateKey, keyId }, comment = `timestamp:1797700000\tfile:Tutio_setup.exe\tversion:${VERSION}`) {
   const sig = sign(null, createHash("blake2b512").update(data).digest(), privateKey);
-  const comment = "file:Tutio_setup.exe";
   const global = sign(null, Buffer.concat([sig, Buffer.from(comment)]), privateKey);
   const text = `untrusted comment: signature\n${Buffer.concat([Buffer.from("ED"), keyId, sig]).toString("base64")}\ntrusted comment: ${comment}\n${global.toString("base64")}\n`;
   return Buffer.from(text).toString("base64");
@@ -197,4 +196,24 @@ test("desktop_feed_refuses_an_unsigned_or_wrongly_signed_installer", () => {
   const usage = run(t.root, "desktop-feed.mjs", ["out/setup.exe"]);
   assert.equal(usage.status, 1);
   assert.match(usage.stderr, /usage: node scripts\/desktop-feed\.mjs/);
+});
+
+// The updater has requireSignedVersion on: it refuses an update whose signature names no version
+// or another one than the feed announces, so such a feed must never be written.
+test("desktop_feed_refuses_a_signature_for_another_version_or_none", () => {
+  const t = tree();
+  const key = minisignKey();
+  t.put("apps/desktop/src-tauri/tauri.conf.json", JSON.stringify({ plugins: { updater: { pubkey: key.pub } } }));
+  t.put("out/setup.exe", "installer");
+  const env = { TUTIO_MINISIGN_PUBKEY: key.pub };
+  const args = ["out/setup.exe", "out/latest.json", "https://dl/x"];
+  t.put("out/setup.exe.sig", minisign(Buffer.from("installer"), key, "timestamp:1797700000\tfile:Tutio_setup.exe"));
+  const unversioned = run(t.root, "desktop-feed.mjs", args, env);
+  assert.notEqual(unversioned.status, 0);
+  assert.match(unversioned.stderr, /signed for version \(none\), not 1\.1026892\.2026/);
+  t.put("out/setup.exe.sig", minisign(Buffer.from("installer"), key, "timestamp:1797700000\tfile:Tutio_setup.exe\tversion:1.1000000.2026"));
+  const older = run(t.root, "desktop-feed.mjs", args, env);
+  assert.notEqual(older.status, 0);
+  assert.match(older.stderr, /signed for version 1\.1000000\.2026, not 1\.1026892\.2026/);
+  assert.ok(!existsSync(join(t.root, "out/latest.json")), "no feed is written");
 });

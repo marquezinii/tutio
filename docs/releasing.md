@@ -23,7 +23,8 @@
   restart, a 24 h wait) or uses ADB
   ([FAQ](https://developer.android.com/developer-verification/guides/faq)). Registering takes
   a full-distribution account in the Android Developer Console (US$ 25 once, government ID) and
-  claiming `app.tutio.android` with the release key (`APK_CERT_SHA256` in `release.yml`); the
+  claiming `app.tutio.android` with the release key (`APK_CERT_SHA256` in
+  `.github/actions/android-sign/action.yml`); the
   free limited account covers only 50 devices. The maintainer's call (F-Droid argues against
   registering). Until then the app shows `unverified` in Settings if Android blocks an update.
 
@@ -33,7 +34,7 @@ Delete each item once it's done.
 
 | Branch | What it is | What GitHub does on every push |
 |---|---|---|
-| `dev` | Work in progress: every round of changes lands here | CI (tests, lint, builds). The Android job leaves a **signed APK** under the run's *Artifacts*, installable over the public app |
+| `dev` | Work in progress: every round of changes lands here | CI (tests, lint, builds). The Android jobs leave a **signed APK** under the run's *Artifacts* (`tutio-android-<version>`), installable over the public app. Pull requests get only `tutio-android-<version>-unsigned`, which phones won't install |
 | `main` | What people have | CI, then **Release** (below) |
 
 Day to day:
@@ -56,8 +57,10 @@ After a release, bring `dev` up to date if `main` got anything `dev` doesn't hav
 `scripts/release-plan.mjs` decides, first rule that applies wins:
 
 1. **Manual run** (Actions › Release › *Run workflow*): the apps ticked in the form. Tick
-   *dry run* to build and check everything without publishing (the draft is deleted at the end):
-   `gh workflow run release.yml -f desktop=true -f android=true -f dry-run=true`.
+   *dry run* to build, sign and check everything without publishing (the draft is deleted at the
+   end): `gh workflow run release.yml -f desktop=true -f android=true -f dry-run=true`. A dry
+   run's draft is tagged `v<version>-dry-run`, so it never shares a tag with a real release
+   running at the same time.
    Only a release builds the Windows installer, so this is also where its size limit (45 MB)
    is checked; worth a dry run before merging a change that adds weight (a new library, a
    bigger libmpv). The APK's limit (25 MB) is checked on every push.
@@ -90,18 +93,26 @@ The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/re
    commit is still the tip of `main` (re-running an old run publishes nothing), runs the rules above, picks the version (`scripts/set-version.mjs`:
    `1.<minutes since 2025-01-01 UTC>.<year>`, always growing, so updaters can tell which is
    newer) and opens a **draft** release `v<version>` with notes for what ships.
-2. **windows** (if Windows ships): stamps the version, builds and signs the installer
-   (`TAURI_SIGNING_PRIVATE_KEY`), checks the signature against the app's public key
-   (`scripts/verify-minisign.mjs`), writes `latest.json` (`scripts/desktop-feed.mjs`) and
-   uploads the installer, its `.sig` and the feed.
-3. **android** (if Android ships): `.github/actions/android-apk` stamps the version (the build
-   number becomes the `versionCode`), builds and signs the arm64 APK, checks it carries the
-   pinned certificate (`APK_CERT_SHA256` in the workflow), then
-   `scripts/android-feed.mjs` writes `latest-android.json` (version, URL, SHA-256).
-4. **publish**: every feed that didn't ship is copied from the previous release, unchanged,
+2. **windows** (if Windows ships): stamps the version and builds the installer without any
+   signing key (`tauri build --ci --no-sign`), checks its size (45 MB) and hands it to the next
+   job as a build artifact.
+3. **windows-sign**: downloads the installer and signs it for the updater with
+   `scripts/sign-minisign.mjs` (`TAURI_SIGNING_PRIVATE_KEY`), the way `tauri signer sign
+   --app-version` does: the signature names the version, which the app's updater requires
+   (`requireSignedVersion`). The signature is checked against the pinned public key
+   (`scripts/verify-minisign.mjs`), then `scripts/desktop-feed.mjs` checks it again, signed
+   version included, writes `latest.json`, and the installer, its `.sig` and the feed are
+   uploaded.
+4. **android** (if Android ships): `.github/actions/android-apk` stamps the version (the build
+   number becomes the `versionCode`) and builds the arm64 APK, unsigned.
+5. **android-sign**: `.github/actions/android-sign` signs the APK with the runner's `apksigner`
+   (after `zipalign`), checks it carries the pinned certificate (`APK_CERT_SHA256` in that
+   action), 16 KB alignment and the 25 MB limit; then `scripts/android-feed.mjs` writes
+   `latest-android.json` (version, URL, SHA-256) and both are uploaded.
+6. **publish**: every feed that didn't ship is copied from the previous release, unchanged,
    then the draft is published and marked *Latest* (refused if a newer release exists).
 
-Why step 4 matters: installed apps poll `releases/latest/download/latest.json` (Windows) and
+Why step 6 matters: installed apps poll `releases/latest/download/latest.json` (Windows) and
 `latest-android.json` (Android), and tutio.online's `/download` routes read the same feeds. A release
 that ships only Android still carries the Windows feed from before, which points at the old
 installer with the old version, so PCs see nothing new and phones update.
@@ -136,12 +147,23 @@ an app copies that app's feed from the previous release, URL included, so the ne
 `latest-android.json` may point at an APK in an older release; deleting it leaves every phone
 failing to download until the next Android release.
 
+## Signing keys never meet the build
+
+The signing keys can never be replaced (installed apps only accept updates signed with them), so
+no job that holds one runs code the project doesn't own. The builds (pnpm, vite and its plugins,
+cargo with every crate's `build.rs` and proc-macros, Gradle and its plugins) run without the
+keys and upload what they made; the `*-sign` jobs check out only the few files they read, run
+Node and the Android SDK's signer, and nothing else. CI's `android-sign` (pushes only) does the
+same for the phone test builds. `scripts/workflow-secrets.test.mjs` fails if a job that sees
+`TAURI_SIGNING_*` or `ANDROID_KEY*` also installs packages, runs cargo, Gradle or `tauri build`,
+directly or through one of `.github/actions`.
+
 ## Secrets the workflows use
 
 | Secret | For |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`) |
-| `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`). Only `release.yml`'s `windows-sign` job sees them |
+| `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key. Only the `android-sign` jobs (CI and Release) see them |
 | `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
 | `TUTIO_TMDB_TOKEN` | TMDB "API Read Access Token" (themoviedb.org › Settings › API) baked into the apps: official titles, synopses, posters and logos in the app's language. Without it the apps show the add-ons' data. Locally, set the same variable before `pnpm dev` / a build, or at run time, to try it |
 
@@ -152,6 +174,7 @@ uninstall and reinstall.
 ## Adding the TV app later
 
 1. Build it in `apps/tv` like the other apps.
-2. Add a `tv` job to `release.yml` that uploads its package and a feed, and add the feed's name
-   to the loop in `publish`.
+2. Add a `tv` job to `release.yml` that builds its package without any key, and a `tv-sign` job
+   that signs it, uploads it with a feed (the signing rule above applies), then add both to
+   `publish`'s `needs` and the feed's name to the loop in `publish`.
 3. Add `"tv"` to the default `buildable` list in `scripts/release-plan.mjs` and update its test.

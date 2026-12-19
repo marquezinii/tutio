@@ -1,0 +1,87 @@
+name: Sign the Android APK
+description: >
+  Signs an APK built by .github/actions/android-apk with the release key, using only the
+  runner's Android SDK (zipalign, apksigner) and scripts/size-gate.mjs. The job that runs it
+  must download the APK and nothing else: no package install, no cargo, no Gradle, no project
+  build code (scripts/workflow-secrets.test.mjs checks the workflows for that). Checks the result
+  carries the pinned certificate, 16 KB alignment and the size limit.
+  Used by ci.yml (development builds for phones) and release.yml (public releases).
+
+inputs:
+  apk:
+    description: The unsigned APK.
+    required: true
+  out:
+    description: Where to write the signed APK (Tutio_<version>_arm64.apk).
+    required: true
+  keystore-b64:
+    description: Release keystore, base64 (secret ANDROID_KEYSTORE_B64).
+    required: true
+  keystore-password:
+    description: Keystore password, also the key's (secret ANDROID_KEYSTORE_PASSWORD).
+    required: true
+  key-alias:
+    description: Key alias in the keystore (secret ANDROID_KEY_ALIAS).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The one step that sees the key. The keystore lives in RUNNER_TEMP only while it runs; the
+    # passwords reach apksigner through the environment, never its command line.
+    - name: Sign
+      shell: bash
+      env:
+        KEY_B64: ${{ inputs.keystore-b64 }}
+        KS_PASS: ${{ inputs.keystore-password }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        APK_IN: ${{ inputs.apk }}
+        APK_OUT: ${{ inputs.out }}
+      run: |
+        if [ -z "$KEY_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+          echo "::error::Android signing secrets missing (ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS)."
+          exit 1
+        fi
+        tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+        ks="$RUNNER_TEMP/tutio-android.jks"
+        aligned="$RUNNER_TEMP/tutio-aligned.apk"
+        trap 'rm -f "$ks" "$aligned"' EXIT
+        (umask 077 && printf '%s' "$KEY_B64" | base64 -d > "$ks")
+        # Aligned before signing (the signature covers the layout): 4 bytes for every
+        # uncompressed entry, 16 KB pages for the native libraries.
+        "${tools}zipalign" -f -P 16 4 "$APK_IN" "$aligned"
+        # Keeps zipalign's layout (apksigner would otherwise realign the entries itself). v4 off:
+        # it only writes a side file (.idsig) for incremental adb installs.
+        "${tools}apksigner" sign --ks "$ks" --ks-key-alias "$KEY_ALIAS" \
+          --ks-pass env:KS_PASS --key-pass env:KS_PASS \
+          --alignment-preserved true --v4-signing-enabled false \
+          --out "$APK_OUT" "$aligned"
+    # The certificate every Tutio APK is signed with (tutio-android.jks). Phones refuse updates
+    # signed with anything else, so an APK that doesn't match never leaves this action.
+    - name: Pinned certificate
+      shell: bash
+      env:
+        APK: ${{ inputs.out }}
+        APK_CERT_SHA256: 5c329c073b3ae4047cc2b431c9b96f6d5905d45fb48f298fe7ec2cb08166f632
+      run: |
+        apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+        # Fails on its own if the signature doesn't verify.
+        certs="$("$apksigner" verify --print-certs "$APK")"
+        printf '%s\n' "$certs"
+        # "Signer #1 certificate SHA-256 digest: …" in older build-tools, "V2 Signer: certificate
+        # SHA-256 digest: …" in newer ones: the first signer's line either way.
+        cert="$(sed -n 's/^.*[Ss]igner.*certificate SHA-256 digest: //p' <<< "$certs" | head -n 1)"
+        if [ "$cert" != "$APK_CERT_SHA256" ]; then
+          rm -f "$APK"
+          echo "::error::APK signed with another certificate ($cert): installed apps would refuse it."
+          exit 1
+        fi
+    # Android 15+ phones with 16 KB memory pages need the native libraries aligned to 16 KB.
+    - name: 16 KB alignment
+      shell: bash
+      run: |
+        zipalign="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)zipalign"
+        "$zipalign" -c -P 16 -v 4 "${{ inputs.out }}" | tail -3
+    - name: Size
+      shell: bash
+      run: node scripts/size-gate.mjs "${{ inputs.out }}" 25
