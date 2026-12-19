@@ -13,9 +13,9 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Published by the release workflow (`scripts/android-feed.mjs`) next to each GitHub release,
-/// and relayed by tutio.online, which is asked first (as the desktop app does): it counts how
-/// many installs ask each day, by platform only. GitHub stays the fallback, so an outage of
-/// the site never stops an update.
+/// and relayed by tutio.online, which counts how many installs ask each day, by platform only.
+/// Both are asked and the newest feed wins ([`fetch_newest`]): an outage of the site never
+/// stops an update, and an old feed from it never holds one back.
 pub const FEED_URLS: [&str; 2] = [
     "https://tutio.online/latest-android.json",
     "https://github.com/marquezinii/tutio/releases/latest/download/latest-android.json",
@@ -41,9 +41,27 @@ pub fn newer(feed: &Feed, current_code: u64) -> bool {
     feed.version_code > current_code
 }
 
+/// Where release APKs live. A feed relayed by tutio.online can only point here.
+const RELEASE_FILES: &str = "/marquezinii/tutio/releases/download/";
+
+/// Whether a release build may download `url`: one of this project's GitHub release files,
+/// over https, checked once the path is resolved (`..` can't climb to another repository).
+/// Android would refuse an APK signed by anyone else anyway; this keeps a mirror from even
+/// pointing elsewhere. Debug builds may use a local test server.
+fn apk_url_ok(url: &str, debug: bool) -> bool {
+    if debug {
+        return true;
+    }
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str() == Some("github.com")
+            && u.path().starts_with(RELEASE_FILES)
+    })
+}
+
 /// A feed that contradicts itself is a broken release, not an update: its versionCode must be
-/// its version's build, its hash a SHA-256, and its APK on https (debug builds may use a local
-/// test server).
+/// its version's build, its hash a SHA-256, and its APK one of this project's release files
+/// ([`apk_url_ok`]).
 fn validate(feed: &Feed) -> anyhow::Result<()> {
     if version_code(&feed.version) != Some(feed.version_code) {
         bail!(
@@ -56,8 +74,8 @@ fn validate(feed: &Feed) -> anyhow::Result<()> {
     if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("not a SHA-256: {sha}");
     }
-    if !feed.url.starts_with("https://") && !cfg!(debug_assertions) {
-        bail!("not https: {}", feed.url);
+    if !apk_url_ok(&feed.url, cfg!(debug_assertions)) {
+        bail!("not one of this project's release files: {}", feed.url);
     }
     Ok(())
 }
@@ -269,17 +287,26 @@ pub async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Feed> 
     Ok(feed)
 }
 
-/// The first good feed among `urls`, asked in order. Each must pass [`fetch`]'s checks; the
-/// error, when none does, names every address and why it failed.
-pub async fn fetch_first(client: &reqwest::Client, urls: &[String]) -> anyhow::Result<Feed> {
+/// The newest good feed among `urls`. All are asked, so a mirror answering with an old feed
+/// (a stale cache, a bug, someone else in control of it) can't hold an update back; each must
+/// pass [`fetch`]'s checks. The error, when none does, names every address and why it failed.
+pub async fn fetch_newest(client: &reqwest::Client, urls: &[String]) -> anyhow::Result<Feed> {
+    let mut newest: Option<Feed> = None;
     let mut failures = Vec::new();
     for url in urls {
         match fetch(client, url).await {
-            Ok(feed) => return Ok(feed),
+            Ok(feed)
+                if newest
+                    .as_ref()
+                    .is_none_or(|n| feed.version_code > n.version_code) =>
+            {
+                newest = Some(feed)
+            }
+            Ok(_) => {}
             Err(e) => failures.push(format!("{url}: {e:#}")),
         }
     }
-    bail!("no update feed answered ({})", failures.join("; "))
+    newest.ok_or_else(|| anyhow::anyhow!("no update feed answered ({})", failures.join("; ")))
 }
 
 /// Downloads `url` to `dest`, reporting `(downloaded, total)`, and checks its SHA-256.
@@ -570,13 +597,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn first_feed_wins() {
-        let first = serving(200, &feed_body(1_016_001)).await;
-        let second = serving(200, &feed_body(1_016_002)).await;
-        let got = fetch_first(&reqwest::Client::new(), &[first.uri(), second.uri()])
+    async fn the_newest_feed_wins() {
+        let first = serving(200, &feed_body(1_016_002)).await;
+        let second = serving(200, &feed_body(1_016_001)).await;
+        let got = fetch_newest(&reqwest::Client::new(), &[first.uri(), second.uri()])
             .await
             .unwrap();
-        assert_eq!(got.version_code, 1_016_001);
+        assert_eq!(got.version_code, 1_016_002);
+    }
+
+    // tutio.online answering with an old feed (a stale cache, a bug, someone else in control
+    // of the site) must not hold phones back from the release GitHub announces.
+    #[tokio::test]
+    async fn a_stale_mirror_cannot_hold_back_an_update() {
+        let site = serving(200, &feed_body(1_016_001)).await;
+        let github = serving(200, &feed_body(1_016_002)).await;
+        let got = fetch_newest(&reqwest::Client::new(), &[site.uri(), github.uri()])
+            .await
+            .unwrap();
+        assert_eq!(got.version_code, 1_016_002);
+    }
+
+    #[test]
+    fn release_apks_come_only_from_this_projects_releases() {
+        let ours = "https://github.com/marquezinii/tutio/releases/download/v1.2.2026/Tutio_1.2.2026_arm64.apk";
+        assert!(apk_url_ok(ours, false));
+        for bad in [
+            "https://evil.example/Tutio.apk",
+            "https://github.com/someone/tutio/releases/download/v1/Tutio.apk",
+            "https://github.com/marquezinii/tutio/releases/download/../../../x/y/Tutio.apk",
+            "http://github.com/marquezinii/tutio/releases/download/v1/Tutio.apk",
+        ] {
+            assert!(!apk_url_ok(bad, false), "{bad}");
+        }
+        // Debug builds may use a local test server.
+        assert!(apk_url_ok("http://10.0.2.2:8080/t.apk", true));
     }
 
     #[tokio::test]
@@ -588,7 +643,7 @@ mod tests {
             (200, "{\"version\":"),
         ] {
             let site = serving(status, body).await;
-            let got = fetch_first(&reqwest::Client::new(), &[site.uri(), github.uri()])
+            let got = fetch_newest(&reqwest::Client::new(), &[site.uri(), github.uri()])
                 .await
                 .unwrap();
             assert_eq!(got.version_code, 1_016_002, "after {status} {body}");
@@ -599,7 +654,7 @@ mod tests {
     async fn all_feeds_failing_is_an_error() {
         let a = serving(404, "").await;
         let b = serving(404, "").await;
-        let err = fetch_first(&reqwest::Client::new(), &[a.uri(), b.uri()])
+        let err = fetch_newest(&reqwest::Client::new(), &[a.uri(), b.uri()])
             .await
             .unwrap_err()
             .to_string();

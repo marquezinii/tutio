@@ -51,7 +51,7 @@ async fn kotlin_within(
 /// versionCode) on a worker that may be writing an install session at the same time.
 const STAGE_LIMIT: Duration = Duration::from_secs(60);
 
-/// The release feeds, tried in order. Debug builds may point at a test feed with the
+/// The release feeds (the newest answer wins). Debug builds may point at a test feed with the
 /// `update.feed` setting, which is then the only one.
 fn feed_urls(app: &AppHandle) -> Vec<String> {
     if cfg!(debug_assertions)
@@ -176,7 +176,7 @@ impl AndroidUpdater {
             .and_then(|s| s.get("freeBytes"))
             .and_then(Value::as_u64);
         let client = http()?;
-        let feed: Feed = update::fetch_first(client, &feed_urls(app))
+        let feed: Feed = update::fetch_newest(client, &feed_urls(app))
             .await
             .map_err(|e| anyhow::anyhow!("update_check: {e:#}"))?;
         // APKs left in the cache by the builds before this one.

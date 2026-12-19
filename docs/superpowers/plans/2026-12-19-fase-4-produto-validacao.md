@@ -11,8 +11,8 @@ retorno sem conta GitHub e contagem agregada de instalações ativas, sem rastre
 
 **Architecture:** Nada novo dentro do app além de um link de e-mail. A contagem acontece no Worker
 de `tutio.online`, que já serve os feeds de atualização: um ponto de dado por pedido de feed, só
-com a plataforma. O Android passa a ler o feed em `tutio.online` primeiro (como o desktop), com o
-GitHub de reserva. Um script local lê sinais públicos do GitHub.
+com a plataforma. O Android passa a perguntar ao feed de `tutio.online` e ao do GitHub e fica com o mais novo
+(ajuste da revisão de segurança: um espelho velho não segura atualização). Um script local lê sinais públicos do GitHub.
 
 **Tech Stack:** Svelte 5 + vitest (UI), Rust + wiremock (Android updater, shell), Cloudflare
 Worker + `node --test` (site), Node script com `gh` (sinais).
