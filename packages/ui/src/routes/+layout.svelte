@@ -9,6 +9,7 @@
   import { isAndroid, isMobile } from "$lib/platform";
   import Welcome from "$lib/components/Welcome.svelte";
   import { api, inTauri, listen } from "$lib/api";
+  import { CONTACT } from "$lib/feedback";
   import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
   import { loadSourcePrefs } from "$lib/playback.svelte";
@@ -77,12 +78,13 @@
 
   if (isMobile && typeof document !== "undefined") document.documentElement.classList.add("mobile");
 
-  // Links meant for a new window (terms, GitHub) go to the system browser: the Android
+  // Links meant for a new window (terms, GitHub, the email to report a problem) go to the system app: the Android
   // WebView ignores target="_blank", and on Windows it would open a bare WebView window.
   function openOutside(e: MouseEvent) {
     if (!inTauri || e.defaultPrevented) return;
     const a = (e.target as Element | null)?.closest?.("a[target=_blank]") as HTMLAnchorElement | null;
-    if (!a || !a.href.startsWith("https://")) return;
+    // https pages, or the "report by email" link to the project's own address (Rust checks again).
+    if (!a || !(a.href.startsWith("https://") || a.href.startsWith(`mailto:${CONTACT}`))) return;
     e.preventDefault();
     api.openLink(a.href).catch(() => {});
   }

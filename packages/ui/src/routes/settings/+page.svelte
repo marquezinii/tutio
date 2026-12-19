@@ -1,7 +1,7 @@
 <script lang="ts">
   import { switchLanguage } from "$lib/language";
   import { getVersion } from "@tauri-apps/api/app";
-  import { AWAY_MS, api } from "$lib/api";
+  import { AWAY_MS, api, inTauri } from "$lib/api";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
   import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
   import { loadHiddenRows, toggleHomeRow } from "$lib/homePrefs";
@@ -17,6 +17,7 @@
   import { applyNow, checkNow, refreshUpdates, updates } from "$lib/updater.svelte";
   import { saveUi, ui, type PosterSize, type UiPrefs } from "$lib/ui.svelte";
   import { canLocalize } from "$lib/localize.svelte";
+  import { feedbackMailto, osLabel } from "$lib/feedback";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
 
@@ -25,6 +26,14 @@
   const MAX_VOLUME = isAndroid ? 100 : 130;
 
   let version = $state("");
+  // Only the version, the platform and the system's name: nothing about the person.
+  const reportMail = $derived(
+    feedbackMailto({
+      version,
+      platform: isAndroid ? "android" : inTauri ? "windows" : "web",
+      os: osLabel(typeof navigator === "undefined" ? "" : navigator.userAgent),
+    }),
+  );
   const prefs = playerPrefs;
   let hidden = $state<string[]>([]);
   let catalogs = $state<CatalogRef[]>([]);
@@ -870,6 +879,7 @@
       {/if}
       <div class="row wrap links">
         <a class="btn small" href="https://github.com/marquezinii/tutio" target="_blank" rel="noreferrer">{t("settings.sourceCode")}</a>
+        <a class="btn small" href={reportMail} target="_blank" rel="noreferrer">{t("settings.reportByEmail")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/releases" target="_blank" rel="noreferrer">{t("settings.whatsNew")}</a>
         <a class="btn small" href="/settings/licenses">{t("settings.notices")}</a>
