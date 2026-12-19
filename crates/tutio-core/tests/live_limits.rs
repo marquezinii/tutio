@@ -190,6 +190,27 @@ async fn a_full_database_takes_no_new_rows_but_takes_deletions() {
         )
         .await
         .expect("deletions make room");
+    // The marker for a row the server never had is taken out again: it deletes nothing
+    // anywhere, and kept it would grow a full database.
+    let stored: Vec<Value> = local
+        .http
+        .get(format!(
+            "{}/rest/v1/library?select=meta_id,deleted&order=meta_id",
+            local.cloud.url
+        ))
+        .header("apikey", &local.cloud.anon_key)
+        .bearer_auth(&s.access_token)
+        .send()
+        .await
+        .expect("read back")
+        .json()
+        .await
+        .expect("rows");
+    assert_eq!(
+        stored,
+        vec![json!({ "meta_id": "tt1", "deleted": true })],
+        "only the deletion of a stored row is kept"
+    );
     local.set_db_ceiling(419_430_400).await;
     local
         .push(&s, "library", &json!([library("tt2", false)]))
@@ -299,6 +320,29 @@ async fn sign_ups_stay_under_the_email_quota() {
     }
     local.clear_signup_log().await;
     assert_eq!(allowed, 20, "20 an hour for everyone together");
+}
+
+/// One network can't use up the hour for everyone: each gets at most 6 requests an hour,
+/// whatever its connections.
+#[tokio::test]
+#[ignore = "talks to the local backend"]
+async fn one_network_cannot_use_up_the_hour() {
+    let Some(local) = local() else { return };
+    let _turn = ONE_AT_A_TIME.lock().await;
+    local.clear_signup_log().await;
+    let n = nonce();
+    let mut allowed = 0;
+    for i in 0..20 {
+        let ip = format!("198.51.100.{}", 1 + i);
+        if local
+            .allowed(&ip, "198.51.100.0/24", &format!("net-{i}-{n}@example.com"))
+            .await
+        {
+            allowed += 1;
+        }
+    }
+    local.clear_signup_log().await;
+    assert_eq!(allowed, 6, "6 an hour per network");
 }
 
 /// One connection can no longer block a stranger's sign-up: an address's limits count per
