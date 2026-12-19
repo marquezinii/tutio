@@ -18,6 +18,17 @@ allprojects {
     }
 }
 
+// Tauri's Android library and its plugins' come from Cargo's copy of their crates
+// (~/.cargo/registry/src/...). Built where they lie, their `build/` folder landed inside that
+// copy, which their build scripts watch file by file: the list changed, so every build ran them
+// again and recompiled tauri, wry and everything above them (in CI the APK's Rust was built
+// twice, about two minutes). Modules from outside this project build in its own build folder.
+subprojects {
+    if (!projectDir.toPath().normalize().startsWith(rootDir.toPath().normalize())) {
+        layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("external/$name"))
+    }
+}
+
 tasks.register("clean").configure {
     delete("build")
 }
