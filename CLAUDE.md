@@ -52,6 +52,11 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
   (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.
 - A dependency added, removed or bumped (Cargo, the UI's pnpm deps, Android Gradle): regenerate
   `node scripts/third-party-notices.mjs` (CI fails on a stale `THIRD_PARTY_NOTICES.md`).
+- Disk: Cargo never deletes old build output (target/ once reached 166 GB).
+  `pwsh scripts/tidy-target.ps1` runs `cargo clean` when the toolchain changed or target/ is
+  over 40 GB; the maintainer's local `.claude/settings.local.json` runs it at session start.
+  Dev builds keep line tables only and the apps' lib crate types are trimmed (root and apps'
+  `Cargo.toml`): don't put Tauri's template `staticlib`/`cdylib` back on desktop.
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Deploys outside CI (ask the maintainer first)

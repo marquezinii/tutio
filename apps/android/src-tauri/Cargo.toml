@@ -9,7 +9,9 @@ authors.workspace = true
 
 [lib]
 name = "tutio_android_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# cdylib is the .so Gradle packs into the APK; rlib lets the host build its tests. Tauri's
+# template also adds staticlib, which only iOS uses: here it was gigabytes per build.
+crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -10,7 +10,9 @@ authors.workspace = true
 [lib]
 # The `_lib` suffix keeps the lib name apart from the bin name (cargo#8519 on Windows).
 name = "tutio_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Only the bin links it. Tauri's template adds staticlib (iOS) and cdylib (Android): here they
+# only cost a 1.6 GB .lib and a DLL with its PDB on every debug build, and slower links.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

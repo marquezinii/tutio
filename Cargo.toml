@@ -18,6 +18,15 @@ opt-level = 3
 strip = true
 panic = "abort"
 
+# Debug builds keep file:line in backtraces but drop full debug info (types, locals): that was
+# most of target/ and of every link. Dependencies keep none; a debugger session that needs
+# locals can raise `debug` for one crate.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # SQLite is C: unoptimised it makes debug builds and tests several times slower at sync.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3

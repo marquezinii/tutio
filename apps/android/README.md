@@ -117,8 +117,8 @@ Debugging the page: open `chrome://inspect` with the phone connected; the app's 
 
 ## Gotchas
 
-- A debug APK is about 1 GB (the Rust library isn't stripped). For a realistic size, strip the
-  `.so` and re-sign with the debug keystore, or build a release.
+- A debug APK is about 100 MB (the Rust library keeps line tables, see the root `Cargo.toml`).
+  For a realistic size, strip the `.so` and re-sign with the debug keystore, or build a release.
 - If the APK balloons, look for stale libraries in `src-tauri/gen/android/app/src/main/jniLibs/`
   (one from before the monorepo split, `libtutio_desktop_lib.so`, was packed in by mistake once).
 - Driving a debug build from the computer: `adb forward tcp:9222
