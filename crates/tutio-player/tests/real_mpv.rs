@@ -1,0 +1,165 @@
+//! The player against a real libmpv, without a window: video and audio go to mpv's null
+//! outputs and the media is mpv's own generated test picture (`av://lavfi:testsrc`).
+//!
+//! Windows runs it with the libmpv the app ships (`scripts/fetch-libmpv.ps1` puts it in
+//! `apps/desktop/src-tauri/lib`, as CI does); other systems skip it.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use tutio_player::{Player, PlayerError, PlayerEvent, PlayerOptions};
+
+fn library() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        eprintln!("libmpv tests run on Windows only: skipping");
+        return None;
+    }
+    let dll = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/desktop/src-tauri/lib/libmpv-2.dll");
+    assert!(
+        dll.exists(),
+        "{} missing: run `pwsh scripts/fetch-libmpv.ps1` first",
+        dll.display()
+    );
+    Some(dll)
+}
+
+/// A started player with null outputs, and its events.
+fn player() -> Option<(Player, Receiver<PlayerEvent>)> {
+    let dll = library()?;
+    let (tx, rx) = channel();
+    let p = Player::new(&[dll], PlayerOptions::default(), move |e| {
+        let _ = tx.send(e);
+    })
+    .expect("libmpv starts");
+    p.set_property("vo", "null").unwrap();
+    p.set_property("ao", "null").unwrap();
+    Some((p, rx))
+}
+
+/// Waits for the first event `want` accepts, failing after `secs`.
+fn wait_for(
+    rx: &Receiver<PlayerEvent>,
+    secs: u64,
+    what: &str,
+    mut want: impl FnMut(&PlayerEvent) -> bool,
+) -> PlayerEvent {
+    let until = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(e) if want(&e) => return e,
+            Ok(_) => {}
+            Err(_) => panic!("no {what} within {secs} s"),
+        }
+    }
+}
+
+const CLIP: &str = "av://lavfi:testsrc=duration=3:size=64x48:rate=10";
+
+#[test]
+fn a_file_loads_reports_its_length_and_ends() {
+    let Some((p, rx)) = player() else { return };
+    p.load(CLIP, None).unwrap();
+    wait_for(&rx, 20, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
+    // A generated clip's length is refined while it is read (1.6, 2.4, 2.9 s here); a file with
+    // an index knows it at once. Either way the length reported ends up being the file's.
+    wait_for(&rx, 20, "a duration of about 3 s", |e| {
+        matches!(e, PlayerEvent::Property { name, value }
+            if name == "duration" && value.as_f64().is_some_and(|d| (2.5..=3.5).contains(&d)))
+    });
+    // The UI's controls read these back as strings.
+    assert_eq!(p.get_property("pause").unwrap().as_deref(), Some("no"));
+    assert!(p.get_property("no-such-property").unwrap().is_none());
+    // keep-open: the end is reported, and the last frame stays.
+    wait_for(
+        &rx,
+        30,
+        "eof-reached",
+        |e| matches!(e, PlayerEvent::Property { name, value } if name == "eof-reached" && *value == true),
+    );
+}
+
+#[test]
+fn pausing_and_seeking_are_reported_as_property_changes() {
+    let Some((p, rx)) = player() else { return };
+    p.load(CLIP, None).unwrap();
+    wait_for(&rx, 20, "playback-restart", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    p.set_property("pause", "yes").unwrap();
+    wait_for(
+        &rx,
+        10,
+        "pause = true",
+        |e| matches!(e, PlayerEvent::Property { name, value } if name == "pause" && *value == true),
+    );
+    p.command(&["seek", "2", "absolute"]).unwrap();
+    wait_for(&rx, 10, "time-pos near 2 s", |e| {
+        matches!(e, PlayerEvent::Property { name, value }
+            if name == "time-pos" && value.as_f64().is_some_and(|t| (1.5..=2.5).contains(&t)))
+    });
+}
+
+#[test]
+fn a_resume_point_starts_playback_there_and_a_short_one_starts_at_zero() {
+    let Some((p, rx)) = player() else { return };
+    p.load(CLIP, Some(2.0)).unwrap();
+    wait_for(&rx, 20, "time-pos at the resume point", |e| {
+        matches!(e, PlayerEvent::Property { name, value }
+            if name == "time-pos" && value.as_f64().is_some_and(|t| t >= 1.5))
+    });
+    // Under a second is not worth resuming: from the start.
+    p.load(CLIP, Some(0.5)).unwrap();
+    wait_for(&rx, 20, "time-pos at the start", |e| {
+        matches!(e, PlayerEvent::Property { name, value }
+            if name == "time-pos" && value.as_f64().is_some_and(|t| t < 0.5))
+    });
+}
+
+#[test]
+fn a_file_that_cannot_open_ends_with_an_error() {
+    let Some((p, rx)) = player() else { return };
+    p.load("C:/definitely/not/here.mkv", None).unwrap();
+    let e = wait_for(&rx, 20, "end-file", |e| {
+        matches!(e, PlayerEvent::EndFile { .. })
+    });
+    let PlayerEvent::EndFile { reason, error } = e else {
+        unreachable!()
+    };
+    assert_eq!(reason, "error");
+    assert!(error.is_some_and(|m| !m.is_empty()));
+}
+
+#[test]
+fn a_bad_command_is_an_mpv_error_naming_it() {
+    let Some((p, _rx)) = player() else { return };
+    match p.command(&["no-such-command"]) {
+        Err(PlayerError::Mpv { op, code, message }) => {
+            assert_eq!(op, "no-such-command");
+            assert!(code < 0);
+            assert!(!message.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        p.set_property("volume", "loud"),
+        Err(PlayerError::Mpv { .. })
+    ));
+    assert!(matches!(
+        p.command(&["seek", "a\0b"]),
+        Err(PlayerError::Nul(_))
+    ));
+}
+
+#[test]
+fn dropping_the_last_handle_shuts_mpv_down() {
+    let Some((p, rx)) = player() else { return };
+    let copy = p.clone();
+    drop(p);
+    // A clone keeps it alive.
+    assert!(copy.get_property("idle-active").unwrap().is_some());
+    drop(copy);
+    wait_for(&rx, 10, "shutdown", |e| *e == PlayerEvent::Shutdown);
+}
