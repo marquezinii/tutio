@@ -148,60 +148,62 @@ if it happens; probability is how likely it is in normal use.
 | CI | The live TMDB check could fail CI on `main`, and Release ships only after green CI: a TMDB outage would block every release, fix-forward ones too | medium / low | `continue-on-error` on `main` only, `0cefb3a` |
 | Scripts | `tidy-target.ps1` stamped an empty toolchain when `rustc -vV` failed, then threw on every later run before the size check: the 40 GB cap silently dead | medium / low | Fails before writing; an empty stamp counts as missing, `4e4df8e`; `tidy-target.test.mjs` |
 
-### Waiting for the maintainer (not deployed)
+### Deployed (2026-12-19, with the maintainer's OK)
 
-- **Supabase migration** `20261219010000_signup_throttle_one_at_a_time.sql`:
-  `pnpm supabase db push`.
-- **Sign-up function** (`finish` answers 503 on a failed session check):
-  `pnpm supabase functions deploy tutio-signup --no-verify-jwt`.
+Supabase production is at migration `20261219040000`: `010000` (the throttle lock), `020000`
+(the database ceiling and sign-ups under the email quota), `030000` (its follow-up) and
+`040000` (the storage check off the API). The `tutio-signup` function went out with `finish`'s
+503 and IPv6 by /48. Every one is backward compatible with installed apps; the whole
+`live_sync` suite and `tests/live_limits.rs` pass against the local stack with them.
 
-Both are backward compatible with installed apps and were run against the local stack (the
-whole `live_sync` suite passes).
+Limits chosen in the process (the maintainer may tune them):
+- **Database ceiling:** past 400 MB (`tutio_limits.db_bytes`, service role only) nothing new
+  grows the database: live rows are refused (`sync_server_full`, its own message in the app),
+  deletions and edits that don't grow a row still land. Production was at 12 MB.
+- **Sign-ups:** at most 20 requests an hour and 70 a day for everyone together (Resend sends
+  100 a day, recovery emails included), each network 6 an hour and 20 a day, an address 5 an
+  hour and 10 a day per network (20 a day from everywhere).
 
-### Remaining risks (not fixed in this round)
+### Remaining risks of this round, resolved
 
-Ordered by severity. Each needs a decision or work that doesn't fit a bug fix.
+All fourteen were resolved after the first pass, each with a test that failed first:
 
-1. **High, low probability: release signing keys are exposed to third-party build code.**
-   `release.yml` gives `TAURI_SIGNING_PRIVATE_KEY` to the whole `tauri build` step (vite, every
-   npm build plugin, every crate's `build.rs` and proc-macros), and the Android action writes
-   the keystore and its password to disk before Gradle/cargo/vite run, on every push to `dev`
-   too. A compromised dependency merged from a Dependabot PR could read keys that can never be
-   replaced. Fix: build unsigned, sign in a separate job that only downloads the artifacts;
-   keep the secrets in an Environment limited to `main`.
-2. **High, low probability: no ceiling on the whole database.** The byte budget limits each
-   account (~31 MB at worst) but not their sum; about 10-16 cheap accounts can fill the Free
-   plan's 500 MB, and over the quota every request answers 402 for everyone. Needs a decision:
-   a guard on `pg_database_size` in the cap triggers, smaller budgets, or tighter sign-up.
-3. **Medium: the daily sign-up ceilings sit above the email quota** (300 requests a day against
-   Resend's 100; IPv6 counted per /64 while homes get a /56). Spec §4.1, still open. Needs a
-   global ceiling well under 100, /48 for IPv6, or a captcha.
-4. **Medium-low: a restored backup can still move the main profile.** With `account.owner`
-   unset (devices never signed in) the main profile is the lowest position, and a restore
-   rewrites positions: the family lock and the "can't delete" guard move with it. Pinning the
-   owner before a restore touches the sync join rules; left for a design pass.
-5. **Low-medium: Android "Install now" winds the app down before a dialog that can be
-   cancelled** (Android 7-11): the video stops and the torrent cache goes for nothing. Needs
-   winding down only once the install is certain (silent sessions), which needs device tests.
-6. **Low: Android install statuses are mapped broadly** (`STATUS_FAILURE_CONFLICT` also covers
-   transient causes, `INCOMPATIBLE` covers policy): a transient failure can block a build as
-   "another key". From AOSP memory, not verified; worth moving into `Rules.kt` with tests.
-7. **Low: holds and `committedAt` use `elapsedRealtime`**, which restarts at boot: at most a
-   30-minute wrong hold after a reboot.
-8. **Low: sign-up can tell taken addresses apart again** once GoTrue's hourly allowance is used
-   up (200 for taken, 429 otherwise), and anyone can block a stranger's sign-up for a day (the
-   per-address limit counts every connection). Trade-offs of `13d88d9`; the maintainer's call.
-9. **Low: a dry run and a real release can pick the same tag** when both wait on the same CI
-   run; `gh release delete` by tag could touch the real draft. A `-dry-run` suffix would end it.
-10. **Low: no Dependabot for Gradle** (Media3, the FFmpeg decoder that parses untrusted media).
-11. **Low: autopick reads the film *Cam* (2018) as a cinema recording**, and `1,234` as 1 in
-    seeders and sizes.
-12. **Low: the hero's own Library button** (`Hero.svelte`) still flips whatever it last knew and
-    hides a failed save; on the title page, seen marks that load late can overwrite one clicked
-    before they arrived (the mark is saved; only the screen loses it); unhandled rejections
-    remain in a few one-tap actions (remove a resume card, change language, player volume).
-13. **Low: the phone hero stops rotating after a tap on its dots or buttons** (focus pauses it
-    and nothing blurs it on touch screens).
-14. **Low, not measured: deleting a profile with ~20,000 rows on the server** may outlast the
-    statement timeout and fail its push every sync.
+| # | Risk | Fix |
+|---|---|---|
+| 1 | Signing keys exposed to third-party build code | Builds unsigned, `windows-sign`/`android-sign` jobs run only Node and the SDK signer, `6e4a845`; `workflow-secrets.test.mjs` |
+| 2 | No ceiling on the whole database | 400 MB ceiling in the cap triggers, `25906e6`; new deletion markers no way around it, `50631f3`; the check off the API, `0a61d18`; `tests/live_limits.rs` |
+| 3 | Daily sign-up ceilings above the email quota, IPv6 by /64 | 20 an hour / 70 a day for everyone, /48, `25906e6`; per-network share, `50631f3`; `live_limits`, `signup-function.test.mjs` |
+| 4 | A restored backup could move the main profile (and the family lock with it) | The main profile is put back first after a restore on a device in use, `9567fcc`; `a_restore_never_changes_the_main_profile` |
+| 5 | "Install now" wound the app down before a dialog that can be cancelled | Winds down only before a silent install, `670b3fb`; `install_now_winds_down_only_before_a_silent_install` |
+| 6 | Android install statuses mapped broadly | Android's detailed result decides what is final, `670b3fb`; `RulesTest` |
+| 7 | Holds and `committedAt` across a reboot | Each value keeps its boot, `670b3fb`; `RulesTest` |
+| 8 | Taken addresses told apart by GoTrue's 429; one connection blocking a stranger | Sign-ups stop below GoTrue's limit; per-address limits count per network, `25906e6`; `live_limits` |
+| 9 | A dry run and a release on the same tag | `v<version>-dry-run`, `6e4a845`; `release-plan.test.mjs` |
+| 10 | No Dependabot for Gradle | Added, `6e4a845` |
+| 11 | Autopick: *Cam* (2018) as a recording, `1,234` as 1 | `8d2ccac`; two autopick tests |
+| 12 | Hero Library button, late seen marks, unhandled rejections in one-tap actions | `a443d5f`; vitest and e2e (clearing "Continue watching" also counted failed removals and reported 1000 cleared) |
+| 13 | Phone hero stopped rotating after a tap | Touch never pauses it, `a443d5f`; `heroPause.test.ts`, e2e on a Pixel 7 profile |
+| 14 | Deleting a profile with ~20,000 rows vs. the statement timeout | Measured: ~0.6 s on the local stack, `live_limits` › `deleting_a_full_profile_fits_the_statement_timeout` |
 
+A security review of the ceiling migration found the deletion-marker bypass and the cheap global
+lockout; both fixed in `50631f3`, and the storage check left the API in `0a61d18`.
+
+### Still open (need the maintainer or a device)
+
+- **The desktop signer is checked with a throwaway key only.** `sign-minisign.mjs` replaces
+  `tauri signer sign` so the key's job runs no third-party code; it fails closed (it refuses to
+  write a signature that doesn't verify against the pinned key, and the feed checks again). The
+  check with `tutio.key` and the release dry run are at the top of `docs/releasing.md`.
+- **A whole sign-up lockout by someone with many networks** (four /24s use up a day) stays
+  possible: the ceiling protects the email quota, whose loss would also stop password recovery.
+  A proof of work or CAPTCHA in the app would close it.
+- **A GitHub Environment limited to `main`** for the signing secrets (GitHub settings).
+- **Device-only Android behaviour:** a session Kotlin reports silent that still asks (the app
+  has wound down, as before), and phones without `BOOT_COUNT` or the legacy install status (the
+  previous checks apply).
+- **Small interface leftovers:** with two Settings changes in flight, one failing and one saved,
+  the screen can show the first undone though the second saved it; if the language is saved but
+  the screen can't switch, the next start opens in the new one; the hero re-reads the library
+  on every slide (local, a few ms).
+- **Dependabot's Gradle PRs** need `THIRD_PARTY_NOTICES.md` regenerated, and Media3 and the
+  FFmpeg decoder must move together.

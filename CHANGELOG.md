@@ -105,6 +105,17 @@ release is published; each GitHub release also lists every commit.
 - Posters and backgrounds served over plain http show again.
 
 ### Fixes
+- A tap that fails no longer pretends it worked: removing a title from Continue watching, the
+  language, Settings switches, the player's volume, speed and tracks, and the Library button on
+  the home page say so and go back. Clearing Continue watching no longer reports a thousand
+  titles removed when it couldn't remove them.
+- On phones the home page's featured titles keep rotating after you tap them.
+- Restoring a backup no longer changes which profile is the main one (and with it who may
+  change add-ons in a family setup).
+- Picking a source automatically reads "1,234 seeders" as 1,234, not 1, and no longer takes the
+  film *Cam* for a cinema recording.
+- Android: "Install now" no longer stops your video for a system dialog you can still cancel,
+  and a failed install for a passing reason is tried again instead of being blocked for good.
 - Windows: the window can be closed, minimized and moved during the welcome screen and "Who's
   watching?".
 - Signing in on the welcome screen asks who's watching when there are several profiles.
