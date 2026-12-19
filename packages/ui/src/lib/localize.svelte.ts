@@ -17,11 +17,15 @@ export interface Titled {
 }
 
 const BATCH = 40;
+/** How long a title that couldn't be asked (offline, TMDB resting) waits before it is asked again. */
+export const RETRY_MS = 60_000;
 const GATHER_MS = 24;
 
-/** Answers by `${locale}|${type}|${id}|${moviedbId}`: what changes, or null when nothing does. Absent = unknown. */
+/** Answers by `${locale}|${type}|${id}|${moviedbId}`: what changes, or null when nothing does (for now, when `retryAt` has it). Absent = unknown. */
 const known = $state<Record<string, Localized | null>>({});
 let available = $state(false);
+/** When a title whose answer couldn't be had (null from the backend, a failed call) may be asked again. */
+const retryAt = new Map<string, number>();
 const queue = new Map<string, LocalizeItem>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -66,7 +70,10 @@ export function request(...titles: Titled[]) {
   for (const t of titles) {
     if (!supported(t)) continue;
     const key = keyOf(t);
-    if (key in known || queue.has(key)) continue;
+    if (queue.has(key)) continue;
+    const due = retryAt.get(key);
+    if (key in known && (due === undefined || due > Date.now())) continue;
+    retryAt.delete(key);
     queue.set(key, { kind: t.type, id: t.id, tmdbId: t.moviedbId ?? null });
   }
   if (queue.size && !timer) timer = setTimeout(flush, GATHER_MS);
@@ -86,10 +93,15 @@ async function flush() {
     batch.forEach(([key], i) => {
       const a = answers[i];
       known[key] = a && (a.name || a.description || a.poster || a.logo) ? a : null;
+      // null: it couldn't be asked now (offline, TMDB resting), which isn't an answer.
+      if (a == null) retryAt.set(key, Date.now() + RETRY_MS);
     });
   } catch {
-    // Not now (offline, backend busy): the add-on's data for this run.
-    for (const [key] of batch) known[key] = null;
+    // Not now (offline, backend busy): the add-on's data meanwhile, and another ask later.
+    for (const [key] of batch) {
+      known[key] = null;
+      retryAt.set(key, Date.now() + RETRY_MS);
+    }
   }
 }
 

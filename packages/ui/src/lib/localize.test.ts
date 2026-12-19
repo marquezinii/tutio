@@ -8,7 +8,7 @@ vi.mock("./api", () => ({ api: { localize, localizeAvailable } }));
 vi.mock("./i18n/index.svelte", () => ({ locale: () => current }));
 vi.mock("./ui.svelte", () => ({ ui: { localizedArt: true } }));
 
-const { loadLocalize, localized, request } = await import("./localize.svelte");
+const { loadLocalize, localized, request, RETRY_MS } = await import("./localize.svelte");
 const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 const homeAlone = { type: "movie", id: "tt0099785", moviedbId: "771" };
 
@@ -74,5 +74,49 @@ describe("localize", () => {
     expect(localized(homeAlone)?.name).toBe("Solo en casa");
     current = "pt-BR";
     expect(localized(homeAlone)?.name).toBe("Esqueceram de Mim");
+  });
+
+  it("a_title_that_couldnt_be_asked_is_asked_again_later", async () => {
+    // null from the backend = "couldn't ask now" (offline, TMDB resting), not "nothing official".
+    localize.mockResolvedValueOnce([null]).mockResolvedValueOnce([{ name: "Coração Valente" }]);
+    const t = { type: "movie", id: "tt0112573" };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      request(t);
+      await tick();
+      expect(localized(t)).toBeNull();
+      request(t);
+      await tick();
+      expect(localize).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + RETRY_MS);
+      request(t);
+      await tick();
+      expect(localize).toHaveBeenCalledTimes(2);
+      expect(localized(t)?.name).toBe("Coração Valente");
+      // Answered: never asked again.
+      vi.setSystemTime(Date.now() + RETRY_MS);
+      request(t);
+      await tick();
+      expect(localize).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a_failed_call_is_asked_again_later_too", async () => {
+    localize.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([{ name: "Ok" }]);
+    const t = { type: "movie", id: "tt0000088" };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      request(t);
+      await tick();
+      expect(localized(t)).toBeNull();
+      vi.setSystemTime(Date.now() + RETRY_MS);
+      request(t);
+      await tick();
+      expect(localized(t)?.name).toBe("Ok");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
