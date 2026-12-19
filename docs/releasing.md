@@ -9,21 +9,18 @@
 
 ## Pending
 
-- **Before the next release: check the desktop signer with the real key.** The updater
-  signature is now made by `scripts/sign-minisign.mjs` in the `windows-sign` job (the key never
-  meets the build), not by `tauri build`. It was checked with a throwaway key and against
-  Tauri's own signatures, not yet with `tutio.key`. It refuses to write a signature that doesn't
-  verify against the pinned key, so a mistake fails the release instead of shipping, but check
-  it first, on your machine (the password is yours to type):
-  `TAURI_SIGNING_PRIVATE_KEY=~/.tauri/tutio.key TAURI_SIGNING_PRIVATE_KEY_PASSWORD=… node scripts/sign-minisign.mjs <any file> 1.1026892.2026`
-  should write `<file>.sig`. Then, once `dev` is merged into `main` (label `sem-release` if
-  nothing should ship yet), run a dry run: `gh workflow run release.yml --ref main -f
-  desktop=true -f android=true -f dry-run=true`, and only then the real release.
 - **Optional: an Environment for the signing secrets.** The keys only reach the `*-sign` jobs
   now; a GitHub Environment limited to `main` holding `TAURI_SIGNING_*` and `ANDROID_KEY*`
   would also keep them from a workflow edited on another branch. GitHub settings: yours.
 - **Dependabot now opens Gradle PRs** (Media3, the FFmpeg decoder): each one needs
   `node scripts/third-party-notices.mjs` run on it before CI passes.
+
+The desktop updater signer (`scripts/sign-minisign.mjs`, used by `windows-sign`) was checked
+with the real key on 2026-12-19: CI's `updater-signer` job signs a throwaway file with it on
+every push that touches the release tooling and only passes when the signature verifies
+against the pinned key. The first real release through `windows-sign` is still the first run of
+that job; a dry run beforehand (`gh workflow run release.yml --ref main -f desktop=true -f
+android=true -f dry-run=true`) costs nothing.
 
 Supabase production is at migration `20261219040000` with the current `tutio-signup` function
 (deployed 2026-12-19): nothing waiting there.

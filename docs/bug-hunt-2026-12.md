@@ -188,22 +188,29 @@ All fourteen were resolved after the first pass, each with a test that failed fi
 A security review of the ceiling migration found the deletion-marker bypass and the cheap global
 lockout; both fixed in `50631f3`, and the storage check left the API in `0a61d18`.
 
-### Still open (need the maintainer or a device)
+### Closed afterwards
 
-- **The desktop signer is checked with a throwaway key only.** `sign-minisign.mjs` replaces
-  `tauri signer sign` so the key's job runs no third-party code; it fails closed (it refuses to
-  write a signature that doesn't verify against the pinned key, and the feed checks again). The
-  check with `tutio.key` and the release dry run are at the top of `docs/releasing.md`.
+- **The desktop signer with the real key:** CI's `updater-signer` job signs a throwaway file
+  with `tutio.key` on tooling pushes; it passed on 2026-12-19 (`ci: check the updater signer…`).
+- **Android on a device:** on the API 24 emulator (minSdk) `BOOT_COUNT` exists and goes up on a
+  reboot, and install failures carry the `INSTALL_FAILED_*` name the rules read (another key,
+  no matching ABI); those messages are now `RulesTest` cases.
+- **Interface leftovers:** a Settings change carried by a later save stays; the language is
+  saved only once the screen switched; a failed seen mark goes back to what a later read says;
+  the hero reads the library once; a failed Library save reads the same everywhere
+  (`fix(ui): the last interface leftovers of the round`).
+
+### Still open (decisions, not defects)
+
 - **A whole sign-up lockout by someone with many networks** (four /24s use up a day) stays
   possible: the ceiling protects the email quota, whose loss would also stop password recovery.
-  A proof of work or CAPTCHA in the app would close it.
-- **A GitHub Environment limited to `main`** for the signing secrets (GitHub settings).
-- **Device-only Android behaviour:** a session Kotlin reports silent that still asks (the app
-  has wound down, as before), and phones without `BOOT_COUNT` or the legacy install status (the
-  previous checks apply).
-- **Small interface leftovers:** with two Settings changes in flight, one failing and one saved,
-  the screen can show the first undone though the second saved it; if the language is saved but
-  the screen can't switch, the next start opens in the new one; the hero re-reads the library
-  on every slide (local, a few ms).
-- **Dependabot's Gradle PRs** need `THIRD_PARTY_NOTICES.md` regenerated, and Media3 and the
-  FFmpeg decoder must move together.
+  A proof of work or CAPTCHA in the app would close it; a product decision.
+- **A GitHub Environment limited to `main`** for the signing secrets: they already reach only
+  the `*-sign` and `updater-signer` jobs; an Environment would also keep them from a workflow
+  edited on another branch. Creating it means moving the secrets' values: GitHub settings, the
+  maintainer's.
+- **Dependabot PRs need `THIRD_PARTY_NOTICES.md` regenerated**, Gradle ones now too, as the
+  Cargo and pnpm ones always have (CLAUDE.md); Media3 and the FFmpeg decoder move together.
+- **A silent session that still asks** (Android's 30 s limit on silent self-updates, another
+  installer owning updates): the app has wound down, as before this round. Only a real phone
+  on Android 12+ with those conditions shows it.
