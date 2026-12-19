@@ -83,25 +83,41 @@ runs:
         TUTIO_SUPABASE_URL: ${{ inputs.supabase-url }}
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
         TUTIO_TMDB_TOKEN: ${{ inputs.tmdb-token }}
-        CARGO_LOG: cargo::core::compiler::fingerprint=info
-      run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
-    - name: TEMP fingerprint env
+      run: |
+        # TEMP: snapshot the fingerprints while both Rust builds run (values hashed, never shown).
+        mkdir -p "$RUNNER_TEMP/fp"
+        ( while :; do
+            for f in target/aarch64-linux-android/release/build/{wry,tauri,tauri-plugin-opener,tutio-shell,tutio-android}/*/fingerprint/*.json; do
+              [ -f "$f" ] || continue
+              d="$RUNNER_TEMP/fp/$(echo "$f" | tr '/' '_')"; mkdir -p "$d"
+              h=$(sha256sum "$f" | cut -c1-12); [ -f "$d/$h" ] || cp "$f" "$d/$h"
+            done; sleep 1; done ) &
+        watcher=$!
+        pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
+        kill $watcher || true
+    - name: TEMP which fingerprint fields changed between the two builds
       shell: bash
       run: |
-        cd target/aarch64-linux-android/release/build
-        for f in wry/*/fingerprint/run-build-script-*.json tauri/*/fingerprint/run-build-script-*.json tutio-android/*/fingerprint/run-build-script-*.json; do
-          echo "== $f"; python3 -c "import json,sys;[print(' ',l['RerunIfEnvChanged']['var'],'=',str(l['RerunIfEnvChanged']['val'])[:120]) for l in json.load(open(sys.argv[1])).get('local',[]) if 'RerunIfEnvChanged' in l]" "$f"
-        done
-    - name: Gradle cache (save)
-      if: github.event_name == 'push' && steps.gradle-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.gradle/caches
-          ~/.gradle/wrapper
-        key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
-    # Without keystore.properties (never written in CI) Gradle leaves the release APK unsigned
-    # (app/build.gradle.kts).
+        python3 - "$RUNNER_TEMP/fp" <<'PY'
+        import hashlib, json, os, sys
+        root = sys.argv[1]
+        h = lambda v: hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()[:10]
+        def flat(o, p=""):
+            if isinstance(o, dict):
+                for k, v in o.items(): yield from flat(v, f"{p}.{k}")
+            elif isinstance(o, list):
+                for i, v in enumerate(o):
+                    if isinstance(v, dict) and "RerunIfEnvChanged" in v:
+                        yield f"{p}.env:{v['RerunIfEnvChanged']['var']}", h(v['RerunIfEnvChanged']['val'])
+                    else: yield from flat(v, f"{p}[{i}]")
+            else: yield p, h(o)
+        for d in sorted(os.listdir(root)):
+            files = sorted((os.path.join(root, d, f) for f in os.listdir(os.path.join(root, d))), key=os.path.getmtime)
+            if len(files) < 2: continue
+            a, b = (dict(flat(json.load(open(f)))) for f in (files[0], files[-1]))
+            changed = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+            print(d.split("build_")[-1], "->", changed)
+        PY
     - id: out
       shell: bash
       run: |
