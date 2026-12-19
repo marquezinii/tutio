@@ -4,13 +4,12 @@
   // Kept at module level so coming back from a title keeps the query and results; per profile,
   // so the next person doesn't find the last one's search.
   const memo = { profile: 0, query: "", rows: [] as { catalog: CatalogRef; items: MetaPreview[] }[], searched: false, failed: false };
-  // What's popular, shown while the box is empty; read once per run of the app.
-  let trendingCache: MetaPreview[] | null = null;
 </script>
 
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
+  import { loadTrending } from "$lib/trending";
   import { outcome } from "$lib/outcome";
   import Icon from "$lib/components/Icon.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
@@ -64,18 +63,12 @@
     input.select();
   });
 
-  // The first movie catalog on the home screen (else the first one): its top titles.
-  let trending = $state<MetaPreview[]>(trendingCache ?? []);
+  // What's popular, shown while the box is empty (cached: read again after add-on changes).
+  let trending = $state<MetaPreview[]>([]);
   $effect(() => {
-    if (trendingCache) return;
-    api
-      .board()
-      .then(async (board) => {
-        const c = board.find((x) => x.type === "movie") ?? board[0];
-        if (!c) return;
-        const items = await api.catalog(c);
-        trending = trendingCache = items.filter((m, i) => items.findIndex((x) => x.id === m.id) === i).slice(0, 18);
-      })
+    // Only a suggestion: if it can't be read the page simply goes without it.
+    loadTrending()
+      .then((l) => (trending = l))
       .catch(() => {});
   });
 
