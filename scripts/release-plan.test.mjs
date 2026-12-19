@@ -106,3 +106,100 @@ test("app_paths_cover_own_and_shared", () => {
   assert.ok(appPaths("android").includes("apps/android/"));
   assert.throws(() => appPaths("mac"));
 });
+
+// "[skip release]" is a marker, not a word: it counts in the subject line, on a line of its own
+// or in the merged PR's title, never quoted inside a sentence of a commit body. A squash merge
+// of dev puts every commit's body into the message, and bodies talk about the token.
+test("skip_release_counts_in_the_subject_a_line_of_its_own_or_the_pr_title", () => {
+  const ui = ["packages/ui/x.ts"];
+  assert.equal(plan({ files: ui, message: "Hotfix the player [Skip Release]\n\nBody." }).any, false);
+  assert.equal(plan({ files: ui, message: "Hotfix the player\n\nBody.\n  [skip release]  \n" }).any, false);
+  assert.equal(plan({ files: ui, message: "Hotfix the player\r\n\r\n[SKIP RELEASE]\r\n" }).any, false);
+  assert.equal(plan({ files: ui, message: "Merge pull request #9 from x/dev\n\nRelease", title: "Docs [skip release]" }).any, false);
+  assert.match(plan({ files: ui, title: "Docs [skip release]" }).why, /\[skip release\]/);
+});
+
+test("skip_release_quoted_in_a_body_ships_anyway", () => {
+  const ui = ["packages/ui/x.ts"];
+  const r = plan({ files: ui, message: 'Release\n\n- the token "[skip release]" in a title ships nothing\n- `[skip release]`' });
+  assert.equal(r.any, true);
+  assert.deepEqual(ships(r), ["desktop", "android"]);
+  // The PR title still counts anywhere in it, but a quoting body never does.
+  assert.equal(plan({ files: ui, message: "Release\n\nsee [skip release] docs", title: "Release" }).any, true);
+});
+
+// The bodies of ae72841 and 4611a92, as a squash merge of dev into main would carry them.
+test("squash_merge_of_dev_with_commits_that_quote_the_token_still_ships", () => {
+  const ae72841 = `Release: wait for CI, only the tip of main, pinned signing keys
+
+- Each app's changes count from the release that last shipped it (read
+  from its feed): a release that shipped only one app no longer hides
+  the other's earlier changes from the next release.
+- The plan waits for CI on the same commit; red CI ships nothing, a
+  CI cancelled by a newer push leaves the release to that push.
+- Only the tip of main releases, and publish refuses to put an older
+  version above a newer one, so re-running an old run can't publish
+  old code as Latest. Manual runs work from main only.
+- The installer's minisign signature is checked against the app's
+  public key (scripts/verify-minisign.mjs, tested), and the APK's
+  certificate against the pinned SHA-256, before anything ships.
+- gh failures stop the run instead of reading as "no release" or "no
+  labels"; every step runs bash with pipefail.
+- Dry runs have their own concurrency group, so one can't push a real
+  release out of the queue.
+- "[skip release]" also counts in the merged PR's title or text (squash
+  merges may drop it from the commit); diffs use --no-renames.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
+  const commit4611a92 = `Android keyboard without a gap; HLS hints only from names; retries
+
+- With the keyboard up the page no longer leaves room for the
+  navigation bar, which is under the keyboard (the bottom bar floated
+  a bar's height above it). Checked on the emulator.
+- HLS/DASH hints come only from a path segment or a query value
+  ending in .m3u8/.mpd: folder names like /hls/ also hold plain files.
+- "[skip release]" counts in a merged PR's title, not its description,
+  so a description quoting it doesn't cancel a release.
+- The libmpv download retries GitHub's brief 5xx answers (a 504 failed
+  a CI run).
+- Docs: the sign-up limits' reliance on the platform's address header.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
+  const title = "Release: hardening round";
+  const message = `${title} (#42)\n\n* ${ae72841}\n\n* ${commit4611a92}\n`;
+  const r = plan({ files: ["packages/ui/x.ts", "apps/android/src-tauri/src/lib.rs"], message, title });
+  assert.equal(r.any, true, r.why);
+  assert.deepEqual(ships(r), ["desktop", "android"]);
+});
+
+// release.yml calls the script, not plan(): the title must reach it through --title.
+test("cli_reads_the_pr_title_apart_from_the_message", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const script = fileURLToPath(new URL("./release-plan.mjs", import.meta.url));
+  // No --base: the first-release path, which needs no git history.
+  const run = (...args) => execFileSync(process.execPath, [script, ...args], { encoding: "utf8" });
+  assert.match(run("--message", "Merge pull request #3 from x/dev", "--title", "Docs [skip release]"), /^any=false$/m);
+  assert.match(run("--message", 'Merge dev\n\n- "[skip release]" counts in a title', "--title", "Release"), /^any=true$/m);
+});
+
+// A release only ships when CI on main succeeded. The live TMDB test depends on a third party
+// (outages, rate limits, an edited title), so on main its failure must not fail the run, or it
+// would hold back every release, fix-forward ones included. On dev and PRs it stays strict.
+test("live_tmdb_check_cannot_fail_ci_on_main", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const lines = ci.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() === "- name: TMDB live check");
+  assert.ok(start >= 0, "no TMDB live check step in ci.yml");
+  const indent = lines[start].indexOf("-");
+  const step = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.trim() && l.search(/\S/) <= indent) break;
+    step.push(l);
+  }
+  const coe = step.find((l) => /^\s+continue-on-error:/.test(l));
+  assert.ok(coe, "the TMDB live check has no continue-on-error");
+  assert.match(coe, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
+  assert.ok(!step.some((l) => /^\s+if:/.test(l)), "the TMDB live check must still run on main");
+});

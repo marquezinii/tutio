@@ -18,7 +18,7 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
   APK artifact for testing on a phone.
 - **Merging into `main` publishes a release by itself**, only for the apps whose files changed.
   PR labels override: `release:desktop`, `release:android`, `release:tv`, `sem-release`;
-  `[skip release]` in the message ships nothing.
+  `[skip release]` in the message's subject line (or on a line of its own) or the PR title ships nothing.
 - Never create `v*` tags, never run `scripts/set-version.mjs` to commit a version, never edit
   version numbers by hand: CI stamps them. Only merge `dev` into `main` when the maintainer
   asks for a release.

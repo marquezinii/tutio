@@ -157,12 +157,15 @@ jobs:
             args+=(--manual "$manual")
           else
             # The pull request this push merged, if any: its labels, and its title, since a
-            # squash merge may leave "[skip release]" out of the commit message. (Not its text:
-            # a description that merely mentions the token must not cancel a release.)
+            # squash merge may leave "[skip release]" out of the commit message. The title goes
+            # apart from the message: "[skip release]" counts anywhere in the title, but in the
+            # message only in its subject line or on a line of its own, since a squash merge
+            # carries every commit's body and bodies may quote the token. (Not the PR's text: a
+            # description that merely mentions the token must not cancel a release.)
             pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls")"
             labels="$(jq -r '[.[0].labels[]?.name] | join(",")' <<< "$pr")"
-            text="$(jq -r '.[0].title // ""' <<< "$pr")"
-            args+=(--labels "$labels" --message "$MESSAGE"$'\n'"$text")
+            title="$(jq -r '.[0].title // ""' <<< "$pr")"
+            args+=(--labels "$labels" --message "$MESSAGE" --title "$title")
           fi
           node scripts/release-plan.mjs "${args[@]}" | tee -a "$GITHUB_OUTPUT"
       - name: Version
