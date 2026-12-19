@@ -44,6 +44,13 @@ release is published; each GitHub release also lists every commit.
   install while the computer shuts down.
 - Opening Tutio again on Windows brings the open window forward instead of starting a second
   copy.
+- Windows: updates no longer leave a copy of the installer (about 45 MB) in the temporary folder
+  each time; the ones already there are cleaned up. A new version doesn't download while you're
+  watching or on a metered connection (a phone's hotspot), unless you check for updates. An
+  install that keeps failing stops retrying at every close after three tries, and Settings
+  offers "Restart and update" instead. Installing a newer version by hand no longer shows "the
+  last update didn't install", and neither does reopening Tutio while an update is still
+  installing.
 
 ### Watching
 - Android: you can watch during a phone or WhatsApp call. A ringing call pauses the film (it

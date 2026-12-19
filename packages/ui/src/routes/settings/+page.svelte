@@ -294,7 +294,9 @@
         return `${t("settings.updateNeedsPermission", { version })} ${t("settings.updateAutoBlocker")}`;
       }
       if (s.blocked === "confirm") return t("settings.updateNeedsConfirm", { version });
-      if (s.blocked === "retry") return t("settings.updateNeedsRetry", { version });
+      if (s.blocked === "retry") {
+        return t(isAndroid ? "settings.updateNeedsRetry" : "settings.updateNeedsRetryDesktop", { version });
+      }
       if (s.blocked === "space") return t("settings.updateNoSpace", { version });
       if (s.blocked === "incompatible") return t("settings.updateIncompatible", { version });
       if (s.blocked === "device") return t("settings.updateNeedsDevice", { version });
@@ -302,7 +304,9 @@
       if (s.error?.includes("update_install_failed")) return t("settings.updateInstallFailed", { version });
       return t(isAndroid ? "settings.updateReadyAndroid" : "settings.updateReadyDesktop", { version });
     }
-    if (s.error?.includes("update_metered")) return t("settings.updateWaitingWifi");
+    if (s.error?.includes("update_metered")) {
+      return t(isAndroid ? "settings.updateWaitingWifi" : "settings.updateWaitingUnmetered");
+    }
     if (s.error?.includes("update_watching")) return t("settings.updateWaitingPlayback");
     if (s.error?.includes("update_signature")) return t("settings.updateSignature");
     if (s.error?.includes("update_mismatch")) return t("settings.updateMismatch");

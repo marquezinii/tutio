@@ -11,6 +11,8 @@ if (!exe || !out || !url) {
   console.error("usage: node scripts/desktop-feed.mjs <installer.exe> <out.json> <download url> [notes]");
   process.exit(1);
 }
+// Installed copies refuse a download link in the clear (the feed itself isn't signed).
+if (!/^https:\/\/[^/]/.test(url)) throw new Error(`${url}: the download link must use https`);
 if (!existsSync(`${exe}.sig`)) throw new Error(`${exe}.sig missing: was the build signed?`);
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const signature = readFileSync(`${exe}.sig`, "utf8").trim();

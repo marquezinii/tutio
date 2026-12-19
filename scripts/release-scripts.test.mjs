@@ -193,6 +193,12 @@ test("desktop_feed_refuses_an_unsigned_or_wrongly_signed_installer", () => {
   const foreign = run(t.root, "desktop-feed.mjs", ["out/setup.exe", "out/latest.json", "https://dl/x"], env);
   assert.notEqual(foreign.status, 0);
   assert.ok(!existsSync(join(t.root, "out/latest.json")), "no feed is written");
+  // Properly signed, but linked in the clear: installed copies would refuse it.
+  t.put("out/setup.exe.sig", minisign(Buffer.from("installer"), key));
+  const plain = run(t.root, "desktop-feed.mjs", ["out/setup.exe", "out/latest.json", "http://dl/x"], env);
+  assert.notEqual(plain.status, 0);
+  assert.match(plain.stderr, /must use https/);
+  assert.ok(!existsSync(join(t.root, "out/latest.json")), "no feed is written");
   const usage = run(t.root, "desktop-feed.mjs", ["out/setup.exe"]);
   assert.equal(usage.status, 1);
   assert.match(usage.stderr, /usage: node scripts\/desktop-feed\.mjs/);

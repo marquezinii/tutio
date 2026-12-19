@@ -30,3 +30,9 @@ anyhow = "1.0.105"
 tokio = { version = "1.54.1", features = ["fs", "macros", "rt"] }
 tracing = "0.1.44"
 serde_json = "1"
+# Which build an interrupted install was for, compared with the running one.
+semver = "1"
+
+[target.'cfg(windows)'.dependencies]
+# Whether the connection is metered (a phone's hotspot): background downloads wait for another.
+windows = { version = "0.62", features = ["Networking_Connectivity"] }
