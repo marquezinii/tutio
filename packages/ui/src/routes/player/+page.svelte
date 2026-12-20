@@ -13,15 +13,17 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
   import { api, inTauri, listen } from "$lib/api";
-  import { nextEpisode } from "$lib/episodes";
+  import { FINISHED, endOf, nextEpisode } from "$lib/episodes";
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
   import { playerKeyAction } from "$lib/player/keys";
+  import { sendToPlayer } from "$lib/playerSend";
   import { focusIn, menuKey } from "$lib/a11y";
   import { isAndroid, isMobile } from "$lib/platform";
   import Icon from "$lib/components/Icon.svelte";
+  import EpisodesPanel from "$lib/components/EpisodesPanel.svelte";
   import Seekbar from "$lib/components/Seekbar.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
-  import { playback, streamKey } from "$lib/playback.svelte";
+  import { bingeOf, isTorrentStream, placeholderLimit, playback, runtimeMinutes, streamKey } from "$lib/playback.svelte";
   import type { Candidate, PlayerEvent, Video } from "$lib/types";
 
   interface Track {
@@ -33,10 +35,16 @@
   }
 
   const request = playback.request;
-  const win = getCurrentWindow();
+  // No window outside the app (the browser preview): full screen is the page's own then.
+  const win = inTauri ? getCurrentWindow() : null;
   // Android: the player plugin turns the screen landscape and hides the system bars.
-  const setFull = (on: boolean) => (isAndroid ? api.playerSet("fullscreen", on) : win.setFullscreen(on));
-  const isFull = () => (isAndroid ? Promise.resolve(fullscreen) : win.isFullscreen());
+  const setFull = async (on: boolean) => {
+    if (isAndroid) return api.playerSet("fullscreen", on);
+    if (win) return win.setFullscreen(on);
+    if (on) await document.documentElement.requestFullscreen();
+    else if (document.fullscreenElement) await document.exitFullscreen();
+  };
+  const isFull = () => (isAndroid ? Promise.resolve(fullscreen) : win ? win.isFullscreen() : Promise.resolve(!!document.fullscreenElement));
 
   let status = $state<"opening" | "buffering" | "playing" | "error">("opening");
   let message = $state(t("player.preparing"));
@@ -49,10 +57,13 @@
   let muted = $state(engine.muted);
   let tracks = $state<Track[]>([]);
   let showUi = $state(true);
-  let menu = $state<"audio" | "sub" | "speed" | null>(null);
+  // "episodes": the series' seasons and episodes, to go back one or skip ahead.
+  // "tracks": audio and subtitles side by side, in one panel.
+  type Menu = "tracks" | "speed" | "episodes";
+  let menu = $state<Menu | null>(null);
   // The button that opened the menu: Esc gives it focus back.
   let menuOpener: HTMLElement | null = null;
-  function toggleMenu(name: "audio" | "sub" | "speed", e: MouseEvent) {
+  function toggleMenu(name: Menu, e: MouseEvent) {
     menuOpener = e.currentTarget as HTMLElement;
     menu = menu === name ? null : name;
   }
@@ -61,8 +72,36 @@
     menuOpener?.focus();
   }
   function onMenuKey(e: KeyboardEvent) {
+    const menuEl = e.currentTarget as HTMLElement;
+    // Audio | Subtitles: Left/Right go to the other column (its choice, else its first item).
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const groups = [...menuEl.querySelectorAll<HTMLElement>('[role="group"]')];
+      const at = groups.findIndex((g) => g.contains(document.activeElement));
+      const to = groups[at + (e.key === "ArrowLeft" ? -1 : 1)];
+      e.preventDefault();
+      e.stopPropagation();
+      (to?.querySelector<HTMLElement>('[aria-checked="true"]') ?? to?.querySelector<HTMLElement>("button"))?.focus();
+      return;
+    }
     // Arrows move within the menu instead of seeking or changing the volume.
-    if (menuKey(e, e.currentTarget as HTMLElement, closeMenu)) e.stopPropagation();
+    if (menuKey(e, menuEl, closeMenu)) e.stopPropagation();
+  }
+  // A click outside an open menu only closes it: it doesn't also pause the film.
+  let swallowClick = false;
+  function onPointerDown(e: PointerEvent) {
+    swallowClick = false;
+    if (!menu || (e.target as Element | null)?.closest?.(".menu-wrap")) return;
+    menu = null;
+    swallowClick = true;
+  }
+  function onSurfaceClick(e: MouseEvent) {
+    // A button in the middle (choose another source) is not a click on the picture.
+    if ((e.target as Element | null)?.closest?.("button")) return;
+    if (swallowClick) {
+      swallowClick = false;
+      return;
+    }
+    if (!isMobile && status !== "error") togglePause();
   }
   // The player engine keeps its speed between files, so every title sets it: 1×, or the
   // previous episode's speed when "next episode" carried it over. Only this page changes it,
@@ -92,11 +131,27 @@
   let attempt = $state(0);
   let queue: Candidate[] = [];
   const tried: string[] = [];
-  let fetchedAuto = false;
+  // Batches asked of automatic mode. The backend hands over a dozen links at a time: when a
+  // full batch failed, a second one (without the links tried) may still hold one that works.
+  const BATCH = 12;
+  let fetches = 0;
+  let lastBatch = 0;
+  // The title's length from its page ("45 min"): tells a "downloading…" clip from the episode.
+  let runtimeMins: number | undefined;
+  // The next episode's links were gathered ahead (once, in automatic mode).
+  let prefetched = false;
+  // Since when the torrent being tried has had no peer at all (before its first picture).
+  let peerlessSince: number | null = null;
   let fallback = $state(true);
   let resumeAt: number | undefined;
   let attemptStart = 0;
   let gotPicture = false;
+  // The picture came (this many ms after the attempt started) but the add-on isn't credited
+  // yet: the link could still be a "downloading…" clip (see `settleCredit`).
+  let creditDue: number | null = null;
+  // Where this link's position stood when it first moved after the picture: how long it has
+  // played, for a link that never says how long it is.
+  let creditFrom: number | null = null;
   // This link's last reported position. While its opening seek runs (resuming) the player
   // already reports the seek's target with no picture yet; only a position that moves on
   // means it plays.
@@ -110,13 +165,14 @@
 
   const audioTracks = $derived(tracks.filter((tr) => tr.type === "audio"));
   const subTracks = $derived(tracks.filter((tr) => tr.type === "sub"));
-  const title = $derived(
-    request
-      ? request.video
-        ? `${request.meta.name} · ${t("episode.short", { s: request.video.season ?? 0, e: request.video.episode ?? 0 })}`
-        : request.meta.name
+  // Series: the show on top, the episode under it ("S1 E2", then its title when known).
+  const episodeCode = $derived(
+    request?.video && (request.video.season != null || request.video.episode != null)
+      ? t("episode.short", { s: request.video.season ?? 0, e: request.video.episode ?? 0 })
       : "",
   );
+  const episodeTitle = $derived(request?.video?.title ?? "");
+  const subsOn = $derived(subTracks.some((tr) => tr.selected));
   const sourceLabel = $derived.by(() => {
     if (!current) return "";
     // Resumed links carry no addon name: fall back to the link's own label ("Addon\n720p").
@@ -128,7 +184,7 @@
     return [name, res].filter(Boolean).join(" · ");
   });
 
-  const isTorrent = (c: Candidate) => !!c.stream.infoHash || !!c.stream.url?.startsWith("magnet:");
+  const isTorrent = (c: Candidate) => isTorrentStream(c.stream);
 
   function arm(ms: number) {
     clearTimeout(watchdog);
@@ -138,26 +194,32 @@
   // Why the last link failed: shown when it was the only one ("Finding the best source…"
   // must not end up as the error text).
   let lastFailure = "";
+  // The last search found no link at all: "another source" leads nowhere, the add-ons do.
+  let noLinks = $state(false);
 
   async function next() {
     if (!request || exiting) return;
     clearTimeout(watchdog);
-    if (!queue.length && fallback && !fetchedAuto) {
-      fetchedAuto = true;
+    if (!queue.length && fallback && (fetches === 0 || (fetches === 1 && lastBatch >= BATCH))) {
       status = "opening";
-      message = t("player.finding");
-      queue = await api.autoSources(request.meta.type, request.videoId, tried).catch(() => []);
+      if (fetches === 0) message = t("player.finding");
+      fetches++;
+      queue = await api.autoSources(request.meta.type, request.videoId, tried, request.binge ?? null).catch(() => []);
+      lastBatch = queue.length;
       if (exiting) return;
     }
     let c = queue.shift();
     while (c && engineDown && isTorrent(c)) c = queue.shift();
     if (!c) {
       status = "error";
+      // Not one link to try: no add-on gives videos for this title (often none gives any).
+      noLinks = tried.length === 0;
       // Without the torrent engine, its reason says more than "none of n worked".
       message = tried.length > 1 && !engineDown ? t("player.noneWorked", { n: tried.length }) : tried.length ? lastFailure || message : t("player.noSources");
       return;
     }
     current = c;
+    noLinks = false;
     tried.push(streamKey(c.stream));
     const mine = ++attempt;
     // The previous link's tracks (and its last subtitle) mean nothing for this one.
@@ -166,6 +228,14 @@
     gotPicture = false;
     lastPos = null;
     attemptLive = false;
+    peerlessSince = null;
+    creditDue = null;
+    creditFrom = null;
+    // The previous link's length and position mean nothing for this one (a stale length would
+    // pass a clip, or fail the title, before this link's own arrives).
+    duration = 0;
+    time = 0;
+    buffered = 0;
     attemptStart = Date.now();
     status = "opening";
     // Counted in links, not attempts: a failure also bumps `attempt`.
@@ -215,14 +285,21 @@
   // The watchdog and a late error from the same link must not both move on: that would skip
   // a candidate and report the add-on twice.
   let failedAttempt = -1;
-  async function failed(reason: string) {
+  /** `clip`: it was a "downloading…" clip, whose position is no place in the title. */
+  async function failed(reason: string, clip = false) {
     clearTimeout(watchdog);
     if (exiting || !request || failedAttempt === attempt) return;
     failedAttempt = attempt;
     lastFailure = reason;
     attemptLive = false;
-    if (current) api.sourceReport(current.addonUrl, false);
-    if (time > 1) resumeAt = time; // a link that died mid-film continues where it stopped
+    creditDue = null;
+    if (current) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream));
+    if (time > 1 && !clip) {
+      resumeAt = time; // a link that died mid-film continues where it stopped
+      // Saved now: the next link starts from zero until it plays, so leaving while it
+      // connects would keep only the last periodic save (up to 10 s earlier).
+      void saveProgress(true);
+    }
     // A play still connecting (a slow torrent the watchdog gave up on) must not come back:
     // it would play behind the error screen, or be credited after being blamed. A full stop
     // cancels it in the backend and lets its torrent go; `attempt` drops its late answer here.
@@ -240,7 +317,41 @@
     if (gotPicture) return;
     gotPicture = true;
     clearTimeout(watchdog);
-    if (current) api.sourceReport(current.addonUrl, true, Date.now() - attemptStart);
+    creditDue = Date.now() - attemptStart;
+    creditFrom = null;
+    settleCredit();
+  }
+
+  /**
+   * Credit the add-on for the link playing once it can't be a "downloading…" clip: its length
+   * is known and long enough, or it has played longer than a clip could (Android may send the
+   * length after the first picture, or not at all). A clip is failed instead (no credit).
+   */
+  function settleCredit() {
+    if (creditDue === null || !current) return;
+    const limit = clipLimit();
+    if (limit > 0) {
+      if (duration > 0 && duration < limit) return;
+      if (duration <= 0 && (creditFrom === null || time - creditFrom < limit)) return;
+    }
+    api.sourceReport(current.addonUrl, true, creditDue, isTorrent(current), streamKey(current.stream));
+    creditDue = null;
+  }
+
+  /**
+   * Below how many seconds the file playing is too short to be this title (a debrid
+   * "downloading…" clip, or a torrent's sample); 0 when no file is. Streamed playlists are left
+   * alone: a growing one starts short.
+   */
+  function clipLimit(): number {
+    if (!request || !current) return 0;
+    const url = current.stream.url ?? "";
+    if (/\.(m3u8|mpd)(\?|#|$)/i.test(url)) return 0;
+    return placeholderLimit(request.meta.type, runtimeMins);
+  }
+
+  function isPlaceholder(secs: number): boolean {
+    return secs > 0 && secs < clipLimit();
   }
 
   /** From the error screen in manual mode: let Tutio find a working source. */
@@ -264,9 +375,23 @@
     }, 2600);
   }
 
+  /**
+   * Automatic mode, near the end of an episode: gather the next one's links now, so it starts
+   * the moment the credits are skipped.
+   */
+  function prefetchNext() {
+    if (prefetched || !fallback || !following || !request || !gotPicture || duration <= 0) return;
+    // Five minutes before the end (gathered links stay usable ten), past the episode's middle.
+    if (duration - time > 300 || time / duration < 0.5) return;
+    prefetched = true;
+    api.prefetchSources(request.meta.type, following.id);
+  }
+
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
   function saveProgress(force = false): Promise<void> {
     if (!request || duration <= 0 || time <= 0) return Promise.resolve();
+    // A "downloading…" clip's few seconds are no place in the title.
+    if (isPlaceholder(duration)) return Promise.resolve();
     // Live channels have no place to come back to (their "duration" is the live window).
     if (LIVE_TYPES.has(request.meta.type)) return Promise.resolve();
     const now = Date.now();
@@ -290,6 +415,13 @@
   // The window stays opaque until mpv has drawn a frame, so nothing behind the app shows
   // through while a stream is still connecting.
   let videoVisible = $state(false);
+  // The playback controls appear with the first picture: before it, on the error screen and
+  // while another link is being tried (one dropped mid-film) there is nothing to pause or seek.
+  const controls = $derived(videoVisible && status !== "error" && status !== "opening");
+  // A menu goes with the controls it hangs from (it would come back by itself, and keep them up).
+  $effect(() => {
+    if (!controls) menu = null;
+  });
   function showVideo() {
     pictureArrived();
     if (status !== "error") status = "playing";
@@ -335,10 +467,20 @@
             if (lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
             lastPos = e.value;
             time = e.value;
+            if (creditDue !== null) {
+              creditFrom ??= e.value;
+              settleCredit();
+            }
             saveProgress();
+            prefetchNext();
             break;
           case "duration":
-            if (typeof e.value === "number") duration = e.value;
+            if (typeof e.value === "number") {
+              duration = e.value;
+              // A few seconds of "downloading…" instead of the title: move on (or say so).
+              if (isPlaceholder(e.value)) failed(t("player.placeholder"), true);
+              else settleCredit();
+            }
             break;
           case "demuxer-cache-time":
             buffered = typeof e.value === "number" ? e.value : 0;
@@ -388,13 +530,13 @@
    */
   let queued = false;
   async function queueNext(known?: Video | null) {
-    if (queued || !request?.video || duration <= 0 || time / duration < 0.92) return;
+    if (queued || !request?.video || duration <= 0 || time / duration < FINISHED) return;
     queued = true;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
     if (!next || !request) return;
     // Already started (watched ahead, then back to this one's ending): keep its place.
     const started = await api.progress(next.id).catch(() => null);
-    const finishedBefore = started && started.durationSecs > 0 && started.positionSecs / started.durationSecs >= 0.92;
+    const finishedBefore = started && started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
     if (started && started.positionSecs > 0 && !finishedBefore) return;
     await api
       .saveProgress({
@@ -419,13 +561,22 @@
   async function ended() {
     // mpv reports the end twice (eof-reached and end-file).
     if (ending || exiting) return;
+    // Over before it could be told from a clip (it never said how long it is): a few seconds
+    // of "downloading…", not the title.
+    if (creditDue !== null) {
+      failed(t("player.placeholder"), true);
+      return;
+    }
     // A link that drops mid-film often looks like an end: well before the credits, it is a
     // failure, and the next source picks up where this one stopped.
-    if (duration > 0 && time < duration * 0.9 && duration - time > 120) {
+    if (endOf(time, duration) === "cutShort") {
       failed(t("player.cutShort"));
       return;
     }
     ending = true;
+    // The real end: saved as the very end, so the episode counts as seen and the next one is
+    // queued even when the player last reported 91% (the credits were cut, say).
+    if (duration > 0 && time < duration) time = duration;
     const seq = ++endSeq;
     await saveProgress(true);
     const following = await nextVideo().catch(() => null);
@@ -488,7 +639,10 @@
     await api.playerSet("pause", true).catch(() => {});
     // Not from the start: an episode already begun (watched ahead, another device) resumes;
     // one never started or finished starts at 0 anyway (see `resumable`).
-    playback.request = { meta: request.meta, video: v, videoId: v.id, speed };
+    // The release this episode played from: the next one prefers it (same language, picture,
+    // and often the same season pack, already partly downloaded).
+    const binge = gotPicture && current ? bingeOf(current) : undefined;
+    playback.request = { meta: request.meta, video: v, videoId: v.id, speed, binge };
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replaceState: true });
   }
 
@@ -499,10 +653,26 @@
     playNext(following);
   }
 
+  /**
+   * An episode picked in the episodes panel (one back, a few ahead, another season): this one
+   * keeps its place, and the picked one starts as "Next episode" would start it (where it was
+   * left off, if it was begun).
+   */
+  async function pickEpisode(v: Video) {
+    menu = null;
+    if (!request || exiting || v.id === request.videoId) return;
+    await saveProgress(true);
+    playNext(v);
+  }
+
   function setSpeed(v: number) {
+    const was = speed;
     speed = v;
     menu = null;
-    api.playerSet("speed", v).catch(() => {});
+    // Shown at once; put back (and told) when the player refused it.
+    sendToPlayer(api.playerSet("speed", v), playerFailed, false, () => {
+      if (speed === v) speed = was;
+    });
     flash("speed", `${v}×`);
   }
 
@@ -531,7 +701,7 @@
 
   /** Double click on the picture: full screen. Not on a control (two quick +10 s clicks). */
   function onDoubleClick(e: MouseEvent) {
-    if ((e.target as Element | null)?.closest?.("button, input, [role=slider], .menu, .up-next, .bottom, .top")) return;
+    if ((e.target as Element | null)?.closest?.("button, input, [role=slider], .menu, .up-next, .bottom, .top, .notice")) return;
     toggleFullscreen();
   }
 
@@ -552,9 +722,13 @@
 
   function changeVolume(delta: number) {
     const v = Math.min(130, Math.max(0, volume + delta));
-    // Ahead of the player's own report, so quick steps add up instead of repeating one value.
+    // Ahead of the player's own report, so quick steps add up instead of repeating one value;
+    // a step that didn't land is taken back (unless a newer one moved it on).
+    const before = volume;
     volume = engine.volume = v;
-    api.playerSet("volume", v);
+    sendToPlayer(api.playerSet("volume", v), playerFailed, true, () => {
+      if (volume === v) volume = engine.volume = before;
+    });
     flash(v === 0 ? "mute" : "volume", `${v}%`);
   }
 
@@ -575,26 +749,43 @@
   /** Leave for the title page (sources list), e.g. when every link failed. */
   async function otherSource() {
     if (!request) return;
+    const q = request.video ? `?video=${encodeURIComponent(request.videoId)}&pick=1` : "?pick=1";
+    await leaveFor(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}${q}`);
+  }
+
+  /** Leave for another page in place of this one (the player is not a page to come back to). */
+  async function leaveFor(to: string) {
     exiting = true;
     clearTimeout(watchdog);
     await saveProgress(true);
     await api.playerStop().catch(() => {});
     if (fullscreen) await setFull(false).catch(() => {});
-    const q = request.video ? `?video=${encodeURIComponent(request.videoId)}&pick=1` : "?pick=1";
-    goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}${q}`, { replaceState: true });
+    goto(to, { replaceState: true });
   }
 
-  const togglePause = () => api.playerCommand("cycle", "pause");
-  const seek = (secs: number) => api.playerCommand("seek", secs, "relative");
+  /** A change the player didn't take, told on the picture (longer than a volume tick's). */
+  function playerFailed(e: unknown) {
+    flash("info", String(e).includes("player_busy") ? errorText(e) : t("player.changeFailed"), 2500);
+  }
+  const command = (...args: (string | number)[]) => sendToPlayer(api.playerCommand(...args), playerFailed);
+  const togglePause = () => command("cycle", "pause");
+  const seek = (secs: number) => command("seek", secs, "relative");
   async function toggleFullscreen() {
-    fullscreen = !(await isFull());
-    await setFull(fullscreen);
+    try {
+      const next = !(await isFull());
+      await setFull(next);
+      fullscreen = next;
+    } catch (e) {
+      playerFailed(e);
+    }
   }
   function setVolume(e: Event) {
-    api.playerSet("volume", Number((e.currentTarget as HTMLInputElement).value));
+    const slider = e.currentTarget as HTMLInputElement;
+    // The slider moved itself: one that didn't land goes back to what the player has.
+    sendToPlayer(api.playerSet("volume", Number(slider.value)), playerFailed, true, () => (slider.value = String(volume)));
   }
   function selectTrack(kind: "aid" | "sid", id: number | "no") {
-    api.playerSet(kind, String(id));
+    sendToPlayer(api.playerSet(kind, String(id)), playerFailed);
     menu = null;
     // Like Netflix: the profile's next titles start the way it left subtitles (off, or on in
     // that language) instead of switching them back on by themselves.
@@ -631,11 +822,12 @@
     const delta = dy / (innerHeight * 0.6);
     if (drag.left) {
       brightness = Math.min(1, Math.max(0.02, drag.base + delta));
-      api.playerSet("brightness", brightness.toFixed(2));
+      sendToPlayer(api.playerSet("brightness", brightness.toFixed(2)), playerFailed, true);
       flash("star", `${Math.round(brightness * 100)}%`);
     } else {
       const v = Math.round(Math.min(100, Math.max(0, drag.base + delta * 100)));
-      api.playerSet("volume", v);
+      // Not ahead of the player here: its own report moves the slider once a step lands.
+      sendToPlayer(api.playerSet("volume", v), playerFailed, true);
       flash(v === 0 ? "mute" : "volume", `${v}%`);
     }
   }
@@ -643,6 +835,11 @@
     const was = drag;
     drag = null;
     if (!was || was.moved || status === "error") return;
+    // The tap that closed a menu does nothing else.
+    if (swallowClick) {
+      swallowClick = false;
+      return;
+    }
     const now = Date.now();
     if (now - lastTap < 280) {
       clearTimeout(tapTimer);
@@ -689,14 +886,14 @@
         seek(action.by);
         break;
       case "jump":
-        api.playerCommand("seek", Math.round(action.fraction * 100), "absolute-percent");
+        command("seek", Math.round(action.fraction * 100), "absolute-percent");
         break;
       case "volume":
         e.preventDefault();
         changeVolume(action.by);
         break;
       case "mute":
-        api.playerCommand("cycle", "mute");
+        command("cycle", "mute");
         flash(muted ? "volume" : "mute", muted ? `${volume}%` : t("player.mute"));
         break;
       case "subtitles":
@@ -727,7 +924,7 @@
     }
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
-    const unclose = inTauri && !isAndroid ? win.onCloseRequested(async () => saveProgress(true)) : Promise.resolve(() => {});
+    const unclose = win && !isAndroid ? win.onCloseRequested(async () => saveProgress(true)) : Promise.resolve(() => {});
     // Android's Back button, like Esc: an open menu closes first, the "up next" card goes away
     // (the film stays), and only then is the player left. While this listens, the app no
     // longer goes back by itself, so it must be removed when the page goes.
@@ -748,6 +945,15 @@
       peers = live
         ? t("player.peersStats", { peers: live.snapshot?.peer_stats?.live ?? 0, speed: live.download_speed?.human_readable ?? "" })
         : null;
+      // Nobody to download from: after 15 s with no peer at all (and no picture yet) the next
+      // link is tried instead of waiting out the whole minute. Counted once the torrent is
+      // open: before its metadata arrives the engine has nothing to report.
+      const livePeers = live?.snapshot?.peer_stats?.live;
+      if (!gotPicture && attemptLive && fallback && typeof livePeers === "number") {
+        if (livePeers > 0) peerlessSince = null;
+        else if (peerlessSince === null) peerlessSince = Date.now();
+        else if (Date.now() - peerlessSince > 15_000) failed(t("player.noPeers"));
+      }
     }, 2000);
 
     (async () => {
@@ -769,9 +975,19 @@
           return;
         }
       }
-      const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < 0.92;
+      const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < FINISHED;
       resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
       if (request.video) nextVideo().then((v) => (following = v)).catch(() => {});
+      // The title's length, to tell a debrid service's "downloading…" clip from it.
+      api
+        .meta(request.meta.type, request.meta.id)
+        .then((m) => {
+          runtimeMins = runtimeMinutes(m.runtime);
+          // The length may have come first and been judged without the runtime.
+          if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"), true);
+          else settleCredit();
+        })
+        .catch(() => {});
       if (request.stream) {
         queue = [{ stream: request.stream, addonUrl: request.addonUrl ?? "", addonName: request.addonName ?? "", score: 0, resolution: 0 }];
       }
@@ -804,7 +1020,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onpointerdowncapture={onPointerDown} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
@@ -815,133 +1031,225 @@
   ondblclick={isMobile ? undefined : onDoubleClick}
   onwheel={isMobile ? undefined : onWheel}
 >
+  <!-- Until the first picture, the title's artwork stands in for the video (never over it). -->
+  {#if !videoVisible && request?.meta.background}
+    <div class="backdrop" style:background-image="url({JSON.stringify(request.meta.background)})" aria-hidden="true"></div>
+  {/if}
   {#if isMobile}
     <!-- Gesture surface under the controls: taps, double taps and vertical drags. -->
     <div class="gestures" onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (drag = null)}></div>
   {/if}
-  {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={22} /><span>{hint.text}</span></div>{/if}
+  {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={20} /><span>{hint.text}</span></div>{/if}
   <div class="ui" class:visible={showUi || status !== "playing" || upNext}>
     {#if !fullscreen && !isMobile}<TitleBar bare />{/if}
 
     <div class="top">
-      <button class="round" onclick={exit} aria-label={t("common.back")}><Icon name="back" /></button>
-      <div class="title">{title}</div>
-      {#if sourceLabel && status !== "error"}<div class="source muted" title={t("player.source")}>{sourceLabel}</div>{/if}
-      {#if peers}<div class="peers muted">{peers}</div>{/if}
+      <button class="ctl" onclick={exit} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
+      {#if request}
+        <div class="heading">
+          <h1 class="show">{request.meta.name}</h1>
+          {#if episodeCode || episodeTitle}
+            <p class="episode">
+              {#if episodeCode}<span class="code">{episodeCode}</span>{/if}
+              {#if episodeTitle}<span class="ep-title">{episodeTitle}</span>{/if}
+            </p>
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="center" onclick={() => !isMobile && status !== "error" && togglePause()}>
-      {#if status === "opening" || status === "buffering"}
-        <div class="spinner" aria-label={message}></div>
-        <p>{message}</p>
-      {:else if status === "error"}
-        <p class="err">{message}</p>
-        <div class="err-actions">
-          <button class="btn" onclick={exit}>{t("common.back")}</button>
-          {#if request && !fallback}
-            <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
-          {/if}
+    <div class="center" onclick={onSurfaceClick}>
+      {#if status === "error"}
+        <div class="notice" class:over={videoVisible} role="alert">
+          <span class="notice-icon"><Icon name="info" size={26} /></span>
+          <p>{message}</p>
+          <div class="err-actions">
+            {#if request && !fallback}
+              <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
+            {/if}
+            {#if request && noLinks}
+              <button class="btn primary" onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
+            {:else if request}
+              <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
+            {/if}
+            <button class="btn" onclick={exit}>{t("common.back")}</button>
+          </div>
+        </div>
+      {:else if !videoVisible || status === "opening"}
+        <div class="notice" class:over={videoVisible}>
+          <span class="spinner" aria-hidden="true"></span>
+          <p role="status">{message}</p>
+          {#if peers}<p class="stats">{peers}</p>{/if}
           {#if request}
-            <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
+            <button class="link" onclick={otherSource}>{t("player.otherSource")}</button>
           {/if}
+        </div>
+      {:else if status === "buffering"}
+        <span class="spinner" role="status" aria-label={message}></span>
+      {:else if isMobile && controls && !menu}
+        <!-- Phone: the main controls sit in the middle, under the thumb. -->
+        <div class="transport">
+          <button class="ctl big" onclick={() => seek(-step)} aria-label={t("player.rewindN", { n: step })}><Icon name="rewind" size={26} /></button>
+          <button class="ctl huge" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")}>
+            <Icon name={paused ? "play" : "pause"} size={34} fill />
+          </button>
+          <button class="ctl big" onclick={() => seek(step)} aria-label={t("player.forwardN", { n: step })}><Icon name="forward" size={26} /></button>
         </div>
       {/if}
     </div>
 
     {#if upNext}
       <div class="up-next" role="dialog" aria-label={t("player.upNext")}>
-        <small>{t("player.upNextIn", { n: upNext.secs })}</small>
-        <b>{t("detail.watchEpisode", { s: upNext.video.season ?? 0, e: upNext.video.episode ?? 0 })}{upNext.video.title ? ` · ${upNext.video.title}` : ""}</b>
-        <div class="up-actions">
-          <button class="btn primary small" onclick={() => upNext && playNext(upNext.video)}><Icon name="play" size={16} fill />{t("player.playNow")}</button>
-          <button class="btn small" onclick={cancelUpNext}>{t("common.cancel")}</button>
+        {#if upNext.video.thumbnail}<img class="up-thumb" src={upNext.video.thumbnail} alt="" />{/if}
+        <div class="up-text">
+          <small>{t("player.upNextIn", { n: upNext.secs })}</small>
+          <b>
+            <span class="code">{t("episode.short", { s: upNext.video.season ?? 0, e: upNext.video.episode ?? 0 })}</span>
+            {#if upNext.video.title}{upNext.video.title}{/if}
+          </b>
+          <div class="up-actions">
+            <button class="btn primary small countdown" style:--left={upNext.secs / 8} onclick={() => upNext && playNext(upNext.video)}>
+              <Icon name="play" size={16} fill />{t("player.playNow")}
+            </button>
+            <button class="btn small" onclick={cancelUpNext}>{t("common.cancel")}</button>
+          </div>
         </div>
       </div>
     {/if}
 
-    <div class="bottom">
-      <Seekbar {time} {duration} {buffered} onseek={(s) => api.playerCommand("seek", s, "absolute")} />
-      <div class="bar">
-        <button onclick={() => seek(-step)} aria-label={t("player.rewindN", { n: step })} title={t("player.rewindN", { n: step })}><Icon name="rewind" /></button>
-        <button class="play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")}>
-          <Icon name={paused ? "play" : "pause"} size={26} fill />
-        </button>
-        <button onclick={() => seek(step)} aria-label={t("player.forwardN", { n: step })} title={t("player.forwardN", { n: step })}><Icon name="forward" /></button>
-        {#if following}
-          <button onclick={skipToNext} aria-label={t("player.nextEpisode")} title={t("detail.watchEpisode", { s: following.season ?? 0, e: following.episode ?? 0 })}>
-            <Icon name="next" /><span class="lbl">{t("player.nextEpisode")}</span>
-          </button>
-        {/if}
-        {#if !isMobile}
-        <div class="vol">
-          <button onclick={() => api.playerCommand("cycle", "mute")} aria-label={t("player.mute")}>
-            <Icon name={muted || volume === 0 ? "mute" : "volume"} />
-          </button>
-          <input type="range" min="0" max="130" value={volume} oninput={setVolume} aria-label={t("player.volume")} />
-        </div>
-        {/if}
-        <div class="spacer"></div>
-        <button onclick={otherSource} aria-label={t("player.otherSource")} title={t("player.otherSource")}>
-          <Icon name="sources" /><span class="lbl">{t("player.sources")}</span>
-        </button>
-        <div class="menu-wrap">
-          <button onclick={(e) => toggleMenu("speed", e)} aria-label={t("player.speed")} aria-haspopup="menu" aria-expanded={menu === "speed"}>
-            <Icon name="speed" /><span class="lbl">{speed === 1 ? t("player.speed") : `${speed}×`}</span>
-          </button>
-          {#if menu === "speed"}
-            <div class="menu narrow" role="menu" tabindex="-1" onkeydown={onMenuKey} use:focusIn>
-              {#each SPEEDS as s (s)}
-                <button role="menuitemradio" aria-checked={Math.abs(speed - s) < 0.01} class:sel={Math.abs(speed - s) < 0.01} onclick={() => setSpeed(s)}>
-                  {s === 1 ? t("player.speedNormal") : `${s}×`}
-                </button>
-              {/each}
+    {#if controls}
+      <div class="bottom">
+        <Seekbar {time} {duration} {buffered} onseek={(s) => command("seek", s, "absolute")} />
+        <div class="bar">
+          {#if !isMobile}
+            <button class="ctl play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")} data-tip={paused ? t("player.play") : t("player.pause")}>
+              <Icon name={paused ? "play" : "pause"} size={26} fill />
+            </button>
+            <button class="ctl" onclick={() => seek(-step)} aria-label={t("player.rewindN", { n: step })} data-tip={t("player.rewindN", { n: step })}><Icon name="rewind" /></button>
+            <button class="ctl" onclick={() => seek(step)} aria-label={t("player.forwardN", { n: step })} data-tip={t("player.forwardN", { n: step })}><Icon name="forward" /></button>
+            <div class="vol">
+              <button
+                class="ctl"
+                onclick={() => command("cycle", "mute")}
+                aria-label={muted ? t("player.unmute") : t("player.mute")}
+                data-tip={muted ? t("player.unmute") : t("player.mute")}
+              >
+                <Icon name={muted || volume === 0 ? "mute" : "volume"} />
+              </button>
+              <input
+                type="range"
+                min="0"
+                max="130"
+                value={volume}
+                style:--fill="{(Math.min(volume, 130) / 130) * 100}%"
+                oninput={setVolume}
+                aria-label={t("player.volume")}
+                aria-valuetext="{volume}%"
+              />
             </div>
           {/if}
-        </div>
-        <div class="menu-wrap">
-          <button onclick={(e) => toggleMenu("audio", e)} aria-label={t("player.audio")} aria-haspopup="menu" aria-expanded={menu === "audio"}>
-            <Icon name="volume" /><span class="lbl">{t("player.audio")}</span>
-          </button>
-          {#if menu === "audio"}
-            <div class="menu" role="menu" tabindex="-1" onkeydown={onMenuKey} use:focusIn>
-              {#each audioTracks as tr (tr.id)}
-                <button role="menuitemradio" aria-checked={tr.selected} class:sel={tr.selected} onclick={() => selectTrack("aid", tr.id)}>
-                  {trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
-                </button>
-              {:else}<p class="muted">{t("player.noTracks")}</p>{/each}
+          {#if sourceLabel || peers}
+            <p class="source" title={t("player.source")}>
+              {#if sourceLabel}<span>{sourceLabel}</span>{/if}
+              {#if peers}<span>{peers}</span>{/if}
+            </p>
+          {/if}
+          <div class="spacer"></div>
+          {#if following && !upNext}
+            <button class="pill" onclick={skipToNext} aria-label={t("player.nextEpisode")} title={t("detail.watchEpisode", { s: following.season ?? 0, e: following.episode ?? 0 })}>
+              <Icon name="next" size={18} /><span>{t("player.nextEpisode")}</span>
+            </button>
+          {/if}
+          {#if request?.video}
+            <div class="menu-wrap">
+              <button class="ctl" onclick={(e) => toggleMenu("episodes", e)} aria-label={t("detail.episodes")} data-tip={t("detail.episodes")} aria-haspopup="dialog" aria-expanded={menu === "episodes"}>
+                <Icon name="episodes" />
+              </button>
+              {#if menu === "episodes"}
+                <EpisodesPanel type={request.meta.type} metaId={request.meta.id} current={request.videoId} onpick={pickEpisode} onclose={closeMenu} />
+              {/if}
             </div>
           {/if}
-        </div>
-        <div class="menu-wrap">
-          <button onclick={(e) => toggleMenu("sub", e)} aria-label={t("player.subtitles")} aria-haspopup="menu" aria-expanded={menu === "sub"}>
-            <Icon name="subtitles" /><span class="lbl">{t("player.subtitles")}</span>
-          </button>
-          {#if menu === "sub"}
-            <div class="menu" role="menu" tabindex="-1" onkeydown={onMenuKey} use:focusIn>
-              <button role="menuitemradio" aria-checked={!subTracks.some((tr) => tr.selected)} class:sel={!subTracks.some((tr) => tr.selected)} onclick={() => selectTrack("sid", "no")}>{t("player.subsOff")}</button>
-              {#each subTracks as tr (tr.id)}
-                <button role="menuitemradio" aria-checked={tr.selected} class:sel={tr.selected} onclick={() => selectTrack("sid", tr.id)}>
-                  {trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
-                </button>
-              {/each}
-            </div>
+          <div class="menu-wrap">
+            <button class="ctl" class:on={subsOn} onclick={(e) => toggleMenu("tracks", e)} aria-label={t("player.audioSubs")} data-tip={t("player.audioSubs")} aria-haspopup="menu" aria-expanded={menu === "tracks"}>
+              <Icon name="subtitles" />
+            </button>
+            {#if menu === "tracks"}
+              <div class="menu tracks" role="menu" aria-label={t("player.audioSubs")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>
+                <div class="col" role="group" aria-labelledby="menu-audio">
+                  <p class="col-head" id="menu-audio" role="none">{t("player.audio")}</p>
+                  {#each audioTracks as tr (tr.id)}
+                    <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("aid", tr.id)}>
+                      <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
+                    </button>
+                  {:else}
+                    <p class="empty" role="none">{t("player.noTracks")}</p>
+                  {/each}
+                </div>
+                <div class="col" role="group" aria-labelledby="menu-subs">
+                  <p class="col-head" id="menu-subs" role="none">{t("player.subtitles")}</p>
+                  <button role="menuitemradio" aria-checked={!subsOn} onclick={() => selectTrack("sid", "no")}>
+                    <span class="tick"><Icon name="check" size={16} /></span>{t("player.subsOff")}
+                  </button>
+                  {#each subTracks as tr (tr.id)}
+                    <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("sid", tr.id)}>
+                      <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+          </div>
+          <div class="menu-wrap">
+            <button class="ctl" class:wide={speed !== 1} onclick={(e) => toggleMenu("speed", e)} aria-label={t("player.speed")} data-tip={t("player.speed")} aria-haspopup="menu" aria-expanded={menu === "speed"}>
+              {#if speed === 1}<Icon name="speed" />{:else}<span class="rate">{speed}×</span>{/if}
+            </button>
+            {#if menu === "speed"}
+              <div class="menu narrow" role="menu" aria-label={t("player.speed")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>
+                {#each SPEEDS as s (s)}
+                  <button role="menuitemradio" aria-checked={Math.abs(speed - s) < 0.01} onclick={() => setSpeed(s)}>
+                    <span class="tick"><Icon name="check" size={16} /></span>{s === 1 ? t("player.speedNormal") : `${s}×`}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+          <button class="ctl" onclick={otherSource} aria-label={t("player.otherSource")} data-tip={t("player.otherSource")}><Icon name="sources" /></button>
+          {#if !isMobile}
+            <button
+              class="ctl tip-end"
+              onclick={toggleFullscreen}
+              aria-label={fullscreen ? t("player.exitFullscreen") : t("player.fullscreen")}
+              data-tip={fullscreen ? t("player.exitFullscreen") : t("player.fullscreen")}
+            >
+              <Icon name={fullscreen ? "shrink" : "fullscreen"} />
+            </button>
           {/if}
         </div>
-        {#if !isMobile}<button onclick={toggleFullscreen} aria-label={t("player.fullscreen")}><Icon name="fullscreen" /></button>{/if}
       </div>
-    </div>
+    {/if}
   </div>
 </div>
 
 <style>
+  /* Everything sits on the film: glyphs without boxes, one quiet glass for what pops up, and
+     two scrims that only darken where text is. The chrome stays monochrome (see app.css). */
   .player {
     position: fixed;
     inset: 0;
     background: transparent;
+    --glass: rgba(16, 19, 28, 0.82);
   }
   .hide-cursor {
     cursor: none;
+  }
+  .backdrop {
+    position: absolute;
+    inset: -24px;
+    background: center / cover no-repeat;
+    filter: blur(14px) brightness(0.38) saturate(1.1);
+    transform: scale(1.04);
   }
   .ui {
     position: absolute;
@@ -949,57 +1257,241 @@
     display: flex;
     flex-direction: column;
     opacity: 0;
-    transition: opacity var(--t-med);
+    transition: opacity var(--t-med) var(--ease-out);
   }
   .ui.visible {
     opacity: 1;
   }
+
+  /* ---- top: back, and what is playing --------------------------------------------- */
   .top {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: calc(var(--topbar-h) + 4px) 28px 0;
+    gap: 10px;
+    min-width: 0;
+    padding: calc(var(--topbar-h) + 2px) 24px 36px;
+    background: linear-gradient(rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.28) 60%, transparent);
   }
-  .round {
-    width: 42px;
-    height: 42px;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    background: rgba(13, 16, 25, 0.55);
-    backdrop-filter: blur(10px);
+  .heading {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
   }
-  .title {
-    font-family: var(--font-display);
+  .show {
     font-size: 20px;
-    font-weight: 650;
-    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
-  }
-  .source {
-    font-size: 12px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.1);
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .peers {
-    margin-left: auto;
-    font-size: 12px;
+  .episode {
+    display: flex;
+    gap: 8px;
+    margin: 0;
+    min-width: 0;
+    font-size: 13.5px;
+    color: var(--slate-2);
+    white-space: nowrap;
   }
+  .code {
+    flex: 0 0 auto;
+    color: var(--snow);
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .ep-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ---- buttons ----------------------------------------------------------------------- */
+  /* A glyph, and a soft disc behind it on hover: no outline boxes on the picture. */
+  .ctl {
+    position: relative;
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 50%;
+    color: rgba(245, 245, 245, 0.88);
+    transition:
+      background var(--t-fast),
+      color var(--t-fast),
+      transform var(--t-fast) var(--ease-out);
+  }
+  .ctl:hover,
+  .ctl[aria-expanded="true"] {
+    color: var(--snow);
+    background: rgba(245, 245, 245, 0.12);
+  }
+  .ctl:active {
+    transform: scale(0.92);
+    transition-duration: 60ms;
+  }
+  .ctl:focus-visible,
+  .pill:focus-visible {
+    border-radius: 999px;
+    outline-offset: 2px;
+  }
+  .ctl.play {
+    width: 48px;
+    height: 48px;
+    color: var(--snow);
+  }
+  /* Subtitles on: a small bar under the glyph says so without a label. */
+  .ctl.on::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 7px;
+    width: 14px;
+    height: 2px;
+    margin-left: -7px;
+    border-radius: 2px;
+    background: var(--snow);
+  }
+  .ctl.wide {
+    width: auto;
+    min-width: 44px;
+    padding: 0 10px;
+    border-radius: 999px;
+  }
+  .rate {
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .pill {
+    flex: 0 0 auto;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 16px 0 12px;
+    margin-right: 6px;
+    border-radius: 999px;
+    background: rgba(245, 245, 245, 0.14);
+    font-size: 13.5px;
+    font-weight: 650;
+    white-space: nowrap;
+    transition: background var(--t-fast);
+  }
+  .pill:hover {
+    background: rgba(245, 245, 245, 0.24);
+  }
+
+  /* Labels appear on hover or keyboard focus, above the glyph (never while its menu is open). */
+  [data-tip]::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    padding: 5px 10px;
+    border-radius: var(--radius-s);
+    background: var(--glass);
+    color: var(--snow);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translate(-50%, 4px);
+    transition:
+      opacity var(--t-fast),
+      transform var(--t-fast) var(--ease-out);
+    pointer-events: none;
+  }
+  [data-tip].tip-end::after {
+    left: auto;
+    right: 0;
+    transform: translateY(4px);
+  }
+  [data-tip]:hover::after,
+  [data-tip]:focus-visible::after {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition-delay: 350ms;
+  }
+  [data-tip].tip-end:hover::after,
+  [data-tip].tip-end:focus-visible::after {
+    transform: none;
+  }
+  [data-tip][aria-expanded="true"]::after {
+    display: none;
+  }
+
+  /* ---- middle: loading, errors, the phone's transport ----------------------------------- */
   .center {
     flex: 1;
+    display: grid;
+    place-items: center;
+    padding: 0 24px;
+  }
+  .notice {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     gap: 14px;
-    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+    max-width: 520px;
+    text-align: center;
+    text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+  }
+  /* Over the film's last frame (a link dropped mid-film) instead of the blurred artwork. */
+  .notice.over {
+    padding: 22px 26px;
+    border-radius: var(--radius-l);
+    background: var(--glass);
+    backdrop-filter: blur(16px);
+    text-shadow: none;
+  }
+  .notice p {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+  .notice .stats {
+    margin-top: -8px;
+    font-size: 13px;
+    color: var(--slate-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .notice-icon {
+    width: 52px;
+    height: 52px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: rgba(240, 122, 122, 0.16);
+    color: var(--danger);
+  }
+  .err-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 6px;
+  }
+  .link {
+    padding: 6px 10px;
+    border-radius: var(--radius-s);
+    color: var(--slate-2);
+    font-size: 13.5px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: rgba(170, 176, 189, 0.5);
+  }
+  .link:hover {
+    color: var(--snow);
   }
   .spinner {
-    width: 54px;
-    height: 54px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
-    border: 4px solid rgba(255, 255, 255, 0.2);
+    border: 3px solid rgba(255, 255, 255, 0.18);
     border-top-color: var(--snow);
     animation: spin 0.9s linear infinite;
   }
@@ -1008,103 +1500,155 @@
       transform: rotate(360deg);
     }
   }
+  .transport {
+    display: flex;
+    align-items: center;
+    gap: 36px;
+  }
+  .ctl.big,
+  .ctl.huge {
+    background: rgba(13, 16, 25, 0.42);
+    color: var(--snow);
+  }
+  .ctl.big {
+    width: 56px;
+    height: 56px;
+  }
+  .ctl.huge {
+    width: 72px;
+    height: 72px;
+  }
+
+  /* ---- up next ----------------------------------------------------------------------- */
   .up-next {
     position: absolute;
-    right: 40px;
-    bottom: 132px;
+    right: 24px;
+    bottom: 128px;
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-width: 380px;
-    padding: 18px 20px;
-    border-radius: var(--radius-l, 16px);
-    background: rgba(13, 16, 25, 0.88);
+    gap: 14px;
+    max-width: 440px;
+    padding: 12px;
+    border-radius: var(--radius-m);
+    background: var(--glass);
     backdrop-filter: blur(16px);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
     pointer-events: auto;
   }
-  .up-next small {
-    color: var(--slate-2);
+  .up-thumb {
+    width: 136px;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: var(--radius-s);
+    background: var(--ink-3);
   }
-  .up-next b {
-    font-size: 17px;
+  .up-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 2px 4px 0 0;
+  }
+  .up-text small {
+    color: var(--slate-2);
+    font-size: 12.5px;
+  }
+  .up-text b {
+    display: flex;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .up-actions {
     display: flex;
     gap: 8px;
-    margin-top: 8px;
+    margin-top: auto;
+    padding-top: 8px;
   }
-  .err-actions {
-    display: flex;
-    gap: 10px;
+  /* "Play now" empties as the countdown runs out. */
+  .countdown {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
   }
-  .err {
-    color: var(--danger);
-    max-width: 560px;
-    text-align: center;
+  .countdown::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: rgba(13, 16, 25, 0.2);
+    transform-origin: left;
+    transform: scaleX(calc(1 - var(--left, 1)));
+    transition: transform 1s linear;
   }
+
+  /* ---- bottom: timeline and controls ------------------------------------------------------ */
   .bottom {
-    padding: 40px 28px 22px;
-    background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+    padding: 64px 24px 16px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.5) 45%, rgba(0, 0, 0, 0.82));
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-top: 6px;
+  }
+  .vol {
+    display: flex;
+    align-items: center;
+  }
+  /* The slider opens out of the speaker on hover or focus, so it isn't always in the way. */
+  .vol input {
+    width: 0;
+    opacity: 0;
+    margin: 0;
+    transition:
+      width var(--t-med) var(--ease-out),
+      opacity var(--t-fast),
+      margin var(--t-med) var(--ease-out);
+  }
+  .vol:hover input,
+  .vol:focus-within input {
+    width: 92px;
+    opacity: 1;
+    margin: 0 10px 0 4px;
   }
   input[type="range"] {
     appearance: none;
     height: 4px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.25);
-    accent-color: var(--snow);
+    background: linear-gradient(to right, var(--snow) var(--fill, 0%), rgba(255, 255, 255, 0.25) var(--fill, 0%));
     cursor: pointer;
   }
   input[type="range"]::-webkit-slider-thumb {
     appearance: none;
-    width: 14px;
-    height: 14px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
     background: var(--snow);
   }
-  .bar {
+  input[type="range"]:focus-visible {
+    outline-offset: 6px;
+    border-radius: 4px;
+  }
+  .source {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 12px;
-  }
-  .bar button {
-    height: 42px;
-    min-width: 42px;
-    padding: 0 10px;
-    border-radius: 999px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    transition: background var(--t-fast);
-  }
-  .bar button:hover {
-    background: rgba(255, 255, 255, 0.12);
-  }
-  .bar .play {
-    width: 52px;
-    height: 52px;
-    background: var(--snow);
-    color: var(--ink);
-  }
-  .bar .play:hover {
-    background: #fff;
-  }
-  .vol {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .vol input {
-    width: 96px;
-  }
-  .lbl {
-    font-size: 13px;
-    font-weight: 600;
+    gap: 12px;
+    min-width: 0;
+    margin: 0 0 0 10px;
+    font-size: 12.5px;
+    color: var(--slate-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .spacer {
     flex: 1;
   }
+
+  /* ---- menus ----------------------------------------------------------------------- */
   .menu-wrap {
     position: relative;
   }
@@ -1112,33 +1656,82 @@
     position: absolute;
     right: 0;
     bottom: 52px;
-    min-width: 220px;
-    max-height: 320px;
+    z-index: 2;
+    min-width: 200px;
+    max-height: min(340px, calc(100vh - var(--topbar-h) - 160px));
     overflow-y: auto;
     padding: 6px;
     border-radius: var(--radius-m);
-    background: rgba(20, 24, 36, 0.92);
+    background: var(--glass);
     backdrop-filter: blur(16px);
     box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+    scrollbar-width: thin;
   }
   .menu.narrow {
-    min-width: 120px;
+    min-width: 140px;
+  }
+  .menu.tracks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(180px, 1fr));
+    gap: 6px;
+    min-width: 400px;
+  }
+  .col {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .col + .col {
+    padding-left: 6px;
+    border-left: 1px solid var(--line);
+  }
+  .col-head {
+    margin: 0;
+    padding: 8px 10px 6px;
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--slate-2);
   }
   .menu button {
     width: 100%;
-    justify-content: flex-start;
+    min-height: 38px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px 6px 8px;
     border-radius: var(--radius-s);
+    color: var(--slate-2);
+    font-size: 13.5px;
+    text-align: left;
+    transition:
+      background var(--t-fast),
+      color var(--t-fast);
+  }
+  .menu button:hover {
+    background: rgba(245, 245, 245, 0.08);
+    color: var(--snow);
+  }
+  .menu button[aria-checked="true"] {
+    color: var(--snow);
+    font-weight: 650;
+  }
+  .tick {
+    flex: 0 0 16px;
+    display: grid;
+    opacity: 0;
+  }
+  [aria-checked="true"] > .tick {
+    opacity: 1;
+  }
+  .menu .empty {
+    margin: 0;
+    padding: 8px 10px;
+    color: var(--slate);
     font-size: 13px;
   }
-  .menu button.sel {
-    background: rgba(255, 255, 255, 0.14);
-    font-weight: 700;
-  }
-  .menu p {
-    padding: 8px 12px;
-    margin: 0;
-  }
-  /* Phone: touch layer below the controls; the controls themselves stay tappable. */
+
+  /* ---- phone ------------------------------------------------------------------------- */
+  /* Touch layer below the controls; the controls themselves stay tappable. */
   .gestures {
     position: absolute;
     inset: 0;
@@ -1150,22 +1743,36 @@
   .player.mobile .ui.visible .top,
   .player.mobile .ui.visible .bottom,
   .player.mobile .ui.visible .up-next,
-  .player.mobile .ui .err-actions {
+  .player.mobile .ui.visible .transport,
+  .player.mobile .ui .notice {
     pointer-events: auto;
   }
   .player.mobile .top {
-    padding: max(14px, var(--safe-top)) max(18px, var(--safe-left)) 0;
+    padding: max(12px, var(--safe-top)) max(14px, var(--safe-right)) 28px max(14px, var(--safe-left));
   }
   .player.mobile .bottom {
-    padding: 28px max(18px, var(--safe-right)) max(14px, var(--safe-bottom));
+    padding: 28px max(14px, var(--safe-right)) max(10px, var(--safe-bottom)) max(14px, var(--safe-left));
   }
-  .player.mobile .lbl {
+  .player.mobile .show {
+    font-size: 17px;
+  }
+  .player.mobile .up-next {
+    right: max(14px, var(--safe-right));
+    bottom: calc(110px + var(--safe-bottom));
+  }
+  .player.mobile .up-thumb {
     display: none;
   }
-  .player.mobile .bar button {
-    min-width: 44px;
-    min-height: 44px;
+  .player.mobile [data-tip]::after {
+    display: none;
   }
+  .player.mobile .menu {
+    max-height: calc(100vh - 110px - var(--safe-top));
+  }
+  .player.mobile .menu.tracks {
+    min-width: min(400px, calc(100vw - 32px));
+  }
+
   .hint {
     position: absolute;
     top: 50%;
@@ -1174,11 +1781,12 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 16px;
+    padding: 9px 16px;
     border-radius: 999px;
-    background: rgba(13, 16, 25, 0.72);
+    background: var(--glass);
     backdrop-filter: blur(12px);
     font-weight: 650;
+    font-variant-numeric: tabular-nums;
     transform: translate(-50%, -50%);
     pointer-events: none;
   }

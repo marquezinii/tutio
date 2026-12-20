@@ -1,13 +1,12 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { goto } from "$app/navigation";
-  import { markChosen, session, switchProfile } from "$lib/session.svelte";
+  import { MAX_PROFILES, markChosen, session, switchProfile } from "$lib/session.svelte";
   import { isMobile } from "$lib/platform";
   import { modal } from "$lib/a11y";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
-  const MAX_PROFILES = 8;
   const size = isMobile ? 92 : 132;
 
   let failed = $state(false);
@@ -35,7 +34,9 @@
   }
 </script>
 
-<div class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title" use:modal>
+<!-- Opens by itself at launch: the dialog takes focus, not the first profile, so no focus ring
+     shows until the keyboard is used (Tab reaches the profiles). -->
+<div class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title" tabindex="-1" use:modal={{ focusSelf: true }}>
   <h1 id="gate-title">{t("profile.whoIsWatching")}</h1>
   {#if failed}<p class="err" role="alert">{t("profile.switchFailed")}</p>{/if}
   <ul>
@@ -129,9 +130,16 @@
   li button :global(.avatar img) {
     transition: transform 420ms var(--ease-out);
   }
+  .gate:focus {
+    outline: none;
+  }
   li button:hover,
   li button:focus-visible {
     color: var(--snow);
+  }
+  /* The ring around the portrait is the focus mark; no box around portrait and name. */
+  li button:focus-visible {
+    outline: none;
   }
   li button:hover :global(.avatar),
   li button:focus-visible :global(.avatar) {

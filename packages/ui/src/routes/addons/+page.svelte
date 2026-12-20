@@ -14,7 +14,13 @@
   let armed = $state<string | null>(null);
   const editable = $derived(access?.editable ?? true);
 
-  const load = () => api.addons().then((a) => (addons = a)).catch((e) => (error = String(e)));
+  // Set once the list has answered: an empty list before that is "not here yet", not "none".
+  let loaded = $state(false);
+  const load = () =>
+    api
+      .addons()
+      .then((a) => ((addons = a), (loaded = true)))
+      .catch((e) => (error = String(e)));
   $effect(() => {
     load();
     api.addonsAccess().then((a) => (access = a)).catch(() => {});
@@ -112,7 +118,7 @@
   </p>
 
   {#if !editable && access}
-    <p class="locked"><Icon name="check" size={16} />{t("addons.lockedBy", { owner: access.ownerName })}</p>
+    <p class="locked"><Icon name="check" size={16} />{t("addons.lockedBy", { main: access.mainName })}</p>
   {:else}
   <form onsubmit={install}>
     <input class="field" placeholder="https://example.com/manifest.json" bind:value={url} disabled={busy} />
@@ -122,6 +128,16 @@
   </form>
   {/if}
   {#if error}<p class="err" role="alert">{errorText(error)}</p>{/if}
+
+  {#if loaded && addons.length === 0}
+    <p class="muted empty">
+      {#if editable || !access}
+        {t("addons.empty")} <a class="inline" href="/import">{t("addons.importLink")}</a>
+      {:else}
+        {t("addons.emptyLocked", { main: access.mainName })}
+      {/if}
+    </p>
+  {/if}
 
   <ul>
     {#each addons as a, i (a.transportUrl)}
@@ -197,6 +213,10 @@
 </div>
 
 <style>
+  .empty {
+    margin: 18px 0 0;
+    max-width: 60ch;
+  }
   .rec {
     margin-top: 36px;
   }

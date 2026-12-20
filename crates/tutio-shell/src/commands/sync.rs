@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
+use tutio_core::keys;
 // ---- cloud sync -----------------------------------------------------------------
 
 #[derive(Serialize)]
@@ -39,7 +40,7 @@ pub fn sync_status(state: Shared<'_>) -> SyncInfo {
         .store
         .lock()
         .unwrap()
-        .setting("sync.url")
+        .setting(keys::SYNC_URL)
         .ok()
         .flatten()
         .is_some_and(|u| !u.trim().is_empty());
@@ -61,7 +62,10 @@ fn save_session(state: &crate::state::AppState, session: Option<&tutio_core::syn
     let value = session
         .and_then(|s| serde_json::to_string(s).ok())
         .unwrap_or_default();
-    let _ = store.set_setting("sync.session", &value);
+    // Kept in memory either way; a failed write only costs the sign-in at the next start.
+    if let Err(e) = store.set_setting(keys::SYNC_SESSION, &value) {
+        tracing::warn!(error = %e, "the sync session couldn't be saved: signed out at the next start");
+    }
     *state.sync_session.lock().unwrap() = session.cloned();
 }
 
@@ -105,7 +109,12 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
             for row in &outcome.install {
                 if let Ok(addon) = state.client.install(&row.transport_url).await {
                     let store = state.store.lock().unwrap();
-                    let _ = store.upsert_addon(&addon);
+                    // Only an add-on actually saved leaves the waiting list: otherwise it would
+                    // never be tried again.
+                    if let Err(e) = store.upsert_addon(&addon) {
+                        tracing::warn!(error = %e, "a synced add-on couldn't be saved: it waits for the next sync");
+                        continue;
+                    }
                     let _ = store.adopt_synced_addon(row);
                     let _ = store.drop_pending_addon(&session.user_id, &row.transport_url);
                     installed += 1;
@@ -119,8 +128,9 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or_default(),
             );
+            // Same as after signing out: no payload, screens just load again.
             if report.pulled > 0 || installed > 0 || switched {
-                let _ = app.emit("sync-changed", report);
+                let _ = app.emit("sync-changed", ());
             }
             if let Some(e) = outcome.push_error {
                 tracing::warn!(error = %e, "sync push failed");
@@ -397,7 +407,7 @@ pub async fn sync_sign_out(
             &[tutio_core::CINEMETA_URL, tutio_core::OPENSUBTITLES_URL],
         )
         .map_err(err)?;
-    *state.profile.lock().unwrap() = tutio_core::store::DEFAULT_PROFILE;
+    *state.profile.lock().unwrap() = tutio_core::store::SEEDED_PROFILE;
     let _ = state.reload_addons().await;
     let _ = app.emit("addons-changed", ());
     let _ = app.emit("sync-changed", ());
@@ -407,6 +417,17 @@ pub async fn sync_sign_out(
 /// Delete the cloud account and its data. Local data on this device is kept.
 #[tauri::command]
 pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
+    // The account is the whole household's: only the main profile deletes it (R-PROF-6).
+    let active = state.profile();
+    if !state
+        .store
+        .lock()
+        .unwrap()
+        .may_manage_account(active)
+        .map_err(err)?
+    {
+        return Err("main_only".into());
+    }
     let _guard = state.sync_lock.lock().await;
     let cloud = state
         .cloud
@@ -459,8 +480,8 @@ pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdR
             return Err("sync_sign_out_first".into());
         }
         let store = state.store.lock().unwrap();
-        store.set_setting("sync.url", &url).map_err(err)?;
-        store.set_setting("sync.key", &key).map_err(err)?;
+        store.set_setting(keys::SYNC_URL, &url).map_err(err)?;
+        store.set_setting(keys::SYNC_KEY, &key).map_err(err)?;
         *state.cloud.lock().unwrap() = crate::state::cloud_config(&store);
         drop(store);
         save_session(&state, None);

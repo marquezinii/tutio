@@ -1,0 +1,30 @@
+# gitleaks: finds keys, tokens and passwords in the git history (CI's `secrets` job).
+# Locally: `gitleaks git --redact .` (gitleaks is in C:\Tools; the version is pinned in ci.yml).
+#
+# The default rules, plus allowlists for values that look like secrets but are public or fake.
+# Each one names the exact value, so the same file can still be caught with a real secret in
+# it. Don't allow a whole file by its path: in a global allowlist a path wins even with
+# `condition = "AND"`, and the file is never scanned at all.
+[extend]
+useDefault = true
+
+# Build output and dependencies, for `gitleaks dir` runs; never committed.
+[[allowlists]]
+description = "Build output and dependencies"
+paths = [
+  '''(^|/)target/''',
+  '''(^|/)node_modules/''',
+  '''^site/dist/''',
+]
+
+[[allowlists]]
+description = "Public or made-up values that look like secrets"
+regexes = [
+  # scripts/sign-minisign.test.mjs: a throwaway minisign key made for the signer's tests
+  # (password "tutio-test", key ID 2A56BE853E368AF4). The updater's real key is never here.
+  '''^dW50cnVzdGVkIGNvbW1lbnQ6IHJzaWduIGVuY3J5cHRlZCBzZWNyZXQga2V5ClJXUlRZMEl5UklmV0dCdXp1YTRqamxIclRWcHNjcHhtdU9GcFRiVWJNU0d6WUE0VDkrWUFBQkFBQUFBQUFBQUFBQUlBQUFBQVFXYk1YV3pOR0lFQ2VpZm93ZnAxL2FoaTFrRHllWFdSR0pCNXZ5azZhM2lNL1hmQUF3emNjNERuSE5qcDFuUGFQTGdrZjBNVUI0Rk8xSkZob1JRbnNmZ2RsN1lTRSs2UzE0cmdwZEJJTC96M1hqMWZKdWtJUlR1Z1JyMlJ0RzBWSXZGUWdmN3JQVWc9Cg==$''',
+  # crates/tutio-core/src/tmdb.rs: the made-up TMDB key the trailer tests send to a mock.
+  '''^0123456789abcdef0123456789abcdef$''',
+  # site/build.mjs: Cloudflare Web Analytics' site token, public by design (every page has it).
+  '''^9176d767cda34a4db2a540999a5921ae$''',
+]

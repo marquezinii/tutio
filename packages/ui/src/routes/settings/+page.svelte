@@ -1,33 +1,43 @@
 <script lang="ts">
+  import { switchLanguage } from "$lib/language";
   import { getVersion } from "@tauri-apps/api/app";
-  import { api } from "$lib/api";
+  import { AWAY_MS, api, inTauri } from "$lib/api";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
   import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
+  import { loadHiddenRows, toggleHomeRow } from "$lib/homePrefs";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import SyncSection from "$lib/components/SyncSection.svelte";
   import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
-  import { PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
+  import { MAX_PROFILES, PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
   import { page } from "$app/state";
   import { afterNavigate, goto } from "$app/navigation";
   import { isAndroid, isMobile } from "$lib/platform";
   import { applyNow, checkNow, refreshUpdates, updates } from "$lib/updater.svelte";
-  import { saveUi, ui, type PosterSize } from "$lib/ui.svelte";
+  import { saveUi, ui, type PosterSize, type UiPrefs } from "$lib/ui.svelte";
+  import { canLocalize } from "$lib/localize.svelte";
+  import { feedbackMailto, osLabel } from "$lib/feedback";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
 
-  const MAX_PROFILES = 8;
   // mpv amplifies up to 130 %; Android's player stops at 100 %.
   const MAX_VOLUME = isAndroid ? 100 : 130;
 
   let version = $state("");
+  // Only the version, the platform and the system's name: nothing about the person.
+  const reportMail = $derived(
+    feedbackMailto({
+      version,
+      platform: isAndroid ? "android" : inTauri ? "windows" : "web",
+      os: osLabel(typeof navigator === "undefined" ? "" : navigator.userAgent),
+    }),
+  );
   const prefs = playerPrefs;
   let hidden = $state<string[]>([]);
   let catalogs = $state<CatalogRef[]>([]);
   let note = $state<string | null>(null);
   let backupBusy = $state(false);
-  let applying = $state(false);
   let access = $state<AddonsAccess | null>(null);
   let activeSection = $state("perfis");
 
@@ -101,8 +111,11 @@
   ];
 
   async function clearCache() {
-    const n = await api.clearCache().catch(() => 0);
-    flash(tn("settings.cacheCleared", n));
+    try {
+      flash(tn("settings.cacheCleared", await api.clearCache()));
+    } catch (e) {
+      flash(errorText(e));
+    }
   }
 
   let clearArmed = $state(false);
@@ -113,14 +126,22 @@
       return;
     }
     clearArmed = false;
-    // The row lists 20 at a time: keep going until it is empty (bounded, in case a removal
-    // keeps failing).
+    // The row lists 20 at a time: keep going until it is empty. The first failure stops it
+    // and is told: counting failed removals as cleared went round the same list 50 times and
+    // reported a thousand cleared.
     let cleared = 0;
-    for (let round = 0; round < 50; round++) {
-      const list = await api.continueWatching().catch(() => []);
-      if (!list.length) break;
-      for (const p of list) await api.removeProgress(p.metaId).catch(() => {});
-      cleared += list.length;
+    try {
+      for (let round = 0; round < 50; round++) {
+        const list = await api.continueWatching();
+        if (!list.length) break;
+        for (const p of list) {
+          await api.removeProgress(p.metaId);
+          cleared += 1;
+        }
+      }
+    } catch (e) {
+      flash(errorText(e));
+      return;
     }
     flash(tn("settings.continueCleared", cleared));
   }
@@ -155,11 +176,18 @@
       .then((v) => (version = v))
       .catch(() => {});
     loadPlayerPrefs().catch(() => {});
-    api.homePrefs().then((h) => (hidden = h.hidden ?? [])).catch(() => {});
+    loadHiddenRows()
+      .then((h) => (hidden = h))
+      .catch(() => {});
     api.board().then((b) => (catalogs = b)).catch(() => {});
     refreshUpdates();
-    api.addonsAccess().then((a) => (access = a)).catch(() => {});
+    loadAccess();
   });
+
+  // Who may change what: reloaded when the profile in use changes here.
+  function loadAccess() {
+    api.addonsAccess().then((a) => (access = a)).catch(() => {});
+  }
 
   async function setSourceMode(mode: SourceMode) {
     prefs.sourceMode = mode;
@@ -173,8 +201,23 @@
   }
 
   async function clearSourceHistory() {
-    await api.clearSourceStats().catch(() => {});
-    flash(t("settings.sourceHistoryCleared"));
+    try {
+      await api.clearSourceStats();
+      flash(t("settings.sourceHistoryCleared"));
+    } catch (e) {
+      flash(errorText(e));
+    }
+  }
+
+  // What the core allows (tutio-core store/household.rs), so the page offers nothing it would
+  // refuse. Until `access` loads, everything is offered and the backend still decides.
+  function mayEdit(id: number) {
+    return !access || access.isMain || id !== access.mainId;
+  }
+  function mayDelete(id: number) {
+    if (!access) return true;
+    if (id === access.mainId) return false;
+    return !access.locked || access.isMain || id === session.active;
   }
 
   async function toggleAddonLock() {
@@ -199,16 +242,46 @@
   }
 
   const key = (c: CatalogRef) => `${c.transportUrl}|${c.type}|${c.id}`;
-  async function toggleCatalog(c: CatalogRef) {
-    const k = key(c);
-    hidden = hidden.includes(k) ? hidden.filter((h) => h !== k) : [...hidden, k];
-    await api.saveHomePrefs({ hidden });
+  // Saved on the saved copy, never on what this page drew: until that copy is read, the
+  // switches show every row on, and saving that would drop every row hidden before (for every
+  // profile on this device: the setting stays on the device and doesn't sync).
+  async function toggleCatalog(c: CatalogRef, e: Event) {
+    const box = e.currentTarget as HTMLInputElement;
+    try {
+      const next = await toggleHomeRow(key(c));
+      if (next) hidden = next;
+      else flash(t("settings.homeNotSaved"));
+    } catch (err) {
+      flash(errorText(err));
+    }
+    // The switch flipped itself; when nothing was saved, `checked` doesn't change, so Svelte
+    // wouldn't touch the box: set it to what the saved rows say.
+    box.checked = !hidden.includes(key(c));
   }
 
   async function changeLanguage(e: Event) {
-    const code = (e.currentTarget as HTMLSelectElement).value as Locale;
-    await api.setSetting("language", code);
-    await setLocale(code);
+    const select = e.currentTarget as HTMLSelectElement;
+    const code = select.value as Locale;
+    const shown = await switchLanguage(code, locale(), setLocale, (l) => api.setSetting("language", l));
+    if (!shown) flash(t("settings.languageFailed"));
+    // The list changed itself: when the language didn't, `locale()` didn't either and Svelte
+    // wouldn't put the list back.
+    select.value = locale();
+  }
+
+  // Look-and-feel choices: a change that couldn't be saved goes back (lib/ui.svelte.ts) and is
+  // told.
+  async function saveLook(patch: Partial<UiPrefs>) {
+    // Failed and "nothing saved" (the saved copy couldn't be read) read the same to the person.
+    if (!(await saveUi(patch).catch(() => false))) flash(t("settings.notSaved"));
+  }
+  type Switch = { [K in keyof UiPrefs]: UiPrefs[K] extends boolean ? K : never }[keyof UiPrefs];
+  async function saveSwitch(k: Switch, e: Event) {
+    const box = e.currentTarget as HTMLInputElement;
+    await saveLook({ [k]: box.checked });
+    // The switch flipped itself; when the change went back, `ui[k]` ends where it started and
+    // Svelte wouldn't touch the box: set it to what is kept.
+    box.checked = ui[k];
   }
 
   // Keep the update line current while Settings is open: a download runs, a background look
@@ -231,12 +304,32 @@
     if (s.ready) {
       const version = s.ready;
       if (s.blocked === "permission") return t("settings.updateNeedsPermission", { version });
+      if (s.blocked === "restricted") return t("settings.updateRestricted", { version });
+      if (s.blocked === "autoblocker") {
+        return `${t("settings.updateNeedsPermission", { version })} ${t("settings.updateAutoBlocker")}`;
+      }
       if (s.blocked === "confirm") return t("settings.updateNeedsConfirm", { version });
-      if (s.blocked === "retry") return t("settings.updateNeedsRetry", { version });
+      if (s.blocked === "retry") {
+        return t(isAndroid ? "settings.updateNeedsRetry" : "settings.updateNeedsRetryDesktop", { version });
+      }
+      if (s.blocked === "space") return t("settings.updateNoSpace", { version });
+      if (s.blocked === "incompatible") return t("settings.updateIncompatible", { version });
+      if (s.blocked === "device") return t("settings.updateNeedsDevice", { version });
+      if (s.blocked === "unverified") return t("settings.updateUnverified", { version });
       if (s.error?.includes("update_install_failed")) return t("settings.updateInstallFailed", { version });
       return t(isAndroid ? "settings.updateReadyAndroid" : "settings.updateReadyDesktop", { version });
     }
-    if (s.error?.includes("update_metered")) return t("settings.updateWaitingWifi");
+    if (s.error?.includes("update_metered")) {
+      return t(isAndroid ? "settings.updateWaitingWifi" : "settings.updateWaitingUnmetered");
+    }
+    if (s.error?.includes("update_watching")) return t("settings.updateWaitingPlayback");
+    if (s.error?.includes("update_signature")) return t("settings.updateSignature");
+    if (s.error?.includes("update_mismatch")) return t("settings.updateMismatch");
+    if (s.error?.includes("update_device")) return t("settings.updateDevice");
+    if (s.error?.includes("update_space")) return t(isAndroid ? "settings.updateNoRoom" : "settings.updateNoRoomDesktop");
+    if (s.error?.includes("update_download") || s.error?.includes("update_corrupt")) {
+      return t("settings.updateDownloadFailed");
+    }
     if (s.error) return t("settings.updateFailed");
     if (s.upToDate) return t("settings.upToDate");
     return null;
@@ -247,14 +340,9 @@
   }
 
   async function applyUpdate() {
-    applying = true;
-    try {
-      await applyNow();
-    } catch {
-      flash(t("settings.updateApplyFailed"));
-    } finally {
-      applying = false;
-    }
+    await applyNow().catch((e) =>
+      flash(t(String(e).includes("update_busy") ? "settings.updateBusy" : "settings.updateApplyFailed")),
+    );
   }
 
   /** A new profile starts on an avatar nobody at home is using yet. */
@@ -367,9 +455,11 @@
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           {#if p.id !== session.active}
-            <button class="btn small" onclick={() => switchProfile(p.id).catch(() => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
+            <button class="btn small" onclick={() => switchProfile(p.id).then(loadAccess, () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
           {/if}
-          <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
+          {#if mayEdit(p.id)}
+            <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -413,7 +503,7 @@
               {editing === 0 ? t("settings.createProfile") : t("common.save")}
             </button>
             <button class="btn" onclick={() => (editing = null)}>{t("common.cancel")}</button>
-            {#if editingProfile && session.profiles.length > 1 && editingProfile.id !== access?.ownerId}
+            {#if editingProfile && session.profiles.length > 1 && mayDelete(editingProfile.id)}
               <button class="btn danger" class:armed onclick={() => removeProfile(editingProfile)}>
                 <Icon name="trash" size={16} />{armed ? t("settings.confirmDelete", { name: editingProfile.name }) : t("settings.deleteProfile")}
               </button>
@@ -427,24 +517,24 @@
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
 
-    {#if access && session.profiles.length > 1}
+    {#if access && (access.isMain || session.profiles.length > 1)}
       <div class="family">
         <h3>{t("settings.familyAddons")}</h3>
-        <p class="muted small">{t("settings.familyAddonsText", { owner: access.ownerName })}</p>
-        {#if access.isOwner}
+        <p class="muted small">{t("settings.familyAddonsText", { main: access.mainName })}</p>
+        {#if access.isMain}
           <label class="switch">
             <input type="checkbox" checked={access.locked} onchange={toggleAddonLock} />
             <span class="track" aria-hidden="true"></span>
             <span class="row-name">{t("settings.addonLock")}<small>{t("settings.addonLockHint")}</small></span>
           </label>
         {:else if access.locked}
-          <p class="small lockinfo"><Icon name="check" size={14} />{t("settings.addonLockedBy", { owner: access.ownerName })}</p>
+          <p class="small lockinfo"><Icon name="check" size={14} />{t("settings.addonLockedBy", { main: access.mainName })}</p>
         {/if}
       </div>
     {/if}
   </section>
 
-  <div id="conta" class="anchor"><SyncSection /></div>
+  <div id="conta" class="anchor"><SyncSection mayDeleteAccount={!access || access.isMain} /></div>
 
   <section id="fontes">
     <header>
@@ -629,20 +719,20 @@
       <span class="grid-label">{t("settings.posterSize")}</span>
       <div class="seg" role="radiogroup" aria-label={t("settings.posterSize")}>
         {#each [["small", "settings.sizeSmall"], ["medium", "settings.sizeMedium"], ["large", "settings.sizeLarge"]] as [v, label] (v)}
-          <button role="radio" aria-checked={ui.posterSize === v} class:on={ui.posterSize === v} onclick={() => saveUi({ posterSize: v as PosterSize })}>{t(label as MessageKey)}</button>
+          <button role="radio" aria-checked={ui.posterSize === v} class:on={ui.posterSize === v} onclick={() => saveLook({ posterSize: v as PosterSize })}>{t(label as MessageKey)}</button>
         {/each}
       </div>
 
       <span class="grid-label">{t("settings.heroAutoplay")}</span>
       <label class="switch">
-        <input type="checkbox" checked={ui.heroAutoplay} onchange={(e) => saveUi({ heroAutoplay: e.currentTarget.checked })} aria-label={t("settings.heroAutoplay")} />
+        <input type="checkbox" checked={ui.heroAutoplay} onchange={(e) => saveSwitch("heroAutoplay", e)} aria-label={t("settings.heroAutoplay")} />
         <span class="track" aria-hidden="true"></span>
         <span class="hint">{t("settings.heroAutoplayHint")}</span>
       </label>
 
       <span class="grid-label">{t("settings.reduceMotion")}</span>
       <label class="switch">
-        <input type="checkbox" checked={ui.reduceMotion} onchange={(e) => saveUi({ reduceMotion: e.currentTarget.checked })} aria-label={t("settings.reduceMotion")} />
+        <input type="checkbox" checked={ui.reduceMotion} onchange={(e) => saveSwitch("reduceMotion", e)} aria-label={t("settings.reduceMotion")} />
         <span class="track" aria-hidden="true"></span>
         <span class="hint">{t("settings.reduceMotionHint")}</span>
       </label>
@@ -655,17 +745,27 @@
       <p>{t("settings.homeText")}</p>
     </header>
     <label class="switch spaced">
-      <input type="checkbox" checked={ui.showContinue} onchange={(e) => saveUi({ showContinue: e.currentTarget.checked })} />
+      <input type="checkbox" checked={ui.showContinue} onchange={(e) => saveSwitch("showContinue", e)} />
       <span class="track" aria-hidden="true"></span>
       <span class="row-name">{t("settings.showContinue")}<small>{t("settings.showContinueHint")}</small></span>
     </label>
     <label class="switch spaced">
-      <input type="checkbox" checked={ui.showReleases} onchange={(e) => saveUi({ showReleases: e.currentTarget.checked })} />
+      <input type="checkbox" checked={ui.showMyList} onchange={(e) => saveSwitch("showMyList", e)} />
+      <span class="track" aria-hidden="true"></span>
+      <span class="row-name">{t("settings.showMyList")}<small>{t("settings.showMyListHint")}</small></span>
+    </label>
+    <label class="switch spaced">
+      <input type="checkbox" checked={ui.showTop10} onchange={(e) => saveSwitch("showTop10", e)} />
+      <span class="track" aria-hidden="true"></span>
+      <span class="row-name">{t("settings.showTop10")}<small>{t("settings.showTop10Hint")}</small></span>
+    </label>
+    <label class="switch spaced">
+      <input type="checkbox" checked={ui.showReleases} onchange={(e) => saveSwitch("showReleases", e)} />
       <span class="track" aria-hidden="true"></span>
       <span class="row-name">{t("settings.showReleases")}<small>{t("settings.showReleasesHint")}</small></span>
     </label>
     <label class="switch spaced">
-      <input type="checkbox" checked={ui.showGenres} onchange={(e) => saveUi({ showGenres: e.currentTarget.checked })} />
+      <input type="checkbox" checked={ui.showGenres} onchange={(e) => saveSwitch("showGenres", e)} />
       <span class="track" aria-hidden="true"></span>
       <span class="row-name">{t("settings.showGenres")}<small>{t("settings.showGenresHint")}</small></span>
     </label>
@@ -674,7 +774,7 @@
         {#each catalogs as c, i (`${key(c)}:${i}`)}
           <li>
             <label class="switch">
-              <input type="checkbox" checked={!hidden.includes(key(c))} onchange={() => toggleCatalog(c)} />
+              <input type="checkbox" checked={!hidden.includes(key(c))} onchange={(e) => toggleCatalog(c, e)} />
               <span class="track" aria-hidden="true"></span>
               <span class="row-name">{c.name}<small>{typeLabel(c.type)}, {c.addonName}</small></span>
             </label>
@@ -696,6 +796,13 @@
         <option value={l.code}>{l.label}</option>
       {/each}
     </select>
+    {#if canLocalize()}
+      <label class="switch spaced">
+        <input type="checkbox" checked={ui.localizedArt} onchange={(e) => saveSwitch("localizedArt", e)} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="row-name">{t("settings.localizedArt")}<small>{t("settings.localizedArtHint")}</small></span>
+      </label>
+    {/if}
   </section>
 
   <section id="atualizacoes">
@@ -704,13 +811,16 @@
       <p>{t(isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
     </header>
     <div class="row top wrap">
-      {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid)}
-        <button class="btn primary" onclick={applyUpdate} disabled={applying}>
-          {t(upd.blocked === "permission" ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : "settings.updateRestart")}
+      <!-- No button where a tap can't help (another key's copy, a phone that can't take it, a
+           device policy): it would only fail again. -->
+      {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid) && !["incompatible", "device", "restricted"].includes(upd.blocked ?? "")}
+        {@const allow = upd.blocked === "permission" || upd.blocked === "autoblocker"}
+        <button class="btn primary" onclick={applyUpdate} disabled={updates.applying}>
+          {t(allow ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : "settings.updateRestart")}
         </button>
       {/if}
       {#if upd?.supported}
-        <button class="btn" onclick={checkUpdates} disabled={!!upd.busy || applying}>
+        <button class="btn" onclick={checkUpdates} disabled={!!upd.busy || updates.applying}>
           {upd.busy ? t("settings.checking") : t("settings.checkNow")}
         </button>
       {/if}
@@ -731,7 +841,13 @@
       <button class="btn" onclick={exportBackup} disabled={backupBusy}>{t("settings.exportBackup")}</button>
       <label class="btn file" class:disabled={backupBusy}>
         {t("settings.restoreBackup")}
-        <input type="file" accept="application/json,.json" onchange={importBackup} disabled={backupBusy} />
+        <input
+          type="file"
+          accept="application/json,.json"
+          onclick={() => api.holdUpdates(AWAY_MS)}
+          onchange={importBackup}
+          disabled={backupBusy}
+        />
       </label>
     </div>
     <div class="maint">
@@ -776,8 +892,15 @@
       <h2>Tutio {version}</h2>
       <p>{t("settings.about")}</p>
       <p class="small">{t("settings.license")}</p>
+      {#if canLocalize()}
+        <!-- TMDB's terms ask apps using its API to say so, in these words. -->
+        <p class="small tmdb">
+          <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">TMDB</a> · {t("settings.tmdbNotice")}
+        </p>
+      {/if}
       <div class="row wrap links">
         <a class="btn small" href="https://github.com/marquezinii/tutio" target="_blank" rel="noreferrer">{t("settings.sourceCode")}</a>
+        <a class="btn small" href={reportMail} target="_blank" rel="noreferrer">{t("settings.reportByEmail")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/releases" target="_blank" rel="noreferrer">{t("settings.whatsNew")}</a>
         <a class="btn small" href="/settings/licenses">{t("settings.notices")}</a>

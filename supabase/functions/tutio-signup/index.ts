@@ -35,7 +35,7 @@ function clientIp(req: Request): string {
   return chain.at(-1) ?? "unknown";
 }
 
-// The network an address belongs to: IPv4 /24, IPv6 /64 (IPv4-mapped IPv6 counts as the
+// The network an address belongs to: IPv4 /24, IPv6 /48 (IPv4-mapped IPv6 counts as the
 // IPv4 address). Limits per network stop one host with many addresses from using up the
 // day's sign-ups for everyone. Anything that doesn't parse cleanly is its own bucket.
 const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
@@ -78,7 +78,8 @@ function network(raw: string): string {
     const n = (parseInt(g[6], 16) << 16) | parseInt(g[7], 16);
     return v4Net([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."))!;
   }
-  return g.slice(0, 4).join(":") + "::/64";
+  // A /48: homes usually get a /56 or more, so a /64 let one home count as many networks.
+  return g.slice(0, 3).join(":") + "::/48";
 }
 
 // Sending an email takes longer than finding the address taken: answer no sooner than this
@@ -118,6 +119,11 @@ function tokenAge(accessToken: string): number {
 async function finish(accessToken: string, password: string) {
   const { data, error } = await admin.auth.getUser(accessToken);
   const user = data?.user;
+  // Only a session GoTrue refuses is "invalid". Anything else (GoTrue down, a network error)
+  // is "try again": the code is spent by now, and the app answers a refusal by giving up,
+  // which would leave the account with no password.
+  const status = (error as { status?: number } | null)?.status ?? 0;
+  if (error && !(status >= 400 && status < 500)) return reply(503, { code: "sync_auth_failed" });
   if (error || !user) return reply(401, { code: "sync_code_invalid" });
   const confirmedAgo = (Date.now() - Date.parse(user.email_confirmed_at ?? "")) / 1000;
   const fresh = tokenAge(accessToken) < FINISH_WINDOW_S && confirmedAgo < FINISH_WINDOW_S + 300;

@@ -3,7 +3,9 @@
 //
 // In order, the first rule that says something wins:
 //   1. Manual run (workflow_dispatch): the platforms ticked in the form.
-//   2. "[skip release]" in the merge/commit message, or the PR label `sem-release`: nothing.
+//   2. "[skip release]" in the commit message's subject line or on a line of its own, anywhere
+//      in the merged PR's title, or the PR label `sem-release`: nothing. Quoted inside a
+//      sentence of a body it doesn't count (a squash merge carries every commit's body).
 //   3. PR labels `release:desktop`, `release:android`, `release:tv`: exactly those.
 //   4. Otherwise the files changed since each app's last release: an app ships when its own
 //      folder or shared code (UI, Rust crates, lockfiles) changed since the release that last
@@ -11,7 +13,7 @@
 // Docs (any .md), the site, CI files and the like never ship anything by themselves.
 //
 //   node scripts/release-plan.mjs --base v1.2.2026 [--base-desktop v1.1.2026] [--base-android …]
-//     [--labels "a,b"] [--message "…"] [--manual "desktop,android"]
+//     [--labels "a,b"] [--message "…"] [--title "…"] [--manual "desktop,android"]
 // Prints `key=value` lines (desktop/android/tv=true|false, any=true|false, why=…) for $GITHUB_OUTPUT.
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -37,6 +39,8 @@ export const SHARED = [
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
+  ".node-version",
+  "rust-toolchain.toml",
 ];
 
 /** Every path an app is built from: its own folders and the shared code. */
@@ -60,19 +64,36 @@ export function fromFiles(files) {
 }
 
 /**
+ * Whether "[skip release]" was meant: in the subject line (first line) of the commit message,
+ * on a line of its own anywhere in it, or anywhere in the merged PR's title.
+ */
+export function skipRelease(message = "", title = "") {
+  const token = /\[skip release\]/i;
+  const lines = message.split(/\r?\n/);
+  return token.test(title) || token.test(lines[0]) || lines.some((l) => l.trim().toLowerCase() === "[skip release]");
+}
+
+/**
  * The whole decision. `buildable` lists the platforms the release workflow can build today
  * (the TV app has no build yet, so it is dropped with a note rather than failing the run).
  * When the TV app gets a release job, add "tv" to the default here.
  */
-export function plan({ files = [], labels = [], message = "", manual = null, buildable = ["desktop", "android"] }) {
+export function plan({
+  files = [],
+  labels = [],
+  message = "",
+  title = "",
+  manual = null,
+  buildable = ["desktop", "android"],
+}) {
   let chosen;
   let why;
   if (manual) {
     chosen = new Set(manual);
     why = "manual run";
-  } else if (/\[skip release\]/i.test(message) || labels.includes("sem-release")) {
+  } else if (skipRelease(message, title) || labels.includes("sem-release")) {
     chosen = new Set();
-    why = labels.includes("sem-release") ? "label sem-release" : "[skip release] in the message";
+    why = labels.includes("sem-release") ? "label sem-release" : "[skip release] in the message or PR title";
   } else if (labels.some((l) => l.startsWith("release:"))) {
     chosen = new Set(labels.filter((l) => l.startsWith("release:")).map((l) => l.slice(8)));
     why = `labels ${labels.filter((l) => l.startsWith("release:")).join(", ")}`;
@@ -115,6 +136,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && arg
     files,
     labels: (arg("labels") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     message: arg("message") ?? "",
+    title: arg("title") ?? "",
     manual: manualArg === undefined ? null : manualArg.split(",").map((s) => s.trim()).filter(Boolean),
   });
   for (const [k, v] of Object.entries(result)) console.log(`${k}=${v}`);

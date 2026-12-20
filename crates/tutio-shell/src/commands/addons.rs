@@ -14,7 +14,7 @@ pub async fn addons_list(state: Shared<'_>) -> CmdResult<Vec<Addon>> {
 
 #[tauri::command]
 pub async fn addon_install(state: Shared<'_>, url: String) -> CmdResult<Addon> {
-    state.check_addons_editable()?;
+    state.check_family_lock()?;
     let addon = state.install_addon(&url).await.map_err(err)?;
     let replaced = retire_older_copies(&mut state.store.lock().unwrap(), &addon).map_err(err)?;
     if replaced {
@@ -116,7 +116,7 @@ mod tests {
 
 #[tauri::command]
 pub async fn addon_remove(state: Shared<'_>, transport_url: String) -> CmdResult<()> {
-    state.check_addons_editable()?;
+    state.check_family_lock()?;
     state
         .store
         .lock()
@@ -137,7 +137,7 @@ pub async fn addon_set_enabled(
     transport_url: String,
     enabled: bool,
 ) -> CmdResult<()> {
-    state.check_addons_editable()?;
+    state.check_family_lock()?;
     state
         .store
         .lock()
@@ -149,7 +149,7 @@ pub async fn addon_set_enabled(
 
 #[tauri::command]
 pub async fn addons_reorder(state: Shared<'_>, transport_urls: Vec<String>) -> CmdResult<()> {
-    state.check_addons_editable()?;
+    state.check_family_lock()?;
     state
         .store
         .lock()
@@ -164,37 +164,30 @@ pub async fn addons_reorder(state: Shared<'_>, transport_urls: Vec<String>) -> C
 pub struct AddonsAccess {
     /// This profile may install/remove/reorder addons.
     editable: bool,
-    /// The owner turned on the family lock.
+    /// The main profile turned on the family lock.
     locked: bool,
-    is_owner: bool,
-    owner_name: String,
-    owner_id: Option<i64>,
+    is_main: bool,
+    main_name: String,
+    /// `None` only on a device with no profile at all.
+    main_id: Option<i64>,
 }
 
 #[tauri::command]
 pub fn addons_editable(state: Shared<'_>) -> AddonsAccess {
-    let is_owner = state.is_owner_profile();
-    let (locked, owner_name, owner_id) = {
-        let st = state.store.lock().unwrap();
-        let locked = st
-            .setting(crate::state::ADDONS_LOCKED)
-            .ok()
-            .flatten()
-            .is_some_and(|v| v == "1");
-        let owner_id = st.owner_profile_id().ok().flatten();
-        let owner = st
-            .profiles()
-            .ok()
-            .and_then(|ps| ps.into_iter().find(|p| Some(p.id) == owner_id))
-            .map(|p| p.name)
-            .unwrap_or_default();
-        (locked, owner, owner_id)
-    };
+    let active = state.profile();
+    let st = state.store.lock().unwrap();
+    let main_id = st.main_profile_id().ok().flatten();
+    let main_name = st
+        .profiles()
+        .ok()
+        .and_then(|ps| ps.into_iter().find(|p| Some(p.id) == main_id))
+        .map(|p| p.name)
+        .unwrap_or_default();
     AddonsAccess {
-        editable: !locked || is_owner,
-        locked,
-        is_owner,
-        owner_name,
-        owner_id,
+        editable: st.may_change_addons(active).unwrap_or(true),
+        locked: st.family_locked().unwrap_or(false),
+        is_main: st.is_main_profile(active).unwrap_or(true),
+        main_name,
+        main_id,
     }
 }

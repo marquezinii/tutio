@@ -58,7 +58,7 @@ where
 }
 
 /// A nested object that falls back to its default when it doesn't parse.
-fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(crate) fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: DeserializeOwned + Default,
@@ -234,29 +234,76 @@ pub struct ExtraProp {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "MetaPreviewRaw")]
 pub struct MetaPreview {
     pub id: String,
     #[serde(rename = "type")]
     pub kind: String,
-    #[serde(default, deserialize_with = "text_or_empty")]
     pub name: String,
-    #[serde(default, deserialize_with = "text")]
     pub poster: Option<String>,
-    #[serde(default, deserialize_with = "text")]
     pub poster_shape: Option<String>,
-    #[serde(default, deserialize_with = "text")]
     pub background: Option<String>,
-    #[serde(default, deserialize_with = "text")]
     pub logo: Option<String>,
-    #[serde(default, deserialize_with = "text")]
     pub description: Option<String>,
-    #[serde(default, deserialize_with = "string_or_number")]
     pub release_info: Option<String>,
-    #[serde(default, deserialize_with = "string_or_number")]
     pub imdb_rating: Option<String>,
-    #[serde(default, deserialize_with = "lenient_vec")]
     pub genres: Vec<String>,
+    /// The title's TMDB id when the add-on sends it (Cinemeta does, as `moviedb_id`): it spares
+    /// a lookup when showing the title in the app's language. Written as `moviedbId`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moviedb_id: Option<String>,
+}
+
+/// Wire shape of a [`MetaPreview`]. The TMDB id comes as `moviedb_id` from Cinemeta and as
+/// `moviedbId` from Tutio's own cache; an answer carrying both must not fail as a duplicate
+/// field (that would cost a catalog item, or a whole title page), so each is read apart.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MetaPreviewRaw {
+    id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default, deserialize_with = "text_or_empty")]
+    name: String,
+    #[serde(default, deserialize_with = "text")]
+    poster: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    poster_shape: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    background: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    logo: Option<String>,
+    #[serde(default, deserialize_with = "text")]
+    description: Option<String>,
+    #[serde(default, deserialize_with = "string_or_number")]
+    release_info: Option<String>,
+    #[serde(default, deserialize_with = "string_or_number")]
+    imdb_rating: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    genres: Vec<String>,
+    #[serde(default, deserialize_with = "string_or_number")]
+    moviedb_id: Option<String>,
+    #[serde(default, rename = "moviedb_id", deserialize_with = "string_or_number")]
+    moviedb_id_snake: Option<String>,
+}
+
+impl From<MetaPreviewRaw> for MetaPreview {
+    fn from(r: MetaPreviewRaw) -> Self {
+        Self {
+            id: r.id,
+            kind: r.kind,
+            name: r.name,
+            poster: r.poster,
+            poster_shape: r.poster_shape,
+            background: r.background,
+            logo: r.logo,
+            description: r.description,
+            release_info: r.release_info,
+            imdb_rating: r.imdb_rating,
+            genres: r.genres,
+            moviedb_id: r.moviedb_id.or(r.moviedb_id_snake),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -446,6 +493,32 @@ pub(crate) struct SubtitlesResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tmdb_id_is_read_from_cinemeta_and_kept_in_the_cache() {
+        let m: MetaPreview = serde_json::from_value(serde_json::json!({
+            "id": "tt0099785", "type": "movie", "name": "Home Alone", "moviedb_id": 771
+        }))
+        .unwrap();
+        assert_eq!(m.moviedb_id.as_deref(), Some("771"));
+        // The cache stores the serialized (camelCase) form and reads it back.
+        let json = serde_json::to_value(&m).unwrap();
+        assert_eq!(json["moviedbId"], "771");
+        let back: MetaPreview = serde_json::from_value(json).unwrap();
+        assert_eq!(back, m);
+        // Title pages flatten the preview: the id comes through there too.
+        let meta: Meta = serde_json::from_value(serde_json::json!({
+            "id": "tt1", "type": "series", "name": "X", "moviedb_id": "42"
+        }))
+        .unwrap();
+        assert_eq!(meta.preview.moviedb_id.as_deref(), Some("42"));
+        // Both spellings at once (an add-on passing on Cinemeta's answer, plus its own).
+        let meta: Meta = serde_json::from_value(serde_json::json!({
+            "id": "tt1", "type": "series", "name": "X", "moviedb_id": 42, "moviedbId": "42"
+        }))
+        .unwrap();
+        assert_eq!(meta.preview.moviedb_id.as_deref(), Some("42"));
+    }
 
     #[test]
     fn a_direct_link_wins_over_a_torrent_hash() {

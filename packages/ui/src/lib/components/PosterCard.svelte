@@ -1,23 +1,38 @@
 <script lang="ts">
   import type { MetaPreview } from "$lib/types";
+  import Icon from "./Icon.svelte";
   import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
+  import { HOLD_MS, localized, onVisible, request } from "$lib/localize.svelte";
 
   let { meta, href }: { meta: MetaPreview; href?: string } = $props();
   let loaded = $state(false);
   let failed = $state(false);
   let attempt = $state(0);
-  const sources = $derived(artCandidates(meta.poster, meta.id));
+  // In the app's language when there is an official version; the add-on's poster stays as the
+  // fallback. The art waits a moment for the answer so it doesn't switch under the eyes.
+  const loc = $derived(localized(meta));
+  let gaveUp = $state(false);
+  const hold = $derived(loc === undefined && !gaveUp);
+  const sources = $derived([...(loc?.poster ? [loc.poster] : []), ...artCandidates(meta.poster, meta.id)]);
+  const name = $derived(loc?.name ?? meta.name);
+  function shown() {
+    request(meta);
+    setTimeout(() => (gaveUp = true), HOLD_MS);
+  }
   function retry() {
     if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
     else failed = true;
   }
   const landscape = $derived(meta.posterShape === "landscape");
+  const year = $derived(meta.releaseInfo?.split(/[–-]/)[0]?.trim());
   const link = $derived(href ?? `/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
-<a class="card" class:landscape href={link} title={meta.name}>
+<a class="card" class:landscape href={link} title={name} use:onVisible={shown}>
   <div class="art" class:skeleton={!loaded && !failed && sources.length > 0}>
-    {#if sources.length && !failed}
+    {#if hold}
+      <!-- Waiting for the title in the app's language (a few milliseconds when known). -->
+    {:else if sources.length && !failed}
       <img
         src={sources[attempt]}
         alt=""
@@ -28,10 +43,17 @@
         onerror={retry}
       />
     {:else}
-      <span class="fallback">{meta.name}</span>
+      <span class="fallback">{name}</span>
+    {/if}
+    {#if meta.imdbRating || year}
+      <!-- Pointer hover: the rating and year rise over the artwork's foot. -->
+      <div class="peek" aria-hidden="true">
+        {#if meta.imdbRating}<span class="rating"><Icon name="star" size={12} fill />{meta.imdbRating}</span>{/if}
+        {#if year}<span>{year}</span>{/if}
+      </div>
     {/if}
   </div>
-  <div class="name">{meta.name}</div>
+  <div class="name">{name}</div>
 </a>
 
 <style>
@@ -104,6 +126,42 @@
     font-weight: 600;
     color: var(--slate-2);
     background: linear-gradient(160deg, var(--ink-4), var(--ink-2));
+  }
+  .peek {
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 34px 10px 9px;
+    font-size: 12.5px;
+    font-weight: 650;
+    color: #e6e8ec;
+    background: linear-gradient(to top, rgba(8, 10, 16, 0.92), rgba(8, 10, 16, 0.55) 55%, transparent);
+    opacity: 0;
+    transform: translateY(6px);
+    transition:
+      opacity var(--t-med) var(--ease-out),
+      transform var(--t-med) var(--ease-out);
+    pointer-events: none;
+  }
+  .rating {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--snow);
+  }
+  @media (hover: hover) {
+    .card:hover .peek,
+    .card:focus-visible .peek {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  /* Phones and TVs never show it: there is no hover, and the card is too small. */
+  :global(html.mobile) .peek {
+    display: none;
   }
   .name {
     margin-top: 10px;

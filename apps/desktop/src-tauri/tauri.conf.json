@@ -34,7 +34,8 @@
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:",
         "connect-src": "ipc: http://ipc.localhost",
-        "media-src": "'self' https: blob:"
+        "media-src": "'self' https: blob:",
+        "frame-src": "https://www.youtube-nocookie.com"
       }
     }
   },
@@ -68,6 +69,7 @@
         "headerImage": "installer/header.bmp",
         "sidebarImage": "installer/sidebar.bmp",
         "installerIcon": "../../../assets/app-icons/icon.ico",
+        "installerHooks": "installer/hooks.nsh",
         "languages": [
           "English",
           "PortugueseBR",

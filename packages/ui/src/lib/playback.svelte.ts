@@ -1,6 +1,6 @@
 import { goto } from "$app/navigation";
 import { loadPlayerPrefs } from "./playerPrefs.svelte";
-import type { MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
+import type { Binge, Candidate, MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
 import { t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
 
@@ -15,6 +15,8 @@ export interface PlaybackRequest {
   fromStart?: boolean;
   /** Playback speed carried over from the previous episode (binge at 1.25×). Default 1. */
   speed?: number;
+  /** The link the previous episode played from: automatic mode prefers the same release. */
+  binge?: Binge;
   meta: MetaPreview;
   video?: Video;
   videoId: string;
@@ -30,12 +32,58 @@ export async function loadSourcePrefs() {
   sourcePrefs.mode = p.sourceMode === "manual" ? "manual" : "auto";
 }
 
-/** Same identity the backend uses (`stream_key`), to skip links already tried. */
+/** Same identity the backend uses (`autopick::source_key`), to skip sources already tried. */
 export function streamKey(s: Stream): string {
   // Same order as the player's source(): a debrid link that also names its torrent is the link.
   if (s.url && !s.url.startsWith("magnet:")) return s.url;
   if (s.infoHash) return `${s.infoHash.toLowerCase()}:${s.fileIdx ?? 4294967295}`;
   return s.url ?? "";
+}
+
+/**
+ * Whether the player streams this link through the torrent engine. As the backend's `source()`:
+ * a web address wins, so a debrid link that also names its torrent is a direct link.
+ */
+export function isTorrentStream(s: Stream): boolean {
+  if (s.url && !s.url.startsWith("magnet:")) return false;
+  return !!s.infoHash || !!s.url?.startsWith("magnet:");
+}
+
+/** The link an episode played from, for the next episode to prefer the same release. */
+export function bingeOf(c: Pick<Candidate, "stream" | "addonUrl">): Binge {
+  return {
+    addonUrl: c.addonUrl,
+    bingeGroup: c.stream.behaviorHints?.bingeGroup ?? null,
+    infoHash: c.stream.infoHash ?? null,
+  };
+}
+
+/** Minutes from an add-on's runtime text: "45 min", "1h 30min", "2h", "90". */
+export function runtimeMinutes(runtime?: string | null): number | undefined {
+  if (!runtime) return undefined;
+  const text = runtime.toLowerCase();
+  const hours = /(\d+)\s*h/.exec(text);
+  const mins = /(\d+)\s*m/.exec(text);
+  if (hours || mins) return Number(hours?.[1] ?? 0) * 60 + Number(mins?.[1] ?? 0) || undefined;
+  const bare = /^\s*(\d+)\s*$/.exec(text);
+  return bare ? Number(bare[1]) || undefined : undefined;
+}
+
+/**
+ * Below how many seconds a file can't be the film or episode but a debrid service's
+ * "downloading…" or error clip (Torrentio, Comet and MediaFusion answer an uncached file with
+ * one), which would otherwise "play", count as a success and end the title in seconds. 0: no
+ * file is too short (live channels, short shows with a runtime of a few minutes).
+ */
+export function placeholderLimit(type: string, runtimeMins?: number): number {
+  if (type !== "movie" && type !== "series") return 0;
+  if (runtimeMins !== undefined && runtimeMins <= 3) return 0;
+  return runtimeMins !== undefined && runtimeMins >= 20 ? 120 : 60;
+}
+
+/** Whether a file `durationSecs` long is such a clip (see `placeholderLimit`). */
+export function placeholderClip(durationSecs: number, type: string, runtimeMins?: number): boolean {
+  return durationSecs > 0 && durationSecs < placeholderLimit(type, runtimeMins);
 }
 
 /**

@@ -1,0 +1,81 @@
+; Tutio's additions to Tauri's NSIS installer (bundle.windows.nsis.installerHooks).
+;
+; A silent update (`/S /UPDATE`, what the app's updater runs as Tutio closes) skips a file it
+; can't overwrite without a word and still ends with exit code 0: another program holding
+; lib\libmpv-2.dll open (a virus scan, a backup tool) left the new Tutio.exe beside the old
+; library, and the update counted as done. Checked on 2026-12-19 with tauri-cli 2.13.
+;
+; So, before anything is copied:
+; 1. A Tutio still running from this folder is closed first, as the installer's own check does
+;    right after this hook (a Tutio that played a video holds lib\libmpv-2.dll itself).
+; 2. Then wait (up to 30 s) until every file in lib\ can be written. If one stays locked, stop
+;    the update there, with nothing changed: Tutio still starts as the old version, sees the
+;    update didn't go through, and tries again later. When the person asked for it ("Restart
+;    and update", `/R`), the old Tutio opens again instead of nothing.
+
+!include LogicLib.nsh
+
+!macro NSIS_HOOK_PREINSTALL
+  ${If} $UpdateMode = 1
+  ${AndIf} ${FileExists} "$INSTDIR\lib\*.*"
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+    Push $R0 ; find handle
+    Push $R1 ; file name
+    Push $R2 ; file handle
+    Push $R3 ; locked files this round
+    Push $R4 ; rounds
+    StrCpy $R4 0
+    tutio_locked_round:
+      StrCpy $R3 0
+      ClearErrors
+      FindFirst $R0 $R1 "$INSTDIR\lib\*.*"
+      ${DoWhile} $R1 != ""
+        ${If} $R1 != "."
+        ${AndIf} $R1 != ".."
+        ${AndIfNot} ${FileExists} "$INSTDIR\lib\$R1\*.*"
+          ; The installer overwrites read-only files anyway; only another program's lock counts.
+          SetFileAttributes "$INSTDIR\lib\$R1" NORMAL
+          ClearErrors
+          ; Opened for writing and closed at once: nothing is written.
+          FileOpen $R2 "$INSTDIR\lib\$R1" a
+          ${If} ${Errors}
+            IntOp $R3 $R3 + 1
+          ${Else}
+            FileClose $R2
+          ${EndIf}
+        ${EndIf}
+        ClearErrors
+        FindNext $R0 $R1
+        ${If} ${Errors}
+          StrCpy $R1 ""
+        ${EndIf}
+      ${Loop}
+      FindClose $R0
+      ${If} $R3 > 0
+        IntOp $R4 $R4 + 1
+        ${If} $R4 >= 60
+          ClearErrors
+          ${GetOptions} $CMDLINE "/R" $R1
+          ${IfNot} ${Errors}
+            nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+            Pop $R1 ; its result, so the registers below come back as they were
+          ${EndIf}
+          Pop $R4
+          Pop $R3
+          Pop $R2
+          Pop $R1
+          Pop $R0
+          DetailPrint "A file in $INSTDIR\lib stays in use by another program: update stopped, nothing changed."
+          SetErrorLevel 5
+          Abort
+        ${EndIf}
+        Sleep 500
+        Goto tutio_locked_round
+      ${EndIf}
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Pop $R0
+  ${EndIf}
+!macroend

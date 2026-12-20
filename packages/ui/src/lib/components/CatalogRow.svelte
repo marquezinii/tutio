@@ -4,18 +4,35 @@
   import { typeLabel } from "$lib/playback.svelte";
   import type { CatalogRef, MetaPreview } from "$lib/types";
   import PosterCard from "./PosterCard.svelte";
+  import RankCard from "./RankCard.svelte";
+  import { request } from "$lib/localize.svelte";
   import Shelf from "./Shelf.svelte";
 
   // `genre` filters the catalog (e.g. Cinemeta "New" for this year); `title` overrides its name.
   // `note` replaces the small type label next to the title ("" hides it).
   // `more`: where "See all" goes (the Explore page on this catalog and genre).
+  // `ranked`: a "Top 10" row, the first ten titles with their rank in big numbers.
   let {
     catalog,
     genre,
     title,
     note,
     more,
-  }: { catalog: CatalogRef; genre?: string; title?: string; note?: string; more?: string } = $props();
+    ranked = false,
+    exclude,
+    from = 0,
+  }: {
+    catalog: CatalogRef;
+    genre?: string;
+    title?: string;
+    note?: string;
+    more?: string;
+    ranked?: boolean;
+    /** A title to leave out (the one whose page shows "More like this"). */
+    exclude?: string;
+    /** Leave out the first titles (already shown above in a "Top 10" row of the same list). */
+    from?: number;
+  } = $props();
 
   let items = $state<MetaPreview[] | null>(null);
   let error = $state<string | null>(null);
@@ -30,7 +47,12 @@
           api
             .catalog(catalog, 0, genre)
             // Some add-ons list a title twice: the row shows it once.
-            .then((r) => (items = r.filter((m, i) => r.findIndex((x) => x.id === m.id) === i)))
+            .then((r) => {
+              const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);
+              items = ranked ? once.slice(0, 10) : once.slice(from);
+              // The cards in view ask anyway; asking for the first ones together saves calls.
+              request(...items.slice(0, 14));
+            })
             .catch((e) => (error = String(e)));
         }
       },
@@ -46,13 +68,13 @@
     <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined}>
       {#if items}
         {#each items as meta, i (`${meta.id}:${i}`)}
-          <PosterCard {meta} />
+          {#if ranked}<RankCard {meta} rank={i + 1} />{:else}<PosterCard {meta} />{/if}
         {/each}
       {:else if error}
         <p class="muted err">{t("row.failed", { addon: catalog.addonName })}</p>
       {:else}
         {#each Array(9) as _, i (i)}
-          <div class="ph">
+          <div class="ph" class:ranked>
             <div class="skeleton"></div>
             <span></span>
           </div>
@@ -66,6 +88,10 @@
   .ph {
     width: var(--poster-w);
     flex: 0 0 auto;
+  }
+  .ph.ranked {
+    width: calc(var(--poster-w) * 1.5);
+    padding-left: calc(var(--poster-w) * 0.5);
   }
   .ph .skeleton {
     aspect-ratio: 2 / 3;

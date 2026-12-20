@@ -7,12 +7,16 @@ import type {
   Addon,
   AddonResult,
   AddonsAccess,
+  Binge,
   Candidate,
   CatalogRef,
   DiscoverCatalog,
   ImportPreview,
   ImportReport,
   LibraryItem,
+  Localized,
+  LocalizeItem,
+  Trailers,
   Meta,
   MetaPreview,
   PlaybackInfo,
@@ -20,7 +24,7 @@ import type {
   Progress,
   Stream,
   SyncInfo,
-  WatchedItem,
+  SeenMark,
 } from "./types";
 
 /** A command that takes no arguments. */
@@ -40,10 +44,45 @@ export interface UpdateStatus {
   upToDate: boolean;
   /** Error code of the last look, if it failed. */
   error: string | null;
-  /** Android: what keeps `ready` from installing by itself. */
-  blocked: "permission" | "confirm" | "retry" | null;
+  /** Android: what keeps `ready` from installing by itself. `permission`: no install
+   * permission; `autoblocker`: no install permission, and Samsung's Auto Blocker is likely why;
+   * `confirm`: Android wants a tap to confirm; `retry`: the install failed and can be tried
+   * again; `space`: not enough room; `restricted`: a device policy
+   * (parental controls, a work profile) forbids installing apps; `incompatible`: this copy was
+   * signed by another key; `device`: this phone can't take the build; `unverified`: Android's
+   * developer verification blocked it. */
+  blocked:
+    | "permission"
+    | "autoblocker"
+    | "restricted"
+    | "confirm"
+    | "retry"
+    | "space"
+    | "incompatible"
+    | "device"
+    | "unverified"
+    | null;
   /** Unix seconds of the last finished look. */
   checkedAt: number | null;
+}
+
+/** The update notification's words, in the app's language (Android posts it by itself). */
+export interface NoticeTexts {
+  channel: string;
+  title: string;
+  install: string;
+  allow: string;
+  updated: string;
+  open: string;
+}
+
+export interface UpdateNotice {
+  /** Tutio was just opened from the update notification: install now. */
+  requested: boolean;
+  /** Unix ms the ready update has waited for the person (Android), if it does ... */
+  waitingSince: number | null;
+  /** ... and which version that is (a newer one staged since starts its own count). */
+  waitingVersion?: string | null;
 }
 
 export interface SearchRow {
@@ -76,11 +115,18 @@ export type Commands = {
   open_link: Cmd<{ url: string }, void>;
   app_ready: Cmd<{ stage: string }, void>;
   start_error: Cmd<None, string | null>;
-  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null }, Candidate[]>;
-  source_report: Cmd<{ addonUrl: string; ok: boolean; ms: number }, void>;
+  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null }, Candidate[]>;
+  prefetch_sources: Cmd<{ kind: string; id: string }, number>;
+  source_report: Cmd<
+    { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; sourceKey: string | null },
+    void
+  >;
   source_stats_clear: Cmd<None, void>;
   streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
   search: Cmd<{ query: string }, SearchRow[]>;
+  localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
+  localize_available: Cmd<None, boolean>;
+  trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;
   profiles_list: Cmd<None, { profiles: Profile[]; active: number }>;
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
@@ -94,10 +140,10 @@ export type Commands = {
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
   library_remove: Cmd<{ metaId: string }, void>;
   watched_for: Cmd<{ metaId: string }, string[]>;
-  watched_set: Cmd<{ items: WatchedItem[]; seen: boolean }, void>;
+  watched_set: Cmd<{ items: SeenMark[]; seen: boolean }, void>;
   setting_get: Cmd<{ key: string }, string | null>;
   setting_set: Cmd<{ key: string; value: string }, void>;
-  import_sources: Cmd<None, { nuvio: ImportPreview[] | null }>;
+  import_origins: Cmd<None, { nuvio: ImportPreview[] | null }>;
   import_nuvio: Cmd<{ separate: boolean }, ImportReport>;
   import_stremio: Cmd<{ email: string | null; password: string | null; authKey: string | null }, ImportReport>;
   backup_export: Cmd<None, string>;
@@ -124,6 +170,8 @@ export type Commands = {
   update_status: Cmd<None, UpdateStatus>;
   update_check: Cmd<None, UpdateStatus>;
   update_apply: Cmd<None, void>;
+  update_hold: Cmd<{ ms: number }, void>;
+  update_notice: Cmd<{ texts: NoticeTexts }, UpdateNotice>;
   // The apps' own commands (apps/*/src-tauri/src/lib.rs).
   device_insets: Cmd<None, Insets>;
 };
@@ -149,10 +197,14 @@ const names: { [K in CommandName]: true } = {
   app_ready: true,
   start_error: true,
   auto_sources: true,
+  prefetch_sources: true,
   source_report: true,
   source_stats_clear: true,
   streams: true,
   search: true,
+  localize: true,
+  localize_available: true,
+  trailers: true,
   profiles_list: true,
   profile_create: true,
   profile_update: true,
@@ -169,7 +221,7 @@ const names: { [K in CommandName]: true } = {
   watched_set: true,
   setting_get: true,
   setting_set: true,
-  import_sources: true,
+  import_origins: true,
   import_nuvio: true,
   import_stremio: true,
   backup_export: true,
@@ -193,6 +245,8 @@ const names: { [K in CommandName]: true } = {
   update_status: true,
   update_check: true,
   update_apply: true,
+  update_hold: true,
+  update_notice: true,
   device_insets: true,
 };
 export const COMMANDS = Object.keys(names) as CommandName[];

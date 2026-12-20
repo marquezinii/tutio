@@ -6,8 +6,10 @@ name: Release
 #   plan     decides which apps ship (scripts/release-plan.mjs: PR labels, "[skip release]",
 #            else the files changed since the last release), picks the version
 #            (1.<minutes since 2025>.<year>) and opens a draft release.
-#   windows  builds + signs the installer and its updater feed (latest.json), if desktop ships.
-#   android  builds + signs the APK and its updater feed (latest-android.json), if android ships.
+#   windows       builds the installer, unsigned, if desktop ships.
+#   windows-sign  signs it for the updater and uploads it with its feed (latest.json).
+#   android       builds the APK, unsigned, if android ships.
+#   android-sign  signs it and uploads it with its feed (latest-android.json).
 #   publish  carries over the previous release's feed for every app that did not ship (so its
 #            installed copies keep seeing their current version as the newest), then publishes.
 #
@@ -15,6 +17,9 @@ name: Release
 # both feeds. Nothing is public until `publish`: a failed build leaves only a draft behind.
 # A run ships nothing unless CI passed on its commit and that commit is still the tip of main
 # (re-running an old run can't publish old code as the newest release).
+# The signing keys can never be replaced, so they only reach the *-sign jobs, which download
+# what the build made and run Node and the Android SDK's signer, never a package install, cargo,
+# Gradle or the project's build (scripts/workflow-secrets.test.mjs keeps it that way).
 # Full guide: docs/releasing.md.
 on:
   push:
@@ -34,7 +39,8 @@ on:
         type: boolean
         default: false
 
-# Nothing by default; each job asks for what it uses (every one writes to the draft release).
+# Nothing by default; each job asks for what it uses (only plan, the *-sign jobs and publish
+# write to the draft release; the builds only read).
 permissions: {}
 
 # One release at a time, never cancelled halfway. Dry runs queue apart, so one can't push a
@@ -47,11 +53,6 @@ concurrency:
 defaults:
   run:
     shell: bash
-
-env:
-  # The certificate every Tutio APK is signed with (tutio-android.jks). Phones refuse updates
-  # signed with anything else, so a build that doesn't match never ships.
-  APK_CERT_SHA256: 5c329c073b3ae4047cc2b431c9b96f6d5905d45fb48f298fe7ec2cb08166f632
 
 jobs:
   plan:
@@ -73,8 +74,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          # Only node scripts here, before pnpm is set up: no package cache to look for.
+          package-manager-cache: false
       # verify-minisign.mjs carries the updater key's pin: a commit that changes the key fails here.
-      - run: node --test scripts/release-plan.test.mjs scripts/verify-minisign.test.mjs
+      # desktop-updater-config: no release whose Windows updates would show a window or a prompt.
+      - run: node --test scripts/release-plan.test.mjs scripts/verify-minisign.test.mjs scripts/desktop-updater-config.test.mjs
       - name: Releases come from main
         if: github.ref != 'refs/heads/main'
         run: |
@@ -152,26 +159,36 @@ jobs:
             args+=(--manual "$manual")
           else
             # The pull request this push merged, if any: its labels, and its title, since a
-            # squash merge may leave "[skip release]" out of the commit message. (Not its text:
-            # a description that merely mentions the token must not cancel a release.)
+            # squash merge may leave "[skip release]" out of the commit message. The title goes
+            # apart from the message: "[skip release]" counts anywhere in the title, but in the
+            # message only in its subject line or on a line of its own, since a squash merge
+            # carries every commit's body and bodies may quote the token. (Not the PR's text: a
+            # description that merely mentions the token must not cancel a release.)
             pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls")"
             labels="$(jq -r '[.[0].labels[]?.name] | join(",")' <<< "$pr")"
-            text="$(jq -r '.[0].title // ""' <<< "$pr")"
-            args+=(--labels "$labels" --message "$MESSAGE"$'\n'"$text")
+            title="$(jq -r '.[0].title // ""' <<< "$pr")"
+            args+=(--labels "$labels" --message "$MESSAGE" --title "$title")
           fi
           node scripts/release-plan.mjs "${args[@]}" | tee -a "$GITHUB_OUTPUT"
       - name: Version
         id: version
         if: steps.plan.outputs.any == 'true'
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           v="$(node scripts/set-version.mjs | tail -1)"
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          # A dry run drafts under a tag of its own: a real release waiting on the same CI run
+          # can pick the same version, and the dry run deletes its draft by tag at the end.
+          tag="v$v"
+          if [ "$DRY_RUN" = "true" ]; then tag="$tag-dry-run"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Draft release
         if: steps.plan.outputs.any == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
           BASE_DESKTOP: ${{ steps.base.outputs.desktop }}
           BASE_ANDROID: ${{ steps.base.outputs.android }}
           SHIP_DESKTOP: ${{ steps.plan.outputs.desktop }}
@@ -179,11 +196,11 @@ jobs:
         run: |
           {
             [ "${{ steps.plan.outputs.desktop }}" = "true" ] && printf '%s\n%s\n\n' \
-              "Windows: download **Tutio_${TAG#v}_x64-setup.exe** below and run it. Already installed? Tutio updates itself." \
-              "Windows: baixe o **Tutio_${TAG#v}_x64-setup.exe** abaixo e execute. Já tem instalado? O Tutio se atualiza sozinho."
+              "Windows: download **Tutio_${VERSION}_x64-setup.exe** below and run it. Already installed? Tutio updates itself." \
+              "Windows: baixe o **Tutio_${VERSION}_x64-setup.exe** abaixo e execute. Já tem instalado? O Tutio se atualiza sozinho."
             [ "${{ steps.plan.outputs.android }}" = "true" ] && printf '%s\n%s\n\n' \
-              "Android (phones): download **Tutio_${TAG#v}_arm64.apk** below and open it. Already installed? Tutio updates itself." \
-              "Android (celulares): baixe o **Tutio_${TAG#v}_arm64.apk** abaixo e abra. Já tem instalado? O Tutio se atualiza sozinho."
+              "Android (phones): download **Tutio_${VERSION}_arm64.apk** below and open it. Already installed? Tutio updates itself." \
+              "Android (celulares): baixe o **Tutio_${VERSION}_arm64.apk** abaixo e abra. Já tem instalado? O Tutio se atualiza sozinho."
             [ "${{ steps.plan.outputs.desktop }}" != "true" ] && printf '%s\n\n' \
               "Windows: no changes in this release, the current installer is at https://tutio.online/download. / Sem mudanças nesta versão."
             [ "${{ steps.plan.outputs.android }}" != "true" ] && printf '%s\n\n' \
@@ -206,53 +223,117 @@ jobs:
             --title "Tutio $TAG (alpha)" --notes-file notes.md
 
   windows:
+    name: Windows installer (unsigned)
     permissions:
-      contents: write
+      contents: read
     needs: plan
     if: needs.plan.outputs.desktop == 'true'
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: Rust (stable, through the runner's rustup)
-        run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - name: Rust (the version in rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node scripts/set-version.mjs "${{ needs.plan.outputs.version }}"
       - run: pwsh scripts/fetch-libmpv.ps1
-      - name: Build and sign the installer
+      # --no-sign: no updater signature here (createUpdaterArtifacts would otherwise demand
+      # TAURI_SIGNING_PRIVATE_KEY). windows-sign signs the installer, which is the same file
+      # either way: in Tauri 2 the NSIS installer itself is the updater artifact.
+      - name: Build the installer
         env:
-          # Signs the installer for the in-app updater (minisign). Public key: apps/desktop/src-tauri/tauri.conf.json.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Official cloud-sync backend baked into the app (Supabase URL + publishable key).
           TUTIO_SUPABASE_URL: ${{ secrets.TUTIO_SUPABASE_URL }}
           TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
-        run: pnpm --filter @tutio/desktop exec tauri build --ci
+          # Titles and art in the app's language (TMDB). Empty: the add-ons' data only.
+          TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
+        run: pnpm --filter @tutio/desktop exec tauri build --ci --no-sign
+      - name: Size
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          # A small app is one of the product's promises: an installer over 45 MB doesn't ship.
+          node scripts/size-gate.mjs "target/release/bundle/nsis/Tutio_${VERSION}_x64-setup.exe" 45
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-installer-unsigned
+          path: target/release/bundle/nsis/Tutio_${{ needs.plan.outputs.version }}_x64-setup.exe
+          if-no-files-found: error
+          # Long enough to re-run a failed signing job.
+          retention-days: 7
+
+  windows-sign:
+    name: Sign the Windows installer
+    permissions:
+      contents: write
+    needs: [plan, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Only what the signer and the feed read: no build code, nothing to install.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.node-version
+            /scripts/
+            /Cargo.toml
+            /package.json
+            /packages/ui/package.json
+            /apps/desktop/package.json
+            /apps/android/package.json
+            /apps/desktop/src-tauri/tauri.conf.json
+            /apps/android/src-tauri/tauri.conf.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      # Outside the checkout: the build job decided what is in this artifact.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-installer-unsigned
+          path: ${{ runner.temp }}/installer
+      # The feed announces the root package.json's version.
+      - run: node scripts/set-version.mjs "${{ needs.plan.outputs.version }}"
+      # The key's only step: Node and two of the project's own scripts, nothing else. The
+      # signature names the version (the updater has requireSignedVersion on) and is checked
+      # against the pinned public key before it is written.
+      - name: Sign the installer for the updater
+        env:
+          # Public key: apps/desktop/src-tauri/tauri.conf.json, pinned in scripts/verify-minisign.mjs.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          EXE: ${{ runner.temp }}/installer/Tutio_${{ needs.plan.outputs.version }}_x64-setup.exe
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: node scripts/sign-minisign.mjs "$EXE" "$VERSION"
       - name: Upload installer and feed
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
+          EXE: ${{ runner.temp }}/installer/Tutio_${{ needs.plan.outputs.version }}_x64-setup.exe
         run: |
-          exe="target/release/bundle/nsis/Tutio_${TAG#v}_x64-setup.exe"
-          # A small app is one of the product's promises: an installer over 45 MB doesn't ship.
-          node scripts/size-gate.mjs "$exe" 45
-          node scripts/desktop-feed.mjs "$exe" latest.json \
-            "https://github.com/${{ github.repository }}/releases/download/$TAG/$(basename "$exe")"
-          gh release upload "$TAG" "$exe" "$exe.sig" latest.json --clobber
+          # Checks the signature again (pinned key, signed version) before writing the feed.
+          node scripts/desktop-feed.mjs "$EXE" latest.json \
+            "https://github.com/${{ github.repository }}/releases/download/$TAG/$(basename "$EXE")"
+          gh release upload "$TAG" -R "${{ github.repository }}" "$EXE" "$EXE.sig" latest.json --clobber
 
   android:
+    name: Android APK (unsigned)
     permissions:
-      contents: write
+      contents: read
     needs: plan
     if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -261,40 +342,81 @@ jobs:
         uses: ./.github/actions/android-apk
         with:
           version: ${{ needs.plan.outputs.version }}
+          supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
+          supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
+          tmdb-token: ${{ secrets.TUTIO_TMDB_TOKEN }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-apk-unsigned
+          path: ${{ steps.build.outputs.apk }}
+          if-no-files-found: error
+          # Long enough to re-run a failed signing job.
+          retention-days: 7
+
+  android-sign:
+    name: Sign the Android APK
+    permissions:
+      contents: write
+    needs: [plan, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Only what the signing action, the size check and the feed read: no build code.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.node-version
+            /.github/actions/android-sign/
+            /scripts/
+            /Cargo.toml
+            /package.json
+            /packages/ui/package.json
+            /apps/desktop/package.json
+            /apps/android/package.json
+            /apps/android/src-tauri/tauri.conf.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-apk-unsigned
+          path: ${{ runner.temp }}/unsigned
+      # Signs, then checks the pinned certificate (APK_CERT_SHA256 in the action), 16 KB
+      # alignment and the 25 MB limit.
+      - uses: ./.github/actions/android-sign
+        with:
+          apk: ${{ runner.temp }}/unsigned/Tutio_${{ needs.plan.outputs.version }}_arm64.apk
+          out: Tutio_${{ needs.plan.outputs.version }}_arm64.apk
           keystore-b64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
-          supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
-          supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
+      # The feed announces the root package.json's version.
+      - run: node scripts/set-version.mjs "${{ needs.plan.outputs.version }}"
       - name: Upload APK and feed
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
-          APK: ${{ steps.build.outputs.apk }}
+          APK: Tutio_${{ needs.plan.outputs.version }}_arm64.apk
         run: |
-          if [ "${{ steps.build.outputs.signed }}" != "true" ]; then echo "::error::APK is not signed (ANDROID_KEYSTORE_B64 secret missing?)"; exit 1; fi
-          apksigner="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)"
-          # "Signer #1 certificate SHA-256 digest: …" in older build-tools, "V2 Signer: certificate
-          # SHA-256 digest: …" in newer ones: the first signer's line either way.
-          cert="$("$apksigner" verify --print-certs "$APK" | sed -n 's/^.*[Ss]igner.*certificate SHA-256 digest: //p' | head -n 1)"
-          if [ "$cert" != "$APK_CERT_SHA256" ]; then
-            echo "::error::APK signed with another certificate ($cert): installed apps would refuse it."
-            exit 1
-          fi
           node scripts/android-feed.mjs "$APK" latest-android.json \
             "https://github.com/${{ github.repository }}/releases/download/$TAG/$APK"
-          gh release upload "$TAG" "$APK" latest-android.json --clobber
+          gh release upload "$TAG" -R "${{ github.repository }}" "$APK" latest-android.json --clobber
 
   publish:
     permissions:
       contents: write
-    needs: [plan, windows, android]
+    # The *-sign jobs upload the apps; the builds are listed too so a failed one also stops this.
+    needs: [plan, windows, windows-sign, android, android-sign]
     # Runs when every app that was meant to ship built (skipped jobs are fine, failed ones are not).
     if: >-
       always() && needs.plan.outputs.any == 'true'
       && needs.plan.result == 'success'
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Carry over the feeds of apps that did not ship, then publish
         env:

@@ -3,6 +3,7 @@
 
 use tauri::{AppHandle, Manager};
 use tutio_core::Addon;
+use tutio_core::keys;
 
 use super::guards::web_url;
 use super::prefs::{PlayerPrefs, default_langs, player_prefs};
@@ -20,7 +21,7 @@ pub(super) enum SubsChoice {
 }
 
 fn subs_choice_key(profile: i64) -> String {
-    format!("subs.choice.{profile}")
+    keys::subs_choice(profile)
 }
 
 pub(super) fn subs_choice(state: &Shared<'_>) -> SubsChoice {
@@ -174,7 +175,7 @@ pub(super) async fn addon_subtitles(
         .store
         .lock()
         .unwrap()
-        .setting("language")
+        .setting(keys::LANGUAGE)
         .ok()
         .flatten()
         .unwrap_or_default();

@@ -19,5 +19,5 @@ tracing = "0.1.44"
 url = "2.5.9"
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync"] }
 wiremock = "0.6.5"

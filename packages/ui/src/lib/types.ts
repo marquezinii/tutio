@@ -46,6 +46,31 @@ export interface MetaPreview {
   releaseInfo?: string | null;
   imdbRating?: string | null;
   genres: string[];
+  /** TMDB's id, when the add-on sends it (Cinemeta does). */
+  moviedbId?: string | null;
+}
+
+/** A title's official name, synopsis, poster and logo in the app's language (TMDB). */
+export interface Localized {
+  name?: string | null;
+  description?: string | null;
+  poster?: string | null;
+  logo?: string | null;
+}
+
+/** A title's trailers from TMDB (YouTube video ids), best first. */
+export interface Trailers {
+  /** In the app's language (dubbed or subtitled). */
+  local: string[];
+  /** In English, for titles whose add-on sends none. */
+  other: string[];
+}
+
+/** One title to localize: its kind, id, and TMDB id when known. */
+export interface LocalizeItem {
+  kind: string;
+  id: string;
+  tmdbId?: string | null;
 }
 
 export interface Video {
@@ -143,7 +168,7 @@ export interface Profile {
   position: number;
 }
 
-export interface WatchedItem {
+export interface SeenMark {
   itemId: string;
   metaId: string;
   metaType: string;
@@ -207,6 +232,13 @@ export interface PlayerPrefs {
 }
 
 /** A ranked stream from automatic mode. */
+/** The link the previous episode played from: the next one prefers the same release. */
+export interface Binge {
+  addonUrl: string;
+  bingeGroup?: string | null;
+  infoHash?: string | null;
+}
+
 export interface Candidate {
   stream: Stream;
   addonUrl: string;
@@ -218,9 +250,9 @@ export interface Candidate {
 export interface AddonsAccess {
   editable: boolean;
   locked: boolean;
-  isOwner: boolean;
-  ownerName: string;
-  ownerId: number | null;
+  isMain: boolean;
+  mainName: string;
+  mainId: number | null;
 }
 
 export interface HomePrefs {

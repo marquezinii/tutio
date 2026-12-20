@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::store::{LibraryItem, ProfileData, Progress, WatchedItem};
+use crate::store::{LibraryItem, ProfileData, Progress, SeenMark};
 
 /// One person's data from another app, ready to merge.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -276,7 +276,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
                 });
             }
             if completed {
-                data.watched.push(WatchedItem {
+                data.watched.push(SeenMark {
                     item_id: video_id,
                     meta_id,
                     meta_type,
@@ -292,7 +292,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
         for w in &marks {
             let Some(id) = s(w, &["id"]) else { continue };
             let kind = s(w, &["type"]).unwrap_or_else(|| "movie".into());
-            data.watched.push(WatchedItem {
+            data.watched.push(SeenMark {
                 meta_id: meta_id_of(&id, &kind),
                 name: s(w, &["name"]).unwrap_or_else(|| id.clone()),
                 marked_at: n(w, "markedAtEpochMs")
@@ -458,7 +458,7 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let flagged = n(state, "flaggedWatched").unwrap_or(0.0) > 0.0;
         let times = n(state, "timesWatched").unwrap_or(0.0) > 0.0;
         if kind == "movie" && (flagged || times) {
-            data.watched.push(WatchedItem {
+            data.watched.push(SeenMark {
                 item_id: id.clone(),
                 meta_id: id,
                 meta_type: kind,
@@ -470,25 +470,7 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
     ImportedProfile { data, addon_urls }
 }
 
-/// Parse `YYYY-MM-DDTHH:MM:SS[.fff]Z` into Unix seconds (UTC only; enough for API timestamps).
-pub fn iso8601_secs(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    if b.len() < 19 {
-        return None;
-    }
-    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
-    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-    let (h, mi, se) = (num(11..13)?, num(14..16)?, num(17..19)?);
-    // Days from civil (Howard Hinnant's algorithm).
-    let y2 = if mo <= 2 { y - 1 } else { y };
-    let era = y2.div_euclid(400);
-    let yoe = y2 - era * 400;
-    let mp = (mo + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + h * 3600 + mi * 60 + se)
-}
+pub use crate::clock::iso8601_secs;
 
 #[cfg(test)]
 mod tests {
@@ -606,12 +588,5 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         // Watched marks hold whether the item stayed in the library or not.
         let seen: Vec<_> = p.data.watched.iter().map(|w| w.item_id.as_str()).collect();
         assert_eq!(seen, ["tt3", "tt5"]);
-    }
-
-    #[test]
-    fn iso_timestamps() {
-        assert_eq!(iso8601_secs("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(iso8601_secs("2000-03-01T00:00:00.000Z"), Some(951_868_800));
-        assert_eq!(iso8601_secs("nope"), None);
     }
 }

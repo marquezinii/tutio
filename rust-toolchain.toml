@@ -1,0 +1,7 @@
+# The Rust every build and check uses, here and in CI (rustup reads this file). Dependabot moves
+# it weekly like any other pin; a bump runs every Rust job before it lands on `dev`.
+# Android targets are added where they're needed (CI's APK action, apps/android/README.md).
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

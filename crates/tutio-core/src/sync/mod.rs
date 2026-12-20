@@ -7,7 +7,7 @@
 //! 2. **Push** rows marked `dirty` locally (plus deletion tombstones) as batched upserts.
 //! 3. Clear `dirty` only on rows that did not change while the push was in flight.
 //!
-//! Stream links (which can carry personal tokens) never leave the device.
+//! Sources (whose addresses can carry personal tokens) never leave the device.
 
 mod account;
 mod apply;
@@ -18,27 +18,22 @@ mod wire;
 
 pub use auth::SignUp;
 pub use wire::{
-    ACCOUNT_PREFIX, AddonChanges, AddonRow, Cloud, LibraryRow, OWNER_KEY, Outbox, ProfileRow,
-    ProgressRow, Session, SettingRow, SyncReport, WatchedRow,
+    ACCOUNT_PREFIX, AddonChanges, AddonRow, Cloud, LibraryRow, Outbox, ProfileRow, ProgressRow,
+    Session, SettingRow, SyncReport, WatchedRow,
 };
 
 use std::collections::HashSet;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
 use rusqlite::OptionalExtension;
 
+pub(crate) use crate::clock::now;
 use crate::error::{Error, Result};
+use crate::keys;
 use crate::store::Store;
 /// How long deletion markers are kept, here and on the server.
 const TOMBSTONE_DAYS: i64 = 180;
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default()
-}
 
 impl Store {
     #[cfg(test)]
@@ -50,14 +45,6 @@ impl Store {
                 [profile_id],
                 |r| r.get(0),
             )
-            .optional()?)
-    }
-
-    fn id_of(&self, uid: &str) -> Result<Option<i64>> {
-        Ok(self
-            .conn
-            .prepare_cached("SELECT id FROM profiles WHERE uid = ?1")?
-            .query_row([uid], |r| r.get(0))
             .optional()?)
     }
 
@@ -107,35 +94,17 @@ fn misspelled_live(rows: &[AddonRow]) -> impl Iterator<Item = &str> {
 }
 
 fn cursor_key(user: &str, table: &str) -> String {
-    format!("sync.cursor.{user}.{table}")
+    keys::cursor(user, table)
 }
 
 /// Add-ons installed on another device that this one still has to fetch. Kept on the device
 /// (written with the cursor that moved past them), so a failed install or push retries on the
 /// next sync instead of depending on the pull overlap.
 fn pending_key(user: &str) -> String {
-    format!("sync.pending_addons.{user}")
+    keys::pending_addons(user)
 }
 
 impl Store {
-    /// The main profile: the account's choice when this device has that profile, else the
-    /// first one (lowest position, then oldest), which is also what a new account records.
-    pub fn owner_profile_id(&self) -> Result<Option<i64>> {
-        if let Some(uid) = self.setting(OWNER_KEY)?
-            && let Some(id) = self.id_of(&uid)?
-        {
-            return Ok(Some(id));
-        }
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT id FROM profiles ORDER BY position, id LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?)
-    }
-
     /// Land one pull: every table, the cursors and the "joined" mark, in one transaction (it
     /// lands whole or not at all, and SQLite writes it in one go instead of once per row).
     pub fn apply_pull(
@@ -167,13 +136,13 @@ impl Store {
         pulled += self.apply_progress(&rows.progress)?;
         pulled += self.apply_watched(&rows.watched)?;
         pulled += self.apply_settings(&rows.settings)?;
-        self.settle_owner()?;
+        self.settle_main_profile()?;
         for (table, c) in TABLES.iter().zip(cursors) {
             if let Some(c) = c {
                 self.set_setting(&cursor_key(user_id, table), c)?;
             }
         }
-        self.set_setting(&format!("sync.joined.{user_id}"), "1")?;
+        self.set_setting(&keys::joined(user_id), "1")?;
         tx.commit()?;
         Ok(pulled)
     }
@@ -181,22 +150,14 @@ impl Store {
     /// After a pull: give the account a main profile when it has none yet, or when its
     /// profile was deleted. Chosen from synced data only (position, then uid), so two devices
     /// doing this at once write the same answer.
-    fn settle_owner(&self) -> Result<()> {
-        if let Some(uid) = self.setting(OWNER_KEY)?
+    fn settle_main_profile(&self) -> Result<()> {
+        if let Some(uid) = self.setting(keys::MAIN_PROFILE)?
             && self.id_of(&uid)?.is_some()
         {
             return Ok(());
         }
-        let first: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT uid FROM profiles ORDER BY position, uid LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(uid) = first {
-            self.set_setting(OWNER_KEY, &uid)?;
+        if let Some(uid) = self.first_profile_uid()? {
+            self.set_setting(keys::MAIN_PROFILE, &uid)?;
         }
         Ok(())
     }
@@ -231,7 +192,7 @@ impl Store {
         let keys = TABLES
             .iter()
             .map(|t| cursor_key(user_id, t))
-            .chain([format!("sync.joined.{user_id}"), pending_key(user_id)]);
+            .chain([keys::joined(user_id), pending_key(user_id)]);
         for key in keys {
             tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
         }
@@ -316,7 +277,7 @@ pub async fn sync_once(
     // The first sync of this device with this account: recorded once it succeeds, not read
     // off the cursor, which stays at the start while the account is still empty (and would
     // run the joining steps again on every sync).
-    let joined_key = format!("sync.joined.{}", session.user_id);
+    let joined_key = keys::joined(&session.user_id);
     // Devices that synced before this marker existed have a cursor past the start.
     let first_sync =
         store.lock().unwrap().setting(&joined_key)?.is_none() && cursor("profiles") == epoch;
@@ -382,12 +343,20 @@ pub async fn sync_once(
     };
     let mut done = Outbox::default();
     let mut failure = None;
+    // Deletions go up first, in batches of their own: they free room, so a table over its
+    // cap (its new rows refused) can still shrink. Behind the refused new rows they never
+    // left, and the table stayed full for good.
     macro_rules! push {
         ($field:ident, $table:literal) => {
-            match cloud.push(http, session, $table, &out.$field).await {
-                Ok(()) => done.$field = out.$field.clone(),
-                Err(e) => {
-                    failure.get_or_insert(e);
+            let (gone, live): (Vec<_>, Vec<_>) =
+                out.$field.iter().cloned().partition(|r| r.deleted);
+            for rows in [gone, live] {
+                match cloud.push(http, session, $table, &rows).await {
+                    Ok(()) => done.$field.extend(rows),
+                    Err(e) => {
+                        failure.get_or_insert(e);
+                        break;
+                    }
                 }
             }
         };
@@ -406,7 +375,13 @@ pub async fn sync_once(
     push!(library, "library");
     push!(progress, "progress");
     push!(watched, "watched");
-    push!(settings, "settings");
+    // Settings are never deleted, only changed.
+    match cloud.push(http, session, "settings", &out.settings).await {
+        Ok(()) => done.settings = out.settings.clone(),
+        Err(e) => {
+            failure.get_or_insert(e);
+        }
+    }
     report.pushed = done.len();
     let st = store.lock().unwrap();
     st.mark_pushed(&done)?;
@@ -425,7 +400,7 @@ pub async fn sync_once(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{DEFAULT_PROFILE, Progress};
+    use crate::store::{Progress, SEEDED_PROFILE};
     pub(super) fn progress(video: &str, pos: f64, at: i64) -> Progress {
         Progress {
             video_id: video.into(),
@@ -458,7 +433,7 @@ mod tests {
     fn an_empty_pull_applies_quickly_on_a_big_store() {
         let s = Store::open_in_memory().unwrap();
         for i in 0..19_000 {
-            s.add_to_library(DEFAULT_PROFILE, &format!("tt{i:07}"), "movie", "Film", None)
+            s.add_to_library(SEEDED_PROFILE, &format!("tt{i:07}"), "movie", "Film", None)
                 .unwrap();
         }
         let out = s.outbox().unwrap();
@@ -481,7 +456,7 @@ mod tests {
     fn echoed_rows_apply_quickly_on_a_big_store() {
         let s = Store::open_in_memory().unwrap();
         for i in 0..19_000 {
-            s.add_to_library(DEFAULT_PROFILE, &format!("tt{i:07}"), "movie", "Film", None)
+            s.add_to_library(SEEDED_PROFILE, &format!("tt{i:07}"), "movie", "Film", None)
                 .unwrap();
         }
         let out = s.outbox().unwrap();
@@ -538,9 +513,9 @@ mod tests {
         let a = Store::open_in_memory().unwrap();
         a.create_profile("Ana", "#8CA0C8", None).unwrap();
         a.create_profile("Leo", "#8CA0C8", None).unwrap();
-        a.settle_owner().unwrap();
-        let owner = a.setting(OWNER_KEY).unwrap().unwrap();
-        assert_eq!(owner, a.uid_for_test(DEFAULT_PROFILE));
+        a.settle_main_profile().unwrap();
+        let owner = a.setting(keys::MAIN_PROFILE).unwrap().unwrap();
+        assert_eq!(owner, a.uid_for_test(SEEDED_PROFILE));
 
         // Device B gets the same profiles in another order, so its local ids differ.
         let b = Store::open_in_memory().unwrap();
@@ -548,8 +523,8 @@ mod tests {
         rows.reverse();
         b.apply_profiles(&rows).unwrap();
         b.apply_settings(&a.outbox().unwrap().settings).unwrap();
-        b.settle_owner().unwrap();
-        let on_b = b.owner_profile_id().unwrap().unwrap();
+        b.settle_main_profile().unwrap();
+        let on_b = b.main_profile_id().unwrap().unwrap();
         assert_eq!(b.uid_for_test(on_b), owner);
         assert_ne!(
             on_b,
@@ -558,14 +533,44 @@ mod tests {
     }
 
     #[test]
+    fn the_main_profile_stays_when_the_account_first_records_it() {
+        // A restored backup can leave two profiles at the same position.
+        let s = Store::open_in_memory().unwrap();
+        let leo = s.create_profile("Leo", "#8CA0C8", None).unwrap().id;
+        for id in [SEEDED_PROFILE, leo] {
+            s.restore_profile_look(
+                id,
+                &crate::store::ProfileData {
+                    position: Some(0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let before = s.main_profile_id().unwrap().unwrap();
+        let first_uid = [SEEDED_PROFILE, leo]
+            .map(|id| s.uid_for_test(id))
+            .into_iter()
+            .min()
+            .unwrap();
+        assert_eq!(
+            s.uid_for_test(before),
+            first_uid,
+            "ties go to the lower uid"
+        );
+        s.settle_main_profile().unwrap();
+        assert_eq!(s.main_profile_id().unwrap(), Some(before));
+    }
+
+    #[test]
     fn after_deleting_the_account_another_one_gets_no_more_profiles_than_it_has_room_for() {
         // This device synced 3 profiles to account X.
         let st = Store::open_in_memory().unwrap();
         st.create_profile("L1", "#8CA0C8", None).unwrap();
         st.create_profile("L2", "#8CA0C8", None).unwrap();
-        st.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "One", None)
+        st.add_to_library(SEEDED_PROFILE, "tt1", "movie", "One", None)
             .unwrap();
-        st.remove_from_library(DEFAULT_PROFILE, "tt1").unwrap();
+        st.remove_from_library(SEEDED_PROFILE, "tt1").unwrap();
         st.mark_pushed(&st.outbox().unwrap()).unwrap();
         st.set_setting(&cursor_key("x", "library"), "2026-12-17T10:00:00+00:00")
             .unwrap();
@@ -636,7 +641,7 @@ mod tests {
         st.mark_pushed(&st.outbox().unwrap()).unwrap();
         st.set_setting("sync.joined.u", "1").unwrap();
         let new = st.create_profile("New", "#8CA0C8", None).unwrap();
-        st.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "Known", None)
+        st.add_to_library(SEEDED_PROFILE, "tt1", "movie", "Known", None)
             .unwrap();
         st.add_to_library(new.id, "tt2", "movie", "Waits", None)
             .unwrap();

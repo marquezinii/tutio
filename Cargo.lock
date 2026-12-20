@@ -5788,6 +5788,8 @@ name = "tutio-desktop"
 version = "1.1026892.2026"
 dependencies = [
  "anyhow",
+ "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "tauri",
@@ -5798,6 +5800,8 @@ dependencies = [
  "tracing",
  "tutio-player",
  "tutio-shell",
+ "windows",
+ "wiremock",
 ]
 
 [[package]]

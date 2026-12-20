@@ -4,12 +4,13 @@ use serde::Deserialize;
 
 use super::subtitles::{SubsChoice, base_lang, dubbed_hint, sub_langs_for, subs_choice};
 use crate::state::Shared;
+use tutio_core::keys;
 /// Player preferences saved by the settings screen (JSON under the `player` key).
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct PlayerPrefs {
     #[serde(deserialize_with = "lenient")]
-    audio_langs: Option<String>,
+    pub(crate) audio_langs: Option<String>,
     #[serde(deserialize_with = "lenient")]
     pub(super) sub_langs: Option<String>,
     /// Start every title with subtitles off (the person can still turn them on).
@@ -73,7 +74,7 @@ pub(crate) fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
         .store
         .lock()
         .unwrap()
-        .setting("player")
+        .setting(keys::PLAYER)
         .ok()
         .flatten()
         .map(|v| parse_player_prefs(&v))
@@ -107,7 +108,7 @@ pub(super) fn apply_player_prefs(
         .store
         .lock()
         .unwrap()
-        .setting("language")
+        .setting(keys::LANGUAGE)
         .ok()
         .flatten()
         .unwrap_or_default();

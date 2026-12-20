@@ -5,6 +5,7 @@ use rusqlite::params;
 
 use super::ProfileRow;
 use crate::error::Result;
+use crate::keys;
 use crate::store::Store;
 impl Store {
     /// Mark everything as changed so a freshly signed-in device uploads its whole state.
@@ -22,8 +23,8 @@ impl Store {
         }
         self.conn.execute(
             "UPDATE settings SET dirty = 1, updated_at = MAX(updated_at, 1)
-             WHERE key LIKE 'account.%'",
-            [],
+             WHERE key LIKE ?1 || '%'",
+            [keys::ACCOUNT_PREFIX],
         )?;
         Ok(())
     }
@@ -37,7 +38,7 @@ impl Store {
         }
         let id = profiles[0].id;
         let mut used = 0i64;
-        for table in ["library", "progress", "watched"] {
+        for table in crate::store::PER_PROFILE_TABLES {
             used += self.conn.query_row(
                 &format!("SELECT COUNT(*) FROM {table} WHERE profile_id = ?1"),
                 [id],
@@ -56,15 +57,29 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch(
             "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
-             DELETE FROM tombstones; DELETE FROM profiles;
-             DELETE FROM settings WHERE key LIKE 'sync.cursor.%' OR key LIKE 'sync.pending_addons.%'
-               OR key LIKE 'sync.joined.%' OR key LIKE 'account.%'
-               OR key LIKE 'subs.choice.%' OR key = 'active_profile';",
+             DELETE FROM tombstones; DELETE FROM profiles;",
+        )?;
+        tx.execute(
+            "DELETE FROM settings WHERE key LIKE ?1 || '%' OR key LIKE ?2 || '%'
+               OR key LIKE ?3 || '%' OR key LIKE ?4 || '%'
+               OR key LIKE ?5 || '%' OR key = ?6",
+            [
+                keys::CURSOR_PREFIX,
+                keys::PENDING_ADDONS_PREFIX,
+                keys::JOINED_PREFIX,
+                keys::ACCOUNT_PREFIX,
+                keys::SUBS_CHOICE_PREFIX,
+                keys::ACTIVE_PROFILE,
+            ],
         )?;
         tx.execute(
             "INSERT INTO profiles (id, name, color, position, created_at, updated_at)
-             VALUES (?1, ?2, '#8CA0C8', 0, strftime('%s','now'), strftime('%s','now'))",
-            rusqlite::params![crate::store::DEFAULT_PROFILE, default_name],
+             VALUES (?1, ?2, ?3, 0, strftime('%s','now'), strftime('%s','now'))",
+            rusqlite::params![
+                crate::store::SEEDED_PROFILE,
+                default_name,
+                crate::store::PROFILE_COLOR
+            ],
         )?;
         let keep = keep_addons
             .iter()
@@ -89,7 +104,7 @@ impl Store {
             }
             let Some(target) = live
                 .iter()
-                .find(|r| r.name.trim().eq_ignore_ascii_case(local.name.trim()))
+                .find(|r| crate::store::same_profile_name(&r.name, &local.name))
             else {
                 continue;
             };
@@ -152,7 +167,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::DEFAULT_PROFILE;
+    use crate::store::SEEDED_PROFILE;
     use crate::sync::tests::progress;
     #[test]
     fn signing_out_forgets_the_account_but_keeps_stock_addons() {
@@ -160,7 +175,7 @@ mod tests {
         let kids = s.create_profile("Kids", "#fff", None).unwrap();
         s.save_progress(kids.id, &progress("tt1:1:1", 30.0, 100))
             .unwrap();
-        s.add_to_library(DEFAULT_PROFILE, "tt9", "movie", "Nine", None)
+        s.add_to_library(SEEDED_PROFILE, "tt9", "movie", "Nine", None)
             .unwrap();
         s.set_setting("sync.cursor.user1.profiles", "2026-01-01T00:00:00Z")
             .unwrap();
@@ -185,13 +200,13 @@ mod tests {
         assert_eq!(profiles.len(), 1);
         assert_eq!(
             (profiles[0].id, profiles[0].name.as_str()),
-            (DEFAULT_PROFILE, "Me")
+            (SEEDED_PROFILE, "Me")
         );
         assert!(
             s.is_pristine().unwrap(),
             "the next account adopts its own profiles"
         );
-        assert!(s.library(DEFAULT_PROFILE).unwrap().is_empty());
+        assert!(s.library(SEEDED_PROFILE).unwrap().is_empty());
         assert!(s.progress(kids.id, "tt1:1:1").unwrap().is_none());
         let urls: Vec<String> = s
             .addons()
@@ -219,7 +234,7 @@ mod tests {
         // account's "Ana".
         let account = Store::open_in_memory().unwrap();
         account
-            .update_profile(DEFAULT_PROFILE, "Ana", "#8CA0C8", None)
+            .update_profile(SEEDED_PROFILE, "Ana", "#8CA0C8", None)
             .unwrap();
         for n in ["B1", "B2", "B3", "B4"] {
             account.create_profile(n, "#8CA0C8", None).unwrap();
@@ -228,10 +243,10 @@ mod tests {
 
         let device = Store::open_in_memory().unwrap();
         device
-            .update_profile(DEFAULT_PROFILE, "ana", "#8CA0C8", None)
+            .update_profile(SEEDED_PROFILE, "ana", "#8CA0C8", None)
             .unwrap();
         device
-            .add_to_library(DEFAULT_PROFILE, "tt1", "movie", "Kept", None)
+            .add_to_library(SEEDED_PROFILE, "tt1", "movie", "Kept", None)
             .unwrap();
         for n in ["L1", "L2", "L3", "L4", "L5"] {
             device.create_profile(n, "#8CA0C8", None).unwrap();

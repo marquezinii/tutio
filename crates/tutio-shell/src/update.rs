@@ -1,7 +1,9 @@
 //! Silent self-updates, the part every app shares: when to look, what to tell Settings, and
-//! when a ready update may install. Nobody is asked or shown a thing: a newer build is found,
-//! downloaded and checked in the background, and installs at a moment nobody is using Tutio
-//! (on the desktop when it closes, on Android when it goes to the background).
+//! when a ready update may install. A newer build is found, downloaded and checked in the
+//! background, and installs at a moment nobody is using Tutio (on the desktop when it closes,
+//! on Android when it goes to the background). Only when Android won't let it install without
+//! the person (older Android, the install switch off) does Tutio say so: a notification when
+//! the app is left, and after a few days a small notice on the home page.
 //!
 //! Each app brings the platform half as an [`Updater`]: where the feed is, how a package is
 //! verified and kept, and how it gets installed.
@@ -9,7 +11,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use crate::player::BoxFuture;
@@ -21,6 +23,9 @@ pub const RECHECK: Duration = Duration::from_secs(6 * 3600);
 /// After a failure (offline, feed down) the next try comes sooner, doubling up to `RECHECK`.
 pub const RETRY: Duration = Duration::from_secs(15 * 60);
 
+/// How long "Install now" waits for a look that is running.
+const APPLY_WAIT: Duration = Duration::from_secs(15);
+
 /// Reports `(downloaded, total)` bytes while a package downloads.
 pub type Progress<'a> = &'a (dyn Fn(u64, Option<u64>) + Send + Sync);
 
@@ -29,6 +34,12 @@ pub trait Updater: Send + Sync + 'static {
     /// At launch, before the first look: pick up what an earlier run left (a package ready to
     /// install). Returns a problem to show (an install that didn't go through), if any.
     fn start<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
+    /// After [`Updater::start`]: the version an earlier run left ready to install, so Settings
+    /// shows it (and its button) before the first look, even offline.
+    fn restored<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
         Box::pin(async { None })
     }
 
@@ -42,11 +53,22 @@ pub trait Updater: Send + Sync + 'static {
         progress: Progress<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Option<String>>>;
 
-    /// Why a ready update can't install by itself, if something stops it: Android's
-    /// `permission` (Tutio may not install apps), `confirm` (the system wants a tap) or
-    /// `retry` (quiet installs kept failing: the person can try from Settings).
-    fn blocked<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
+    /// What the platform holds right now: the version staged to install and what stops it
+    /// installing by itself. `None` when it can't say (the status stays as it is).
+    fn staged<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<Staged>> {
         Box::pin(async { None })
+    }
+
+    /// The page sent the person somewhere on purpose (a link, a file picker, an email with a
+    /// code): no quiet install for `ms` milliseconds, even if they stay away (0 lets go).
+    fn hold<'a>(&'a self, _app: &'a AppHandle, _ms: u64) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    /// The page hands over the update notification's texts in the app's language, and learns
+    /// whether the person opened Tutio from that notification (Android).
+    fn notice<'a>(&'a self, _app: &'a AppHandle, _texts: NoticeTexts) -> BoxFuture<'a, Notice> {
+        Box::pin(async { Notice::default() })
     }
 
     /// The person asked for the ready update now (Settings). May not return: the app
@@ -56,6 +78,54 @@ pub trait Updater: Send + Sync + 'static {
     /// Tutio is closing; this runs last, after sync and cleanup. The desktop installs here.
     /// May not return.
     fn on_exit(&self, _app: &AppHandle) {}
+}
+
+/// What the platform has staged (see [`Updater::staged`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Staged {
+    /// The version that installs (`None`: nothing staged; an update went in, or was dropped).
+    pub ready: Option<String>,
+    /// Why it can't install by itself, if something stops it. Android's: `permission` (Tutio
+    /// may not install apps; `autoblocker` when Samsung's Auto Blocker is likely why,
+    /// `restricted` when a device policy forbids it), `confirm` (the system wants a tap),
+    /// `retry` (quiet installs kept failing: the person can try from Settings), `space` (the
+    /// phone is full), `incompatible` (this copy was signed by another key), `device` (this
+    /// phone can't take the build) or `unverified` (Android's developer verification blocked
+    /// it).
+    pub blocked: Option<String>,
+}
+
+/// The update notification's words, in the app's language (Android posts it while the page
+/// may not be running, so the page hands them over beforehand).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoticeTexts {
+    /// The notification channel's name in Android's settings.
+    pub channel: String,
+    pub title: String,
+    /// Body when a tap on Android's own screen installs it.
+    pub install: String,
+    /// Body when Tutio first needs the "install unknown apps" switch.
+    pub allow: String,
+    /// Android 10+, after an install the person started: "Tutio was updated" ...
+    #[serde(default)]
+    pub updated: String,
+    /// ... "tap to open it" (Android won't let the app reopen itself).
+    #[serde(default)]
+    pub open: String,
+}
+
+/// What Android says back about the update notification.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Notice {
+    /// The person opened Tutio from the notification: install now.
+    pub requested: bool,
+    /// Unix milliseconds since the update has been waiting for the person ...
+    pub waiting_since: Option<i64>,
+    /// ... and the version that waits (a newer one staged since starts its own count).
+    #[serde(default)]
+    pub waiting_version: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -80,7 +150,7 @@ pub struct UpdateStatus {
     pub up_to_date: bool,
     /// Why the last look failed (an error code the page translates), if it did.
     pub error: Option<String>,
-    /// What stops `ready` from installing by itself (see [`Updater::blocked`]).
+    /// What stops `ready` from installing by itself (see [`Staged::blocked`]).
     pub blocked: Option<String>,
     /// Unix seconds of the last finished look.
     pub checked_at: Option<i64>,
@@ -150,12 +220,29 @@ impl Tracker {
         });
     }
 
+    /// A version an earlier run left ready; a look that already ran knows better.
+    fn restore(&self, version: String) {
+        self.edit(|s| {
+            if s.checked_at.is_none() && s.ready.is_none() {
+                s.ready = Some(version);
+                s.up_to_date = false;
+            }
+        });
+    }
+
     fn set_error(&self, error: Option<String>) {
         self.edit(|s| s.error = error);
     }
 
-    fn set_blocked(&self, blocked: Option<String>) {
-        self.edit(|s| s.blocked = s.ready.as_ref().and(blocked));
+    /// The platform's word on what is staged wins: what it no longer holds won't install.
+    fn sync(&self, staged: Staged) {
+        self.edit(|s| {
+            if staged.ready.is_some() {
+                s.up_to_date = false;
+            }
+            s.ready = staged.ready;
+            s.blocked = s.ready.as_ref().and(staged.blocked);
+        });
     }
 }
 
@@ -214,7 +301,7 @@ impl Updates {
             tracing::info!(%version, "update ready, installs at the next quiet moment");
         }
         self.tracker.finish(&result, now());
-        self.refresh_blocked(app).await;
+        self.refresh(app).await;
         self.status()
     }
 
@@ -224,17 +311,38 @@ impl Updates {
         let _running = self.tracker.running.lock().await;
         let problem = updater.start(app).await;
         self.tracker.set_error(problem);
+        if let Some(version) = updater.restored(app).await {
+            self.tracker.restore(version);
+        }
+        if let Some(staged) = updater.staged(app).await {
+            self.tracker.sync(staged);
+        }
     }
 
-    /// Asks the platform again what stops the ready update (the person may have just
-    /// allowed installs in Android's settings).
-    pub async fn refresh_blocked(&self, app: &AppHandle) {
+    /// Asks the platform again what is staged and what stops it (the person may have just
+    /// allowed installs in Android's settings, or the update went in some other way). Not
+    /// while a look runs: it is about to stage something else.
+    pub async fn refresh(&self, app: &AppHandle) {
         let Some(updater) = &self.updater else { return };
-        if self.tracker.status().ready.is_none() {
+        if self.tracker.status().busy.is_some() {
             return;
         }
-        let blocked = updater.blocked(app).await;
-        self.tracker.set_blocked(blocked);
+        if let Some(staged) = updater.staged(app).await {
+            self.tracker.sync(staged);
+        }
+    }
+
+    pub async fn hold(&self, app: &AppHandle, ms: u64) {
+        if let Some(updater) = &self.updater {
+            updater.hold(app, ms).await;
+        }
+    }
+
+    pub async fn notice(&self, app: &AppHandle, texts: NoticeTexts) -> Notice {
+        match &self.updater {
+            Some(updater) => updater.notice(app, texts).await,
+            None => Notice::default(),
+        }
     }
 
     pub async fn apply(&self, app: &AppHandle) -> anyhow::Result<()> {
@@ -245,8 +353,12 @@ impl Updates {
         if self.tracker.status().ready.is_none() {
             anyhow::bail!("no_pending_update");
         }
-        // Not while a look runs: it could be replacing the package being installed.
-        let _running = self.tracker.running.lock().await;
+        // Not while a look runs: it could be replacing the package being installed. A look
+        // that is downloading a newer build can take minutes: say so instead of waiting.
+        let Ok(_running) = tokio::time::timeout(APPLY_WAIT, self.tracker.running.lock()).await
+        else {
+            anyhow::bail!("update_busy");
+        };
         let result = updater.apply(app).await;
         // Still here on Android (installs in the background), or the install didn't start.
         crate::resume_after_wind_down();
@@ -311,7 +423,10 @@ mod tests {
         assert!(!s.up_to_date && s.busy.is_none() && s.error.is_none());
         assert_eq!(s.checked_at, Some(10));
 
-        t.set_blocked(Some("permission".into()));
+        t.sync(Staged {
+            ready: Some("1.5.2026".into()),
+            blocked: Some("permission".into()),
+        });
         t.begin();
         t.finish(&Err(anyhow::anyhow!("update_download")), 20);
         let s = t.status();
@@ -324,7 +439,10 @@ mod tests {
     fn up_to_date_clears_what_was_ready() {
         let t = Tracker::supported();
         t.finish(&Ok(Some("1.5.2026".into())), 1);
-        t.set_blocked(Some("confirm".into()));
+        t.sync(Staged {
+            ready: Some("1.5.2026".into()),
+            blocked: Some("confirm".into()),
+        });
         t.finish(&Ok(None), 2);
         let s = t.status();
         assert!(s.up_to_date);
@@ -332,10 +450,53 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_update_shows_until_a_look_knows_better() {
+        let t = Tracker::supported();
+        t.restore("1.2.2026".into());
+        assert_eq!(t.status().ready.as_deref(), Some("1.2.2026"));
+        t.finish(&Ok(None), 1);
+        assert_eq!(t.status().ready, None);
+        // A look already ran: its answer stands.
+        t.restore("1.2.2026".into());
+        assert_eq!(t.status().ready, None);
+    }
+
+    #[test]
     fn nothing_is_blocked_without_a_ready_update() {
         let t = Tracker::supported();
-        t.set_blocked(Some("permission".into()));
+        t.sync(Staged {
+            ready: None,
+            blocked: Some("permission".into()),
+        });
         assert_eq!(t.status().blocked, None);
+    }
+
+    #[test]
+    fn what_the_platform_no_longer_holds_is_not_ready() {
+        // A failed look keeps `ready`; the platform then says nothing is staged (its file is
+        // gone, or the update went in another way): Settings must not offer it any more.
+        let t = Tracker::supported();
+        t.finish(&Ok(Some("1.5.2026".into())), 1);
+        t.finish(&Err(anyhow::anyhow!("update_mismatch")), 2);
+        assert_eq!(t.status().ready.as_deref(), Some("1.5.2026"));
+        t.sync(Staged::default());
+        let s = t.status();
+        assert_eq!((s.ready, s.blocked), (None, None));
+        assert_eq!(s.error.as_deref(), Some("update_mismatch"));
+    }
+
+    #[test]
+    fn the_platform_names_what_is_staged() {
+        let t = Tracker::supported();
+        t.finish(&Ok(None), 1);
+        t.sync(Staged {
+            ready: Some("1.6.2026".into()),
+            blocked: Some("confirm".into()),
+        });
+        let s = t.status();
+        assert_eq!(s.ready.as_deref(), Some("1.6.2026"));
+        assert_eq!(s.blocked.as_deref(), Some("confirm"));
+        assert!(!s.up_to_date);
     }
 
     #[test]

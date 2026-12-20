@@ -4,6 +4,19 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{Store, now};
 use crate::error::Result;
+
+/// An addon's record halves in a month without new attempts.
+const ADDON_HALF_LIFE: i64 = 30 * 24 * 3600;
+/// A link's record halves in three days: a torrent with no peers tonight may have some next
+/// week, and a debrid service that was down comes back.
+const SOURCE_HALF_LIFE: i64 = 3 * 24 * 3600;
+
+/// How much of a record `age_secs` old still counts (1 when new, ½ after `half_life`).
+/// A clock moved back counts as new.
+fn faded(age_secs: i64, half_life: i64) -> f64 {
+    0.5f64.powf(age_secs.max(0) as f64 / half_life as f64)
+}
+
 impl Store {
     // ---- response cache -----------------------------------------------------
 
@@ -28,53 +41,152 @@ impl Store {
         Ok(())
     }
 
-    /// Drop cache entries older than `max_age_secs` (called at startup).
-    /// Per-addon playback history used to rank sources.
-    pub fn source_stats(
-        &self,
-    ) -> Result<std::collections::HashMap<String, crate::autopick::AddonStat>> {
+    // ---- automatic source choice: what played here ----------------------------------
+
+    /// What this device remembers about addons and links, faded with time: an addon's record
+    /// halves every [`ADDON_HALF_LIFE`] without new attempts, a link's every [`SOURCE_HALF_LIFE`].
+    /// Without the fading, an addon that failed a few times and so is never tried first again
+    /// would never get the chance to show it works now.
+    pub fn source_history(&self) -> Result<crate::autopick::History> {
+        let now = now();
+        let mut history = crate::autopick::History::default();
         let mut stmt = self
             .conn
-            .prepare("SELECT addon, ok, fail, avg_ms FROM source_stats")?;
+            .prepare("SELECT addon, ok, fail, avg_ms, updated_at FROM source_stats")?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                crate::autopick::AddonStat {
-                    ok: r.get(1)?,
-                    fail: r.get(2)?,
-                    avg_ms: r.get(3)?,
-                },
+                r.get::<_, f64>(1)?,
+                r.get::<_, f64>(2)?,
+                r.get::<_, f64>(3)?,
+                r.get::<_, i64>(4)?,
             ))
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        for row in rows {
+            let (addon, ok, fail, avg_ms, at) = row?;
+            let k = faded(now - at, ADDON_HALF_LIFE);
+            history.addons.insert(
+                addon,
+                crate::autopick::AddonStat {
+                    ok: ok * k,
+                    fail: fail * k,
+                    avg_ms,
+                },
+            );
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT link, ok, fail, updated_at FROM link_stats")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, f64>(1)?,
+                r.get::<_, f64>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (link, ok, fail, at) = row?;
+            let k = faded(now - at, SOURCE_HALF_LIFE);
+            history.sources.insert(
+                link,
+                crate::autopick::SourceStat {
+                    ok: ok * k,
+                    fail: fail * k,
+                },
+            );
+        }
+        Ok(history)
     }
 
-    /// Record one attempt. Old results fade (x0.9 per attempt) so an addon that was broken
-    /// last month gets a fair chance again, and `avg_ms` is a moving average of time to picture.
-    pub fn record_source(&self, addon: &str, ok: bool, ms: u64) -> Result<()> {
+    /// Record one attempt for `addon` (an [`addon_key`](crate::autopick::addon_key)). The
+    /// counts it had are faded to now first (as [`Self::source_history`] reads them), then by
+    /// x0.9 per attempt, so an addon that was broken last month gets a fair chance again;
+    /// `avg_ms` is a moving average of time to picture.
+    pub fn record_addon_attempt(&self, addon: &str, ok: bool, ms: u64) -> Result<()> {
+        let now = now();
+        let old: Option<(f64, f64, f64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT ok, fail, avg_ms, updated_at FROM source_stats WHERE addon = ?1",
+                [addon],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let (ok_n, fail_n, avg_ms) = old
+            .map(|(o, f, avg, at)| {
+                let k = faded(now - at, ADDON_HALF_LIFE);
+                (o * k, f * k, avg)
+            })
+            .unwrap_or_default();
+        let (ok_n, fail_n) = if ok {
+            (ok_n * 0.9 + 1.0, fail_n * 0.9)
+        } else {
+            (ok_n * 0.9, fail_n * 0.9 + 1.0)
+        };
+        let avg_ms = match (ok && ms > 0, avg_ms > 0.0) {
+            (false, _) => avg_ms,
+            (true, false) => ms as f64,
+            (true, true) => avg_ms * 0.7 + ms as f64 * 0.3,
+        };
         self.conn.execute(
             "INSERT INTO source_stats (addon, ok, fail, avg_ms, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(addon) DO UPDATE SET
-               ok = ok * 0.9 + excluded.ok,
-               fail = fail * 0.9 + excluded.fail,
-               avg_ms = CASE WHEN excluded.avg_ms <= 0 THEN avg_ms
-                             WHEN avg_ms <= 0 THEN excluded.avg_ms
-                             ELSE avg_ms * 0.7 + excluded.avg_ms * 0.3 END,
+               ok = excluded.ok, fail = excluded.fail, avg_ms = excluded.avg_ms,
                updated_at = excluded.updated_at",
-            rusqlite::params![
-                addon,
-                if ok { 1.0 } else { 0.0 },
-                if ok { 0.0 } else { 1.0 },
-                if ok { ms as f64 } else { 0.0 },
-                now()
-            ],
+            params![addon, ok_n, fail_n, avg_ms, now],
         )?;
         Ok(())
     }
 
-    pub fn clear_source_stats(&self) -> Result<()> {
+    /// Record how one link (a [`source_key`](crate::autopick::source_key)) went. The counts it
+    /// had are faded to now first, so they stay comparable whenever they are read.
+    pub fn record_source_attempt(&self, link: &str, ok: bool) -> Result<()> {
+        if link.is_empty() {
+            return Ok(());
+        }
+        let now = now();
+        let old: Option<(f64, f64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT ok, fail, updated_at FROM link_stats WHERE link = ?1",
+                [link],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let (ok_n, fail_n) = old
+            .map(|(o, f, at)| {
+                let k = faded(now - at, SOURCE_HALF_LIFE);
+                (o * k, f * k)
+            })
+            .unwrap_or_default();
+        // A link that plays again is forgiven its old failures at once.
+        let (ok_n, fail_n) = if ok {
+            (ok_n + 1.0, fail_n * 0.25)
+        } else {
+            (ok_n, fail_n + 1.0)
+        };
+        self.conn.execute(
+            "INSERT INTO link_stats (link, ok, fail, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(link) DO UPDATE SET
+               ok = excluded.ok, fail = excluded.fail, updated_at = excluded.updated_at",
+            params![link, ok_n, fail_n, now],
+        )?;
+        Ok(())
+    }
+
+    /// Drop link records nobody played for `max_age_secs` (called at startup).
+    pub fn prune_source_records(&self, max_age_secs: i64) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM link_stats WHERE updated_at < ?1",
+            [now() - max_age_secs],
+        )?)
+    }
+
+    pub fn clear_source_history(&self) -> Result<()> {
         self.conn.execute("DELETE FROM source_stats", [])?;
+        self.conn.execute("DELETE FROM link_stats", [])?;
         Ok(())
     }
 
@@ -83,6 +195,7 @@ impl Store {
         Ok(self.conn.execute("DELETE FROM cache", [])?)
     }
 
+    /// Drop cache entries older than `max_age_secs` (called at startup).
     pub fn cache_prune(&self, max_age_secs: i64) -> Result<usize> {
         Ok(self.conn.execute(
             "DELETE FROM cache WHERE fetched_at < ?1",
@@ -108,5 +221,93 @@ mod tests {
             1,
             "everything is older than the future"
         );
+    }
+
+    #[test]
+    fn source_history_fades_with_time() {
+        let s = Store::open_in_memory().unwrap();
+        s.record_addon_attempt("a|direct", false, 0).unwrap();
+        s.record_addon_attempt("a|direct", false, 0).unwrap();
+        let fresh = s.source_history().unwrap().addons["a|direct"];
+        assert!((fresh.fail - 1.9).abs() < 1e-9);
+        // Two months without an attempt: a quarter of it is left.
+        s.conn
+            .execute(
+                "UPDATE source_stats SET updated_at = updated_at - ?1",
+                [60 * 24 * 3600],
+            )
+            .unwrap();
+        let old = s.source_history().unwrap().addons["a|direct"];
+        assert!((old.fail - 1.9 / 4.0).abs() < 0.01, "{old:?}");
+    }
+
+    #[test]
+    fn a_new_attempt_never_wakes_an_old_record() {
+        let age = |s: &Store, days: i64| {
+            s.conn
+                .execute(
+                    "UPDATE source_stats SET updated_at = updated_at - ?1",
+                    [days * 24 * 3600],
+                )
+                .unwrap();
+        };
+        let rate = |s: &Store| s.source_history().unwrap().addons["a|direct"].rate();
+        // Broken two months ago, then one success: better than before, not worse.
+        let s = Store::open_in_memory().unwrap();
+        for _ in 0..10 {
+            s.record_addon_attempt("a|direct", false, 0).unwrap();
+        }
+        age(&s, 60);
+        let before = rate(&s);
+        s.record_addon_attempt("a|direct", true, 3000).unwrap();
+        assert!(rate(&s) > before, "{} <= {before}", rate(&s));
+        // Fine two months ago, then one failure: worse than before, not better.
+        let s = Store::open_in_memory().unwrap();
+        for _ in 0..10 {
+            s.record_addon_attempt("a|direct", true, 3000).unwrap();
+        }
+        age(&s, 60);
+        let before = rate(&s);
+        s.record_addon_attempt("a|direct", false, 0).unwrap();
+        assert!(rate(&s) < before, "{} >= {before}", rate(&s));
+        // The time to picture is still a moving average of successes only.
+        let avg = s.source_history().unwrap().addons["a|direct"].avg_ms;
+        assert!((avg - 3000.0).abs() < 1e-6, "{avg}");
+    }
+
+    #[test]
+    fn link_records_fade_and_forgive() {
+        let s = Store::open_in_memory().unwrap();
+        s.record_source_attempt("", false).unwrap();
+        assert!(s.source_history().unwrap().sources.is_empty());
+        s.record_source_attempt("abc:1", false).unwrap();
+        s.record_source_attempt("abc:1", false).unwrap();
+        let l = s.source_history().unwrap().sources["abc:1"];
+        assert!((l.fail - 2.0).abs() < 0.01 && l.ok == 0.0, "{l:?}");
+        // Played after all: most of the blame goes.
+        s.record_source_attempt("abc:1", true).unwrap();
+        let l = s.source_history().unwrap().sources["abc:1"];
+        assert!(l.ok > 0.99 && l.fail < 0.51, "{l:?}");
+        // Six days on, a quarter is left; a month on, it is gone.
+        s.conn
+            .execute(
+                "UPDATE link_stats SET updated_at = updated_at - ?1",
+                [6 * 24 * 3600],
+            )
+            .unwrap();
+        let l = s.source_history().unwrap().sources["abc:1"];
+        assert!(l.ok > 0.24 && l.ok < 0.26, "{l:?}");
+        s.conn
+            .execute(
+                "UPDATE link_stats SET updated_at = updated_at - ?1",
+                [30 * 24 * 3600],
+            )
+            .unwrap();
+        assert_eq!(s.prune_source_records(30 * 24 * 3600).unwrap(), 1);
+        s.record_source_attempt("x", true).unwrap();
+        s.record_addon_attempt("a|direct", true, 900).unwrap();
+        s.clear_source_history().unwrap();
+        let h = s.source_history().unwrap();
+        assert!(h.sources.is_empty() && h.addons.is_empty());
     }
 }

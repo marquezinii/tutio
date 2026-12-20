@@ -1,35 +1,27 @@
 name: Build the Android APK
 description: >
-  Builds Tutio's phone APK (arm64) at a given version. Signs it with the release key when one is
-  passed; without a key the APK is unsigned (it builds, but phones won't install it).
+  Builds Tutio's phone APK (arm64) at a given version, unsigned. The release key never comes
+  near this build (pnpm, cargo, Gradle and their plugins all run here): the job that calls it
+  uploads the APK and .github/actions/android-sign signs it in a job of its own.
   Used by ci.yml (development builds) and release.yml (public releases).
 
 inputs:
   version:
     description: Version to stamp (1.<build>.<year>); the build number becomes the versionCode.
     required: true
-  keystore-b64:
-    description: Release keystore, base64 (secret ANDROID_KEYSTORE_B64). Empty = unsigned.
-    default: ""
-  keystore-password:
-    description: Keystore password (secret ANDROID_KEYSTORE_PASSWORD).
-    default: ""
-  key-alias:
-    description: Key alias in the keystore (secret ANDROID_KEY_ALIAS).
-    default: ""
   supabase-url:
     description: Official sync backend baked into the app (secret TUTIO_SUPABASE_URL).
     default: ""
   supabase-key:
     description: Publishable key of that backend (secret TUTIO_SUPABASE_KEY).
     default: ""
+  tmdb-token:
+    description: TMDB API token for titles and art in the app's language (secret TUTIO_TMDB_TOKEN). Empty = add-on data only.
+    default: ""
 outputs:
   apk:
-    description: Path of the built APK, renamed Tutio_<version>_arm64.apk.
+    description: Path of the built (unsigned) APK, renamed Tutio_<version>_arm64.apk.
     value: ${{ steps.out.outputs.apk }}
-  signed:
-    description: "true when the APK carries the release signature."
-    value: ${{ steps.out.outputs.signed }}
   ndk:
     description: The NDK the APK was built with (for linting with the same compilers).
     value: ${{ steps.ndk.outputs.home }}
@@ -37,35 +29,45 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Rust (stable, through the runner's rustup)
+    - name: Rust (the version in rust-toolchain.toml, plus the phone target)
       shell: bash
-      run: rustup toolchain install stable --profile minimal --no-self-update -t aarch64-linux-android && rustup default stable
+      run: rustup toolchain install --no-self-update && rustup target add aarch64-linux-android
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        # Pushes save; pull requests only read (ci.yml, "Caches").
+        save-if: ${{ github.event_name == 'push' }}
+        # wry's and tauri's build scripts write Kotlin files into this (git-ignored) folder and
+        # watch them. On a fresh checkout the first write lands a few ms after the build began,
+        # so Tauri's second Rust pass (run by Gradle) found them newer, rebuilt wry and tauri and
+        # everything above them: about two minutes. Kept with the target folder (mtimes and all),
+        # they stay older than the fingerprints and neither pass rebuilds them.
+        cache-directories: apps/android/src-tauri/gen/android/app/src/main/java/app/tutio/android/generated
+        key: kotlin-generated
     - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
       with:
         distribution: temurin
         java-version: 21
+    # Gradle's own download, the Android Gradle plugin and every dependency: a minute and more
+    # fetched again on every run without it. Keyed on the build files as they are in git
+    # (tauri.settings.gradle, written by the build, comes later), saved after the build.
+    - name: Gradle cache
+      id: gradle-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('apps/android/src-tauri/gen/android/**/*.gradle.kts', 'apps/android/src-tauri/gen/android/gradle.properties', 'apps/android/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
+        restore-keys: gradle-${{ runner.os }}-
     - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
     - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
       with:
-        node-version: 22
+        node-version-file: .node-version
         cache: pnpm
     - shell: bash
       run: pnpm install --frozen-lockfile
     - shell: bash
       run: node scripts/set-version.mjs "${{ inputs.version }}"
-    # Gradle signs the release APK when keystore.properties exists (see app/build.gradle.kts).
-    - name: Signing key
-      shell: bash
-      env:
-        KEY_B64: ${{ inputs.keystore-b64 }}
-        KEY_PASSWORD: ${{ inputs.keystore-password }}
-        KEY_ALIAS: ${{ inputs.key-alias }}
-      run: |
-        if [ -z "$KEY_B64" ]; then echo "No signing key: building an unsigned APK."; exit 0; fi
-        echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/tutio-android.jks"
-        printf 'storeFile=%s\npassword=%s\nkeyAlias=%s\n' "$RUNNER_TEMP/tutio-android.jks" "$KEY_PASSWORD" "$KEY_ALIAS" \
-          > apps/android/src-tauri/gen/android/keystore.properties
     # A pinned NDK (the one development uses), not whichever is newest on the runner image:
     # a new image must not change the native code under a release. Installed only if missing.
     - name: NDK
@@ -87,23 +89,20 @@ runs:
         NDK_HOME: ${{ steps.ndk.outputs.home }}
         TUTIO_SUPABASE_URL: ${{ inputs.supabase-url }}
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
+        TUTIO_TMDB_TOKEN: ${{ inputs.tmdb-token }}
       run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
     - id: out
       shell: bash
       run: |
         dir=apps/android/src-tauri/gen/android/app/build/outputs/apk/universal/release
         apk="Tutio_${{ inputs.version }}_arm64.apk"
-        if [ -f "$dir/app-universal-release.apk" ]; then
-          cp "$dir/app-universal-release.apk" "$apk"
-          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          "$apksigner" verify --print-certs "$apk" | head -3
-          echo "signed=true" >> "$GITHUB_OUTPUT"
-        else
-          cp "$dir/app-universal-release-unsigned.apk" "$apk"
-          echo "signed=false" >> "$GITHUB_OUTPUT"
+        if [ ! -f "$dir/app-universal-release-unsigned.apk" ]; then
+          echo "::error::no unsigned release APK in $dir (is a keystore.properties lying around?)"
+          ls -l "$dir" || true
+          exit 1
         fi
+        cp "$dir/app-universal-release-unsigned.apk" "$apk"
         echo "apk=$apk" >> "$GITHUB_OUTPUT"
-        rm -f apps/android/src-tauri/gen/android/keystore.properties
     # Android 15+ phones with 16 KB memory pages need the native libraries aligned to 16 KB.
     - name: 16 KB alignment
       shell: bash

@@ -3,6 +3,16 @@ import type { Video } from "./types";
 /** A video counts as watched past this share of its length (same as the backend's). */
 export const FINISHED = 0.92;
 
+/**
+ * How a video that stopped by itself ended. Well before the credits (under 90% with more than
+ * two minutes left) the link dropped: a failure, and the next source picks up there. Anything
+ * else is the real end and counts as watched to the end, whatever share the player last
+ * reported, so an end at 91% marks the episode seen and queues the next one like 99% does.
+ */
+export function endOf(time: number, duration: number): "cutShort" | "finished" {
+  return duration > 0 && time < duration * 0.9 && duration - time > 120 ? "cutShort" : "finished";
+}
+
 const main = (v: Video) => (v.season ?? 0) > 0;
 
 /** Watching order: seasons 1, 2…, then extras (season 0 or none), each by episode. */
@@ -59,4 +69,25 @@ export function resumeEpisode(videos: Video[], seen: Set<string>): Video | undef
     if (seen.has(v.id)) last = i;
   });
   return own.slice(last + 1).find(unseen) ?? own.find(unseen) ?? own[0] ?? all.find(unseen) ?? all[0];
+}
+
+/**
+ * The seasons to pick from, in watching order: 1, 2…, then the extras (season 0, or none). An
+ * add-on that numbers no seasons (anime) gives just one, 0: its episodes.
+ */
+export function seasonList(videos: Video[]): number[] {
+  const order = (s: number) => (s > 0 ? s : Number.MAX_SAFE_INTEGER);
+  return [...new Set(videos.map((v) => v.season ?? 0))].sort((a, b) => order(a) - order(b));
+}
+
+/** The season an episode list opens on: the one of the episode playing, else the first. */
+export function seasonOf(videos: Video[], currentId: string): number | null {
+  const at = videos.find((v) => v.id === currentId);
+  return at ? (at.season ?? 0) : (seasonList(videos)[0] ?? null);
+}
+
+/** An episode announced but not out yet (no add-on has it to play). */
+export function upcoming(v: Video, now = Date.now()): boolean {
+  const at = v.released ? Date.parse(v.released) : Number.NaN;
+  return at > now;
 }

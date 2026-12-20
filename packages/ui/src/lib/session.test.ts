@@ -1,0 +1,97 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Profile } from "./types";
+
+const profiles = vi.fn();
+const switchProfileApi = vi.fn();
+vi.mock("./api", () => ({ api: { profiles, switchProfile: switchProfileApi } }));
+
+const stored = new Map<string, string>();
+vi.stubGlobal("sessionStorage", {
+  getItem: (k: string) => stored.get(k) ?? null,
+  setItem: (k: string, v: string) => void stored.set(k, v),
+  removeItem: (k: string) => void stored.delete(k),
+});
+
+const { session, loadProfiles, switchProfile, askWhoIsWatching, activeProfile } = await import("./session.svelte");
+
+const profile = (id: number, avatar: string | null, uid = `uid-${id}`): Profile =>
+  ({ id, uid, name: `P${id}`, color: "#000", avatar, position: id }) as Profile;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  stored.clear();
+  session.profiles = [];
+  session.active = 1;
+  session.ready = false;
+  session.chosen = false;
+});
+
+describe("loadProfiles", () => {
+  it("gives_every_profile_an_avatar_and_takes_the_active_one", async () => {
+    profiles.mockResolvedValue({ profiles: [profile(1, "a07"), profile(2, null, "abc")], active: 2 });
+    await loadProfiles();
+    expect(session.profiles.map((p) => p.avatar)).toEqual(["a07", "a06"]);
+    expect(session.active).toBe(2);
+    expect(activeProfile()?.name).toBe("P2");
+    expect(session.ready).toBe(true);
+    // Two people: "who's watching?" is still to be asked.
+    expect(session.chosen).toBe(false);
+    expect(stored.get("tutio.profileChosen")).toBeUndefined();
+  });
+
+  it("a_lone_profile_counts_as_chosen", async () => {
+    profiles.mockResolvedValue({ profiles: [profile(1, null)], active: 1 });
+    await loadProfiles();
+    expect(session.chosen).toBe(true);
+    expect(stored.get("tutio.profileChosen")).toBe("1");
+  });
+
+  it("a_profile_without_uid_draws_from_its_id", async () => {
+    profiles.mockResolvedValue({ profiles: [profile(7, null, "")], active: 7 });
+    await loadProfiles();
+    // "7" draws another picture than an empty uid would ("a38").
+    expect(session.profiles[0].avatar).toBe("a07");
+  });
+
+  it("the_app_is_never_left_blank_when_profiles_cannot_be_read", async () => {
+    profiles.mockRejectedValue(new Error("store busy"));
+    await expect(loadProfiles()).rejects.toThrow("store busy");
+    expect(session.ready).toBe(true);
+    expect(session.active).toBe(1);
+  });
+});
+
+describe("switchProfile", () => {
+  it("switches_and_marks_the_choice", async () => {
+    switchProfileApi.mockResolvedValue(undefined);
+    await switchProfile(3);
+    expect(switchProfileApi).toHaveBeenCalledWith(3);
+    expect(session.active).toBe(3);
+    expect(session.chosen).toBe(true);
+    expect(stored.get("tutio.profileChosen")).toBe("1");
+  });
+
+  it("a_failed_switch_reloads_the_list_rethrows_and_keeps_the_current_profile", async () => {
+    session.active = 1;
+    switchProfileApi.mockRejectedValue(new Error("profile gone"));
+    profiles.mockResolvedValue({ profiles: [profile(1, null), profile(2, null)], active: 1 });
+    await expect(switchProfile(9)).rejects.toThrow("profile gone");
+    expect(profiles).toHaveBeenCalledTimes(1);
+    expect(session.active).toBe(1);
+    expect(session.chosen).toBe(false);
+  });
+
+  it("the_original_error_wins_even_when_the_reload_fails_too", async () => {
+    switchProfileApi.mockRejectedValue(new Error("profile gone"));
+    profiles.mockRejectedValue(new Error("offline"));
+    await expect(switchProfile(9)).rejects.toThrow("profile gone");
+  });
+});
+
+it("asking_who_is_watching_forgets_the_choice", () => {
+  session.chosen = true;
+  stored.set("tutio.profileChosen", "1");
+  askWhoIsWatching();
+  expect(session.chosen).toBe(false);
+  expect(stored.has("tutio.profileChosen")).toBe(false);
+});

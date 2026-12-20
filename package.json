@@ -12,6 +12,8 @@
     "ui:dev": "pnpm --filter @tutio/ui dev",
     "check": "pnpm --filter @tutio/ui check",
     "test:ui": "pnpm --filter @tutio/ui test",
-    "version:set": "node scripts/set-version.mjs"
+    "version:set": "node scripts/set-version.mjs",
+    "supabase": "npx --yes supabase@3.7.0",
+    "wrangler": "cd site && npx --yes wrangler@4.175.0"
   }
 }

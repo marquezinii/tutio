@@ -6,15 +6,17 @@
 //!     cargo test -p tutio-core --test live_sync -- --ignored --nocapture
 //!
 //! Sign-up emails a code: against the local stack it is read from Mailpit
-//! (`TUTIO_LIVE_MAIL`, default http://127.0.0.1:54324). The server allows 3 sign-ups an hour
-//! per address; locally, empty `public.tutio_signup_log` between runs.
+//! (`TUTIO_LIVE_MAIL`, default http://127.0.0.1:54324). The server allows 3 new addresses an
+//! hour per connection, fewer than a full run creates. Against the local stack, also set
+//! `TUTIO_LIVE_SECRET_KEY` (`SECRET_KEY` in `supabase status -o env`): sign-ups then go one at
+//! a time, each from an empty `public.tutio_signup_log`. Against a real backend leave it unset.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use tutio_core::Store;
-use tutio_core::store::{Progress, WatchedItem};
+use tutio_core::store::{Progress, SeenMark};
 use tutio_core::sync::{Cloud, Session, SignUp, sync_once};
 
 fn mail_url() -> String {
@@ -60,6 +62,39 @@ async fn emailed_code(http: &reqwest::Client, email: &str) -> String {
     }
 }
 
+static SIGN_UPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Local stack only (`TUTIO_LIVE_SECRET_KEY` set): a turn to sign up, held until the guard
+/// drops, starting from an empty sign-up log so the per-connection limits don't end the run.
+async fn sign_up_turn(
+    cloud: &Cloud,
+    http: &reqwest::Client,
+) -> Option<tokio::sync::MutexGuard<'static, ()>> {
+    let key = std::env::var("TUTIO_LIVE_SECRET_KEY").ok()?;
+    assert!(
+        ["http://127.0.0.1:", "http://localhost:"]
+            .iter()
+            .any(|p| cloud.url.starts_with(p)),
+        "TUTIO_LIVE_SECRET_KEY is for the local stack only"
+    );
+    let turn = SIGN_UPS.lock().await;
+    let cleared = http
+        .delete(format!(
+            "{}/rest/v1/tutio_signup_log?at=not.is.null",
+            cloud.url
+        ))
+        .header("apikey", key)
+        .send()
+        .await
+        .expect("clear the sign-up log");
+    assert!(
+        cleared.status().is_success(),
+        "clear the sign-up log: {}",
+        cleared.status()
+    );
+    Some(turn)
+}
+
 /// A new account, whichever sign-up the server runs.
 async fn new_account(
     cloud: &Cloud,
@@ -67,6 +102,7 @@ async fn new_account(
     email: &str,
     password: &str,
 ) -> Session {
+    let _turn = sign_up_turn(cloud, http).await;
     match cloud
         .sign_up(http, email, password, "en")
         .await
@@ -101,6 +137,8 @@ async fn signing_up_never_tells_whether_an_address_is_taken() {
         .as_nanos();
     let email = format!("tutio-taken-{nonce:x}@example.com");
     let password = format!("pw-{nonce:x}-Live");
+    // Two new addresses below: one turn for the whole test.
+    let _turn = sign_up_turn(&cloud, &http).await;
 
     let t = Instant::now();
     let first = cloud
@@ -467,9 +505,9 @@ async fn deleting_a_profile_deletes_its_rows_on_the_server() {
             st.add_to_library(bia.id, id, "movie", "Film", None)
                 .unwrap();
         }
-        st.set_watched(
+        st.mark_seen(
             bia.id,
-            &WatchedItem {
+            &SeenMark {
                 item_id: "tt0000001".into(),
                 meta_id: "tt0000001".into(),
                 meta_type: "movie".into(),
@@ -912,4 +950,46 @@ async fn an_account_has_a_byte_budget_and_deletions_keep_only_their_key() {
     .await;
     cloud.delete_account(&http, &session).await.expect("delete");
     result
+}
+
+/// The sign-up throttle takes requests one at a time: a burst of parallel calls from one
+/// connection gets through only as many times as the limits allow (3 new addresses an hour).
+/// Without a lock every call counted before any recorded, and the whole burst got through.
+/// Local stack only: it needs the secret key to call the throttle directly.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn a_burst_of_sign_ups_cannot_outrun_the_throttle() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let Some(_turn) = sign_up_turn(&cloud, &http).await else {
+        eprintln!("TUTIO_LIVE_SECRET_KEY not set: skipping");
+        return;
+    };
+    let key = std::env::var("TUTIO_LIVE_SECRET_KEY").unwrap();
+    let ip = format!("203.0.113.{}", nonce() % 200 + 1);
+    let calls = (0..60).map(|i| {
+        let (http, cloud, key, ip) = (&http, &cloud, &key, &ip);
+        async move {
+            let res = http
+                .post(format!("{}/rest/v1/rpc/tutio_signup_allowed", cloud.url))
+                .header("apikey", key)
+                .bearer_auth(key)
+                .json(&serde_json::json!({
+                    "p_ip": ip,
+                    "p_net": ip,
+                    "p_email": format!("burst-{i}-{}@example.com", nonce()),
+                }))
+                .send()
+                .await
+                .expect("throttle call");
+            assert!(res.status().is_success(), "{}", res.status());
+            res.json::<bool>().await.expect("a boolean")
+        }
+    });
+    let allowed = futures::future::join_all(calls)
+        .await
+        .into_iter()
+        .filter(|ok| *ok)
+        .count();
+    assert_eq!(allowed, 3, "3 new addresses an hour per connection");
 }

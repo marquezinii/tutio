@@ -1,7 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 
 // A small, fixed Cinemeta: the mock backend reads its catalogs and titles from there.
-const titles = (type: string) =>
+// Posters only, unless `wide`: then the titles also have the artwork the home hero shows.
+const titles = (type: string, wide = false) =>
   Array.from({ length: 8 }, (_, i) => ({
     id: `tt${type === "movie" ? 100 : 200}${i}`,
     type,
@@ -9,9 +10,10 @@ const titles = (type: string) =>
     releaseInfo: "2024",
     description: "A title served by the smoke test.",
     genres: ["Drama"],
+    ...(wide ? { background: "data:image/gif;base64,R0lGODlhAQABAAAAACw=" } : {}),
   }));
 
-async function fixedCinemeta(page: Page) {
+async function fixedCinemeta(page: Page, wide = false) {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, async (route) => {
     const url = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body });
@@ -31,24 +33,32 @@ async function fixedCinemeta(page: Page) {
         ],
       });
     const catalog = path.match(/\/catalog\/(movie|series)\//);
-    if (catalog) return json({ metas: titles(catalog[1]) });
+    if (catalog) return json({ metas: titles(catalog[1], wide) });
     const meta = path.match(/\/meta\/(movie|series)\/([^/]+)\.json$/);
     if (meta) {
       const found = titles(meta[1]).find((m) => m.id === meta[2]) ?? titles(meta[1])[0];
-      return json({ meta: { ...found, videos: [] } });
+      // Two trailers: the trailer test has YouTube refuse the first.
+      return json({ meta: { ...found, videos: [], trailerStreams: [{ ytId: "firstTrail1" }, { ytId: "secondTrail" }] } });
     }
     return json({});
   });
 }
 
-/** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
-async function openHome(page: Page) {
-  await fixedCinemeta(page);
-  await page.goto("/?seed");
+/** Opens the app with the mock's sample data, past "Who's watching?" when it shows. `fail`:
+ * mock commands that fail (`library_add`, `setting_set:language`…). `touch`: the profile is
+ * picked with a tap, so no mouse is left resting over the page (a phone has none). `extra`: more
+ * of the mock's query (`nosource`: no add-on gives videos, as on a first launch). */
+async function openHome(page: Page, wide = false, fail = "", touch = false, extra = "") {
+  await fixedCinemeta(page, wide);
+  const query = ["seed", fail && `fail=${fail}`, extra].filter(Boolean).join("&");
+  await page.goto(`/?${query}`);
   const gate = page.getByRole("dialog", { name: "Who's watching?" });
   const card = page.locator("a.card").first();
   await expect(gate.or(card)).toBeVisible();
-  if (await gate.isVisible()) await gate.getByRole("button", { name: /Felipe/ }).click();
+  if (await gate.isVisible()) {
+    const felipe = gate.getByRole("button", { name: /Felipe/ });
+    await (touch ? felipe.tap() : felipe.click());
+  }
   await expect(card).toBeVisible();
 }
 
@@ -56,6 +66,41 @@ test("home shows rows of titles", async ({ page }) => {
   await openHome(page);
   expect(await page.locator("a.card").count()).toBeGreaterThan(3);
   await expect(page.getByText("Film 1").first()).toBeVisible();
+});
+
+// A first launch brings only catalogs and subtitles: the rows fill with posters, but nothing
+// would play. The home says so up front, with the two ways out.
+test("a home whose add-ons give no videos says so and points to import and add-ons", async ({ page }) => {
+  await openHome(page, false, "", false, "nosource");
+  const hint = page.getByRole("complementary", { name: "Nothing will play yet" });
+  await expect(hint).toBeVisible();
+  await expect(hint.getByRole("link", { name: "Import" })).toHaveAttribute("href", "/import");
+  await expect(hint.getByRole("link", { name: "Add-ons" })).toHaveAttribute("href", "/addons");
+  await hint.getByRole("button", { name: "Dismiss" }).click();
+  await expect(hint).toHaveCount(0);
+});
+
+test("a home with an add-on that gives videos shows no such hint", async ({ page }) => {
+  await openHome(page);
+  await expect(page.getByRole("complementary", { name: "Nothing will play yet" })).toHaveCount(0);
+});
+
+// Add-ons without wide artwork: the hero gives way to the rows instead of a placeholder that
+// shimmers forever.
+test("home without wide artwork shows no endless hero placeholder", async ({ page }) => {
+  await openHome(page);
+  await expect(page.locator(".hero.placeholder")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Featured" })).toHaveCount(0);
+  // The first row is not tucked under the top bar.
+  const first = page.locator("a.card").first();
+  const box = await first.boundingBox();
+  expect(box!.y).toBeGreaterThan(60);
+});
+
+test("home with wide artwork features it", async ({ page }) => {
+  await openHome(page, true);
+  await expect(page.getByRole("region", { name: "Featured" })).toBeVisible();
+  await expect(page.locator(".hero.placeholder")).toHaveCount(0);
 });
 
 test("a title opens and lists its sources", async ({ page }) => {
@@ -69,6 +114,69 @@ test("a title opens and lists its sources", async ({ page }) => {
   await expect(sources.getByRole("link", { name: /add-ons/i })).toBeVisible();
 });
 
+test("a trailer plays over the title's page, the next one when YouTube refuses one", async ({ page }) => {
+  await openHome(page);
+  // A stand-in for YouTube's player: it refuses the first trailer the way YouTube does when
+  // its owner switched embedding off.
+  await page.route("https://www.youtube-nocookie.com/embed/**", (route) => {
+    const refuse = route.request().url().includes("/embed/firstTrail1");
+    const say = refuse ? `parent.postMessage(JSON.stringify({ event: "onError", info: 150 }), "*");` : "";
+    return route.fulfill({ contentType: "text/html", body: `<p>player</p><script>addEventListener("message", () => { ${say} });</script>` });
+  });
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Trailer" }).click();
+  const box = page.getByRole("dialog", { name: /^Trailer: Film \d/ });
+  await expect(box).toBeVisible();
+  await expect(box.locator("iframe")).toHaveAttribute("src", /\/embed\/secondTrail\?/);
+  await expect(box.getByRole("button", { name: "Open on YouTube" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Trailer" })).toBeFocused();
+});
+
+test("the player plays, and its audio and subtitles menu works without pausing", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  // The mock's stand-in player starts on its own: the controls come with the first picture.
+  const pause = page.getByRole("button", { name: "Pause" });
+  await expect(pause).toBeVisible();
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  const menu = page.getByRole("menu", { name: "Audio & subtitles" });
+  await menu.getByRole("group", { name: "Subtitles" }).getByRole("menuitemradio", { name: "Spanish" }).click();
+  await expect(menu).toBeHidden();
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  await expect(menu.getByRole("menuitemradio", { name: "Spanish" })).toHaveAttribute("aria-checked", "true");
+  // A click on the picture closes the menu, and only that: the film keeps playing.
+  await page.mouse.click(400, 300);
+  await expect(menu).toBeHidden();
+  await expect(pause).toBeVisible();
+  await page.mouse.click(400, 300);
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+});
+
+test("a link that drops mid-film is replaced, and the player says so", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { tutioMock: { fail: () => void } }).tutioMock.fail());
+  await expect(page.getByRole("status").filter({ hasText: "Trying another" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect(page.getByText("Preview · 720p")).toBeVisible();
+});
+
+test("a title's library button adds it once the library has answered", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  const button = page.getByRole("button", { name: "Library", exact: true });
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await button.click();
+  const saved = page.getByRole("button", { name: "In library" });
+  await expect(saved).toHaveAttribute("aria-pressed", "true");
+});
+
 test("settings change the subtitle size", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
@@ -79,4 +187,127 @@ test("settings change the subtitle size", async ({ page }) => {
   await page.getByRole("link", { name: "Home" }).first().click();
   await page.getByRole("link", { name: "Settings" }).first().click();
   await expect(page.getByLabel("Subtitle size")).toHaveValue("1.5");
+});
+
+/** Errors the page didn't handle (an unhandled rejection included) while `run` ran. */
+async function pageErrors(page: Page, run: () => Promise<void>) {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await run();
+  return errors;
+}
+
+test("the hero's library button tells when a save fails and goes back", async ({ page }) => {
+  await openHome(page, true, "library_add");
+  const hero = page.getByRole("region", { name: "Featured" });
+  const errors = await pageErrors(page, async () => {
+    await hero.getByRole("button", { name: "Library", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Couldn't update your library" })).toBeVisible();
+  });
+  await expect(hero.getByRole("button", { name: "Library", exact: true })).toHaveAttribute("aria-pressed", "false");
+  expect(errors).toEqual([]);
+});
+
+test("removing a resume card that fails tells the person", async ({ page }) => {
+  await openHome(page, false, "progress_remove");
+  const remove = page.getByRole("button", { name: /^Remove .+ from Continue watching$/ }).first();
+  const errors = await pageErrors(page, async () => {
+    await remove.click();
+    await expect(page.getByRole("status").filter({ hasText: "Couldn't remove it" })).toBeVisible();
+  });
+  expect(errors).toEqual([]);
+});
+
+test("a language that can't be saved is told and the choice goes back", async ({ page }) => {
+  await openHome(page, false, "setting_set:language");
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const select = page.getByLabel("Language", { exact: true });
+  const errors = await pageErrors(page, async () => {
+    await select.selectOption("pt-BR");
+    await expect(page.getByRole("status").filter({ hasText: "Couldn't change the language" })).toBeVisible();
+  });
+  await expect(select).toHaveValue("en");
+  expect(errors).toEqual([]);
+});
+
+test("a home switch that can't be saved is told and flips back", async ({ page }) => {
+  await openHome(page, false, "setting_set:ui");
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const box = page.getByRole("checkbox", { name: /Show Top 10 rows/ });
+  await expect(box).toBeChecked();
+  const errors = await pageErrors(page, async () => {
+    await page.getByText("Show Top 10 rows").click();
+    await expect(page.getByRole("status").filter({ hasText: "Couldn't save that change" })).toBeVisible();
+  });
+  await expect(box).toBeChecked();
+  expect(errors).toEqual([]);
+});
+
+// A removal that fails stops the clearing and says so. Failures were counted as cleared: the
+// same list went round fifty times and "Removed 1000 titles" showed while nothing was removed.
+test("clearing Continue watching that fails says so, not how many went", async ({ page }) => {
+  await openHome(page, false, "progress_remove");
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const row = page.locator(".maint").filter({ hasText: "Clear Continue watching" });
+  await row.getByRole("button", { name: "Clear" }).click();
+  const errors = await pageErrors(page, async () => {
+    await row.getByRole("button", { name: "Press again to clear" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "mock_failure" })).toBeVisible();
+  });
+  await expect(page.getByText(/Removed \d+ titles? from Continue watching/)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// Someone moving through the page with the keyboard keeps the slide they reached.
+test("keyboard focus in the hero holds its slide", async ({ page }) => {
+  await openHome(page, true);
+  await page.mouse.move(640, 715); // off the hero: a resting mouse holds it too
+  const hero = page.getByRole("region", { name: "Featured" });
+  const library = hero.getByRole("button", { name: "Library", exact: true });
+  await expect(library).toBeEnabled();
+  await expect(page.locator(".hero .dots")).not.toHaveClass(/paused/);
+  await hero.getByRole("link", { name: "Watch" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(library).toBeFocused();
+  await expect(page.locator(".hero .dots")).toHaveClass(/paused/);
+});
+
+test.describe("on a phone", () => {
+  const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
+  test.use(phone);
+
+  // A tap focuses the dot and nothing ever blurs it on a phone: rotation must not stop for good.
+  test("the hero keeps rotating after a tap on its dots", async ({ page }) => {
+    await openHome(page, true, "", true);
+    const dots = page.locator(".hero .dots");
+    await expect(dots).not.toHaveClass(/paused/);
+    await dots.getByRole("button").nth(1).tap();
+    await expect(dots.getByRole("button").nth(1)).toHaveAttribute("aria-current", "true");
+    await expect(dots).not.toHaveClass(/paused/);
+    // It moves on by itself (SLIDE_MS is 9 s).
+    await expect(dots.getByRole("button").nth(2)).toHaveAttribute("aria-current", "true", { timeout: 15_000 });
+  });
+});
+
+// Search that couldn't reach any add-on offers to try again, instead of a dead end.
+test("a search that fails offers to try again", async ({ page }) => {
+  await openHome(page, false, "search");
+  await page.getByRole("link", { name: "Search" }).first().click();
+  await page.getByRole("textbox", { name: "Search" }).fill("film");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Your add-ons couldn't be reached")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+// The page offers only what the backend allows: another profile can't edit the main one,
+// and the family lock's switch is the main profile's alone.
+test("settings offer another profile no edit of the main one", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Ana/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const row = (name: string) => page.locator("ul.profiles li").filter({ hasText: name });
+  await expect(row("Ana").getByRole("button", { name: "Edit" })).toBeVisible();
+  await expect(row("Felipe").getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await expect(page.getByText("Only I can change add-ons")).toHaveCount(0);
 });

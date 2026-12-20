@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    AddonEntry, BACKUP_FORMAT, Backup, MergeCounts, ProfileData, Store, is_device_secret, now,
+    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, ProfileData, Progress, SeenMark,
+    Store, now, sane_date,
 };
 use crate::error::Result;
 impl Store {
@@ -27,22 +28,35 @@ impl Store {
 
     fn merge_inner(&self, profile: i64, data: &ProfileData) -> Result<MergeCounts> {
         let mut counts = MergeCounts::default();
+        // Dates come from a file: kept within what later changes can count on.
         for item in &data.library {
-            self.put_library(profile, item)?;
+            let item = LibraryItem {
+                added_at: sane_date(item.added_at),
+                ..item.clone()
+            };
+            self.put_library(profile, &item)?;
             counts.library += 1;
         }
         for p in &data.progress {
+            let p = Progress {
+                updated_at: sane_date(p.updated_at),
+                ..p.clone()
+            };
             let newer = match self.progress(profile, &p.video_id)? {
                 Some(local) => p.updated_at > local.updated_at,
                 None => true,
             };
             if newer {
-                self.save_progress(profile, p)?;
+                self.save_progress(profile, &p)?;
                 counts.progress += 1;
             }
         }
         for w in &data.watched {
-            self.set_watched(profile, w)?;
+            let w = SeenMark {
+                marked_at: sane_date(w.marked_at),
+                ..w.clone()
+            };
+            self.mark_seen(profile, &w)?;
             counts.watched += 1;
         }
         Ok(counts)
@@ -58,15 +72,16 @@ impl Store {
                 position: Some(p.position),
                 library: self.library(p.id)?,
                 progress: self.all_progress(p.id)?,
-                watched: self.all_watched(p.id)?,
+                watched: self.all_seen_marks(p.id)?,
             });
         }
         let mut settings = BTreeMap::new();
         let mut stmt = self.conn.prepare("SELECT key, value FROM settings")?;
         for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (k, v) = row?;
-            // Never write sign-in tokens or sync bookkeeping into a file people pass around.
-            if !is_device_secret(&k) {
+            // Never sign-in tokens or sync bookkeeping in a file people pass around, nor what
+            // only means something on this device (`keys::travels_in_backup`).
+            if crate::keys::travels_in_backup(&k) {
                 settings.insert(k, v);
             }
         }
@@ -91,8 +106,58 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::LibraryItem;
+
     use crate::store::tests::{P, progress};
+
+    /// Dates in a backup (or a Nuvio import) far in the future once overflowed the "one
+    /// second later" arithmetic of the next local change into values SQLite stores as REAL:
+    /// exports, backups and "continue watching" failed for that profile from then on.
+    #[test]
+    fn dates_from_a_backup_cannot_overflow_later_changes() {
+        let s = Store::open_in_memory().unwrap();
+        let mut p = progress("tt1", "tt1:1:1", 10.0);
+        p.updated_at = i64::MAX;
+        let data = ProfileData {
+            name: "x".into(),
+            library: vec![LibraryItem {
+                meta_id: "tt2".into(),
+                meta_type: "movie".into(),
+                name: "Two".into(),
+                poster: None,
+                added_at: i64::MAX,
+            }],
+            progress: vec![p],
+            watched: vec![SeenMark {
+                item_id: "tt3".into(),
+                meta_id: "tt3".into(),
+                meta_type: "movie".into(),
+                name: "Three".into(),
+                marked_at: i64::MAX,
+            }],
+            ..Default::default()
+        };
+        s.merge_profile_data(P, &data).unwrap();
+        // The next local changes on those titles.
+        s.save_progress(P, &progress("tt1", "tt1:1:1", 20.0))
+            .unwrap();
+        s.unmark_seen(P, "tt3").unwrap();
+        s.mark_seen(
+            P,
+            &SeenMark {
+                item_id: "tt3".into(),
+                meta_id: "tt3".into(),
+                meta_type: "movie".into(),
+                name: "Three".into(),
+                marked_at: 0,
+            },
+        )
+        .unwrap();
+        s.remove_from_library(P, "tt2").unwrap();
+        s.add_to_library(P, "tt2", "movie", "Two", None).unwrap();
+        assert!(s.export().is_ok());
+        assert!(s.continue_watching(P, 5).is_ok());
+        assert!(s.progress(P, "tt1:1:1").is_ok());
+    }
 
     #[test]
     fn last_stream_is_kept_locally_but_never_exported() {

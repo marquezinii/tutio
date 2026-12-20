@@ -18,6 +18,11 @@ updates:
     groups:
       cargo-minor:
         update-types: [minor, patch]
+  - package-ecosystem: rust-toolchain
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
   - package-ecosystem: npm
     directory: /
     target-branch: dev
@@ -26,3 +31,22 @@ updates:
     groups:
       npm-minor:
         update-types: [minor, patch]
+  # The Android app's Gradle build: Media3 and the FFmpeg decoder parse untrusted media, so their
+  # fixes matter. A bump changes THIRD_PARTY_NOTICES.md: run `node scripts/third-party-notices.mjs`
+  # on the PR's branch (CI's check fails until then).
+  - package-ecosystem: gradle
+    directory: /apps/android/src-tauri/gen/android
+    target-branch: dev
+    schedule:
+      interval: weekly
+    groups:
+      # The FFmpeg decoder follows Media3's releases: they move together.
+      media3:
+        patterns: ["androidx.media3:*", "org.jellyfin.media3:*"]
+      gradle-minor:
+        update-types: [minor, patch]
+    ignore:
+      # Forced to 2.13.5 in app/build.gradle.kts: 2.14+ crashes on Android 7.
+      - dependency-name: "com.fasterxml.jackson*"
+      # Must match rustls-platform-verifier-android in Cargo.lock (Cargo's update moves both).
+      - dependency-name: "org.rustls:rustls-platform-verifier"

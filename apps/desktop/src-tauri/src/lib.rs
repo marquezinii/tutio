@@ -1,6 +1,7 @@
 //! Tutio for Windows (and later macOS/Linux): libmpv for video, silent signed self-updates.
 //! Everything else the app does lives in `crates/tutio-shell` and `packages/ui`.
 
+mod download;
 mod player;
 mod updater;
 

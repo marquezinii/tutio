@@ -11,10 +11,11 @@ então a maioria das mudanças mexe numa pasta só. Esta página diz qual.
 |---|---|---|
 | Telas, layout, textos, traduções | `packages/ui` | `pnpm check`, `pnpm test:ui`, `pnpm ui:dev` |
 | Como funcionam addons, catálogos, fontes, biblioteca ou sincronização | `crates/tutio-core` | `cargo test -p tutio-core` |
+| Qual fonte o modo automático toca primeiro | `crates/tutio-core/src/autopick` ([docs/autopick.md](docs/autopick.md)) | `cargo test -p tutio-core --test autopick_eval -- --nocapture` |
 | Streaming de torrent | `crates/tutio-stream` | `cargo test -p tutio-stream` |
 | Comandos que a interface chama, estado do app, sync em segundo plano | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
 | Algo só do Windows (vídeo com libmpv, atualizador, instalador, janela) | `apps/desktop` | `pnpm dev` |
-| Algo só do Android (vídeo com Media3, barras do sistema, botão voltar) | `apps/android` | `pnpm android:dev` |
+| Algo só do Android (vídeo com Media3, barras do sistema, botão voltar) | `apps/android` | `pnpm android:dev`, `cargo test -p tutio-android`, `gradlew :app:testUniversalDebugUnitTest` (em `src-tauri/gen/android`) |
 | TVs | `apps/tv` (ainda não começou: abra uma issue antes) | |
 | tutio.online | `site` | `node site/build.mjs` |
 
@@ -35,9 +36,24 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
 - Um comando que só um app tem (o atualizador do Windows, as barras do Android) mora naquele
   app e é registrado pelo `tutio_shell::Platform`.
 
+Quem pode depender de quem, onde mora cada tipo de regra e os testes que guardam esses limites:
+[docs/architecture.md](docs/architecture.md) (em inglês).
+
+Antes de mudar como algo se comporta, leia a regra em
+[docs/product/jornadas-regras-estados.md](docs/product/jornadas-regras-estados.md) (jornadas,
+regras de negócio e estados) e use as palavras do [GLOSSARY.md](GLOSSARY.md). Como cada
+conceito é identificado, que regra garante o quê e o nome dele no banco, no servidor de sync e no
+arquivo de backup: [docs/domain-model.md](docs/domain-model.md) (em inglês). Nomes gravados (uma
+tabela, uma chave de configuração, um campo do backup) nunca mudam; os nomes no código seguem o
+glossário ([ADR 0005](docs/adr/0005-stored-names-stay-the-code-speaks-the-glossary.md)).
+
 ## Preparando o ambiente
 
-Rust (stable), Node 22 e pnpm. Depois, na raiz do repositório:
+Rust, Node e pnpm, nas versões que o repositório fixa, para o seu build bater com o do CI:
+`rust-toolchain.toml` (o rustup instala sozinho no primeiro comando `cargo`), `.node-version`
+(lido por fnm, nvm-windows, Volta e outros) e `packageManager` no `package.json` (Corepack, ou
+`npm i -g pnpm@<essa versão>`). No Windows, também o 7-Zip, para o `scripts/fetch-libmpv.ps1`.
+Depois, na raiz do repositório:
 
 ```bash
 pnpm install
@@ -48,6 +64,11 @@ pnpm android:dev   # Android: veja apps/android/README.md (SDK, NDK e JDK 21)
 
 Quase todo trabalho de interface dá para fazer só com `pnpm ui:dev`. As chamadas ao Rust
 falham ali, o que não atrapalha mexer em layout.
+
+Mexendo em sincronização ou em `supabase/`? `pnpm supabase start` sobe o backend localmente no
+Docker, com as migrações aplicadas (a versão da CLI do Supabase está fixada no `package.json`).
+Os testes de ponta a ponta da sincronização rodam contra ele; veja o topo de
+`crates/tutio-core/tests/live_sync.rs`.
 
 ## Antes de abrir um pull request
 

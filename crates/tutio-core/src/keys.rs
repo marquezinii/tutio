@@ -1,0 +1,158 @@
+//! Every key of the `settings` table, in one place. The texts are stored on devices (and the
+//! `account.*` ones on the sync server): renaming one here loses what devices already saved,
+//! so the test below pins them.
+//!
+//! Three kinds of key:
+//! - **account** (`account.*`): belong to the household's account and sync to every device;
+//! - **device secrets** (`sync.*`, the active profile): this device's sign-in and place; they
+//!   never go into backups and leave with the account;
+//! - everything else: this device's own preferences, kept in backups. An app may keep a key of
+//!   its own (Android's `update.feed`) when nothing else reads it.
+
+/// Settings under this prefix belong to the account and sync; all others stay on the device.
+pub const ACCOUNT_PREFIX: &str = "account.";
+
+/// The main profile (its uid), synced so every device agrees. The text says "owner", the
+/// project's first word for it: devices and the sync server already store it (ADR 0005).
+pub const MAIN_PROFILE: &str = "account.owner";
+
+/// The family lock: `"1"` when only the main profile may change add-ons.
+pub const FAMILY_LOCK: &str = "account.addons_locked";
+
+/// The profile in use on this device (its local id).
+pub const ACTIVE_PROFILE: &str = "active_profile";
+
+/// This device's sync bookkeeping: session, server and per-account progress.
+pub const SYNC_PREFIX: &str = "sync.";
+
+/// The signed-in session (JSON of `sync::Session`).
+pub const SYNC_SESSION: &str = "sync.session";
+
+/// A self-hosted sync server's address, set in Settings (empty: the official one).
+pub const SYNC_URL: &str = "sync.url";
+
+/// A self-hosted sync server's public key.
+pub const SYNC_KEY: &str = "sync.key";
+
+/// Where the last pull of `table` stopped for `user` (the server's `synced_at`).
+pub fn cursor(user: &str, table: &str) -> String {
+    format!("{SYNC_PREFIX}cursor.{user}.{table}")
+}
+
+/// Prefix of every [`cursor`].
+pub const CURSOR_PREFIX: &str = "sync.cursor.";
+
+/// Set once this device's data joined `user`'s account.
+pub fn joined(user: &str) -> String {
+    format!("{SYNC_PREFIX}joined.{user}")
+}
+
+/// Prefix of every [`joined`].
+pub const JOINED_PREFIX: &str = "sync.joined.";
+
+/// Add-ons the account has that this device still has to install, for `user`.
+pub fn pending_addons(user: &str) -> String {
+    format!("{SYNC_PREFIX}pending_addons.{user}")
+}
+
+/// Prefix of every [`pending_addons`].
+pub const PENDING_ADDONS_PREFIX: &str = "sync.pending_addons.";
+
+/// Prefix of [`subs_choice`].
+pub const SUBS_CHOICE_PREFIX: &str = "subs.choice.";
+
+/// A profile's last subtitles choice. Keyed by this device's profile id, so it means nothing on
+/// another device: never in backups, gone with the account.
+pub fn subs_choice(profile: i64) -> String {
+    format!("{SUBS_CHOICE_PREFIX}{profile}")
+}
+
+/// The player's preferences (JSON).
+pub const PLAYER: &str = "player";
+
+/// The language titles and art are asked in.
+pub const LANGUAGE: &str = "language";
+
+/// Set once the welcome screen was answered on this device (written by the interface).
+pub const WELCOME_DONE: &str = "welcome_done";
+
+/// Set once Cinemeta, a default add-on, was offered on this device (installed or not by now).
+pub const DEFAULTS_CINEMETA: &str = "defaults.cinemeta";
+
+/// Set once OpenSubtitles, a default add-on, was offered on this device.
+pub const DEFAULTS_OPENSUBTITLES: &str = "defaults.opensubtitles";
+
+/// Whether `key` belongs to the account (and syncs).
+pub fn is_account(key: &str) -> bool {
+    key.starts_with(ACCOUNT_PREFIX)
+}
+
+/// Settings that belong to this device's sign-in and never go into backups.
+pub fn is_device_secret(key: &str) -> bool {
+    key.starts_with(SYNC_PREFIX) || key == ACTIVE_PROFILE
+}
+
+/// Whether a setting goes into a backup file and comes back from one. Not this device's
+/// sign-in, not choices keyed by its local profile ids (`subs.choice.<id>` would name other
+/// people elsewhere), and not the main profile: it names a profile uid, and backups carry no
+/// uids, so restoring it would point at nobody and hand the main profile to the first one.
+pub fn travels_in_backup(key: &str) -> bool {
+    !is_device_secret(key) && !key.starts_with(SUBS_CHOICE_PREFIX) && key != MAIN_PROFILE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Devices and the sync server already hold these texts.
+    #[test]
+    fn texts_stay_what_devices_already_store() {
+        assert_eq!(ACCOUNT_PREFIX, "account.");
+        assert_eq!(MAIN_PROFILE, "account.owner");
+        assert_eq!(FAMILY_LOCK, "account.addons_locked");
+        assert_eq!(ACTIVE_PROFILE, "active_profile");
+        assert_eq!(SYNC_SESSION, "sync.session");
+        assert_eq!(SYNC_URL, "sync.url");
+        assert_eq!(SYNC_KEY, "sync.key");
+        assert_eq!(cursor("u", "library"), "sync.cursor.u.library");
+        assert_eq!(joined("u"), "sync.joined.u");
+        assert_eq!(pending_addons("u"), "sync.pending_addons.u");
+        assert_eq!(subs_choice(3), "subs.choice.3");
+        assert_eq!(PLAYER, "player");
+        assert_eq!(LANGUAGE, "language");
+        assert_eq!(WELCOME_DONE, "welcome_done");
+        assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");
+        assert_eq!(DEFAULTS_OPENSUBTITLES, "defaults.opensubtitles");
+        assert!(cursor("u", "x").starts_with(CURSOR_PREFIX));
+        assert!(joined("u").starts_with(JOINED_PREFIX));
+        assert!(pending_addons("u").starts_with(PENDING_ADDONS_PREFIX));
+        assert!(is_account(MAIN_PROFILE) && is_account(FAMILY_LOCK));
+    }
+
+    #[test]
+    fn device_secrets_are_the_sign_in_and_the_active_profile() {
+        for key in [SYNC_SESSION, "sync.cloud", SYNC_PREFIX, ACTIVE_PROFILE] {
+            assert!(is_device_secret(key), "{key}");
+        }
+        for key in [
+            MAIN_PROFILE,
+            PLAYER,
+            "home",
+            "ui.lang",
+            "update.feed",
+            "syncx",
+        ] {
+            assert!(!is_device_secret(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn backups_carry_preferences_but_not_sign_in_profile_ids_or_the_main_profile() {
+        for key in [PLAYER, LANGUAGE, FAMILY_LOCK, "home", DEFAULTS_CINEMETA] {
+            assert!(travels_in_backup(key), "{key}");
+        }
+        for key in [SYNC_SESSION, ACTIVE_PROFILE, MAIN_PROFILE, &subs_choice(2)] {
+            assert!(!travels_in_backup(key), "{key}");
+        }
+    }
+}

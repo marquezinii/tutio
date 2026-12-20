@@ -47,3 +47,17 @@ for (const locale of LOCALES) {
     );
   });
 }
+
+// The profile limit lives in the backend; the interface repeats it, and err.profile_limit
+// can't take a placeholder (errors arrive as bare codes), so its number is written out.
+test("the profile limit is the same in the backend, the interface and every text", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const core = read("crates/tutio-core/src/store/mod.rs").match(/pub const MAX_PROFILES: usize = (\d+);/);
+  const ui = read("packages/ui/src/lib/session.svelte.ts").match(/export const MAX_PROFILES = (\d+);/);
+  assert.ok(core && ui, "MAX_PROFILES not found");
+  assert.equal(ui[1], core[1], "the interface's MAX_PROFILES differs from the backend's");
+  for (const name of ["en", ...LOCALES]) {
+    const text = messages(name).get("err.profile_limit");
+    assert.match(text, new RegExp(`\\b${core[1]}\\b`), `${name}: err.profile_limit doesn't say ${core[1]}`);
+  }
+});

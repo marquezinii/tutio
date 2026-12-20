@@ -99,16 +99,118 @@ on `dev` and ships with the next release.
 | Player | A failed attempt kept connecting and could play behind the error; volume and mute reset to 100%/on in the page from the second title; next episode closed and refetched the season pack's torrent; Back by the system didn't queue the next episode, and queueing could reset an episode already started; double click on a control toggled full screen; stale tracks between sources | `899a09d` |
 | CI | The same commit pushed to `dev` after a release cancelled its CI run on `main` (same concurrency group), and Release could take the `dev` run | Branch in the group; Release waits for `main`'s run (`f6694c4`) |
 
-Left as they are, on purpose or for later:
+Left as they are, on purpose or for later (re-triaged in the third round, below):
 
-- The desktop updater's minisign key is read from the commit being released, not pinned in the
-  workflow like the APK certificate.
-- After a failed installer start on Windows the torrent engine is already shut down: the update
-  is offered again, but torrents need a restart.
+- ~~The desktop updater's minisign key is read from the commit being released~~: closed, the key
+  is pinned in `scripts/verify-minisign.mjs` (full key, not only its id) and checked twice.
+- ~~After a failed installer start on Windows the torrent engine is already shut down~~: closed
+  by `eeece61` (a later torrent starts a new engine) and `e388c1e` (the engine's torrent and a
+  play still connecting are let go too).
 - A torrent opened by one play while another's failed `open` cleans it up, or reopened while
-  `close` is still deleting it, can be removed under it (a narrow race, not reproduced).
+  `close` is still deleting it, can be removed under it: closed for hex and (since `411c797`)
+  base32 magnets, which are held before they are added; still open for `btmh`-only magnets.
 - Any profile can rename or change the main profile's avatar; the family lock covers add-ons.
+  (`cb172ef` closed it for `profile_update`; a restored backup can still do it, see below.)
 - `dubbed_hint` treats words like "French" in a title as a dub marker.
 - Not verified: `configChanges` lacks `fontWeightAdjust`/`grammaticalGender` (newer Android
   settings would recreate the activity); a synced add-on row saved before URLs were normalised
   may be installed under a second key.
+
+## Third round (2026-12-19, on `dev`)
+
+Seven read-only reviews ran in parallel (Android updater, TMDB localization, Supabase and the
+sync contract, interface, torrents/player/desktop, shell and core, CI/scripts/site), aimed at
+what landed after the earlier rounds. Every finding was treated as a hypothesis: a fix went in
+only after a test reproduced it (red), and each fix is its own commit. Severity is the impact
+if it happens; probability is how likely it is in normal use.
+
+| Area | Finding (root cause) | Sev. / prob. | Fix and test |
+|---|---|---|---|
+| Supabase | The sign-up throttle counted, then inserted, with no lock: 60 parallel calls from one connection let 9-12 new addresses through where the limit is 3, enough to use up the hourly email allowance (sign-up and recovery for everyone) | medium / low | New migration `20261219010000` (advisory lock), `d7fbb5a`; `live_sync` › `a_burst_of_sign_ups_cannot_outrun_the_throttle` |
+| Sync | Deletions travelled behind a table's new rows; once the table was over its cap the new rows were refused and the deletions meant to make room never left: stuck for good | medium / low | Deletions go first, in their own batches, `cb5e2e2`; `sync_offline` › `deletions_reach_a_full_table_ahead_of_new_rows` |
+| Sign-up | `finish` answered "code invalid" to any `getUser` failure (GoTrue 5xx, network); the app gives up on that answer, leaving a confirmed account with no password | medium / low | 503 "try again" unless GoTrue refused the session, `467c64d`; `signup-function.test.mjs` |
+| Core | A backup's profile position or dates at i64::MAX overflowed the next "+1" into a REAL that `profiles()` can't read: the app never started again (dates: exports and "continue watching" failed) | high / very low | Positions kept to 0..=1000, imported dates to year 9999, `4167aa9`; two store tests |
+| Shell | Restoring a family on a fresh install asked "is this a fresh install?" per person: a first person with no history was renamed away by the second | medium / low | The empty profile is adopted once; only the profile limit or a blank name merges into the active profile, `d6bb77f` and the follow-up commit; two tests on `merge_people` |
+| Shell | The player slot was held while building the player, which waits for the main thread, which runs the sync player commands that take the slot: a frozen window when libmpv failed to load | medium / low | Builds stay serialized under the slot; the sync commands never wait for a build elsewhere (`player_busy`), `070f1fe` (a first attempt, `e388c1e`, built outside the slot and could build twice; caught in review); `the_player_is_built_once_even_when_asked_twice_at_once`, `the_main_thread_never_waits_for_a_build_elsewhere` |
+| Shell | After a failed update start the stopped engine's torrent stayed "active": the next play of the same torrent deleted the stream it had just opened | low / very low | `stop_engine` forgets it, `wind_down` stops playback like `player_stop`, `e388c1e` |
+| Shell | Swallowed errors: a synced add-on that failed to save left the waiting list for good; a failed save of the refreshed session was silent; an invalid imported add-on address was logged in full, key included | low / low | `1388b78` (logged, kept for the next sync, redacted) |
+| Settings | One tap on a Home screen row before the saved rows were read saved `{hidden:[that one]}`, dropping every row hidden before on every device (the setting is synced) | medium / low | Home rows go through the settled store, `6a68e50`; `homePrefs.test.ts` |
+| Home | The hero looked for wide artwork in the first three rows only and couldn't tell "still looking" from "nothing": an endless 80vh placeholder for add-ons without backgrounds (the e2e mock showed it too) | medium-low / medium | Up to eight rows, no hero when none has artwork, `83f2d90`; `featured.test.ts`, e2e |
+| Title page | The page is reused across titles and never reset `inLibrary`: the Library button showed the previous title's state (for good if the list failed) and a click sent the opposite action; a failed seen-mark save restored the previous title's marks | low / medium | Per-title state, unknown until read, late answers can't win, `db11791`; `libraryButton.test.ts`, `marks.test.ts` |
+| Search | "Popular" was kept for the whole run, untouched by cache resets: switched-off or removed add-ons' titles stayed | low / medium | In the shared cache, `f0cb5cc`; `trending.test.ts` |
+| TMDB | Four failures in a row (one network blip with six requests out) switched localized titles off until the app restarted: the only reset was a success, and no request was made once given up | medium / medium (phones) | A five-minute rest, then one probe, `c13bc68`; `giving_up_on_tmdb_lasts_a_rest_not_the_whole_run` |
+| TMDB | The page stored "couldn't ask" like "nothing official" and never asked again that run | medium / medium | Asked again after a minute, `f3702f8`; `localize.test.ts` |
+| TMDB | `moviedb_id: 0` was taken as id 0 (all such titles shared one empty answer for a month); "TMDB doesn't know it" was believed for a month; one odd field (`vote_average: null`) failed the whole answer and counted as TMDB down | low / low | `c13bc68`, `aecfd20`; three tests |
+| Android | A remembered APK refusal always came back as "not the announced version", whatever Kotlin had said (too old a phone, another key) | low / low | The reason is kept, `ee0185b`; `a_refused_apk_keeps_its_reason` |
+| Android | `session.commit()` throwing left `committedAt` behind: two minutes in which "Install now" and quiet installs silently did nothing | low / very low | Marker removed and session abandoned, `fb02eb9` (glue: compiled, no JVM seam) |
+| Torrents | Base32 magnets (and `urn:BTIH:`) weren't held before being added, reopening last round's close/open race for them | low / low | Decoded, `411c797`; `magnets_and_hashes_name_their_torrent_and_file` |
+| Release | `[skip release]` counted anywhere in the merge message; two unreleased commits on `dev` quote it, so a squash merge of this round would have shipped nothing | medium / medium | Subject line, a line of its own or the PR title, `d79ad5e`; `release-plan.test.mjs` with those commits' bodies |
+| CI | The live TMDB check could fail CI on `main`, and Release ships only after green CI: a TMDB outage would block every release, fix-forward ones too | medium / low | `continue-on-error` on `main` only, `0cefb3a` |
+| Scripts | `tidy-target.ps1` stamped an empty toolchain when `rustc -vV` failed, then threw on every later run before the size check: the 40 GB cap silently dead | medium / low | Fails before writing; an empty stamp counts as missing, `4e4df8e`; `tidy-target.test.mjs` |
+
+### Deployed (2026-12-19, with the maintainer's OK)
+
+Supabase production is at migration `20261219040000`: `010000` (the throttle lock), `020000`
+(the database ceiling and sign-ups under the email quota), `030000` (its follow-up) and
+`040000` (the storage check off the API). The `tutio-signup` function went out with `finish`'s
+503 and IPv6 by /48. Every one is backward compatible with installed apps; the whole
+`live_sync` suite and `tests/live_limits.rs` pass against the local stack with them.
+
+Limits chosen in the process (the maintainer may tune them):
+- **Database ceiling:** past 400 MB (`tutio_limits.db_bytes`, service role only) nothing new
+  grows the database: live rows are refused (`sync_server_full`, its own message in the app),
+  deletions and edits that don't grow a row still land. Production was at 12 MB.
+- **Sign-ups:** at most 20 requests an hour and 70 a day for everyone together (Resend sends
+  100 a day, recovery emails included), each network 6 an hour and 20 a day, an address 5 an
+  hour and 10 a day per network (20 a day from everywhere).
+
+### Remaining risks of this round, resolved
+
+All fourteen were resolved after the first pass, each with a test that failed first:
+
+| # | Risk | Fix |
+|---|---|---|
+| 1 | Signing keys exposed to third-party build code | Builds unsigned, `windows-sign`/`android-sign` jobs run only Node and the SDK signer, `6e4a845`; `workflow-secrets.test.mjs` |
+| 2 | No ceiling on the whole database | 400 MB ceiling in the cap triggers, `25906e6`; new deletion markers no way around it, `50631f3`; the check off the API, `0a61d18`; `tests/live_limits.rs` |
+| 3 | Daily sign-up ceilings above the email quota, IPv6 by /64 | 20 an hour / 70 a day for everyone, /48, `25906e6`; per-network share, `50631f3`; `live_limits`, `signup-function.test.mjs` |
+| 4 | A restored backup could move the main profile (and the family lock with it) | The main profile is put back first after a restore on a device in use, `9567fcc`; `a_restore_never_changes_the_main_profile` |
+| 5 | "Install now" wound the app down before a dialog that can be cancelled | Winds down only before a silent install, `670b3fb`; `install_now_winds_down_only_before_a_silent_install` |
+| 6 | Android install statuses mapped broadly | Android's detailed result decides what is final, `670b3fb`; `RulesTest` |
+| 7 | Holds and `committedAt` across a reboot | Each value keeps its boot, `670b3fb`; `RulesTest` |
+| 8 | Taken addresses told apart by GoTrue's 429; one connection blocking a stranger | Sign-ups stop below GoTrue's limit; per-address limits count per network, `25906e6`; `live_limits` |
+| 9 | A dry run and a release on the same tag | `v<version>-dry-run`, `6e4a845`; `release-plan.test.mjs` |
+| 10 | No Dependabot for Gradle | Added, `6e4a845` |
+| 11 | Autopick: *Cam* (2018) as a recording, `1,234` as 1 | `8d2ccac`; two autopick tests |
+| 12 | Hero Library button, late seen marks, unhandled rejections in one-tap actions | `a443d5f`; vitest and e2e (clearing "Continue watching" also counted failed removals and reported 1000 cleared) |
+| 13 | Phone hero stopped rotating after a tap | Touch never pauses it, `a443d5f`; `heroPause.test.ts`, e2e on a Pixel 7 profile |
+| 14 | Deleting a profile with ~20,000 rows vs. the statement timeout | Measured: ~0.6 s on the local stack, `live_limits` › `deleting_a_full_profile_fits_the_statement_timeout` |
+
+A security review of the ceiling migration found the deletion-marker bypass and the cheap global
+lockout; both fixed in `50631f3`, and the storage check left the API in `0a61d18`.
+
+### Closed afterwards
+
+- **The desktop signer with the real key:** CI's `updater-signer` job signs a throwaway file
+  with `tutio.key` on tooling pushes; it passed on 2026-12-19 (`ci: check the updater signer…`).
+- **Android on a device:** on the API 24 emulator (minSdk) `BOOT_COUNT` exists and goes up on a
+  reboot, and install failures carry the `INSTALL_FAILED_*` name the rules read (another key,
+  no matching ABI); those messages are now `RulesTest` cases.
+- **Interface leftovers:** a Settings change carried by a later save stays; the language is
+  saved only once the screen switched; a failed seen mark goes back to what a later read says;
+  the hero reads the library once; a failed Library save reads the same everywhere
+  (`fix(ui): the last interface leftovers of the round`).
+
+### Still open (decisions, not defects)
+
+- **A whole sign-up lockout by someone with many networks** (four /24s use up a day) stays
+  possible: the ceiling protects the email quota, whose loss would also stop password recovery.
+  A proof of work or CAPTCHA in the app would close it; a product decision.
+- **A GitHub Environment limited to `main`** for the signing secrets: they already reach only
+  the `*-sign` and `updater-signer` jobs; an Environment would also keep them from a workflow
+  edited on another branch. Creating it means moving the secrets' values: GitHub settings, the
+  maintainer's.
+- **Dependabot PRs need `THIRD_PARTY_NOTICES.md` regenerated**, Gradle ones now too, as the
+  Cargo and pnpm ones always have (CLAUDE.md); Media3 and the FFmpeg decoder move together.
+- **A silent session that still asks** (Android's 30 s limit on silent self-updates, another
+  installer owning updates): the app has wound down, as before this round. Only a real phone
+  on Android 12+ with those conditions shows it.

@@ -2,15 +2,20 @@
 
 use rusqlite::params;
 
-use super::{MAX_PROFILES, Profile, ProfileData, Store, now};
+use super::{
+    MAX_PROFILES, PER_PROFILE_TABLES, PROFILE_ORDER, Profile, ProfileData, Store, now, profile_name,
+};
+
+/// The highest place in the profile list a backup can restore (places are only an order).
+pub const MAX_POSITION: i64 = 1000;
 use crate::error::{Error, Result};
 impl Store {
     // ---- profiles -----------------------------------------------------------
 
     pub fn profiles(&self) -> Result<Vec<Profile>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, uid, name, color, position, avatar FROM profiles ORDER BY position, id",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, uid, name, color, position, avatar FROM profiles ORDER BY {PROFILE_ORDER}"
+        ))?;
         let rows = stmt.query_map([], |r| {
             Ok(Profile {
                 id: r.get(0)?,
@@ -25,10 +30,7 @@ impl Store {
     }
 
     pub fn create_profile(&self, name: &str, color: &str, avatar: Option<&str>) -> Result<Profile> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(Error::Invalid("profile name is empty".into()));
-        }
+        let name = profile_name(name)?;
         if self.profiles()?.len() >= MAX_PROFILES {
             return Err(Error::Invalid("profile_limit".into()));
         }
@@ -52,10 +54,7 @@ impl Store {
         color: &str,
         avatar: Option<&str>,
     ) -> Result<()> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(Error::Invalid("profile name is empty".into()));
-        }
+        let name = profile_name(name)?;
         self.conn.execute(
             "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4,
                updated_at = MAX(?5, updated_at + 1), dirty = 1
@@ -66,28 +65,61 @@ impl Store {
     }
 
     /// Restoring a backup: the profile gets back the avatar and the place in the list it had
-    /// there. What the backup doesn't say (older backups) stays as it is.
+    /// there. What the backup doesn't say (older backups) stays as it is. The place is only an
+    /// order, kept within `0..=MAX_POSITION`: a huge one would overflow the next new profile's.
     pub fn restore_profile_look(&self, id: i64, data: &ProfileData) -> Result<()> {
+        let position = data.position.map(|p| p.clamp(0, MAX_POSITION));
         self.conn.execute(
             "UPDATE profiles SET avatar = COALESCE(?2, avatar), position = COALESCE(?3, position),
                updated_at = MAX(?4, updated_at + 1), dirty = 1
              WHERE id = ?1
                AND NOT (avatar IS COALESCE(?2, avatar) AND position IS COALESCE(?3, position))",
-            params![id, data.avatar, data.position, now()],
+            params![id, data.avatar, position, now()],
         )?;
         Ok(())
     }
 
-    /// Deletes a profile and all of its data. The last remaining profile cannot be deleted.
+    /// Puts `id` first in the list, keeping the others' order: with no main profile recorded,
+    /// the first one is the main one, and a restore must not hand that over.
+    pub fn keep_first(&self, id: i64) -> Result<()> {
+        let min_other: Option<i64> = self.conn.query_row(
+            "SELECT MIN(position) FROM profiles WHERE id != ?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        let Some(min_other) = min_other else {
+            return Ok(());
+        };
+        if min_other < 1 {
+            self.conn.execute(
+                "UPDATE profiles SET position = position + ?2,
+                   updated_at = MAX(?3, updated_at + 1), dirty = 1
+                 WHERE id != ?1",
+                params![id, 1 - min_other, now()],
+            )?;
+        }
+        self.conn.execute(
+            "UPDATE profiles SET position = ?2, updated_at = MAX(?3, updated_at + 1), dirty = 1
+             WHERE id = ?1 AND position != ?2",
+            params![id, (min_other - 1).max(0), now()],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a profile and all of its data. Neither the last remaining profile nor the main
+    /// one can be deleted; who may delete whom is [`Store::check_profile_delete`].
     pub fn delete_profile(&self, id: i64) -> Result<()> {
         let profiles = self.profiles()?;
         if profiles.len() <= 1 {
-            return Err(Error::Invalid("the last profile cannot be deleted".into()));
+            return Err(Error::Invalid("last_profile".into()));
+        }
+        if self.main_profile_id()? == Some(id) {
+            return Err(Error::Invalid("main_profile".into()));
         }
         if let Some(p) = profiles.iter().find(|p| p.id == id) {
             self.tombstone(0, "profile", &p.uid)?;
         }
-        for table in ["library", "progress", "watched", "tombstones"] {
+        for table in PER_PROFILE_TABLES.iter().chain(&["tombstones"]) {
             self.conn
                 .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;
         }
@@ -100,7 +132,62 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::ProfileData;
     use crate::store::tests::P;
+
+    /// `keep_first` puts one profile first and keeps the others' order, ties included.
+    #[test]
+    fn keep_first_moves_one_profile_and_keeps_the_rest() {
+        let s = Store::open_in_memory().unwrap();
+        let b = s.create_profile("B", "#000", None).unwrap().id;
+        let c = s.create_profile("C", "#000", None).unwrap().id;
+        let at = |id: i64, position: i64| {
+            s.restore_profile_look(
+                id,
+                &ProfileData {
+                    position: Some(position),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        };
+        at(P, 0);
+        at(b, 0);
+        at(c, 3);
+        s.keep_first(c).unwrap();
+        let order: Vec<i64> = s.profiles().unwrap().iter().map(|p| p.id).collect();
+        // P and b stay tied, in uid order (the list's tie-break, the same as the main one's).
+        let mut tied = [P, b];
+        tied.sort_by_key(|id| s.uid_for_test(*id));
+        assert_eq!(order, [c, tied[0], tied[1]]);
+        assert_eq!(s.main_profile_id().unwrap(), Some(c));
+        // Already first: nothing changes.
+        s.keep_first(c).unwrap();
+        let again: Vec<i64> = s.profiles().unwrap().iter().map(|p| p.id).collect();
+        assert_eq!(again, order);
+    }
+
+    /// A backup's place in the list is only an order: a huge one (a hand-edited or damaged
+    /// file) once made the next new profile's place overflow into a value the list can't
+    /// read, and the app couldn't start again.
+    #[test]
+    fn a_backup_place_in_the_list_cannot_break_it() {
+        let s = Store::open_in_memory().unwrap();
+        for position in [i64::MAX, i64::MIN, -5] {
+            let look = ProfileData {
+                position: Some(position),
+                ..Default::default()
+            };
+            s.restore_profile_look(P, &look).unwrap();
+            s.create_profile(&format!("after {position}"), "#000", None)
+                .unwrap();
+            let list = s.profiles().unwrap();
+            assert!(
+                list.iter()
+                    .all(|p| (0..=MAX_POSITION + MAX_PROFILES as i64).contains(&p.position))
+            );
+        }
+    }
 
     #[test]
     fn profiles_keep_data_apart_and_delete_cleanly() {

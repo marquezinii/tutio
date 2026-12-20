@@ -1,0 +1,205 @@
+// The help page (/ajuda, /en/help). Every step here is what the app does today: the journeys and
+// rules in docs/product/jornadas-regras-estados.md, with the app's own labels (packages/ui i18n).
+// When a label or a rule changes, change it here too.
+export const HELP = {
+  "pt-BR": {
+    title: "Ajuda",
+    lead: "Tudo o que você precisa para instalar, configurar e assistir, do primeiro add-on à família inteira.",
+    description: "Como instalar add-ons, importar do Stremio ou do Nuvio, montar os perfis da família, usar a conta e resolver problemas no Tutio.",
+    toc: "Nesta página",
+    more: 'Não achou? Escreva para <a href="mailto:{contact}">{contact}</a> ou veja as <a href="/#perguntas">perguntas frequentes</a>.',
+    sections: [
+      {
+        id: "primeiros-passos",
+        h: "Primeiros passos",
+        body: `
+<p>Na primeira abertura, o Tutio oferece criar uma conta, entrar, continuar sem conta ou trazer seus dados do Nuvio ou do Stremio. Nada é obrigatório: dá para criar a conta depois, em Ajustes.</p>
+<p>O idioma segue o do aparelho e o primeiro perfil já vem com nome e avatar. Em segundo plano, o Tutio instala o Cinemeta (capas, sinopses e listas) e o OpenSubtitles (legendas), para a tela inicial não abrir vazia.</p>
+<p>Esses dois não trazem vídeos. Enquanto nenhum add-on de fontes estiver instalado, a tela inicial mostra o aviso <b>Ainda não dá para assistir</b>, com os atalhos para importar ou instalar um add-on.</p>`,
+      },
+      {
+        id: "instalar-addon",
+        h: "Instalar um add-on",
+        body: `
+<ol>
+<li>Abra <b>Addons</b>.</li>
+<li>Cole a URL do <code>manifest.json</code> do add-on (o endereço que o site do add-on dá para instalar no Stremio).</li>
+<li>Toque em <b>Instalar</b>.</li>
+</ol>
+<p>Um add-on lento ou fora do ar nunca trava a tela: cada um tem o seu tempo, e os resultados chegam aos poucos.</p>
+<p>A ordem da lista é a prioridade: o primeiro add-on com detalhes de um título é o que preenche a página dele. Remover pede um segundo toque, porque o endereço costuma ter uma chave pessoal difícil de achar de novo. Instalar o mesmo add-on com um endereço novo (outra chave, outras opções) substitui o antigo na mesma posição.</p>
+<p>Em <b>Addons recomendados</b> estão add-ons grátis e sem pirataria: catálogos, legendas e filmes em domínio público. Você escolhe os outros e é responsável pelo que assiste.</p>`,
+      },
+      {
+        id: "importar",
+        h: "Trazer tudo do Stremio ou do Nuvio",
+        body: `
+<p>A importação está nas boas-vindas (<b>Já usa o Nuvio ou o Stremio? Trazer meus dados</b>), em Addons (<b>Usava outro app? Importe seus addons.</b>) e em Ajustes › Seus dados (<b>Importar do Nuvio ou Stremio</b>).</p>
+<ul>
+<li><b>Nuvio:</b> lido direto da pasta do Nuvio no seu computador, sem login nem internet. Vêm perfis, progresso, já vistos, biblioteca e add-ons ligados. Você escolhe manter cada perfil do Nuvio separado ou juntar tudo no perfil em uso. Logins e chaves de serviços não são copiados.</li>
+<li><b>Stremio:</b> você entra com a conta do Stremio uma única vez, só para ler os add-ons e a biblioteca. O Tutio não guarda a senha. Os já vistos vêm só de filmes, e tudo vai para o perfil em uso.</li>
+</ul>
+<p>Antes de confirmar, aparece um resumo do que será importado. Importar soma ao que já existe e nunca apaga nada.</p>`,
+      },
+      {
+        id: "fontes",
+        h: "Como o Tutio escolhe a fonte",
+        body: `
+<p>Quando você aperta Assistir, o modo automático pergunta a todos os add-ons ao mesmo tempo e dá uma nota a cada fonte. Pesam, nesta ordem: a fonte poder funcionar (o episódio certo, um torrent com pares, nada de gravação de cinema), a qualidade e o idioma que você pediu, o que este aparelho já aprendeu com cada add-on e cada fonte e, nas séries, continuar na mesma versão do episódio anterior.</p>
+<p>Ele começa pela melhor. Se ela falhar, você vê <b>Essa fonte não funcionou. Tentando outra…</b> e ele passa para a próxima sem perguntar, anotando a falha.</p>
+<ul>
+<li>Para escolher uma vez, toque em <b>Escolher a fonte eu mesmo</b> na página do título.</li>
+<li>Para escolher sempre, mude <b>Fontes</b> para <b>Manual</b> em Ajustes: aparece a lista de fontes, agrupada por add-on.</li>
+<li>Os idiomas pedidos ficam em Ajustes, em <b>Idiomas de áudio preferidos</b> e <b>Idiomas de legenda preferidos</b>.</li>
+<li>Para o Tutio esquecer o que aprendeu neste aparelho, use <b>Zerar histórico das fontes</b> em Ajustes.</li>
+</ul>`,
+      },
+      {
+        id: "familia",
+        h: "Família e perfis",
+        body: `
+<p>Cada casa tem até oito perfis, e cada perfil tem a sua biblioteca, o seu progresso e as suas marcas de visto. Com mais de um perfil, o Tutio pergunta <b>Quem está assistindo?</b> uma vez a cada abertura.</p>
+<p>Os add-ons são da conta, não do perfil: os mesmos, na mesma ordem, para todos os perfis e aparelhos. Uma pessoa instala, todo mundo usa.</p>
+<p>Para ninguém bagunçar, o perfil principal pode ligar <b>Addons para a família toda</b> em Ajustes. Com isso, só ele instala, remove, liga ou reordena add-ons; os outros usam e veem quem os gerencia. Qualquer perfil continua podendo criar um perfil novo. O perfil principal não pode ser apagado.</p>`,
+      },
+      {
+        id: "conta",
+        h: "Conta e sincronização",
+        body: `
+<p>A conta é opcional e grátis. Crie em Ajustes › <b>Conta e sincronização</b>. Em cada aparelho, instale o Tutio e entre na mesma conta: perfis, add-ons, biblioteca e o ponto de cada vídeo chegam sozinhos, e um episódio pausado no PC continua no celular no segundo exato.</p>
+<p>Viajam com a conta só os perfis, a biblioteca, o progresso, as marcas de visto, os endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada. As fontes dos vídeos, as preferências de idioma, player e aparência e o histórico das fontes ficam no aparelho.</p>
+<ul>
+<li><b>Esqueceu a senha?</b> Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.</li>
+<li><b>Sair da conta</b> tira deste aparelho o que é da conta; a conta continua guardando tudo.</li>
+<li><b>Apagar a conta</b>, em Ajustes › Conta e sincronização, apaga tudo na nuvem na hora. Só o perfil principal pode. O que está no aparelho fica.</li>
+<li><b>Sem conta</b>, use <b>Exportar backup</b> e <b>Restaurar backup</b> em Ajustes › Seus dados. Restaurar soma ao que já existe.</li>
+</ul>`,
+      },
+      {
+        id: "atualizacoes",
+        h: "Atualizações",
+        body: `
+<p>O Tutio se atualiza sozinho. Ele procura versões novas pouco depois de abrir e depois a cada seis horas, baixa em segundo plano e confere a assinatura de cada versão antes de instalar. Nunca instala no meio de um vídeo: no Windows, instala quando você fecha o Tutio; no Android, quando ele vai para segundo plano.</p>
+<p>No Android, as versões novas baixam pelo Wi‑Fi. Na primeira vez, o celular pode pedir permissão para o Tutio se atualizar: ative <b>Permitir desta fonte</b> na tela que abrir. Em celulares Samsung, se essa opção não ativar, o motivo pode ser o Bloqueador automático, em Configurações › Segurança e privacidade.</p>
+<p>Para procurar na hora, use <b>Procurar atualizações</b> em Ajustes › Atualizações.</p>`,
+      },
+      {
+        id: "problemas",
+        h: "Quando algo dá errado",
+        body: `
+<dl>
+<dt>Ainda não dá para assistir</dt>
+<dd>Nenhum add-on instalado tem fontes. Importe os seus do Stremio ou do Nuvio, ou instale um add-on.</dd>
+<dt>Nenhum addon tem uma fonte para este título.</dt>
+<dd>Os seus add-ons não têm esse título. Toque em <b>Gerenciar addons</b> para instalar outro.</dd>
+<dt>Nenhuma das fontes testadas funcionou agora.</dt>
+<dd>Todas falharam desta vez. Toque em <b>Escolher outra fonte</b> para ver a lista, ou tente de novo mais tarde.</dd>
+<dt>O Windows diz que o app é desconhecido</dt>
+<dd>É o aviso do SmartScreen para apps novos sem certificado pago. Clique em "Mais informações" e em "Executar assim mesmo".</dd>
+<dt>Achei um erro</dt>
+<dd>Em Ajustes › Sobre, toque em <b>Relatar por e-mail</b>, escreva para <a href="mailto:{contact}">{contact}</a> ou abra uma issue no <a href="{github}/issues">GitHub</a>.</dd>
+</dl>`,
+      },
+    ],
+  },
+  en: {
+    title: "Help",
+    lead: "Everything you need to install, set up and watch, from the first add-on to the whole family.",
+    description: "How to install add-ons, import from Stremio or Nuvio, set up the family's profiles, use the account and fix problems in Tutio.",
+    toc: "On this page",
+    more: 'Didn\'t find it? Write to <a href="mailto:{contact}">{contact}</a> or see the <a href="/en/#perguntas">questions</a>.',
+    sections: [
+      {
+        id: "first-steps",
+        h: "First steps",
+        body: `
+<p>The first time it opens, Tutio offers to create an account, sign in, continue without one or bring your data over from Nuvio or Stremio. None of it is required: you can create an account later, in Settings.</p>
+<p>The language follows your device's and the first profile comes with a name and an avatar. In the background, Tutio installs Cinemeta (artwork, synopses and lists) and OpenSubtitles (subtitles), so the home screen doesn't open empty.</p>
+<p>Neither brings videos. Until a source add-on is installed, the home screen shows <b>Nothing will play yet</b>, with shortcuts to import or install an add-on.</p>`,
+      },
+      {
+        id: "install-addon",
+        h: "Installing an add-on",
+        body: `
+<ol>
+<li>Open <b>Add-ons</b>.</li>
+<li>Paste the URL of the add-on's <code>manifest.json</code> (the address the add-on's site gives you to install it in Stremio).</li>
+<li>Tap <b>Install</b>.</li>
+</ol>
+<p>A slow or broken add-on never freezes the screen: each one gets its own time, and results arrive as they come.</p>
+<p>The list's order is its priority: the first add-on with a title's details fills in its page. Removing takes a second tap, because the address often carries a personal key that's hard to find again. Installing the same add-on at a new address (another key, other options) replaces the old one in the same place.</p>
+<p><b>Recommended add-ons</b> are free and piracy-free: catalogs, subtitles and public-domain films. You choose any others and are responsible for what you watch.</p>`,
+      },
+      {
+        id: "import",
+        h: "Bringing everything from Stremio or Nuvio",
+        body: `
+<p>Importing is in the welcome screen (<b>Already use Nuvio or Stremio? Bring my data over</b>), in Add-ons (<b>Used another app? Import your add-ons.</b>) and in Settings › Your data (<b>Import from Nuvio or Stremio</b>).</p>
+<ul>
+<li><b>Nuvio:</b> read straight from Nuvio's folder on your computer, with no sign-in and no internet. Profiles, progress, seen marks, library and enabled add-ons come over. You choose to keep each Nuvio profile apart or put everything in the profile in use. Sign-ins and service keys aren't copied.</li>
+<li><b>Stremio:</b> you sign in with your Stremio account once, only to read the add-ons and the library. Tutio doesn't keep the password. Seen marks come only for films, and everything goes to the profile in use.</li>
+</ul>
+<p>Before you confirm, a summary shows what will be imported. Importing adds to what's there and never deletes anything.</p>`,
+      },
+      {
+        id: "sources",
+        h: "How Tutio picks the source",
+        body: `
+<p>When you press Watch, automatic mode asks all your add-ons at once and scores every source. In this order, it weighs: whether the source can work (the right episode, a torrent with peers, no cinema recording), the quality and language you asked for, what this device has learned about each add-on and each source and, for series, staying with the release of the previous episode.</p>
+<p>It starts with the best. If that fails, you see <b>That source didn't work. Trying another…</b> and it moves to the next without asking, noting the failure.</p>
+<ul>
+<li>To pick once, tap <b>Pick a source myself</b> on the title's page.</li>
+<li>To always pick, set <b>Sources</b> to <b>Manual</b> in Settings: you get the list of sources, grouped by add-on.</li>
+<li>The languages it asks for are in Settings, under <b>Preferred audio languages</b> and <b>Preferred subtitle languages</b>.</li>
+<li>To make Tutio forget what it learned on this device, use <b>Reset source history</b> in Settings.</li>
+</ul>`,
+      },
+      {
+        id: "family",
+        h: "Family and profiles",
+        body: `
+<p>Each home has up to eight profiles, and each profile has its own library, progress and seen marks. With more than one profile, Tutio asks <b>Who's watching?</b> once each time it opens.</p>
+<p>Add-ons belong to the account, not the profile: the same ones, in the same order, for every profile and device. One person installs, everyone uses.</p>
+<p>So nobody breaks the setup, the main profile can turn on <b>Add-ons for the whole family</b> in Settings. Then only it installs, removes, turns on or reorders add-ons; the others use them and see who manages them. Any profile can still create a new profile. The main profile can't be deleted.</p>`,
+      },
+      {
+        id: "account",
+        h: "Account and sync",
+        body: `
+<p>The account is optional and free. Create one in Settings › <b>Account and sync</b>. On each device, install Tutio and sign in to the same account: profiles, add-ons, library and the spot in every video arrive on their own, and an episode paused on the PC picks up on the phone at the exact second.</p>
+<p>Only profiles, the library, progress, seen marks, add-on addresses, which profile is the main one and whether the add-on lock is on travel with the account. Video sources, language, player and appearance preferences and the source history stay on the device.</p>
+<ul>
+<li><b>Forgot your password?</b> On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.</li>
+<li><b>Signing out</b> removes the account's data from this device; the account keeps all of it.</li>
+<li><b>Deleting the account</b>, in Settings › Account and sync, erases everything in the cloud at once. Only the main profile can. What's on the device stays.</li>
+<li><b>Without an account</b>, use <b>Export backup</b> and <b>Restore backup</b> in Settings › Your data. Restoring adds to what's there.</li>
+</ul>`,
+      },
+      {
+        id: "updates",
+        h: "Updates",
+        body: `
+<p>Tutio updates itself. It looks for new versions shortly after it opens and every six hours after that, downloads in the background and checks each version's signature before installing. It never installs in the middle of a video: on Windows it installs when you close Tutio; on Android, when it goes to the background.</p>
+<p>On Android, new versions download over Wi‑Fi. The first time, your phone may ask permission for Tutio to update itself: turn on <b>Allow from this source</b> on the screen that opens. On Samsung phones, if that switch won't turn on, Auto Blocker may be why, under Settings › Security and privacy.</p>
+<p>To check right away, use <b>Check for updates</b> in Settings › Updates.</p>`,
+      },
+      {
+        id: "problems",
+        h: "When something goes wrong",
+        body: `
+<dl>
+<dt>Nothing will play yet</dt>
+<dd>No installed add-on has sources. Import yours from Stremio or Nuvio, or install an add-on.</dd>
+<dt>No add-on has a source for this title.</dt>
+<dd>Your add-ons don't have that title. Tap <b>Manage add-ons</b> to install another.</dd>
+<dt>None of the sources tried would play right now.</dt>
+<dd>They all failed this time. Tap <b>Choose another source</b> to see the list, or try again later.</dd>
+<dt>Windows says the app is unrecognised</dt>
+<dd>That's SmartScreen's notice for new apps without a paid certificate. Click "More info", then "Run anyway".</dd>
+<dt>I found a bug</dt>
+<dd>In Settings › About, tap <b>Report by email</b>, write to <a href="mailto:{contact}">{contact}</a> or open an issue on <a href="{github}/issues">GitHub</a>.</dd>
+</dl>`,
+      },
+    ],
+  },
+};

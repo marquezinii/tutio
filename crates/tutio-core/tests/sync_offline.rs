@@ -18,6 +18,10 @@ const USER: &str = "user1";
 struct Backend {
     rows: Vec<(String, Value)>,
     refuse: HashSet<String>,
+    /// Tables over their cap: any batch with a live row is refused, deletions still land.
+    full: HashSet<String>,
+    /// The whole server is over its storage ceiling: batches with live rows are refused.
+    server_full: bool,
     clock: u64,
 }
 
@@ -57,6 +61,14 @@ impl Respond for Fake {
                     .set_body_string(format!(r#"{{"message":"row limit reached for {table}"}}"#));
             }
             let rows: Vec<Value> = serde_json::from_slice(&req.body).unwrap();
+            if db.server_full && rows.iter().any(|r| r["deleted"] == json!(false)) {
+                return ResponseTemplate::new(400)
+                    .set_body_string(r#"{"message":"server storage full"}"#);
+            }
+            if db.full.contains(&table) && rows.iter().any(|r| r["deleted"] == json!(false)) {
+                return ResponseTemplate::new(400)
+                    .set_body_string(format!(r#"{{"message":"row limit reached for {table}"}}"#));
+            }
             for r in rows {
                 db.add(&table, r);
             }
@@ -222,4 +234,292 @@ async fn cursors_never_move_back() {
     store.lock().unwrap().set_setting(&key, &ahead).unwrap();
     sync_once(&http, &cloud, &session, &store).await.unwrap();
     assert_eq!(store.lock().unwrap().setting(&key).unwrap(), Some(ahead));
+}
+
+fn progress_with_link(video: &str) -> tutio_core::store::Progress {
+    tutio_core::store::Progress {
+        video_id: video.into(),
+        meta_id: video.into(),
+        meta_type: "movie".into(),
+        name: "Film".into(),
+        poster: None,
+        background: None,
+        position_secs: 10.0,
+        duration_secs: 100.0,
+        updated_at: 0,
+        stream: Some(r#"{"url":"https://debrid.example/dl/TOKEN-SECRET/film.mkv"}"#.into()),
+    }
+}
+
+/// Every request carries the project key and the person's token; pushes are upserts in
+/// batches of at most 500 rows; the stream link (which can hold a personal token) never
+/// leaves the device.
+#[tokio::test]
+async fn pushes_are_authenticated_batched_upserts_without_stream_links() {
+    let (server, db, cloud, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    {
+        let st = store.lock().unwrap();
+        let me = st.profiles().unwrap()[0].id;
+        for i in 0..1_200 {
+            st.add_to_library(me, &format!("tt{i:07}"), "movie", "Film", None)
+                .unwrap();
+        }
+        st.save_progress(me, &progress_with_link("tt9999999"))
+            .unwrap();
+    }
+    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    assert!(out.push_error.is_none(), "{:?}", out.push_error);
+    // The profile, the library, the progress, and the main profile the first sync records
+    // for the account (`account.owner`).
+    assert_eq!(out.report.pushed, 1 + 1_200 + 1 + 1);
+    assert_eq!(db.lock().unwrap().count("settings"), 1);
+    assert_eq!(db.lock().unwrap().count("library"), 1_200);
+
+    let requests = server.received_requests().await.unwrap();
+    for r in &requests {
+        assert_eq!(r.headers.get("apikey").unwrap(), "anon", "{}", r.url);
+        assert_eq!(
+            r.headers.get("authorization").unwrap(),
+            "Bearer token",
+            "{}",
+            r.url
+        );
+    }
+    let library_posts: Vec<_> = requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/rest/v1/library")
+        .collect();
+    let sizes: Vec<usize> = library_posts
+        .iter()
+        .map(|r| serde_json::from_slice::<Vec<Value>>(&r.body).unwrap().len())
+        .collect();
+    assert_eq!(sizes, [500, 500, 200]);
+    for r in &library_posts {
+        assert_eq!(
+            r.headers.get("prefer").unwrap(),
+            "resolution=merge-duplicates,return=minimal"
+        );
+    }
+    for r in requests.iter().filter(|r| r.method.as_str() == "POST") {
+        let body = String::from_utf8_lossy(&r.body);
+        assert!(
+            !body.contains("SECRET") && !body.contains("stream"),
+            "{body}"
+        );
+    }
+}
+
+/// A second sync with nothing new sends nothing, and a removal goes up as a deleted row.
+#[tokio::test]
+async fn a_quiet_sync_sends_nothing_and_a_removal_travels_as_a_deleted_row() {
+    let (_server, db, cloud, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    let me = store.lock().unwrap().profiles().unwrap()[0].id;
+    store
+        .lock()
+        .unwrap()
+        .add_to_library(me, "tt0000001", "movie", "Film", None)
+        .unwrap();
+    sync_once(&http, &cloud, &session, &store).await.unwrap();
+    let again = sync_once(&http, &cloud, &session, &store).await.unwrap();
+    assert_eq!(again.report.pushed, 0);
+    assert!(store.lock().unwrap().outbox().unwrap().is_empty());
+
+    store
+        .lock()
+        .unwrap()
+        .remove_from_library(me, "tt0000001")
+        .unwrap();
+    let removed = sync_once(&http, &cloud, &session, &store).await.unwrap();
+    assert_eq!(removed.report.pushed, 1);
+    let db = db.lock().unwrap();
+    let last = &db.rows.iter().rfind(|(t, _)| t == "library").unwrap().1;
+    assert_eq!(last["meta_id"], "tt0000001");
+    assert_eq!(last["deleted"], true);
+}
+
+/// A server error other than the account's row cap is reported by its status; the rows stay
+/// marked for the next sync.
+#[tokio::test]
+async fn a_push_refused_for_another_reason_is_reported_by_status() {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("busy"))
+        .mount(&server)
+        .await;
+    let cloud = Cloud {
+        url: server.uri(),
+        anon_key: "anon".into(),
+    };
+    let (_s, _db, _c, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    let err = out.push_error.expect("the push failed");
+    assert!(matches!(err, tutio_core::Error::Status(_, 503)), "{err:?}");
+    assert_eq!(out.report.pushed, 0);
+    assert_eq!(store.lock().unwrap().outbox().unwrap().profiles.len(), 1);
+}
+
+/// A pull the server refuses (a dead sign-in) stops the sync before anything lands or any
+/// cursor moves, with an error that asks to sign in again.
+#[tokio::test]
+async fn a_refused_pull_changes_nothing() {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::method("GET"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"message": "JWT expired"})))
+        .mount(&server)
+        .await;
+    Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let cloud = Cloud {
+        url: server.uri(),
+        anon_key: "anon".into(),
+    };
+    let (_s, _db, _c, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let err = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap_err();
+    assert!(err.is_auth_failure(), "{err}");
+    let st = store.lock().unwrap();
+    assert_eq!(
+        st.setting(&format!("sync.cursor.{USER}.profiles")).unwrap(),
+        None
+    );
+    assert_eq!(st.setting(&format!("sync.joined.{USER}")).unwrap(), None);
+}
+
+/// A row the app can't read (another version's shape, a broken write) is skipped; the rest of
+/// the page lands.
+#[tokio::test]
+async fn an_unreadable_cloud_row_is_skipped() {
+    let (_server, db, cloud, session) = backend().await;
+    {
+        let mut db = db.lock().unwrap();
+        db.add("profiles", profile_row("p-ana"));
+        db.add("library", library_row("p-ana", 1));
+        db.add("library", json!({"profile_uid": "p-ana", "meta_id": 42}));
+        db.add("library", library_row("p-ana", 2));
+    }
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    assert!(out.push_error.is_none());
+    let st = store.lock().unwrap();
+    let ana = st.profiles().unwrap()[0].id;
+    assert_eq!(st.library(ana).unwrap().len(), 2);
+}
+
+/// Each pull re-reads two minutes before its cursor (a transaction that started earlier may
+/// have committed after a later one was read).
+#[tokio::test]
+async fn pulls_reread_two_minutes_before_the_cursor() {
+    let (server, _db, cloud, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    store
+        .lock()
+        .unwrap()
+        .set_setting(
+            &format!("sync.cursor.{USER}.library"),
+            "2026-12-17T10:05:00.500000+00:00",
+        )
+        .unwrap();
+    sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    let first_library_pull = requests
+        .iter()
+        .find(|r| r.method.as_str() == "GET" && r.url.path() == "/rest/v1/library")
+        .unwrap();
+    let q: Vec<(String, String)> = first_library_pull.url.query_pairs().into_owned().collect();
+    let get = |k: &str| q.iter().find(|(n, _)| n == k).unwrap().1.clone();
+    assert_eq!(get("synced_at"), "gt.2026-12-17T10:03:00+00:00");
+    assert_eq!(get("order"), "synced_at.asc,profile_uid,meta_id");
+    assert_eq!(get("limit"), "1000");
+    assert_eq!(get("offset"), "0");
+}
+
+/// A table over its cap: its new rows are refused until it shrinks, so the person deletes
+/// some. Those deletions must still go up; they used to travel behind the refused new rows
+/// and the table stayed stuck for good.
+#[tokio::test]
+async fn deletions_reach_a_full_table_ahead_of_new_rows() {
+    let (_server, db, cloud, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    {
+        let st = store.lock().unwrap();
+        let me = st.profiles().unwrap()[0].id;
+        st.add_to_library(me, "tt0000001", "movie", "Old", None)
+            .unwrap();
+    }
+    sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    db.lock().unwrap().full.insert("library".into());
+    {
+        let st = store.lock().unwrap();
+        let me = st.profiles().unwrap()[0].id;
+        st.remove_from_library(me, "tt0000001").unwrap();
+        st.add_to_library(me, "tt0000002", "movie", "New", None)
+            .unwrap();
+    }
+    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    let refused = out.push_error.expect("the new row was refused").to_string();
+    assert!(refused.contains("sync_full"), "{refused}");
+    let gone = db
+        .lock()
+        .unwrap()
+        .rows
+        .iter()
+        .filter(|(t, r)| {
+            t == "library" && r["meta_id"] == "tt0000001" && r["deleted"] == json!(true)
+        })
+        .count();
+    assert_eq!(gone, 1, "the deletion went up");
+    let left = store.lock().unwrap().outbox().unwrap();
+    assert_eq!(left.library.len(), 1, "only the new row waits");
+    assert!(!left.library[0].deleted);
+}
+
+/// The server says its storage is full: the app tells it apart from the account being full
+/// (a different message: deleting your own things isn't what's needed), and deletions still go.
+#[tokio::test]
+async fn a_full_server_is_told_apart_from_a_full_account() {
+    let (_server, db, cloud, session) = backend().await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    db.lock().unwrap().server_full = true;
+    {
+        let st = store.lock().unwrap();
+        let me = st.profiles().unwrap()[0].id;
+        st.add_to_library(me, "tt0000009", "movie", "New", None)
+            .unwrap();
+    }
+    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+        .await
+        .unwrap();
+    let refused = out.push_error.expect("refused").to_string();
+    assert!(refused.contains("sync_server_full"), "{refused}");
 }

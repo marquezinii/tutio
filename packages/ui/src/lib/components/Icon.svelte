@@ -20,6 +20,7 @@
     volume: "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11",
     mute: "M4 9v6h4l5 4V5L8 9zM16 9l5 6M21 9l-5 6",
     fullscreen: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+    shrink: "M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5",
     subtitles: "M3 6h18v12H3zM7 12h4M13 12h4M7 15h7",
     forward: "M13 6l6 6-6 6M5 6l6 6-6 6",
     rewind: "M11 6l-6 6 6 6M19 6l-6 6 6 6",
@@ -30,7 +31,12 @@
     history: "M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4M12 8v4l3 2",
     star: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z",
     sources: "M12 4 3 8.5l9 4.5 9-4.5zM3 13l9 4.5 9-4.5M3 17l9 4.5 9-4.5",
+    // A series' episodes: a card with the season's others stacked behind it.
+    episodes: "M4 9.5h16V20H4zM6.5 6.5h11M9 3.5h6",
     bolt: "M13 3 5 14h6l-1 7 8-11h-6z",
+    film: "M4 5h16v14H4zM8 5v14M16 5v14M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4",
+    // Opens outside Tutio (the browser, YouTube's app).
+    external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
     info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 7.5v.5",
     left: "M14.5 5.5 8 12l6.5 6.5",
     right: "M9.5 5.5 16 12l-6.5 6.5",

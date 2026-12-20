@@ -8,6 +8,10 @@
   import ConfirmSignUp from "./ConfirmSignUp.svelte";
   import ResetPassword from "./ResetPassword.svelte";
 
+  // Deleting the household's account is the main profile's (R-PROF-6); the backend refuses
+  // anyone else.
+  let { mayDeleteAccount = true }: { mayDeleteAccount?: boolean } = $props();
+
   let info = $state<SyncInfo | null>(null);
   let mode = $state<"signIn" | "signUp" | "reset" | "confirm">("signIn");
   let email = $state("");
@@ -200,9 +204,11 @@
         {leaving === "unsent" ? t("sync.signOutAnyway") : leaving ? t("sync.confirmSignOut") : t("sync.signOut")}
       </button>
       {#if leaving}<button class="btn small" onclick={() => (leaving = null)}>{t("common.cancel")}</button>{/if}
-      <button class="btn small danger" class:armed onclick={deleteAccount} disabled={busy}>
-        <Icon name="trash" size={14} />{armed ? t("sync.confirmDelete") : t("sync.deleteAccount")}
-      </button>
+      {#if mayDeleteAccount}
+        <button class="btn small danger" class:armed onclick={deleteAccount} disabled={busy}>
+          <Icon name="trash" size={14} />{armed ? t("sync.confirmDelete") : t("sync.deleteAccount")}
+        </button>
+      {/if}
     </div>
   {:else if info && !info.available}
     <p class="muted">{t("sync.unavailable")}</p>

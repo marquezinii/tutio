@@ -3,6 +3,7 @@
 //   /download/android     -> the newest Android APK
 //   /latest.json          -> the Windows updater feed, so installed apps can update through tutio.online
 //   /latest-android.json  -> the Android updater feed
+// Feed requests are counted per platform per day (Analytics Engine, `FEEDS`), see count().
 // All read the feeds GitHub publishes with every release, cached for five minutes. When GitHub
 // can't be reached the downloads fall back to the releases page instead of failing.
 const LATEST = "https://github.com/marquezinii/tutio/releases/latest/download/";
@@ -40,9 +41,26 @@ async function feed(ctx, name = "latest.json") {
 async function fileUrl(res, pick) {
   try {
     const url = pick(await res.json());
-    return typeof url === "string" && url.startsWith(OURS) ? url : null;
+    if (typeof url !== "string") return null;
+    // Checked once resolved: the redirect resolves dot segments, which would otherwise lead
+    // from this project's release files to another repository's.
+    const href = new URL(url).href;
+    return href.startsWith(OURS) ? href : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * One data point per updater feed served: how many installed apps ask for updates each day,
+ * by platform, and nothing else (no address, agent, country or anything that tells one device
+ * from another). The binding is optional and a failure here never costs the feed.
+ */
+function count(env, platform) {
+  try {
+    env.FEEDS?.writeDataPoint({ blobs: [platform], indexes: [platform] });
+  } catch {
+    // Counting is a nice-to-have; updates are not.
   }
 }
 
@@ -54,6 +72,8 @@ export default {
     if (path === "/latest.json" || path === "/latest-android.json") {
       const res = await feed(ctx, path.slice(1));
       if (!res) return new Response("Feed unavailable", { status: 502 });
+      // The site's own page asks with "?site" to show the version: a visit, not an install.
+      if (!url.search) count(env, path === "/latest-android.json" ? "android" : "windows");
       const out = new Response(res.body, res);
       out.headers.set("Access-Control-Allow-Origin", "*");
       return out;

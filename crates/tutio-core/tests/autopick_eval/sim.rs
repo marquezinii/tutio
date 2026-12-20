@@ -1,0 +1,586 @@
+//! Plays a scenario the way the app would: gather the addons' answers inside the strategy's
+//! window, order the links, try them one by one with the player's timeouts, stop at the first
+//! that shows a picture. What the person ends up watching is judged against the hidden truth.
+
+use std::collections::HashMap;
+
+use tutio_core::autopick::{
+    self, AddonStat, Found, History, Prefs, Quality, SourceStat, addon_key, source_key,
+};
+use tutio_core::types::Stream;
+
+use crate::v1;
+use crate::world::{Outcome, Picture, Scenario, Truth};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Strategy {
+    /// No ranking: addons in the person's order, each addon's links in its own order (what
+    /// "play the first source" modes do), with the old player's fallback.
+    FirstLink,
+    /// The choice as it shipped before 2026-12-19, with the player of the time.
+    V1,
+    /// Today's ranking, with the old gathering window and player: the ranking's share alone.
+    V2RankOnly,
+    /// Everything as it is now: ranking, gathering, player.
+    V2,
+}
+
+impl Strategy {
+    pub const ALL: [Strategy; 4] = [Self::FirstLink, Self::V1, Self::V2RankOnly, Self::V2];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FirstLink => "first source",
+            Self::V1 => "v1",
+            Self::V2RankOnly => "v2 ranking only",
+            Self::V2 => "v2",
+        }
+    }
+    fn new_player(self) -> bool {
+        self == Self::V2
+    }
+    fn new_window(self) -> bool {
+        self == Self::V2
+    }
+}
+
+/// What the person ended up with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Verdict {
+    /// The right title, in a language they follow, a fine picture.
+    Good,
+    WrongEpisode,
+    ForeignAudio,
+    /// A debrid "downloading…" clip, taken for the title.
+    Clip,
+    /// A cam, a 3D file, wrong colours.
+    BadPicture,
+    /// Nothing played.
+    Nothing,
+}
+
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub verdict: Verdict,
+    /// From pressing play to the picture (or to giving up).
+    pub ms: u64,
+    pub attempts: u32,
+    pub resolution: u32,
+    pub own_language: bool,
+}
+
+const LIMIT: u64 = 12_000;
+/// The yardstick's reach: links of addons answering within the window's limit were there to
+/// be had (by the old app's 8 s timeout or not).
+const REACHABLE: u64 = LIMIT;
+/// How long one addon request may take: the old app gave up on every request after 8 s (the
+/// add-on client's timeout), whatever the window; today a stream list gets 20 s (debrid
+/// addons check their cache before they answer), and the window decides who is waited for.
+fn request_timeout(strategy: Strategy) -> u64 {
+    if strategy.new_window() { 20_000 } else { 8_000 }
+}
+const SWITCH_MS: u64 = 300;
+const BATCH: usize = 12;
+
+/// When gathering stops, and which addons made it, for this strategy.
+fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) {
+    let timeout = request_timeout(strategy);
+    let answered: Vec<(usize, u64)> = s
+        .addons
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| !a.links.is_empty() && a.answer_ms <= timeout)
+        .map(|(i, a)| (i, a.answer_ms))
+        .collect();
+    let first = answered.iter().map(|(_, t)| *t).min();
+    let mut deadline = LIMIT;
+    if let Some(first) = first {
+        if strategy.new_window() {
+            deadline = deadline.min(first + 6000);
+            let good = answered
+                .iter()
+                .filter(|(i, _)| {
+                    s.addons[*i]
+                        .links
+                        .iter()
+                        .any(|l| autopick::good_enough(&l.stream, prefs))
+                })
+                .map(|(_, t)| *t)
+                .min();
+            if let Some(good) = good {
+                deadline = deadline.min(good + 2500);
+            }
+        } else {
+            deadline = deadline.min(first + 2500);
+        }
+    }
+    let heard: Vec<usize> = s
+        .addons
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.answer_ms <= deadline.min(timeout))
+        .map(|(i, _)| i)
+        .collect();
+    // Everyone answered, or gave up, before the deadline.
+    let last = s
+        .addons
+        .iter()
+        .map(|a| a.answer_ms.min(timeout))
+        .max()
+        .unwrap_or(0);
+    (deadline.min(last), heard)
+}
+
+fn found(s: &Scenario, heard: &[usize]) -> Vec<Found> {
+    heard
+        .iter()
+        .filter(|i| !s.addons[**i].links.is_empty())
+        .map(|i| {
+            let a = &s.addons[*i];
+            Found {
+                addon_url: a.url.clone(),
+                addon_name: a.url.clone(),
+                position: *i,
+                streams: a.links.iter().map(|l| l.stream.clone()).collect(),
+                elapsed_ms: a.answer_ms,
+            }
+        })
+        .collect()
+}
+
+/// Today's history, faded the way the store fades it (a month's half-life for addons, three
+/// days' for links).
+fn history_v2(s: &Scenario) -> History {
+    let mut h = History::default();
+    let fade = |age_days: f64, half_life_days: f64| 0.5f64.powf(age_days / half_life_days);
+    for (url, (direct, torrent)) in &s.past {
+        for (past, is_torrent) in [(direct, false), (torrent, true)] {
+            if let Some(p) = past {
+                let k = fade(p.age_days, 30.0);
+                h.addons.insert(
+                    addon_key(url, is_torrent),
+                    AddonStat {
+                        ok: p.ok * k,
+                        fail: p.fail * k,
+                        avg_ms: p.avg_ms,
+                    },
+                );
+            }
+        }
+    }
+    for (key, (ok, fail, age)) in &s.link_past {
+        let k = fade(*age, 3.0);
+        h.sources.insert(
+            key.clone(),
+            SourceStat {
+                ok: ok * k,
+                fail: fail * k,
+            },
+        );
+    }
+    h
+}
+
+/// The old history: one record per addon for all its links, never faded with time, no
+/// record of single links.
+fn history_v1(s: &Scenario) -> HashMap<String, AddonStat> {
+    s.past
+        .iter()
+        .filter_map(|(url, (direct, torrent))| {
+            let parts: Vec<_> = [direct, torrent].into_iter().flatten().collect();
+            if parts.is_empty() {
+                return None;
+            }
+            let ok: f64 = parts.iter().map(|p| p.ok).sum();
+            let fail: f64 = parts.iter().map(|p| p.fail).sum();
+            let timed: Vec<_> = parts.iter().filter(|p| p.avg_ms > 0.0).collect();
+            let avg_ms = if timed.is_empty() {
+                0.0
+            } else {
+                timed.iter().map(|p| p.avg_ms).sum::<f64>() / timed.len() as f64
+            };
+            Some((url.clone(), AddonStat { ok, fail, avg_ms }))
+        })
+        .collect()
+}
+
+/// The preferences the shell builds for this person and title today.
+pub fn prefs_v2(s: &Scenario) -> Prefs {
+    let language = autopick::listening_language(s.app_language, s.audio_langs);
+    let mut p = Prefs::for_language(s.quality, language);
+    p.torrents = s.torrents;
+    p.max_size_gb = s.max_size_gb;
+    p.episode = autopick::episode_of(&s.id);
+    p.binge = s.binge.clone();
+    p.mobile = s.mobile;
+    p
+}
+
+fn prefs_v1(s: &Scenario) -> v1::Prefs {
+    let quality = match s.quality {
+        Quality::Best => v1::Quality::Best,
+        Quality::Fhd => v1::Quality::Fhd,
+        Quality::Hd => v1::Quality::Hd,
+    };
+    let mut p = v1::Prefs::for_language(quality, s.app_language);
+    p.torrents = match s.torrents {
+        autopick::TorrentPolicy::Allow => v1::TorrentPolicy::Allow,
+        autopick::TorrentPolicy::Avoid => v1::TorrentPolicy::Avoid,
+        autopick::TorrentPolicy::Never => v1::TorrentPolicy::Never,
+    };
+    p.max_size_gb = s.max_size_gb;
+    p
+}
+
+fn playable(s: &Stream) -> bool {
+    s.url.as_deref().is_some_and(|u| u.starts_with("http")) || s.info_hash.is_some()
+}
+
+fn verdict(t: &Truth) -> Verdict {
+    if !t.right_episode {
+        Verdict::WrongEpisode
+    } else if !t.wanted_audio {
+        Verdict::ForeignAudio
+    } else if t.picture != Picture::Fine {
+        Verdict::BadPicture
+    } else {
+        Verdict::Good
+    }
+}
+
+/// The links in the order this strategy tries them (one batch), leaving out `tried`.
+fn order(
+    s: &Scenario,
+    strategy: Strategy,
+    found: &[Found],
+    history: &History,
+    tried: &[String],
+) -> Vec<(String, Stream)> {
+    let pick = |c: Vec<(String, Stream)>| -> Vec<(String, Stream)> {
+        c.into_iter()
+            .filter(|(_, st)| !tried.contains(&source_key(st)))
+            .take(BATCH)
+            .collect()
+    };
+    match strategy {
+        Strategy::FirstLink => {
+            let torrents_ok = s.torrents != autopick::TorrentPolicy::Never;
+            pick(
+                found
+                    .iter()
+                    .flat_map(|f| f.streams.iter().map(|st| (f.addon_url.clone(), st.clone())))
+                    .filter(|(_, st)| playable(st) && (torrents_ok || st.info_hash.is_none()))
+                    .collect(),
+            )
+        }
+        Strategy::V1 => pick(
+            v1::rank(found, &history_v1(s), &prefs_v1(s))
+                .into_iter()
+                .map(|c| (c.addon_url, c.stream))
+                .collect(),
+        ),
+        Strategy::V2RankOnly | Strategy::V2 => pick(
+            autopick::rank(found, history, &prefs_v2(s))
+                .into_iter()
+                .map(|c| (c.addon_url, c.stream))
+                .collect(),
+        ),
+    }
+}
+
+pub fn play(s: &Scenario, strategy: Strategy) -> Session {
+    let prefs = prefs_v2(s);
+    let (gather_ms, heard) = window(s, strategy, &prefs);
+    let mut found = found(s, &heard);
+    let truth: HashMap<String, &Truth> = s
+        .addons
+        .iter()
+        .flat_map(|a| a.links.iter())
+        .map(|l| (source_key(&l.stream), &l.truth))
+        .collect();
+    let mut history = history_v2(s);
+    let mut ms = gather_ms;
+    let mut attempts = 0;
+    let mut tried: Vec<String> = Vec::new();
+    let batches = if strategy.new_player() { 2 } else { 1 };
+    for batch in 0..batches {
+        if batch > 0 {
+            // The addons the window cut off kept answering meanwhile: their links joined.
+            let timeout = request_timeout(strategy);
+            let heard: Vec<usize> = (0..s.addons.len())
+                .filter(|i| s.addons[*i].answer_ms <= ms.min(timeout))
+                .collect();
+            found = self::found(s, &heard);
+        }
+        let queue = order(s, strategy, &found, &history, &tried);
+        if batch > 0 && queue.is_empty() {
+            break;
+        }
+        let full = queue.len() >= BATCH;
+        for (addon_url, stream) in queue {
+            let key = source_key(&stream);
+            tried.push(key.clone());
+            attempts += 1;
+            ms += SWITCH_MS;
+            let t = truth[&key];
+            let failed = match t.outcome {
+                Outcome::Plays(time) => {
+                    ms += time;
+                    return Session {
+                        verdict: verdict(t),
+                        ms,
+                        attempts,
+                        resolution: t.resolution,
+                        own_language: t.own_language,
+                    };
+                }
+                Outcome::Fails(time) => {
+                    ms += time;
+                    true
+                }
+                Outcome::NoMetadata => {
+                    ms += 40_000;
+                    true
+                }
+                Outcome::NoPeers(open) => {
+                    // The new player gives up after 15 s without peers (polled every 2 s).
+                    ms += open
+                        + if strategy.new_player() {
+                            16_000
+                        } else {
+                            35_000
+                        };
+                    true
+                }
+                Outcome::Stalls => {
+                    ms += 20_000;
+                    true
+                }
+                Outcome::Placeholder => {
+                    ms += 2000;
+                    if !strategy.new_player() {
+                        return Session {
+                            verdict: Verdict::Clip,
+                            ms,
+                            attempts,
+                            resolution: 0,
+                            own_language: false,
+                        };
+                    }
+                    true
+                }
+            };
+            // The new backend learns within the evening: the second batch knows these.
+            if failed && strategy.new_player() {
+                let torrent = stream.info_hash.is_some() && stream.url.is_none();
+                let e = history
+                    .addons
+                    .entry(addon_key(&addon_url, torrent))
+                    .or_default();
+                e.ok *= 0.9;
+                e.fail = e.fail * 0.9 + 1.0;
+                history.sources.entry(key).or_default().fail += 1.0;
+            }
+        }
+        if !full {
+            break;
+        }
+    }
+    Session {
+        verdict: Verdict::Nothing,
+        ms,
+        attempts,
+        resolution: 0,
+        own_language: false,
+    }
+}
+
+/// The resolution the person asked for, among links that would have been a good evening.
+pub fn target_resolution(s: &Scenario) -> Option<u32> {
+    let mut good: Vec<u32> = s
+        .addons
+        .iter()
+        .filter(|a| a.answer_ms <= REACHABLE)
+        .flat_map(|a| a.links.iter())
+        .filter(|l| {
+            matches!(l.truth.outcome, Outcome::Plays(_)) && verdict(&l.truth) == Verdict::Good
+        })
+        .map(|l| l.truth.resolution)
+        .collect();
+    good.sort_unstable();
+    good.dedup();
+    let want = match s.quality {
+        Quality::Best => return good.last().copied(),
+        Quality::Fhd => 1080,
+        Quality::Hd => 720,
+    };
+    if good.contains(&want) {
+        return Some(want);
+    }
+    // Else the closest below, else the smallest above.
+    good.iter()
+        .rev()
+        .find(|r| **r < want)
+        .or_else(|| good.first())
+        .copied()
+}
+
+/// Whether an own-language dub that would have been a good evening existed.
+pub fn dub_available(s: &Scenario) -> bool {
+    s.addons
+        .iter()
+        .filter(|a| a.answer_ms <= REACHABLE)
+        .flat_map(|a| a.links.iter())
+        .any(|l| {
+            l.truth.own_language
+                && matches!(l.truth.outcome, Outcome::Plays(_))
+                && verdict(&l.truth) == Verdict::Good
+        })
+}
+
+/// Diagnosis: the first batch as this strategy orders it, with scores (0 when it has none).
+pub fn ranked(s: &Scenario, strategy: Strategy) -> Vec<(String, Stream, f64)> {
+    let prefs = prefs_v2(s);
+    let (_, heard) = window(s, strategy, &prefs);
+    let found = found(s, &heard);
+    match strategy {
+        Strategy::V1 => v1::rank(&found, &history_v1(s), &prefs_v1(s))
+            .into_iter()
+            .map(|c| (c.addon_url, c.stream, c.score))
+            .collect(),
+        Strategy::V2 | Strategy::V2RankOnly => autopick::rank(&found, &history_v2(s), &prefs)
+            .into_iter()
+            .map(|c| (c.addon_url, c.stream, c.score))
+            .collect(),
+        Strategy::FirstLink => order(s, strategy, &found, &History::default(), &[])
+            .into_iter()
+            .map(|(a, st)| (a, st, 0.0))
+            .collect(),
+    }
+}
+
+/// An architecture not built: today's ranking and player, but `width` links tried at once,
+/// keeping whichever shows a picture first. What it would buy in time, and at what cost in
+/// connections (`attempts` counts every link opened).
+pub fn race(s: &Scenario, width: usize) -> Session {
+    let prefs = prefs_v2(s);
+    let (gather_ms, heard) = window(s, Strategy::V2, &prefs);
+    let found = found(s, &heard);
+    let truth: HashMap<String, &Truth> = s
+        .addons
+        .iter()
+        .flat_map(|a| a.links.iter())
+        .map(|l| (source_key(&l.stream), &l.truth))
+        .collect();
+    let queue = order(s, Strategy::V2, &found, &history_v2(s), &[]);
+    let mut ms = gather_ms + SWITCH_MS;
+    let mut attempts = 0;
+    for chunk in queue.chunks(width) {
+        attempts += chunk.len() as u32;
+        let mut first: Option<(u64, &Truth)> = None;
+        let mut slowest_failure = 0;
+        for (_, stream) in chunk {
+            let t = truth[&source_key(stream)];
+            match t.outcome {
+                Outcome::Plays(time) => {
+                    if first.is_none_or(|(best, _)| time < best) {
+                        first = Some((time, t));
+                    }
+                }
+                Outcome::Fails(time) => slowest_failure = slowest_failure.max(time),
+                Outcome::NoMetadata => slowest_failure = slowest_failure.max(40_000),
+                Outcome::NoPeers(open) => slowest_failure = slowest_failure.max(open + 16_000),
+                Outcome::Stalls => slowest_failure = slowest_failure.max(20_000),
+                Outcome::Placeholder => slowest_failure = slowest_failure.max(2000),
+            }
+        }
+        if let Some((time, t)) = first {
+            return Session {
+                verdict: verdict(t),
+                ms: ms + time,
+                attempts,
+                resolution: t.resolution,
+                own_language: t.own_language,
+            };
+        }
+        ms += slowest_failure + SWITCH_MS;
+    }
+    Session {
+        verdict: Verdict::Nothing,
+        ms,
+        attempts,
+        resolution: 0,
+        own_language: false,
+    }
+}
+
+/// An architecture not built: one link at a time, but when the one being tried shows nothing
+/// after `delay_ms`, the next one starts alongside it (a "hedged" start); whichever shows a
+/// picture first is kept.
+pub fn hedged(s: &Scenario, delay_ms: u64) -> Session {
+    let prefs = prefs_v2(s);
+    let (gather_ms, heard) = window(s, Strategy::V2, &prefs);
+    let found = found(s, &heard);
+    let truth: HashMap<String, &Truth> = s
+        .addons
+        .iter()
+        .flat_map(|a| a.links.iter())
+        .map(|l| (source_key(&l.stream), &l.truth))
+        .collect();
+    let queue = order(s, Strategy::V2, &found, &history_v2(s), &[]);
+    // When a link ends, and whether with a picture.
+    let end = |t: &Truth| -> (u64, bool) {
+        match t.outcome {
+            Outcome::Plays(time) => (time, true),
+            Outcome::Fails(time) => (time, false),
+            Outcome::NoMetadata => (40_000, false),
+            Outcome::NoPeers(open) => (open + 16_000, false),
+            Outcome::Stalls => (20_000, false),
+            Outcome::Placeholder => (2000, false),
+        }
+    };
+    let done = |ms: u64, attempts: u32, t: &Truth| Session {
+        verdict: verdict(t),
+        ms,
+        attempts,
+        resolution: t.resolution,
+        own_language: t.own_language,
+    };
+    let mut now = gather_ms + SWITCH_MS;
+    let mut attempts = 0;
+    let mut i = 0;
+    while i < queue.len() {
+        let a = truth[&source_key(&queue[i].1)];
+        attempts += 1;
+        let (a_end, a_plays) = end(a);
+        if a_end <= delay_ms || i + 1 == queue.len() {
+            if a_plays {
+                return done(now + a_end, attempts, a);
+            }
+            now += a_end + SWITCH_MS;
+            i += 1;
+            continue;
+        }
+        // Still nothing after the delay: the next link starts too.
+        let b = truth[&source_key(&queue[i + 1].1)];
+        attempts += 1;
+        let (b_end, b_plays) = end(b);
+        let b_end = delay_ms + b_end;
+        match (a_plays, b_plays) {
+            (true, true) if a_end <= b_end => return done(now + a_end, attempts, a),
+            (_, true) => return done(now + b_end, attempts, b),
+            (true, false) => return done(now + a_end, attempts, a),
+            (false, false) => {
+                now += a_end.max(b_end) + SWITCH_MS;
+                i += 2;
+            }
+        }
+    }
+    Session {
+        verdict: Verdict::Nothing,
+        ms: now,
+        attempts,
+        resolution: 0,
+        own_language: false,
+    }
+}

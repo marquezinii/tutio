@@ -98,8 +98,10 @@
       </div>
     {:else if query.trim()}
       <p class="muted">{t("search.none", { q: query.trim() })}</p>
+      <button class="btn" onclick={() => (query = "")}>{t("library.clearSearch")}</button>
     {:else}
       <p class="muted">{t("library.noneInCategory")}</p>
+      <button class="btn" onclick={() => (filter = "all")}>{t("library.showAll")}</button>
     {/if}
   {/if}
 </div>

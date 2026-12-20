@@ -17,6 +17,16 @@
   let password = $state("");
   let busy = $state(false);
   let error = $state<string | null>(null);
+
+  // The person goes to their email for the code: an update must not restart the app under this
+  // screen meanwhile (Android). Renewed while it stays open; on leaving, the hold runs out by
+  // itself instead of being lifted, which would also lift one a link just set.
+  $effect(() => {
+    const renew = () => api.holdUpdates(15 * 60 * 1000);
+    renew();
+    const timer = setInterval(renew, 10 * 60 * 1000);
+    return () => clearInterval(timer);
+  });
   let note = $state<string | null>(null);
 
   async function send(e?: SubmitEvent) {

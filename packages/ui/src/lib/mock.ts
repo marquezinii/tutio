@@ -2,7 +2,9 @@
 // (`pnpm dev` without Tauri). It talks to Cinemeta directly so screens can be designed
 // and reviewed with real artwork. Never bundled in production builds.
 import type { ArgsOf, CommandName, RetOf } from "./commands";
-import type { Addon, CatalogRef, ImportReport, LibraryItem, Manifest, MetaPreview, Profile, Progress, SyncInfo } from "./types";
+import { mockCommand, mockPlay, mockSet, mockStop } from "./mockPlayer";
+export { mockListen } from "./mockPlayer";
+import type { Addon, CatalogRef, ImportReport, LibraryItem, Localized, Manifest, MetaPreview, Profile, Progress, SyncInfo } from "./types";
 
 const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
 const base = (u: string) => u.replace(/\/manifest\.json$/, "");
@@ -14,8 +16,27 @@ const get = async <T>(url: string): Promise<T> => {
 
 type RawCatalog = Manifest["catalogs"][number] & { extra?: { name: string; isRequired?: boolean; options?: string[] }[] };
 let addons: Promise<Addon[]> | null = null;
+// The add-on behind the stand-in links (`auto_sources`): a returning user (`?seed`) has one
+// that gives videos; a first launch (no seed, or `?seed&nosource`) has only Cinemeta.
+let withSources = false;
+const PREVIEW: Addon = {
+  transportUrl: "mock://preview",
+  enabled: true,
+  manifest: {
+    id: "mock.preview",
+    version: "1.0.0",
+    name: "Preview",
+    types: ["movie", "series"],
+    catalogs: [],
+    resources: ["stream"],
+    behaviorHints: { adult: false, p2p: false, configurable: false },
+  },
+};
 const loadAddons = () =>
-  (addons ??= get<Manifest>(CINEMETA).then((manifest) => [{ transportUrl: CINEMETA, manifest, enabled: true }]));
+  (addons ??= get<Manifest>(CINEMETA).then((manifest) => [
+    { transportUrl: CINEMETA, manifest, enabled: true },
+    ...(withSources ? [PREVIEW] : []),
+  ]));
 
 const library = new Map<string, LibraryItem>();
 const watched = new Set<string>();
@@ -37,7 +58,20 @@ function board(list: Addon[]): CatalogRef[] {
   );
 }
 
-const normalize = (m: MetaPreview & { genre?: string[] }) => ({ ...m, genres: m.genres ?? m.genre ?? [] });
+const normalize = (m: MetaPreview & { genre?: string[]; moviedb_id?: string | number }) => ({
+  ...m,
+  genres: m.genres ?? m.genre ?? [],
+  moviedbId: m.moviedb_id != null ? String(m.moviedb_id) : null,
+});
+
+// The preview has no TMDB token: a fixed answer for one well-known title, so the localized
+// path (name, synopsis) can be seen in Portuguese. Everything else stays as Cinemeta sends it.
+const MOCK_L10N: Record<string, Localized> = {
+  "pt-BR|movie|tt0099785": {
+    name: "Esqueceram de Mim",
+    description: "Um garoto de oito anos é esquecido em casa pela família e precisa defendê-la de dois ladrões no Natal.",
+  },
+};
 
 // Commands that only make sense in the real app (players, files, accounts on a server).
 const desktopOnly = (cmd: string) => async (): Promise<never> => {
@@ -66,7 +100,12 @@ const handlers: Handlers = {
     for (const a of await loadAddons()) if (a.transportUrl === transportUrl) a.enabled = enabled;
   },
   addons_reorder: () => {},
-  addons_editable: () => ({ editable: true, locked: false, isOwner: true, ownerName: "Principal", ownerId: 1 }),
+  // As the backend decides it: the first profile is the main one, the lock is the account's.
+  addons_editable: () => {
+    const isMain = active === 1;
+    const locked = settings.get("account.addons_locked") === "1";
+    return { editable: isMain || !locked, locked, isMain, mainName: profiles[0]?.name ?? "", mainId: profiles[0]?.id ?? null };
+  },
   board: async () => board(await loadAddons()),
   discover_catalogs: async () =>
     (await loadAddons()).flatMap((a) =>
@@ -101,14 +140,32 @@ const handlers: Handlers = {
       season: Number(v.season) || 0,
     }));
     const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
-    return { ...normalize(m as unknown as MetaPreview), cast: list(m.cast), director: list(m.director), videos, trailerStreams: [] };
+    const trailers = (Array.isArray(m.trailerStreams) ? m.trailerStreams : []) as Record<string, unknown>[];
+    const trailerStreams = trailers.map((x) => ({ ytId: (x.ytId as string) ?? null, title: (x.title as string) ?? null, sources: [], subtitles: [], behaviorHints: { notWebReady: false } }));
+    return { ...normalize(m as unknown as MetaPreview), cast: list(m.cast), director: list(m.director), videos, trailerStreams };
   },
+  localize: ({ items, locale }) => items.map((i) => MOCK_L10N[`${locale}|${i.kind}|${i.id}`] ?? {}),
+  localize_available: () => true,
+  // No TMDB token in the preview: the add-on's own trailers.
+  trailers: () => null,
   open_link: ({ url }) => {
     window.open(url, "_blank", "noopener");
   },
   app_ready: () => {},
   start_error: () => null,
-  auto_sources: () => [],
+  // Two silent "links", played by the stand-in player (`mockPlayer.ts`): the second is there
+  // for the failover (`mockFail()` from the console drops the one playing).
+  auto_sources: ({ exclude }) =>
+    [1080, 720]
+      .map((res) => ({
+        stream: { url: `https://example.invalid/preview-${res}.mkv`, name: `Preview\n${res}p`, sources: [], subtitles: [], behaviorHints: { notWebReady: false } },
+        addonUrl: "mock://preview",
+        addonName: "Preview",
+        score: 1,
+        resolution: res,
+      }))
+      .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`))),
+  prefetch_sources: () => 0,
   source_report: () => {},
   source_stats_clear: () => {},
   streams: () => 0,
@@ -165,7 +222,7 @@ const handlers: Handlers = {
   setting_set: ({ key, value }) => {
     settings.set(key, value);
   },
-  import_sources: () => ({
+  import_origins: () => ({
     nuvio: [
       { name: "Felipe", addons: 8, library: 0, progress: 15, watched: 86 },
       { name: "Ana", addons: 8, library: 0, progress: 0, watched: 0 },
@@ -176,10 +233,10 @@ const handlers: Handlers = {
   backup_export: desktopOnly("backup_export"),
   backup_import: desktopOnly("backup_import"),
   subs_remember: () => {},
-  play: desktopOnly("play"),
-  player_command: desktopOnly("player_command"),
-  player_set: desktopOnly("player_set"),
-  player_stop: () => {},
+  play: ({ request }) => mockPlay(request.resumeAt),
+  player_command: ({ args }) => mockCommand(args),
+  player_set: ({ name, value }) => mockSet(name, value),
+  player_stop: () => mockStop(),
   torrent_stats: () => null,
   sync_status: () => ({
     available: true,
@@ -206,8 +263,10 @@ const handlers: Handlers = {
   sync_now: () => ({ pulled: 0, pushed: 0 }),
   sync_delete_account: desktopOnly("sync_delete_account"),
   sync_configure: desktopOnly("sync_configure"),
-  // `?update` in the address: a newer version is ready (`?update=permission` / `=confirm`:
-  // Android's blocked states), to see Settings' update section in the browser.
+  // `?update` in the address: a newer version is ready (`?update=permission`, `=confirm`,
+  // `=autoblocker`, `=space`, `=incompatible`, `=unverified`, `=retry`: Android's blocked
+  // states), to see Settings' update section in the browser. `?mobile&update=notice`: one that
+  // has waited for a tap for days, to see the home page's notice.
   update_status: () => mockUpdate(),
   update_check: async () => {
     await wait(1200);
@@ -217,12 +276,32 @@ const handlers: Handlers = {
     await wait(800);
     throw new Error("browser preview cannot install updates");
   },
+  update_hold: () => {},
+  update_notice: () => {
+    const notice = new URLSearchParams(location.search).get("update") === "notice";
+    return {
+      requested: false,
+      waitingSince: notice ? Date.now() - 4 * 86_400_000 : null,
+      waitingVersion: notice ? mockUpdate().ready : null,
+    };
+  },
   device_insets: () => ({ top: 0, bottom: 0 }),
 };
 
 function mockUpdate(): RetOf<"update_status"> {
   const flag = new URLSearchParams(location.search).get("update");
-  const blocked = flag === "permission" || flag === "confirm" ? flag : null;
+  const states = [
+    "permission",
+    "autoblocker",
+    "restricted",
+    "confirm",
+    "retry",
+    "space",
+    "incompatible",
+    "device",
+    "unverified",
+  ] as const;
+  const blocked = flag === "notice" ? "confirm" : (states.find((s) => s === flag) ?? null);
   return {
     supported: flag !== null,
     busy: null,
@@ -235,14 +314,27 @@ function mockUpdate(): RetOf<"update_status"> {
   };
 }
 
+// `?fail=library_add,setting_set:language` in the first address: those commands fail (a
+// setting only for that key), to see and test how the screens tell a failed save. Read once:
+// moving between pages drops the query.
+const failing = new Set(
+  (typeof location !== "undefined" ? (new URLSearchParams(location.search).get("fail") ?? "") : "").split(",").filter(Boolean),
+);
+
 export async function mockInvoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ? [] : [ArgsOf<K>]): Promise<RetOf<K>> {
+  const key = (args[0] as { key?: unknown } | undefined)?.key;
+  if (failing.has(cmd) || (typeof key === "string" && failing.has(`${cmd}:${key}`))) {
+    throw new Error(`mock_failure: ${cmd}`);
+  }
   const run = handlers[cmd] as (a: ArgsOf<K> | undefined) => Promise<RetOf<K>> | RetOf<K>;
   return run(args[0]);
 }
 
 /** Seeds a "continue watching" entry so that row can be reviewed in the browser. */
 export async function seedPreview() {
-  // Screens are reviewed as a returning user: no welcome screen.
+  // Screens are reviewed as a returning user: no welcome screen, and an add-on with videos.
+  // Set before any await: the first command must already see it.
+  withSources = typeof location === "undefined" || !location.search.includes("nosource");
   settings.set("welcome_done", "1");
   const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/series/top.json`);
   for (const m of r.metas.slice(0, 3)) {

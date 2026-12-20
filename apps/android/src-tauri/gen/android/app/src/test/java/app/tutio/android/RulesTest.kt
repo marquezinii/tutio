@@ -1,0 +1,204 @@
+package app.tutio.android
+
+import android.content.pm.PackageInstaller
+import androidx.media3.common.MimeTypes
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Characterization of the plugins' Android-free rules (Rules.kt), on the plain JVM. */
+class RulesTest {
+  /** Stands in for Media3's normalizer (it needs Android): knows two codes, as Media3 does. */
+  private val media3 = { l: String -> mapOf("spa" to "es", "por" to "pt")[l.lowercase()] }
+
+  @Test
+  fun languages_are_compared_by_their_base() {
+    fun base(l: String?) = MediaRules.baseLang(l, media3)
+    for (l in listOf("spa", "es-ES", "es", "ES_es")) assertEquals(l, "es", base(l))
+    for (l in listOf("por", "pob", "pt-BR", "pb", "PB", "pt_BR")) assertEquals(l, "pt", base(l))
+    // What the normalizer doesn't know is kept as written, lowercased.
+    assertEquals("eng", base("ENG"))
+    assertNull(base(null))
+    assertNull(base("  "))
+  }
+
+  @Test
+  fun a_link_names_its_stream_type_in_a_segment_or_a_query() {
+    // Media3 recognizes the endings itself.
+    assertNull(MediaRules.streamMime("/a/index.M3U8", listOf("a", "index.M3U8")))
+    assertNull(MediaRules.streamMime("/a/manifest.mpd", listOf("a", "manifest.mpd")))
+    assertEquals(MimeTypes.APPLICATION_M3U8, MediaRules.streamMime("/play", listOf("play", "M3U8")))
+    assertEquals(MimeTypes.APPLICATION_M3U8, MediaRules.streamMime("/p", listOf("p", "https://x/index.m3u8")))
+    assertEquals(MimeTypes.APPLICATION_M3U8, MediaRules.streamMime("/index.m3u8/token", listOf("index.m3u8", "token")))
+    assertEquals(MimeTypes.APPLICATION_MPD, MediaRules.streamMime("/v", listOf("v", "mpd")))
+    // Folder names say nothing: progressive files live under them too.
+    assertNull(MediaRules.streamMime("/hls/movie.mp4", listOf("hls", "movie.mp4")))
+    assertNull(MediaRules.streamMime("/m3u8s/movie.mp4", listOf("m3u8s", "movie.mp4")))
+    assertNull(MediaRules.streamMime(null, emptyList()))
+  }
+
+  @Test
+  fun subtitles_are_typed_by_their_ending_and_default_to_subrip() {
+    assertEquals(MimeTypes.TEXT_VTT, MediaRules.subtitleMime("/s/pt.VTT"))
+    assertEquals(MimeTypes.TEXT_SSA, MediaRules.subtitleMime("/s/pt.ass"))
+    assertEquals(MimeTypes.TEXT_SSA, MediaRules.subtitleMime("/s/pt.ssa"))
+    assertEquals(MimeTypes.APPLICATION_TTML, MediaRules.subtitleMime("/s/pt.ttml"))
+    assertEquals(MimeTypes.APPLICATION_TTML, MediaRules.subtitleMime("/s/pt.xml"))
+    assertEquals(MimeTypes.APPLICATION_SUBRIP, MediaRules.subtitleMime("/s/pt.srt"))
+    assertEquals(MimeTypes.APPLICATION_SUBRIP, MediaRules.subtitleMime("/subtitles/1234"))
+    assertEquals(MimeTypes.APPLICATION_SUBRIP, MediaRules.subtitleMime(null))
+  }
+
+  @Test
+  fun preferred_languages_keep_their_order_without_blanks() {
+    assertArrayEquals(arrayOf("pt-BR", "pt", "en"), MediaRules.languageList(" pt-BR, pt,,en , "))
+    assertArrayEquals(arrayOf<String>(), MediaRules.languageList(""))
+  }
+
+  private val min = 60 * 1000L
+
+  @Test
+  fun a_hold_lasts_at_most_half_an_hour_and_the_later_end_counts() {
+    assertEquals(5 * min, UpdateRules.left(5 * min))
+    assertEquals(30 * min, UpdateRules.left(30 * min))
+    // Over, or further off than any hold: the phone restarted and the clock went back.
+    assertEquals(0L, UpdateRules.left(0))
+    assertEquals(0L, UpdateRules.left(-1))
+    assertEquals(0L, UpdateRules.left(30 * min + 1))
+
+    val now = 1_000_000L
+    assertEquals(now + 30 * min, UpdateRules.holdUntil(now, 2 * 60 * min, 0))
+    // A shorter second reason keeps the first one's end; a longer one moves it.
+    assertEquals(now + 10 * min, UpdateRules.holdUntil(now, 5 * min, now + 10 * min))
+    assertEquals(now + 20 * min, UpdateRules.holdUntil(now, 20 * min, now + 10 * min))
+    // A stale end (from before a restart) is ignored.
+    assertEquals(now + 5 * min, UpdateRules.holdUntil(now, 5 * min, now + 90 * min))
+  }
+
+  @Test
+  fun three_quiet_failures_rest_for_a_day() {
+    assertFalse(UpdateRules.tooManyFailures(2))
+    assertTrue(UpdateRules.tooManyFailures(3))
+    val day = UpdateRules.DAY_MS
+    assertFalse(UpdateRules.restOver(failedAt = 0, now = day))
+    assertTrue(UpdateRules.restOver(failedAt = 0, now = day + 1))
+  }
+
+  @Test
+  fun a_tap_asked_for_is_waited_for_a_day() {
+    val day = UpdateRules.DAY_MS
+    assertTrue(UpdateRules.waitingForTap("confirm", confirmAt = 0, now = day - 1))
+    assertFalse(UpdateRules.waitingForTap("confirm", confirmAt = 0, now = day))
+    assertFalse(UpdateRules.waitingForTap("failed", confirmAt = 0, now = 1))
+    assertFalse(UpdateRules.waitingForTap(null, confirmAt = 0, now = 1))
+  }
+
+  @Test
+  fun only_androids_final_answers_stop_quiet_tries() {
+    for (r in listOf("unverified", "incompatible", "device")) assertTrue(r, UpdateRules.refusesQuietly(r))
+    for (r in listOf(null, "confirm", "failed", "space", "ok")) assertFalse("$r", UpdateRules.refusesQuietly(r))
+  }
+
+  @Test
+  fun a_commit_is_still_installing_for_two_minutes() {
+    assertFalse(UpdateRules.committing(null, 5))
+    assertTrue(UpdateRules.committing(100, 100))
+    assertTrue(UpdateRules.committing(0, 2 * min - 1))
+    assertFalse(UpdateRules.committing(0, 2 * min))
+    // The clock went back: the phone restarted, that install is long over.
+    assertFalse(UpdateRules.committing(500, 100))
+  }
+
+  @Test
+  fun a_clock_value_from_another_boot_is_absent() {
+    // Same boot: kept.
+    assertEquals(42L, UpdateRules.thisBoot(42L, savedBoot = 7, boot = 7))
+    // Another boot: gone, however current it looks by the clock (which started over).
+    assertNull(UpdateRules.thisBoot(42L, savedBoot = 7, boot = 8))
+    // The phone doesn't say which boot this is, or the value is from before boots were kept:
+    // kept, and the clock's own checks decide (a value later than now, a hold too far off).
+    assertEquals(42L, UpdateRules.thisBoot(42L, savedBoot = 7, boot = null))
+    assertEquals(42L, UpdateRules.thisBoot(42L, savedBoot = null, boot = 8))
+    assertNull(UpdateRules.thisBoot(null, savedBoot = 7, boot = 7))
+
+    // A commit two minutes into the last boot, read a minute into this one, isn't installing.
+    val committedAt = UpdateRules.thisBoot(2 * min, savedBoot = 7, boot = 8)
+    assertFalse(UpdateRules.committing(committedAt, 3 * min))
+    // Without boot counts the clock's check is what is left: a commit "later" than now.
+    assertFalse(UpdateRules.committing(UpdateRules.thisBoot(5 * min, 7, null), 3 * min))
+    // A ten-minute hold set a minute into the last boot isn't one this boot.
+    val until = UpdateRules.thisBoot(11 * min, savedBoot = 7, boot = 8) ?: 0L
+    assertEquals(0L, UpdateRules.left(until - 2 * min))
+    // A new hold ends where it asks, not at a later end left from the last boot.
+    val stale = UpdateRules.thisBoot(27 * min, savedBoot = 7, boot = 8) ?: 0L
+    assertEquals(7 * min, UpdateRules.holdUntil(2 * min, 5 * min, stale))
+    val current = UpdateRules.thisBoot(27 * min, savedBoot = 8, boot = 8) ?: 0L
+    assertEquals(27 * min, UpdateRules.holdUntil(2 * min, 5 * min, current))
+  }
+
+  @Test
+  fun install_now_is_silent_only_when_nothing_may_ask_the_person() {
+    assertTrue(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = null, committing = false))
+    assertTrue(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = true, committing = false))
+    // Android 7-11, a phone that refuses silent sessions, a tap asked for lately, quiet tries
+    // that kept failing, a full phone, a policy, the install switch: a dialog, or a failure.
+    for (b in listOf("confirm", "retry", "space", "restricted", "permission", "autoblocker", "unverified", "incompatible", "device")) {
+      assertFalse(b, UpdateRules.silentInstall(b, confirmationPending = false, readySessionSilent = null, committing = false))
+    }
+    // Android's dialog for the last commit is shown again instead.
+    assertFalse(UpdateRules.silentInstall(null, confirmationPending = true, readySessionSilent = null, committing = false))
+    // A session written to ask is committed as it is.
+    assertFalse(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = false, committing = false))
+    // Installing already: "Install now" does nothing, Android may still be asking.
+    assertFalse(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = null, committing = true))
+  }
+
+  @Test
+  fun only_final_install_failures_are_terminal() {
+    val conflict = PackageInstaller.STATUS_FAILURE_CONFLICT
+    val incompatible = PackageInstaller.STATUS_FAILURE_INCOMPATIBLE
+    fun r(status: Int, legacy: Int?, message: String? = null) = UpdateRules.resultFor(status, legacy, message)
+
+    // Another key's copy is installed: final.
+    assertEquals("incompatible", r(conflict, -7))
+    assertEquals(
+      "incompatible",
+      r(conflict, null, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package app.tutio.android signatures do not match newer version; ignoring!"),
+    )
+    // Transient or fixable conflicts (the old version couldn't be removed, another app holds a
+    // provider or a permission), or a conflict Android didn't detail: another try later.
+    for (legacy in listOf(-10, -1, -13, -112, null)) assertEquals("$legacy", "failed", r(conflict, legacy))
+    assertEquals("failed", r(conflict, null, "INSTALL_FAILED_REPLACE_COULDNT_DELETE: x"))
+    // The legacy code wins over a message that says otherwise.
+    assertEquals("failed", r(conflict, -10, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: x"))
+
+    // This phone can't take the build (too old or too new an Android, no matching ABI, a
+    // missing feature or library, a target this Android no longer installs): final.
+    for (legacy in listOf(-12, -14, -16, -17, -9, -29, -113)) assertEquals("$legacy", "device", r(incompatible, legacy))
+    assertEquals("device", r(incompatible, null, "INSTALL_FAILED_OLDER_SDK: Requires newer sdk version #36"))
+    // A parent or employer forbids installing apps: until they don't.
+    assertEquals("restricted", r(incompatible, -111))
+    assertEquals("restricted", r(incompatible, null, "INSTALL_FAILED_USER_RESTRICTED: User is restricted"))
+    // Messages as an Android 7 emulator (API 24, the app's minSdk) gave them for a session install
+    // (2026-12-19): an APK signed with another key over the installed app, and an arm64-only APK
+    // on an x86_64 phone.
+    assertEquals(
+      "incompatible",
+      r(conflict, null, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package app.tutio.android signatures do not match the previously installed version; ignoring!"),
+    )
+    assertEquals("device", r(incompatible, null, "INSTALL_FAILED_NO_MATCHING_ABIS: Failed to extract native libraries, res=-113"))
+    // Not detailed: not taken as final.
+    assertEquals("failed", r(incompatible, null))
+    assertEquals("failed", r(incompatible, null, "something else"))
+
+    assertEquals("space", r(PackageInstaller.STATUS_FAILURE_STORAGE, -4))
+    assertEquals("failed", r(PackageInstaller.STATUS_FAILURE, -110))
+    assertEquals("failed", r(PackageInstaller.STATUS_FAILURE_BLOCKED, null))
+
+    for (kind in listOf("incompatible", "device")) assertTrue(kind, UpdateRules.refusesQuietly(kind))
+    for (kind in listOf("failed", "space", "restricted")) assertFalse(kind, UpdateRules.refusesQuietly(kind))
+  }
+}

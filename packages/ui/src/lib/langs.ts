@@ -25,7 +25,8 @@ export function languageName(code: string | undefined | null, locale: string): s
 /** "English", "English · SDH", "Português (Brasil) · OpenSubtitles". */
 export function trackLabel(track: { title?: string | null; lang?: string | null }, locale: string, fallback: string): string {
   const name = languageName(track.lang, locale);
-  const title = track.title?.trim();
+  // A blank title says nothing: "" would otherwise win over the fallback below.
+  const title = track.title?.trim() || undefined;
   if (name && title && title.toLowerCase() !== (track.lang ?? "").toLowerCase() && title !== name) return `${name} · ${title}`;
   return name ?? title ?? fallback;
 }

@@ -6,6 +6,7 @@
 mod addons;
 mod backup;
 mod cache;
+mod household;
 mod library;
 mod migrations;
 mod model;
@@ -14,23 +15,30 @@ mod progress;
 mod settings;
 mod watched;
 
+pub use household::{MAX_PROFILE_NAME, PROFILE_COLOR, profile_name, same_profile_name};
+pub(crate) use household::{PER_PROFILE_TABLES, PROFILE_ORDER};
 pub use model::{
-    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, Profile, ProfileData, Progress,
-    WatchedItem,
+    AddonEntry, BACKUP_FORMAT, Backup, FINISHED_AT, LibraryItem, MergeCounts, Profile, ProfileData,
+    Progress, SeenMark,
 };
-
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::clock::now;
 use crate::error::Result;
-/// Same cap as the cloud schema: one account, up to eight people.
-/// Settings that belong to this device's sign-in and never go into backups.
-pub fn is_device_secret(key: &str) -> bool {
-    key.starts_with("sync.") || key == "active_profile"
-}
+pub use crate::keys::is_device_secret;
 
+/// Same cap as the cloud schema: one account, up to eight people.
 pub const MAX_PROFILES: usize = 8;
+
+/// The latest date a backup or an import may carry (the end of year 9999): later ones (a
+/// damaged or hand-edited file) would overflow the "one second later" of the next change.
+const LATEST_DATE: i64 = 253_402_300_799;
+
+/// A date from a file: within `0..=LATEST_DATE`.
+fn sane_date(at: i64) -> i64 {
+    at.clamp(0, LATEST_DATE)
+}
 
 /// The date of a local change: now, but always after the version it replaces (`previous`),
 /// so a device whose clock runs behind still wins with the newer change.
@@ -38,15 +46,9 @@ fn stamp(previous: Option<i64>) -> i64 {
     previous.map_or(now(), |at| now().max(at.saturating_add(1)))
 }
 
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default()
-}
-
-/// The profile everything belongs to until the person creates more.
-pub const DEFAULT_PROFILE: i64 = 1;
+/// The profile a new device starts with (local id 1), which everything belongs to until the
+/// person creates more. Not necessarily the main profile: that is whichever the account names.
+pub const SEEDED_PROFILE: i64 = 1;
 
 pub struct Store {
     pub(crate) conn: Connection,
@@ -108,6 +110,23 @@ impl Store {
         Ok(())
     }
 
+    /// Run `f` as one change: all of its writes land, or none do. A savepoint, so it also
+    /// works inside a transaction already open (an import, a pull), where a second BEGIN fails.
+    pub(crate) fn atomically<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.conn.execute_batch("SAVEPOINT atomically")?;
+        let done = f().and_then(|v| {
+            self.conn.execute_batch("RELEASE atomically")?;
+            Ok(v)
+        });
+        if done.is_err() {
+            // Undo what it wrote, then close the savepoint (ROLLBACK TO leaves it open).
+            let _ = self
+                .conn
+                .execute_batch("ROLLBACK TO atomically; RELEASE atomically");
+        }
+        done
+    }
+
     fn clear_tombstone(&self, profile: i64, kind: &str, key: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM tombstones WHERE profile_id = ?1 AND kind = ?2 AND item_key = ?3",
@@ -121,7 +140,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    pub(super) const P: i64 = DEFAULT_PROFILE;
+    pub(super) const P: i64 = SEEDED_PROFILE;
 
     pub(super) fn progress(video: &str, meta: &str, pos: f64) -> Progress {
         Progress {
@@ -136,5 +155,74 @@ mod tests {
             updated_at: 0,
             stream: None,
         }
+    }
+
+    /// Settings tied to this device's sign-in never go into backups or sync.
+    #[test]
+    fn device_secrets_are_the_sign_in_and_the_active_profile() {
+        for key in ["sync.session", "sync.cloud", "sync.", "active_profile"] {
+            assert!(is_device_secret(key), "{key}");
+        }
+        for key in [
+            "account.owner",
+            "player",
+            "home",
+            "active_profile_x",
+            "async.x",
+        ] {
+            assert!(!is_device_secret(key), "{key}");
+        }
+    }
+
+    /// A change is dated now, but always after the version it replaces, even when that one
+    /// was written by a device whose clock runs ahead.
+    #[test]
+    fn a_change_is_dated_after_what_it_replaces() {
+        let t = now();
+        assert!(stamp(None) >= t);
+        assert!(stamp(Some(t - 100)) >= t, "an old version: now");
+        let ahead = t + 10_000;
+        assert_eq!(
+            stamp(Some(ahead)),
+            ahead + 1,
+            "a version from the future: just after it"
+        );
+        assert_eq!(stamp(Some(i64::MAX)), i64::MAX, "no overflow");
+    }
+
+    /// Deleting a row written by a device whose clock runs ahead dates the deletion after the
+    /// row, or the cloud (last writer wins) would bring the row back.
+    #[test]
+    fn a_deletion_is_dated_after_the_row_it_removes() {
+        let s = Store::open_in_memory().unwrap();
+        let ahead = now() + 10_000;
+        s.conn
+            .execute(
+                "INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at)
+                 VALUES (?1, 'tt1', 'tt1', 'movie', 'One', ?2)",
+                params![P, ahead],
+            )
+            .unwrap();
+        s.unmark_seen(P, "tt1").unwrap();
+        let deleted_at: i64 = s
+            .conn
+            .query_row(
+                "SELECT deleted_at FROM tombstones WHERE kind = 'watched' AND item_key = 'tt1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(deleted_at, ahead + 1);
+        // Deleting again (another device's copy came back) moves the date on, never back.
+        s.tombstone(P, "watched", "tt1").unwrap();
+        let again: i64 = s
+            .conn
+            .query_row(
+                "SELECT deleted_at FROM tombstones WHERE kind = 'watched' AND item_key = 'tt1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(again, ahead + 2);
     }
 }

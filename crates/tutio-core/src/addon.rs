@@ -145,6 +145,11 @@ impl Default for AddonClient {
     }
 }
 
+/// How long an add-on may take over a title's streams. Debrid add-ons check their cache for
+/// every release before they answer (Comet, MediaFusion, AIOStreams often take 10 s or more);
+/// catalogs and title pages keep the client's shorter limit.
+pub const STREAMS_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// Largest add-on answer read: catalogs, metas and stream lists stay far below this.
 pub const MAX_ADDON_BODY: usize = 16 * 1024 * 1024;
 
@@ -165,9 +170,20 @@ impl AddonClient {
     }
 
     async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
-        let mut res = self
-            .http
-            .get(url)
+        self.get_json_within(url, None).await
+    }
+
+    /// [`Self::get_json`], with its own time limit instead of the client's.
+    async fn get_json_within<T: DeserializeOwned>(
+        &self,
+        url: &str,
+        limit: Option<Duration>,
+    ) -> Result<T> {
+        let mut req = self.http.get(url);
+        if let Some(limit) = limit {
+            req = req.timeout(limit);
+        }
+        let mut res = req
             .send()
             .await
             .map_err(|e| Error::http(url.to_owned(), e))?;
@@ -252,7 +268,10 @@ impl AddonClient {
 
     pub async fn streams(&self, addon: &Addon, kind: &str, id: &str) -> Result<Vec<Stream>> {
         let url = addon.resource_url("stream", kind, id, &[]);
-        Ok(self.get_json::<StreamsResponse>(&url).await?.streams)
+        Ok(self
+            .get_json_within::<StreamsResponse>(&url, Some(STREAMS_TIMEOUT))
+            .await?
+            .streams)
     }
 
     pub async fn subtitles(
@@ -381,5 +400,61 @@ mod tests {
         );
         assert!(normalize_transport_url("ftp://x/manifest.json").is_err());
         assert!(normalize_transport_url("not a url").is_err());
+    }
+
+    /// A resource listed in full without its own types or prefixes falls back to the
+    /// manifest's; a manifest with no `types` answers nothing; no prefixes means any id.
+    #[test]
+    fn supports_falls_back_to_the_manifest() {
+        let a = addon(
+            r#"{"id":"a","name":"A","types":["series"],"idPrefixes":["kitsu:"],
+                "resources":[{"name":"meta"},{"name":"stream","idPrefixes":["tt"]}]}"#,
+        );
+        assert!(a.supports(Resource::Meta, "series", "kitsu:1"));
+        assert!(!a.supports(Resource::Meta, "movie", "kitsu:1"));
+        assert!(
+            !a.supports(Resource::Meta, "series", "tt1"),
+            "the manifest's prefixes apply"
+        );
+        assert!(a.supports(Resource::Stream, "series", "tt1"));
+        assert!(!a.supports(Resource::Stream, "series", "kitsu:1"));
+
+        let any_id = addon(r#"{"id":"b","name":"B","types":["movie"],"resources":["stream"]}"#);
+        assert!(any_id.supports(Resource::Stream, "movie", "whatever:1"));
+
+        let no_types = addon(r#"{"id":"c","name":"C","resources":["stream"]}"#);
+        assert!(!no_types.supports(Resource::Stream, "movie", "tt1"));
+    }
+
+    #[test]
+    fn has_catalog_matches_type_and_id() {
+        let a = addon(r#"{"id":"a","name":"A","catalogs":[{"type":"movie","id":"top"}]}"#);
+        assert!(a.has_catalog("movie", "top"));
+        assert!(!a.has_catalog("series", "top"));
+        assert!(!a.has_catalog("movie", "new"));
+    }
+
+    /// Ids and extras are encoded like `encodeURIComponent`: a slash or an accent in an id
+    /// can't turn into another path.
+    #[test]
+    fn ids_cannot_escape_their_path() {
+        let a = addon(r#"{"id":"a","name":"A"}"#);
+        assert_eq!(
+            a.resource_url("meta", "movie", "a/../b", &[]),
+            "https://example.com/cfg/meta/movie/a%2F..%2Fb.json"
+        );
+        assert_eq!(
+            a.resource_url(
+                "catalog",
+                "movie",
+                "top",
+                &[("genre", "Ação"), ("skip", "20")]
+            ),
+            "https://example.com/cfg/catalog/movie/top/genre=A%C3%A7%C3%A3o&skip=20.json"
+        );
+        assert_eq!(
+            a.resource_url("stream", "movie", "it's(1)!~*", &[]),
+            "https://example.com/cfg/stream/movie/it's(1)!~*.json"
+        );
     }
 }

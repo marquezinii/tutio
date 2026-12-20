@@ -11,6 +11,10 @@ Short version: `packages/ui` (the one interface), `crates/tutio-core` (add-ons, 
 sync), `crates/tutio-stream` (torrents), `crates/tutio-shell` (Tauri commands shared by the
 apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/android`, `apps/tv`
 (empty), `site` (tutio.online Worker), `supabase` (sync backend), `scripts`, `docs`.
+Boundaries (who may depend on whom, where rules and setting keys live, the test that keeps
+each): `docs/architecture.md`; `node --test scripts/architecture.test.mjs` fails when one breaks.
+Business rules go in `tutio-core` with a test, not in a Tauri command (ADR 0004); setting keys
+are named only in `tutio_core::keys`.
 
 ## Branches and releases (docs/releasing.md)
 
@@ -18,7 +22,7 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
   APK artifact for testing on a phone.
 - **Merging into `main` publishes a release by itself**, only for the apps whose files changed.
   PR labels override: `release:desktop`, `release:android`, `release:tv`, `sem-release`;
-  `[skip release]` in the message ships nothing.
+  `[skip release]` in the message's subject line (or on a line of its own) or the PR title ships nothing.
 - Never create `v*` tags, never run `scripts/set-version.mjs` to commit a version, never edit
   version numbers by hand: CI stamps them. Only merge `dev` into `main` when the maintainer
   asks for a release.
@@ -31,25 +35,57 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
   `cargo test --workspace`. On a fresh checkout `--workspace` needs `pwsh
   scripts/fetch-libmpv.ps1` once and `pnpm --filter @tutio/ui build` (the desktop app embeds
   `packages/ui/build`). `tests/live_sync.rs` is `#[ignore]`: run it with `-- --ignored` against
-  the local stack (`npx supabase start`) when sync or `supabase/` changes.
+  the local stack (`pnpm supabase start`) when sync or `supabase/` changes, with
+  `TUTIO_LIVE_URL`, `TUTIO_LIVE_KEY`, `TUTIO_LIVE_MAIL` and `TUTIO_LIVE_SECRET_KEY` taken from
+  `pnpm supabase status -o env` (the secret key lets a full run get past the sign-up limits).
+  `crates/tutio-player/tests/real_mpv.rs` drives the shipped libmpv (Windows only).
+- Automatic source choice (`crates/tutio-core/src/autopick`, the player's attempts): `cargo test
+  -p tutio-core --test autopick_eval -- --nocapture` plays the frozen old choice and today's on
+  the same evenings and fails on a regression; update the tables in `docs/autopick.md` when the
+  numbers move on purpose. Never edit `tests/autopick_eval/v1.rs` (the baseline).
+- Android: the Kotlin plugins' Android-free rules live in `Rules.kt`, tested on the JVM with
+  `gradlew.bat :app:testUniversalDebugUnitTest` in `apps/android/src-tauri/gen/android`
+  (PowerShell). The emulator smoke flow is `apps/android/maestro/smoke.yaml` (local only).
+- Toolchains are pinned, here and in CI: Rust in `rust-toolchain.toml` (Dependabot bumps it),
+  Node in `.node-version`, pnpm in `package.json` (`packageManager`), the Supabase CLI and
+  wrangler in the root `package.json` scripts. Change a version there, nowhere else; a new
+  root file every app is built from goes in `SHARED` (`scripts/release-plan.mjs`) and CI's
+  path filters (a test checks they agree).
 - UI: `pnpm check` (0 errors), `pnpm test:ui` (vitest; tests sit next to the code as `*.test.ts`)
   and `pnpm --filter @tutio/ui e2e` (Playwright smoke flows over the mock; browsers from
   `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version). Texts go through `t("…")` in all five languages:
   `node --test scripts/i18n.test.mjs` (same keys and placeholders everywhere).
-- Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n). Lint workflows
+- Boundaries: a change to a `Cargo.toml`, a `tauri.conf.json`, `tutio-core/src/store`, `keys.rs`,
+  `clock.rs`, the ranking or the shell state files runs `node --test scripts/architecture.test.mjs`
+  (CI's tooling job runs it too).
+- Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n, and
+  `model.test.mjs`, which keeps the numbers the interface, the core and the Supabase migrations
+  each repeat equal). Lint workflows
   with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
   (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.
+- Secrets: the repository is public. CI's `secrets` job runs gitleaks over the whole history
+  (`.gitleaks.toml` allows a few known look-alikes by exact value). Locally: `gitleaks git
+  --redact .` (in `C:\Tools`). A real secret that reached a commit is burned: rotate it first,
+  then decide with the maintainer about rewriting history.
 - A dependency added, removed or bumped (Cargo, the UI's pnpm deps, Android Gradle): regenerate
   `node scripts/third-party-notices.mjs` (CI fails on a stale `THIRD_PARTY_NOTICES.md`).
+- Disk: Cargo never deletes old build output (target/ once reached 166 GB).
+  `pwsh scripts/tidy-target.ps1` runs `cargo clean` when the toolchain changed or target/ is
+  over 40 GB; the maintainer's local `.claude/settings.local.json` runs it at session start.
+  Dev builds keep line tables only and the apps' lib crate types are trimmed (root and apps'
+  `Cargo.toml`): don't put Tauri's template `staticlib`/`cdylib` back on desktop.
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Deploys outside CI (ask the maintainer first)
 
 CI only builds and releases the apps. These go out by hand, and only with the maintainer's OK:
-- Supabase migrations and edge functions (`npx supabase db push`, `npx supabase functions deploy
-  …`), with the CLI; the Supabase MCP connector can't see this project. If `npx supabase start`
-  can't pull an image, delete `supabase/.temp/*-version` (linking pins the remote's versions).
-- The site: `node site/build.mjs`, then `npx wrangler deploy` in `site/`.
+- Supabase migrations and edge functions (`pnpm supabase db push`, `pnpm supabase functions
+  deploy …`), with the pinned CLI; the Supabase MCP connector can't see this project. If
+  `pnpm supabase start` can't pull an image, delete `supabase/.temp/*-version` (linking pins the
+  remote's versions). On Windows `supabase_vector` restarts in a loop (its log: listing the
+  running containers through the Docker API fails): only Studio's logs miss it, sync and
+  tests don't.
+- The site: `node site/build.mjs`, then `pnpm wrangler deploy` (runs in `site/`).
 - GitHub settings, rulesets and secrets.
 - One-off steps waiting for a release are listed at the top of `docs/releasing.md`.
 
@@ -61,6 +97,33 @@ Diagnosis of the whole project and the phased roadmap:
 (`plans/2026-12-17-fase-2-testes-estrutura.md`) are done. Phase 3 (TV) is on hold by the
 maintainer's call and needs its own design document first. Manual deploys still waiting are at
 the top of `docs/releasing.md`.
+
+Product, positioning and requirements (competitors, personas, requirement IDs P-/F-/N-, success
+metrics that never track anyone): `docs/superpowers/specs/2026-12-19-objetivo-produto-requisitos-design.md`.
+Phase 4 (`plans/2026-12-19-fase-4-produto-validacao.md`) validates demand before new features:
+tasks 1-6 are done (approved 2026-12-19 with the defaults D-1..D-7); the maintainer's outside
+actions and the 2027-01-31 close-out (task 7) remain.
+
+How the product behaves (journeys J-, business rules R-<area>-, state machines E-, each pointing
+at the code that enforces it): `docs/product/jornadas-regras-estados.md`; update a rule there in
+the same commit that changes it. Vocabulary: `GLOSSARY.md` (one word per concept; new UI text and docs say
+"source" for a way to play; old code comments saying "link" stay as they are). Hard-to-reverse decisions: `docs/adr/`. That round's
+design: `docs/superpowers/specs/2026-12-20-jornadas-regras-estados-design.md`.
+
+Architecture and boundaries (phase 5, done 2026-12-20):
+`docs/superpowers/specs/2026-12-20-arquitetura-limites-design.md` and
+`plans/2026-12-20-fase-5-arquitetura-limites.md`. What it left for later, with the reason for
+each (sync table descriptor, shared updater download, splitting `AppState`, rules still in
+commands), is in the spec's section 7. The skills it used are lenses, not requirements: no
+services, CQRS, event sourcing, new layers or build tools without a concrete, shown need.
+
+Domain model and consistency (done 2026-12-20):
+`docs/superpowers/specs/2026-12-20-modelagem-dominio-consistencia-design.md`.
+`docs/domain-model.md` maps each concept to its identity, its invariants (and who enforces
+each) and its name in each layer. Stored names (tables, setting keys, backup fields, the
+Supabase schema) never change; code names follow `GLOSSARY.md` (ADR 0005). Who may do what in a
+household is `tutio-core` `store/household.rs`. What it left for later is in the spec's
+section 9.
 
 ## Android
 

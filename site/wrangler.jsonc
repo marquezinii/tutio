@@ -9,7 +9,12 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/download", "/download/", "/download/android", "/download/android/", "/latest.json", "/latest-android.json"]
   },
-  "observability": { "enabled": true },
+  // Errors and the Worker's own logs only: invocation logs would keep each request's headers,
+  // client IP included, for days, and the privacy policy says no IP is kept.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  // How many apps ask for updates each day, per platform (worker.js count()). Free plan:
+  // 100,000 points a day; nothing that identifies a device is written.
+  "analytics_engine_datasets": [{ "binding": "FEEDS", "dataset": "tutio_feeds" }],
   // tutio.online and www. www redirects to tutio.online through a redirect rule on the zone,
   // since static pages are served before the Worker runs. The workers.dev address stays off:
   // its subdomain is the account's name.

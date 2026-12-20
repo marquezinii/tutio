@@ -3,25 +3,28 @@
 
   // Kept at module level so coming back from a title keeps the query and results; per profile,
   // so the next person doesn't find the last one's search.
-  const memo = { profile: 0, query: "", rows: [] as { catalog: CatalogRef; items: MetaPreview[] }[], searched: false, failed: false };
+  const memo = { profile: 0, query: "", rows: [] as { catalog: CatalogRef; items: MetaPreview[] }[], searched: false, failed: false, nobody: false };
 </script>
 
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
+  import { loadTrending } from "$lib/trending";
   import { outcome } from "$lib/outcome";
   import Icon from "$lib/components/Icon.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import { typeLabel } from "$lib/playback.svelte";
   import { session } from "$lib/session.svelte";
 
-  if (memo.profile !== session.active) Object.assign(memo, { profile: session.active, query: "", rows: [], searched: false, failed: false });
+  if (memo.profile !== session.active) Object.assign(memo, { profile: session.active, query: "", rows: [], searched: false, failed: false, nobody: false });
   let query = $state(memo.query);
   let rows = $state(memo.rows);
   let busy = $state(false);
   let searched = $state(memo.searched);
   // Every add-on failed (or the search itself did): not the same as "nothing found".
   let failed = $state(memo.failed);
+  // No add-on has a catalog that searches: nothing was asked, so "check the spelling" is wrong.
+  let nobody = $state(memo.nobody);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let input: HTMLInputElement;
@@ -62,6 +65,15 @@
     input.select();
   });
 
+  // What's popular, shown while the box is empty (cached: read again after add-on changes).
+  let trending = $state<MetaPreview[]>([]);
+  $effect(() => {
+    // Only a suggestion: if it can't be read the page simply goes without it.
+    loadTrending()
+      .then((l) => (trending = l))
+      .catch(() => {});
+  });
+
   function onInput() {
     clearTimeout(timer);
     timer = setTimeout(run, 300); // debounce typing
@@ -81,6 +93,7 @@
     const res = await api.search(q).catch(() => null);
     if (mine !== seq) return; // a newer search started meanwhile
     failed = memo.failed = res === null || outcome(res.map((r) => r.result)) === "failed";
+    nobody = memo.nobody = res !== null && res.length === 0;
     rows = memo.rows = (res ?? [])
       .filter((r) => r.result.status === "ok" && r.result.data.length > 0)
       .map((r) => ({ catalog: r.catalog, items: r.result.status === "ok" ? r.result.data : [] }));
@@ -137,7 +150,25 @@
   {:else if !searched && !busy}
     <p class="muted hint">{t("search.hint")}</p>
   {:else if searched && !busy && rows.length === 0}
-    <p class="muted hint" role="status">{failed ? t("search.failed") : t("search.none", { q: query.trim() })}</p>
+    <div class="empty" role="status">
+      <p class="muted hint">{nobody ? t("search.noSearch") : failed ? t("search.failed") : t("search.none", { q: query.trim() })}</p>
+      {#if nobody}
+        <a class="btn" href="/addons">{t("detail.manageAddons")}</a>
+      {:else if failed}
+        <button class="btn" onclick={() => run(true)}>{t("common.retry")}</button>
+      {/if}
+    </div>
+  {/if}
+
+  {#if !searched && !busy && !query.trim() && trending.length}
+    <section class="trending" aria-label={t("search.trending")}>
+      <h2>{t("search.trending")}</h2>
+      <div class="poster-grid">
+        {#each trending as meta, i (`${meta.id}:${i}`)}
+          <PosterCard {meta} />
+        {/each}
+      </div>
+    </section>
   {/if}
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -209,6 +240,9 @@
   input::placeholder {
     color: var(--slate);
   }
+  .empty .btn {
+    margin-top: 14px;
+  }
   .hint {
     margin-top: 22px;
     font-size: 15px;
@@ -216,6 +250,9 @@
   }
   section {
     margin-top: 40px;
+  }
+  .trending {
+    margin-top: 34px;
   }
   .recent {
     margin-top: 28px;

@@ -6,18 +6,83 @@ release is published; each GitHub release also lists every commit.
 ## December 2026 (next release)
 
 ### Updates
-- Tutio now updates itself silently in the background: no more cards or pop-ups about a new
-  version. On Windows the new version installs when you close the app; on Android it installs
-  while Tutio is in the background and you aren't watching anything.
+- Tutio now updates itself silently in the background: no cards or pop-ups about a new
+  version where it can install by itself. On Windows the new version installs when you close
+  the app; on Android it installs while Tutio is in the background and you aren't watching
+  anything, including after you close it by swiping it away from recent apps.
+- Android: updates are looked up at tutio.online and on GitHub, and the newer of the two wins,
+  so neither being down stops an update.
+- Android: an update no longer restarts Tutio while you're away on something Tutio sent you to
+  (a link, the backup file picker, your email for a sign-up code, Android's install
+  permission), nor a second after you come back and leave again.
+- Android: "Install now" works right after an update downloads, instead of doing nothing until
+  it was set up. A download that isn't the announced version, or a copy of Tutio signed
+  differently, is set aside with an explanation instead of failing over and over.
+- Android: Settings explains what stops an update: a full phone, Samsung's Auto Blocker, a copy
+  from somewhere else, or Android's developer verification. On Xiaomi phones that refuse silent
+  installs, the Install button now asks the system the ordinary way.
+- Android: an update download cut short (Wi-Fi gone, the app closed) picks up where it stopped
+  instead of starting over; nothing downloads while you're watching; and an update that was
+  ready still shows in Settings after a restart, even offline.
 - Android: if the system won't let Tutio install by itself (Android 7–11, or the "install
   unknown apps" switch is off), a small dot on Settings shows an update is waiting, and
   Settings › Updates has the button. Updates download only on Wi-Fi unless you check by hand.
+- Android: when an update needs your tap, a quiet notification says so the first time you leave
+  Tutio (once more a few days later), and after a few days a small notice on the home page
+  offers it too. Tapping either installs it; afterwards Tutio opens again by itself (Android 7
+  to 9) or with one more tap on a notification (Android 10 and newer). On Android 13 and newer
+  Tutio asks whether it may send notifications, only when an update is waiting for you.
+- Android: updates hold up better. A phone without room for the download is told so instead of
+  being filled up; a broken download isn't fetched again and again; a newer version that turns
+  out bad no longer throws away the one already waiting; and "Install now" during a download
+  says to wait a moment. Settings names more cases: a phone whose Android is too old for the
+  new version, and phones where parental controls or a work profile forbid installing apps.
+- Android: a tap on an old update notification never closes the video you're watching, and the
+  notification goes away once you're back in Tutio. Updates that keep failing on their own are
+  offered to you instead of waiting a day. On Android 7–11, leaving Android's install
+  confirmation and tapping Install again brings it back instead of a screen that does nothing.
+- Android 7: Tutio no longer closes as soon as it opens.
 - A failed install is retried and shown in Settings instead of failing silently; updates never
   install while the computer shuts down.
 - Opening Tutio again on Windows brings the open window forward instead of starting a second
   copy.
+- Windows: updates no longer leave a copy of the installer (about 45 MB) in the temporary folder
+  each time; the ones already there are cleaned up. A new version doesn't download while you're
+  watching or on a metered connection (a phone's hotspot), unless you check for updates. An
+  install that keeps failing stops retrying at every close after three tries, and Settings
+  offers "Restart and update" instead. Installing a newer version by hand no longer shows "the
+  last update didn't install", and neither does reopening Tutio while an update is still
+  installing.
+- Windows: an update download cut short (Wi-Fi gone, Tutio closed, the laptop asleep) picks up
+  where it stopped instead of starting over. A disk without room for it is told so in Settings
+  instead of failing over and over, and a broken release isn't downloaded again and again.
+- Windows: an update no longer half-installs when another program (a virus scan, a backup)
+  holds one of Tutio's files open: it waits for the file, and if it stays in use, the update
+  stops before changing anything and is tried again the next time you close Tutio.
 
 ### Watching
+- A title's page has a Trailer button: the trailer plays right there, inside Tutio, on Windows
+  and Android (Back closes it). It comes dubbed or subtitled in your language when TMDB has one,
+  and titles whose add-on has no trailer now get one too (with "Titles and posters in your
+  language" on). If YouTube won't play one inside the app, the next trailer plays instead.
+- While a series plays, an Episodes button in the player lists its seasons and episodes, so
+  you can go back one or skip ahead without leaving the video. The episode playing is marked,
+  the ones you've seen have a check, and one you had started picks up where you left it.
+- The player's controls are quieter: icons that show their name on hover, audio and subtitles
+  in one panel, and the volume opening out of the speaker. Until the picture starts, the
+  title's artwork stands in with what is happening and a way to choose another source. A click
+  outside an open menu only closes it instead of pausing the film.
+- Automatic mode picks better sources: it never plays a link labelled as another episode when
+  one for this episode exists, prefers copies your debrid service already has, prefers your
+  language (and the original over a dub in a third language), keeps the next episode on the
+  release the last one played from, and ranks down formats your phone plays badly.
+- Debrid add-ons that take a while to check their cache (Comet, MediaFusion, AIOStreams) now
+  get 20 seconds to answer instead of 8, and an answer that arrives late is kept for the next
+  try instead of being lost.
+- A debrid service's few-seconds "downloading…" clip no longer counts as the film: Tutio tries
+  the next source, and the clip's position never replaces where you had stopped. A torrent with
+  no peers at all is skipped after 15 seconds instead of a minute, and when a full round of
+  sources fails, automatic mode tries once more with the ones it hadn't.
 - Android: you can watch during a phone or WhatsApp call. A ringing call pauses the film (it
   resumes if you decline); during the call, press play and it plays with sound, through the
   call's speaker or headset. Use headphones so the other person doesn't hear the film.
@@ -43,8 +108,31 @@ release is published; each GitHub release also lists every commit.
 - Restoring a backup brings back profile pictures, profile order and disabled add-ons.
 - Removing Cinemeta now sticks; re-adding a title removed on another device is no longer lost.
 - Importing from Stremio brings Continue watching for titles that weren't in the library.
+- Continue watching across devices whose clocks disagree: marking an episode as seen takes it
+  off the row everywhere, watching it again brings it back, and every device shows the same
+  episode when two were watched in the same second.
+
+### Look and feel
+- Home: "Top 10 movies" and "Top 10 series" rows with big rank numbers, and a row with the
+  titles in your library. Both can be turned off in Settings › Home screen.
+- Title pages: a "More like this" row.
+- Search: popular titles show while the search box is empty.
+- Hovering a poster on the computer shows its rating and year.
+- Titles, synopses, posters and logos in the app's language when an official version exists
+  (from TMDB): "Esqueceram de Mim" instead of "Home Alone" in Portuguese. Without one, the
+  original stays. Your library and progress keep the original names, so other devices in
+  other languages are unaffected. Settings › Language turns it off.
+- "Who's watching?" and the welcome screen no longer open with a white frame around the first
+  button on the computer.
+- Android: the home highlight is a card you swipe sideways, with Movies, Series and
+  Categories shortcuts under the top bar; the top bar hides while you scroll down; title pages
+  have a full-width Play button with Library, Seen and Trailer underneath; posters are smaller,
+  so more fit across a row; the play button on Continue watching is always visible.
 
 ### Add-ons and browsing
+- When none of your add-ons gives videos yet (as on a first launch, which brings only catalogs
+  and subtitles), the home says so and offers Import and Add-ons, instead of letting Watch fail.
+  Watching a title no add-on has a source for now offers Manage add-ons.
 - A reconfigured add-on (new key) replaces the old one instead of showing twice.
 - One slow or broken add-on no longer holds up a title page or search.
 - New episodes show up within minutes instead of up to half an hour later; episodes are listed
@@ -58,12 +146,46 @@ release is published; each GitHub release also lists every commit.
 - A self-hosted sync server must use https (http only on your local network), and Tutio never
   signs in to the official server while showing yours.
 - Posters and backgrounds served over plain http show again.
+- tutio.online counts how many times a day the installed apps check for updates, per platform
+  (Windows or Android) and nothing else: no address, device or account.
+
+### Settings
+- Settings › About has "Report by email", for people without a GitHub account. The message
+  carries only Tutio's version and your system's name and version.
 
 ### Fixes
+- A tap that fails no longer pretends it worked: removing a title from Continue watching, the
+  language, Settings switches, the player's volume, speed and tracks, and the Library button on
+  the home page say so and go back. Clearing Continue watching no longer reports a thousand
+  titles removed when it couldn't remove them.
+- On phones the home page's featured titles keep rotating after you tap them.
+- Restoring a backup no longer changes which profile is the main one (and with it who may
+  change add-ons in a family setup).
+- Picking a source automatically reads "1,234 seeders" as 1,234, not 1, and no longer takes the
+  film *Cam* for a cinema recording.
+- Android: "Install now" no longer stops your video for a system dialog you can still cancel,
+  and a failed install for a passing reason is tried again instead of being blocked for good.
 - Windows: the window can be closed, minimized and moved during the welcome screen and "Who's
   watching?".
 - Signing in on the welcome screen asks who's watching when there are several profiles.
 - A torrent setting saved with a bad network port no longer blocks every torrent.
 - Binge-watching a season pack no longer fills the disk with episodes already watched.
 - "Last sync" shows hours and days, not only minutes.
+- Titles and posters in your language come back by themselves after a moment offline, instead
+  of staying in the add-on's language until Tutio restarts; new releases get their translated
+  title within days.
+- Settings › Home screen: switching one row on or off no longer brings back every row you had
+  hidden, on every device.
+- A damaged or hand-edited backup can no longer keep Tutio from opening, and restoring a family
+  backup on a new install keeps everyone's profile.
+- Sync: when your account is full, what you delete to make room now reaches the server.
+- Signing up: trouble on the server right after you type the code no longer leaves the new
+  account without a password.
+- The home page no longer shows an endless placeholder when your add-ons have no wide artwork.
+- A title's Library button no longer shows the previous title's state, and Search's "Popular"
+  list follows the add-ons you have.
+- Android: an update that was set aside says why again later (a phone too old for it, a copy
+  signed differently), instead of "not the announced version".
+- With a player menu open (audio and subtitles, speed, episodes), the keyboard works the menu
+  only: a digit no longer jumps the film, nor M mutes it.
 - Many smaller fixes to accessibility, translations and Android layouts.

@@ -5,7 +5,9 @@
 
 pub mod commands;
 pub mod player;
+pub mod sources_cache;
 pub mod state;
+pub mod tmdb_gate;
 pub mod update;
 
 use std::sync::OnceLock;
@@ -163,11 +165,15 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::browse::catalog,
             commands::browse::meta,
             commands::browse::streams,
-            commands::browse::auto_sources,
-            commands::browse::source_report,
-            commands::browse::source_stats_clear,
+            commands::sources::auto_sources,
+            commands::sources::prefetch_sources,
+            commands::sources::source_report,
+            commands::sources::source_stats_clear,
             commands::addons::addons_editable,
             commands::browse::search,
+            commands::localize::localize,
+            commands::localize::localize_available,
+            commands::localize::trailers,
             commands::profiles::profiles_list,
             commands::profiles::profile_create,
             commands::profiles::profile_update,
@@ -180,7 +186,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::settings::setting_get,
             commands::settings::setting_set,
             commands::playback::subtitles::subs_remember,
-            commands::backup::import_sources,
+            commands::backup::import_origins,
             commands::backup::import_nuvio,
             commands::backup::import_stremio,
             commands::backup::backup_export,
@@ -201,6 +207,8 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::update::update_status,
             commands::update::update_check,
             commands::update::update_apply,
+            commands::update::update_hold,
+            commands::update::update_notice,
             commands::library::progress_get,
             commands::library::progress_save,
             commands::library::library_list,
@@ -335,7 +343,13 @@ pub async fn wind_down(app: &AppHandle) {
     }
     // A sync already running (the background one) gets a moment to finish its round trip.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), state.sync_lock.lock()).await;
-    let player = state.player.lock().unwrap().clone();
+    // As `player_stop` does: a play still connecting gives up instead of loading a stream
+    // from the engine stopped below.
+    let player = {
+        let _turn = state.play_lock.lock().unwrap();
+        state.play_gen.fetch_add(1, Ordering::SeqCst);
+        state.player.lock().unwrap().clone()
+    };
     if let Some(player) = player {
         let _ = player.command(&["stop"]);
     }
@@ -360,7 +374,18 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
         app.state::<update::Updates>().start(&app).await;
         tokio::time::sleep(update::FIRST_CHECK).await;
         let mut failures = 0u32;
+        // By the wall clock, looked at every minute: a sleeping phone stops the monotonic one,
+        // and an app reopened after days should look at once, not hours later.
+        let mut next = std::time::SystemTime::now();
         loop {
+            // Still waiting; a clock put back (set wrong at boot, then corrected) shortens it.
+            if let Ok(left) = next.duration_since(std::time::SystemTime::now()) {
+                if left <= update::RECHECK {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    continue;
+                }
+                next = std::time::SystemTime::now();
+            }
             let foreground =
                 tokio::time::timeout(std::time::Duration::from_secs(5), in_foreground(&app))
                     .await
@@ -370,12 +395,19 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
                 continue;
             }
             let status = app.state::<update::Updates>().check(&app, false).await;
-            failures = if status.error.is_some() {
-                failures.saturating_add(1)
-            } else {
-                0
+            let wait = match status.error.as_deref() {
+                None => {
+                    failures = 0;
+                    update::next_check(0)
+                }
+                // Held back (mobile data, a video playing): nothing failed, look again soon.
+                Some("update_metered" | "update_watching") => update::RETRY,
+                Some(_) => {
+                    failures = failures.saturating_add(1);
+                    update::next_check(failures)
+                }
             };
-            tokio::time::sleep(update::next_check(failures)).await;
+            next = std::time::SystemTime::now() + wait;
         }
     });
 }

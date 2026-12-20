@@ -1,6 +1,7 @@
 //! Profiles: listing, creating, editing, deleting and switching.
 
 use serde::Serialize;
+use tutio_core::keys;
 use tutio_core::store::Profile;
 
 use super::{CmdResult, err};
@@ -45,45 +46,29 @@ pub fn profile_update(
     color: String,
     avatar: Option<String>,
 ) -> CmdResult<()> {
-    let is_owner = state.is_owner_profile();
+    let active = state.profile();
     let store = state.store.lock().unwrap();
-    let target_is_owner = store.owner_profile_id().map_err(err)? == Some(id);
-    if !may_edit_profile(is_owner, target_is_owner) {
-        return Err("owner_only".into());
+    if !store.may_edit_profile(active, id).map_err(err)? {
+        return Err("main_only".into());
     }
     store
         .update_profile(id, &name, &color, avatar.as_deref())
         .map_err(err)
 }
 
-/// The main profile (it holds the family's add-on setup) is renamed only by itself; any
-/// profile edits the others, as before.
-fn may_edit_profile(active_is_owner: bool, target_is_owner: bool) -> bool {
-    active_is_owner || !target_is_owner
-}
-
 #[tauri::command]
 pub fn profile_delete(state: Shared<'_>, id: i64) -> CmdResult<()> {
-    let is_owner = state.is_owner_profile();
+    let active = state.profile();
     let store = state.store.lock().unwrap();
-    // As on Netflix, the main profile stays: it holds the family's add-on setup.
-    if store.owner_profile_id().map_err(err)? == Some(id) {
-        return Err("main_profile".into());
-    }
-    // With the family setup locked, only the main profile removes other people's profiles.
-    let locked = store
-        .setting(crate::state::ADDONS_LOCKED)
-        .map_err(err)?
-        .is_some_and(|v| v == "1");
-    if locked && !is_owner && *state.profile.lock().unwrap() != id {
-        return Err("owner_only".into());
-    }
+    // As on Netflix, the main profile stays; with the family lock on, only it removes other
+    // people's profiles (`Store::check_profile_delete`).
+    store.check_profile_delete(active, id).map_err(err)?;
     store.delete_profile(id).map_err(err)?;
     let mut active = state.profile.lock().unwrap();
     if *active == id {
         *active = store.profiles().map_err(err)?[0].id;
         store
-            .set_setting("active_profile", &active.to_string())
+            .set_setting(keys::ACTIVE_PROFILE, &active.to_string())
             .map_err(err)?;
     }
     Ok(())
@@ -96,20 +81,8 @@ pub fn profile_switch(state: Shared<'_>, id: i64) -> CmdResult<()> {
         return Err("profile not found".into());
     }
     store
-        .set_setting("active_profile", &id.to_string())
+        .set_setting(keys::ACTIVE_PROFILE, &id.to_string())
         .map_err(err)?;
     *state.profile.lock().unwrap() = id;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_the_owner_renames_the_main_profile() {
-        assert!(may_edit_profile(true, true));
-        assert!(may_edit_profile(true, false));
-        assert!(may_edit_profile(false, false));
-        assert!(!may_edit_profile(false, true));
-    }
 }

@@ -19,4 +19,71 @@ describe("ui prefs", () => {
     const saved = JSON.parse(setSetting.mock.calls[0][1]);
     expect(saved).toMatchObject({ posterSize: "large", showGenres: false, heroAutoplay: false });
   });
+
+  it("a_failed_save_puts_the_change_back_and_passes_the_error_on", async () => {
+    setSetting.mockRejectedValueOnce(new Error("disk full"));
+    expect(ui.showTop10).toBe(true);
+    await expect(saveUi({ showTop10: false })).rejects.toThrow("disk full");
+    expect(ui.showTop10).toBe(true);
+  });
+
+  // Two quick choices: the first one failing must not undo the second.
+  it("a_failed_save_does_not_undo_a_newer_change", async () => {
+    let fail!: (e: Error) => void;
+    setSetting.mockImplementationOnce(() => new Promise((_, rej) => (fail = rej)));
+    const first = saveUi({ posterSize: "small" });
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    await saveUi({ posterSize: "large" });
+    fail(new Error("offline"));
+    await expect(first).rejects.toThrow("offline");
+    expect(ui.posterSize).toBe("large");
+  });
+
+  // Every save writes all the prefs: a later change's save carries an earlier one too. When the
+  // earlier save fails and the later one lands, the earlier change is saved: it must stay.
+  it("a_failed_save_keeps_a_change_a_later_save_carried", async () => {
+    let fail!: (e: Error) => void;
+    setSetting.mockImplementationOnce(() => new Promise((_, rej) => (fail = rej)));
+    const first = saveUi({ showMyList: false });
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    const second = saveUi({ showReleases: false });
+    fail(new Error("offline"));
+    await expect(first).rejects.toThrow("offline");
+    await expect(second).resolves.toBe(true);
+    const saved = JSON.parse(setSetting.mock.calls.at(-1)![1]);
+    expect(saved).toMatchObject({ showMyList: false, showReleases: false });
+    expect(ui.showMyList).toBe(false);
+    expect(ui.showReleases).toBe(false);
+  });
+
+  // And when that later save fails too, both go back to what is saved.
+  it("when_every_save_fails_all_their_changes_go_back", async () => {
+    setSetting.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+    const before = { showContinue: ui.showContinue, localizedArt: ui.localizedArt };
+    const first = saveUi({ showContinue: !before.showContinue });
+    const second = saveUi({ localizedArt: !before.localizedArt });
+    await expect(first).rejects.toThrow("offline");
+    await expect(second).rejects.toThrow("offline");
+    expect({ showContinue: ui.showContinue, localizedArt: ui.localizedArt }).toEqual(before);
+  });
+
+  it("a_save_that_works_says_so", async () => {
+    await expect(saveUi({ showGenres: false })).resolves.toBe(true);
+    expect(ui.showGenres).toBe(false);
+  });
+});
+
+describe("ui prefs that can't be read", () => {
+  // Nothing is saved over a copy that couldn't be read: the switch goes back and the page
+  // hears that nothing was saved.
+  it("a_change_while_the_saved_prefs_cant_be_read_is_put_back", async () => {
+    vi.resetModules();
+    setting.mockReset().mockRejectedValue("command setting_get failed");
+    setSetting.mockClear();
+    const fresh = await import("./ui.svelte");
+    await fresh.loadUi();
+    await expect(fresh.saveUi({ heroAutoplay: false })).resolves.toBe(false);
+    expect(fresh.ui.heroAutoplay).toBe(true);
+    expect(setSetting).not.toHaveBeenCalled();
+  });
 });

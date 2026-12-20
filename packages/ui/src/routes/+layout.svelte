@@ -9,11 +9,14 @@
   import { isAndroid, isMobile } from "$lib/platform";
   import Welcome from "$lib/components/Welcome.svelte";
   import { api, inTauri, listen } from "$lib/api";
-  import { setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
+  import { CONTACT } from "$lib/feedback";
+  import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
   import { loadSourcePrefs } from "$lib/playback.svelte";
-  import { watchUpdates } from "$lib/updater.svelte";
+  import { noticeDue, syncNotice, watchUpdates } from "$lib/updater.svelte";
+  import UpdateNotice from "$lib/components/UpdateNotice.svelte";
   import { calm, loadUi } from "$lib/ui.svelte";
+  import { loadLocalize } from "$lib/localize.svelte";
 
   let { children } = $props();
 
@@ -22,11 +25,27 @@
   // Only flips at the threshold, so scrolling does not re-render the bar every frame.
   const solid = $derived(scrollY > 24);
 
+  // Phones: the top bar slides away while scrolling down and comes back on the way up, so the
+  // content gets the whole screen (a class on <html>, read by the bar and the home chips).
+  let lastY = 0;
+  $effect(() => {
+    const y = scrollY;
+    if (!isMobile || typeof document === "undefined") return;
+    const root = document.documentElement;
+    if (y < 80 || isPlayer) root.classList.remove("bar-hidden");
+    else if (y > lastY + 6) root.classList.add("bar-hidden");
+    else if (y < lastY - 6) root.classList.remove("bar-hidden");
+    if (Math.abs(y - lastY) > 6 || y < 80) lastY = y;
+  });
+
   let localeReady = $state(false);
   // First launch shows the welcome (sign in, create an account or continue without one).
   let welcome = $state<boolean | null>(null);
 
   async function checkWelcome() {
+    // A setting that can't be read counts as done: the welcome is never forced on someone who
+    // may have used the app for months. A real first launch still gets the home's own guide
+    // (no catalogs, nothing plays yet), so nobody is left without a way in.
     const [done, sync] = await Promise.all([
       api.setting("welcome_done").catch(() => "1"),
       api.syncStatus().catch(() => null),
@@ -62,12 +81,13 @@
 
   if (isMobile && typeof document !== "undefined") document.documentElement.classList.add("mobile");
 
-  // Links meant for a new window (terms, GitHub) go to the system browser: the Android
+  // Links meant for a new window (terms, GitHub, the email to report a problem) go to the system app: the Android
   // WebView ignores target="_blank", and on Windows it would open a bare WebView window.
   function openOutside(e: MouseEvent) {
     if (!inTauri || e.defaultPrevented) return;
     const a = (e.target as Element | null)?.closest?.("a[target=_blank]") as HTMLAnchorElement | null;
-    if (!a || !a.href.startsWith("https://")) return;
+    // https pages, or the "report by email" link to the project's own address (Rust checks again).
+    if (!a || !(a.href.startsWith("https://") || a.href.startsWith(`mailto:${CONTACT}`))) return;
     e.preventDefault();
     api.openLink(a.href).catch(() => {});
   }
@@ -129,6 +149,7 @@
     checkWelcome();
     loadSourcePrefs();
     loadUi();
+    loadLocalize();
     const offSync = listen("sync-changed", () => loadProfiles());
     // Leaving the app (Home on a phone, minimising on a PC) uploads where the person stopped, and
     // coming back pulls what other devices did meanwhile. Phones rarely get a clean exit: the
@@ -141,7 +162,7 @@
       leaving = setTimeout(() => api.syncNow().catch(() => {}), delay);
     };
     document.addEventListener("visibilitychange", onVisibility);
-    const stopUpdates = isAndroid ? watchUpdates() : undefined;
+    const stopUpdates = isMobile ? watchUpdates() : undefined;
     return () => {
       stopUpdates?.();
       offSync.then((f) => f());
@@ -150,6 +171,14 @@
     };
   }
   const ready = $derived(session.ready && localeReady && welcome !== null);
+
+  // Android: the update notification's words follow the app's language; this also picks up a
+  // tap on that notification that started the app.
+  $effect(() => {
+    if (!isMobile || !localeReady) return;
+    locale();
+    void syncNotice();
+  });
   const showGate = $derived(ready && session.profiles.length > 1 && !session.chosen);
 
   // Quick cross-fade between pages (View Transitions API, GPU-composited).
@@ -191,12 +220,15 @@
     <ProfileGate />
   {:else}
     <!-- Keyed by profile so every page reloads its data after a switch. -->
+    {@const notice = isMobile && page.url.pathname === "/" && noticeDue()}
     {#key session.active}
-      <main>
+      <!-- Room below the last row for the update notice, which floats over the page. -->
+      <main class:with-notice={notice}>
         {@render children()}
       </main>
     {/key}
     {#if isMobile}<BottomNav />{/if}
+    {#if notice}<UpdateNotice />{/if}
   {/if}
 {/if}
 
@@ -224,6 +256,9 @@
   main {
     min-height: 100vh;
     padding-bottom: var(--bottomnav-h);
+  }
+  main.with-notice {
+    padding-bottom: calc(var(--bottomnav-h) + 84px);
   }
   :global(::view-transition-old(root)),
   :global(::view-transition-new(root)) {

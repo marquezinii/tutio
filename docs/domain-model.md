@@ -1,0 +1,110 @@
+# Domain model: what Tutio keeps, how it is identified, and who guarantees what
+
+The words are in [GLOSSARY.md](../GLOSSARY.md); what the app does with them (journeys, rules
+R-, states E-) in [product/jornadas-regras-estados.md](product/jornadas-regras-estados.md); the
+parts and their boundaries in [architecture.md](architecture.md). This page is the bridge: for
+each concept, what identifies it, which invariants hold and where each one is enforced, and the
+name it has in each layer. The round that wrote it:
+[superpowers/specs/2026-12-20-modelagem-dominio-consistencia-design.md](superpowers/specs/2026-12-20-modelagem-dominio-consistencia-design.md).
+
+## The model in one picture
+
+```mermaid
+erDiagram
+    ACCOUNT ||--o{ PROFILE : "has up to 8"
+    ACCOUNT ||--o{ ADD_ON : "has, in order"
+    ACCOUNT ||--|| ACCOUNT_SETTINGS : "has"
+    ACCOUNT_SETTINGS }o--|| PROFILE : "names the main"
+    PROFILE ||--o{ LIBRARY_ENTRY : "keeps"
+    PROFILE ||--o{ PROGRESS : "keeps"
+    PROFILE ||--o{ SEEN_MARK : "keeps"
+    DEVICE ||--o{ PROFILE : "holds a copy of"
+    DEVICE ||--|| DEVICE_SETTINGS : "has"
+    DEVICE ||--o{ SOURCE_RECORD : "learns"
+    ADD_ON ||--o{ TITLE : "names"
+    TITLE ||--o{ EPISODE : "has (series)"
+    LIBRARY_ENTRY }o--|| TITLE : "points at"
+    PROGRESS }o--|| TITLE : "of a video of"
+    SEEN_MARK }o--|| TITLE : "of a video of"
+```
+
+Without an account, the device is the household: the same entities, nothing leaves it.
+"Continue watching" is not stored: it is a query over progress and seen marks
+(`core/store/progress.rs` `continue_watching`).
+
+## Identity
+
+| Entity | Identified by | Notes |
+|---|---|---|
+| Profile | `uid` everywhere it travels (sync, the main profile setting); a local `id` on each device | The local id differs between devices: it may key only what never leaves the device (the active profile, `subs.choice.<id>`). Backups carry neither: they match profiles by name (`same_profile_name`) |
+| Add-on | Its address, normalized to `…/manifest.json` (`addon::normalize_transport_url`) | Another address with the same `manifest.id` is the same add-on reconfigured: it replaces the old copy (R-ADD-8) |
+| Title, episode, movie | The add-on's id, opaque (ADR 0006) | A series' episode is `<title id>:<season>:<episode>` for most add-ons; reading the numbers is a guess per format, never stored |
+| Library entry | (profile, title id) | |
+| Progress | (profile, video id) | The title id rides along to group by title |
+| Seen mark | (profile, video id), where a movie's or a whole series' video id is the title id | |
+| Account setting | Its key (`account.*`) | |
+| Source record | Add-on address and kind (`autopick::addon_key`), and each source's own key (`autopick::source_key`) | Never leaves the device |
+
+## Invariants and who enforces them
+
+Business rules live in `tutio-core` (ADR 0004); the sync server repeats the ones a modified
+client could break. `core` = `crates/tutio-core/src`.
+
+| Invariant | Rule | Enforced by | Repeated by |
+|---|---|---|---|
+| At most 8 profiles | R-PROF-1 | `core/store/profiles.rs` `create_profile` (`MAX_PROFILES`) | The server's `profiles_cap` trigger; the interface (`MAX_PROFILES`); `scripts/i18n.test.mjs` and `scripts/model.test.mjs` keep the three equal |
+| A profile name is trimmed, not empty, at most 48 characters | R-PROF-8 | `core/store/household.rs` `profile_name` (create and edit) | The server's `check (char_length(name) between 1 and 48)`; the interface stops typing at 24; `model.test.mjs` |
+| There is always a main profile, and no command on this device deletes it | R-PROF-3 | `household.rs` `main_profile_id` (the account's choice, else the first in `position, uid`); `profiles.rs` `delete_profile` | A deletion pulled by sync is applied anyway, and `settle_main_profile` makes the first profile the main one |
+| The list's first profile is the main one when the account names none | R-PROF-3 | `PROFILE_ORDER` (`position, uid`), shared by the list and the main profile | — |
+| Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
+| A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |
+| The newest row wins, as a whole | R-SYNC-3 | `core/sync/apply.rs`; `core/store/mod.rs` `stamp` | The server's triggers |
+| Sources never leave the device | R-PLAY-6 | `core/sync/outbox.rs` and `sync/wire.rs` (no source column on the wire); `core/store/progress.rs` `all_progress` (backups write it empty) | — |
+| A backup carries no sign-in, no local profile ids, no main profile | R-SET-3 | `core/keys.rs` `travels_in_backup` (export and restore) | — |
+| Continue watching shows at most 20 cards | R-LIB-4 | `Store::CONTINUE_WATCHING_CARDS` | — |
+| Rows the server would refuse are fitted, not lost | — | `core/sync/outbox.rs` `fit_for_cloud` | The server's column checks |
+
+## Names in each layer
+
+Stored names never change (ADR 0005); the code uses the glossary's word. A blank cell means
+the concept doesn't exist in that layer.
+
+| Concept | Code (Rust, TypeScript) | Device database (SQLite) | Sync server (Supabase) | Backup file |
+|---|---|---|---|---|
+| Profile | `Profile` | `profiles` | `profiles` | `profiles[]` (no uid) |
+| Main profile | `keys::MAIN_PROFILE`, `main_profile_id`, `isMain` | setting `account.owner` | `settings` row `account.owner` | — (not carried) |
+| Family lock | `keys::FAMILY_LOCK`, `family_locked` | setting `account.addons_locked` | `settings` row `account.addons_locked` | `settings` |
+| Seeded profile | `SEEDED_PROFILE` | `profiles` row with local id 1 | — | — |
+| Add-on | `Addon`, `AddonRow` | `addons` (`transport_url`) | `addons` | `addons[]` (`transportUrl`, `enabled`) |
+| Title id, kind | `meta_id`, `meta_type` (stored), `kind` (commands), `type` (protocol) | `meta_id`, `meta_type` | `meta_id`, `meta_type` | `metaId`, `metaType` |
+| Library entry | `LibraryItem` | `library` | `library` | `profiles[].library` |
+| Progress | `Progress` | `progress` (`video_id`) | `progress` | `profiles[].progress` |
+| Seen mark | `SeenMark`, `mark_seen`, `seen_marks_for` | `watched` (`item_id`, `marked_at`) | `watched` | `profiles[].watched` (`itemId`, `markedAt`) |
+| Source (last played) | `Progress.stream` | `progress.stream` | — (never) | `stream`, always empty |
+| Source history | `autopick::History`, `SourceStat`, `record_source_attempt`, `record_addon_attempt` | `source_stats` (per add-on and kind), `link_stats` (per source) | — (never) | — |
+| Deletion marker | `Store::tombstone` | `tombstones` (`kind`: `profile`, `addon`, `library`, `progress`, `watched`) | the row itself with `deleted = true` | — |
+| Device setting | `keys::*` without a prefix | `settings` | — | `settings` |
+| Device secret | `keys::is_device_secret` (`sync.*`, `active_profile`) | `settings` | — | — (never) |
+
+## Sync's own words
+
+These exist only to move data between devices; people never see them.
+
+- **Dirty**: a row changed here since the last push (`dirty = 1`), cleared only if the row didn't
+  change while the push was in flight.
+- **Cursor**: where the last pull of a table stopped, per account (`sync.cursor.<user>.<table>`).
+- **Joined**: this device's data has already merged into that account once (`sync.joined.<user>`);
+  the first sync on a used device merges same-name profiles, a pristine device adopts the
+  account's.
+- **Pristine device**: one profile, nothing in its library, progress or seen marks.
+- **Pending add-ons**: add-ons the account has that this device still has to install.
+- **In the cloud**: a profile the server already has (`profiles.in_cloud`); a device past the
+  account's cap holds the rest back instead of losing them.
+- **Safety copy**: the backup Tutio writes by itself before signing out with changes that didn't
+  reach the account (`before-sign-out-<time>.json`).
+
+## Known gaps
+
+Listed with the reason in the round's spec (section 9): the title type is not part of the
+library key; two episode-id readers disagree on `anilist:12:3`; undated imports count as "now";
+long posters and names are cut only on the way to the server.

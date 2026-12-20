@@ -143,3 +143,169 @@ async fn a_normal_answer_still_loads() {
     let got = client.catalog(&addon, "movie", "top", &[]).await.unwrap();
     assert_eq!(got.len(), 4000);
 }
+
+// Anime add-ons repeat episode ids; a title page lists each episode once (first copy kept).
+#[tokio::test]
+async fn repeated_episodes_are_listed_once() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/meta/series/tt5.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"meta":{"id":"tt5","type":"series","name":"Five","videos":[
+                {"id":"tt5:1:1","title":"First"},{"id":"tt5:1:2","title":"Second"},
+                {"id":"tt5:1:1","title":"Copy"}]}}"#,
+            "application/json",
+        ))
+        .mount(&s)
+        .await;
+    let client = AddonClient::default();
+    let addon = client.install(&s.uri()).await.unwrap();
+    let meta = client.meta(&addon, "series", "tt5").await.unwrap();
+    let got: Vec<_> = meta
+        .videos
+        .iter()
+        .map(|v| (v.id.as_str(), v.title.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [("tt5:1:1", Some("First")), ("tt5:1:2", Some("Second"))]
+    );
+}
+
+// Catalog pages keep repeats: the next page's `skip` is the number of items the add-on sent.
+#[tokio::test]
+async fn catalog_pages_keep_repeats_for_paging() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/catalog/movie/top.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"metas":[{"id":"tt1","type":"movie","name":"One"},{"id":"tt1","type":"movie","name":"One"}]}"#,
+            "application/json",
+        ))
+        .mount(&s)
+        .await;
+    let client = AddonClient::default();
+    let addon = client.install(&s.uri()).await.unwrap();
+    assert_eq!(
+        client
+            .catalog(&addon, "movie", "top", &[])
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+// A configured add-on's query (`?key=`) goes with every request, and its key never shows in
+// the error text.
+#[tokio::test]
+async fn a_configured_addon_sends_its_key_and_hides_it_in_errors() {
+    use wiremock::matchers::query_param;
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/cfg/manifest.json"))
+        .and(query_param("key", "SECRET"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(MANIFEST, "application/json"))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/cfg/stream/movie/tt1.json"))
+        .and(query_param("key", "SECRET"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&s)
+        .await;
+    let client = AddonClient::default();
+    let addon = client
+        .install(&format!("{}/cfg?key=SECRET", s.uri()))
+        .await
+        .unwrap();
+    assert_eq!(
+        addon.transport_url,
+        format!("{}/cfg/manifest.json?key=SECRET", s.uri())
+    );
+    let err = client.streams(&addon, "movie", "tt1").await.unwrap_err();
+    assert!(matches!(err, Error::Status(_, 403)), "{err}");
+    let text = err.to_string();
+    assert!(!text.contains("SECRET") && !text.contains("/cfg"), "{text}");
+}
+
+// An answer that isn't the expected JSON is a parse error, not a panic or an empty list.
+#[tokio::test]
+async fn an_answer_that_is_not_json_is_a_parse_error() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/stream/movie/tt2.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("<html>busy</html>", "text/html"))
+        .mount(&s)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/stream/movie/tt3.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("{}", "application/json"))
+        .mount(&s)
+        .await;
+    let client = AddonClient::default();
+    let addon = client.install(&s.uri()).await.unwrap();
+    let err = client.streams(&addon, "movie", "tt2").await.unwrap_err();
+    assert!(matches!(err, Error::Parse(..)), "{err}");
+    // Current behaviour: an object without `streams` is read as no streams.
+    assert!(
+        client
+            .streams(&addon, "movie", "tt3")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+// Installing checks the manifest: a missing one or a page that isn't one is refused.
+#[tokio::test]
+async fn installing_something_that_is_not_an_addon_fails() {
+    let s = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/page/manifest.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(r#"{"hello":1}"#, "application/json"))
+        .mount(&s)
+        .await;
+    let client = AddonClient::default();
+    let missing = client.install(&format!("{}/none", s.uri())).await;
+    assert!(matches!(missing, Err(Error::Status(_, 404))), "{missing:?}");
+    let not_manifest = client.install(&format!("{}/page", s.uri())).await;
+    assert!(
+        matches!(not_manifest, Err(Error::Parse(..))),
+        "{not_manifest:?}"
+    );
+    assert!(matches!(
+        client.install("file:///C:/addon/manifest.json").await,
+        Err(Error::InvalidUrl(_))
+    ));
+}
+
+// A slow catalog in a search gives up after its own limit, with the add-on named by host only.
+#[tokio::test]
+async fn a_slow_catalog_gives_up_after_its_limit() {
+    let s = server().await;
+    Mock::given(method("GET"))
+        .and(path("/catalog/movie/top.json"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(r#"{"metas":[]}"#, "application/json")
+                .set_delay(std::time::Duration::from_secs(2)),
+        )
+        .mount(&s)
+        .await;
+    let client = AddonClient::default();
+    let addon = client.install(&s.uri()).await.unwrap();
+    let err = client
+        .catalog_within(
+            &addon,
+            "movie",
+            "top",
+            &[],
+            std::time::Duration::from_millis(100),
+        )
+        .await
+        .unwrap_err();
+    let text = err.to_string();
+    assert!(text.ends_with("took too long to answer"), "{text}");
+    assert!(text.starts_with("http://127.0.0.1"), "{text}");
+}

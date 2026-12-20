@@ -45,20 +45,20 @@ na primeira vez o Android pede para você permitir instalações pelo navegador.
 
 **Ele simplesmente toca.** As pessoas instalam vários addons; uns têm o filme, outros não, uns
 estão lentos, outros quebrados hoje. O modo automático do Tutio consulta todos ao mesmo tempo,
-dá nota a cada link, começa pelo melhor e, se ele falhar ou demorar demais, pula para o próximo
+dá nota a cada fonte, começa pela melhor e, se ele falhar ou demorar demais, pula para o próximo
 sem você perceber. Ele aprende quais addons funcionam de verdade na *sua* internet. E você ainda
 pode escolher na mão quando quiser.
 
-**Configure uma vez para a família toda.** Quem cria a conta instala os addons; todos os perfis
-e todos os aparelhos conectados àquela conta recebem automaticamente. Os avós só escolhem o perfil
-e apertam Assistir. O dono pode travar os addons para ninguém bagunçar sem querer.
+**Configure uma vez para a família toda.** Uma pessoa instala os addons; todos os perfis e todos
+os aparelhos conectados àquela conta recebem automaticamente. Os avós só escolhem o perfil e
+apertam Assistir. O perfil principal pode travar os addons para ninguém bagunçar sem querer.
 
 <p align="center">
   <img src="docs/screenshots/profiles.png" alt="Quem está assistindo? com perfis da família" width="640" />
 </p>
 
 **Volta exatamente de onde parou.** Pausou, fechou o app, acabou a luz: a posição é salva a cada
-poucos segundos e ao sair. Com a sincronização gratuita (opcional) ela vai junto para os seus
+10 segundos, ao pausar e ao sair. Com a sincronização gratuita (opcional) ela vai junto para os seus
 outros aparelhos: começa no PC e termina em outro lugar.
 
 **Leve.** Um único processo nativo: sem navegador embutido, sem servidor Node, sem Java.
@@ -74,13 +74,13 @@ menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória n
 
 | | |
 |---|---|
-| **Fontes automáticas** | Ordena os links pela qualidade que você prefere (até 1080p por padrão, 4K ou economia de dados), seeders, seu idioma e o histórico de cada addon; pula falhas sozinho |
+| **Fontes automáticas** | Ordena as fontes pela qualidade que você prefere (até 1080p por padrão, 4K ou economia de dados), seeders, seu idioma e o histórico de cada addon; pula falhas sozinho |
 | **Explorar** | Todo o catálogo dos seus addons (o Cinemeta traz o catálogo de filmes e séries do IMDb) por popularidade, ano de lançamento ou nota, com filtro de gênero, rolagem infinita e capas nítidas |
 | **Modo manual** | Prefere escolher? Todas as fontes, agrupadas por addon, a um clique |
 | **Perfis** | Até 8, cada um com biblioteca, progresso e marcações próprios; 42 avatares ilustrados prontos, pessoas de todos os jeitos |
 | **Continuar assistindo** | Um clique retoma no segundo exato, mesmo se o app foi fechado no meio do filme |
-| **Sincronização (opcional, grátis)** | Perfis, biblioteca, progresso, marcações e addons entre aparelhos. Privada, por diferenças, funciona offline primeiro. A primeira tela oferece *Entrar*, *Criar conta* ou *Continuar sem conta* |
-| **Addons da família** | Os addons são da conta; o dono pode travá-los |
+| **Sincronização (opcional, grátis)** | Perfis, biblioteca, progresso, marcas de visto e addons entre aparelhos. Privada, por diferenças, funciona offline primeiro. A primeira tela oferece *Entrar*, *Criar conta* ou *Continuar sem conta* |
+| **Addons da família** | Os addons são da conta; o perfil principal pode travá-los |
 | **Importar** | Um clique a partir do **Nuvio** (lê os dados locais, sem login) e do **Stremio** (addons e biblioteca da conta) |
 | **Player** | mpv por dentro: todos os codecs, 4K/HDR com decodificação por hardware, faixas de áudio e legenda, próximo episódio sozinho, atalhos de teclado |
 | **Configurações** | Idioma, tamanho, cor, estilo e posição da legenda com prévia ao vivo; volume inicial, equalização de volume, tempo do pulo, tela cheia; filtros de fonte (tamanho máximo, torrents, palavras a evitar, sem gravações de cinema); tamanho das capas e animações |
@@ -92,15 +92,17 @@ menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória n
 ## Como o modo automático decide
 
 Para cada título, o Tutio consulta todos os seus addons ativos em paralelo e espera um pouco
-pelos lentos (nunca mais que alguns segundos). Cada link recebe uma nota:
+pelos lentos (no máximo 12 segundos; respostas atrasadas entram na tentativa seguinte). Cada
+fonte recebe uma nota:
 
 - **Imagem**: a resolução que você pediu ganha; gravações de cinema (CAM/TS) vão para o fim da fila.
-- **Saúde**: links diretos começam rápido; torrents ganham pontos por seeders e perdem quando estão mortos ou gigantes.
-- **Idioma**: versões dubladas ou com áudio duplo no idioma do app ganham bônus.
+- **Saúde**: fontes diretas começam rápido; torrents ganham pontos por seeders e perdem quando estão mortos ou gigantes.
+- **Idioma**: versões dubladas no idioma em que você ouve (a preferência de áudio, senão o
+  idioma do app) ganham bônus; as de áudio duplo, um bônus menor.
 - **Histórico**: taxa de sucesso e tempo até a imagem de cada addon *neste aparelho*, com
   resultados antigos perdendo peso, para um addon consertado ter uma nova chance.
 
-O player tenta o melhor link. Sem imagem a tempo ou erro de reprodução? Ele registra a falha,
+O player tenta a melhor fonte. Sem imagem a tempo ou erro de reprodução? Ele registra a falha,
 guarda sua posição e passa para o próximo, alternando entre addons para que um addon quebrado
 não gaste todas as tentativas.
 
@@ -121,7 +123,7 @@ TV e celular compartilhem o protocolo de addons, a escolha de fontes, o armazena
 ## Sobre o conteúdo
 
 O Tutio é um player. Ele vem **só com metadados** (o catálogo público Cinemeta: títulos,
-capas, sinopses) e **não hospeda, indexa, aponta para nem distribui nenhum vídeo**. O que você
+capas, sinopses; e o addon OpenSubtitles, de legendas) e **não hospeda, indexa, aponta para nem distribui nenhum vídeo**. O que você
 assiste vem de addons que **você** escolhe instalar; a responsabilidade por eles, e por
 respeitar as leis do seu país, é sua. O Tutio não fornece, recomenda nem apoia nenhum addon
 que dê acesso a conteúdo que você não tem direito de assistir. As capturas de tela deste README
@@ -130,19 +132,24 @@ usam filmes abertos da Blender Foundation (CC-BY).
 ## Privacidade
 
 - Tudo fica salvo primeiro no seu computador (SQLite na sua pasta de usuário) e funciona offline.
-- A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcações e URLs dos addons;
-  links de stream nunca saem do seu aparelho. Cada linha é protegida por segurança por usuário (RLS).
+- A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcas de visto, os
+  endereços dos addons e as configurações da conta (o perfil principal, a trava); as fontes nunca
+  saem do seu aparelho. Cada linha é protegida por segurança por usuário (RLS).
 - Os endereços dos addons viajam como são. Alguns addons põem uma chave pessoal no endereço (uma
   chave de debrid, por exemplo): com a sincronização ligada, essa chave fica guardada na sua conta
   na nuvem, que só a sua conta acessa. No aparelho, a lista de addons e a sessão ficam no banco local do Tutio
   sem criptografia extra; levar isso para o cofre do sistema está nos planos.
-- Apague sua conta na nuvem em Configurações quando quiser; isso apaga tudo que estava guardado nela.
-- O app não tem analytics, anúncios nem rastreadores de terceiros. (O site, tutio.online, conta
-  visitas com o Cloudflare Web Analytics, que não usa cookies.)
+- Apague sua conta na nuvem em Ajustes quando quiser; isso apaga tudo que estava guardado nela.
+- O app não tem analytics, anúncios nem rastreadores de terceiros. A verificação de atualização é
+  contada por dia e por plataforma, e só isso (sem IP, sem aparelho). Nomes, capas e trailers no
+  seu idioma vêm do TMDB, que recebe o código do título e o idioma (e, como qualquer site, o
+  pedido do seu aparelho); dá para desligar. (O site,
+  tutio.online, conta visitas com o Cloudflare Web Analytics, que não usa cookies.)
 
 ## Compilar o código
 
-Requisitos: Rust (stable), Node 22 com pnpm e, no Windows, o
+Requisitos: Rust, Node e pnpm nas versões de `rust-toolchain.toml`, `.node-version` e
+`package.json` e, no Windows, o 7-Zip e o
 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (já vem no Windows 11).
 
 ```bash
@@ -204,7 +211,7 @@ supabase functions deploy tutio-signup --no-verify-jwt
 supabase config push   # desliga o cadastro direto: contas passam pela função com limite
 ```
 
-Depois, no Tutio, abra Configurações → Sincronização → "Usar meu próprio servidor" e cole a URL
+Depois, no Tutio, abra Ajustes → Conta e sincronização → "Usar meu próprio servidor" e cole a URL
 e a chave pública. `cargo test -p tutio-core --test live_sync -- --ignored`, com
 `TUTIO_LIVE_URL` / `TUTIO_LIVE_KEY` definidas, testa o fluxo inteiro com uma conta descartável.
 </details>

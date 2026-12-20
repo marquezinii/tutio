@@ -90,7 +90,10 @@ impl Store {
                             )?
                             .execute(params![id, r.updated_at + 1])?;
                     } else {
-                        for table in ["library", "progress", "watched", "tombstones"] {
+                        for table in crate::store::PER_PROFILE_TABLES
+                            .iter()
+                            .chain(&["tombstones"])
+                        {
                             self.conn.execute(
                                 &format!("DELETE FROM {table} WHERE profile_id = ?1"),
                                 [id],
@@ -345,7 +348,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{DEFAULT_PROFILE, WatchedItem};
+    use crate::store::{SEEDED_PROFILE, SeenMark};
     use crate::sync::now;
     use crate::sync::tests::progress;
     /// Other apps write the same add-on as `…/manifest.json/` or without the manifest name:
@@ -422,10 +425,10 @@ mod tests {
         // Device A owns the profile; B learns it from the cloud.
         let out = a.outbox().unwrap();
         b.apply_profiles(&out.profiles).unwrap();
-        let uid = a.uid_for_test(DEFAULT_PROFILE);
+        let uid = a.uid_for_test(SEEDED_PROFILE);
         let b_pid = b.id_of(&uid).unwrap().unwrap();
 
-        a.save_progress(DEFAULT_PROFILE, &progress("tt1:1:1", 30.0, 100))
+        a.save_progress(SEEDED_PROFILE, &progress("tt1:1:1", 30.0, 100))
             .unwrap();
         b.apply_progress(&a.outbox().unwrap().progress).unwrap();
         assert_eq!(
@@ -443,7 +446,7 @@ mod tests {
         // An older write from A (offline device) does not overwrite B's newer position.
         b.save_progress(b_pid, &progress("tt1:1:1", 80.0, 300))
             .unwrap();
-        a.save_progress(DEFAULT_PROFILE, &progress("tt1:1:1", 50.0, 200))
+        a.save_progress(SEEDED_PROFILE, &progress("tt1:1:1", 50.0, 200))
             .unwrap();
         b.apply_progress(&a.outbox().unwrap().progress).unwrap();
         assert_eq!(
@@ -452,9 +455,9 @@ mod tests {
         );
 
         // Seen marks and their removal travel too.
-        a.set_watched(
-            DEFAULT_PROFILE,
-            &WatchedItem {
+        a.mark_seen(
+            SEEDED_PROFILE,
+            &SeenMark {
                 item_id: "tt9".into(),
                 meta_id: "tt9".into(),
                 meta_type: "movie".into(),
@@ -464,12 +467,48 @@ mod tests {
         )
         .unwrap();
         b.apply_watched(&a.outbox().unwrap().watched).unwrap();
-        assert_eq!(b.watched_for(b_pid, "tt9").unwrap(), ["tt9"]);
-        a.unset_watched(DEFAULT_PROFILE, "tt9").unwrap();
+        assert_eq!(b.seen_marks_for(b_pid, "tt9").unwrap(), ["tt9"]);
+        a.unmark_seen(SEEDED_PROFILE, "tt9").unwrap();
         let stones = a.outbox().unwrap().watched;
         assert!(stones.iter().any(|w| w.deleted));
         b.apply_watched(&stones).unwrap();
-        assert!(b.watched_for(b_pid, "tt9").unwrap().is_empty());
+        assert!(b.seen_marks_for(b_pid, "tt9").unwrap().is_empty());
+    }
+
+    /// Device A's clock runs ten minutes ahead. B marks the episode A left halfway as seen:
+    /// it leaves "continue watching" on both. B then watches it again: back on both.
+    #[test]
+    fn seen_marks_and_rewatches_travel_across_clocks_that_disagree() {
+        let a = Store::open_in_memory().unwrap();
+        let b = Store::open_in_memory().unwrap();
+        b.apply_profiles(&a.outbox().unwrap().profiles).unwrap();
+        let b_pid = b.id_of(&a.uid_for_test(SEEDED_PROFILE)).unwrap().unwrap();
+        let ahead = now() + 600;
+        a.save_progress(SEEDED_PROFILE, &progress("tt1:1:2", 40.0, ahead))
+            .unwrap();
+        b.apply_progress(&a.outbox().unwrap().progress).unwrap();
+        assert_eq!(b.continue_watching(b_pid, 10).unwrap().len(), 1);
+
+        let mark = SeenMark {
+            item_id: "tt1:1:2".into(),
+            meta_id: "tt1".into(),
+            meta_type: "series".into(),
+            name: "One".into(),
+            marked_at: 0,
+        };
+        b.mark_seen(b_pid, &mark).unwrap();
+        a.apply_watched(&b.outbox().unwrap().watched).unwrap();
+        assert!(b.continue_watching(b_pid, 10).unwrap().is_empty());
+        assert!(a.continue_watching(SEEDED_PROFILE, 10).unwrap().is_empty());
+
+        let mut again = progress("tt1:1:2", 50.0, 0);
+        again.stream = None;
+        b.save_progress(b_pid, &again).unwrap();
+        a.apply_progress(&b.outbox().unwrap().progress).unwrap();
+        assert_eq!(b.continue_watching(b_pid, 10).unwrap().len(), 1);
+        let on_a = a.continue_watching(SEEDED_PROFILE, 10).unwrap();
+        assert_eq!(on_a.len(), 1);
+        assert_eq!(on_a[0].position_secs, 50.0);
     }
 
     #[test]
@@ -479,7 +518,7 @@ mod tests {
         let kid = a.create_profile("Kid", "#fff", None).unwrap();
         // B is a fresh install: it adopts A's profiles and drops its own empty default.
         assert!(b.is_pristine().unwrap());
-        let b_default = b.uid_for_test(DEFAULT_PROFILE);
+        let b_default = b.uid_for_test(SEEDED_PROFILE);
         b.apply_profiles(&a.outbox().unwrap().profiles).unwrap();
         b.drop_pristine_default(&b_default).unwrap();
         assert_eq!(b.profiles().unwrap().len(), 2);
@@ -551,7 +590,7 @@ mod tests {
     #[test]
     fn ties_follow_the_server_and_repeats_change_nothing() {
         let st = Store::open_in_memory().unwrap();
-        let uid = st.uid_for_test(DEFAULT_PROFILE);
+        let uid = st.uid_for_test(SEEDED_PROFILE);
         let row = |name: &str| LibraryRow {
             profile_uid: uid.clone(),
             meta_id: "tt1".into(),
@@ -567,19 +606,19 @@ mod tests {
         assert_eq!(st.apply_library(&[row("Ours")]).unwrap(), 0);
         // Another device wrote the same instant and the server kept its copy: take it.
         assert_eq!(st.apply_library(&[row("Theirs")]).unwrap(), 1);
-        assert_eq!(st.library(DEFAULT_PROFILE).unwrap()[0].name, "Theirs");
+        assert_eq!(st.library(SEEDED_PROFILE).unwrap()[0].name, "Theirs");
         // A local change still to send keeps ours until the server settles it.
         st.conn
             .execute("UPDATE library SET name = 'Mine', dirty = 1", [])
             .unwrap();
         assert_eq!(st.apply_library(&[row("Theirs")]).unwrap(), 0);
-        assert_eq!(st.library(DEFAULT_PROFILE).unwrap()[0].name, "Mine");
+        assert_eq!(st.library(SEEDED_PROFILE).unwrap()[0].name, "Mine");
     }
 
     #[test]
     fn the_account_deleting_this_devices_only_profile_keeps_it_in_step() {
         let st = Store::open_in_memory().unwrap();
-        let uid = st.uid_for_test(DEFAULT_PROFILE);
+        let uid = st.uid_for_test(SEEDED_PROFILE);
         let t = now() + 100;
         let gone = ProfileRow {
             uid: uid.clone(),
@@ -618,10 +657,10 @@ mod tests {
     #[test]
     fn deleted_here_stays_deleted_when_an_older_copy_arrives() {
         let s = Store::open_in_memory().unwrap();
-        let uid = s.uid_for_test(DEFAULT_PROFILE);
-        s.add_to_library(DEFAULT_PROFILE, "tt9", "movie", "Nine", None)
+        let uid = s.uid_for_test(SEEDED_PROFILE);
+        s.add_to_library(SEEDED_PROFILE, "tt9", "movie", "Nine", None)
             .unwrap();
-        s.remove_from_library(DEFAULT_PROFILE, "tt9").unwrap();
+        s.remove_from_library(SEEDED_PROFILE, "tt9").unwrap();
         let old = LibraryRow {
             profile_uid: uid,
             meta_id: "tt9".into(),
@@ -633,11 +672,11 @@ mod tests {
             deleted: false,
         };
         assert_eq!(s.apply_library(std::slice::from_ref(&old)).unwrap(), 0);
-        assert!(s.library(DEFAULT_PROFILE).unwrap().is_empty());
+        assert!(s.library(SEEDED_PROFILE).unwrap().is_empty());
         // An identical repeat (pulls overlap) is not news either.
         let s2 = Store::open_in_memory().unwrap();
         let mut row = old.clone();
-        row.profile_uid = s2.uid_for_test(DEFAULT_PROFILE);
+        row.profile_uid = s2.uid_for_test(SEEDED_PROFILE);
         assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 1);
         assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 0);
     }
@@ -687,7 +726,7 @@ mod tests {
     #[test]
     fn re_adding_after_a_pulled_deletion_is_dated_after_it() {
         let st = Store::open_in_memory().unwrap();
-        let uid = st.uid_for_test(DEFAULT_PROFILE);
+        let uid = st.uid_for_test(SEEDED_PROFILE);
         let ahead = chrono_now() + 3600;
         st.apply_library(&[LibraryRow {
             profile_uid: uid,
@@ -700,7 +739,7 @@ mod tests {
             deleted: true,
         }])
         .unwrap();
-        st.add_to_library(DEFAULT_PROFILE, "tt9", "movie", "Back", None)
+        st.add_to_library(SEEDED_PROFILE, "tt9", "movie", "Back", None)
             .unwrap();
         let out = st.outbox().unwrap();
         let row = out.library.iter().find(|r| r.meta_id == "tt9").unwrap();

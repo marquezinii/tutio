@@ -1,21 +1,15 @@
-//! Automatic source choice: the "it just plays" mode.
-//!
-//! People install several addons; some have the title, some don't, some are slow, some are
-//! broken today. Instead of making them pick from a wall of links, Tutio gathers every addon's
-//! streams for a short window, scores each one (picture quality the person asked for, health
-//! signals such as seeders, language, and how well that addon has actually played on *this*
-//! device before) and returns them best-first. The player tries them in order and moves on by
-//! itself when one fails, reporting back so the next choice is smarter.
+//! The automatic source choice as it shipped before the 2026-12-19 round ("v1"), frozen
+//! verbatim (only its imports, visibility and the parts the evaluation doesn't use changed)
+//! so the evaluation can compare the current ranking against it on the same scenarios.
+//! Do not "fix" this file: it is the baseline.
+#![allow(dead_code, clippy::all)]
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
 
-use futures::StreamExt;
-use futures::stream::FuturesUnordered;
 use serde::{Deserialize, Serialize};
 
-use crate::addon::{Addon, AddonClient, Resource};
-use crate::types::{Stream, StreamSource, is_web_url};
+use tutio_core::autopick::{AddonStat, Found};
+use tutio_core::types::{Stream, StreamSource, is_web_url};
 
 /// What picture the person prefers. Default: up to 1080p (fast to start, looks great).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -105,31 +99,6 @@ impl Prefs {
     }
 }
 
-/// How an addon has behaved here: decayed success/failure counts and time to first frame.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-pub struct AddonStat {
-    pub ok: f64,
-    pub fail: f64,
-    pub avg_ms: f64,
-}
-
-impl AddonStat {
-    /// Laplace-smoothed success rate: an unknown addon starts at 0.5.
-    pub fn rate(&self) -> f64 {
-        (self.ok + 1.0) / (self.ok + self.fail + 2.0)
-    }
-}
-
-/// One addon's streams, with its place in the person's addon order.
-#[derive(Debug, Clone)]
-pub struct Found {
-    pub addon_url: String,
-    pub addon_name: String,
-    pub position: usize,
-    pub streams: Vec<Stream>,
-    pub elapsed_ms: u64,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
@@ -173,7 +142,32 @@ fn number_after(text: &str, marker: &str) -> Option<f64> {
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
         .collect();
-    num.replace(',', ".").parse().ok()
+    parse_number(num.trim_end_matches(['.', ',']))
+}
+
+/// A number as labels write it, in either convention: "1,234" and "1.234.567" group
+/// thousands, "1,5" and "4.37" have decimals, "1.234,5" and "1,234.5" have both (the last
+/// separator is the decimal one). A single separator followed by exactly three digits groups
+/// thousands ("1,234", "12.345"): sizes come with a unit chosen to keep them short, so a size
+/// of "1.234 GB" doesn't occur, and seeders are whole.
+fn parse_number(num: &str) -> Option<f64> {
+    let Some(last) = num.rfind(['.', ',']) else {
+        return num.parse().ok();
+    };
+    let grouped = |sep: char| {
+        let mut parts = num.split(sep);
+        parts.next().is_some_and(|p| (1..=3).contains(&p.len()))
+            && parts.all(|p| p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let (int, frac) = if num.contains('.') && num.contains(',') {
+        (&num[..last], &num[last + 1..])
+    } else if grouped(num.as_bytes()[last] as char) {
+        (num, "")
+    } else {
+        (&num[..last], &num[last + 1..])
+    };
+    let int: String = int.chars().filter(char::is_ascii_digit).collect();
+    format!("{int}.{frac}").trim_end_matches('.').parse().ok()
 }
 
 fn has_word(text: &str, word: &str) -> bool {
@@ -232,12 +226,21 @@ pub fn traits(s: &Stream) -> Traits {
         .map(|w| w.strip_suffix(".ts").unwrap_or(w))
         .collect::<Vec<_>>()
         .join(" ");
-    let low_quality = [
-        "cam", "camrip", "hdcam", "ts", "hdts", "telesync", "tsrip", "telecine", "tc", "screener",
-        "scr", "hdtc",
+    // A label that names a real source isn't a cinema recording, even when a recording's word
+    // is in it: that is the title (the film *Cam*, 2018) or a group's name.
+    let real_source = [
+        "web-dl", "webdl", "webrip", "web-rip", "bluray", "blu-ray", "bdrip", "brrip", "bdremux",
+        "remux", "hdtv", "dvdrip", "uhdrip",
     ]
     .iter()
     .any(|w| has_word(&tags, w));
+    let low_quality = !real_source
+        && [
+            "cam", "camrip", "hdcam", "ts", "hdts", "telesync", "tsrip", "telecine", "tc",
+            "screener", "scr", "hdtc",
+        ]
+        .iter()
+        .any(|w| has_word(&tags, w));
     let seeders = number_after(&text, "👤")
         .or_else(|| number_after(&text, "seeders"))
         .or_else(|| number_after(&text, "seeds"))
@@ -425,288 +428,4 @@ fn spread(mut pool: Vec<Candidate>) -> Vec<Candidate> {
         out.push(c);
     }
     out
-}
-
-/// Ask every addon that can serve `id` at once. Returns when all answered, or `grace` after
-/// the first addon with streams answered (slow addons don't hold up playback), or at `limit`.
-pub async fn gather(
-    client: &AddonClient,
-    addons: &[Addon],
-    kind: &str,
-    id: &str,
-    grace: Duration,
-    limit: Duration,
-) -> Vec<Found> {
-    let started = Instant::now();
-    let mut jobs = addons
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a.supports(Resource::Stream, kind, id))
-        .map(|(position, a)| async move {
-            let t0 = Instant::now();
-            let r = client.streams(a, kind, id).await;
-            (position, a, r, t0.elapsed())
-        })
-        .collect::<FuturesUnordered<_>>();
-    let mut found = Vec::new();
-    let mut deadline = started + limit;
-    let mut started_grace = false;
-    loop {
-        let next = tokio::time::timeout_at(deadline.into(), jobs.next()).await;
-        let Ok(Some((position, addon, result, elapsed))) = next else {
-            break;
-        };
-        match result {
-            Ok(streams) if !streams.is_empty() => {
-                // Only links Tutio can play start the countdown for slower add-ons.
-                if streams.iter().any(playable) && !started_grace {
-                    started_grace = true;
-                    deadline = deadline.min(Instant::now() + grace);
-                }
-                found.push(Found {
-                    addon_url: addon.transport_url.clone(),
-                    addon_name: addon.manifest.name.clone(),
-                    position,
-                    streams,
-                    elapsed_ms: elapsed.as_millis() as u64,
-                });
-            }
-            Ok(_) => {}
-            Err(e) => tracing::debug!(addon = %addon.manifest.id, error = %e, "no streams"),
-        }
-    }
-    found
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn http(name: &str, url: &str) -> Stream {
-        serde_json::from_value(serde_json::json!({ "name": name, "url": url })).unwrap()
-    }
-    fn torrent(title: &str, hash: &str) -> Stream {
-        serde_json::from_value(
-            serde_json::json!({ "name": "Torrent", "title": title, "infoHash": hash }),
-        )
-        .unwrap()
-    }
-    fn found(url: &str, position: usize, streams: Vec<Stream>) -> Found {
-        Found {
-            addon_url: url.into(),
-            addon_name: url.into(),
-            position,
-            streams,
-            elapsed_ms: 100,
-        }
-    }
-
-    #[test]
-    fn filters_follow_the_preferences() {
-        let big = torrent("Movie 2160p REMUX\n👤 300 💾 62 GB", "a");
-        let cam = http("Site\nMovie HDCAM 1080p", "https://x/cam.mp4");
-        let threed = http("Site\nMovie 1080p 3D SBS", "https://x/3d.mp4");
-        let fine = http("Site\nMovie 1080p", "https://x/ok.mp4");
-        let mut p = Prefs::default();
-        assert!(score(&big, 0, 0, None, &p).is_some());
-        p.max_size_gb = Some(20.0);
-        assert!(score(&big, 0, 0, None, &p).is_none());
-        p.max_size_gb = None;
-        p.torrents = TorrentPolicy::Never;
-        assert!(score(&big, 0, 0, None, &p).is_none());
-        p.hide_low_quality = true;
-        assert!(score(&cam, 0, 0, None, &p).is_none());
-        p.exclude_words = vec!["3d".into()];
-        assert!(score(&threed, 0, 0, None, &p).is_none());
-        assert!(score(&fine, 0, 0, None, &p).is_some());
-        // Avoid keeps torrents as a last resort below any direct link.
-        let small = torrent("Movie 1080p\n👤 900 💾 2 GB", "b");
-        p = Prefs {
-            torrents: TorrentPolicy::Avoid,
-            ..Prefs::default()
-        };
-        let worst_http = http("Site\nMovie 480p", "https://x/sd.mp4");
-        assert!(score(&small, 0, 0, None, &p) < score(&worst_http, 0, 0, None, &p));
-        // Even a dubbed, well-seeded torrent the person's language bonus lifts.
-        p.lang_markers = vec!["dublado".into()];
-        let dubbed = torrent("Movie 1080p Dublado\n👤 500", "c");
-        let ranked = rank(
-            &[found("a", 0, vec![dubbed, worst_http.clone()])],
-            &HashMap::new(),
-            &p,
-        );
-        assert!(!traits(&ranked[0].stream).torrent);
-    }
-
-    #[test]
-    fn reads_common_labels() {
-        let t = traits(&torrent(
-            "Movie.2023.1080p.WEB-DL\n👤 152 💾 2.4 GB ⚙️ Site",
-            "a",
-        ));
-        assert_eq!(t.resolution, 1080);
-        assert_eq!(t.seeders, Some(152));
-        assert_eq!(t.size_gb, Some(2.4));
-        assert!(t.torrent && !t.low_quality);
-        let cam = traits(&torrent("Movie 2024 HDCAM x264 👤 900", "b"));
-        assert!(cam.low_quality);
-        // "ts" inside a word is not a telesync.
-        assert!(!traits(&http("Shorts 4K", "https://x/1")).low_quality);
-        assert_eq!(traits(&http("Shorts 4K", "https://x/1")).resolution, 2160);
-        // The file's own resolution beats where it came from.
-        assert_eq!(
-            traits(&http("Movie 4K Remastered 1080p", "https://x/2")).resolution,
-            1080
-        );
-        // A .ts file is a container, not a telesync; a TS release still is.
-        assert!(!traits(&http("Site\nEpisode.01.ts", "https://x/3")).low_quality);
-        assert!(traits(&http("Movie.2024.TS.x264", "https://x/4")).low_quality);
-    }
-
-    #[test]
-    fn emoji_heavy_labels_never_panic() {
-        let t = traits(&torrent("💾 4.37 gb 👤 12 🔗 torrentio ⚙️ 🇧🇷", "z"));
-        assert_eq!(t.size_gb, Some(4.37));
-        assert_eq!(t.seeders, Some(12));
-        let t = traits(&torrent("💾 700 MB", "y"));
-        assert!(t.size_gb.unwrap() < 1.0);
-    }
-
-    #[test]
-    fn prefers_requested_quality_and_skips_cams() {
-        let prefs = Prefs::default(); // up to 1080p
-        let list = vec![found(
-            "a",
-            0,
-            vec![
-                torrent("Film 2160p 👤 50", "1"),
-                torrent("Film CAM 1080p 👤 999", "2"),
-                torrent("Film 1080p 👤 50", "3"),
-            ],
-        )];
-        let ranked = rank(&list, &HashMap::new(), &prefs);
-        assert_eq!(ranked[0].stream.info_hash.as_deref(), Some("3"));
-        assert_eq!(
-            ranked.last().unwrap().stream.info_hash.as_deref(),
-            Some("2")
-        );
-
-        let best = Prefs {
-            quality: Quality::Best,
-            ..Prefs::default()
-        };
-        let ranked = rank(&list, &HashMap::new(), &best);
-        assert_eq!(ranked[0].stream.info_hash.as_deref(), Some("1"));
-    }
-
-    #[test]
-    fn dead_torrents_and_unplayable_links_lose() {
-        let list = vec![found(
-            "a",
-            0,
-            vec![
-                torrent("1080p 👤 0", "dead"),
-                torrent("720p 👤 300", "alive"),
-                serde_json::from_value(serde_json::json!({ "ytId": "x" })).unwrap(),
-            ],
-        )];
-        let ranked = rank(&list, &HashMap::new(), &Prefs::default());
-        assert_eq!(ranked.len(), 2);
-        assert_eq!(ranked[0].stream.info_hash.as_deref(), Some("alive"));
-    }
-
-    #[test]
-    fn history_moves_a_flaky_addon_down() {
-        let list = vec![
-            found("flaky", 0, vec![http("1080p", "https://flaky/1")]),
-            found("solid", 1, vec![http("1080p", "https://solid/1")]),
-        ];
-        let mut stats = HashMap::new();
-        assert_eq!(rank(&list, &stats, &Prefs::default())[0].addon_url, "flaky");
-        stats.insert(
-            "flaky".into(),
-            AddonStat {
-                ok: 0.0,
-                fail: 4.0,
-                avg_ms: 0.0,
-            },
-        );
-        stats.insert(
-            "solid".into(),
-            AddonStat {
-                ok: 5.0,
-                fail: 0.0,
-                avg_ms: 2500.0,
-            },
-        );
-        assert_eq!(rank(&list, &stats, &Prefs::default())[0].addon_url, "solid");
-    }
-
-    #[test]
-    fn language_markers_match_whole_words() {
-        let de = Prefs::for_language(Quality::Fhd, "de");
-        let plain = Prefs::default();
-        let bonus = |s: &Stream, p: &Prefs| {
-            score(s, 0, 0, None, p).unwrap() - score(s, 0, 0, None, &plain).unwrap()
-        };
-        // An English WEB-DL, or a title with "ger" inside a word, is not German.
-        for label in [
-            "Movie.2024.1080p.WEB-DL x264",
-            "Stranger Things S01 1080p",
-            "Tiger King 1080p",
-        ] {
-            assert_eq!(bonus(&http(label, "https://x/1"), &de), 0.0, "{label}");
-        }
-        // A German dual-language release, even with "DL" last.
-        for label in ["Movie 1080p German DL", "Movie.GER.1080p", "Film 🇩🇪 1080p"] {
-            assert!(bonus(&http(label, "https://x/2"), &de) > 0.0, "{label}");
-        }
-        let fr = Prefs::for_language(Quality::Fhd, "fr");
-        assert!(bonus(&http("Film 1080p VF", "https://x/3"), &fr) > 0.0);
-        let pt = Prefs::for_language(Quality::Fhd, "pt-BR");
-        assert!(bonus(&http("Filme 1080p Português", "https://x/4"), &pt) > 0.0);
-    }
-
-    #[test]
-    fn links_the_player_refuses_are_never_picked() {
-        let list = vec![found(
-            "a",
-            0,
-            vec![
-                http("1080p", "file:///C:/movie.mkv"),
-                http("1080p", "ytdl:abc"),
-                http("720p", "https://x/ok.mp4"),
-            ],
-        )];
-        let ranked = rank(&list, &HashMap::new(), &Prefs::default());
-        assert_eq!(ranked.len(), 1);
-        assert_eq!(ranked[0].stream.url.as_deref(), Some("https://x/ok.mp4"));
-    }
-
-    #[test]
-    fn language_and_spread_across_addons() {
-        let prefs = Prefs::for_language(Quality::Fhd, "pt-BR");
-        let list = vec![
-            found(
-                "a",
-                0,
-                vec![
-                    http("1080p", "https://a/1"),
-                    http("1080p", "https://a/2"),
-                    http("1080p", "https://a/3"),
-                ],
-            ),
-            found("b", 1, vec![http("1080p Dublado", "https://b/1")]),
-        ];
-        let ranked = rank(&list, &HashMap::new(), &prefs);
-        assert_eq!(ranked[0].addon_url, "b", "dubbed wins for a pt-BR user");
-        let order: Vec<_> = ranked.iter().map(|c| c.addon_url.as_str()).collect();
-        assert_eq!(order, ["b", "a", "a", "a"]);
-        // Duplicate links across addons are tried once.
-        let dup = vec![
-            found("a", 0, vec![torrent("1080p", "ABC")]),
-            found("b", 1, vec![torrent("1080p", "abc")]),
-        ];
-        assert_eq!(rank(&dup, &HashMap::new(), &prefs).len(), 1);
-    }
 }

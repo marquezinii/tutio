@@ -3,10 +3,11 @@ import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event
 import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { cacheClear, cached } from "./cache";
-import type { ArgsOf, CommandName, RetOf } from "./commands";
+import type { ArgsOf, CommandName, NoticeTexts, RetOf } from "./commands";
 import type {
   Addon,
   AddonsAccess,
+  Binge,
   Candidate,
   SyncInfo,
   HomePrefs,
@@ -14,11 +15,12 @@ import type {
   ImportReport,
   PlayerPrefs,
   Profile,
-  WatchedItem,
+  SeenMark,
   AddonResult,
   CatalogRef,
   DiscoverCatalog,
   LibraryItem,
+  LocalizeItem,
   Meta,
   MetaPreview,
   PlaybackInfo,
@@ -42,8 +44,9 @@ function invoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ?
   return tauriInvoke<RetOf<K>>(cmd, args[0] as never);
 }
 
-/** Subscribes to a backend event; a no-op outside the desktop app. */
+/** Subscribes to a backend event; outside the desktop app only the mock's player talks. */
 export function listen<T>(event: string, cb: EventCallback<T>): Promise<() => void> {
+  if (mock) return mock.then((m) => m.mockListen(event, cb as EventCallback<unknown>));
   if (!inTauri) return Promise.resolve(() => {});
   if (isAndroid && event === "player") {
     // Android's player plugin calls the page directly (no event bus round trip per tick).
@@ -58,6 +61,14 @@ export function listen<T>(event: string, cb: EventCallback<T>): Promise<() => vo
 }
 
 const MIN = 60_000;
+
+/** How long a trip to another app the page sent the person on (a link, a file picker) holds
+ * quiet updates back. */
+export const AWAY_MS = 10 * 60 * 1000;
+
+function holdUpdates(ms: number) {
+  void invoke("update_hold", { ms }).catch(() => {});
+}
 
 export const api = {
   addons: () => invoke("addons_list"),
@@ -88,7 +99,7 @@ export const api = {
   switchProfile: (id: number) => invoke("profile_switch", { id }),
 
   watchedFor: (metaId: string) => invoke("watched_for", { metaId }),
-  setWatched: (items: WatchedItem[], seen: boolean) => invoke("watched_set", { items, seen }),
+  setWatched: (items: SeenMark[], seen: boolean) => invoke("watched_set", { items, seen }),
   removeProgress: (metaId: string) => invoke("progress_remove", { metaId }),
 
   setting: (key: string) => invoke("setting_get", { key }),
@@ -119,13 +130,21 @@ export const api = {
   appReady: (stage: string) => invoke("app_ready", { stage }).catch(() => {}),
   /** Why the app couldn't start (Android), else null. */
   startError: () => invoke("start_error").catch(() => null),
-  /** A web page in the system browser (the app's WebView can't open new windows). */
-  openLink: (url: string) => invoke("open_link", { url }),
+  /** A web page in the system browser (the app's WebView can't open new windows). The person
+   * is sent away on purpose: Android doesn't swap in an update while they're there. */
+  openLink: (url: string) => {
+    holdUpdates(AWAY_MS);
+    return invoke("open_link", { url });
+  },
   updateStatus: () => invoke("update_status"),
   updateCheck: () => invoke("update_check"),
   updateApply: () => invoke("update_apply"),
+  updateNotice: (texts: NoticeTexts) => invoke("update_notice", { texts }),
+  /** No quiet install (Android) for `ms`: the page sends the person to another app and wants
+   * to find them where they were. 0 lets go. */
+  holdUpdates,
 
-  importSources: () => invoke("import_sources"),
+  importOrigins: () => invoke("import_origins"),
   importNuvio: (separate: boolean) => {
     cacheClear();
     return invoke("import_nuvio", { separate });
@@ -169,15 +188,29 @@ export const api = {
     channel.onmessage = onResult;
     return invoke("streams", { kind: type, id, onResult: channel });
   },
-  /** Automatic mode: every addon's links for `id`, best first. */
-  autoSources: (type: string, id: string, exclude: string[] = []) =>
-    invoke("auto_sources", { kind: type, id, exclude }),
-  sourceReport: (addonUrl: string, ok: boolean, ms = 0) =>
-    invoke("source_report", { addonUrl, ok, ms: Math.max(0, Math.round(ms)) }).catch(() => {}),
+  /**
+   * Automatic mode: every addon's links for `id`, best first, without the ones in `exclude`
+   * (already tried). `binge`: the link the previous episode played from.
+   */
+  autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null) =>
+    invoke("auto_sources", { kind: type, id, exclude, binge }),
+  /** Gather `id`'s links ahead of time (the next episode, during the credits). */
+  prefetchSources: (type: string, id: string) =>
+    invoke("prefetch_sources", { kind: type, id }).catch(() => 0),
+  /**
+   * How an attempt went, so automatic mode learns: per add-on and kind of source (`torrent`),
+   * and per source (`sourceKey`, its `streamKey`).
+   */
+  sourceReport: (addonUrl: string, ok: boolean, ms = 0, torrent: boolean | null = null, sourceKey: string | null = null) =>
+    invoke("source_report", { addonUrl, ok, ms: Math.max(0, Math.round(ms)), torrent, sourceKey }).catch(() => {}),
   clearSourceStats: () => invoke("source_stats_clear"),
   addonsAccess: () => invoke("addons_editable"),
   search: (query: string) =>
     invoke("search", { query }),
+  /** Official titles and art in `locale` for these titles (TMDB), in order; null = ask later. */
+  localize: (items: LocalizeItem[], locale: string) => invoke("localize", { items, locale }),
+  localizeAvailable: () => invoke("localize_available"),
+  trailers: (item: LocalizeItem, locale: string) => invoke("trailers", { item, locale }),
 
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),

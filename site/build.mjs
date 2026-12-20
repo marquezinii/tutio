@@ -1,25 +1,82 @@
 // Builds tutio.online into site/dist: Portuguese at /, English at /en/.
-// Run: node site/build.mjs   (deploy: cd site && npx wrangler deploy)
+// Run: node site/build.mjs   (deploy: pnpm wrangler deploy, the pinned wrangler run in site/)
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HELP } from "./src/help.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
 
-// Header gets its hairline once the page scrolls; the version comes from the live update feed.
+// The page's one script. The header gets its hairline once the page scrolls; the version comes
+// from the live update feed; Android visitors get the Android download first; the source demo
+// plays once when it comes into view (its markup is the end state, so without JS or with
+// reduced motion the page shows that).
 const INLINE_SCRIPT = `
   const bar = document.querySelector(".top");
   addEventListener("scroll", () => bar.classList.toggle("scrolled", scrollY > 8), { passive: true });
   const v = document.querySelector("[data-version]");
-  if (v) fetch("/latest.json").then((r) => r.json()).then((j) => { v.textContent = v.dataset.version + " " + j.version; }).catch(() => {});
+  if (v) fetch("/latest.json?site").then((r) => r.json()).then((j) => { v.textContent = v.dataset.version + " " + j.version; }).catch(() => {});
+  if (/Android/i.test(navigator.userAgent)) {
+    document.documentElement.dataset.os = "android";
+    for (const a of document.querySelectorAll("a[data-dl]")) a.href = "/download/android";
+  }
+  const demo = document.querySelector(".demo");
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  if (demo && "IntersectionObserver" in window && !still.matches) {
+    const rows = [...demo.querySelectorAll(".src")];
+    const steps = [...document.querySelectorAll(".phases li")];
+    const count = demo.querySelector("[data-count]");
+    const replay = document.querySelector(".replay");
+    let timers = [];
+    const at = (ms, fn) => timers.push(setTimeout(fn, ms));
+    const step = (i) => steps.forEach((s, j) => s.classList.toggle("on", j === i));
+    const arm = () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+      demo.classList.add("armed");
+      demo.classList.remove("ranked", "lit");
+      rows.forEach((r) => { r.style.setProperty("--slot", r.dataset.arrive); r.dataset.state = ""; r.classList.remove("in"); });
+      count.textContent = "0";
+      step(-1);
+    };
+    const run = () => {
+      arm();
+      replay.hidden = true;
+      step(0);
+      [...rows].sort((a, b) => a.dataset.arrive - b.dataset.arrive).forEach((r, i) => at(250 + [0, 320, 900, 1150, 1700][i], () => { r.classList.add("in"); count.textContent = String(i + 1); }));
+      at(2500, () => { step(1); demo.classList.add("ranked"); rows.forEach((r) => r.style.setProperty("--slot", r.dataset.slot)); });
+      const first = rows.find((r) => r.dataset.slot === "0");
+      const second = rows.find((r) => r.dataset.slot === "1");
+      at(3700, () => { step(2); first.dataset.state = "trying"; });
+      at(5300, () => { first.dataset.state = "failed"; second.dataset.state = "trying"; });
+      at(6400, () => { second.dataset.state = "playing"; demo.classList.add("lit"); });
+      at(7000, () => { replay.hidden = false; });
+    };
+    arm();
+    new IntersectionObserver((entries, io) => {
+      if (entries.some((e) => e.isIntersecting)) { io.disconnect(); run(); }
+    }, { threshold: 0.45 }).observe(demo);
+    replay.addEventListener("click", run);
+  }
+  const toc = [...document.querySelectorAll(".toc a")];
+  if (toc.length && "IntersectionObserver" in window) {
+    const spy = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        toc.forEach((a) => a.toggleAttribute("aria-current", a.hash === "#" + e.target.id));
+        toc.find((a) => a.hasAttribute("aria-current"))?.setAttribute("aria-current", "location");
+      }
+    }, { rootMargin: "-15% 0px -75% 0px" });
+    document.querySelectorAll(".help-body section").forEach((s) => spy.observe(s));
+  }
 `;
 const SCRIPT_HASH = `sha256-${createHash("sha256").update(INLINE_SCRIPT).digest("base64")}`;
 const SITE = "https://tutio.online";
 const GITHUB = "https://github.com/marquezinii/tutio";
-const CONTACT = "contato@tutio.online";
-const UPDATED = { "pt-BR": "6 de dezembro de 2026", en: "December 6, 2026" };
+const CONTACT = "contact@tutio.online";
+const UPDATED = { "pt-BR": "20 de dezembro de 2026", en: "December 19, 2026" };
 
 const L = {
   "pt-BR": {
@@ -28,14 +85,58 @@ const L = {
     title: "Tutio: filmes e séries dos seus add-ons, num app leve para Windows e Android",
     description:
       "O Tutio junta filmes e séries dos seus add-ons num app leve e bonito para Windows e Android. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
-    nav: { features: "Recursos", faq: "Perguntas", download: "Baixar" },
-    h1: "Seu cinema em casa, sem bagunça.",
-    lead: "O Tutio junta os filmes e séries dos seus add-ons num app leve para Windows e celulares Android. Ele escolhe a melhor fonte sozinho, lembra onde cada pessoa parou e não tem um anúncio sequer.",
+    nav: { features: "Recursos", start: "Como começar", faq: "Perguntas", download: "Baixar" },
+    skip: "Pular para o conteúdo",
+    h1: "Configure uma vez. Depois é só apertar Assistir.",
+    lead: "O Tutio é um media center grátis e leve para Windows e celulares Android, compatível com os add-ons do Stremio. Ele escolhe a melhor fonte sozinho, troca quando uma falha e leva os seus add-ons para os aparelhos da família inteira. Sem um anúncio sequer.",
     download: "Baixar para Windows",
     android: "Baixar para Android",
     github: "Ver o código",
-    meta: "Grátis e de código aberto, para Windows 10 e 11 (64 bits) e Android 7 ou mais novo. No Android, permita a instalação quando o celular pedir: o app não está na Play Store.",
+    meta: "Grátis e de código aberto, para Windows 10 e 11 (64 bits) e Android 7 ou mais novo.",
+    howToInstall: "Como instalar",
     version: "Versão",
+    demo: {
+      label: "Fontes encontradas",
+      pref: "Você pediu 1080p com áudio em português",
+      phases: [
+        "Pergunta a todos os seus add-ons ao mesmo tempo.",
+        "Dá uma nota a cada fonte: se é o episódio certo, a qualidade, o idioma e como ela já se saiu neste aparelho.",
+        "Começa pela melhor. Se ela falhar, passa para a próxima sem perguntar e anota a falha.",
+      ],
+      sources: [
+        // [quality, what it is, add-on, size, arrival order]; listed in the order the score puts them.
+        ["1080p", "Dublado", "Add-on B", "2,1 GB", 2],
+        ["1080p", "Dublado", "Add-on A", "2,4 GB", 4],
+        ["4K", "Legendado", "Add-on C", "14 GB", 0],
+        ["720p", "Dublado", "Add-on A", "900 MB", 1],
+        ["1080p", "Gravação de cinema", "Add-on C", "1,6 GB", 3],
+      ],
+      trying: "Tentando…",
+      failed: "Não respondeu",
+      playing: "Tocando",
+      replay: "Ver de novo",
+      note: "Ilustração do modo automático. As fontes vêm sempre dos add-ons que você instalou.",
+    },
+    start: {
+      title: "Comece em três passos",
+      steps: [
+        {
+          h: "Baixe e instale",
+          p: "Não precisa de conta. O idioma segue o do aparelho e o primeiro perfil já vem pronto.",
+        },
+        {
+          h: "Traga seus add-ons",
+          p: "O Tutio não tem filmes nem séries próprios: eles vêm dos add-ons. Ele já abre com capas e legendas (Cinemeta e OpenSubtitles). Para assistir, importe seus add-ons do Stremio ou do Nuvio, ou cole o endereço de um add-on.",
+        },
+        {
+          h: "Aperte Assistir",
+          p: "O modo automático cuida da fonte. Quer a família junto? Crie uma conta grátis e entre nela em cada aparelho: perfis, add-ons e progresso chegam sozinhos.",
+        },
+      ],
+      windows: { name: "Windows", req: "Windows 10 e 11, 64 bits", tip: 'Se o Windows avisar que o app é desconhecido, clique em "Mais informações" e em "Executar assim mesmo".' },
+      androidCard: { name: "Android", req: "Android 7 ou mais novo", tip: "O app não está na Play Store: quando o celular pedir, permita a instalação." },
+      next: "Linux é o próximo. TV está nos planos.",
+    },
     shotAlt: "Tela inicial do Tutio, com um filme em destaque e a fileira Continuar assistindo",
     features: [
       {
@@ -46,15 +147,16 @@ const L = {
       },
       {
         h: "Cada um com o seu perfil.",
-        p: "Até oito perfis por casa, cada um com a sua lista, o seu progresso e o que já assistiu. Quem cria a conta instala os add-ons uma vez, e todo mundo recebe.",
+        p: "Uma pessoa instala os add-ons uma vez, e todos os perfis e aparelhos da família recebem, com a opção de travar para ninguém bagunçar. Até oito perfis por casa, cada um com a sua biblioteca, o seu progresso e o que já assistiu.",
         img: "profiles",
         alt: "Tela Quem está assistindo, com quatro perfis",
       },
       {
-        h: "Continua de onde parou, em qualquer computador.",
-        p: "Com uma conta grátis, a sua lista e o ponto de cada episódio vão junto para os seus outros computadores. Sem conta, tudo funciona igual e fica só neste aqui.",
+        h: "Leve no PC e no celular.",
+        p: "Um app nativo pequeno, sem navegador embutido: abre rápido no PC e não pesa no celular. Com uma conta grátis, a sua biblioteca e o ponto de cada episódio vão junto para os seus outros aparelhos. Sem conta, tudo funciona igual e fica só neste aqui.",
         img: "rows",
         alt: "Fileiras de filmes lançados no ano e filmes populares",
+        phone: "O Tutio num celular Android, com a fileira Continuar assistindo",
       },
       {
         h: "Explore sem fim.",
@@ -68,16 +170,23 @@ const L = {
       ["4K e HDR sem esforço", "O vídeo é decodificado pela placa de vídeo, então até 4K roda liso em computador simples."],
       ["Legendas no seu idioma", "Escolhidas sozinhas quando o áudio é em outra língua, com tamanho, cor e fundo do seu jeito."],
       ["Próximo episódio sozinho", "Acabou o episódio, o próximo começa. Dá para pular a contagem ou desligar."],
-      ["Traga tudo do Nuvio e do Stremio", "Add-ons, lista e progresso vêm em um clique, sem precisar digitar senha."],
+      ["Traga tudo do Nuvio e do Stremio", "Add-ons, biblioteca e progresso vêm em poucos toques: do Nuvio sem senha, do Stremio com o login dele, que não fica guardado."],
       ["Atualiza sozinho", "Versões novas chegam em segundo plano, e cada uma tem a assinatura conferida antes de instalar."],
       ["Em cinco idiomas", "Português, inglês, espanhol, francês e alemão, inclusive nos e-mails da conta."],
     ],
     privacyTitle: "Seus dados são seus.",
     privacy: [
-      "Sem anúncios, sem rastreamento e sem venda de dados. O Tutio não sabe o que você assiste.",
-      "A conta é opcional. Com ela, viajam só os perfis, a lista, o progresso, as marcações de visto e os endereços dos add-ons. Links de vídeo nunca saem do seu computador.",
-      'Quer sair? Apagar a conta em Configurações apaga tudo na hora. <a href="/privacidade">Leia a política de privacidade</a>.',
+      "Sem anúncios, sem rastreamento e sem venda de dados. Sem conta, o que você assiste fica só no seu aparelho; com ela, só a biblioteca e o progresso viajam, para sincronizar.",
+      'Quer sair? Apagar a conta em Ajustes apaga tudo na hora. <a href="/privacidade">Leia a política de privacidade</a>.',
     ],
+    travels: {
+      h: "Com a conta, viajam",
+      items: ["os perfis", "a biblioteca", "o progresso e as marcas de visto", "os endereços dos add‑ons", "o perfil principal e a trava dos add‑ons"],
+    },
+    stays: {
+      h: "Nunca vão para a conta",
+      items: ["as fontes dos vídeos", "suas buscas", "idioma, player e aparência", "o histórico das fontes"],
+    },
     faqTitle: "Perguntas frequentes",
     faq: [
       ["O Tutio é de graça?", "Sim. É grátis, de código aberto (licença GPL-3.0) e sem anúncios nem assinatura."],
@@ -85,17 +194,31 @@ const L = {
         "O Tutio vem com filmes e séries?",
         "Não. O Tutio é um player: o conteúdo vem dos add-ons que você instala. Ele já vem com catálogos e legendas gratuitos (Cinemeta e OpenSubtitles). Você escolhe os outros add-ons e é responsável pelo que assiste.",
       ],
-      ["Preciso criar conta?", "Não. A conta só serve para sincronizar entre computadores. Sem ela, o Tutio funciona completo."],
+      ["Preciso criar conta?", "Não. A conta só serve para sincronizar entre aparelhos. Sem ela, o Tutio funciona completo."],
+      [
+        "Funciona com os add-ons do Stremio que eu já uso?",
+        "Sim, o Tutio usa o mesmo formato de add-on. Importe todos de uma vez da sua conta do Stremio ou do Nuvio, ou instale um por um colando o endereço do add-on em Addons.",
+      ],
+      [
+        "Posso escolher a fonte eu mesmo?",
+        'Pode. Na página do título, toque em "Escolher a fonte eu mesmo". Para ver sempre a lista de fontes, agrupada por add-on, mude Fontes para Manual em Ajustes.',
+      ],
+      [
+        "Como coloco a família inteira?",
+        'Crie uma conta grátis e os perfis da casa, até oito. Em cada aparelho, instale o Tutio e entre na mesma conta: perfis, add-ons e progresso chegam sozinhos. Para só o perfil principal mexer nos add-ons, ligue "Addons para a família toda" em Ajustes.',
+      ],
       [
         "O Windows disse que o app é desconhecido. É seguro?",
         `É o aviso do SmartScreen para apps novos que ainda não têm certificado pago. Clique em "Mais informações" e depois em "Executar assim mesmo". O código é aberto e cada versão é compilada pelo GitHub, à vista de todos, em <a href="${GITHUB}/releases">${GITHUB.replace("https://", "")}/releases</a>.`,
       ],
       ["Tem para Mac, Linux, TV ou celular?", "Tem para Windows e para celulares Android. Linux é o próximo; TV está nos planos. Mac ainda não."],
       ["Esqueci a senha. E agora?", 'Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.'],
-      ["Como peço ajuda ou aviso de um erro?", `Abra uma issue no <a href="${GITHUB}/issues">GitHub</a> ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>.`],
+      ["Como peço ajuda ou aviso de um erro?", `No app, em Ajustes › Sobre, toque em "Relatar por e-mail". Ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>, ou abra uma issue no <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
     closing: "Pronto para a próxima sessão?",
-    footer: { privacy: "Privacidade", terms: "Termos", contact: "Contato", source: "Código-fonte", tagline: "Feito no Brasil, com código aberto." },
+    footer: { help: "Ajuda", privacy: "Privacidade", terms: "Termos", contact: "Contato", source: "Código-fonte", tagline: "Feito no Brasil, com código aberto." },
+    faqMore: 'Mais respostas, passo a passo, na <a href="/ajuda">página de ajuda</a>.',
+    helpPath: "/ajuda",
     privacyPath: "/privacidade",
     termsPath: "/termos",
   },
@@ -105,14 +228,57 @@ const L = {
     title: "Tutio: films and series from your add-ons, in a light app for Windows and Android",
     description:
       "Tutio brings films and series from your add-ons together in a light, good-looking app for Windows and Android. It picks the best source on its own, has a profile for everyone at home and shows no ads. Free and open source.",
-    nav: { features: "Features", faq: "FAQ", download: "Download" },
-    h1: "Your home cinema, minus the mess.",
-    lead: "Tutio brings the films and series from your add-ons together in a light app for Windows and Android phones. It picks the best source on its own, remembers where everyone stopped and doesn't show a single ad.",
+    nav: { features: "Features", start: "Get started", faq: "FAQ", download: "Download" },
+    skip: "Skip to content",
+    h1: "Set it up once. Then just press Watch.",
+    lead: "Tutio is a free, light media center for Windows and Android phones that works with Stremio add-ons. It picks the best source on its own, switches when one fails and brings your add-ons to every device in the family. Not a single ad.",
     download: "Download for Windows",
     android: "Download for Android",
     github: "View the code",
-    meta: "Free and open source, for Windows 10 and 11 (64-bit) and Android 7 or newer. On Android, allow the install when your phone asks: the app isn't on the Play Store.",
+    meta: "Free and open source, for Windows 10 and 11 (64-bit) and Android 7 or newer.",
+    howToInstall: "How to install",
     version: "Version",
+    demo: {
+      label: "Sources found",
+      pref: "You asked for 1080p with English audio",
+      phases: [
+        "Asks all your add-ons at once.",
+        "Scores every source: whether it's the right episode, the quality, the language and how it has done on this device.",
+        "Starts with the best. If it fails, moves to the next without asking and notes the failure.",
+      ],
+      sources: [
+        ["1080p", "English audio", "Add-on B", "2.1 GB", 2],
+        ["1080p", "English audio", "Add-on A", "2.4 GB", 4],
+        ["4K", "Subtitled", "Add-on C", "14 GB", 0],
+        ["720p", "English audio", "Add-on A", "900 MB", 1],
+        ["1080p", "Cinema recording", "Add-on C", "1.6 GB", 3],
+      ],
+      trying: "Trying…",
+      failed: "No answer",
+      playing: "Playing",
+      replay: "Play it again",
+      note: "An illustration of automatic mode. Sources always come from the add-ons you installed.",
+    },
+    start: {
+      title: "Up and running in three steps",
+      steps: [
+        {
+          h: "Download and install",
+          p: "No account needed. The language follows your device's and the first profile is ready.",
+        },
+        {
+          h: "Bring your add-ons",
+          p: "Tutio has no films or series of its own: they come from add-ons. It opens with artwork and subtitles already (Cinemeta and OpenSubtitles). To watch, import your add-ons from Stremio or Nuvio, or paste an add-on's address.",
+        },
+        {
+          h: "Press Watch",
+          p: "Automatic mode takes care of the source. Want the family along? Create a free account and sign in on each device: profiles, add-ons and progress arrive on their own.",
+        },
+      ],
+      windows: { name: "Windows", req: "Windows 10 and 11, 64-bit", tip: 'If Windows warns about an unrecognised app, click "More info", then "Run anyway".' },
+      androidCard: { name: "Android", req: "Android 7 or newer", tip: "The app isn't on the Play Store: when your phone asks, allow the install." },
+      next: "Linux is next. TVs are planned.",
+    },
     shotAlt: "Tutio's home screen, with a featured film and the Continue watching row",
     features: [
       {
@@ -123,15 +289,16 @@ const L = {
       },
       {
         h: "A profile for everyone.",
-        p: "Up to eight profiles per home, each with its own list, progress and watched marks. Whoever makes the account installs the add-ons once, and everyone gets them.",
+        p: "One person installs the add-ons once, and every profile and device in the family gets them, with a lock so nobody breaks the setup. Up to eight profiles per home, each with its own library, progress and seen marks.",
         img: "profiles",
         alt: "Who's watching screen with four profiles",
       },
       {
-        h: "Pick up where you left off, on any computer.",
-        p: "With a free account, your list and the spot in every episode follow you to your other computers. Without one, everything works the same and stays on this computer.",
+        h: "Light on the PC and the phone.",
+        p: "A small native app with no bundled browser: quick to open on the PC and easy on the phone. With a free account, your library and the spot in every episode follow you to your other devices. Without one, everything works the same and stays on this one.",
         img: "rows",
         alt: "Rows of this year's films and popular films",
+        phone: "Tutio on an Android phone, with the Continue watching row",
       },
       {
         h: "Explore without end.",
@@ -145,16 +312,23 @@ const L = {
       ["4K and HDR, effortlessly", "Video is decoded by the graphics card, so even 4K plays smoothly on a modest computer."],
       ["Subtitles in your language", "Picked for you when the audio is in another language, with size, colour and background your way."],
       ["Next episode, automatically", "When an episode ends, the next one starts. Skip the countdown or turn it off."],
-      ["Bring everything from Nuvio and Stremio", "Add-ons, list and progress come over in one click, no password needed."],
+      ["Bring everything from Nuvio and Stremio", "Add-ons, library and progress come over in a few taps: from Nuvio with no password, from Stremio with its sign-in, which isn't kept."],
       ["Updates itself", "New versions arrive in the background, and each one's signature is checked before it installs."],
       ["In five languages", "English, Portuguese, Spanish, French and German, account emails included."],
     ],
     privacyTitle: "Your data stays yours.",
     privacy: [
-      "No ads, no tracking and no data sales. Tutio doesn't know what you watch.",
-      "The account is optional. With one, only profiles, the list, progress, watched marks and add-on addresses travel. Video links never leave your computer.",
+      "No ads, no tracking and no data sales. Without an account, what you watch stays on your device; with one, only your library and progress travel, to sync.",
       'Want out? Deleting the account in Settings erases everything at once. <a href="/en/privacy">Read the privacy policy</a>.',
     ],
+    travels: {
+      h: "With an account, these travel",
+      items: ["profiles", "the library", "progress and seen marks", "add‑on addresses", "the main profile and the add‑on lock"],
+    },
+    stays: {
+      h: "These never go to the account",
+      items: ["video sources", "your searches", "language, player and appearance", "the source history"],
+    },
     faqTitle: "Questions",
     faq: [
       ["Is Tutio free?", "Yes. It's free, open source (GPL-3.0) and has no ads or subscription."],
@@ -162,17 +336,31 @@ const L = {
         "Does Tutio come with films and series?",
         "No. Tutio is a player: content comes from the add-ons you install. It ships with free catalogs and subtitles (Cinemeta and OpenSubtitles). You choose any other add-ons and are responsible for what you watch.",
       ],
-      ["Do I need an account?", "No. An account only syncs between computers. Without one, Tutio is complete."],
+      ["Do I need an account?", "No. An account only syncs between devices. Without one, Tutio is complete."],
+      [
+        "Does it work with the Stremio add-ons I already use?",
+        "Yes, Tutio uses the same add-on format. Import them all at once from your Stremio account or from Nuvio, or install them one by one by pasting the add-on's address in Add-ons.",
+      ],
+      [
+        "Can I pick the source myself?",
+        'Yes. On the title\'s page, tap "Pick a source myself". To always see the list of sources, grouped by add-on, set Sources to Manual in Settings.',
+      ],
+      [
+        "How do I bring the whole family?",
+        'Create a free account and the household\'s profiles, up to eight. On each device, install Tutio and sign in to the same account: profiles, add-ons and progress arrive on their own. To let only the main profile change the add-ons, turn on "Add-ons for the whole family" in Settings.',
+      ],
       [
         "Windows says the app is unrecognised. Is it safe?",
         `That's SmartScreen's notice for new apps without a paid certificate yet. Click "More info", then "Run anyway". The code is open and every version is built by GitHub in the open, at <a href="${GITHUB}/releases">${GITHUB.replace("https://", "")}/releases</a>.`,
       ],
       ["Is there a Mac, Linux, TV or phone version?", "Tutio runs on Windows and Android phones. Linux is next and TVs are planned. No Mac version yet."],
       ["I forgot my password.", 'On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.'],
-      ["How do I get help or report a bug?", `Open an issue on <a href="${GITHUB}/issues">GitHub</a> or write to <a href="mailto:${CONTACT}">${CONTACT}</a>.`],
+      ["How do I get help or report a bug?", `In the app, go to Settings › About and tap "Report by email". Or write to <a href="mailto:${CONTACT}">${CONTACT}</a>, or open an issue on <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
     closing: "Ready for movie night?",
-    footer: { privacy: "Privacy", terms: "Terms", contact: "Contact", source: "Source code", tagline: "Made in Brazil, in the open." },
+    footer: { help: "Help", privacy: "Privacy", terms: "Terms", contact: "Contact", source: "Source code", tagline: "Made in Brazil, in the open." },
+    faqMore: 'More answers, step by step, on the <a href="/en/help">help page</a>.',
+    helpPath: "/en/help",
     privacyPath: "/en/privacy",
     termsPath: "/en/terms",
   },
@@ -187,18 +375,19 @@ const LEGAL = {
 <h2>Quem cuida dos seus dados</h2>
 <p>O Tutio é um projeto de código aberto mantido por um desenvolvedor independente no Brasil, que é o controlador dos dados para fins da Lei Geral de Proteção de Dados (LGPD). Contato e encarregado: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Sem conta</h2>
-<p>Sem conta, nada do que você faz no Tutio sai do seu computador. O app conversa apenas com os add-ons que você instalou (que recebem pedidos do seu computador, como qualquer site) e verifica se há atualizações em tutio.online e no GitHub.</p>
+<p>Sem conta, nada do que você faz no Tutio sai do seu aparelho. O app conversa com os add-ons que você instalou (que recebem pedidos do seu aparelho, como qualquer site), verifica se há atualizações em tutio.online e no GitHub e, para mostrar nomes, sinopses, capas e trailers no seu idioma, pergunta ao TMDB (themoviedb.org), que recebe o código do título e o idioma, além do pedido do seu aparelho como qualquer site (dá para desligar em Ajustes, em "Títulos e capas no seu idioma"). Os trailers tocam a partir do YouTube, que recebe o pedido como qualquer site.</p>
+<p>Quando o app pergunta se há versão nova, o site conta quantas vezes isso acontece por dia, separando Windows e Android. Só esse número é guardado: nem o endereço IP, nem o aparelho, nem nada que diferencie uma pessoa da outra. Serve para sabermos quantas instalações estão em uso.</p>
 <h2>Com conta</h2>
 <p>Se você criar uma conta, guardamos:</p>
 <ul>
 <li>seu e-mail e sua senha (a senha é guardada de forma criptografada e ninguém consegue lê-la);</li>
-<li>o que sincroniza: perfis (nome, cor e avatar), lista, progresso de cada vídeo, marcações de visto, endereços dos add-ons e preferências do app;</li>
+<li>o que sincroniza: perfis (nome, cor e avatar), biblioteca, progresso de cada vídeo, marcas de visto, endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada (idioma, player, aparência e as outras preferências ficam só no aparelho);</li>
 <li>o idioma do app, para mandar os e-mails da conta no seu idioma;</li>
 <li>o endereço IP de quem cria uma conta, por até dois dias, para impedir cadastros em massa.</li>
 </ul>
-<p>Nunca guardamos links de vídeo, buscas, arquivos nem o que você assiste fora da sua lista e do seu progresso.</p>
+<p>Nunca guardamos as fontes dos vídeos, buscas, arquivos nem o que você assiste fora da sua biblioteca e do seu progresso.</p>
 <h2>Para que usamos</h2>
-<p>Só para fazer a sincronização funcionar, proteger o serviço contra abuso e mandar e-mails da própria conta (código para criar nova senha e aviso de senha alterada). Não há anúncios, venda de dados nem criação de perfil de consumo.</p>
+<p>Só para fazer a sincronização funcionar, proteger o serviço contra abuso e mandar e-mails da própria conta (código para confirmar o cadastro, código para criar nova senha e aviso de senha alterada). Não há anúncios, venda de dados nem criação de perfil de consumo.</p>
 <p>Bases legais (art. 7º da LGPD): execução do serviço que você pediu ao criar a conta (inciso V) e legítimo interesse na segurança do serviço (inciso IX), no caso do IP do cadastro.</p>
 <h2>Com quem compartilhamos</h2>
 <p>Usamos fornecedores que processam dados em nosso nome, sob contrato:</p>
@@ -210,9 +399,9 @@ const LEGAL = {
 </ul>
 <p>Como alguns desses servidores ficam fora do Brasil, há transferência internacional de dados, feita com as garantias contratuais desses fornecedores (art. 33 da LGPD).</p>
 <h2>Por quanto tempo</h2>
-<p>Enquanto a conta existir. Ao apagar a conta em Configurações, tudo o que estava guardado nela é apagado na hora. Cópias de segurança dos fornecedores podem manter dados por alguns dias antes de serem descartadas.</p>
+<p>Enquanto a conta existir. Ao apagar a conta em Ajustes, tudo o que estava guardado nela é apagado na hora. Cópias de segurança dos fornecedores podem manter dados por alguns dias antes de serem descartadas.</p>
 <h2>Seus direitos</h2>
-<p>Você pode, a qualquer momento: ver e corrigir seus dados no próprio app, levar seus dados com o backup em Configurações, apagar a conta em Configurações e pedir informações sobre o tratamento. Para qualquer pedido, escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>. Você também pode reclamar na Autoridade Nacional de Proteção de Dados (ANPD).</p>
+<p>Você pode, a qualquer momento: ver e corrigir seus dados no próprio app, levar seus dados com o backup em Ajustes, apagar a conta em Ajustes e pedir informações sobre o tratamento. Para qualquer pedido, escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>. Você também pode reclamar na Autoridade Nacional de Proteção de Dados (ANPD).</p>
 <h2>Crianças</h2>
 <p>A conta deve ser criada por um adulto. Perfis de crianças ficam dentro da conta de um adulto, que decide o que é instalado.</p>
 <h2>Mudanças</h2>
@@ -253,18 +442,19 @@ const LEGAL = {
 <h2>Who looks after your data</h2>
 <p>Tutio is an open source project kept by an independent developer in Brazil, who is the data controller under Brazil's data protection law (LGPD). Contact and data protection officer: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Without an account</h2>
-<p>Without an account, nothing you do in Tutio leaves your computer. The app only talks to the add-ons you installed (which receive requests from your computer, like any website) and checks for updates at tutio.online and on GitHub.</p>
+<p>Without an account, nothing you do in Tutio leaves your device. The app talks to the add-ons you installed (which receive requests from your device, like any website), checks for updates at tutio.online and on GitHub and, to show names, synopses, posters and trailers in your language, asks TMDB (themoviedb.org), which gets the title's code and the language, plus your device's request like any website (you can turn this off in Settings, under "Titles and posters in your language"). Trailers play from YouTube, which gets the request like any website.</p>
+<p>When the app asks whether there's a new version, the site counts how many times that happens each day, Windows and Android apart. Only that number is kept: no IP address, no device, nothing that tells one person from another. It tells us how many installs are in use.</p>
 <h2>With an account</h2>
 <p>If you create an account, we keep:</p>
 <ul>
 <li>your email and password (the password is stored encrypted and nobody can read it);</li>
-<li>what syncs: profiles (name, colour and avatar), list, progress in each video, watched marks, add-on addresses and app preferences;</li>
+<li>what syncs: profiles (name, colour and avatar), library, progress in each video, seen marks, add-on addresses, which profile is the main one and whether the add-on lock is on (language, player, appearance and the other preferences stay on the device);</li>
 <li>the app language, so account emails arrive in it;</li>
 <li>the IP address of whoever creates an account, for up to two days, to stop mass sign-ups.</li>
 </ul>
-<p>We never keep video links, searches, files or anything you watch beyond your list and progress.</p>
+<p>We never keep video sources, searches, files or anything you watch beyond your library and progress.</p>
 <h2>What we use it for</h2>
-<p>Only to make sync work, to protect the service from abuse and to send the account's own emails (a code to set a new password and a notice when it changes). There are no ads, no data sales and no profiling.</p>
+<p>Only to make sync work, to protect the service from abuse and to send the account's own emails (a code to confirm the sign-up, a code to set a new password and a notice when it changes). There are no ads, no data sales and no profiling.</p>
 <h2>Who we share it with</h2>
 <p>We use providers that process data on our behalf, under contract:</p>
 <ul>
@@ -315,10 +505,10 @@ const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, 
 const DL_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>';
 
-function page(lang, { path, title, description, body, alternate }) {
+function page(lang, { path, title, description, body, alternate, jsonLd }) {
   const t = L[lang];
   const alt = alternate
-    ? `<link rel="alternate" hreflang="${lang}" href="${SITE}${path}">\n<link rel="alternate" hreflang="${t.other.lang}" href="${SITE}${alternate}">`
+    ? `<link rel="alternate" hreflang="${lang}" href="${SITE}${path}">\n<link rel="alternate" hreflang="${t.other.lang}" href="${SITE}${alternate}">\n<link rel="alternate" hreflang="x-default" href="${SITE}${lang === "en" ? alternate : path}">`
     : "";
   return `<!DOCTYPE html>
 <html lang="${lang}">
@@ -332,6 +522,7 @@ ${alt}
 <meta name="theme-color" content="#0d1019">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Tutio">
+<meta property="og:locale" content="${lang === "en" ? "en_US" : "pt_BR"}">
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${SITE}${path}">
@@ -340,17 +531,19 @@ ${alt}
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="preload" href="/fonts/outfit-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
+${jsonLd ?? ""}
 </head>
 <body>
-<a class="skip" href="#main">${lang === "en" ? "Skip to content" : "Pular para o conteúdo"}</a>
+<a class="skip" href="#main">${t.skip}</a>
 <header class="top">
   <div class="wrap">
     <a class="brand" href="${t.base}"><img src="/img/mark-dark.png" alt="" width="30" height="30">Tutio</a>
     <nav aria-label="${lang === "en" ? "Main" : "Principal"}">
-      <a href="${t.base}#recursos">${t.nav.features}</a>
-      <a href="${t.base}#perguntas">${t.nav.faq}</a>
-      <a href="${alternate ?? t.other.href}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>
-      <a class="btn small primary" href="/download">${t.nav.download}</a>
+      <a class="section-link" href="${t.base}#recursos">${t.nav.features}</a>
+      <a class="section-link" href="${t.base}#comecar">${t.nav.start}</a>
+      <a class="section-link" href="${t.base}#perguntas">${t.nav.faq}</a>
+      <a class="lang" href="${alternate ?? t.other.href}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>
+      <a class="btn small primary" href="/download" data-dl>${t.nav.download}</a>
     </nav>
   </div>
 </header>
@@ -361,10 +554,12 @@ ${body}
   <div class="wrap">
     <span>© 2026 Tutio. ${t.footer.tagline}</span>
     <nav aria-label="${lang === "en" ? "Footer" : "Rodapé"}">
+      <a href="${t.helpPath}">${t.footer.help}</a>
       <a href="${t.privacyPath}">${t.footer.privacy}</a>
       <a href="${t.termsPath}">${t.footer.terms}</a>
       <a href="mailto:${CONTACT}">${t.footer.contact}</a>
       <a href="${GITHUB}">${t.footer.source}</a>
+      <a href="${alternate ?? t.other.href}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>
     </nav>
   </div>
 </footer>
@@ -376,36 +571,135 @@ ${body}
 `;
 }
 
-function shot(name, alt, eager = false) {
-  return `<figure class="shot" style="--glow:url(/img/${name}-800.webp)">
-  <img src="/img/${name}.webp" srcset="/img/${name}-800.webp 800w, /img/${name}.webp 1600w" sizes="(max-width: 860px) 100vw, 1240px" width="1600" height="1000" alt="${esc(alt)}"${eager ? ' fetchpriority="high"' : ' loading="lazy" decoding="async"'}>
+/** A screenshot in the light of its own picture; `phone` adds the phone layout over its corner. */
+function shot(name, alt, eager = false, phone = null) {
+  const lazy = ' loading="lazy" decoding="async"';
+  return `<figure class="shot${phone ? " with-phone" : ""}" style="--glow:url(/img/${name}-800.webp)">
+  <img src="/img/${name}.webp" srcset="/img/${name}-800.webp 800w, /img/${name}.webp 1600w" sizes="(max-width: 860px) 100vw, 1240px" width="1600" height="1000" alt="${esc(alt)}"${eager ? ' fetchpriority="high"' : lazy}>${
+    phone ? `
+  <img class="phone" src="/img/phone-home.webp" width="780" height="1688" alt="${esc(phone)}"${lazy}>` : ""
+  }
 </figure>`;
+}
+
+const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.6-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>';
+const REPLAY_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/></svg>';
+
+/** The automatic mode, acted out: add-ons answer, the sources are scored, the best fails, the next plays.
+ *  The markup is the end state; the page's script rewinds it and plays it once in view. */
+function autopick(t) {
+  const d = t.demo;
+  const f = t.features[0];
+  const rows = d.sources
+    .map(([q, what, addon, size, arrive], slot) => {
+      const state = slot === 0 ? "failed" : slot === 1 ? "playing" : "";
+      return `      <li class="src${slot === d.sources.length - 1 ? " cam" : ""}" data-slot="${slot}" data-arrive="${arrive}" data-state="${state}" style="--slot:${slot}">
+        <span class="q">${q}</span>
+        <span class="what"><b>${what}</b><small><span>${addon}</span><span>${size}</span></small></span>
+        <span class="status"><span class="s-trying"><i></i>${d.trying}</span><span class="s-failed">${d.failed}</span><span class="s-playing">${PLAY_ICON}${d.playing}</span></span>
+      </li>`;
+    })
+    .join("\n");
+  return `<section id="assistir" class="wrap autopick">
+  <div class="copy">
+    <h2>${f.h}</h2>
+    <p>${f.p}</p>
+    <ol class="phases">
+${d.phases.map((p) => `      <li>${p}</li>`).join("\n")}
+    </ol>
+    <button class="btn small replay" type="button" hidden>${REPLAY_ICON}${d.replay}</button>
+  </div>
+  <figure class="demo-fig">
+    <div class="demo ranked lit" aria-hidden="true" style="--glow:url(/img/home-800.webp)">
+      <div class="demo-head"><b>${d.label}</b><span data-count>${d.sources.length}</span></div>
+      <p class="demo-pref">${d.pref}</p>
+      <ol class="srcs" style="--rows:${d.sources.length}">
+${rows}
+      </ol>
+    </div>
+    <figcaption>${d.note}</figcaption>
+  </figure>
+</section>`;
+}
+
+const PC_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+const PHONE_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>';
+
+/** Getting started is a real sequence, so it is numbered; the first step carries the downloads. */
+function start(t) {
+  const s = t.start;
+  const platform = (p, href, icon, label, cls) => `<div class="platform ${cls}">
+          <div class="pname">${icon}<span><b>${p.name}</b><small>${p.req}</small></span></div>
+          <a class="btn ${cls === "win" ? "primary dl-win" : "dl-droid"}" href="${href}">${DL_ICON}${label}</a>
+          <p>${p.tip}</p>
+        </div>`;
+  const extra = [
+    `<div class="platforms">
+        ${platform(s.windows, "/download", PC_ICON, t.download, "win")}
+        ${platform(s.androidCard, "/download/android", PHONE_ICON, t.android, "droid")}
+      </div>`,
+    "",
+    "",
+  ];
+  return `<section id="comecar" class="wrap start">
+  <h2 class="section-title">${s.title}</h2>
+  <ol class="steps">
+${s.steps
+  .map(
+    (st, i) => `    <li>
+      <h3><span class="n" aria-hidden="true">${i + 1}</span>${st.h}</h3>
+      <div class="body"><p>${st.p}</p>${extra[i]}</div>
+    </li>`,
+  )
+  .join("\n")}
+  </ol>
+  <p class="next">${s.next}</p>
+</section>`;
 }
 
 function home(lang) {
   const t = L[lang];
   const cta = `<div class="cta">
-      <a class="btn primary" href="/download">${DL_ICON}${t.download}</a>
-      <a class="btn" href="/download/android">${DL_ICON}${t.android}</a>
+      <a class="btn primary dl-win" href="/download">${DL_ICON}${t.download}</a>
+      <a class="btn dl-droid" href="/download/android">${DL_ICON}${t.android}</a>
       <a class="btn" href="${GITHUB}">${t.github}</a>
     </div>`;
+  const jsonLd = `<script type="application/ld+json">${JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "Tutio",
+    url: SITE + t.base,
+    description: t.description,
+    inLanguage: lang,
+    applicationCategory: "MultimediaApplication",
+    operatingSystem: "Windows 10, Windows 11, Android 7+",
+    downloadUrl: `${SITE}/download`,
+    screenshot: `${SITE}/img/home.webp`,
+    license: "https://www.gnu.org/licenses/gpl-3.0.html",
+    isAccessibleForFree: true,
+    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  }).replace(/</g, "\\u003c")}</script>`;
   const body = `
 <section class="hero">
   <div class="wrap">
     <h1>${t.h1}</h1>
     <p class="lead">${t.lead}</p>
     ${cta}
-    <p class="meta">${t.meta} <span data-version="${t.version}"></span></p>
+    <p class="meta">${t.meta} <a href="#comecar">${t.howToInstall}</a>. <span data-version="${t.version}"></span></p>
     ${shot("home", t.shotAlt, true)}
   </div>
 </section>
+${autopick(t)}
 <section id="recursos" class="wrap features" aria-label="${t.nav.features}">
 ${t.features
   .slice(1)
   .map(
     (f) => `  <article class="feature">
     <div class="copy"><h2>${f.h}</h2><p>${f.p}</p></div>
-    ${shot(f.img, f.alt)}
+    ${shot(f.img, f.alt, false, f.phone)}
   </article>`,
   )
   .join("\n")}
@@ -416,23 +710,31 @@ ${t.features
 ${t.details.map(([b, s]) => `    <li><b>${b}</b><span>${s}</span></li>`).join("\n")}
   </ul>
 </section>
+${start(t)}
 <section class="wrap privacy">
   <h2 class="section-title">${t.privacyTitle}</h2>
-  <div>${t.privacy.map((p) => `<p>${p}</p>`).join("")}</div>
+  <div>
+    <p>${t.privacy[0]}</p>
+    <div class="ledger">
+${[t.travels, t.stays].map((g) => `      <div><h3>${g.h}</h3><ul>${g.items.map((i) => `<li>${i}</li>`).join("")}</ul></div>`).join("\n")}
+    </div>
+    <p>${t.privacy[1]}</p>
+  </div>
 </section>
 <section id="perguntas" class="wrap faq">
   <h2 class="section-title">${t.faqTitle}</h2>
   <div>
-${t.faq.map(([q, a]) => `    <details><summary>${q}</summary><p>${a}</p></details>`).join("\n")}
+${t.faq.map(([q, a]) => `    <details><summary>${q}</summary><div class="answer"><p>${a}</p></div></details>`).join("\n")}
+    <p class="faq-more">${t.faqMore}</p>
   </div>
 </section>
 <section class="closing">
   <div class="wrap">
     <h2>${t.closing}</h2>
-    ${cta.replace('<div class="cta">', '<div class="cta">')}
+    ${cta}
   </div>
 </section>`;
-  return page(lang, { path: t.base, title: t.title, description: t.description, body, alternate: L[lang].other.href });
+  return page(lang, { path: t.base, title: t.title, description: t.description, body, alternate: L[lang].other.href, jsonLd });
 }
 
 function legal(lang, kind) {
@@ -444,6 +746,35 @@ function legal(lang, kind) {
   const updated = lang === "en" ? `Last updated ${UPDATED.en}.` : `Atualizada em ${UPDATED["pt-BR"]}.`;
   const body = `<article class="legal"><div class="wrap"><h1>${doc.title}</h1><p class="updated">${updated}</p>${doc.body}</div></article>`;
   return page(lang, { path, title: `${doc.title} | Tutio`, description: doc.title, body, alternate });
+}
+
+/** The help page: a table of contents beside the article, each section linkable. */
+function help(lang) {
+  const t = L[lang];
+  const h = HELP[lang];
+  const other = lang === "en" ? L["pt-BR"] : L.en;
+  const fill = (s) => s.replaceAll("{contact}", CONTACT).replaceAll("{github}", GITHUB);
+  const body = `<article class="help">
+  <div class="wrap">
+    <div class="help-head">
+      <h1>${h.title}</h1>
+      <p>${h.lead}</p>
+    </div>
+    <div class="help-grid">
+      <nav class="toc" aria-labelledby="toc-title">
+        <h2 id="toc-title">${h.toc}</h2>
+        <ol>
+${h.sections.map((s) => `          <li><a href="#${s.id}">${s.h}</a></li>`).join("\n")}
+        </ol>
+      </nav>
+      <div class="help-body">
+${h.sections.map((s) => `        <section id="${s.id}"><h2>${s.h}</h2>${fill(s.body)}\n        </section>`).join("\n")}
+        <p class="help-more">${fill(h.more)}</p>
+      </div>
+    </div>
+  </div>
+</article>`;
+  return page(lang, { path: t.helpPath, title: `${h.title} | Tutio`, description: h.description, body, alternate: other.helpPath });
 }
 
 function write(rel, html) {
@@ -466,20 +797,22 @@ write("privacidade.html", legal("pt-BR", "privacy"));
 write("termos.html", legal("pt-BR", "terms"));
 write("en/privacy.html", legal("en", "privacy"));
 write("en/terms.html", legal("en", "terms"));
+write("ajuda.html", help("pt-BR"));
+write("en/help.html", help("en"));
 write(
   "404.html",
   page("pt-BR", {
     path: "/404",
     title: "Página não encontrada | Tutio",
     description: "Página não encontrada",
-    body: `<article class="legal"><div class="wrap"><h1>Esta página não existe.</h1><p class="updated">O endereço pode ter mudado. <a href="/">Voltar para o início</a> ou <a href="/download">baixar o Tutio</a>.</p></div></article>`,
+    body: `<article class="legal lost"><div class="wrap"><h1>Esta página não existe.</h1><p class="updated">O endereço pode ter mudado. <a href="/">Voltar para o início</a> ou <a href="/download" data-dl>baixar o Tutio</a>.</p><p class="updated" lang="en">This page doesn't exist. <a href="/en/">Go to the home page</a> or <a href="/download" data-dl>download Tutio</a>.</p></div></article>`,
   }),
 );
 write(
   "sitemap.xml",
   `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${["/", "/en/", "/privacidade", "/termos", "/en/privacy", "/en/terms"].map((p) => `  <url><loc>${SITE}${p}</loc></url>`).join("\n")}
+${["/", "/en/", "/ajuda", "/en/help", "/privacidade", "/termos", "/en/privacy", "/en/terms"].map((p) => `  <url><loc>${SITE}${p}</loc></url>`).join("\n")}
 </urlset>
 `,
 );

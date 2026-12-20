@@ -1,10 +1,11 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::RwLock;
-use tutio_core::store::DEFAULT_PROFILE;
-use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store};
+use tutio_core::store::SEEDED_PROFILE;
+use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store, keys};
 use tutio_stream::StreamEngine;
 
 use crate::player::{NewPlayer, SharedPlayer};
@@ -40,13 +41,20 @@ pub struct AppState {
     /// Held while `play` checks it is still current and loads, and while `player_stop` moves
     /// the generation on and stops: a stop can't fall between a play's check and its load.
     pub play_lock: Mutex<()>,
+    /// Titles and art in the app's language (None: the build has no TMDB token).
+    pub tmdb: Option<tutio_core::tmdb::Tmdb>,
+    /// Limits requests to TMDB at once, across every batch the UI sends.
+    pub tmdb_gate: tokio::sync::Semaphore,
+    /// TMDB failures in a row: past a few, it rests for a few minutes.
+    pub tmdb_breaker: Mutex<crate::tmdb_gate::Breaker>,
+    /// A player build holds `player` (see [`AppState::player_now`]).
+    player_building: AtomicBool,
     cache_dir: PathBuf,
+    /// Automatic mode's links gathered lately (the next episode's, prefetched).
+    pub sources: Arc<crate::sources_cache::SourceCache>,
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;
-
-/// Synced account setting: only the owner profile may change addons.
-pub const ADDONS_LOCKED: &str = "account.addons_locked";
 
 /// Last sync outcome, shown in Settings.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -106,13 +114,30 @@ fn is_local_host(host: &url::Host<&str>) -> bool {
     }
 }
 
+/// The TMDB token is baked in at build time (`TUTIO_TMDB_TOKEN`, a CI secret); the same
+/// variable at run time wins, to try a token on a development machine without rebuilding.
+pub fn tmdb_token() -> Option<String> {
+    std::env::var("TUTIO_TMDB_TOKEN")
+        .ok()
+        .or_else(|| option_env!("TUTIO_TMDB_TOKEN").map(str::to_owned))
+        .filter(|t| !t.trim().is_empty())
+}
+
 /// The official backend is baked in at build time (`TUTIO_SUPABASE_URL` / `_KEY`);
 /// a self-hosted one can be set in Settings and wins over it. A self-hosted address that is
 /// set but incomplete or unsafe leaves sync unavailable: it never falls back to the official
 /// server, which would take a password typed for another one.
 pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
-    let url = store.setting("sync.url").ok().flatten().unwrap_or_default();
-    let key = store.setting("sync.key").ok().flatten().unwrap_or_default();
+    let url = store
+        .setting(keys::SYNC_URL)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let key = store
+        .setting(keys::SYNC_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     let (url, key) = if url.trim().is_empty() {
         // CI always defines these; they are empty until the official backend exists.
         (
@@ -139,23 +164,28 @@ impl AppState {
         let store = Store::open(data_dir.join("tutio.db"))?;
         // Responses older than a month are never shown again; keep the file small.
         let _ = store.cache_prune(30 * 24 * 3600);
+        // Links nobody played for a month say nothing any more.
+        let _ = store.prune_source_records(30 * 24 * 3600);
         let addons = store.addons()?;
         let profiles = store.profiles()?;
         let profile = store
-            .setting("active_profile")?
+            .setting(keys::ACTIVE_PROFILE)?
             .and_then(|v| v.parse::<i64>().ok())
             .filter(|id| profiles.iter().any(|p| p.id == *id))
             .or_else(|| profiles.first().map(|p| p.id))
-            .unwrap_or(DEFAULT_PROFILE);
+            .unwrap_or(SEEDED_PROFILE);
 
         let cloud = cloud_config(&store);
         let session = store
-            .setting("sync.session")?
+            .setting(keys::SYNC_SESSION)?
             .and_then(|v| serde_json::from_str::<tutio_core::sync::Session>(&v).ok());
 
+        let client = AddonClient::default();
+        let tmdb =
+            tmdb_token().and_then(|t| tutio_core::tmdb::Tmdb::new(client.http().clone(), &t));
         let state = Self {
             store: Mutex::new(store),
-            client: AddonClient::default(),
+            client,
             addons: RwLock::new(addons),
             profile: Mutex::new(profile),
             engine: Default::default(),
@@ -168,7 +198,12 @@ impl AppState {
             active_torrent: Mutex::new(None),
             play_gen: Default::default(),
             play_lock: Mutex::new(()),
+            tmdb,
+            tmdb_gate: tokio::sync::Semaphore::new(crate::tmdb_gate::PARALLEL),
+            tmdb_breaker: Default::default(),
+            player_building: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
+            sources: Default::default(),
             new_player,
         };
 
@@ -247,35 +282,27 @@ impl AppState {
             return false;
         };
         *active = first.id;
-        let _ = st.set_setting("active_profile", &first.id.to_string());
+        let _ = st.set_setting(keys::ACTIVE_PROFILE, &first.id.to_string());
         true
     }
 
-    /// The main profile manages add-ons for the family (the same one on every device).
-    pub fn is_owner_profile(&self) -> bool {
+    /// Whether the active profile is the main profile (the same one on every device). The
+    /// rule is the core's (`Store::is_main_profile`).
+    pub fn is_main_profile(&self) -> bool {
         let active = *self.profile.lock().unwrap();
         let st = self.store.lock().unwrap();
-        st.owner_profile_id()
-            .ok()
-            .flatten()
-            .is_none_or(|owner| owner == active)
+        st.is_main_profile(active).unwrap_or(true)
     }
 
-    /// Addons are shared by every profile. When the owner locks them, other profiles use them
-    /// as they are (grandparents can't break the setup by accident).
-    pub fn check_addons_editable(&self) -> Result<(), String> {
-        let locked = self
-            .store
-            .lock()
-            .unwrap()
-            .setting(ADDONS_LOCKED)
-            .ok()
-            .flatten()
-            .is_some_and(|v| v == "1");
-        if locked && !self.is_owner_profile() {
-            Err("addons_locked".into())
-        } else {
+    /// Add-ons are shared by every profile. With the family lock on, the other profiles use
+    /// them as they are (grandparents can't break the setup by accident): `Store::may_change_addons`.
+    pub fn check_family_lock(&self) -> Result<(), String> {
+        let active = *self.profile.lock().unwrap();
+        let may = self.store.lock().unwrap().may_change_addons(active);
+        if may.unwrap_or(true) {
             Ok(())
+        } else {
+            Err("addons_locked".into())
         }
     }
 
@@ -362,36 +389,288 @@ impl AppState {
                 .await
                 .ok();
         let engine = self.engine.lock().unwrap().take();
+        // The playing torrent went with its engine: a later play mustn't close the same hash
+        // on the next engine (it would delete the stream it just opened).
+        self.active_torrent.lock().unwrap().take();
         if let Some(engine) = engine {
             engine.shutdown().await;
         }
     }
 
-    /// The player is created lazily on first playback.
+    /// The player, created on first use. Waits for a build running elsewhere: for async
+    /// commands. Commands on the main thread use [`Self::player_now`].
     pub fn player(&self, app: &AppHandle) -> anyhow::Result<SharedPlayer> {
-        let mut slot = self.player.lock().unwrap();
-        if let Some(p) = slot.as_ref() {
-            return Ok(p.clone());
-        }
-        let player = (self.new_player)(app)?;
-        *slot = Some(player.clone());
-        Ok(player)
+        shared_or_built(&self.player, &self.player_building, || {
+            (self.new_player)(app)
+        })
     }
+
+    /// The player, for sync commands (they run on the main thread): `player_busy` instead of
+    /// waiting while it is being built elsewhere, since building it waits for the main thread.
+    pub fn player_now(&self, app: &AppHandle) -> anyhow::Result<SharedPlayer> {
+        shared_or_built_now(&self.player, &self.player_building, || {
+            (self.new_player)(app)
+        })
+    }
+}
+
+/// What `slot` holds, else what `build` makes, kept there. Built under the slot, so there is
+/// only ever one (the page sets a property on mount while `play` starts; two builds meant two
+/// mpv instances on the window). `building` says a build holds the slot.
+fn shared_or_built<T: Clone>(
+    slot: &Mutex<Option<T>>,
+    building: &AtomicBool,
+    build: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    fill(&mut slot.lock().unwrap(), building, build)
+}
+
+/// As [`shared_or_built`], but never waits for a build held elsewhere (`player_busy`): the
+/// build may be waiting for this very thread. A slot held only for a moment (a clone) is
+/// waited for.
+fn shared_or_built_now<T: Clone>(
+    slot: &Mutex<Option<T>>,
+    building: &AtomicBool,
+    build: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    loop {
+        match slot.try_lock() {
+            Ok(mut held) => return fill(&mut held, building, build),
+            // A builder sets `building` right after taking the slot: seen here, or the slot
+            // comes free.
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if building.load(Ordering::SeqCst) {
+                    anyhow::bail!("player_busy");
+                }
+                std::thread::yield_now();
+            }
+            Err(std::sync::TryLockError::Poisoned(e)) => {
+                return fill(&mut e.into_inner(), building, build);
+            }
+        }
+    }
+}
+
+fn fill<T: Clone>(
+    held: &mut Option<T>,
+    building: &AtomicBool,
+    build: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    if let Some(p) = held.as_ref() {
+        return Ok(p.clone());
+    }
+    building.store(true, Ordering::SeqCst);
+    let built = build();
+    building.store(false, Ordering::SeqCst);
+    Ok(held.insert(built?).clone())
 }
 
 /// Device setting saying a stock add-on was offered here. OpenSubtitles keeps the key copies
 /// from before this marker already have.
 fn default_marker(url: &str) -> String {
     if url == OPENSUBTITLES_URL {
-        "defaults.opensubtitles".into()
+        keys::DEFAULTS_OPENSUBTITLES.into()
     } else {
-        "defaults.cinemeta".into()
+        keys::DEFAULTS_CINEMETA.into()
+    }
+}
+
+/// Test seam: the state without a Tauri app (no player, no TMDB, nothing on disk but the
+/// store given).
+#[cfg(test)]
+impl AppState {
+    pub(crate) fn for_tests(store: Store) -> Self {
+        let profile = store.profiles().unwrap()[0].id;
+        Self {
+            store: Mutex::new(store),
+            client: AddonClient::default(),
+            addons: RwLock::new(Vec::new()),
+            profile: Mutex::new(profile),
+            engine: Default::default(),
+            engine_start: Default::default(),
+            player: Mutex::new(None),
+            cloud: Mutex::new(None),
+            sync_session: Mutex::new(None),
+            sync_status: Mutex::new(SyncStatus::default()),
+            sync_lock: tokio::sync::Mutex::new(()),
+            active_torrent: Mutex::new(None),
+            play_gen: Default::default(),
+            play_lock: Mutex::new(()),
+            tmdb: None,
+            tmdb_gate: tokio::sync::Semaphore::new(crate::tmdb_gate::PARALLEL),
+            tmdb_breaker: Default::default(),
+            player_building: Default::default(),
+            cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
+            sources: Default::default(),
+            new_player: Box::new(|_| anyhow::bail!("no player in tests")),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::custom_server;
+
+    use super::AppState;
+    use tutio_core::Store;
+    use tutio_core::keys::{FAMILY_LOCK, MAIN_PROFILE};
+
+    /// Stopping the engine forgets the torrent that was playing on it: the next play of the
+    /// same hash runs on a new engine, and closing the old one's would delete it there.
+    #[test]
+    fn stopping_the_engine_forgets_the_playing_torrent() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        *state.active_torrent.lock().unwrap() = Some("ab".repeat(20));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(state.stop_engine());
+        assert!(state.active_torrent.lock().unwrap().is_none());
+    }
+
+    /// One player, ever: a second caller while the first builds waits for it and gets the
+    /// same one. (The page sets a property on mount while `play` starts: two builds meant two
+    /// mpv instances on the window, and the one dropped told the page playback had ended.)
+    #[test]
+    fn the_player_is_built_once_even_when_asked_twice_at_once() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        let slot = std::sync::Mutex::new(None::<u32>);
+        let building = AtomicBool::new(false);
+        let builds = AtomicU32::new(0);
+        let build = || {
+            builds.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            Ok(7)
+        };
+        std::thread::scope(|s| {
+            let a = s.spawn(|| super::shared_or_built(&slot, &building, build).unwrap());
+            let b = s.spawn(|| super::shared_or_built(&slot, &building, build).unwrap());
+            assert_eq!((a.join().unwrap(), b.join().unwrap()), (7, 7));
+        });
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
+        // A failed build leaves the slot empty for the next try.
+        let slot = std::sync::Mutex::new(None::<u32>);
+        assert!(super::shared_or_built(&slot, &building, || anyhow::bail!("no libmpv")).is_err());
+        assert!(slot.lock().unwrap().is_none());
+        assert!(!building.load(Ordering::SeqCst));
+    }
+
+    /// The main thread never waits for a build running elsewhere: building waits for the main
+    /// thread (the window handle), so waiting there froze the app for good. It is told the
+    /// player is busy instead, and builds the player itself when nobody else is.
+    #[test]
+    fn the_main_thread_never_waits_for_a_build_elsewhere() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc;
+        let slot = std::sync::Mutex::new(None::<u32>);
+        let building = AtomicBool::new(false);
+        let (started_tx, started) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel::<()>();
+        let (slot_ref, building_ref) = (&slot, &building);
+        std::thread::scope(|s| {
+            let builder = s.spawn(move || {
+                super::shared_or_built(slot_ref, building_ref, move || {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok(1)
+                })
+            });
+            started.recv().unwrap();
+            let now = super::shared_or_built_now(&slot, &building, || Ok(2));
+            assert_eq!(
+                now.unwrap_err().to_string(),
+                "player_busy",
+                "answered without waiting"
+            );
+            release.send(()).unwrap();
+            assert_eq!(builder.join().unwrap().unwrap(), 1);
+        });
+        assert_eq!(
+            super::shared_or_built_now(&slot, &building, || Ok(3)).unwrap(),
+            1
+        );
+        let empty = std::sync::Mutex::new(None::<u32>);
+        assert_eq!(
+            super::shared_or_built_now(&empty, &building, || Ok(4)).unwrap(),
+            4
+        );
+    }
+
+    /// The main profile: the account's choice when set, else the first profile. Only it may
+    /// change add-ons once the family lock is on; anyone may while it is off.
+    #[test]
+    fn only_the_main_profile_changes_locked_addons() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let (first, kid) = {
+            let st = state.store.lock().unwrap();
+            let kid = st.create_profile("Kid", "#000000", None).unwrap();
+            (st.profiles().unwrap()[0].clone(), kid)
+        };
+        assert!(
+            state.is_main_profile(),
+            "no choice recorded: the first profile"
+        );
+        *state.profile.lock().unwrap() = kid.id;
+        assert!(!state.is_main_profile());
+        assert_eq!(state.check_family_lock(), Ok(()), "unlocked: anyone");
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(FAMILY_LOCK, "1")
+            .unwrap();
+        assert_eq!(state.check_family_lock(), Err("addons_locked".into()));
+        *state.profile.lock().unwrap() = first.id;
+        assert_eq!(state.check_family_lock(), Ok(()));
+        // The account names the kid as main profile (synced from another device).
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(MAIN_PROFILE, &kid.uid)
+            .unwrap();
+        assert!(!state.is_main_profile());
+        *state.profile.lock().unwrap() = kid.id;
+        assert_eq!(state.check_family_lock(), Ok(()));
+        // A main profile this device doesn't have: the first one stands in.
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(MAIN_PROFILE, "gone")
+            .unwrap();
+        assert!(!state.is_main_profile());
+        *state.profile.lock().unwrap() = first.id;
+        assert!(state.is_main_profile());
+    }
+
+    use super::SyncStatus;
+
+    /// Settings shows the last outcome: a failure keeps the last good date, a refused
+    /// sign-in asks for a new one, and a success clears both.
+    #[test]
+    fn the_sync_status_remembers_the_last_outcome() {
+        let mut st = SyncStatus::default();
+        st.succeeded(10);
+        st.failed(&tutio_core::Error::Invalid("sync_failed".into()));
+        assert_eq!(st.last_sync, Some(10));
+        assert_eq!(st.error.as_deref(), Some("sync_failed"));
+        assert!(!st.needs_sign_in);
+        st.failed(&tutio_core::Error::Invalid(
+            "refresh_token_not_found".into(),
+        ));
+        assert!(st.needs_sign_in);
+        st.succeeded(20);
+        assert_eq!(
+            (st.last_sync, st.error.as_deref(), st.needs_sign_in),
+            (Some(20), None, false)
+        );
+        assert_eq!(
+            serde_json::to_value(&st).unwrap(),
+            serde_json::json!({"lastSync": 20, "error": null, "needsSignIn": false})
+        );
+    }
 
     fn url_of(url: &str) -> Result<Option<String>, &'static str> {
         custom_server(url, "key").map(|s| s.map(|(u, _)| u))

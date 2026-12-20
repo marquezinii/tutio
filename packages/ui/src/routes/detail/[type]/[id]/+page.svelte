@@ -1,16 +1,30 @@
 <script lang="ts">
-  import { errorText, formatDate, locale, t } from "$lib/i18n/index.svelte";
+  import { errorText, errorTextOr, formatDate, locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
-  import { FINISHED, hasSeasons, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "$lib/episodes";
-  import { calm } from "$lib/ui.svelte";
+  import { trailerList, type Trailer } from "$lib/trailer";
+  import { HOLD_MS, localized, request } from "$lib/localize.svelte";
+  import {
+    FINISHED,
+    hasSeasons,
+    resumeEpisode,
+    seasonEpisodes,
+    seasonList,
+    seriesEpisodes,
+    sortEpisodes,
+  } from "$lib/episodes";
+  import { calm, ui } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { api } from "$lib/api";
+  import { api, listen } from "$lib/api";
+  import { LibraryButton } from "$lib/libraryButton.svelte";
+  import { TouchedMarks, landSeen, saveMarks } from "$lib/marks";
+  import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Icon from "$lib/components/Icon.svelte";
-  import { formatTime, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
+  import TrailerPlayer from "$lib/components/TrailerPlayer.svelte";
+  import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
   import { untrack } from "svelte";
-  import type { LibraryItem, Meta, Progress, Stream, Video, WatchedItem } from "$lib/types";
+  import type { DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "$lib/types";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -21,11 +35,25 @@
   let selected = $state<Video | null>(null);
   let groups = $state<{ addon: string; addonUrl?: string; streams: Stream[]; error?: string }[]>([]);
   let loadingStreams = $state(false);
-  let inLibrary = $state(false);
+  // In the library or not, per title: unknown (button disabled) until the library answers.
+  const library = new LibraryButton(
+    { list: () => api.library(), add: (m) => api.addToLibrary(m), remove: (id) => api.removeFromLibrary(id) },
+    () => notify(t("detail.libraryReadFailed")),
+  );
+  // Another device changed the library: the button follows.
+  $effect(() => {
+    const off = listen("sync-changed", () => library.refresh());
+    return () => {
+      off.then((f) => f());
+    };
+  });
   let bgLoaded = $state(false);
   let logoFailed = $state(false);
   let sourcesEl = $state<HTMLElement | null>(null);
   let seen = $state<Set<string>>(new Set());
+  // Items marked or unmarked on this title since its seen marks were asked for: the answer
+  // can't overwrite them (lib/marks.ts `landSeen`).
+  let touched = new TouchedMarks();
   // Where this movie / selected episode was left off, when it can resume in one click.
   let resumable = $state<Progress | null>(null);
   // Automatic mode hides the links list until the person asks to pick by hand.
@@ -39,17 +67,16 @@
     if (!videoId) return;
     let stale = false;
     api.progress(videoId).then((p) => {
-      // Automatic mode can resume even without a saved link (e.g. started on another device).
-      if (!stale && p && (p.stream || sourcePrefs.mode === "auto") && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
+      // Without a saved link (started on another device: links never sync) automatic mode
+      // finds one; manual mode opens the list, and the link picked there starts at this point.
+      if (!stale && p && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
     }).catch(() => {});
     return () => {
       stale = true;
     };
   });
 
-  const seasons = $derived(
-    meta ? [...new Set(meta.videos.map((v) => v.season ?? 0))].sort((a, b) => (a || 999) - (b || 999)) : [],
-  );
+  const seasons = $derived(meta ? seasonList(meta.videos) : []);
   // In episode order: add-ons that list the newest first would make "Watch" start at the end.
   const episodes = $derived(meta ? seasonEpisodes(meta.videos, season) : []);
   // Some add-ons (anime) number no seasons: their videos are episodes, not extras or "S0".
@@ -78,6 +105,9 @@
 
   // Bumped on every request so late answers for a previous episode/title are dropped.
   let streamSeq = 0;
+  // Bumped when the title changes: a seen mark that fails to save for the previous one
+  // mustn't touch this one's marks.
+  let titleSeq = 0;
 
   $effect(() => {
     const [t, i] = [type, id];
@@ -92,9 +122,12 @@
     bgLoaded = false;
     logoFailed = false;
     streamSeq++;
+    titleSeq++;
     loadingStreams = false;
     seasonPicked = false;
     earlier = [];
+    tmdbTrailers = null;
+    playingTrailers = null;
     const metaLoad = api
       .meta(t, i)
       .then((m) => {
@@ -110,19 +143,29 @@
         if (!stale) error = String(e);
         return false;
       });
-    api
-      .library()
-      .then((l: LibraryItem[]) => {
-        if (!stale) inLibrary = l.some((x) => x.metaId === i);
-      })
-      .catch(() => {});
+    library.open(i);
     seen = new Set();
+    touched = new TouchedMarks();
     const seenLoad = api
       .watchedFor(i)
       .then((w) => {
-        if (!stale) seen = new Set(w);
+        if (stale) return;
+        touched.landed(w);
+        seen = landSeen(w, seen, touched.ids);
       })
       .catch(() => {});
+    // Trailers in the app's language (and English ones for titles whose add-on sends none),
+    // from TMDB: only while the person lets Tutio ask TMDB (Settings › titles in your language).
+    metaLoad.then(() => {
+      const m = untrack(() => meta);
+      if (stale || !m || (m.type !== "movie" && m.type !== "series") || !untrack(() => ui.localizedArt)) return;
+      api
+        .trailers({ kind: m.type, id: m.id, tmdbId: m.moviedbId ?? null }, locale())
+        .then((found) => {
+          if (!stale) tmdbTrailers = found;
+        })
+        .catch(() => {});
+    });
     // A series opens on the season where the person is, once both answers are in.
     Promise.all([metaLoad, seenLoad]).then(([free]) => {
       if (stale || !free || seasonPicked || !isSeries) return;
@@ -215,13 +258,25 @@
     await saveSeen([{ itemId, metaId: meta.id, metaType: meta.type, name }], on, prev);
   }
 
-  /** Saves seen marks; if that fails, the screen goes back to what is really saved. */
-  async function saveSeen(items: WatchedItem[], on: boolean, prev: Set<string>) {
+  /** Saves seen marks; if that fails, those marks go back to what is really saved (only
+   * those: another mark made meanwhile stays), unless the page moved on to another title. */
+  async function saveSeen(items: SeenMark[], on: boolean, prev: Set<string>) {
+    const ids = items.map((x) => x.itemId);
+    const marks = touched;
+    const rev = marks.touch(ids);
+    const title = titleSeq;
+    const screen = {
+      current: () => title === titleSeq,
+      get: () => seen,
+      set: (marks: Set<string>) => ((seen = marks), (earlier = [])),
+    };
     try {
-      await api.setWatched(items, on);
+      // Back to what is saved: a read that landed after this change knows it better than
+      // the screen before the change did.
+      await saveMarks(() => api.setWatched(items, on), ids, () => marks.savedBefore(rev, prev), screen);
     } catch (e) {
-      seen = prev;
-      earlier = [];
+      // Those marks went back to what is saved: a read still out may set them again.
+      marks.release(ids, rev);
       notify(errorText(e));
     }
   }
@@ -259,25 +314,66 @@
     );
   }
 
-  // The button flips at once and goes back if the call fails. Clicks while a call is out are
-  // ignored, so a double click can't send add and remove in a race.
-  let savingLibrary = false;
+  // The button flips at once and goes back if the save fails (lib/libraryButton.svelte.ts).
+  // While the library couldn't be read, a click asks again instead.
   async function toggleLibrary() {
-    if (!meta || savingLibrary) return;
-    savingLibrary = true;
-    const m = meta;
-    const next = !inLibrary;
-    inLibrary = next;
+    if (!meta) return;
     try {
-      await (next ? api.addToLibrary(m) : api.removeFromLibrary(m.id));
+      await library.press(meta);
     } catch (e) {
-      // Not if the page moved on to another title meanwhile.
-      if (meta?.id === m.id) inLibrary = !next;
-      notify(errorText(e));
-    } finally {
-      savingLibrary = false;
+      notify(errorTextOr(e, "library.saveFailed"));
     }
   }
+
+  let tmdbTrailers = $state<Trailers | null>(null);
+  const trailers = $derived(trailerList(tmdbTrailers, meta?.trailerStreams));
+  // The list as it was when the trailer opened: one arriving later doesn't swap what plays.
+  let playingTrailers = $state<Trailer[] | null>(null);
+
+  // Name, logo and synopsis in the app's language when official ones exist (display only:
+  // the library, progress and seen marks keep the add-on's name). The title waits a moment
+  // for the answer so the English logo doesn't flash first.
+  const loc = $derived(meta ? localized(meta) : null);
+  let locGaveUp = $state(false);
+  $effect(() => {
+    if (!meta) return;
+    request(meta);
+    locGaveUp = false;
+    const timer = setTimeout(() => (locGaveUp = true), HOLD_MS);
+    return () => clearTimeout(timer);
+  });
+  const holdTitle = $derived(loc === undefined && !locGaveUp);
+  const shownName = $derived(loc?.name ?? meta?.name ?? "");
+  // A translated title without a logo in that language is written out, not drawn in English.
+  const shownLogo = $derived(loc?.logo ?? (loc?.name ? null : meta?.logo));
+  const shownDesc = $derived(loc?.description ?? meta?.description);
+  // The trailer plays over the page, inside Tutio (YouTube's app is a button away in it).
+  function openTrailer() {
+    if (trailers.length) playingTrailers = [...trailers];
+  }
+
+  // "More like this": the same kind of title in its first genre a catalog can filter by,
+  // Cinemeta's popular list first. Loaded once; the row itself waits until it scrolls in.
+  const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
+  let browsable = $state<DiscoverCatalog[]>([]);
+  $effect(() => {
+    api.discoverCatalogs().then((l) => (browsable = l)).catch(() => {});
+  });
+  const similar = $derived.by(() => {
+    if (!meta) return null;
+    const m = meta;
+    const fits = browsable
+      .filter((c) => c.type === m.type && !c.genreRequired)
+      .sort((a, b) => Number(b.transportUrl === CINEMETA && b.id === "top") - Number(a.transportUrl === CINEMETA && a.id === "top"));
+    for (const g of m.genres) {
+      const c = fits.find((x) => x.genres.includes(g));
+      if (c) {
+        const q = new URLSearchParams({ type: c.type, catalog: `${c.transportUrl}|${c.id}`, genre: g });
+        return { catalog: c, genre: g, more: `/discover?${q}` };
+      }
+    }
+    return null;
+  });
 
   /** A plain web address that another player (VLC, mpv…) can open; torrents have none. */
   const webLink = (s: Stream) => (s.url && /^https?:\/\//i.test(s.url) ? s.url : null);
@@ -298,7 +394,7 @@
   }
 
   // Addon stream names often pack "Addon\nQuality" in one string; split them for layout.
-  const streamName = (s: Stream) => (s.name ?? (s.infoHash ? t("detail.torrent") : t("detail.link"))).split("\n");
+  const streamName = (s: Stream) => (s.name ?? (isTorrentStream(s) ? t("detail.torrent") : t("detail.link"))).split("\n");
   /** "S1 E5", or "Episode 5" when the add-on numbers no seasons. */
   const epCode = (v: Video) =>
     seasonless ? t("detail.episode", { n: v.episode ?? "" }) : t("detail.sourcesFor", { s: v.season ?? 0, e: v.episode ?? 0 });
@@ -335,10 +431,12 @@
 
       <div class="copy">
         <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
-        {#if meta.logo && !logoFailed}
-          <img class="logo" src={meta.logo} alt={meta.name} onerror={() => (logoFailed = true)} />
+        {#if holdTitle}
+          <div class="logo-ph" aria-hidden="true"></div>
+        {:else if shownLogo && !logoFailed}
+          <img class="logo" src={shownLogo} alt={shownName} onerror={() => (logoFailed = true)} />
         {:else}
-          <h1>{meta.name}</h1>
+          <h1>{shownName}</h1>
         {/if}
         <div class="facts">
           {#if meta.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{meta.imdbRating}</span>{/if}
@@ -347,10 +445,11 @@
           <span class="kind">{typeLabelOne(type)}</span>
         </div>
         {#if meta.genres.length}<p class="genres">{meta.genres.slice(0, 4).map((g) => genreLabel(g, locale())).join(", ")}</p>{/if}
-        {#if meta.description}<p class="desc">{meta.description}</p>{/if}
+        {#if shownDesc}<p class="desc">{shownDesc}</p>{/if}
         <div class="actions">
+          <div class="main-acts">
           {#if resumable}
-            <button class="btn primary" onclick={() => resumable && resume(resumable)}>
+            <button class="btn primary" onclick={() => resumable && !resume(resumable) && openManual()}>
               <Icon name="tplay" size={18} fill />
               {t("action.resume", { time: formatTime(resumable.positionSecs) })}
             </button>
@@ -365,16 +464,31 @@
               {t("action.watch")}
             {/if}
           </button>
-          <button class="btn glass" onclick={toggleLibrary} aria-pressed={inLibrary}>
-            <Icon name={inLibrary ? "check" : "plus"} size={18} />
-            {inLibrary ? t("action.inLibrary") : t("action.library")}
-          </button>
-          {#if !isSeries}
-            <button class="btn glass" onclick={() => toggleSeen(meta!.id, meta!.name)} aria-pressed={seen.has(meta.id)}>
-              <Icon name="check" size={18} />
-              {seen.has(meta.id) ? t("action.seen") : t("action.markSeen")}
+          </div>
+          <!-- Desktop: more pill buttons in the same line. Phone: icon-over-label tiles. -->
+          <div class="more-acts">
+            <button
+              class="btn glass"
+              onclick={toggleLibrary}
+              aria-pressed={library.saved ?? undefined}
+              disabled={library.saved === null && !library.failed}
+            >
+              <Icon name={library.saved ? "check" : "plus"} size={18} />
+              <span>{library.saved ? t("action.inLibrary") : t("action.library")}</span>
             </button>
-          {/if}
+            {#if !isSeries}
+              <button class="btn glass" onclick={() => toggleSeen(meta!.id, meta!.name)} aria-pressed={seen.has(meta.id)}>
+                <Icon name="check" size={18} />
+                <span>{seen.has(meta.id) ? t("action.seen") : t("action.markSeen")}</span>
+              </button>
+            {/if}
+            {#if trailers.length}
+              <button class="btn glass" onclick={openTrailer}>
+                <Icon name="film" size={18} />
+                <span>{t("detail.trailer")}</span>
+              </button>
+            {/if}
+          </div>
         </div>
         {#if meta.cast.length || meta.director.length}
           <dl class="credits">
@@ -466,7 +580,7 @@
                   {@const link = webLink(s)}
                   <div class="stream-row" class:copyable={!!link}>
                     <button class="stream" onclick={() => play(s, g.addonUrl, g.addon)}>
-                      <span class="s-icon"><Icon name={s.infoHash || s.url?.startsWith("magnet:") ? "bolt" : "tplay"} size={16} fill={!s.infoHash} /></span>
+                      <span class="s-icon"><Icon name={isTorrentStream(s) ? "bolt" : "tplay"} size={16} fill={!isTorrentStream(s)} /></span>
                       <span class="s-name">
                         <b>{name[0]}</b>
                         {#if name[1]}<span>{name.slice(1).join(" ")}</span>{/if}
@@ -496,7 +610,19 @@
         </div>
       </section>
     </div>
+
+    {#if similar}
+      {#key meta.id}
+        <div class="similar">
+          <CatalogRow catalog={similar.catalog} genre={similar.genre} title={t("detail.moreLike")} note="" more={similar.more} exclude={meta.id} />
+        </div>
+      {/key}
+    {/if}
   </article>
+{/if}
+
+{#if playingTrailers}
+  <TrailerPlayer trailers={playingTrailers} name={shownName} onclose={() => (playingTrailers = null)} />
 {/if}
 
 {#if toast}<div class="toast" role="status">{toast}</div>{/if}
@@ -591,6 +717,9 @@
     background: rgba(13, 16, 25, 0.5);
     backdrop-filter: blur(12px);
   }
+  .logo-ph {
+    height: 120px;
+  }
   .logo {
     max-width: min(460px, 100%);
     max-height: 160px;
@@ -647,6 +776,14 @@
   .actions .btn {
     height: 48px;
     padding: 0 26px;
+  }
+  .main-acts,
+  .more-acts {
+    display: contents;
+  }
+  .similar {
+    margin-top: -12px;
+    padding-bottom: 24px;
   }
   .credits {
     display: grid;
@@ -1078,18 +1215,56 @@
     line-clamp: 4;
   }
   :global(html.mobile) .actions {
-    flex-wrap: wrap;
-    gap: 10px;
+    flex-direction: column;
+    gap: 18px;
     margin-top: 20px;
   }
-  :global(html.mobile) .actions .btn {
-    height: 44px;
-    padding: 0 18px;
+  /* Play (and Resume) take the whole width, one under the other. */
+  :global(html.mobile) .main-acts {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
-  /* The main action takes the whole row; the rest share the next one. */
-  :global(html.mobile) .actions .btn:first-child {
-    flex: 1 0 100%;
+  :global(html.mobile) .main-acts .btn {
+    width: 100%;
+    height: 46px;
     justify-content: center;
+  }
+  /* The rest become a row of icon-over-label tiles, as in the streaming apps. */
+  :global(html.mobile) .more-acts {
+    display: flex;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  :global(html.mobile) .more-acts .btn {
+    flex: 0 1 96px;
+    flex-direction: column;
+    gap: 6px;
+    height: auto;
+    padding: 6px 4px;
+    border-radius: var(--radius-m);
+    background: none;
+    backdrop-filter: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--slate-2);
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
+  :global(html.mobile) .more-acts .btn :global(svg) {
+    width: 24px;
+    height: 24px;
+    color: var(--snow);
+  }
+  :global(html.mobile) .more-acts .btn[aria-pressed="true"] {
+    color: var(--snow);
+  }
+  :global(html.mobile) .more-acts .btn:active {
+    background: rgba(245, 245, 245, 0.1);
+  }
+  :global(html.mobile) .similar {
+    margin-top: 0;
   }
   :global(html.mobile) .below {
     gap: 28px;
@@ -1100,6 +1275,13 @@
   }
   :global(html.mobile) .auto-card {
     flex-wrap: wrap;
+  }
+  :global(html.mobile) .auto-card p {
+    flex: 1 1 calc(100% - 52px);
+  }
+  :global(html.mobile) .auto-card .btn.small {
+    flex: 1 0 100%;
+    height: 40px;
   }
   :global(html.mobile) .stream {
     grid-template-columns: 26px 1fr;

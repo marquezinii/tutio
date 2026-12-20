@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** The minisign text, whether given as is or base64-wrapped (Tauri's way). */
-function unwrap(text) {
+export function unwrap(text) {
   const t = text.trim();
   if (t.startsWith("untrusted comment:")) return t;
   return Buffer.from(t, "base64").toString("utf8").trim();
@@ -62,6 +62,16 @@ export function verifyMinisign(data, signatureText, publicKeyText) {
     throw new Error("trusted comment signature does not match");
   }
   return sig.trustedComment;
+}
+
+/**
+ * The `version:` field of a trusted comment as Tauri writes it
+ * (`timestamp:<unix>\tfile:<name>\tversion:<version>`), or null. The app's updater has
+ * `requireSignedVersion` on: it refuses an update whose feed announces another version.
+ */
+export function signedVersion(trustedComment) {
+  const field = trustedComment.split("\t").find((f) => f.startsWith("version:"));
+  return field ? field.slice("version:".length) : null;
 }
 
 /** The 32 raw Ed25519 bytes of a minisign public key (base64-wrapped or not). */

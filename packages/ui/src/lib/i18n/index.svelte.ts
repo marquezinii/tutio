@@ -82,6 +82,13 @@ export function errorText(e: unknown): string {
   return key && key in en ? t(key) : raw;
 }
 
+/** Like `errorText`, but an error with no known code reads as `fallback` instead of the
+ * backend's own words (English, technical): the same failure says the same thing everywhere. */
+export function errorTextOr(e: unknown, fallback: MessageKey): string {
+  const text = errorText(e);
+  return text === String(e) ? t(fallback) : text;
+}
+
 /**
  * How long ago `seconds` (Unix time) was, in the current language: "5 minutes ago",
  * "3 hours ago", "yesterday". Under a minute is "just now" (`sync.justNow`).

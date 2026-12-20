@@ -176,6 +176,58 @@ const MIGRATIONS: &[&str] = &[
     WHERE EXISTS (SELECT 1 FROM addons)
        OR EXISTS (SELECT 1 FROM settings WHERE key IN ('defaults.opensubtitles', 'welcome_done'));
 "#,
+    // v13: how each link played on this device lately (automatic source choice): one that just
+    // failed is tried after the others the next time. Local only, like `source_stats`; rows
+    // fade in days and old ones are dropped at startup.
+    r#"
+    CREATE TABLE link_stats (
+        link       TEXT PRIMARY KEY,
+        ok         REAL NOT NULL DEFAULT 0,
+        fail       REAL NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+    );
+"#,
+    // v14: repairs older versions could leave behind.
+    // - Profiles sharing a position (a backup restored before 2026-12-20 copied its positions
+    //   as they were): with no main profile recorded, the first in `position, uid` is the main
+    //   one, and older versions broke the tie by local id instead. Positions are numbered
+    //   again in the order those versions showed, so the main profile stays who it was. Only
+    //   on a device that never synced and records no main profile: elsewhere the account
+    //   names it, and local ids, which differ between devices, must not reorder the family.
+    // - Dates and positions a damaged or hand-edited backup pushed past the largest integer
+    //   became decimals with the next change, which can't be read back as dates.
+    r#"
+    CREATE TEMP TABLE profile_order AS
+        SELECT q.id,
+               (SELECT COUNT(*) FROM profiles p
+                 WHERE p.position < q.position OR (p.position = q.position AND p.id < q.id)) AS pos
+        FROM profiles q
+        WHERE (EXISTS (SELECT 1 FROM profiles a JOIN profiles b
+                         ON a.position = b.position AND a.id <> b.id)
+               OR EXISTS (SELECT 1 FROM profiles WHERE typeof(position) <> 'integer'))
+          AND NOT EXISTS (SELECT 1 FROM profiles WHERE in_cloud = 1)
+          AND NOT EXISTS (SELECT 1 FROM settings s JOIN profiles p ON p.uid = s.value
+                          WHERE s.key = 'account.owner');
+    UPDATE profiles SET
+        position = (SELECT pos FROM profile_order o WHERE o.id = profiles.id),
+        updated_at = MIN(MAX(CAST(updated_at AS INTEGER) + 1, CAST(strftime('%s','now') AS INTEGER)),
+                         253402300799),
+        dirty = 1
+    WHERE id IN (SELECT o.id FROM profile_order o JOIN profiles p ON p.id = o.id
+                 WHERE p.position IS NOT o.pos OR typeof(p.position) <> 'integer');
+    DROP TABLE profile_order;
+    UPDATE profiles   SET position   = CAST(MIN(MAX(position, 0), 1000) AS INTEGER) WHERE typeof(position) = 'real';
+
+    UPDATE profiles   SET created_at = CAST(MIN(MAX(created_at, 0), 253402300799) AS INTEGER) WHERE typeof(created_at) = 'real';
+    UPDATE profiles   SET updated_at = CAST(MIN(MAX(updated_at, 0), 253402300799) AS INTEGER) WHERE typeof(updated_at) = 'real';
+    UPDATE library    SET added_at   = CAST(MIN(MAX(added_at, 0), 253402300799) AS INTEGER) WHERE typeof(added_at) = 'real';
+    UPDATE library    SET updated_at = CAST(MIN(MAX(updated_at, 0), 253402300799) AS INTEGER) WHERE typeof(updated_at) = 'real';
+    UPDATE progress   SET updated_at = CAST(MIN(MAX(updated_at, 0), 253402300799) AS INTEGER) WHERE typeof(updated_at) = 'real';
+    UPDATE watched    SET marked_at  = CAST(MIN(MAX(marked_at, 0), 253402300799) AS INTEGER) WHERE typeof(marked_at) = 'real';
+    UPDATE tombstones SET deleted_at = CAST(MIN(MAX(deleted_at, 0), 253402300799) AS INTEGER) WHERE typeof(deleted_at) = 'real';
+    UPDATE addons     SET updated_at = CAST(MIN(MAX(updated_at, 0), 253402300799) AS INTEGER) WHERE typeof(updated_at) = 'real';
+    UPDATE settings   SET updated_at = CAST(MIN(MAX(updated_at, 0), 253402300799) AS INTEGER) WHERE typeof(updated_at) = 'real';
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).
@@ -447,4 +499,121 @@ mod tests {
         drop(s);
         std::fs::remove_dir_all(dir).ok();
     }
+
+    /// A restore before v14 left two profiles at position 0; older versions made the oldest
+    /// the main one. After the update it still is, whatever their uids.
+    #[test]
+    fn tied_profiles_keep_the_main_one_older_versions_showed() {
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 13);
+        conn.execute_batch(
+            "UPDATE profiles SET name = 'Ana', uid = 'ffff', dirty = 0 WHERE id = 1;
+             INSERT INTO profiles (name, uid, position, created_at, updated_at, dirty)
+             VALUES ('Bia', '0000', 0, 1, 1, 0), ('Caio', '5555', 1, 1, 1, 0);",
+        )
+        .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        assert_eq!(s.main_profile_id().unwrap(), Some(1));
+        let names: Vec<String> = s.profiles().unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["Ana", "Bia", "Caio"]);
+        let dirty: i64 = s
+            .conn
+            .query_row("SELECT SUM(dirty) FROM profiles", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(dirty, 2, "the two that moved go up again");
+    }
+
+    /// An overflowed position on a synced device is still made readable.
+    #[test]
+    fn a_synced_overflowed_position_is_clamped() {
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 13);
+        conn.execute_batch("UPDATE profiles SET in_cloud = 1, position = 9.3e18;")
+            .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        assert_eq!(s.profiles().unwrap()[0].position, 1000);
+    }
+
+    /// A synced household's order belongs to the account: local ids differ between devices.
+    #[test]
+    fn tied_profiles_of_a_synced_household_are_left_alone() {
+        for setup in [
+            "UPDATE profiles SET in_cloud = 1;",
+            "INSERT INTO settings (key, value) VALUES ('account.owner', 'ffff');",
+        ] {
+            let conn = Connection::open_in_memory().unwrap();
+            at_version(&conn, 13);
+            conn.execute_batch(
+                "UPDATE profiles SET name = 'Ana', uid = 'ffff', dirty = 0, updated_at = 5;
+                 INSERT INTO profiles (name, uid, position, created_at, updated_at, dirty)
+                 VALUES ('Bia', '0000', 0, 1, 5, 0);",
+            )
+            .unwrap();
+            conn.execute_batch(setup).unwrap();
+            let s = Store::init(conn, None).unwrap();
+            let rows: Vec<(i64, i64, i64)> = s
+                .conn
+                .prepare("SELECT position, updated_at, dirty FROM profiles ORDER BY id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(rows, [(0, 5, 0), (0, 5, 0)], "{setup}");
+        }
+    }
+
+    #[test]
+    fn untied_profiles_are_left_alone() {
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 13);
+        conn.execute_batch(
+            "UPDATE profiles SET dirty = 0, position = 4;
+             INSERT INTO profiles (name, position, created_at, updated_at, dirty)
+             VALUES ('Bia', 2, 1, 7, 0);",
+        )
+        .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        let rows: Vec<(i64, i64, i64)> = s
+            .conn
+            .prepare("SELECT position, updated_at, dirty FROM profiles ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(rows[1], (2, 7, 0));
+        assert_eq!((rows[0].0, rows[0].2), (4, 0));
+    }
+
+    /// Dates an older version pushed past the largest integer were stored as decimals.
+    #[test]
+    fn overflowed_dates_and_positions_are_repaired() {
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 13);
+        conn.execute_batch(
+            "UPDATE profiles SET position = 9.3e18, updated_at = 9.3e18;
+             INSERT INTO library (profile_id, meta_id, meta_type, name, added_at, updated_at)
+             VALUES (1, 'tt1', 'movie', 'One', 9.3e18, 9.3e18);",
+        )
+        .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        let (pos, at): (i64, i64) = s
+            .conn
+            .query_row("SELECT position, updated_at FROM profiles", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((pos, at), (0, LATEST));
+        let (added, updated): (i64, i64) = s
+            .conn
+            .query_row("SELECT added_at, updated_at FROM library", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((added, updated), (LATEST, LATEST));
+        assert_eq!(s.library(P).unwrap().len(), 1);
+    }
+
+    const LATEST: i64 = 253_402_300_799;
 }
