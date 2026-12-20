@@ -171,6 +171,12 @@
   function edit(p: Profile | null) {
     editing = p ? p.id : 0;
   }
+
+  // Saving, deleting or cancelling removes the button pressed: focus goes back to the heading.
+  function editorClosed() {
+    editing = null;
+    tick().then(() => heading?.focus());
+  }
 </script>
 
 <div
@@ -274,7 +280,7 @@
                   profile={editingProfile ?? null}
                   tile={48}
                   canDelete={!!editingProfile && session.profiles.length > 1 && mayDeleteProfile(access, editingProfile.id, session.active)}
-                  onclose={() => (editing = null)}
+                  onclose={editorClosed}
                 />
               {/key}
             {/if}

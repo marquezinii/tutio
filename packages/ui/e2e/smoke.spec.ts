@@ -341,6 +341,8 @@ test("the first launch guides through add-ons, profiles and the account, then la
   await guide.getByRole("radio", { name: "Avatar 5", exact: true }).click();
   await guide.getByRole("button", { name: "Create profile" }).click();
   await expect(guide.getByRole("button", { name: "Change Ana" })).toBeVisible();
+  // The editor's buttons are gone: focus stays in the guide, on its heading.
+  await expect(guide.getByRole("heading", { name: "Who watches?" })).toBeFocused();
   await guide.getByRole("button", { name: "Next" }).click();
 
   // The account, by its emailed code (the mock's is 123456). The family's own choices are on the
