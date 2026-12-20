@@ -94,7 +94,9 @@
     menu = null;
     swallowClick = true;
   }
-  function onSurfaceClick() {
+  function onSurfaceClick(e: MouseEvent) {
+    // A button in the middle (choose another source) is not a click on the picture.
+    if ((e.target as Element | null)?.closest?.("button")) return;
     if (swallowClick) {
       swallowClick = false;
       return;
@@ -403,9 +405,13 @@
   // The window stays opaque until mpv has drawn a frame, so nothing behind the app shows
   // through while a stream is still connecting.
   let videoVisible = $state(false);
-  // The playback controls appear with the first picture: before it (and on the error screen)
-  // there is nothing to pause, seek or switch yet.
-  const controls = $derived(videoVisible && status !== "error");
+  // The playback controls appear with the first picture: before it, on the error screen and
+  // while another link is being tried (one dropped mid-film) there is nothing to pause or seek.
+  const controls = $derived(videoVisible && status !== "error" && status !== "opening");
+  // A menu goes with the controls it hangs from (it would come back by itself, and keep them up).
+  $effect(() => {
+    if (!controls) menu = null;
+  });
   function showVideo() {
     pictureArrived();
     if (status !== "error") status = "playing";
@@ -1037,7 +1043,7 @@
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div class="center" onclick={onSurfaceClick}>
       {#if status === "error"}
-        <div class="notice" role="alert">
+        <div class="notice" class:over={videoVisible} role="alert">
           <span class="notice-icon"><Icon name="info" size={26} /></span>
           <p>{message}</p>
           <div class="err-actions">
@@ -1050,8 +1056,8 @@
             <button class="btn" onclick={exit}>{t("common.back")}</button>
           </div>
         </div>
-      {:else if !videoVisible}
-        <div class="notice">
+      {:else if !videoVisible || status === "opening"}
+        <div class="notice" class:over={videoVisible}>
           <span class="spinner" aria-hidden="true"></span>
           <p role="status">{message}</p>
           {#if peers}<p class="stats">{peers}</p>{/if}
@@ -1107,7 +1113,6 @@
                 class="ctl"
                 onclick={() => command("cycle", "mute")}
                 aria-label={muted ? t("player.unmute") : t("player.mute")}
-                aria-pressed={muted}
                 data-tip={muted ? t("player.unmute") : t("player.mute")}
               >
                 <Icon name={muted || volume === 0 ? "mute" : "volume"} />
@@ -1413,6 +1418,14 @@
     max-width: 520px;
     text-align: center;
     text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+  }
+  /* Over the film's last frame (a link dropped mid-film) instead of the blurred artwork. */
+  .notice.over {
+    padding: 22px 26px;
+    border-radius: var(--radius-l);
+    background: var(--glass);
+    backdrop-filter: blur(16px);
+    text-shadow: none;
   }
   .notice p {
     margin: 0;

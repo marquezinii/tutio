@@ -74,6 +74,13 @@ function started() {
   clock = setInterval(tick, 1000);
 }
 
+/** The link playing drops, as a dead stream would: `tutioMock.fail()` in the browser console. */
+export function mockFail() {
+  mockStop();
+  emit({ type: "endFile", reason: "error", error: "connection lost (mock)" });
+}
+(globalThis as { tutioMock?: unknown }).tutioMock = { fail: mockFail };
+
 export function mockStop() {
   clearInterval(clock);
   clock = undefined;

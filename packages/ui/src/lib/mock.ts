@@ -127,11 +127,18 @@ const handlers: Handlers = {
   },
   app_ready: () => {},
   start_error: () => null,
-  // One silent "link", played by the stand-in player (`mockPlayer.ts`).
+  // Two silent "links", played by the stand-in player (`mockPlayer.ts`): the second is there
+  // for the failover (`mockFail()` from the console drops the one playing).
   auto_sources: ({ exclude }) =>
-    (exclude ?? []).length
-      ? []
-      : [{ stream: { url: "https://example.invalid/preview.mkv", name: "Preview\n1080p", sources: [], subtitles: [], behaviorHints: { notWebReady: false } }, addonUrl: "mock://preview", addonName: "Preview", score: 1, resolution: 1080 }],
+    [1080, 720]
+      .map((res) => ({
+        stream: { url: `https://example.invalid/preview-${res}.mkv`, name: `Preview\n${res}p`, sources: [], subtitles: [], behaviorHints: { notWebReady: false } },
+        addonUrl: "mock://preview",
+        addonName: "Preview",
+        score: 1,
+        resolution: res,
+      }))
+      .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`))),
   prefetch_sources: () => 0,
   source_report: () => {},
   source_stats_clear: () => {},

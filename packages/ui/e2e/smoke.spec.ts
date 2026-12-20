@@ -115,6 +115,17 @@ test("the player plays, and its audio and subtitles menu works without pausing",
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
 });
 
+test("a link that drops mid-film is replaced, and the player says so", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await page.evaluate(() => (window as unknown as { tutioMock: { fail: () => void } }).tutioMock.fail());
+  await expect(page.getByRole("status").filter({ hasText: "Trying another" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect(page.getByText("Preview · 720p")).toBeVisible();
+});
+
 test("a title's library button adds it once the library has answered", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();
