@@ -1,0 +1,367 @@
+<script lang="ts">
+  import { api } from "$lib/api";
+  import { errorText, t, tn } from "$lib/i18n/index.svelte";
+  import Icon from "./Icon.svelte";
+  import { loadProfiles } from "$lib/session.svelte";
+  import type { ImportPreview, ImportReport } from "$lib/types";
+
+  /**
+   * Bringing data over from Nuvio or Stremio (J-4): the Import page, and step 1 of the
+   * first-launch guide. `oncontinue`: what the button after a finished import does (the page
+   * leaves it out: the button goes home).
+   */
+  let { oncontinue }: { oncontinue?: () => void } = $props();
+
+  let source = $state<"nuvio" | "stremio">("nuvio");
+  let nuvio = $state<ImportPreview[] | null | undefined>(undefined);
+  let separate = $state(true);
+  let email = $state("");
+  let password = $state("");
+  let authKey = $state("");
+  let useKey = $state(false);
+  let busy = $state(false);
+  let error = $state<string | null>(null);
+  let report = $state<ImportReport | null>(null);
+
+  $effect(() => {
+    api
+      .importOrigins()
+      .then((s) => {
+        nuvio = s.nuvio;
+        if (!s.nuvio) source = "stremio";
+      })
+      .catch(() => (nuvio = null));
+  });
+
+  const totals = $derived(
+    (nuvio ?? []).reduce(
+      (sum, p) => ({ progress: sum.progress + p.progress, watched: sum.watched + p.watched, library: sum.library + p.library }),
+      { progress: 0, watched: 0, library: 0 },
+    ),
+  );
+  const addonCount = $derived(Math.max(0, ...(nuvio ?? []).map((p) => p.addons)));
+
+  async function run() {
+    busy = true;
+    error = null;
+    report = null;
+    try {
+      report =
+        source === "nuvio"
+          ? await api.importNuvio(separate)
+          : await api.importStremio(useKey ? { authKey } : { email, password });
+      password = "";
+      await loadProfiles();
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  const canRun = $derived.by(() => {
+    if (busy) return false;
+    if (source === "nuvio") return !!nuvio?.length;
+    if (useKey) return authKey.trim().length > 8;
+    return email.includes("@") && password.length > 0;
+  });
+</script>
+
+<div class="imp">
+  <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
+  <div class="origins" role="group" aria-label={t("import.source")}>
+    <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
+      <span class="src-name">Nuvio</span>
+      <span class="src-note">
+        {#if nuvio === undefined}{t("import.searching")}{:else if nuvio}{t("import.nuvioFound")}{:else}{t("import.nuvioMissing")}{/if}
+      </span>
+    </button>
+    <button aria-pressed={source === "stremio"} class:active={source === "stremio"} onclick={() => (source = "stremio")}>
+      <span class="src-name">Stremio</span>
+      <span class="src-note">{t("import.stremioNote")}</span>
+    </button>
+  </div>
+
+  <section class="panel">
+    {#if source === "nuvio"}
+      {#if nuvio}
+        <h2>{t("import.whatComes")}</h2>
+        <ul class="stats">
+          <li><b>{addonCount}</b><span>{t("import.addons")}</span></li>
+          <li><b>{totals.progress}</b><span>{t("import.inProgress")}</span></li>
+          <li><b>{totals.watched}</b><span>{t("import.seen")}</span></li>
+          <li><b>{totals.library}</b><span>{t("import.inLibrary")}</span></li>
+        </ul>
+        <div class="people">
+          {#each nuvio as p, i (`${p.name}:${i}`)}
+            <span class="person">{p.name}</span>
+          {/each}
+        </div>
+        {#if nuvio.length > 1}
+          <fieldset>
+            <legend>{t("import.nuvioProfiles")}</legend>
+            <label class="opt">
+              <input type="radio" bind:group={separate} value={true} />
+              <span><b>{t("import.keepSeparate")}</b><small>{t("import.keepSeparateText")}</small></span>
+            </label>
+            <label class="opt">
+              <input type="radio" bind:group={separate} value={false} />
+              <span><b>{t("import.merge")}</b><small>{t("import.mergeText")}</small></span>
+            </label>
+          </fieldset>
+        {/if}
+        <p class="fine muted">{t("import.nuvioNote")}</p>
+      {:else if nuvio === null}
+        <h2>{t("import.nuvioNotFound")}</h2>
+        <p class="muted">{t("import.nuvioNotFoundText")}</p>
+      {/if}
+    {:else}
+      <h2>{t("import.stremioTitle")}</h2>
+      <p class="muted small">{t("import.stremioText")}</p>
+      {#if !useKey}
+        <label class="field-label" for="st-email">{t("import.email")}</label>
+        <input id="st-email" class="field" type="email" autocomplete="username" bind:value={email} placeholder={t("import.emailPlaceholder")} />
+        <label class="field-label" for="st-pass">{t("import.password")}</label>
+        <input id="st-pass" class="field" type="password" autocomplete="current-password" bind:value={password} />
+      {:else}
+        <label class="field-label" for="st-key">{t("import.authKey")}</label>
+        <input id="st-key" class="field mono" bind:value={authKey} placeholder={t("import.authKeyPlaceholder")} />
+        <p class="fine muted">
+          {t("import.authKeyHelp")} <code>JSON.parse(localStorage.profile).auth.key</code>
+        </p>
+      {/if}
+      <button class="link" onclick={() => (useKey = !useKey)}>
+        {useKey ? t("import.useEmail") : t("import.useKey")}
+      </button>
+    {/if}
+
+    {#if error}<p class="err" role="alert">{error}</p>{/if}
+
+    <div class="go">
+      <button class="btn primary" disabled={!canRun} onclick={run}>
+        {#if busy}<span class="spin" aria-hidden="true"></span>{t("import.running")}{:else}<Icon name="check" size={18} />{t("import.run")}{/if}
+      </button>
+    </div>
+  </section>
+
+  {#if report}
+    <section class="panel done" role="status">
+      <h2>{t("import.done")}</h2>
+      <ul class="lines">
+        {#each report.profiles as p, i (`${p.name}:${i}`)}
+          <li>
+            <b>{p.name}</b>
+            <span>{t("import.profileLine", { progress: p.progress, seen: p.watched, library: p.library })}</span>
+          </li>
+        {/each}
+        <li><b>{t("nav.addons")}</b><span>{t("import.addonsLine", { n: report.addonsAdded })}</span></li>
+      </ul>
+      {#if report.addonsFailed.length}
+        <p class="muted small">
+          {tn("import.addonsFailed", report.addonsFailed.length, { list: report.addonsFailed.join(", ") })}
+        </p>
+      {/if}
+      {#if oncontinue}
+        <button class="btn primary" onclick={oncontinue}>{t("onboarding.next")}</button>
+      {:else}
+        <a class="btn primary" href="/">{t("import.goHome")}</a>
+      {/if}
+    </section>
+  {/if}
+</div>
+
+<style>
+  .origins {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .origins button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 18px 20px;
+    border-radius: var(--radius-l);
+    background: var(--ink-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+    text-align: left;
+    transition:
+      background var(--t-fast),
+      box-shadow var(--t-fast);
+  }
+  .origins button:hover {
+    background: var(--ink-3);
+  }
+  .origins button.active {
+    background: var(--ink-3);
+    box-shadow: inset 0 0 0 2px var(--snow);
+  }
+  .src-name {
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 650;
+  }
+  .src-note {
+    font-size: 13px;
+    color: var(--slate-2);
+  }
+  .panel {
+    padding: 24px;
+    border-radius: var(--radius-l);
+    background: var(--ink-2);
+    margin-bottom: 14px;
+  }
+  .panel h2 {
+    font-size: 20px;
+    margin-bottom: 14px;
+  }
+  .stats {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .stats li {
+    display: flex;
+    flex-direction: column;
+    padding: 14px 16px;
+    border-radius: var(--radius-m);
+    background: var(--ink-3);
+  }
+  .stats b {
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .stats span {
+    font-size: 13px;
+    color: var(--slate-2);
+  }
+  .people {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .person {
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: var(--ink-4);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  fieldset {
+    border: 0;
+    padding: 0;
+    margin: 20px 0 0;
+    display: grid;
+    gap: 8px;
+  }
+  legend {
+    font-weight: 650;
+    margin-bottom: 8px;
+  }
+  .opt {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 12px 14px;
+    border-radius: var(--radius-m);
+    background: var(--ink-3);
+    cursor: pointer;
+  }
+  .opt input {
+    margin-top: 4px;
+    accent-color: var(--snow);
+  }
+  .opt span {
+    display: flex;
+    flex-direction: column;
+  }
+  .opt small {
+    color: var(--slate-2);
+    font-size: 13px;
+  }
+  .fine {
+    font-size: 12.5px;
+    margin: 16px 0 0;
+  }
+  .small {
+    font-size: 13.5px;
+    margin: -6px 0 16px;
+  }
+  .field-label {
+    display: block;
+    margin: 12px 0 6px;
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--slate-2);
+  }
+  .panel .field {
+    width: min(420px, 100%);
+  }
+  .mono {
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  code {
+    background: var(--ink-3);
+    padding: 1px 6px;
+    border-radius: 6px;
+    user-select: text;
+  }
+  .link {
+    display: block;
+    margin-top: 14px;
+    color: var(--slate-2);
+    font-size: 13.5px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    color: var(--snow);
+  }
+  .err {
+    color: var(--danger);
+    margin: 16px 0 0;
+  }
+  .go {
+    margin-top: 22px;
+  }
+  .spin {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid rgba(13, 16, 25, 0.25);
+    border-top-color: var(--ink);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .lines {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 18px;
+    display: grid;
+    gap: 6px;
+  }
+  .lines li {
+    display: flex;
+    gap: 12px;
+  }
+  .lines span {
+    color: var(--slate-2);
+  }
+  @media (max-width: 760px) {
+    .stats {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+</style>

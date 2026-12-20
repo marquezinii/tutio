@@ -19,6 +19,8 @@ let addons: Promise<Addon[]> | null = null;
 // The add-on behind the stand-in links (`auto_sources`): a returning user (`?seed`) has one
 // that gives videos; a first launch (no seed, or `?seed&nosource`) has only Cinemeta.
 let withSources = false;
+// As the backend reads a manifest (tutio-core types.rs): hints it leaves out are all off.
+const NO_HINTS = { adult: false, p2p: false, configurable: false };
 const PREVIEW: Addon = {
   transportUrl: "mock://preview",
   enabled: true,
@@ -29,24 +31,29 @@ const PREVIEW: Addon = {
     types: ["movie", "series"],
     catalogs: [],
     resources: ["stream"],
-    behaviorHints: { adult: false, p2p: false, configurable: false },
+    behaviorHints: NO_HINTS,
   },
 };
 const loadAddons = () =>
   (addons ??= get<Manifest>(CINEMETA).then((manifest) => [
-    { transportUrl: CINEMETA, manifest, enabled: true },
+    { transportUrl: CINEMETA, manifest: { ...manifest, behaviorHints: { ...NO_HINTS, ...manifest.behaviorHints } }, enabled: true },
     ...(withSources ? [PREVIEW] : []),
   ]));
 
 const library = new Map<string, LibraryItem>();
 const watched = new Set<string>();
 const settings = new Map<string, string>();
-let profiles: Profile[] = [
-  { id: 1, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0 },
-  { id: 2, uid: "b", name: "Ana", color: "#C88CB4", avatar: "a14", position: 1 },
-  { id: 3, uid: "c", name: "Clarissa", color: "#D4A65A", avatar: "a29", position: 2 },
-  { id: 4, uid: "d", name: "Nilson", color: "#6FB7B7", avatar: null, position: 3 },
-];
+// `?fresh` in the first address: a real first launch, with only the profile the database seeds
+// (renamed in the person's language by the layout) and no language saved yet.
+const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
+let profiles: Profile[] = fresh
+  ? [{ id: 1, uid: "a", name: "Principal", color: "#8CA0C8", avatar: null, position: 0 }]
+  : [
+      { id: 1, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0 },
+      { id: 2, uid: "b", name: "Ana", color: "#C88CB4", avatar: "a14", position: 1 },
+      { id: 3, uid: "c", name: "Clarissa", color: "#D4A65A", avatar: "a29", position: 2 },
+      { id: 4, uid: "d", name: "Nilson", color: "#6FB7B7", avatar: null, position: 3 },
+    ];
 let active = 1;
 const progress = new Map<string, Progress>();
 

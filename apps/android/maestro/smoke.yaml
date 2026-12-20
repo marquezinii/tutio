@@ -7,14 +7,14 @@ appId: app.tutio.android
 - launchApp:
     stopApp: true
 - extendedWaitUntil:
-    visible: "Who's watching\\?|Home|Get started"
+    visible: "Who's watching\\?|Home|Skip setup"
     timeout: 20000
-# A fresh install (or cleared data) opens on the welcome screen.
+# A fresh install (or cleared data) opens on the guided setup: skip it.
 - runFlow:
     when:
-      visible: "Get started"
+      visible: "Skip setup"
     commands:
-      - tapOn: "Get started"
+      - tapOn: "Skip setup"
 # Several profiles: pick the first one.
 - runFlow:
     when:

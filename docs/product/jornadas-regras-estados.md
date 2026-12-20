@@ -17,11 +17,22 @@ a regra aqui no mesmo commit. Caminhos curtos: `core` = `crates/tutio-core/src`,
 
 O caminho que decide se o app fica. Momento "aha": **o primeiro vídeo toca sem escolher fonte**.
 
-1. **Boas-vindas** (`ui/lib/components/Welcome.svelte`, só na primeira abertura, E-1): criar
-   conta, entrar, continuar sem conta, ou "Já usa o Nuvio ou o Stremio? Trazer meus dados".
-   Nada é obrigatório; a conta pode vir depois em Ajustes.
-2. **Idioma e perfil** são automáticos: o idioma segue o sistema (R-SET-1) e o perfil inicial
+1. **Idioma e perfil** são automáticos: o idioma segue o sistema (R-SET-1) e o perfil inicial
    ganha um nome no idioma da pessoa e um avatar sorteado (R-PROF-5).
+2. **Configuração guiada** (`ui/lib/components/Welcome.svelte`, só na primeira abertura, E-1;
+   reaberta em Ajustes › Perfis › "Configurar de novo"). No máximo três passos, cada um pode ser
+   pulado ("Próximo"), e "Pular configuração" leva à home a qualquer momento (R-SET-5):
+   1. **Traga seus addons**: importar do Stremio ou do Nuvio ali mesmo (o mesmo painel da página
+      Importar, J-4), "Adicionar um addon" (Addons abre quando a configuração termina, para
+      colar o endereço), entrar numa conta que já existe, ou restaurar um backup.
+   2. **Quem assiste?**: os perfis com retrato, criados e editados com o mesmo editor de Ajustes
+      (R-PROF-1, R-PROF-5).
+   3. **A família em todo aparelho**: o que o sync faz, criar conta ou entrar (R-SYNC-2), e uma
+      linha dizendo que PINs, perfis infantis e a trava dos addons ficam na conta em
+      tutio.online (link para `https://tutio.online/account`, abre no navegador).
+
+   No fim, a home; ou Addons, se a pessoa escolheu "Adicionar um addon". Quem entrou numa conta
+   durante a configuração e ficou com mais de um perfil vê "Quem está assistindo?" (R-PROF-4).
 3. **Home cheia de capas**: o Cinemeta e o OpenSubtitles se instalam sozinhos em segundo plano
    (R-ADD-1). Nenhum dos dois dá vídeo.
 4. **Aviso "Ainda não dá para assistir"** (R-ADD-6) com **Importar** e **Addons**.
@@ -67,8 +78,8 @@ Becos sem saída conhecidos e o que cada um mostra:
 
 ### J-4. Quem vem do Stremio ou do Nuvio
 
-1. Boas-vindas › "Trazer meus dados", ou Addons › "Usava outro app? Importe seus addons.", ou o
-   aviso da home.
+1. Configuração guiada, passo 1 › "Importar do Stremio ou do Nuvio", ou Addons › "Usava outro
+   app? Importe seus addons.", ou o aviso da home.
 2. **Nuvio**: lê os arquivos locais, sem login nem rede. **Stremio**: entra na conta uma vez, só
    para ler add-ons e biblioteca; a senha não fica guardada (R-IMP-1).
 3. Resumo antes de confirmar; a importação **soma** ao que já existe, nunca apaga (R-IMP-2).
@@ -99,7 +110,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-PROF-3 | O **perfil principal** é o escolhido pela conta; sem escolha, o primeiro da lista (menor posição, depois o `uid`: o mesmo desempate em todo aparelho, na lista da tela e no primeiro registro da conta, para o principal não trocar no primeiro sync; bancos de versões antigas com posições empatadas são renumerados uma vez pela ordem que elas mostravam, a do id local, para o principal não trocar com a atualização). Ele **não pode ser apagado** neste aparelho, por nenhum comando. Uma exclusão que chega pelo sync (de um aparelho de versão antiga) passa, e o primeiro da lista vira o principal. O último perfil restante também não | `core/store/household.rs` `main_profile_id`, `PROFILE_ORDER`; `core/store/migrations.rs` v14; `core/store/profiles.rs` `delete_profile`; `core/sync/mod.rs` `settle_main_profile` |
 | R-PROF-4 | "Quem está assistindo?" aparece uma vez por abertura, só com mais de um perfil. Um perfil sozinho já conta como escolhido (criar o segundo no meio da sessão não expulsa ninguém) | `ui/lib/session.svelte.ts` `loadProfiles`, `markChosen`; `ui/routes/+layout.svelte` `showGate` |
 | R-PROF-5 | O perfil inicial ganha um nome no idioma da pessoa na primeira abertura; sem avatar escolhido, um avatar é sorteado entre os retratos do projeto (a pessoa também pode escolher a inicial do nome sobre a cor) | `ui/routes/+layout.svelte` `nameDefaultProfile`; `ui/lib/avatars.ts` `profileAvatar` |
-| R-PROF-6 | Só o perfil principal edita o perfil principal, muda as configurações da conta (a trava, quem é o principal) e **apaga a conta da casa**. Sair da conta continua livre: afeta só este aparelho. Com a trava ligada, só ele apaga o perfil de outra pessoa (cada um ainda pode apagar o próprio). A tela só oferece o que essas regras permitem. A chave da trava aparece para o principal mesmo com um perfil só, para a família ser montada já travada | `core/store/household.rs` `may_edit_profile`, `check_profile_delete`, `may_manage_account`; `shell/commands/settings.rs`; `shell/commands/sync.rs` `sync_delete_account`; `ui/routes/settings/+page.svelte` `mayEdit`, `mayDelete`; `ui/lib/components/SyncSection.svelte` |
+| R-PROF-6 | Só o perfil principal edita o perfil principal, muda as configurações da conta (a trava, quem é o principal) e **apaga a conta da casa**. Sair da conta continua livre: afeta só este aparelho. Com a trava ligada, só ele apaga o perfil de outra pessoa (cada um ainda pode apagar o próprio). A tela só oferece o que essas regras permitem. A chave da trava aparece para o principal mesmo com um perfil só, para a família ser montada já travada | `core/store/household.rs` `may_edit_profile`, `check_profile_delete`, `may_manage_account`; `shell/commands/settings.rs`; `shell/commands/sync.rs` `sync_delete_account`; `ui/lib/household.ts` `mayEditProfile`, `mayDeleteProfile` (Ajustes e a configuração guiada); `ui/lib/components/SyncSection.svelte` |
 | R-PROF-7 | A trava protege **os add-ons e o perfil principal**, não a lista de perfis: qualquer perfil cria um perfil novo (é como a família cresce) | `shell/commands/profiles.rs` `profile_create` |
 | R-PROF-8 | Nome obrigatório, sem espaços nas pontas. Ao digitar, até **24** caracteres (cabe no cartão de perfil). Nomes que chegam por importação podem ser maiores, até **48**, o limite da nuvem: o núcleo corta aí ao criar e ao editar, para o nome não ficar diferente entre os aparelhos (um nome longo salvo antes de 2026-12-20 só é cortado quando alguém o edita). "Mesmo nome" (sync, importação) não conta espaços nas pontas nem maiúsculas, acentos inclusive | `core/store/household.rs` `profile_name`, `same_profile_name`; `ui/routes/settings/+page.svelte`; `scripts/model.test.mjs` |
 
@@ -174,6 +185,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-SET-2 | Trailers do TMDB só são pedidos com a configuração ligada; nomes e sinopses traduzidos só existem em builds com o token do TMDB (sem ele, fica o texto do add-on) | `ui/routes/detail/[type]/[id]/+page.svelte` (só pede com `ui.localizedArt`); `core/tmdb.rs`; `shell/commands/localize.rs` |
 | R-SET-3 | Exportar/restaurar em JSON **soma** ao que existe. Nunca entram no arquivo: a sessão da conta, o perfil ativo, as escolhas de legenda de cada perfil (usam ids deste aparelho) e o perfil principal (aponta para um `uid`, que o arquivo não leva). Num aparelho novo, o principal restaurado é o primeiro da lista do arquivo, como já era no aparelho de origem (a tela não escolhe outro) | `core/keys.rs` `travels_in_backup`; `shell/commands/backup.rs` `restorable_setting` |
 | R-SET-4 | Fileiras da Home: cada tipo de fileira tem o seu interruptor (Continuar, biblioteca, Top 10, lançamentos, gêneros) e cada lista dos add-ons o seu. Uma lista escondida não dá fileira nenhuma: sem a "Popular" de filmes não há Top 10 de filmes nem fileiras de gênero de filmes, que são essa mesma lista por gênero. Os lançamentos vêm de outra lista e só seguem o interruptor deles | `ui/lib/homeRows.ts` `buildRows`; `ui/routes/settings/+page.svelte` |
+| R-SET-5 | **Configuração guiada**: só na primeira abertura do aparelho (a mesma regra de antes, E-1; o espectador nunca a vê sem pedir) e de novo por Ajustes › Perfis. Três passos no máximo, todos puláveis, sem beco sem saída. O que já está feito vira confirmação rápida e o passo sem nada a fazer some: algo já toca → o passo 1 confirma; mais de um perfil → o passo 2 confirma; já conectado → o passo 3 confirma; sem servidor de conta e sem conta → não há passo 3. Os passos são recalculados depois de cada ação (entrar, importar, restaurar) e quando addons ou o sync chegam; avançar é sempre um toque da pessoa. Terminar ou pular grava `welcome_done` | `ui/lib/onboardingSteps.ts` `setupSteps`, `settle`, `neighbour`; `ui/lib/components/Welcome.svelte` `replan`, `finish`; `ui/lib/onboarding.svelte.ts` |
 | R-UPD-1 | A primeira verificação de atualização espera 45 s; depois, a cada **6 h** pelo relógio de parede, só em primeiro plano. Falhou: tenta de novo em 15 min, dobrando até 6 h | `shell/update.rs` `FIRST_CHECK`, `RECHECK`, `RETRY` |
 | R-UPD-2 | A atualização baixa e é verificada (assinatura) em segundo plano e instala quando ninguém está usando: no desktop ao fechar, no Android ao ir para o fundo. Nunca no meio de um vídeo | `shell/update.rs` |
 | R-UPD-3 | Só quando o Android não deixa instalar sozinho o app avisa: notificação ao sair e, depois de alguns dias, um aviso na home | `shell/update.rs`; `ui/lib/updater.svelte.ts` |
@@ -186,17 +198,19 @@ Becos sem saída conhecidos e o que cada um mostra:
 iniciando ──falha ao abrir o banco──► erro de início (tela com o motivo)
     │
     ▼
-idioma pronto ──welcome_done ausente e sem conta──► Boas-vindas
-    │  (welcome_done ilegível conta como visto: nunca força as boas-vindas em quem já usa)
-    │                                                │ criar conta / entrar / sem conta / importar
-    │◄──────────────────────── grava welcome_done ◄──┘
+idioma pronto ──welcome_done ausente e sem conta──► Configuração guiada (R-SET-5)
+    │  (welcome_done ilegível conta como visto:          │ addons → perfis → conta,
+    │   nunca força a configuração em quem já usa)      │ cada passo pulável
+    │◄──────────── grava welcome_done (pronto ou pular) ◄┘
     ▼
 mais de um perfil e nenhum escolhido? ──sim──► Quem está assistindo? ──► escolhido
     │ não                                                                  │
     ▼◄─────────────────────────────────────────────────────────────────────┘
 páginas (recarregam ao trocar de perfil)
 ```
-Onde: `ui/routes/+layout.svelte` (`checkWelcome`, `showGate`), `ui/lib/components/Welcome.svelte`.
+Onde: `ui/routes/+layout.svelte` (`checkWelcome`, `showGate`), `ui/lib/onboarding.svelte.ts`,
+`ui/lib/components/Welcome.svelte`. Ajustes › Perfis reabre a configuração (`openOnboarding`) sem
+mudar nada guardado; reaberta, Esc a fecha.
 
 ### E-2. Home
 
