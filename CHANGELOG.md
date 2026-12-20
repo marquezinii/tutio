@@ -193,6 +193,8 @@ release is published; each GitHub release also lists every commit.
   supporters only ever get cosmetic extras.
 
 ### Fixes
+- The emails with a sign-up or password code, and the app's message after sending one, now say
+  the code lasts 15 minutes, as it does, instead of an hour.
 - A tap that fails no longer pretends it worked: removing a title from Continue watching, the
   language, Settings switches, the player's volume, speed and tracks, and the Library button on
   the home page say so and go back. Clearing Continue watching no longer reports a thousand
