@@ -1000,7 +1000,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   // The small window was closed (or the app left some other way): pause as on leaving. Nothing
   // to do when onPause already did.
-  override fun onStop() {
+  override fun onStop(activity: AppCompatActivity) {
     if (inPip) pipChanged(false)
     pausedForLeaving = false
     resumeOnGain = false

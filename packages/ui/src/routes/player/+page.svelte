@@ -254,6 +254,9 @@
       // mpv keeps both delays from one file to the next, like the speed.
       api.playerSet("sub-delay", 0).catch(() => {});
       if (audioDelayOffered) api.playerSet("audio-delay", 0).catch(() => {});
+      // Android: the small window's play/pause button, named in the app's language. Here, once
+      // the player exists (before the first title it doesn't, and the names would be lost).
+      if (isAndroid) api.playerSet("pip-labels", `${t("player.play")}\n${t("player.pause")}`).catch(() => {});
       status = "buffering";
       message = t("player.loading");
       // Connected; now the first picture has to arrive.
@@ -972,8 +975,6 @@
       }
     }, 2000);
 
-    // The small window's play/pause button, named in the app's language.
-    if (inTauri && isAndroid) api.playerSet("pip-labels", `${t("player.play")}\n${t("player.pause")}`).catch(() => {});
     (async () => {
       const [prefs, saved] = await Promise.all([
         loadPlayerPrefs(),
