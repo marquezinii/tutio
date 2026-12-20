@@ -226,6 +226,8 @@ pub async fn sync_sign_up(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<Option<SyncInfo>> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     if password.chars().count() < 8 {
         return Err("sync_weak_password".into());
     }
@@ -260,6 +262,8 @@ pub async fn sync_confirm_sign_up(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let session = cloud
@@ -277,6 +281,8 @@ pub async fn sync_sign_in(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let session = cloud
@@ -290,6 +296,8 @@ pub async fn sync_sign_in(
 /// Answers the same for an address without an account.
 #[tauri::command]
 pub async fn sync_request_code(state: Shared<'_>, email: String) -> CmdResult<()> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     cloud
@@ -307,6 +315,8 @@ pub async fn sync_sign_in_code(
     code: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let session = cloud
@@ -319,6 +329,8 @@ pub async fn sync_sign_in_code(
 /// "Forgot password": email a one-time code to the address.
 #[tauri::command]
 pub async fn sync_request_reset(state: Shared<'_>, email: String) -> CmdResult<()> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     cloud
@@ -337,6 +349,8 @@ pub async fn sync_reset_password(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     if password.chars().count() < 8 {
         return Err("sync_weak_password".into());
     }
@@ -426,6 +440,8 @@ pub async fn sync_sign_out(
 /// Delete the cloud account and its data. Local data on this device is kept.
 #[tauri::command]
 pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     // The account is the whole household's: only the main profile deletes it (R-PROF-6).
     let active = state.profile();
     if !state

@@ -10,6 +10,7 @@ use tutio_core::{Addon, aggregate};
 use super::browse::meta_key;
 use super::{CmdResult, err};
 use crate::state::{AppState, Shared};
+use crate::tmdb_gate::TitleRef;
 
 /// Add-on requests at once: the calendar must never crowd out the page's own.
 const PARALLEL: usize = 3;
@@ -35,6 +36,15 @@ pub async fn calendar(state: Shared<'_>) -> CmdResult<Calendar> {
         .unwrap()
         .followed_series(profile, episodes::MAX_FOLLOWED)
         .map_err(err)?;
+    // A kids profile follows only titles rated for children (R-PROF-10): one saved before the
+    // mark, or from another device, stays out like everywhere else.
+    let followed = state
+        .kids_keep(followed, |s| TitleRef {
+            kind: s.meta_type.clone(),
+            id: s.meta_id.clone(),
+            tmdb_id: None,
+        })
+        .await;
     let addons = state.enabled_addons().await;
     let (state, addons) = (&*state, &addons);
     let pages: Vec<(FollowedSeries, Meta)> = futures::stream::iter(followed)
