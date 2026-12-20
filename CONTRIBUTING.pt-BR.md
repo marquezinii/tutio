@@ -11,6 +11,7 @@ então a maioria das mudanças mexe numa pasta só. Esta página diz qual.
 |---|---|---|
 | Telas, layout, textos, traduções | `packages/ui` | `pnpm check`, `pnpm test:ui`, `pnpm ui:dev` |
 | Como funcionam addons, catálogos, fontes, biblioteca ou sincronização | `crates/tutio-core` | `cargo test -p tutio-core` |
+| Qual fonte o modo automático toca primeiro | `crates/tutio-core/src/autopick` ([docs/autopick.md](docs/autopick.md)) | `cargo test -p tutio-core --test autopick_eval -- --nocapture` |
 | Streaming de torrent | `crates/tutio-stream` | `cargo test -p tutio-stream` |
 | Comandos que a interface chama, estado do app, sync em segundo plano | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
 | Algo só do Windows (vídeo com libmpv, atualizador, instalador, janela) | `apps/desktop` | `pnpm dev` |

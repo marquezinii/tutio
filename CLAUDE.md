@@ -35,6 +35,10 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
   `TUTIO_LIVE_URL`, `TUTIO_LIVE_KEY`, `TUTIO_LIVE_MAIL` and `TUTIO_LIVE_SECRET_KEY` taken from
   `pnpm supabase status -o env` (the secret key lets a full run get past the sign-up limits).
   `crates/tutio-player/tests/real_mpv.rs` drives the shipped libmpv (Windows only).
+- Automatic source choice (`crates/tutio-core/src/autopick`, the player's attempts): `cargo test
+  -p tutio-core --test autopick_eval -- --nocapture` plays the frozen old choice and today's on
+  the same evenings and fails on a regression; update the tables in `docs/autopick.md` when the
+  numbers move on purpose. Never edit `tests/autopick_eval/v1.rs` (the baseline).
 - Android: the Kotlin plugins' Android-free rules live in `Rules.kt`, tested on the JVM with
   `gradlew.bat :app:testUniversalDebugUnitTest` in `apps/android/src-tauri/gen/android`
   (PowerShell). The emulator smoke flow is `apps/android/maestro/smoke.yaml` (local only).
