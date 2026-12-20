@@ -250,6 +250,8 @@ const handlers: Handlers = {
   },
   setting_get: ({ key }) => settings.get(key) ?? null,
   setting_set: ({ key, value }) => {
+    // The backend's rule, short: a kids profile keeps the language (R-PROF-10).
+    if (isKids() && key === "language" && settings.has(key) && settings.get(key) !== value) throw new Error("kids_profile");
     settings.set(key, value);
   },
   import_origins: () => ({

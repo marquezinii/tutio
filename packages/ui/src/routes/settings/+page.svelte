@@ -735,12 +735,15 @@
       <h2>{t("settings.language")}</h2>
       <p>{t("settings.languageText")}</p>
     </header>
-    <select class="field select" value={locale()} onchange={changeLanguage} aria-label={t("settings.language")}>
+    <!-- The language's country rates a kids profile's titles: not its choice (R-PROF-10). -->
+    <select class="field select" value={locale()} onchange={changeLanguage} aria-label={t("settings.language")} disabled={kids}>
       {#each LOCALES as l (l.code)}
         <option value={l.code}>{l.label}</option>
       {/each}
     </select>
-    {#if canLocalize()}
+    {#if kids}
+      <p class="muted small">{t("kids.languageNote")}</p>
+    {:else if canLocalize()}
       {@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}
     {/if}
   </section>

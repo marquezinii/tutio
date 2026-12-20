@@ -84,23 +84,28 @@ pub fn country_for(locale: &str) -> String {
 }
 
 /// Whether a kids profile may see a title with `ratings`, for the app language's `country`.
-/// The first of `country` and [`FALLBACK_COUNTRY`] that rated the title decides, and among its
-/// ratings the strictest: every one must be in that country's list. No rating in either:
-/// hidden.
+/// In a country, the strictest of its ratings decides (every one must be in its list). The
+/// title must pass in `country` **and** in [`FALLBACK_COUNTRY`] whenever both rated it, so
+/// choosing another language never loosens the filter; with one of them only, that one
+/// decides; with neither, hidden.
 pub fn for_children(ratings: &Ratings, country: &str) -> bool {
-    for c in [country, FALLBACK_COUNTRY] {
-        let Some(given) = ratings.0.get(c).filter(|l| !l.is_empty()) else {
-            continue;
-        };
+    let verdict = |c: &str| {
+        let given = ratings.0.get(c).filter(|l| !l.is_empty())?;
         let allowed = FOR_CHILDREN
             .iter()
             .find(|(k, _)| *k == c)
             .map_or(&[][..], |(_, list)| *list);
-        return given
-            .iter()
-            .all(|r| allowed.iter().any(|a| a.eq_ignore_ascii_case(r)));
+        Some(
+            given
+                .iter()
+                .all(|r| allowed.iter().any(|a| a.eq_ignore_ascii_case(r))),
+        )
+    };
+    match (verdict(country), verdict(FALLBACK_COUNTRY)) {
+        (Some(here), Some(us)) => here && us,
+        (Some(one), None) | (None, Some(one)) => one,
+        (None, None) => false,
     }
-    false
 }
 
 /// The title a video belongs to, for deciding about it: a series' episode `tt123:1:2` is the
@@ -164,15 +169,26 @@ mod tests {
         );
     }
 
+    /// Both the language's country and the US must pass when both rated the title: a kid
+    /// can't loosen the filter by picking another language.
     #[test]
-    fn the_app_languages_country_decides_first() {
+    fn the_language_never_loosens_the_filter() {
         let r = ratings(&[("BR", "L"), ("US", "PG-13")]);
-        assert!(for_children(&r, "BR"));
-        assert!(!for_children(&r, "US"));
-        // No Spanish rating: the US decides.
-        assert!(!for_children(&r, "ES"));
+        for country in ["BR", "US", "ES", "DE"] {
+            assert!(!for_children(&r, country), "{country}");
+        }
+        let both = ratings(&[("BR", "L"), ("US", "PG")]);
+        assert!(for_children(&both, "BR") && for_children(&both, "US"));
+        // The language's country can be stricter than the US.
+        assert!(!for_children(&ratings(&[("BR", "12"), ("US", "PG")]), "BR"));
+        assert!(!for_children(&ratings(&[("DE", "6"), ("US", "R")]), "DE"));
+        // One of the two rated it: that one decides.
         assert!(for_children(&ratings(&[("US", "TV-G")]), "DE"));
-        assert!(for_children(&ratings(&[("DE", "6"), ("US", "R")]), "DE"));
+        assert!(for_children(&ratings(&[("BR", "10")]), "BR"));
+        assert!(
+            !for_children(&ratings(&[("BR", "10")]), "FR"),
+            "neither FR nor US rated it"
+        );
     }
 
     #[test]

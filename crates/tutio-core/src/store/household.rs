@@ -119,6 +119,25 @@ impl Store {
         Ok(None)
     }
 
+    /// Whether `active` may save setting `key` as `value`. A kids profile may not change what
+    /// decides its titles (R-PROF-10): the app language (whose country rates them; the very
+    /// first one, before any is saved, is still written) nor "Titles and posters in your
+    /// language", without which nothing is rated. Its other preferences stay its own.
+    pub fn may_set_setting(&self, active: i64, key: &str, value: &str) -> Result<bool> {
+        if !self.is_kids(active)? {
+            return Ok(true);
+        }
+        let saved = self.setting(key)?;
+        Ok(match key {
+            keys::LANGUAGE => saved.is_none() || saved.as_deref() == Some(value),
+            keys::UI => {
+                crate::kids::tmdb_switch_on(saved.as_deref())
+                    == crate::kids::tmdb_switch_on(Some(value))
+            }
+            _ => true,
+        })
+    }
+
     /// Whether `active` may change what this device holds beyond its own viewing: create
     /// profiles, import, restore a backup, sign out or point sync elsewhere. Not a kids
     /// profile (R-PROF-10): each of those would leave it a way out of its limits.
@@ -279,6 +298,44 @@ mod tests {
         let listed = s.profiles().unwrap();
         assert!(!listed.iter().find(|p| p.id == P).unwrap().kids);
         assert!(listed.iter().find(|p| p.id == kid).unwrap().kids);
+    }
+
+    /// A kids profile can't change the language or the TMDB switch, which decide its titles.
+    #[test]
+    fn a_kids_profile_keeps_the_language_and_the_tmdb_switch() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", PROFILE_COLOR, None).unwrap().id;
+        s.set_account_kids(kid, true).unwrap();
+        // Before any language is saved, the first one is written.
+        assert!(s.may_set_setting(kid, keys::LANGUAGE, "pt-BR").unwrap());
+        s.set_setting(keys::LANGUAGE, "pt-BR").unwrap();
+        assert!(!s.may_set_setting(kid, keys::LANGUAGE, "en").unwrap());
+        assert!(s.may_set_setting(kid, keys::LANGUAGE, "pt-BR").unwrap());
+        assert!(s.may_set_setting(P, keys::LANGUAGE, "en").unwrap());
+        // The look is its own; the TMDB switch isn't, either way.
+        assert!(
+            s.may_set_setting(kid, keys::UI, r#"{"posterSize":"large"}"#)
+                .unwrap()
+        );
+        assert!(
+            !s.may_set_setting(kid, keys::UI, r#"{"localizedArt":false}"#)
+                .unwrap()
+        );
+        s.set_setting(keys::UI, r#"{"localizedArt":false}"#)
+            .unwrap();
+        assert!(
+            !s.may_set_setting(kid, keys::UI, r#"{"localizedArt":true}"#)
+                .unwrap()
+        );
+        assert!(
+            s.may_set_setting(
+                kid,
+                keys::UI,
+                r#"{"localizedArt":false,"posterSize":"small"}"#
+            )
+            .unwrap()
+        );
+        assert!(s.may_set_setting(kid, "player", "{}").unwrap());
     }
 
     /// Leaving a kids profile takes the main profile's PIN when the profile chosen has none of

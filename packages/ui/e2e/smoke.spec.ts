@@ -347,4 +347,6 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.getByText("This is a kids profile")).toBeVisible();
   await expect(page.getByRole("button", { name: "Add profile" })).toHaveCount(0);
   await expect(page.locator("ul.profiles").getByRole("button", { name: "Edit" })).toHaveCount(0);
+  // The language decides which country rates its titles: not the kid's to change.
+  await expect(page.getByRole("combobox", { name: "Language", exact: true })).toBeDisabled();
 });
