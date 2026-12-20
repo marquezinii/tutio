@@ -222,7 +222,7 @@ jobs:
         run: |
           if [ -z "$TUTIO_TMDB_TOKEN" ]; then echo "no TMDB token: skipped"; exit 0; fi
           # Must run exactly these two tests: a filter that matches nothing would pass silently.
-          cargo test -p tutio-core --lib tmdb::tests::live_ -- --ignored | tee tmdb.log
+          cargo test -p tutio-core --lib tmdb::tests::live_ -- --ignored --nocapture | tee tmdb.log
           grep -q "test result: ok. 2 passed" tmdb.log
 
   ui:
