@@ -435,7 +435,12 @@ impl Store {
                     updated_at: r.get(2)?,
                 })
             })?
-            .collect::<rusqlite::Result<_>>()?;
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            // The family lock is the account page's: read on every pull, never sent (as a
+            // profile's PIN), so no device's copy can undo the page's choice.
+            .filter(|r: &SettingRow| !crate::keys::set_on_account_page(&r.key))
+            .collect();
         out.library.retain(|r| !held_back.contains(&r.profile_uid));
         out.progress.retain(|r| !held_back.contains(&r.profile_uid));
         out.watched.retain(|r| !held_back.contains(&r.profile_uid));

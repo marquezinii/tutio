@@ -16,7 +16,8 @@ pub const ACCOUNT_PREFIX: &str = "account.";
 /// project's first word for it: devices and the sync server already store it (ADR 0005).
 pub const MAIN_PROFILE: &str = "account.owner";
 
-/// The family lock: `"1"` when only the main profile may change add-ons.
+/// The family lock: `"1"` when only the main profile may change add-ons. Set only on the
+/// account's web page (see [`set_on_account_page`]).
 pub const FAMILY_LOCK: &str = "account.addons_locked";
 
 /// The profile in use on this device (its local id).
@@ -106,6 +107,13 @@ pub fn is_account(key: &str) -> bool {
     key.starts_with(ACCOUNT_PREFIX)
 }
 
+/// Account settings that only the account's web page (app.tutio.online/account) writes, like a
+/// profile's PIN and kids mark: devices read them from the account and never write, send or
+/// restore them, so no device (this version or an older one) can undo the page's choice.
+pub fn set_on_account_page(key: &str) -> bool {
+    key == FAMILY_LOCK
+}
+
 /// Settings that belong to this device's sign-in and never go into backups.
 pub fn is_device_secret(key: &str) -> bool {
     key.starts_with(SYNC_PREFIX) || key == ACTIVE_PROFILE || key.starts_with(PIN_TRIES_PREFIX)
@@ -114,9 +122,13 @@ pub fn is_device_secret(key: &str) -> bool {
 /// Whether a setting goes into a backup file and comes back from one. Not this device's
 /// sign-in, not choices keyed by its local profile ids (`subs.choice.<id>` would name other
 /// people elsewhere), and not the main profile: it names a profile uid, and backups carry no
-/// uids, so restoring it would point at nobody and hand the main profile to the first one.
+/// uids, so restoring it would point at nobody and hand the main profile to the first one. Nor
+/// what only the account's page sets: an old backup would turn the family lock back.
 pub fn travels_in_backup(key: &str) -> bool {
-    !is_device_secret(key) && !key.starts_with(SUBS_CHOICE_PREFIX) && key != MAIN_PROFILE
+    !is_device_secret(key)
+        && !key.starts_with(SUBS_CHOICE_PREFIX)
+        && key != MAIN_PROFILE
+        && !set_on_account_page(key)
 }
 
 #[cfg(test)]
@@ -149,6 +161,8 @@ mod tests {
         assert!(joined("u").starts_with(JOINED_PREFIX));
         assert!(pending_addons("u").starts_with(PENDING_ADDONS_PREFIX));
         assert!(is_account(MAIN_PROFILE) && is_account(FAMILY_LOCK));
+        // The family lock is the account page's; the main profile is still chosen in the app.
+        assert!(set_on_account_page(FAMILY_LOCK) && !set_on_account_page(MAIN_PROFILE));
         // Wrong PINs stay on the device and out of the interface's reach (see `store::pin`).
         assert!(is_device_secret(&pin_tries(3)) && !travels_in_backup(&pin_tries(3)));
     }
@@ -172,17 +186,16 @@ mod tests {
 
     #[test]
     fn backups_carry_preferences_but_not_sign_in_profile_ids_or_the_main_profile() {
-        for key in [
-            PLAYER,
-            LANGUAGE,
-            FAMILY_LOCK,
-            "home",
-            DEFAULTS_CINEMETA,
-            ANISKIP,
-        ] {
+        for key in [PLAYER, LANGUAGE, "home", DEFAULTS_CINEMETA, ANISKIP] {
             assert!(travels_in_backup(key), "{key}");
         }
-        for key in [SYNC_SESSION, ACTIVE_PROFILE, MAIN_PROFILE, &subs_choice(2)] {
+        for key in [
+            SYNC_SESSION,
+            ACTIVE_PROFILE,
+            MAIN_PROFILE,
+            FAMILY_LOCK,
+            &subs_choice(2),
+        ] {
             assert!(!travels_in_backup(key), "{key}");
         }
     }

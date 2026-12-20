@@ -776,28 +776,56 @@ mod tests {
     fn account_settings_sync_but_device_settings_stay() {
         let a = Store::open_in_memory().unwrap();
         a.set_setting("language", "pt-BR").unwrap();
-        a.set_setting("account.addons_locked", "1").unwrap();
+        a.set_setting("account.owner", "uid-1").unwrap();
         let out = a.outbox().unwrap();
         assert_eq!(out.settings.len(), 1);
-        assert_eq!(out.settings[0].key, "account.addons_locked");
+        assert_eq!(out.settings[0].key, "account.owner");
         a.mark_pushed(&out).unwrap();
         assert!(a.outbox().unwrap().settings.is_empty());
 
         let b = Store::open_in_memory().unwrap();
         assert_eq!(b.apply_settings(&out.settings).unwrap(), 1);
         assert_eq!(
-            b.setting("account.addons_locked").unwrap().as_deref(),
-            Some("1")
+            b.setting("account.owner").unwrap().as_deref(),
+            Some("uid-1")
         );
         let stale = SettingRow {
-            key: "account.addons_locked".into(),
-            value: "0".into(),
+            key: "account.owner".into(),
+            value: "uid-0".into(),
             updated_at: 1,
         };
         assert_eq!(b.apply_settings(&[stale]).unwrap(), 0);
         assert!(
             b.outbox().unwrap().settings.is_empty(),
             "applied rows are clean"
+        );
+    }
+
+    /// The family lock is set on the account's web page: pulled like any account setting, never
+    /// sent, even when this device holds a copy marked changed (an older version's switch, or
+    /// every account setting marked for a first upload).
+    #[test]
+    fn the_family_lock_comes_from_the_account_and_never_goes_back() {
+        let s = Store::open_in_memory().unwrap();
+        let row = |value: &str, at: i64| SettingRow {
+            key: "account.addons_locked".into(),
+            value: value.into(),
+            updated_at: at,
+        };
+        assert_eq!(s.apply_settings(&[row("1", 100)]).unwrap(), 1);
+        assert_eq!(
+            s.setting("account.addons_locked").unwrap().as_deref(),
+            Some("1")
+        );
+        s.set_setting("account.addons_locked", "0").unwrap();
+        s.mark_all_dirty().unwrap();
+        assert!(s.outbox().unwrap().settings.is_empty());
+        // The page's next change arrives as before.
+        let later = crate::clock::now() + 10;
+        assert_eq!(s.apply_settings(&[row("1", later)]).unwrap(), 1);
+        assert_eq!(
+            s.setting("account.addons_locked").unwrap().as_deref(),
+            Some("1")
         );
     }
 

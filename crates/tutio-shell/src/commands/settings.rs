@@ -23,6 +23,10 @@ pub fn setting_set(state: Shared<'_>, key: String, value: String) -> CmdResult<(
     if !page_may_use_setting(&key) {
         return Err("not_allowed".into());
     }
+    // The family lock is set on the account's web page only; the app reads it (R-ADD-4).
+    if keys::set_on_account_page(&key) {
+        return Err("account_page".into());
+    }
     // Account-wide choices (synced to the whole family) belong to the main profile.
     if keys::is_account(&key) && !state.is_main_profile() {
         return Err("main_only".into());
