@@ -37,7 +37,8 @@
 </script>
 
 {#if profile}
-  <div class="scrim">
+  <!-- Opens over another dialog ("Who's watching?"): kept out of that one's inert cover. -->
+  <div class="scrim" data-modal-keep>
     <div class="pin" role="dialog" aria-modal="true" aria-labelledby="pin-title" use:modal={{ onEscape: () => answerPin(null) }}>
     <form onsubmit={submit}>
       <Avatar name={profile.name} color={profile.color} avatar={profile.avatar} size={72} />

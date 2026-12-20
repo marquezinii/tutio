@@ -5,7 +5,6 @@ use tutio_core::keys;
 use tutio_core::store::Profile;
 
 use super::{CmdResult, err};
-use std::time::Instant;
 
 use crate::state::{AppState, Shared};
 
@@ -82,23 +81,27 @@ pub fn profile_switch(state: Shared<'_>, id: i64, pin: Option<String>) -> CmdRes
 
 /// Use profile `id`. One with a PIN asks it every time it is chosen, even when it is the one
 /// already in use ("Who's watching?" at launch): the rule and the pause after wrong PINs are
-/// `PinGuard::unlock`'s.
+/// `PinTries::unlock`'s, and the wrong PINs are kept in the store, so reopening the app doesn't
+/// end a pause.
 fn switch_to(state: &AppState, id: i64, pin: Option<&str>) -> CmdResult<()> {
-    let stored = {
+    let _turn = state.pin_turn.lock().unwrap();
+    let (stored, mut tries) = {
         let store = state.store.lock().unwrap();
         if !store.profiles().map_err(err)?.iter().any(|p| p.id == id) {
             return Err("profile not found".into());
         }
-        store.profile_pin(id).map_err(err)?
+        (
+            store.profile_pin(id).map_err(err)?,
+            store.pin_tries(id).map_err(err)?,
+        )
     };
     // Checked without the store: the hash takes a moment, and the app keeps using the store.
-    state
-        .pin_guard
-        .lock()
-        .unwrap()
-        .unlock(id, stored.as_deref(), pin, Instant::now())
-        .map_err(|r| r.to_string())?;
+    let unlocked = tries.unlock_now(stored.as_deref(), pin);
     let store = state.store.lock().unwrap();
+    if stored.is_some() {
+        store.set_pin_tries(id, &tries).map_err(err)?;
+    }
+    unlocked.map_err(|r| r.to_string())?;
     store
         .set_setting(keys::ACTIVE_PROFILE, &id.to_string())
         .map_err(err)?;
@@ -137,6 +140,26 @@ mod tests {
             switch_to(&state, main, None),
             Err("pin_required".into()),
             "asked again even when it is the one in use"
+        );
+        for _ in 1..tutio_core::store::PIN_TRIES {
+            assert_eq!(
+                switch_to(&state, main, Some("0000")),
+                Err("pin_wrong".into())
+            );
+        }
+        assert_eq!(
+            switch_to(&state, main, Some("0000")),
+            Err("pin_wait:30".into())
+        );
+        assert!(
+            switch_to(&state, main, Some("1234"))
+                .unwrap_err()
+                .starts_with("pin_wait:"),
+            "five wrong ones in a row: a pause, the right PIN included"
+        );
+        assert!(
+            state.store.lock().unwrap().pin_tries(main).unwrap().until > 0,
+            "kept in the store, for the next launch"
         );
     }
 }

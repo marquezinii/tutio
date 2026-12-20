@@ -56,7 +56,7 @@ client could break. `core` = `crates/tutio-core/src`.
 | A profile name is trimmed, not empty, at most 48 characters | R-PROF-8 | `core/store/household.rs` `profile_name` (create and edit) | The server's `check (char_length(name) between 1 and 48)`; the interface stops typing at 24; `model.test.mjs` |
 | There is always a main profile, and no command on this device deletes it | R-PROF-3 | `household.rs` `main_profile_id` (the account's choice, else the first in `position, uid`); `profiles.rs` `delete_profile` | A deletion pulled by sync is applied anyway, and `settle_main_profile` makes the first profile the main one |
 | The list's first profile is the main one when the account names none | R-PROF-3 | `PROFILE_ORDER` (`position, uid`), shared by the list and the main profile | — |
-| A profile with a PIN is chosen only with it; five wrong PINs in a row pause that profile | R-PROF-9 | `core/store/pin.rs` `PinGuard::unlock`, called by `shell/commands/profiles.rs` `profile_switch` | The interface asks (`ui/lib/session.svelte.ts` `switchProfile`) |
+| A profile with a PIN is chosen only with it; five wrong PINs in a row pause that profile | R-PROF-9 | `core/store/pin.rs` `PinTries::unlock` (the count is kept on the device under `keys::pin_tries`), called by `shell/commands/profiles.rs` `profile_switch` | The interface asks (`ui/lib/session.svelte.ts` `switchProfile`) |
 | A PIN is written only by the account's web page; no device sends it | R-PROF-9 | `core/sync/wire.rs` (`ProfileRow.pin` is never serialized); `core/sync/apply.rs` `adopt_profile_lock` | The server's `pin` format check (`20261220000000_profile_pin.sql`); row security keeps it to the account |
 | Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
 | A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |
@@ -74,7 +74,7 @@ the concept doesn't exist in that layer.
 | Concept | Code (Rust, TypeScript) | Device database (SQLite) | Sync server (Supabase) | Backup file |
 |---|---|---|---|---|
 | Profile | `Profile` | `profiles` | `profiles` | `profiles[]` (no uid) |
-| PIN | `Profile.locked` (never the hash), `profile_pin`, `PinGuard` | `profiles.pin` (the hash) | `profiles.pin` | — (never) |
+| PIN | `Profile.locked` (never the hash), `profile_pin`, `PinTries` | `profiles.pin` (the hash); wrong tries in setting `pin_tries.<local id>` | `profiles.pin` | — (never) |
 | Main profile | `keys::MAIN_PROFILE`, `main_profile_id`, `isMain` | setting `account.owner` | `settings` row `account.owner` | — (not carried) |
 | Family lock | `keys::FAMILY_LOCK`, `family_locked` | setting `account.addons_locked` | `settings` row `account.addons_locked` | `settings` |
 | Seeded profile | `SEEDED_PROFILE` | `profiles` row with local id 1 | — | — |

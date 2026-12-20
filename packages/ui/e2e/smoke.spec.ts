@@ -319,3 +319,18 @@ test("settings offer another profile no edit of the main one", async ({ page }) 
   await expect(row("Felipe").getByRole("button", { name: "Edit" })).toHaveCount(0);
   await expect(page.getByText("Only I can change add-ons")).toHaveCount(0);
 });
+
+// A profile with a PIN (set on the account's page; the mock's is 1234) asks it when chosen.
+test("a locked profile opens only with its PIN", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Clarissa/ }).click();
+  const prompt = page.getByRole("dialog", { name: "Enter Clarissa's PIN" });
+  await prompt.getByLabel("PIN").fill("0000");
+  await prompt.getByRole("button", { name: "Open" }).click();
+  await expect(prompt.getByText("That's not the PIN. Try again.")).toBeVisible();
+  await prompt.getByLabel("PIN").fill("1234");
+  await prompt.getByRole("button", { name: "Open" }).click();
+  await expect(prompt).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Who's watching?" })).toHaveCount(0);
+});

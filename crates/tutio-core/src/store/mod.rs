@@ -23,7 +23,7 @@ pub use model::{
     Progress, SeenMark,
 };
 pub use pin::{
-    PIN_ITERATIONS, PIN_TRIES, PinGuard, PinRefusal, hash_pin, is_pin, is_pin_hash, verify_pin,
+    PIN_ITERATIONS, PIN_TRIES, PinRefusal, PinTries, hash_pin, is_pin, is_pin_hash, verify_pin,
 };
 
 use rusqlite::{Connection, OptionalExtension, params};

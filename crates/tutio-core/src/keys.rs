@@ -67,6 +67,16 @@ pub fn subs_choice(profile: i64) -> String {
     format!("{SUBS_CHOICE_PREFIX}{profile}")
 }
 
+/// Prefix of [`pin_tries`].
+pub const PIN_TRIES_PREFIX: &str = "pin_tries.";
+
+/// Wrong PINs typed for a profile on this device and the pause they started (JSON of
+/// `store::PinTries`). Keyed by the local profile id; a device secret, so the interface can't
+/// read or clear it, and it never syncs or goes into a backup.
+pub fn pin_tries(profile: i64) -> String {
+    format!("{PIN_TRIES_PREFIX}{profile}")
+}
+
 /// The player's preferences (JSON).
 pub const PLAYER: &str = "player";
 
@@ -89,7 +99,7 @@ pub fn is_account(key: &str) -> bool {
 
 /// Settings that belong to this device's sign-in and never go into backups.
 pub fn is_device_secret(key: &str) -> bool {
-    key.starts_with(SYNC_PREFIX) || key == ACTIVE_PROFILE
+    key.starts_with(SYNC_PREFIX) || key == ACTIVE_PROFILE || key.starts_with(PIN_TRIES_PREFIX)
 }
 
 /// Whether a setting goes into a backup file and comes back from one. Not this device's
@@ -118,6 +128,7 @@ mod tests {
         assert_eq!(joined("u"), "sync.joined.u");
         assert_eq!(pending_addons("u"), "sync.pending_addons.u");
         assert_eq!(subs_choice(3), "subs.choice.3");
+        assert_eq!(pin_tries(3), "pin_tries.3");
         assert_eq!(PLAYER, "player");
         assert_eq!(LANGUAGE, "language");
         assert_eq!(WELCOME_DONE, "welcome_done");
@@ -127,6 +138,8 @@ mod tests {
         assert!(joined("u").starts_with(JOINED_PREFIX));
         assert!(pending_addons("u").starts_with(PENDING_ADDONS_PREFIX));
         assert!(is_account(MAIN_PROFILE) && is_account(FAMILY_LOCK));
+        // Wrong PINs stay on the device and out of the interface's reach (see `store::pin`).
+        assert!(is_device_secret(&pin_tries(3)) && !travels_in_backup(&pin_tries(3)));
     }
 
     #[test]
