@@ -9,6 +9,13 @@
 
 ## Pending
 
+- **Do not merge `dev` into `main` yet (2026-12-20 feature round).** A merge releases, and this
+  round's apps link to `tutio.online/account` for PINs, kids profiles, the family lock, the
+  password and deleting the account. Merge only after, in order: the Supabase steps below, the
+  account page on `app.tutio.online` and the site's `/account` redirect are live (spec
+  `docs/superpowers/specs/2026-12-20-conta-no-site-design.md`). Pushing `dev` is safe: the
+  new app reads the hosted schema without the new columns (`select=*`, defaults) and never
+  sends `pin`/`kids`; lists stay on the device until their table exists.
 - **Supabase for profile PINs, kids profiles, lists and sign-in codes** (from the
   `worktree-agent-a75e88422137603cd` round; nothing deployed yet). With the maintainer's OK,
   before the app release that uses them and before the account page that writes `pin`/`kids`:
