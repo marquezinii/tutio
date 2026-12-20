@@ -161,8 +161,7 @@ com caminhos e números certos.
    add-ons de fontes escrevem nas etiquetas (cache de debrid, bandeiras de idioma), e os testes
    que as copiam, citam esses add-ons como formato de dado. Nada mostrado a pessoas os cita:
    `docs/autopick.md` passou a descrevê-los de forma genérica, e os rótulos da avaliação também.
-7. **O site só muda na fonte**: publicar é manual e do Felipe; está na lista de pendências de
-   `docs/releasing.md`.
+7. **O site foi publicado** com o OK do Felipe (2026-12-20, versão `57b6c592`).
 
 ## 9. Depois (registrado, com o motivo)
 
