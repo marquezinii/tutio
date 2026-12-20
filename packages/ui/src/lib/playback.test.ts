@@ -2,7 +2,8 @@ import { describe, expect, test, vi } from "vitest";
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 
-const { bingeOf, episodeOf, formatTime, placeholderClip, runtimeMinutes, streamKey } = await import("./playback.svelte");
+const { bingeOf, episodeOf, formatTime, isTorrentStream, placeholderClip, placeholderLimit, runtimeMinutes, streamKey } =
+  await import("./playback.svelte");
 
 describe("streamKey", () => {
   // Must match the backend's stream_key: no file index is u32::MAX.
@@ -12,6 +13,21 @@ describe("streamKey", () => {
   });
   test("links are keyed by address", () => {
     expect(streamKey({ url: "https://x/y" } as never)).toBe("https://x/y");
+  });
+});
+
+describe("isTorrentStream", () => {
+  // Must match the backend's source(): a web address wins over a torrent hash.
+  test("a debrid link that names its torrent is a direct link", () => {
+    expect(isTorrentStream({ url: "https://debrid/f.mkv", infoHash: "abc" } as never)).toBe(false);
+    expect(isTorrentStream({ url: "https://x/y.mp4" } as never)).toBe(false);
+  });
+  test("a hash or a magnet goes through the torrent engine", () => {
+    expect(isTorrentStream({ infoHash: "abc" } as never)).toBe(true);
+    expect(isTorrentStream({ url: "magnet:?xt=urn:btih:abc", infoHash: "abc" } as never)).toBe(true);
+    expect(isTorrentStream({ url: "magnet:?xt=urn:btih:abc" } as never)).toBe(true);
+    expect(isTorrentStream({ url: "", infoHash: "abc" } as never)).toBe(true);
+    expect(isTorrentStream({} as never)).toBe(false);
   });
 });
 
@@ -65,6 +81,19 @@ describe("placeholderClip", () => {
     expect(placeholderClip(30, "channel")).toBe(false);
     expect(placeholderClip(0, "movie")).toBe(false);
     expect(placeholderClip(Number.NaN, "movie")).toBe(false);
+  });
+});
+
+describe("placeholderLimit", () => {
+  test("longer titles allow no file under two minutes", () => {
+    expect(placeholderLimit("series", 45)).toBe(120);
+    expect(placeholderLimit("movie")).toBe(60);
+    expect(placeholderLimit("series", 10)).toBe(60);
+  });
+  test("no limit where a short file is normal", () => {
+    expect(placeholderLimit("series", 3)).toBe(0);
+    expect(placeholderLimit("tv")).toBe(0);
+    expect(placeholderLimit("channel", 60)).toBe(0);
   });
 });
 

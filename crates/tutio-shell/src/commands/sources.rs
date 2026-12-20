@@ -162,18 +162,12 @@ pub async fn prefetch_sources(state: Shared<'_>, kind: String, id: String) -> Cm
     Ok(found.iter().filter(|f| !f.streams.is_empty()).count())
 }
 
-/// Whether the player already tried this link. A debrid link carries both an address and a
-/// torrent hash: the player may name it by either, so both count.
+/// Whether the player already tried this link, named as the player names it (`streamKey`, the
+/// same as [`autopick::link_key`]). A debrid link that also carries its torrent's hash is its
+/// address: the same torrent failing over peers says nothing about the debrid copy.
 fn tried(s: &Stream, exclude: &[String]) -> bool {
-    let by_hash = s
-        .info_hash
-        .as_deref()
-        .filter(|h| !h.is_empty())
-        .map(|h| autopick::hash_key(h, s.file_idx));
     let key = autopick::link_key(s);
-    exclude
-        .iter()
-        .any(|e| (!key.is_empty() && *e == key) || by_hash.as_ref() == Some(e))
+    !key.is_empty() && exclude.contains(&key)
 }
 
 /// The player reports how each attempt went; this is what makes automatic mode learn.
@@ -219,14 +213,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tried_debrid_link_is_known_by_its_address_or_its_hash() {
-        let s: Stream = serde_json::from_value(serde_json::json!({
+    fn a_tried_link_is_known_by_the_key_the_player_uses() {
+        let debrid: Stream = serde_json::from_value(serde_json::json!({
             "url": "https://debrid.example/f.mkv", "infoHash": "ABC", "fileIdx": 2
         }))
         .unwrap();
-        assert!(tried(&s, &["https://debrid.example/f.mkv".into()]));
-        assert!(tried(&s, &["abc:2".into()]));
-        assert!(!tried(&s, &["abc:3".into(), String::new()]));
+        assert!(tried(&debrid, &["https://debrid.example/f.mkv".into()]));
+        // Its torrent failing over peers leaves the debrid copy to try.
+        assert!(!tried(&debrid, &["abc:2".into()]));
+        let p2p: Stream = serde_json::from_value(serde_json::json!({
+            "infoHash": "ABC", "fileIdx": 2
+        }))
+        .unwrap();
+        assert!(tried(&p2p, &["abc:2".into()]));
+        assert!(!tried(&p2p, &["abc:3".into(), String::new()]));
         let none: Stream = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(!tried(&none, &[String::new()]));
     }

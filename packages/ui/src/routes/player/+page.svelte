@@ -22,7 +22,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import Seekbar from "$lib/components/Seekbar.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
-  import { bingeOf, placeholderClip, playback, runtimeMinutes, streamKey } from "$lib/playback.svelte";
+  import { bingeOf, isTorrentStream, placeholderLimit, playback, runtimeMinutes, streamKey } from "$lib/playback.svelte";
   import type { Candidate, PlayerEvent, Video } from "$lib/types";
 
   interface Track {
@@ -108,6 +108,12 @@
   let resumeAt: number | undefined;
   let attemptStart = 0;
   let gotPicture = false;
+  // The picture came (this many ms after the attempt started) but the add-on isn't credited
+  // yet: the link could still be a "downloading…" clip (see `settleCredit`).
+  let creditDue: number | null = null;
+  // Where this link's position stood when it first moved after the picture: how long it has
+  // played, for a link that never says how long it is.
+  let creditFrom: number | null = null;
   // This link's last reported position. While its opening seek runs (resuming) the player
   // already reports the seek's target with no picture yet; only a position that moves on
   // means it plays.
@@ -139,7 +145,7 @@
     return [name, res].filter(Boolean).join(" · ");
   });
 
-  const isTorrent = (c: Candidate) => !!c.stream.infoHash || !!c.stream.url?.startsWith("magnet:");
+  const isTorrent = (c: Candidate) => isTorrentStream(c.stream);
 
   function arm(ms: number) {
     clearTimeout(watchdog);
@@ -179,6 +185,13 @@
     lastPos = null;
     attemptLive = false;
     peerlessSince = null;
+    creditDue = null;
+    creditFrom = null;
+    // The previous link's length and position mean nothing for this one (a stale length would
+    // pass a clip, or fail the title, before this link's own arrives).
+    duration = 0;
+    time = 0;
+    buffered = 0;
     attemptStart = Date.now();
     status = "opening";
     // Counted in links, not attempts: a failure also bumps `attempt`.
@@ -234,6 +247,7 @@
     failedAttempt = attempt;
     lastFailure = reason;
     attemptLive = false;
+    creditDue = null;
     if (current) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream));
     if (time > 1) resumeAt = time; // a link that died mid-film continues where it stopped
     // A play still connecting (a slow torrent the watchdog gave up on) must not come back:
@@ -253,21 +267,41 @@
     if (gotPicture) return;
     gotPicture = true;
     clearTimeout(watchdog);
-    // A "downloading…" clip is about to be failed (see `placeholderClip`): no credit for it.
-    if (current && !isPlaceholder(duration)) {
-      api.sourceReport(current.addonUrl, true, Date.now() - attemptStart, isTorrent(current), streamKey(current.stream));
-    }
+    creditDue = Date.now() - attemptStart;
+    creditFrom = null;
+    settleCredit();
   }
 
   /**
-   * Whether the file playing is too short to be this title (a debrid "downloading…" clip, or a
-   * torrent's sample). Streamed playlists are left alone: a growing one starts short.
+   * Credit the add-on for the link playing once it can't be a "downloading…" clip: its length
+   * is known and long enough, or it has played longer than a clip could (Android may send the
+   * length after the first picture, or not at all). A clip is failed instead (no credit).
    */
-  function isPlaceholder(secs: number): boolean {
-    if (!request || !current) return false;
+  function settleCredit() {
+    if (creditDue === null || !current) return;
+    const limit = clipLimit();
+    if (limit > 0) {
+      if (duration > 0 && duration < limit) return;
+      if (duration <= 0 && (creditFrom === null || time - creditFrom < limit)) return;
+    }
+    api.sourceReport(current.addonUrl, true, creditDue, isTorrent(current), streamKey(current.stream));
+    creditDue = null;
+  }
+
+  /**
+   * Below how many seconds the file playing is too short to be this title (a debrid
+   * "downloading…" clip, or a torrent's sample); 0 when no file is. Streamed playlists are left
+   * alone: a growing one starts short.
+   */
+  function clipLimit(): number {
+    if (!request || !current) return 0;
     const url = current.stream.url ?? "";
-    if (/\.(m3u8|mpd)(\?|#|$)/i.test(url)) return false;
-    return placeholderClip(secs, request.meta.type, runtimeMins);
+    if (/\.(m3u8|mpd)(\?|#|$)/i.test(url)) return 0;
+    return placeholderLimit(request.meta.type, runtimeMins);
+  }
+
+  function isPlaceholder(secs: number): boolean {
+    return secs > 0 && secs < clipLimit();
   }
 
   /** From the error screen in manual mode: let Tutio find a working source. */
@@ -297,7 +331,8 @@
    */
   function prefetchNext() {
     if (prefetched || !fallback || !following || !request || !gotPicture || duration <= 0) return;
-    if (time / duration < 0.85) return;
+    // Five minutes before the end (gathered links stay usable ten), past the episode's middle.
+    if (duration - time > 300 || time / duration < 0.5) return;
     prefetched = true;
     api.prefetchSources(request.meta.type, following.id);
   }
@@ -375,6 +410,10 @@
             if (lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
             lastPos = e.value;
             time = e.value;
+            if (creditDue !== null) {
+              creditFrom ??= e.value;
+              settleCredit();
+            }
             saveProgress();
             prefetchNext();
             break;
@@ -383,6 +422,7 @@
               duration = e.value;
               // A few seconds of "downloading…" instead of the title: move on (or say so).
               if (isPlaceholder(e.value)) failed(t("player.placeholder"));
+              else settleCredit();
             }
             break;
           case "demuxer-cache-time":
@@ -464,6 +504,12 @@
   async function ended() {
     // mpv reports the end twice (eof-reached and end-file).
     if (ending || exiting) return;
+    // Over before it could be told from a clip (it never said how long it is): a few seconds
+    // of "downloading…", not the title.
+    if (creditDue !== null) {
+      failed(t("player.placeholder"));
+      return;
+    }
     // A link that drops mid-film often looks like an end: well before the credits, it is a
     // failure, and the next source picks up where this one stopped.
     if (duration > 0 && time < duration * 0.9 && duration - time > 120) {
@@ -853,7 +899,12 @@
       // The title's length, to tell a debrid service's "downloading…" clip from it.
       api
         .meta(request.meta.type, request.meta.id)
-        .then((m) => (runtimeMins = runtimeMinutes(m.runtime)))
+        .then((m) => {
+          runtimeMins = runtimeMinutes(m.runtime);
+          // The length may have come first and been judged without the runtime.
+          if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"));
+          else settleCredit();
+        })
         .catch(() => {});
       if (request.stream) {
         queue = [{ stream: request.stream, addonUrl: request.addonUrl ?? "", addonName: request.addonName ?? "", score: 0, resolution: 0 }];

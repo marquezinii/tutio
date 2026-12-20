@@ -13,7 +13,7 @@
   import { TouchedMarks, landSeen, saveMarks } from "$lib/marks";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Icon from "$lib/components/Icon.svelte";
-  import { formatTime, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
+  import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
   import { untrack } from "svelte";
   import type { DiscoverCatalog, Meta, Progress, Stream, Video, WatchedItem } from "$lib/types";
 
@@ -369,7 +369,7 @@
   }
 
   // Addon stream names often pack "Addon\nQuality" in one string; split them for layout.
-  const streamName = (s: Stream) => (s.name ?? (s.infoHash ? t("detail.torrent") : t("detail.link"))).split("\n");
+  const streamName = (s: Stream) => (s.name ?? (isTorrentStream(s) ? t("detail.torrent") : t("detail.link"))).split("\n");
   /** "S1 E5", or "Episode 5" when the add-on numbers no seasons. */
   const epCode = (v: Video) =>
     seasonless ? t("detail.episode", { n: v.episode ?? "" }) : t("detail.sourcesFor", { s: v.season ?? 0, e: v.episode ?? 0 });
@@ -555,7 +555,7 @@
                   {@const link = webLink(s)}
                   <div class="stream-row" class:copyable={!!link}>
                     <button class="stream" onclick={() => play(s, g.addonUrl, g.addon)}>
-                      <span class="s-icon"><Icon name={s.infoHash || s.url?.startsWith("magnet:") ? "bolt" : "tplay"} size={16} fill={!s.infoHash} /></span>
+                      <span class="s-icon"><Icon name={isTorrentStream(s) ? "bolt" : "tplay"} size={16} fill={!isTorrentStream(s)} /></span>
                       <span class="s-name">
                         <b>{name[0]}</b>
                         {#if name[1]}<span>{name.slice(1).join(" ")}</span>{/if}

@@ -40,6 +40,15 @@ export function streamKey(s: Stream): string {
   return s.url ?? "";
 }
 
+/**
+ * Whether the player streams this link through the torrent engine. As the backend's `source()`:
+ * a web address wins, so a debrid link that also names its torrent is a direct link.
+ */
+export function isTorrentStream(s: Stream): boolean {
+  if (s.url && !s.url.startsWith("magnet:")) return false;
+  return !!s.infoHash || !!s.url?.startsWith("magnet:");
+}
+
 /** The link an episode played from, for the next episode to prefer the same release. */
 export function bingeOf(c: Pick<Candidate, "stream" | "addonUrl">): Binge {
   return {
@@ -61,16 +70,20 @@ export function runtimeMinutes(runtime?: string | null): number | undefined {
 }
 
 /**
- * Whether a file this short can't be the film or episode: a debrid service's "downloading…" or
- * error clip (Torrentio, Comet and MediaFusion answer an uncached file with one), which would
- * otherwise "play", count as a success and end the title in seconds. Live channels and short
- * shows (a runtime of a few minutes) are left alone.
+ * Below how many seconds a file can't be the film or episode but a debrid service's
+ * "downloading…" or error clip (Torrentio, Comet and MediaFusion answer an uncached file with
+ * one), which would otherwise "play", count as a success and end the title in seconds. 0: no
+ * file is too short (live channels, short shows with a runtime of a few minutes).
  */
+export function placeholderLimit(type: string, runtimeMins?: number): number {
+  if (type !== "movie" && type !== "series") return 0;
+  if (runtimeMins !== undefined && runtimeMins <= 3) return 0;
+  return runtimeMins !== undefined && runtimeMins >= 20 ? 120 : 60;
+}
+
+/** Whether a file `durationSecs` long is such a clip (see `placeholderLimit`). */
 export function placeholderClip(durationSecs: number, type: string, runtimeMins?: number): boolean {
-  if (!(durationSecs > 0) || (type !== "movie" && type !== "series")) return false;
-  if (runtimeMins !== undefined && runtimeMins <= 3) return false;
-  const limit = runtimeMins !== undefined && runtimeMins >= 20 ? 120 : 60;
-  return durationSecs < limit;
+  return durationSecs > 0 && durationSecs < placeholderLimit(type, runtimeMins);
 }
 
 /**

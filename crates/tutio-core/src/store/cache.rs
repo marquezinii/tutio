@@ -99,27 +99,43 @@ impl Store {
         Ok(history)
     }
 
-    /// Record one attempt for `addon` (an [`addon_key`](crate::autopick::addon_key)). Old
-    /// results fade (x0.9 per attempt, and with time when read) so an addon that was broken
-    /// last month gets a fair chance again, and `avg_ms` is a moving average of time to picture.
+    /// Record one attempt for `addon` (an [`addon_key`](crate::autopick::addon_key)). The
+    /// counts it had are faded to now first (as [`Self::source_history`] reads them), then by
+    /// x0.9 per attempt, so an addon that was broken last month gets a fair chance again;
+    /// `avg_ms` is a moving average of time to picture.
     pub fn record_source(&self, addon: &str, ok: bool, ms: u64) -> Result<()> {
+        let now = now();
+        let old: Option<(f64, f64, f64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT ok, fail, avg_ms, updated_at FROM source_stats WHERE addon = ?1",
+                [addon],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let (ok_n, fail_n, avg_ms) = old
+            .map(|(o, f, avg, at)| {
+                let k = faded(now - at, ADDON_HALF_LIFE);
+                (o * k, f * k, avg)
+            })
+            .unwrap_or_default();
+        let (ok_n, fail_n) = if ok {
+            (ok_n * 0.9 + 1.0, fail_n * 0.9)
+        } else {
+            (ok_n * 0.9, fail_n * 0.9 + 1.0)
+        };
+        let avg_ms = match (ok && ms > 0, avg_ms > 0.0) {
+            (false, _) => avg_ms,
+            (true, false) => ms as f64,
+            (true, true) => avg_ms * 0.7 + ms as f64 * 0.3,
+        };
         self.conn.execute(
             "INSERT INTO source_stats (addon, ok, fail, avg_ms, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(addon) DO UPDATE SET
-               ok = ok * 0.9 + excluded.ok,
-               fail = fail * 0.9 + excluded.fail,
-               avg_ms = CASE WHEN excluded.avg_ms <= 0 THEN avg_ms
-                             WHEN avg_ms <= 0 THEN excluded.avg_ms
-                             ELSE avg_ms * 0.7 + excluded.avg_ms * 0.3 END,
+               ok = excluded.ok, fail = excluded.fail, avg_ms = excluded.avg_ms,
                updated_at = excluded.updated_at",
-            rusqlite::params![
-                addon,
-                if ok { 1.0 } else { 0.0 },
-                if ok { 0.0 } else { 1.0 },
-                if ok { ms as f64 } else { 0.0 },
-                now()
-            ],
+            params![addon, ok_n, fail_n, avg_ms, now],
         )?;
         Ok(())
     }
@@ -223,6 +239,40 @@ mod tests {
             .unwrap();
         let old = s.source_history().unwrap().addons["a|direct"];
         assert!((old.fail - 1.9 / 4.0).abs() < 0.01, "{old:?}");
+    }
+
+    #[test]
+    fn a_new_attempt_never_wakes_an_old_record() {
+        let age = |s: &Store, days: i64| {
+            s.conn
+                .execute(
+                    "UPDATE source_stats SET updated_at = updated_at - ?1",
+                    [days * 24 * 3600],
+                )
+                .unwrap();
+        };
+        let rate = |s: &Store| s.source_history().unwrap().addons["a|direct"].rate();
+        // Broken two months ago, then one success: better than before, not worse.
+        let s = Store::open_in_memory().unwrap();
+        for _ in 0..10 {
+            s.record_source("a|direct", false, 0).unwrap();
+        }
+        age(&s, 60);
+        let before = rate(&s);
+        s.record_source("a|direct", true, 3000).unwrap();
+        assert!(rate(&s) > before, "{} <= {before}", rate(&s));
+        // Fine two months ago, then one failure: worse than before, not better.
+        let s = Store::open_in_memory().unwrap();
+        for _ in 0..10 {
+            s.record_source("a|direct", true, 3000).unwrap();
+        }
+        age(&s, 60);
+        let before = rate(&s);
+        s.record_source("a|direct", false, 0).unwrap();
+        assert!(rate(&s) < before, "{} >= {before}", rate(&s));
+        // The time to picture is still a moving average of successes only.
+        let avg = s.source_history().unwrap().addons["a|direct"].avg_ms;
+        assert!((avg - 3000.0).abs() < 1e-6, "{avg}");
     }
 
     #[test]
