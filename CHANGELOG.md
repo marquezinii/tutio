@@ -119,6 +119,9 @@ release is published; each GitHub release also lists every commit.
   episode when two were watched in the same second.
 
 ### Look and feel
+- A series you follow (in your library or in Continue watching) shows "New episode" on its
+  card when an episode came out since you last watched it and you haven't seen it yet. Only
+  inside the app: no notifications.
 - Home: "Top 10 movies" and "Top 10 series" rows with big rank numbers, and a row with the
   titles in your library. Both can be turned off in Settings › Home screen.
 - Title pages: a "More like this" row.
@@ -150,6 +153,12 @@ release is published; each GitHub release also lists every commit.
   in order, and series without seasons no longer show "Extras" or "S0 E5".
 - Explore keeps loading as you scroll; automatic source choice no longer retries a link that
   already failed or picks links the player can't open.
+- Title pages: the names in the cast and the director open a page about the person, with a
+  photo, a short biography (in your language when TMDB has one) and the movies and series they
+  are known for, each opening its own page. Needs "Titles and posters in your language" on.
+- Library › Calendar: the episodes of the series in your library and in Continue watching
+  that came out in the last week or are announced for the next 30 days, day by day. Tap one
+  to open its series on that episode.
 
 ### Security and privacy
 - Torrents can no longer write or delete files outside Tutio's cache on Windows.

@@ -177,6 +177,8 @@ export const api = {
     channel.onmessage = onResult;
     return invoke("streams", { kind: type, id, onResult: channel });
   },
+  /** The followed series' episodes of the last week and the next month (lib/calendar.ts). */
+  calendar: () => invoke("calendar"),
   /**
    * Automatic mode: every addon's links for `id`, best first, without the ones in `exclude`
    * (already tried). `binge`: the link the previous episode played from.
@@ -200,6 +202,8 @@ export const api = {
   localize: (items: LocalizeItem[], locale: string) => invoke("localize", { items, locale }),
   localizeAvailable: () => invoke("localize_available"),
   trailers: (item: LocalizeItem, locale: string) => invoke("trailers", { item, locale }),
+  /** `name`'s page as credited on `title` (TMDB): null when it can't be had now. */
+  person: (name: string, title: LocalizeItem, locale: string) => invoke("person", { name, title, locale }),
 
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),

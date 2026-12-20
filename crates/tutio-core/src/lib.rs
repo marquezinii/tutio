@@ -6,6 +6,7 @@ pub mod addon;
 pub mod aggregate;
 pub mod autopick;
 pub mod clock;
+pub mod episodes;
 pub mod error;
 pub mod import;
 pub mod keys;

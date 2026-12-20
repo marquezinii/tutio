@@ -38,7 +38,15 @@ async function fixedCinemeta(page: Page, wide = false) {
     if (meta) {
       const found = titles(meta[1]).find((m) => m.id === meta[2]) ?? titles(meta[1])[0];
       // Two trailers: the trailer test has YouTube refuse the first.
-      return json({ meta: { ...found, videos: [], trailerStreams: [{ ytId: "firstTrail1" }, { ytId: "secondTrail" }] } });
+      return json({
+        meta: {
+          ...found,
+          videos: [],
+          trailerStreams: [{ ytId: "firstTrail1" }, { ytId: "secondTrail" }],
+          cast: ["Ann Actor", "Bo Actor"],
+          director: ["Di Rector"],
+        },
+      });
     }
     return json({});
   });
@@ -74,6 +82,13 @@ test("home shows rows of titles", async ({ page }) => {
   await openHome(page);
   expect(await page.locator("a.card").count()).toBeGreaterThan(3);
   await expect(page.getByText("Film 1").first()).toBeVisible();
+});
+
+// The mock's followed series each got an episode yesterday that nobody has seen: their
+// Continue watching cards say so, as part of the card's name.
+test("a followed series with an episode out since it was watched says so on its card", async ({ page }) => {
+  await openHome(page);
+  await expect(page.getByRole("link", { name: /New episode.*Show 1/ }).first()).toBeVisible();
 });
 
 // A first launch brings only catalogs and subtitles: the rows fill with posters, but nothing
@@ -209,6 +224,32 @@ test("a title's library button adds it once the library has answered", async ({ 
   await button.click();
   const saved = page.getByRole("button", { name: "In library" });
   await expect(saved).toHaveAttribute("aria-pressed", "true");
+});
+
+// The followed series' episodes by day, a page of the library; an episode opens its title.
+test("the calendar lists the followed series' episodes by day", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await page.getByRole("link", { name: "Calendar" }).click();
+  await expect(page.getByRole("heading", { name: "Calendar", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Coming up" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Just out" })).toBeVisible();
+  await page.getByRole("link", { name: /Show 1 S1 E5/ }).click();
+  await expect(page).toHaveURL(/\/detail\/series\/tt2000\?video=tt2000%3A1%3A5$/);
+  await expect(page.getByRole("heading", { name: "Show 1" }).first()).toBeVisible();
+});
+
+// Cast and directors open a person's page; their titles open title pages.
+test("a name in the cast opens the person's page, and their titles open", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await expect(page.getByRole("link", { name: "Di Rector" })).toBeVisible();
+  await page.getByRole("link", { name: "Ann Actor" }).click();
+  await expect(page.getByRole("heading", { name: "Ann Actor", level: 1 })).toBeVisible();
+  const titles = page.getByRole("region", { name: "Movies and series" });
+  await expect(titles.locator("a.card")).not.toHaveCount(0);
+  await titles.locator('a.card[href*="/series/"]').first().click();
+  await expect(page).toHaveURL(/\/detail\/series\/tt200\d$/);
 });
 
 test("settings change the subtitle size", async ({ page }) => {

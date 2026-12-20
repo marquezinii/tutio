@@ -1,0 +1,243 @@
+<script lang="ts">
+  import { formatDate, t } from "$lib/i18n/index.svelte";
+  import { api } from "$lib/api";
+  import { groupByDay, localKey, nearDay, type DayGroup } from "$lib/calendar";
+  import { localized, onVisible, request } from "$lib/localize.svelte";
+  import { noteCalendar } from "$lib/newEpisodes.svelte";
+  import Icon from "$lib/components/Icon.svelte";
+  import type { Calendar, CalendarEpisode } from "$lib/types";
+
+  let calendar = $state<Calendar | null>(null);
+  let failed = $state(false);
+
+  function load() {
+    failed = false;
+    calendar = null;
+    api
+      .calendar()
+      .then((c) => {
+        calendar = c;
+        noteCalendar(c);
+      })
+      .catch(() => (failed = true));
+  }
+  $effect(load);
+
+  // Days as this device counts them, so "Today" is the person's today.
+  const today = localKey(new Date());
+  const days = $derived(groupByDay(calendar?.episodes ?? [], today));
+
+  function dayName(key: string): string {
+    const near = nearDay(key, today);
+    if (near) return t(`calendar.${near}`);
+    return formatDate(key, { weekday: "long", day: "numeric", month: "long" });
+  }
+  const code = (e: CalendarEpisode) =>
+    (e.season ?? 0) > 0 ? t("episode.short", { s: e.season ?? 0, e: e.episode ?? 0 }) : t("detail.episode", { n: e.episode ?? "" });
+  const href = (e: CalendarEpisode) =>
+    `/detail/${encodeURIComponent(e.metaType)}/${encodeURIComponent(e.metaId)}?video=${encodeURIComponent(e.videoId)}`;
+  const seriesName = (e: CalendarEpisode) => localized({ type: e.metaType, id: e.metaId })?.name ?? e.name;
+</script>
+
+{#snippet section(id: string, title: string, groups: DayGroup[])}
+  {#if groups.length}
+    <section aria-labelledby={id}>
+      <h2 {id}>{title}</h2>
+      {#each groups as g (g.key)}
+        <h3 class:today={g.key === today}><time datetime={g.key}>{dayName(g.key)}</time></h3>
+        <ul>
+          {#each g.episodes as e (e.videoId)}
+            <li use:onVisible={() => request({ type: e.metaType, id: e.metaId })}>
+              <a class="ep" class:seen={e.seen} href={href(e)}>
+                <span class="poster">{#if e.poster}<img src={e.poster} alt="" loading="lazy" decoding="async" />{/if}</span>
+                <span class="text">
+                  <span class="series">{seriesName(e)}</span>
+                  <span class="what"><b>{code(e)}</b>{#if e.title}<span class="title">{e.title}</span>{/if}</span>
+                </span>
+                {#if e.seen}
+                  <span class="seen-mark" title={t("action.seen")}><Icon name="check" size={16} /><span class="sr">{t("action.seen")}</span></span>
+                {/if}
+              </a>
+            </li>
+          {/each}
+        </ul>
+      {/each}
+    </section>
+  {/if}
+{/snippet}
+
+<div class="page">
+  <div class="head">
+    <a class="icon-btn" href="/library" aria-label={t("nav.library")} title={t("nav.library")}><Icon name="back" size={22} /></a>
+    <h1 class="page-title">{t("calendar.title")}</h1>
+  </div>
+  <p class="muted lead">{t("calendar.lead")}</p>
+
+  {#if failed}
+    <div class="empty">
+      <p role="status">{t("calendar.failed")}</p>
+      <button class="btn" onclick={load}>{t("common.retry")}</button>
+    </div>
+  {:else if !calendar}
+    <div class="loading" aria-label={t("common.loading")} role="status">
+      {#each [0, 1, 2, 3] as i (i)}<div class="skeleton row-ph"></div>{/each}
+    </div>
+  {:else if calendar.followed === 0}
+    <div class="empty">
+      <h2>{t("calendar.emptyTitle")}</h2>
+      <p class="muted">{t("calendar.emptyText")}</p>
+      <a class="btn primary" href="/discover">{t("library.explore")}</a>
+    </div>
+  {:else if !calendar.episodes.length}
+    <div class="empty">
+      <h2>{t("calendar.nothingTitle")}</h2>
+      <p class="muted">{t("calendar.nothingText")}</p>
+    </div>
+  {:else}
+    {@render section("cal-upcoming", t("calendar.upcoming"), days.upcoming)}
+    {@render section("cal-recent", t("calendar.recent"), days.recent)}
+  {/if}
+</div>
+
+<style>
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: -8px;
+  }
+  .head .page-title {
+    margin: 0;
+  }
+  .lead {
+    margin: 8px 0 28px;
+    max-width: 60ch;
+  }
+  section + section {
+    margin-top: 40px;
+  }
+  h2 {
+    font-size: 22px;
+    margin-bottom: 6px;
+  }
+  h3 {
+    margin: 22px 0 10px;
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: 0.02em;
+    color: var(--slate-2);
+    text-transform: capitalize;
+  }
+  h3.today {
+    color: var(--snow);
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 10px;
+  }
+  .ep {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px;
+    border-radius: var(--radius-m);
+    background: var(--ink-2);
+    transition: background var(--t-fast);
+  }
+  .ep:hover,
+  .ep:focus-visible {
+    background: var(--ink-3);
+  }
+  .poster {
+    flex: 0 0 auto;
+    width: 48px;
+    aspect-ratio: 2 / 3;
+    border-radius: var(--radius-s);
+    overflow: hidden;
+    background: var(--ink-4);
+  }
+  .poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+  }
+  .series {
+    font-weight: 650;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .what {
+    display: flex;
+    gap: 8px;
+    font-size: 13.5px;
+    color: var(--slate-2);
+    min-width: 0;
+  }
+  .what b {
+    flex: 0 0 auto;
+    font-weight: 650;
+  }
+  .title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ep.seen .text {
+    opacity: 0.6;
+  }
+  .seen-mark {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(245, 245, 245, 0.12);
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .loading {
+    display: grid;
+    gap: 10px;
+    max-width: 640px;
+  }
+  .row-ph {
+    height: 88px;
+    border-radius: var(--radius-m);
+  }
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 24px 0;
+  }
+  .empty h2 {
+    font-size: 24px;
+  }
+  .empty p {
+    margin: 0 0 8px;
+    max-width: 52ch;
+  }
+  :global(html.mobile) ul {
+    grid-template-columns: 1fr;
+  }
+</style>

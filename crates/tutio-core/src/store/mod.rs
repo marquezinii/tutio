@@ -6,6 +6,7 @@
 mod addons;
 mod backup;
 mod cache;
+mod followed;
 mod household;
 mod library;
 mod migrations;
@@ -15,6 +16,7 @@ mod progress;
 mod settings;
 mod watched;
 
+pub use followed::{EPISODIC, FollowedSeries};
 pub use household::{MAX_PROFILE_NAME, PROFILE_COLOR, profile_name, same_profile_name};
 pub(crate) use household::{PER_PROFILE_TABLES, PROFILE_ORDER};
 pub use model::{

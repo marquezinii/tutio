@@ -38,6 +38,8 @@
     episodes: "M4 9.5h16V20H4zM6.5 6.5h11M9 3.5h6",
     bolt: "M13 3 5 14h6l-1 7 8-11h-6z",
     film: "M4 5h16v14H4zM8 5v14M16 5v14M4 9.5h4M4 14.5h4M16 9.5h4M16 14.5h4",
+    // The followed series' episodes by day.
+    calendar: "M4 6h16v14H4zM4 10.5h16M8.5 3.5v5M15.5 3.5v5",
     // Opens outside Tutio (the browser, YouTube's app).
     external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
     info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 7.5v.5",

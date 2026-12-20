@@ -83,6 +83,58 @@ export interface Video {
   overview?: string | null;
 }
 
+/** A person's page (cast and directors) from TMDB (crates/tutio-core/src/tmdb.rs). */
+export interface Person {
+  id: number;
+  name: string;
+  photo?: string | null;
+  /** In the app's language when TMDB has it, else in English. */
+  bio?: string | null;
+  /** TMDB's department: `Acting`, `Directing`… */
+  department?: string | null;
+  birthday?: string | null;
+  deathday?: string | null;
+  placeOfBirth?: string | null;
+  credits: PersonCredit[];
+}
+
+/** One title of a person's filmography, known by its IMDb id (the add-ons' id). */
+export interface PersonCredit {
+  id: string;
+  kind: string;
+  tmdbId: number;
+  name: string;
+  poster?: string | null;
+  year?: string | null;
+}
+
+/** One episode on the calendar of the followed series (crates/tutio-core/src/episodes.rs). */
+export interface CalendarEpisode {
+  metaId: string;
+  metaType: string;
+  /** The series' name and poster. */
+  name: string;
+  poster?: string | null;
+  videoId: string;
+  season?: number | null;
+  episode?: number | null;
+  title?: string | null;
+  /** As the add-on wrote it. */
+  released: string;
+  /** Unix seconds. */
+  releasedAt: number;
+  seen: boolean;
+}
+
+/** The last week's and the next month's episodes of the series the profile follows. */
+export interface Calendar {
+  episodes: CalendarEpisode[];
+  /** How many followed series were read: 0 means there is nothing to follow yet. */
+  followed: number;
+  /** The followed series with a new episode (R-DESC-2): their cards carry a mark. */
+  newEpisodes: string[];
+}
+
 export interface Meta extends MetaPreview {
   runtime?: string | null;
   cast: string[];

@@ -5,7 +5,19 @@ import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { mockCommand, mockPlay, mockSet, mockStop } from "./mockPlayer";
 export { mockListen } from "./mockPlayer";
-import type { Addon, CatalogRef, ImportReport, LibraryItem, Localized, Manifest, MetaPreview, Profile, Progress, SyncInfo } from "./types";
+import type {
+  Addon,
+  CalendarEpisode,
+  CatalogRef,
+  ImportReport,
+  LibraryItem,
+  Localized,
+  Manifest,
+  MetaPreview,
+  Profile,
+  Progress,
+  SyncInfo,
+} from "./types";
 
 const base = (u: string) => u.replace(/\/manifest\.json$/, "");
 const get = async <T>(url: string): Promise<T> => {
@@ -155,6 +167,35 @@ const handlers: Handlers = {
   localize_available: () => true,
   // No TMDB token in the preview: the add-on's own trailers.
   trailers: () => null,
+  // A stand-in person: the preview's filmography is Cinemeta's most popular titles.
+  person: async ({ name }) => {
+    const top = await Promise.all(
+      (["movie", "series"] as const).map((type) =>
+        get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top.json`).catch(() => ({ metas: [] })),
+      ),
+    );
+    const credits = top.flatMap((r) =>
+      r.metas.slice(0, 6).map((m, i) => ({
+        id: m.id,
+        kind: m.type,
+        tmdbId: 1000 + i,
+        name: m.name,
+        poster: m.poster ?? null,
+        year: m.releaseInfo?.slice(0, 4) ?? null,
+      })),
+    );
+    return {
+      id: 1,
+      name,
+      photo: null,
+      bio: `${name} is an actor and director. This biography stands in for TMDB's in the browser preview, which has no TMDB token.`,
+      department: "Acting",
+      birthday: "1970-05-04",
+      deathday: null,
+      placeOfBirth: "Lisbon, Portugal",
+      credits,
+    };
+  },
   open_link: ({ url }) => {
     window.open(url, "_blank", "noopener");
   },
@@ -173,6 +214,13 @@ const handlers: Handlers = {
       }))
       .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`))),
   prefetch_sources: () => 0,
+  calendar: () => {
+    const followed = mockFollowed();
+    const episodes = followed.flatMap(mockEpisodes);
+    // The one each series just got (yesterday or before) is new until it is seen.
+    const newEpisodes = followed.filter((s) => !watched.has(`${s.metaId}:1:4`)).map((s) => s.metaId);
+    return { episodes, followed: followed.length, newEpisodes };
+  },
   source_report: () => {},
   source_stats_clear: () => {},
   streams: () => 0,
@@ -294,6 +342,33 @@ const handlers: Handlers = {
   },
   device_insets: () => ({ top: 0, bottom: 0 }),
 };
+
+/** The series the profile follows, as the backend reads them: its library's and Continue watching's. */
+function mockFollowed() {
+  const found = new Map<string, { metaId: string; metaType: string; name: string; poster?: string | null }>();
+  for (const i of library.values()) if (i.metaType === "series") found.set(i.metaId, i);
+  for (const p of progress.values()) if (p.metaType === "series" && !found.has(p.metaId)) found.set(p.metaId, p);
+  return [...found.values()];
+}
+
+/** Stand-in episodes around today (the preview reads no real air dates): each followed series
+ * has one that just came out and two coming up. */
+function mockEpisodes(s: { metaId: string; metaType: string; name: string; poster?: string | null }, i: number): CalendarEpisode[] {
+  const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+  return [-(i + 1), i * 2 + 1, i * 3 + 8].map((d, n) => ({
+    metaId: s.metaId,
+    metaType: s.metaType,
+    name: s.name,
+    poster: s.poster ?? null,
+    videoId: `${s.metaId}:1:${n + 4}`,
+    season: 1,
+    episode: n + 4,
+    title: `Chapter ${n + 4}`,
+    released: day(d),
+    releasedAt: Math.floor(Date.parse(day(d)) / 1000),
+    seen: watched.has(`${s.metaId}:1:${n + 4}`),
+  }));
+}
 
 function mockUpdate(): RetOf<"update_status"> {
   const flag = new URLSearchParams(location.search).get("update");

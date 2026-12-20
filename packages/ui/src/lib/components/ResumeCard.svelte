@@ -5,6 +5,7 @@
   import Icon from "./Icon.svelte";
   import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
   import { localized, onVisible, request } from "$lib/localize.svelte";
+  import { hasNewEpisode } from "$lib/newEpisodes.svelte";
 
   let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
   const titled = $derived({ type: item.metaType, id: item.metaId });
@@ -50,6 +51,7 @@
       <img src={art} alt="" loading="lazy" decoding="async" class:poster={isPoster} onerror={retry} />
     {/if}
     <div class="shade"></div>
+    {#if hasNewEpisode(item.metaId)}<span class="new-ep">{t("badge.newEpisode")}</span>{/if}
     <div class="play"><Icon name="tplay" size={22} fill /></div>
     <div class="meta">
       <span class="title">{name}</span>
@@ -66,6 +68,22 @@
 </div>
 
 <style>
+  /* A new episode is out since it was last watched (R-DESC-2): part of the link's name. */
+  .new-ep {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 2;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--snow);
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
   .wrap {
     position: relative;
     flex: 0 0 auto;

@@ -25,13 +25,13 @@ const MAX_AGE: i64 = 30 * 24 * 3600;
 const TRAILERS_MAX_AGE: i64 = 7 * 24 * 3600;
 /// How long "TMDB doesn't know this IMDb id" is believed: new releases get their IMDb link on
 /// TMDB days after they show up in catalogs.
-const UNKNOWN_MAX_AGE: i64 = 2 * 24 * 3600;
+pub(super) const UNKNOWN_MAX_AGE: i64 = 2 * 24 * 3600;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalizeItem {
-    kind: String,
-    id: String,
+    pub(super) kind: String,
+    pub(super) id: String,
     /// TMDB's id when the add-on sent it (Cinemeta's `moviedb_id`).
     #[serde(default)]
     tmdb_id: Option<String>,
@@ -139,7 +139,7 @@ fn id_from_cache(value: &str, age: i64) -> Option<Option<u64>> {
 /// failing counts (network, refused token, rate limit, server errors). An id TMDB doesn't have
 /// (404, 422: an add-on may send a wrong one) is that title's answer, "nothing in this
 /// language", so one add-on can't switch the feature off for everybody's cards.
-fn tally<T: Default>(state: &AppState, r: tutio_core::Result<T>) -> Option<T> {
+pub(super) fn tally<T: Default>(state: &AppState, r: tutio_core::Result<T>) -> Option<T> {
     match r {
         Ok(v) => {
             state.tmdb_breaker.lock().unwrap().succeeded();
@@ -186,7 +186,11 @@ async fn ask(
 
 /// TMDB's id for an item: known here, or looked up (and remembered). `None`: TMDB couldn't be
 /// asked; `Some(None)`: TMDB doesn't know the title.
-async fn resolve_id(state: &AppState, tmdb: &Tmdb, item: &LocalizeItem) -> Option<Option<u64>> {
+pub(super) async fn resolve_id(
+    state: &AppState,
+    tmdb: &Tmdb,
+    item: &LocalizeItem,
+) -> Option<Option<u64>> {
     let known = known_id(&state.store.lock().unwrap(), item);
     match known {
         Some(id) => Some(id),

@@ -13,6 +13,7 @@
   import Hero from "$lib/components/Hero.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import ResumeCard from "$lib/components/ResumeCard.svelte";
+  import { refreshNewEpisodes } from "$lib/newEpisodes.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import Shelf from "$lib/components/Shelf.svelte";
   import { isMobile } from "$lib/platform";
@@ -79,6 +80,8 @@
     const picked = await pickFeatured(board, (c) => api.catalog(c), () => mine !== loadSeq);
     if (picked === undefined) return;
     featured = picked;
+    // After the rows: the marks may ask add-ons for title pages older than 12 hours.
+    refreshNewEpisodes().catch(() => {});
     if (!reported) {
       reported = true;
       requestAnimationFrame(() => api.appReady("home"));

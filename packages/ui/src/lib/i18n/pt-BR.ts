@@ -628,4 +628,34 @@ export default {
   "onboarding.reopen": "Configuração guiada",
   "onboarding.reopenText": "O guia curto da primeira abertura: addons, perfis e a conta.",
   "onboarding.reopenButton": "Configurar de novo",
+
+  // calendar of the followed series' episodes (routes/library/calendar)
+  "calendar.title": "Calendário",
+  "calendar.lead": "Episódios novos e os próximos das séries da sua biblioteca e de Continuar assistindo.",
+  "calendar.upcoming": "Em breve",
+  "calendar.recent": "Acabaram de sair",
+  "calendar.today": "Hoje",
+  "calendar.tomorrow": "Amanhã",
+  "calendar.yesterday": "Ontem",
+  "calendar.emptyTitle": "Nenhuma série para acompanhar ainda",
+  "calendar.emptyText": "Salve uma série na biblioteca, ou comece a assistir uma, e os próximos episódios dela aparecem aqui.",
+  "calendar.nothingTitle": "Nada novo este mês",
+  "calendar.nothingText": "Nenhuma das suas séries tem episódio da última semana ou anunciado para os próximos 30 dias.",
+  "calendar.failed": "Não deu para carregar o calendário.",
+
+  // new episode mark on the followed series' cards (lib/newEpisodes.svelte.ts)
+  "badge.newEpisode": "Episódio novo",
+
+  // a person's page: cast and directors (routes/person)
+  "person.filmography": "Filmes e séries",
+  "person.acting": "Atuação",
+  "person.directing": "Direção",
+  "person.writing": "Roteiro",
+  "person.born": "Nasceu em {date}",
+  "person.bornIn": "Nasceu em {date}, em {place}",
+  "person.died": "Morreu em {date}",
+  "person.more": "Ler mais",
+  "person.less": "Mostrar menos",
+  "person.notFound": "Não deu para achar informações sobre {name} agora.",
+  "person.noTitles": "Nenhum dos filmes ou séries dessa pessoa pode ser aberto aqui ainda.",
 } satisfies Messages;

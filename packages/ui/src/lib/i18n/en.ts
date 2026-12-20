@@ -637,6 +637,36 @@ export const en = {
   "onboarding.reopen": "Guided setup",
   "onboarding.reopenText": "The short guide from the first launch: add-ons, profiles and the account.",
   "onboarding.reopenButton": "Set up again",
+
+  // calendar of the followed series' episodes (routes/library/calendar)
+  "calendar.title": "Calendar",
+  "calendar.lead": "New and upcoming episodes of the series in your library and in Continue watching.",
+  "calendar.upcoming": "Coming up",
+  "calendar.recent": "Just out",
+  "calendar.today": "Today",
+  "calendar.tomorrow": "Tomorrow",
+  "calendar.yesterday": "Yesterday",
+  "calendar.emptyTitle": "No series to follow yet",
+  "calendar.emptyText": "Save a series to your library, or start watching one, and its next episodes show up here.",
+  "calendar.nothingTitle": "Nothing new this month",
+  "calendar.nothingText": "None of your series has an episode from the last week or announced for the next 30 days.",
+  "calendar.failed": "Couldn't load the calendar.",
+
+  // new episode mark on the followed series' cards (lib/newEpisodes.svelte.ts)
+  "badge.newEpisode": "New episode",
+
+  // a person's page: cast and directors (routes/person)
+  "person.filmography": "Movies and series",
+  "person.acting": "Acting",
+  "person.directing": "Directing",
+  "person.writing": "Writing",
+  "person.born": "Born {date}",
+  "person.bornIn": "Born {date} in {place}",
+  "person.died": "Died {date}",
+  "person.more": "Read more",
+  "person.less": "Show less",
+  "person.notFound": "Couldn't find details about {name} right now.",
+  "person.noTitles": "None of their movies or series can be opened here yet.",
 } as const;
 
 export type MessageKey = keyof typeof en;
