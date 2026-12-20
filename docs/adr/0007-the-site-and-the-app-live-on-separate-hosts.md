@@ -12,8 +12,11 @@ password and deletion managed on the web) and a browser version were added to th
 
 - **Security.** Different hosts are different browser origins: a session kept in the app's
   `sessionStorage` cannot be read by any script on the site, and the site keeps its analytics
-  beacon and looser CSP without ever touching a signed-in page. The app gets its own strict CSP
-  whose `connect-src` names only the sync server, TMDB and what playback needs.
+  beacon and looser CSP without ever touching a signed-in page. The app host gets its own CSP,
+  with no inline script and no analytics: the account page names only the sync server in
+  `connect-src`; the browser app opens `connect-src`, `img-src` and `media-src` to `https:`
+  (never `http:`), because add-ons are installed by each user and live on any host, and adds
+  `'wasm-unsafe-eval'` for the core (the 2026-12-20 web spike measured both).
 - **Search.** The site's pages stay static, fast and fully crawlable (sitemap, `hreflang`
   pt-BR/en, `SoftwareApplication` and FAQ structured data, plain-text answers that answer engines
   can quote). The app sends `X-Robots-Tag: noindex` and its own `robots.txt` that disallows
