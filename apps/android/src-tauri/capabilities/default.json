@@ -52,6 +52,7 @@
     "allow-search",
     "allow-setting-get",
     "allow-setting-set",
+    "allow-skip-segments",
     "allow-source-report",
     "allow-source-stats-clear",
     "allow-start-error",

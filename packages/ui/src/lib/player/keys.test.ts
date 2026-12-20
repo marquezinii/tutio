@@ -51,6 +51,13 @@ describe("player keys", () => {
     expect(playerKeyAction(key("z", { ctrlKey: true }), ctx)).toBeNull();
   });
 
+  it("s_skips_the_part_playing", () => {
+    expect(playerKeyAction(key("s"), ctx)).toEqual({ kind: "skip" });
+    expect(playerKeyAction(key("S", { shiftKey: true }), ctx)).toEqual({ kind: "skip" });
+    expect(playerKeyAction(key("s"), { ...ctx, menuOpen: true })).toBeNull();
+    expect(playerKeyAction(key("s", { ctrlKey: true }), ctx)).toBeNull();
+  });
+
   it("next_fullscreen_and_escape", () => {
     expect(playerKeyAction(key("N", { shiftKey: true }), ctx)).toEqual({ kind: "nextEpisode" });
     expect(playerKeyAction(key("n"), ctx)).toBeNull();

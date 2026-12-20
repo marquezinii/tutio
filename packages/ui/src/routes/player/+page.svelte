@@ -27,7 +27,7 @@
   import Seekbar from "$lib/components/Seekbar.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, playback, runtimeMinutes, streamKey } from "$lib/playback.svelte";
-  import type { Candidate, PlayerEvent, Video } from "$lib/types";
+  import type { Candidate, Chapter, PlayerEvent, SkipSegment, Video } from "$lib/types";
 
   interface Track {
     id: number;
@@ -121,6 +121,13 @@
   // shows there (the app hides the WebView); its menus close and its controls rest.
   let pip = $state(engine.pip);
   let pipAvailable = $state(engine.pipAvailable);
+  // "Skip intro / recap / credits" (crates/tutio-core/src/skip.rs): the file's chapters (mpv's
+  // chapter-list; Media3 reads none, so Android has only AniSkip's times for anime) and the
+  // parts they and AniSkip give, for the source playing.
+  let chapters: Chapter[] = [];
+  let segments = $state<SkipSegment[]>([]);
+  // What was last asked for this source (its attempt and how many chapters it had then).
+  let segmentsAsked = "";
   // The episode after this one (series only), for the "Next episode" button and Shift+N.
   let following = $state<Video | null>(null);
   // Last subtitle track that was on, so C can switch subtitles back on.
@@ -230,6 +237,9 @@
     lastSub = null;
     subDelay = 0;
     audioDelay = 0;
+    chapters = [];
+    segments = [];
+    segmentsAsked = "";
     gotPicture = false;
     lastPos = null;
     attemptLive = false;
@@ -438,7 +448,7 @@
     if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
   }
 
-  const FILE_PROPS = ["time-pos", "duration", "demuxer-cache-time", "paused-for-cache", "eof-reached", "track-list"];
+  const FILE_PROPS = ["time-pos", "duration", "demuxer-cache-time", "paused-for-cache", "eof-reached", "track-list", "chapter-list"];
   function onEvent(e: PlayerEvent) {
     const aboutFile = e.type !== "property" || FILE_PROPS.includes(e.name);
     if (aboutFile && !attemptLive) return;
@@ -478,8 +488,15 @@
               duration = e.value;
               // A few seconds of "downloading…" instead of the title: move on (or say so).
               if (isPlaceholder(e.value)) failed(t("player.placeholder"), true);
-              else settleCredit();
+              else {
+                settleCredit();
+                askSegments();
+              }
             }
+            break;
+          case "chapter-list":
+            chapters = Array.isArray(e.value) ? (e.value as Chapter[]) : [];
+            askSegments();
             break;
           case "demuxer-cache-time":
             buffered = typeof e.value === "number" ? e.value : 0;
@@ -694,6 +711,35 @@
       else if (!sub && audioDelay === v) audioDelay = before;
     });
     if (say) flash(sub ? "subtitles" : "volume", t(sub ? "player.delaySubsValue" : "player.delayAudioValue", { value: formatDelay(v, locale()) }));
+  }
+
+  /**
+   * The parts of this source to offer skipping, once its length is known; again when its
+   * chapters arrive after that. An answer for an earlier source is dropped.
+   */
+  async function askSegments() {
+    if (!request || duration <= 0 || LIVE_TYPES.has(request.meta.type) || isPlaceholder(duration)) return;
+    const ask = `${attempt}|${chapters.length}`;
+    if (ask === segmentsAsked) return;
+    segmentsAsked = ask;
+    const mine = attempt;
+    const list = await api.skipSegments(request.meta.type, request.videoId, chapters, duration).catch(() => []);
+    if (mine === attempt && !exiting) segments = list;
+  }
+
+  // The part playing now, while its button is worth showing: not in its last second, not over
+  // the "Up next" card (which wins at the end), the picture, a menu's choices or the small window.
+  const skippable = $derived(
+    controls && !upNext && !pip ? (segments.find((s) => time >= s.start && time < s.end - 1) ?? null) : null,
+  );
+  const SKIP_LABEL = { intro: "player.skipIntro", recap: "player.skipRecap", credits: "player.skipCredits" } as const;
+
+  /** To the end of the part playing. Credits that run to the end reach it, as watching would. */
+  function skipSegment() {
+    const s = skippable;
+    if (!s) return;
+    command("seek", s.end, "absolute");
+    poke();
   }
 
   /** Android's picture-in-picture, from the bar's button (leaving the app enters it by itself). */
@@ -920,6 +966,12 @@
         break;
       case "speed":
         stepSpeed(action.by);
+        break;
+      case "skip":
+        if (skippable) {
+          e.preventDefault();
+          skipSegment();
+        }
         break;
       case "subDelay":
         shiftDelay("sub", action.by, true);
@@ -1281,6 +1333,13 @@
       </div>
     {/if}
   </div>
+  <!-- Over the picture even with the controls hidden (as streaming apps do), above them when
+       they show. Outside `.ui`, which fades and, on phones, lets taps through. -->
+  {#if skippable}
+    <button class="skip" class:raised={showUi} onclick={skipSegment} aria-keyshortcuts="S">
+      {t(SKIP_LABEL[skippable.kind])}<Icon name="next" size={18} />
+    </button>
+  {/if}
 </div>
 
 <style>
@@ -1571,6 +1630,43 @@
   }
 
   /* ---- up next ----------------------------------------------------------------------- */
+  /* "Skip intro": bottom right, where the eye already is for "Up next". */
+  .skip {
+    position: absolute;
+    right: 24px;
+    bottom: 40px;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 16px 0 20px;
+    border-radius: var(--radius-s);
+    background: var(--glass);
+    backdrop-filter: blur(16px);
+    border: 1px solid rgba(245, 245, 245, 0.28);
+    color: var(--snow);
+    font-size: 14.5px;
+    font-weight: 650;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+    transition:
+      bottom var(--t-med) var(--ease-out),
+      background var(--t-fast);
+  }
+  .skip.raised {
+    bottom: 128px;
+  }
+  .skip:hover {
+    background: rgba(40, 44, 56, 0.9);
+  }
+  .player.mobile .skip {
+    right: max(14px, var(--safe-right));
+    bottom: calc(24px + var(--safe-bottom));
+  }
+  .player.mobile .skip.raised {
+    bottom: calc(110px + var(--safe-bottom));
+  }
+
   .up-next {
     position: absolute;
     right: 24px;
@@ -1867,6 +1963,7 @@
   /* Picture-in-picture: the film alone (the app hides the WebView too; this keeps the page from
      coming back with controls or a menu up). */
   .player.pip .ui,
+  .player.pip .skip,
   .player.pip .hint {
     display: none;
   }

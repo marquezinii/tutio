@@ -84,6 +84,8 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     ("volume", ffi::Format::Double),
     ("mute", ffi::Format::Flag),
     ("track-list", ffi::Format::String),
+    // The file's chapters (`[{"title","time"}]`), for the player page's "Skip intro" button.
+    ("chapter-list", ffi::Format::String),
     ("aid", ffi::Format::String),
     ("sid", ffi::Format::String),
     ("speed", ffi::Format::Double),

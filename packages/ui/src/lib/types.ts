@@ -198,6 +198,19 @@ export interface LibraryItem {
   addedAt: number;
 }
 
+/** A part of the file playing to offer skipping (crates/tutio-core/src/skip.rs), in seconds. */
+export interface SkipSegment {
+  kind: "intro" | "recap" | "credits";
+  start: number;
+  end: number;
+}
+
+/** One entry of mpv's `chapter-list`. */
+export interface Chapter {
+  title?: string | null;
+  time: number;
+}
+
 export interface PlaybackInfo {
   url: string;
   infoHash?: string | null;

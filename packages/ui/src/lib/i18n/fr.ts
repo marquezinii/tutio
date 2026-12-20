@@ -658,4 +658,11 @@ export default {
   "person.less": "Afficher moins",
   "person.notFound": "Impossible de trouver des informations sur {name} pour l’instant.",
   "person.noTitles": "Aucun de ses films ou séries ne peut encore être ouvert ici.",
+  // Player: skip intro / recap / credits.
+  "player.skipIntro": "Passer le générique",
+  "player.skipRecap": "Passer le résumé",
+  "player.skipCredits": "Passer le générique de fin",
+  "player.skipShortcutDo": "Passer le générique, le résumé ou le générique de fin",
+  "player.skipAniSkip": "Repères AniSkip (anime)",
+  "player.skipAniSkipHint": "Propose « Passer le générique » dans les anime avec les repères partagés par la communauté AniSkip. Pour les trouver, Tutio indique à AniSkip quel anime et quel épisode sont en cours.",
 } satisfies Messages;

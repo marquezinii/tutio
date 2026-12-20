@@ -204,6 +204,23 @@ test("subtitles shift earlier or later from the menu and with Z / X, and the men
   await expect(page.getByRole("status").filter({ hasText: "Subtitles" })).toContainText(/[-−]0\.1 s/);
 });
 
+test("the recap and the intro can be skipped, from the button and with S", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  // The mock's file opens on a recap (0–20 s), then the opening (20–110 s).
+  const recap = page.getByRole("button", { name: "Skip recap" });
+  await expect(recap).toBeVisible();
+  await recap.click();
+  const intro = page.getByRole("button", { name: "Skip intro" });
+  await expect(intro).toBeVisible();
+  await expect(recap).toBeHidden();
+  await page.keyboard.press("s");
+  await expect(intro).toBeHidden();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Skip/ })).toHaveCount(0);
+});
+
 test("a link that drops mid-film is replaced, and the player says so", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();

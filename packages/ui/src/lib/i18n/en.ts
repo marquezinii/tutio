@@ -667,6 +667,13 @@ export const en = {
   "person.less": "Show less",
   "person.notFound": "Couldn't find details about {name} right now.",
   "person.noTitles": "None of their movies or series can be opened here yet.",
+  // Player: skip intro / recap / credits.
+  "player.skipIntro": "Skip intro",
+  "player.skipRecap": "Skip recap",
+  "player.skipCredits": "Skip credits",
+  "player.skipShortcutDo": "Skip the intro, recap or credits",
+  "player.skipAniSkip": "Skip times from AniSkip (anime)",
+  "player.skipAniSkipHint": "Offers \"Skip intro\" in anime with times shared by AniSkip's community. To find them, Tutio tells AniSkip which anime and episode is playing.",
 } as const;
 
 export type MessageKey = keyof typeof en;

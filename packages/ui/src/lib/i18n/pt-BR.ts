@@ -658,4 +658,11 @@ export default {
   "person.less": "Mostrar menos",
   "person.notFound": "Não deu para achar informações sobre {name} agora.",
   "person.noTitles": "Nenhum dos filmes ou séries dessa pessoa pode ser aberto aqui ainda.",
+  // Player: skip intro / recap / credits.
+  "player.skipIntro": "Pular abertura",
+  "player.skipRecap": "Pular resumo",
+  "player.skipCredits": "Pular créditos",
+  "player.skipShortcutDo": "Pular abertura, resumo ou créditos",
+  "player.skipAniSkip": "Tempos do AniSkip (animes)",
+  "player.skipAniSkipHint": "Mostra \"Pular abertura\" em animes com os tempos que a comunidade do AniSkip compartilha. Para encontrá-los, o Tutio conta ao AniSkip qual anime e qual episódio está passando.",
 } satisfies Messages;

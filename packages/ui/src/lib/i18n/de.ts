@@ -658,4 +658,11 @@ export default {
   "person.less": "Weniger anzeigen",
   "person.notFound": "Zu {name} wurden gerade keine Angaben gefunden.",
   "person.noTitles": "Keiner der Filme oder Serien dieser Person lässt sich hier bisher öffnen.",
+  // Player: skip intro / recap / credits.
+  "player.skipIntro": "Intro überspringen",
+  "player.skipRecap": "Rückblick überspringen",
+  "player.skipCredits": "Abspann überspringen",
+  "player.skipShortcutDo": "Intro, Rückblick oder Abspann überspringen",
+  "player.skipAniSkip": "Zeiten von AniSkip (Anime)",
+  "player.skipAniSkipHint": "Bietet in Anime „Intro überspringen“ mit den Zeiten der AniSkip-Community an. Dafür teilt Tutio AniSkip mit, welcher Anime und welche Folge gerade läuft.",
 } satisfies Messages;

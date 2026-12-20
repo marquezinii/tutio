@@ -22,6 +22,8 @@ import type {
   MetaPreview,
   Person,
   PlaybackInfo,
+  Chapter,
+  SkipSegment,
   Profile,
   Progress,
   Stream,
@@ -161,6 +163,7 @@ export type Commands = {
   player_set: Cmd<{ name: string; value: string }, void>;
   player_stop: Cmd<None, void>;
   torrent_stats: Cmd<None, Record<string, unknown> | null>;
+  skip_segments: Cmd<{ kind: string; videoId: string; chapters: Chapter[]; duration: number }, SkipSegment[]>;
   sync_status: Cmd<None, SyncInfo>;
   sync_sign_up: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo | null>;
   sync_confirm_sign_up: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
@@ -238,6 +241,7 @@ const names: { [K in CommandName]: true } = {
   player_set: true,
   player_stop: true,
   torrent_stats: true,
+  skip_segments: true,
   sync_status: true,
   sync_sign_up: true,
   sync_confirm_sign_up: true,
