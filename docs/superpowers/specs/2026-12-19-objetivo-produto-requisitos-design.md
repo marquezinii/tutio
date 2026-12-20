@@ -382,6 +382,8 @@ Até ele responder, o plano segue o padrão de cada uma.
   contado. O deploy do site é manual e precisa do OK dele.
 - **D-7. Apoio voluntário.** Ligar o `FUNDING.yml` (GitHub Sponsors, Ko-fi). *Padrão*: não agora;
   depois de haver usuários de fora.
+  *Decidido em 2026-12-20*: ligado. O Felipe tem GitHub Sponsors e Ko-fi; `FUNDING.yml` ativo e
+  "Apoiar o Tutio" em Configurações › Sobre (Ko-fi, que não exige conta no GitHub).
 
 ## 10. Decisões tomadas por mim (revisáveis)
 

@@ -834,6 +834,8 @@
         <a class="btn small" href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/releases" target="_blank" rel="noreferrer">{t("settings.whatsNew")}</a>
         <a class="btn small" href="/settings/licenses">{t("settings.notices")}</a>
+        <!-- Tutio is free; support is voluntary and buys cosmetic perks only (README). Ko-fi needs no GitHub account. -->
+        <a class="btn small" href="https://ko-fi.com/tutio" target="_blank" rel="noreferrer">{t("settings.support")}</a>
       </div>
     </div>
   </section>

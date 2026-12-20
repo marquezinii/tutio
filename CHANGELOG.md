@@ -152,6 +152,8 @@ release is published; each GitHub release also lists every commit.
 ### Settings
 - Settings › About has "Report by email", for people without a GitHub account. The message
   carries only Tutio's version and your system's name and version.
+- Settings › About has "Support Tutio", for anyone who wants to chip in. Tutio stays free:
+  supporters only ever get cosmetic extras.
 
 ### Fixes
 - A tap that fails no longer pretends it worked: removing a title from Continue watching, the
