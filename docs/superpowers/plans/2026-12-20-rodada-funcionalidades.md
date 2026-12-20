@@ -26,6 +26,11 @@ Felipe decidiu seguir com estas funções em paralelo à rodada de testes com us
 | 13 | Trakt (F-12, F-13) | novo; troca de token pelo Worker (segredo) | apps criados pelo Felipe; deploy do Worker | C (por último) |
 | 14 | SIMKL | novo | app criado pelo Felipe | C |
 | 15 | Discord "Assistindo" (desktop, opcional) | desktop | app criado pelo Felipe | C |
+| 16 | Minha conta no site (estilo Netflix) | `site/`, Worker, app (link e saída dos editores) | lote B | D (depois do B) |
+
+A 16 entrou no meio da rodada: PIN, perfil infantil, trava de add-ons, senha e exclusão de conta
+são gerenciados só no site; o app só os aplica. Desenho:
+[`specs/2026-12-20-conta-no-site-design.md`](../specs/2026-12-20-conta-no-site-design.md).
 
 Pontos de atrito entre ramos: os cinco arquivos de `i18n` (cada ramo põe suas chaves num bloco
 com prefixo próprio), `keys.rs` e `CHANGELOG.md`. Só o lote B mexe em schema: as migrações locais
