@@ -167,6 +167,24 @@ async fn wait_and_hold(
     Ok(waited)
 }
 
+/// [`wait_and_hold`] for a torrent already put in the session (its hash wasn't known before).
+/// When the hold can't be had, `take_out` removes the torrent again: nothing holds it, so no
+/// close would ever delete it, and it would go on downloading until the app quits.
+async fn hold_or_take_out<F: Future<Output = ()>>(
+    holders: &Mutex<Holders>,
+    key: &str,
+    limit: std::time::Duration,
+    take_out: impl FnOnce() -> F,
+) -> Result<bool> {
+    match wait_and_hold(holders, key, limit).await {
+        Ok(waited) => Ok(waited),
+        Err(e) => {
+            take_out().await;
+            Err(e)
+        }
+    }
+}
+
 impl StreamEngine {
     /// Start the torrent session and the local HTTP server.
     ///
@@ -242,12 +260,20 @@ impl StreamEngine {
         // No hash known up front (a link without one): held only now. If a close of the same
         // torrent was deleting it meanwhile, the handle above may be the one that went: add
         // it again.
-        if wanted.is_none() && wait_and_hold(&self.holders, &info_hash, CLOSE_WAIT).await? {
-            match self.add(source).await {
-                Ok(again) => (handle, added) = again,
-                Err(e) => {
-                    self.let_go(&info_hash, None).await;
-                    return Err(e);
+        if wanted.is_none() {
+            // Only what this call added: a torrent that was already there is someone else's.
+            let take_out = || async {
+                if added {
+                    session.delete(handle.id().into(), true).await.ok();
+                }
+            };
+            if hold_or_take_out(&self.holders, &info_hash, CLOSE_WAIT, take_out).await? {
+                match self.add(source).await {
+                    Ok(again) => (handle, added) = again,
+                    Err(e) => {
+                        self.let_go(&info_hash, None).await;
+                        return Err(e);
+                    }
                 }
             }
         }
@@ -804,6 +830,30 @@ mod tests {
             .await
             .unwrap();
         assert!(!waited, "no wait needed");
+    }
+
+    /// A torrent whose hash is only known once it is in the session (a magnet that doesn't
+    /// spell it) is held after being added. When that hold can't be had, the torrent goes out
+    /// again: nobody holds it, so no close would ever delete it.
+    #[tokio::test]
+    async fn a_torrent_that_cannot_be_held_is_taken_out_again() {
+        let holders = Mutex::new(Holders::default());
+        assert!(holders.lock().unwrap().hold("abc"));
+        assert!(holders.lock().unwrap().release("abc")); // closing, never closed
+        let taken_out = std::cell::Cell::new(false);
+        let take_out = || async { taken_out.set(true) };
+        let short = std::time::Duration::from_millis(100);
+        let r = hold_or_take_out(&holders, "abc", short, take_out).await;
+        assert_eq!(r.unwrap_err().to_string(), "torrent_busy");
+        assert!(taken_out.get());
+
+        // Held: it stays, and the caller learns whether it had to wait.
+        holders.lock().unwrap().closed("abc");
+        taken_out.set(false);
+        let take_out = || async { taken_out.set(true) };
+        let waited = hold_or_take_out(&holders, "abc", short, take_out).await;
+        assert!(!waited.unwrap());
+        assert!(!taken_out.get());
     }
 
     /// A close that started (it will delete the torrent) and an open of the same torrent
