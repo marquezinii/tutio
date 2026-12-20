@@ -228,6 +228,11 @@ const MIGRATIONS: &[&str] = &[
     UPDATE addons     SET updated_at = CAST(MIN(MAX(updated_at, 0), 253402300799) AS INTEGER) WHERE typeof(updated_at) = 'real';
     UPDATE settings   SET updated_at = CAST(MIN(MAX(updated_at, 0), 253402300799) AS INTEGER) WHERE typeof(updated_at) = 'real';
 "#,
+    // v15: a profile's PIN, as the hash the account's web page wrote (`store/pin.rs`). Comes
+    // only from the account (sync); this device never writes or sends it.
+    r#"
+    ALTER TABLE profiles ADD COLUMN pin TEXT;
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).

@@ -589,4 +589,16 @@ export default {
   "settings.notSaved": "Impossible d’enregistrer ce changement. Réessayez dans un instant.",
   "settings.languageFailed": "Impossible de changer de langue. Réessayez dans un instant.",
   "player.changeFailed": "Le lecteur n’a pas pris en compte la commande. Réessayez.",
+  // PIN of a locked profile (asked when choosing it; set on the account's web page)
+  "pin.title": "Saisissez le code PIN de {name}",
+  "pin.label": "Code PIN",
+  "pin.hint": "De 4 à 6 chiffres.",
+  "pin.wrong": "Ce n'est pas le bon code PIN. Réessayez.",
+  "pin.wait": "Trop d'essais. Patientez {seconds} s.",
+  "pin.cancel": "Annuler",
+  "pin.open": "Ouvrir",
+  "pin.locked": "Protégé par un code PIN",
+  // The account's web page (tutio.online/account): PINs and kids profiles are set there
+  "account.manageText": "Le code PIN d'un profil et les profils enfants se règlent sur la page de votre compte.",
+  "account.manageLink": "Gérer sur tutio.online",
 } satisfies Messages;

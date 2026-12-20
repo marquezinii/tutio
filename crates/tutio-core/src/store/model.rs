@@ -15,6 +15,10 @@ pub struct Profile {
     #[serde(default)]
     pub avatar: Option<String>,
     pub position: i64,
+    /// Choosing this profile asks its PIN (set on the account's web page). The hash itself
+    /// never leaves the core.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

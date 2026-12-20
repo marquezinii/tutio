@@ -993,3 +993,167 @@ async fn a_burst_of_sign_ups_cannot_outrun_the_throttle() {
         .count();
     assert_eq!(allowed, 3, "3 new addresses an hour per connection");
 }
+
+/// What the account's web page does to a profile: changes only the columns given (`pin`,
+/// `kids`), leaving `updated_at` alone. The answer's status and body.
+async fn web_page_sets(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    uid: &str,
+    change: Value,
+) -> (u16, String) {
+    let res = http
+        .patch(format!("{}/rest/v1/profiles?uid=eq.{uid}", cloud.url))
+        .header("apikey", &cloud.anon_key)
+        .bearer_auth(&session.access_token)
+        .header("Prefer", "return=minimal")
+        .json(&change)
+        .send()
+        .await
+        .expect("patch");
+    (res.status().as_u16(), res.text().await.unwrap_or_default())
+}
+
+/// The server's copy of one profile row.
+async fn server_profile(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    uid: &str,
+) -> Value {
+    let rows: Vec<Value> = http
+        .get(format!(
+            "{}/rest/v1/profiles?uid=eq.{uid}&select=*",
+            cloud.url
+        ))
+        .header("apikey", &cloud.anon_key)
+        .bearer_auth(&session.access_token)
+        .send()
+        .await
+        .expect("read")
+        .json()
+        .await
+        .expect("rows");
+    rows.into_iter().next().expect("profile on the server")
+}
+
+/// The PIN (docs/domain-model.md's vector) set on the web page reaches every device and
+/// survives their edits, this version's and an older one's (which knows no such column).
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn a_pin_set_on_the_web_page_reaches_devices_and_survives_their_edits() {
+    const VECTOR: &str = "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw==$hp5sg1DFvrCsw5n7qsO2DSIEM4lrJqZHc00NjxWG4fo=";
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-pin-{n:x}@example.com");
+    let session = new_account(&cloud, &http, &email, &format!("pw-{n:x}-Live")).await;
+    let a = Mutex::new(Store::open_in_memory().unwrap());
+    let kid = a
+        .lock()
+        .unwrap()
+        .create_profile("Kid", "#8CA0C8", None)
+        .unwrap();
+    let result = async {
+        sync_once(&http, &cloud, &session, &a).await.expect("push");
+        let (status, body) = web_page_sets(
+            &http,
+            &cloud,
+            &session,
+            &kid.uid,
+            serde_json::json!({ "pin": "1234" }),
+        )
+        .await;
+        assert_eq!(status, 400, "a PIN in clear is refused: {body}");
+        let (status, body) = web_page_sets(
+            &http,
+            &cloud,
+            &session,
+            &kid.uid,
+            serde_json::json!({ "pin": VECTOR }),
+        )
+        .await;
+        assert!(status < 300, "{status} {body}");
+
+        // Device A renames the profile meanwhile: its pull brings the PIN, its push the name.
+        a.lock()
+            .unwrap()
+            .update_profile(kid.id, "Kiddo", "#8CA0C8", None)
+            .unwrap();
+        let out = sync_once(&http, &cloud, &session, &a).await.expect("sync");
+        assert!(out.push_error.is_none(), "{:?}", out.push_error);
+        let row = server_profile(&http, &cloud, &session, &kid.uid).await;
+        assert_eq!(row["name"], "Kiddo");
+        assert_eq!(row["pin"], VECTOR, "the device's push left the PIN alone");
+        assert!(
+            a.lock()
+                .unwrap()
+                .profiles()
+                .unwrap()
+                .iter()
+                .any(|p| p.uid == kid.uid && p.locked)
+        );
+        let pin = a.lock().unwrap().profile_pin(kid.id).unwrap().unwrap();
+        assert!(tutio_core::store::verify_pin(&pin, "1234"));
+
+        // An older app pushes the row as it knows it, newer, without the column.
+        let old_shape = serde_json::json!([{
+            "uid": kid.uid, "name": "Old app", "color": "#8CA0C8", "avatar": null,
+            "position": 1, "updated_at": row["updated_at"].as_i64().unwrap() + 5, "deleted": false,
+        }]);
+        let res = http
+            .post(format!("{}/rest/v1/profiles", cloud.url))
+            .header("apikey", &cloud.anon_key)
+            .bearer_auth(&session.access_token)
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
+            .json(&old_shape)
+            .send()
+            .await
+            .expect("old push");
+        assert!(res.status().is_success());
+        let row = server_profile(&http, &cloud, &session, &kid.uid).await;
+        assert_eq!(
+            (row["name"].as_str(), row["pin"].as_str()),
+            (Some("Old app"), Some(VECTOR))
+        );
+
+        // A new device gets the profile locked.
+        let b = Mutex::new(Store::open_in_memory().unwrap());
+        sync_once(&http, &cloud, &session, &b)
+            .await
+            .expect("sync B");
+        assert!(
+            b.lock()
+                .unwrap()
+                .profiles()
+                .unwrap()
+                .iter()
+                .any(|p| p.uid == kid.uid && p.locked)
+        );
+
+        // Removed on the web page: unlocked everywhere.
+        web_page_sets(
+            &http,
+            &cloud,
+            &session,
+            &kid.uid,
+            serde_json::json!({ "pin": null }),
+        )
+        .await;
+        sync_once(&http, &cloud, &session, &b)
+            .await
+            .expect("sync B again");
+        assert!(
+            b.lock()
+                .unwrap()
+                .profiles()
+                .unwrap()
+                .iter()
+                .all(|p| !p.locked)
+        );
+    }
+    .await;
+    cloud.delete_account(&http, &session).await.expect("delete");
+    result
+}

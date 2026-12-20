@@ -14,7 +14,8 @@
   async function pick(id: number) {
     failed = false;
     try {
-      await switchProfile(id);
+      // Gave up on a locked profile's PIN: still here, pick again.
+      if (!(await switchProfile(id))) return;
     } catch {
       // The list is fresh again (switchProfile reloads it): pick from what is left.
       failed = true;
@@ -44,7 +45,7 @@
       <li style:--i={i}>
         <button onclick={() => pick(p.id)}>
           <Avatar name={p.name} color={p.color} avatar={p.avatar} {size} />
-          <span>{p.name}</span>
+          <span>{p.name}{#if p.locked}<span class="lock" aria-label={t("pin.locked")}><Icon name="lock" size={14} /></span>{/if}</span>
         </button>
       </li>
     {/each}
@@ -155,6 +156,12 @@
   }
   li button:active :global(.avatar) {
     transform: scale(0.98);
+  }
+  .lock {
+    display: inline-flex;
+    margin-left: 6px;
+    vertical-align: -1px;
+    opacity: 0.75;
   }
   .plus {
     display: grid;

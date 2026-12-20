@@ -589,4 +589,16 @@ export default {
   "settings.notSaved": "No se pudo guardar ese cambio. Inténtalo de nuevo en un momento.",
   "settings.languageFailed": "No se pudo cambiar el idioma. Inténtalo de nuevo en un momento.",
   "player.changeFailed": "El reproductor no aceptó el cambio. Inténtalo de nuevo.",
+  // PIN of a locked profile (asked when choosing it; set on the account's web page)
+  "pin.title": "Escribe el PIN de {name}",
+  "pin.label": "PIN",
+  "pin.hint": "De 4 a 6 números.",
+  "pin.wrong": "Ese no es el PIN. Inténtalo de nuevo.",
+  "pin.wait": "Demasiados intentos. Espera {seconds} s.",
+  "pin.cancel": "Cancelar",
+  "pin.open": "Entrar",
+  "pin.locked": "Protegido con PIN",
+  // The account's web page (tutio.online/account): PINs and kids profiles are set there
+  "account.manageText": "El PIN de un perfil y los perfiles infantiles se definen en la página de tu cuenta.",
+  "account.manageLink": "Gestionar en tutio.online",
 } satisfies Messages;

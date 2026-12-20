@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AccountManageNote from "$lib/components/AccountManageNote.svelte";
   import { switchLanguage } from "$lib/language";
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri } from "$lib/api";
@@ -446,6 +447,7 @@
       <h2>{t("settings.profiles")}</h2>
       <p>{t("settings.profilesText", { max: MAX_PROFILES })}</p>
     </header>
+    <AccountManageNote />
     <ul class="profiles">
       {#each session.profiles as p (p.id)}
         <li class:current={p.id === session.active}>
@@ -455,7 +457,7 @@
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           {#if p.id !== session.active}
-            <button class="btn small" onclick={() => switchProfile(p.id).then(loadAccess, () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
+            <button class="btn small" onclick={() => switchProfile(p.id).then((done) => done && loadAccess(), () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
           {/if}
           {#if mayEdit(p.id)}
             <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>

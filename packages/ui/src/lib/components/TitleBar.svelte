@@ -49,7 +49,7 @@
       return;
     }
     try {
-      await switchProfile(id);
+      if (!(await switchProfile(id))) return;
       menuOpen = false;
       goto("/");
     } catch {

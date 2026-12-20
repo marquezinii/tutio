@@ -75,6 +75,15 @@ impl Store {
                 .query_row([&r.uid], |q| Ok((q.get(0)?, q.get(1)?, q.get(2)?)))
                 .optional()?;
             let stone = self.stone_at(0, "profile", &r.uid)?;
+            // The PIN is the account's alone (its web page writes it, devices never send it):
+            // whatever the account holds now is taken, even when this device has a newer
+            // change of its own to the rest of the row. Not a change of this device's: no
+            // new date, nothing to send.
+            if !r.deleted
+                && let Some((id, ..)) = local
+            {
+                n += self.adopt_profile_lock(id, r)?;
+            }
             let local_at = local.map(|(_, at, dirty)| (at, dirty));
             if !Self::is_news(local_at, stone, r.updated_at, r.deleted) {
                 continue;
@@ -125,8 +134,8 @@ impl Store {
                 // The account's profiles always arrive, even past the cap on a device that had
                 // its own: same-name ones merge right after, the rest wait (see `outbox`).
                 (None, false) => {
-                    self.conn.prepare_cached("INSERT INTO profiles (uid, name, color, avatar, position, created_at, updated_at, dirty, in_cloud)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1)")?.execute(params![r.uid, r.name, r.color, r.avatar, r.position, r.updated_at],
+                    self.conn.prepare_cached("INSERT INTO profiles (uid, name, color, avatar, position, created_at, updated_at, dirty, in_cloud, pin)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1, ?7)")?.execute(params![r.uid, r.name, r.color, r.avatar, r.position, r.updated_at, Self::readable_pin(r)],
                     )?;
                     n += 1;
                 }
@@ -134,6 +143,20 @@ impl Store {
             }
         }
         Ok(n)
+    }
+
+    /// The account's PIN hash; an empty text is no PIN. Any other text is kept even when this
+    /// app can't read it (damaged, a newer format): the profile then stays locked, not open.
+    fn readable_pin(r: &ProfileRow) -> Option<&str> {
+        r.pin.as_deref().filter(|p| !p.is_empty())
+    }
+
+    /// Take the account's PIN for local profile `id`. Changes nothing else.
+    fn adopt_profile_lock(&self, id: i64, r: &ProfileRow) -> Result<usize> {
+        Ok(self
+            .conn
+            .prepare_cached("UPDATE profiles SET pin = ?2 WHERE id = ?1 AND pin IS NOT ?2")?
+            .execute(params![id, Self::readable_pin(r)])?)
     }
 
     pub fn apply_library(&self, rows: &[LibraryRow]) -> Result<usize> {
@@ -628,6 +651,7 @@ mod tests {
             position: 0,
             updated_at: t,
             deleted: true,
+            pin: None,
         };
         // Deleted, with nothing to replace it: it stays and goes back newer than the deletion.
         st.apply_profiles(std::slice::from_ref(&gone)).unwrap();
@@ -644,6 +668,7 @@ mod tests {
             position: 1,
             updated_at: t + 1,
             deleted: false,
+            pin: None,
         };
         let gone = ProfileRow {
             updated_at: t + 2,
@@ -753,5 +778,66 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64
+    }
+
+    /// The PIN comes from the account even while this device has a newer change of its own
+    /// to that profile, and taking it is no change of this device's (nothing to send).
+    #[test]
+    fn the_accounts_pin_lands_even_over_a_newer_local_change() {
+        let st = Store::open_in_memory().unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        st.update_profile(SEEDED_PROFILE, "Renamed", "#8CA0C8", None)
+            .unwrap();
+        let mine = st.outbox().unwrap().profiles[0].clone();
+        let hash = crate::store::hash_pin("1234", &[1; 16], 1_000);
+        let from_account = ProfileRow {
+            name: "Old name".into(),
+            updated_at: mine.updated_at - 5,
+            pin: Some(hash.clone()),
+            ..mine.clone()
+        };
+        st.apply_profiles(std::slice::from_ref(&from_account))
+            .unwrap();
+        let p = &st.profiles().unwrap()[0];
+        assert_eq!(p.name, "Renamed", "the newer rename stays");
+        assert!(p.locked);
+        assert_eq!(st.profile_pin(SEEDED_PROFILE).unwrap(), Some(hash));
+        let out = st.outbox().unwrap();
+        assert_eq!(out.profiles, [mine], "still only the rename to send");
+        assert!(
+            !serde_json::to_string(&out.profiles)
+                .unwrap()
+                .contains("pin"),
+            "the PIN never goes up"
+        );
+        // Removed on the web page: gone here too.
+        st.apply_profiles(&[ProfileRow {
+            pin: None,
+            ..from_account
+        }])
+        .unwrap();
+        assert!(!st.profiles().unwrap()[0].locked);
+    }
+
+    /// A profile that arrives from the account brings its PIN; one deleted account forgets
+    /// PINs nobody could change any more.
+    #[test]
+    fn new_profiles_arrive_locked_and_a_deleted_account_takes_its_pins() {
+        let st = Store::open_in_memory().unwrap();
+        st.apply_profiles(&[ProfileRow {
+            uid: "kid".into(),
+            name: "Kid".into(),
+            color: "#8CA0C8".into(),
+            avatar: None,
+            position: 1,
+            updated_at: 10,
+            deleted: false,
+            pin: Some("pbkdf2-sha256$1000$AQEBAQEBAQEBAQEBAQEBAQ==$x".into()),
+        }])
+        .unwrap();
+        let kid = st.profiles().unwrap().into_iter().find(|p| p.uid == "kid");
+        assert!(kid.unwrap().locked, "unreadable hashes lock, never open");
+        st.forget_deleted_account("u").unwrap();
+        assert!(st.profiles().unwrap().iter().all(|p| !p.locked));
     }
 }

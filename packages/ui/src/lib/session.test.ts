@@ -13,6 +13,8 @@ vi.stubGlobal("sessionStorage", {
 });
 
 const { session, loadProfiles, switchProfile, askWhoIsWatching, activeProfile } = await import("./session.svelte");
+const { pinPrompt, answerPin } = await import("./pin.svelte");
+const tick = () => new Promise((r) => setTimeout(r, 0));
 
 const profile = (id: number, avatar: string | null, uid = `uid-${id}`): Profile =>
   ({ id, uid, name: `P${id}`, color: "#000", avatar, position: id }) as Profile;
@@ -65,7 +67,7 @@ describe("switchProfile", () => {
   it("switches_and_marks_the_choice", async () => {
     switchProfileApi.mockResolvedValue(undefined);
     await switchProfile(3);
-    expect(switchProfileApi).toHaveBeenCalledWith(3);
+    expect(switchProfileApi).toHaveBeenCalledWith(3, null);
     expect(session.active).toBe(3);
     expect(session.chosen).toBe(true);
     expect(stored.get("tutio.profileChosen")).toBe("1");
@@ -85,6 +87,49 @@ describe("switchProfile", () => {
     switchProfileApi.mockRejectedValue(new Error("profile gone"));
     profiles.mockRejectedValue(new Error("offline"));
     await expect(switchProfile(9)).rejects.toThrow("profile gone");
+  });
+});
+
+describe("a locked profile", () => {
+  it("asks_the_pin_again_after_a_wrong_one_and_switches_with_the_right_one", async () => {
+    session.profiles = [profile(1, null), { ...profile(2, null), locked: true }];
+    switchProfileApi.mockImplementation(async (_id: number, pin: string | null) => {
+      if (pin !== "2468") throw new Error(pin ? "pin_wrong" : "pin_required");
+    });
+    const done = switchProfile(2);
+    await tick();
+    expect(pinPrompt.profile?.id).toBe(2);
+    expect(pinPrompt.note).toEqual({ kind: "required" });
+    answerPin("1111");
+    await tick();
+    expect(pinPrompt.note).toEqual({ kind: "wrong" });
+    answerPin("2468");
+    expect(await done).toBe(true);
+    expect(session.active).toBe(2);
+    expect(pinPrompt.profile).toBeNull();
+  });
+
+  it("a_pin_set_meanwhile_on_the_web_page_is_asked_too", async () => {
+    session.profiles = [profile(1, null), profile(2, null)];
+    switchProfileApi.mockRejectedValueOnce(new Error("pin_required")).mockResolvedValueOnce(undefined);
+    const done = switchProfile(2);
+    await tick();
+    expect(pinPrompt.profile?.id).toBe(2);
+    answerPin("1234");
+    expect(await done).toBe(true);
+    expect(switchProfileApi).toHaveBeenLastCalledWith(2, "1234");
+  });
+
+  it("giving_up_keeps_the_current_profile", async () => {
+    session.active = 1;
+    session.profiles = [profile(1, null), { ...profile(2, null), locked: true }];
+    const done = switchProfile(2);
+    await tick();
+    answerPin(null);
+    expect(await done).toBe(false);
+    expect(switchProfileApi).not.toHaveBeenCalled();
+    expect(session.active).toBe(1);
+    expect(session.chosen).toBe(false);
   });
 });
 

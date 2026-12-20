@@ -589,4 +589,16 @@ export default {
   "settings.notSaved": "Die Änderung konnte nicht gespeichert werden. Versuche es gleich noch einmal.",
   "settings.languageFailed": "Die Sprache konnte nicht geändert werden. Versuche es gleich noch einmal.",
   "player.changeFailed": "Der Player hat das nicht übernommen. Versuche es noch einmal.",
+  // PIN of a locked profile (asked when choosing it; set on the account's web page)
+  "pin.title": "Gib die PIN von {name} ein",
+  "pin.label": "PIN",
+  "pin.hint": "4 bis 6 Ziffern.",
+  "pin.wrong": "Das ist nicht die PIN. Versuche es noch einmal.",
+  "pin.wait": "Zu viele Versuche. Warte {seconds} s.",
+  "pin.cancel": "Abbrechen",
+  "pin.open": "Öffnen",
+  "pin.locked": "Mit PIN geschützt",
+  // The account's web page (tutio.online/account): PINs and kids profiles are set there
+  "account.manageText": "Die PIN eines Profils und Kinderprofile legst du auf der Seite deines Kontos fest.",
+  "account.manageLink": "Auf tutio.online verwalten",
 } satisfies Messages;

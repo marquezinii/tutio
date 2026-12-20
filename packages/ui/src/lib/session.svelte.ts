@@ -1,5 +1,7 @@
 import { api } from "./api";
 import { profileAvatar } from "./avatars";
+import { pinAnswer, type PinAnswer } from "./pin";
+import { askPin, closePin } from "./pin.svelte";
 import type { Profile } from "./types";
 
 /** Who is using the app right now. Shared by the top bar, the profile gate and pages. */
@@ -37,18 +39,39 @@ export async function loadProfiles() {
 }
 
 /**
- * Use profile `id`. On failure (usually a stale list: the profile was deleted on another
- * device) the list is reloaded and the error rethrown for the caller to show.
+ * Use profile `id`. A locked one asks its PIN first (over the current screen) and again after a
+ * wrong one; the backend decides (`pin_required`, `pin_wrong`, `pin_wait:<s>`), so a PIN set on
+ * the account's web page a moment ago is asked even before this list knows it. Resolves false
+ * when the person gave up on the PIN. On another failure (usually a stale list: the profile
+ * was deleted on another device) the list is reloaded and the error rethrown for the caller.
  */
-export async function switchProfile(id: number) {
-  try {
-    await api.switchProfile(id);
-  } catch (e) {
-    await loadProfiles().catch(() => {});
-    throw e;
+export async function switchProfile(id: number): Promise<boolean> {
+  const profile = session.profiles.find((p) => p.id === id);
+  let note: PinAnswer | null = profile?.locked ? { kind: "required" } : null;
+  let pin: string | null = null;
+  for (;;) {
+    if (note && profile) {
+      pin = await askPin(profile, note);
+      if (pin === null) return false;
+    }
+    try {
+      await api.switchProfile(id, pin);
+      break;
+    } catch (e) {
+      const answer = pinAnswer(e);
+      if (answer && profile) {
+        note = answer;
+        continue;
+      }
+      closePin();
+      await loadProfiles().catch(() => {});
+      throw e;
+    }
   }
+  closePin();
   session.active = id;
   markChosen();
+  return true;
 }
 
 /** "Switch profile" on phones: back to "who's watching?", as Netflix does. */

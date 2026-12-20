@@ -166,6 +166,8 @@ export interface Profile {
   color: string;
   avatar?: string | null;
   position: number;
+  /** Choosing it asks its PIN (set on the account's web page). */
+  locked?: boolean;
 }
 
 export interface SeenMark {

@@ -52,6 +52,8 @@ pub struct AppState {
     cache_dir: PathBuf,
     /// Automatic mode's links gathered lately (the next episode's, prefetched).
     pub sources: Arc<crate::sources_cache::SourceCache>,
+    /// Wrong PINs per profile on this device (`tutio_core::store::PinGuard`).
+    pub pin_guard: Mutex<tutio_core::store::PinGuard>,
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;
@@ -204,6 +206,7 @@ impl AppState {
             player_building: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             sources: Default::default(),
+            pin_guard: Default::default(),
             new_player,
         };
 
@@ -502,6 +505,7 @@ impl AppState {
             player_building: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
+            pin_guard: Default::default(),
             new_player: Box::new(|_| anyhow::bail!("no player in tests")),
         }
     }

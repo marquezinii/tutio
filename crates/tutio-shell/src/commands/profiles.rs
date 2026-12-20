@@ -5,7 +5,9 @@ use tutio_core::keys;
 use tutio_core::store::Profile;
 
 use super::{CmdResult, err};
-use crate::state::Shared;
+use std::time::Instant;
+
+use crate::state::{AppState, Shared};
 // ---- profiles ---------------------------------------------------------------
 
 #[derive(Serialize)]
@@ -75,14 +77,67 @@ pub fn profile_delete(state: Shared<'_>, id: i64) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn profile_switch(state: Shared<'_>, id: i64) -> CmdResult<()> {
+pub fn profile_switch(state: Shared<'_>, id: i64, pin: Option<String>) -> CmdResult<()> {
+    switch_to(&state, id, pin.as_deref())
+}
+
+/// Use profile `id`. One with a PIN asks it every time it is chosen, even when it is the one
+/// already in use ("Who's watching?" at launch): the rule and the pause after wrong PINs are
+/// `PinGuard::unlock`'s.
+fn switch_to(state: &AppState, id: i64, pin: Option<&str>) -> CmdResult<()> {
+    let stored = {
+        let store = state.store.lock().unwrap();
+        if !store.profiles().map_err(err)?.iter().any(|p| p.id == id) {
+            return Err("profile not found".into());
+        }
+        store.profile_pin(id).map_err(err)?
+    };
+    // Checked without the store: the hash takes a moment, and the app keeps using the store.
+    state
+        .pin_guard
+        .lock()
+        .unwrap()
+        .unlock(id, stored.as_deref(), pin, Instant::now())
+        .map_err(|r| r.to_string())?;
     let store = state.store.lock().unwrap();
-    if !store.profiles().map_err(err)?.iter().any(|p| p.id == id) {
-        return Err("profile not found".into());
-    }
     store
         .set_setting(keys::ACTIVE_PROFILE, &id.to_string())
         .map_err(err)?;
     *state.profile.lock().unwrap() = id;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutio_core::Store;
+    use tutio_core::store::hash_pin;
+
+    #[test]
+    fn a_locked_profile_is_chosen_only_with_its_pin() {
+        let store = Store::open_in_memory().unwrap();
+        let kid = store.create_profile("Kid", "#fff", None).unwrap().id;
+        let state = AppState::for_tests(store);
+        let main = state.profile();
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_account_pin(main, Some(&hash_pin("1234", &[9; 16], 1_000)))
+            .unwrap();
+        switch_to(&state, kid, None).unwrap();
+        assert_eq!(switch_to(&state, main, None), Err("pin_required".into()));
+        assert_eq!(
+            switch_to(&state, main, Some("0000")),
+            Err("pin_wrong".into())
+        );
+        assert_eq!(state.profile(), kid, "still the kid's");
+        switch_to(&state, main, Some("1234")).unwrap();
+        assert_eq!(state.profile(), main);
+        assert_eq!(
+            switch_to(&state, main, None),
+            Err("pin_required".into()),
+            "asked again even when it is the one in use"
+        );
+    }
 }

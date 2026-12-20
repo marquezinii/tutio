@@ -100,6 +100,9 @@ release is published; each GitHub release also lists every commit.
   film; live channels that fall behind jump back to live.
 
 ### Your data
+- A profile can have a PIN, set on your account's page at tutio.online (Settings › Profiles
+  has the link). Choosing that profile then asks for it, and five wrong tries in a row pause
+  it for a moment. It keeps the kids out of your profile on a shared TV; it isn't a password.
 - Updating never loses your library, progress or settings: the local database is copied before
   each upgrade, and settings are only saved once they were read.
 - Sync: when the server asks you to sign in again, nothing is erased; signing out always keeps a

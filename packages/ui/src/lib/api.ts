@@ -96,7 +96,7 @@ export const api = {
   updateProfile: (id: number, name: string, color: string, avatar: string | null) =>
     invoke("profile_update", { id, name, color, avatar }),
   deleteProfile: (id: number) => invoke("profile_delete", { id }),
-  switchProfile: (id: number) => invoke("profile_switch", { id }),
+  switchProfile: (id: number, pin: string | null = null) => invoke("profile_switch", { id, pin }),
 
   watchedFor: (metaId: string) => invoke("watched_for", { metaId }),
   setWatched: (items: SeenMark[], seen: boolean) => invoke("watched_set", { items, seen }),

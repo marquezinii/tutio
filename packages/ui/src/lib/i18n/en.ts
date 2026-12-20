@@ -598,6 +598,18 @@ export const en = {
   "settings.notSaved": "Couldn't save that change. Try again in a moment.",
   "settings.languageFailed": "Couldn't change the language. Try again in a moment.",
   "player.changeFailed": "The player didn't take that. Try again.",
+  // PIN of a locked profile (asked when choosing it; set on the account's web page)
+  "pin.title": "Enter {name}'s PIN",
+  "pin.label": "PIN",
+  "pin.hint": "4 to 6 digits.",
+  "pin.wrong": "That's not the PIN. Try again.",
+  "pin.wait": "Too many tries. Wait {seconds} s.",
+  "pin.cancel": "Cancel",
+  "pin.open": "Open",
+  "pin.locked": "Locked with a PIN",
+  // The account's web page (tutio.online/account): PINs and kids profiles are set there
+  "account.manageText": "A profile's PIN and kids profiles are set on your account's page.",
+  "account.manageLink": "Manage on tutio.online",
 } as const;
 
 export type MessageKey = keyof typeof en;

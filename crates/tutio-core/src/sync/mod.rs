@@ -186,6 +186,9 @@ impl Store {
     pub fn forget_deleted_account(&self, user_id: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("UPDATE profiles SET in_cloud = 0", [])?;
+        // PINs come from the account's web page only: without the account nobody could
+        // change or remove them, so they go with it.
+        tx.execute("UPDATE profiles SET pin = NULL", [])?;
         // Deletions made for that account. Add-on removals stay: they also keep a removed
         // stock add-on from being installed again at launch.
         tx.execute("DELETE FROM tombstones WHERE kind <> 'addon'", [])?;

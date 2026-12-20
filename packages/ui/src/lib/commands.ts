@@ -131,7 +131,7 @@ export type Commands = {
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
   profile_delete: Cmd<{ id: number }, void>;
-  profile_switch: Cmd<{ id: number }, void>;
+  profile_switch: Cmd<{ id: number; pin: string | null }, void>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
   progress_save: Cmd<{ progress: Progress }, void>;

@@ -55,6 +55,12 @@ The switch that lets only the **Main profile** change the **Add-ons**, so nobody
 setup by accident.
 _Avoid_: parental control, PIN
 
+**PIN** (PIN):
+A 4 to 6 digit code that a **Profile** may have, asked whenever someone chooses that profile;
+set on the **Account**'s web page, never in the app. A convenience lock for a shared screen,
+not security.
+_Avoid_: password, passcode, lock code
+
 **Avatar** (avatar):
 The portrait that stands for a **Profile**: one of the project's own illustrations, or the first
 letter of the name on the profile's colour.

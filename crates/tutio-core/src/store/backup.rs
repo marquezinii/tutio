@@ -274,4 +274,18 @@ mod tests {
         let got = s.profiles().unwrap().into_iter().find(|p| p.id == ana.id);
         assert_eq!(got.unwrap().avatar.as_deref(), Some("a03"));
     }
+
+    /// A backup carries no PIN (R-SET-3): PINs belong to the account and its web page, and a
+    /// file people pass around would hand anyone the hash, which gives the PIN away in seconds.
+    #[test]
+    fn a_backup_carries_no_pin() {
+        let s = Store::open_in_memory().unwrap();
+        let hash = crate::store::hash_pin("1234", &[5; 16], 1_000);
+        s.set_account_pin(P, Some(&hash)).unwrap();
+        let json = serde_json::to_string(&s.export().unwrap()).unwrap();
+        assert!(
+            !json.contains("pbkdf2") && !json.contains("\"pin\""),
+            "{json}"
+        );
+    }
 }

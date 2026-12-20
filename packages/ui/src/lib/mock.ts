@@ -43,11 +43,14 @@ const watched = new Set<string>();
 const settings = new Map<string, string>();
 let profiles: Profile[] = [
   { id: 1, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0 },
-  { id: 2, uid: "b", name: "Ana", color: "#C88CB4", avatar: "a14", position: 1 },
+  // Locked: its PIN is 1234 (set on the account's web page in the real app).
+  { id: 2, uid: "b", name: "Ana", color: "#C88CB4", avatar: "a14", position: 1, locked: true },
   { id: 3, uid: "c", name: "Clarissa", color: "#D4A65A", avatar: "a29", position: 2 },
   { id: 4, uid: "d", name: "Nilson", color: "#6FB7B7", avatar: null, position: 3 },
 ];
 let active = 1;
+let wrongPins = 0;
+let pinPausedUntil = 0;
 const progress = new Map<string, Progress>();
 
 function board(list: Addon[]): CatalogRef[] {
@@ -193,7 +196,20 @@ const handlers: Handlers = {
   profile_delete: ({ id }) => {
     profiles = profiles.filter((p) => p.id !== id);
   },
-  profile_switch: ({ id }) => {
+  // The backend's PIN rule, short: 1234 opens the locked profile, five wrong ones pause it.
+  profile_switch: ({ id, pin }) => {
+    if (profiles.find((p) => p.id === id)?.locked) {
+      if (Date.now() < pinPausedUntil) throw new Error(`pin_wait:${Math.ceil((pinPausedUntil - Date.now()) / 1000)}`);
+      if (!pin) throw new Error("pin_required");
+      if (pin !== "1234") {
+        if (++wrongPins % 5 === 0) {
+          pinPausedUntil = Date.now() + 30_000;
+          throw new Error("pin_wait:30");
+        }
+        throw new Error("pin_wrong");
+      }
+      wrongPins = 0;
+    }
     active = id;
   },
   continue_watching: () => [...progress.values()],

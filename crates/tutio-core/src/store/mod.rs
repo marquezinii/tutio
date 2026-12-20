@@ -10,6 +10,7 @@ mod household;
 mod library;
 mod migrations;
 mod model;
+mod pin;
 mod profiles;
 mod progress;
 mod settings;
@@ -20,6 +21,9 @@ pub(crate) use household::{PER_PROFILE_TABLES, PROFILE_ORDER};
 pub use model::{
     AddonEntry, BACKUP_FORMAT, Backup, FINISHED_AT, LibraryItem, MergeCounts, Profile, ProfileData,
     Progress, SeenMark,
+};
+pub use pin::{
+    PIN_ITERATIONS, PIN_TRIES, PinGuard, PinRefusal, hash_pin, is_pin, is_pin_hash, verify_pin,
 };
 
 use rusqlite::{Connection, OptionalExtension, params};

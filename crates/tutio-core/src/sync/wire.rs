@@ -55,6 +55,11 @@ pub struct ProfileRow {
     pub position: i64,
     pub updated_at: i64,
     pub deleted: bool,
+    /// The PIN hash (`store/pin.rs`). Written only by the account's web page: read on every
+    /// pull, never sent. A push leaves the column out, and the server's upsert only changes
+    /// the columns it is sent, so no device (this version or an older one) can wipe it.
+    #[serde(default, skip_serializing)]
+    pub pin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -181,6 +186,7 @@ mod tests {
             position: 0,
             updated_at: 1,
             deleted: false,
+            pin: None,
         };
         assert_eq!(
             serde_json::to_value(&profile).unwrap(),
@@ -292,6 +298,24 @@ mod tests {
             crate::keys::MAIN_PROFILE.starts_with(ACCOUNT_PREFIX),
             "the owner is an account setting"
         );
+    }
+
+    /// The PIN hash is read from the account's rows (old servers have no such column) and
+    /// never written to them.
+    #[test]
+    fn the_pin_is_read_never_sent() {
+        let row = |extra: &str| -> ProfileRow {
+            serde_json::from_str(&format!(
+                r##"{{"uid":"u","name":"Ana","color":"#fff","avatar":null,"position":0,
+                    "updated_at":1,"deleted":false{extra}}}"##
+            ))
+            .unwrap()
+        };
+        assert_eq!(row("").pin, None);
+        assert_eq!(row(r#","pin":null"#).pin, None);
+        let locked = row(r#","pin":"pbkdf2-sha256$1$a$b""#);
+        assert_eq!(locked.pin.as_deref(), Some("pbkdf2-sha256$1$a$b"));
+        assert!(serde_json::to_value(&locked).unwrap().get("pin").is_none());
     }
 
     /// The saved sign-in and the backend address are kept in camelCase on the device: a

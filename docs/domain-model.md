@@ -56,6 +56,8 @@ client could break. `core` = `crates/tutio-core/src`.
 | A profile name is trimmed, not empty, at most 48 characters | R-PROF-8 | `core/store/household.rs` `profile_name` (create and edit) | The server's `check (char_length(name) between 1 and 48)`; the interface stops typing at 24; `model.test.mjs` |
 | There is always a main profile, and no command on this device deletes it | R-PROF-3 | `household.rs` `main_profile_id` (the account's choice, else the first in `position, uid`); `profiles.rs` `delete_profile` | A deletion pulled by sync is applied anyway, and `settle_main_profile` makes the first profile the main one |
 | The list's first profile is the main one when the account names none | R-PROF-3 | `PROFILE_ORDER` (`position, uid`), shared by the list and the main profile | — |
+| A profile with a PIN is chosen only with it; five wrong PINs in a row pause that profile | R-PROF-9 | `core/store/pin.rs` `PinGuard::unlock`, called by `shell/commands/profiles.rs` `profile_switch` | The interface asks (`ui/lib/session.svelte.ts` `switchProfile`) |
+| A PIN is written only by the account's web page; no device sends it | R-PROF-9 | `core/sync/wire.rs` (`ProfileRow.pin` is never serialized); `core/sync/apply.rs` `adopt_profile_lock` | The server's `pin` format check (`20261220000000_profile_pin.sql`); row security keeps it to the account |
 | Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
 | A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |
 | The newest row wins, as a whole | R-SYNC-3 | `core/sync/apply.rs`; `core/store/mod.rs` `stamp` | The server's triggers |
@@ -72,6 +74,7 @@ the concept doesn't exist in that layer.
 | Concept | Code (Rust, TypeScript) | Device database (SQLite) | Sync server (Supabase) | Backup file |
 |---|---|---|---|---|
 | Profile | `Profile` | `profiles` | `profiles` | `profiles[]` (no uid) |
+| PIN | `Profile.locked` (never the hash), `profile_pin`, `PinGuard` | `profiles.pin` (the hash) | `profiles.pin` | — (never) |
 | Main profile | `keys::MAIN_PROFILE`, `main_profile_id`, `isMain` | setting `account.owner` | `settings` row `account.owner` | — (not carried) |
 | Family lock | `keys::FAMILY_LOCK`, `family_locked` | setting `account.addons_locked` | `settings` row `account.addons_locked` | `settings` |
 | Seeded profile | `SEEDED_PROFILE` | `profiles` row with local id 1 | — | — |
@@ -85,6 +88,38 @@ the concept doesn't exist in that layer.
 | Deletion marker | `Store::tombstone` | `tombstones` (`kind`: `profile`, `addon`, `library`, `progress`, `watched`) | the row itself with `deleted = true` | — |
 | Device setting | `keys::*` without a prefix | `settings` | — | `settings` |
 | Device secret | `keys::is_device_secret` (`sync.*`, `active_profile`) | `settings` | — | — (never) |
+
+## The PIN hash (shared with the account's web page)
+
+A profile's PIN is set, changed and removed only on the account's web page
+(`https://tutio.online/account`), which writes the hash with WebCrypto; the app (Rust,
+`core/store/pin.rs`) only verifies it. Both must agree on this format, one string:
+
+```
+pbkdf2-sha256$<iterations>$<salt>$<hash>
+```
+
+- PBKDF2-HMAC-SHA256 over the PIN's digits as UTF-8 bytes (`"1234"` is 4 bytes).
+- `<iterations>`: decimal. New PINs use **100000** (`PIN_ITERATIONS`); the app accepts 1000 to
+  1000000, so the web page may raise it without an app release.
+- `<salt>`: 16 random bytes (the app accepts 8 to 64), standard base64 with `=` padding (what
+  `btoa` gives).
+- `<hash>`: the 32-byte derived key, standard base64 with padding.
+- A PIN is 4 to 6 ASCII digits. An empty or absent `pin` is no PIN. A text the app can't read
+  keeps the profile locked (it never opens it).
+- The web page changes only `pin` (and `kids`) with a PATCH of those columns, leaving
+  `updated_at` as it is, so a device's pending edit of the profile still lands.
+
+Test vector (made with Python's `hashlib.pbkdf2_hmac`, asserted by `pin.rs`
+`the_documented_vector_checks_out`): PIN `1234`, salt bytes `00 01 02 … 0f`, 100000 iterations:
+
+```
+pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw==$hp5sg1DFvrCsw5n7qsO2DSIEM4lrJqZHc00NjxWG4fo=
+```
+
+This is a convenience lock against children and relatives, not security: a 4-6 digit PIN is
+found from its hash in seconds by anyone who can read the row or this device's database.
+Backups never carry it (R-SET-3).
 
 ## Sync's own words
 
