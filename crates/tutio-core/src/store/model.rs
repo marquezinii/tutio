@@ -49,10 +49,15 @@ pub struct Progress {
     pub stream: Option<String>,
 }
 
+/// Share of a video after which it counts as finished: credits usually start there. The SQL in
+/// `progress.rs` binds this value; the interface keeps the same number (`FINISHED` in
+/// `packages/ui/src/lib/episodes.ts`).
+pub const FINISHED_AT: f64 = 0.92;
+
 impl Progress {
-    /// Considered finished once 92% has been watched (credits usually start there).
+    /// Considered finished once [`FINISHED_AT`] has been watched.
     pub fn is_finished(&self) -> bool {
-        self.duration_secs > 0.0 && self.position_secs / self.duration_secs >= 0.92
+        self.duration_secs > 0.0 && self.position_secs / self.duration_secs >= FINISHED_AT
     }
 }
 

@@ -2,7 +2,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{Progress, Store, WatchedItem, now};
+use super::{FINISHED_AT, Progress, Store, WatchedItem, now};
 use crate::error::Result;
 impl Store {
     // ---- progress -----------------------------------------------------------
@@ -41,9 +41,9 @@ impl Store {
         let was_finished: bool = self
             .conn
             .query_row(
-                "SELECT duration_secs > 0 AND position_secs / duration_secs >= 0.92
+                "SELECT duration_secs > 0 AND position_secs / duration_secs >= ?3
                  FROM progress WHERE profile_id = ?1 AND video_id = ?2",
-                params![profile, p.video_id],
+                params![profile, p.video_id, FINISHED_AT],
                 |r| r.get(0),
             )
             .optional()?
@@ -62,9 +62,9 @@ impl Store {
                position_secs = excluded.position_secs,
                duration_secs = excluded.duration_secs,
                updated_at    = CASE
-                 WHEN duration_secs > 0 AND position_secs / duration_secs >= 0.92
+                 WHEN duration_secs > 0 AND position_secs / duration_secs >= ?12
                   AND excluded.duration_secs > 0
-                  AND excluded.position_secs / excluded.duration_secs >= 0.92
+                  AND excluded.position_secs / excluded.duration_secs >= ?12
                  THEN updated_at
                  ELSE MAX(excluded.updated_at, updated_at + 1) END,
                dirty         = 1",
@@ -79,7 +79,8 @@ impl Store {
                 p.position_secs,
                 p.duration_secs,
                 at,
-                p.stream
+                p.stream,
+                FINISHED_AT
             ],
         )?;
         self.clear_tombstone(profile, "progress", &p.video_id)?;
@@ -117,7 +118,7 @@ impl Store {
     /// older one; the player queues the next episode instead (position 0).
     pub fn continue_watching(&self, profile: i64, limit: usize) -> Result<Vec<Progress>> {
         let mut stmt = self.conn.prepare(CONTINUE_WATCHING)?;
-        let rows = stmt.query_map(params![profile, limit as i64], row_to_progress)?;
+        let rows = stmt.query_map(params![profile, limit as i64, FINISHED_AT], row_to_progress)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -128,7 +129,7 @@ impl Store {
         let done: Vec<(i64, String)> = {
             let mut stmt = self.conn.prepare(
                 "SELECT profile_id, video_id FROM progress p
-                 WHERE duration_secs > 0 AND position_secs / duration_secs >= 0.92
+                 WHERE duration_secs > 0 AND position_secs / duration_secs >= ?1
                    AND EXISTS (SELECT 1 FROM watched w
                                WHERE w.profile_id = p.profile_id AND w.item_id = p.video_id)
                    -- The title's newest position stays: it is what keeps an older,
@@ -136,7 +137,7 @@ impl Store {
                    AND p.updated_at < (SELECT MAX(q.updated_at) FROM progress q
                                        WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)",
             )?;
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            stmt.query_map([FINISHED_AT], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<_, _>>()?
         };
         // One transaction: all of them or none, and one disk sync instead of one per row.
@@ -194,7 +195,7 @@ const CONTINUE_WATCHING: &str =
     WHERE profile_id = ?1
       AND updated_at = (SELECT MAX(q.updated_at) FROM progress q
                         WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)
-      AND duration_secs > 0 AND position_secs / duration_secs < 0.92
+      AND duration_secs > 0 AND position_secs / duration_secs < ?3
       -- Two episodes from the same second (two devices) that could both show: the
       -- highest id, so every device shows the same one. (`+` keeps the lookup on the
       -- title's index: on the primary key it read every later video id, 30x slower.)
@@ -202,7 +203,7 @@ const CONTINUE_WATCHING: &str =
                       WHERE t.profile_id = p.profile_id AND t.meta_id = p.meta_id
                         AND t.updated_at = p.updated_at AND +t.video_id > p.video_id
                         AND t.duration_secs > 0
-                        AND t.position_secs / t.duration_secs < 0.92
+                        AND t.position_secs / t.duration_secs < ?3
                         AND NOT EXISTS (SELECT 1 FROM watched v
                                         WHERE v.profile_id = t.profile_id
                                           AND v.item_id = t.video_id
@@ -506,7 +507,7 @@ mod tests {
             .prepare(&format!("EXPLAIN QUERY PLAN {CONTINUE_WATCHING}"))
             .unwrap();
         let steps: Vec<String> = stmt
-            .query_map(params![P, 20], |r| r.get(3))
+            .query_map(params![P, 20, FINISHED_AT], |r| r.get(3))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
@@ -549,6 +550,27 @@ mod tests {
         // ~18 ms in a debug build (500 ms when the tie lookup used the wrong index).
         let limit = if cfg!(debug_assertions) { 150 } else { 40 };
         assert!(took < std::time::Duration::from_millis(limit), "{took:?}");
+    }
+
+    /// Exactly the threshold is finished, in the query as in `is_finished`: the card leaves
+    /// "continue watching" and the video gets its seen mark; a hair under it stays.
+    #[test]
+    fn exactly_the_threshold_counts_as_finished() {
+        let s = Store::open_in_memory().unwrap();
+        let at = FINISHED_AT * 100.0;
+        s.save_progress(P, &progress("tt1", "tt1", at)).unwrap();
+        s.save_progress(P, &progress("tt2", "tt2", at - 0.1))
+            .unwrap();
+        assert!(s.progress(P, "tt1").unwrap().unwrap().is_finished());
+        let row: Vec<String> = s
+            .continue_watching(P, 10)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.meta_id)
+            .collect();
+        assert_eq!(row, ["tt2"]);
+        assert_eq!(s.watched_for(P, "tt1").unwrap(), ["tt1"]);
+        assert!(s.watched_for(P, "tt2").unwrap().is_empty());
     }
 
     #[test]

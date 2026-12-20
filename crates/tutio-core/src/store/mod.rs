@@ -15,8 +15,8 @@ mod settings;
 mod watched;
 
 pub use model::{
-    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, Profile, ProfileData, Progress,
-    WatchedItem,
+    AddonEntry, BACKUP_FORMAT, Backup, FINISHED_AT, LibraryItem, MergeCounts, Profile, ProfileData,
+    Progress, WatchedItem,
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
