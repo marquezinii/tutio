@@ -14,7 +14,7 @@ use super::CmdResult;
 use super::localize::LocalizeItem;
 use crate::state::{AppState, Shared};
 use crate::tmdb_gate::PARALLEL;
-use crate::tmdb_gate::{UNKNOWN_MAX_AGE, resolve_id, tally};
+use crate::tmdb_gate::{TitleRef, UNKNOWN_MAX_AGE, resolve_id, tally};
 
 /// A person's page is kept a week (a new role shows up within that).
 const PERSON_MAX_AGE: i64 = 7 * 24 * 3600;
@@ -50,7 +50,7 @@ pub async fn person(
         && age <= PERSON_MAX_AGE
         && let Ok(found) = serde_json::from_str(&json)
     {
-        return Ok(Some(found));
+        return Ok(Some(for_profile(state, found).await));
     }
     let details = {
         let _turn = state.tmdb_gate.acquire().await.ok();
@@ -75,7 +75,21 @@ pub async fn person(
     if complete && let Ok(json) = serde_json::to_string(&person) {
         let _ = state.store.lock().unwrap().cache_put(&key, &json);
     }
-    Ok(Some(person))
+    Ok(Some(for_profile(state, person).await))
+}
+
+/// The page as the active profile may see it: a kids profile keeps only the filmography's
+/// titles rated for children (R-PROF-10), like every other list of titles. The cache keeps the
+/// whole page, so the filter follows whoever is watching.
+async fn for_profile(state: &AppState, mut person: Person) -> Person {
+    person.credits = state
+        .kids_keep(std::mem::take(&mut person.credits), |c| TitleRef {
+            kind: c.kind.clone(),
+            id: c.id.clone(),
+            tmdb_id: Some(c.tmdb_id.to_string()),
+        })
+        .await;
+    person
 }
 
 fn breaker_allows(state: &AppState) -> bool {
