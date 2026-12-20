@@ -131,7 +131,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 |---|---|---|
 | R-LIB-1 | A posição é salva no máximo a cada 10 s, e sempre ao pausar e ao sair; nunca a cada quadro. Uma posição ilegível é ignorada (fica a última boa) | `ui/routes/player/+page.svelte` `saveProgress`; `core/store/progress.rs` `save_progress` |
 | R-LIB-2 | Abrir de novo volta à posição salva, a não ser que o vídeo esteja **terminado** (R-LIB-3) ou a pessoa peça "do começo". No modo manual sem fonte salva (começado em outro aparelho: fontes não sincronizam), **Retomar** abre a lista, e a fonte escolhida começa na posição salva | `ui/routes/player/+page.svelte` (`resumable`); `ui/routes/detail/[type]/[id]/+page.svelte` |
-| R-LIB-3 | Um vídeo está **terminado** a partir de **92%** da duração; terminar marca como visto. O mesmo limiar na UI e no núcleo | `core/store/progress.rs`; `ui/lib/episodes.ts` `FINISHED` |
+| R-LIB-3 | Um vídeo está **terminado** a partir de **92%** da duração; terminar marca como visto. O mesmo limiar na UI e no núcleo | `core/store/model.rs` `FINISHED_AT` (o SQL de `progress.rs` o recebe como parâmetro); `ui/lib/episodes.ts` `FINISHED` |
 | R-LIB-4 | **Continuar assistindo**: um card por título (até 20), o mais recente primeiro: o episódio (ou filme) tocado por último, se não terminado e não marcado como visto. Não há progresso mínimo: entra no primeiro salvamento. Tirar o card apaga as posições e mantém as marcas de visto | `core/store/progress.rs` `continue_watching`, `remove_progress`; `shell/commands/library.rs` |
 | R-LIB-5 | Terminar um episódio põe o **próximo** na fila de Continuar, na posição 0 (se ele não tiver sido começado). Especiais (temporada 0) nunca são "o próximo" | `ui/routes/player/+page.svelte` `queueNext`; `ui/lib/episodes.ts` `nextEpisode` |
 | R-LIB-6 | Assistir de novo um episódio já visto o traz de volta para Continuar, em todos os aparelhos | `core/store/progress.rs` `save_progress` |
@@ -148,7 +148,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-SYNC-5 | **Sair** tenta mandar o que falta (15 s) e guarda uma cópia de segurança local antes; se ainda há pendências e a cópia falha, não sai. Se não deu para enviar, pergunta antes de sair mesmo assim. Depois, perfis, biblioteca e histórico da conta saem do aparelho (a conta guarda), que fica com um perfil novo e os dois add-ons padrão | `shell/commands/sync.rs` `sync_sign_out`; `core/sync/account.rs` |
 | R-SYNC-6 | **Apagar a conta** apaga os dados na nuvem; os dados deste aparelho ficam | `shell/commands/sync.rs` `sync_delete_account` |
 | R-SYNC-7 | Pode apontar para um Supabase próprio (endereço e chave pública juntos, ou nenhum) | Configurações › Conta; `err.sync_server_incomplete` |
-| R-SYNC-8 | **O que sincroniza:** perfis, add-ons (lista, ordem, ligado/desligado), biblioteca, progresso, marcas de visto e as configurações da conta (`account.*`: o perfil principal e a trava). **Nunca:** fontes, idioma, player, aparência, fileiras da home, legendas | `core/sync/wire.rs` `ACCOUNT_PREFIX`; `core/sync/mod.rs` |
+| R-SYNC-8 | **O que sincroniza:** perfis, add-ons (lista, ordem, ligado/desligado), biblioteca, progresso, marcas de visto e as configurações da conta (`account.*`: o perfil principal e a trava). **Nunca:** fontes, idioma, player, aparência, fileiras da home, legendas | `core/keys.rs` `ACCOUNT_PREFIX`; `core/sync/mod.rs` |
 
 ### Importação (R-IMP)
 
@@ -164,7 +164,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 |---|---|---|
 | R-SET-1 | Idioma: na primeira abertura segue o sistema (inglês quando não há tradução) e fica guardado. Cinco idiomas | `ui/routes/+layout.svelte` `initLocale` |
 | R-SET-2 | Trailers do TMDB só são pedidos com a configuração ligada; nomes e sinopses traduzidos só existem em builds com o token do TMDB (sem ele, fica o texto do add-on) | `core/tmdb.rs`; `shell/commands/localize.rs` |
-| R-SET-3 | Exportar/restaurar em JSON **soma** ao que existe; a sessão da conta e o perfil ativo nunca entram no arquivo | `core/store/mod.rs` `is_device_secret`; `shell/commands/backup.rs` |
+| R-SET-3 | Exportar/restaurar em JSON **soma** ao que existe; a sessão da conta e o perfil ativo nunca entram no arquivo | `core/keys.rs` `is_device_secret`; `shell/commands/backup.rs` |
 | R-UPD-1 | A primeira verificação de atualização espera 45 s; depois, a cada **6 h** pelo relógio de parede, só em primeiro plano. Falhou: tenta de novo em 15 min, dobrando até 6 h | `shell/update.rs` `FIRST_CHECK`, `RECHECK`, `RETRY` |
 | R-UPD-2 | A atualização baixa e é verificada (assinatura) em segundo plano e instala quando ninguém está usando: no desktop ao fechar, no Android ao ir para o fundo. Nunca no meio de um vídeo | `shell/update.rs` |
 | R-UPD-3 | Só quando o Android não deixa instalar sozinho o app avisa: notificação ao sair e, depois de alguns dias, um aviso na home | `shell/update.rs`; `ui/lib/updater.svelte.ts` |
