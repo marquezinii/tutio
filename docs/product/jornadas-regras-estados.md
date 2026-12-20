@@ -168,7 +168,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | ID | Regra | Onde |
 |---|---|---|
 | R-SET-1 | Idioma: na primeira abertura segue o sistema (inglês quando não há tradução) e fica guardado. Cinco idiomas | `ui/routes/+layout.svelte` `initLocale` |
-| R-SET-2 | Trailers do TMDB só são pedidos com a configuração ligada; nomes e sinopses traduzidos só existem em builds com o token do TMDB (sem ele, fica o texto do add-on) | `core/tmdb.rs`; `shell/commands/localize.rs` |
+| R-SET-2 | Trailers do TMDB só são pedidos com a configuração ligada; nomes e sinopses traduzidos só existem em builds com o token do TMDB (sem ele, fica o texto do add-on) | `ui/routes/detail/[type]/[id]/+page.svelte` (só pede com `ui.localizedArt`); `core/tmdb.rs`; `shell/commands/localize.rs` |
 | R-SET-3 | Exportar/restaurar em JSON **soma** ao que existe. Nunca entram no arquivo: a sessão da conta, o perfil ativo, as escolhas de legenda de cada perfil (usam ids deste aparelho) e o perfil principal (aponta para um `uid`, que o arquivo não leva). Num aparelho novo, o principal restaurado é o primeiro da lista do arquivo, como já era no aparelho de origem (a tela não escolhe outro) | `core/keys.rs` `travels_in_backup`; `shell/commands/backup.rs` `restorable_setting` |
 | R-UPD-1 | A primeira verificação de atualização espera 45 s; depois, a cada **6 h** pelo relógio de parede, só em primeiro plano. Falhou: tenta de novo em 15 min, dobrando até 6 h | `shell/update.rs` `FIRST_CHECK`, `RECHECK`, `RETRY` |
 | R-UPD-2 | A atualização baixa e é verificada (assinatura) em segundo plano e instala quando ninguém está usando: no desktop ao fechar, no Android ao ir para o fundo. Nunca no meio de um vídeo | `shell/update.rs` |

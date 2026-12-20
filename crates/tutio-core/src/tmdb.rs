@@ -106,11 +106,12 @@ impl Lang {
     }
 }
 
-/// `movie` → TMDB's `movie`, `series` → `tv`; nothing else has TMDB data.
+/// `movie` → TMDB's `movie`, `series` → `tv`; nothing else has TMDB data (Stremio's own `tv`
+/// type is live channels).
 pub fn media(kind: &str) -> Option<&'static str> {
     match kind {
         "movie" => Some("movie"),
-        "series" | "tv" => Some("tv"),
+        "series" => Some("tv"),
         _ => None,
     }
 }

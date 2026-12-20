@@ -207,9 +207,9 @@ fn trailers_key(locale: &str, kind: &str, id: u64) -> Option<String> {
 }
 
 /// A title's trailers from TMDB: in `locale`'s language (dubbed or subtitled) and in English.
-/// Asked once per title page (kept a week), whatever the localized-art setting says: a trailer
-/// in the app's language is worth having either way. `None` when TMDB can't be asked (no
-/// token, offline, resting): the page keeps the add-on's own trailers.
+/// Asked once per title page (kept a week). The interface asks only with "Titles and posters
+/// in your language" on (R-SET-2): this command doesn't read the setting itself. `None` when
+/// TMDB can't be asked (no token, offline, resting): the page keeps the add-on's own trailers.
 #[tauri::command]
 pub async fn trailers(
     state: Shared<'_>,
@@ -278,9 +278,11 @@ mod tests {
             Some(Some(603))
         );
         assert_eq!(
-            known_id(&s, &item("tv", "tt1", Some("1399"))),
+            known_id(&s, &item("series", "tt1", Some("1399"))),
             Some(Some(1399))
         );
+        // Stremio's `tv` is live channels.
+        assert_eq!(known_id(&s, &item("tv", "tt1", Some("1399"))), Some(None));
         // An id the add-on sent that isn't a number is ignored.
         assert_eq!(known_id(&s, &item("movie", "tt1", Some("abc"))), None);
         assert_eq!(
@@ -315,10 +317,7 @@ mod tests {
             answer_key("de", "series", 1399).as_deref(),
             Some("tmdb|de|tv|1399")
         );
-        assert_eq!(
-            answer_key("de", "tv", 1399),
-            answer_key("de", "series", 1399)
-        );
+        assert_eq!(answer_key("de", "tv", 1399), None, "live channels");
         assert_eq!(answer_key("de", "channel", 1), None);
         assert_eq!(id_key(&item("movie", "tt1", None)), "tmdbid|movie|tt1");
 
