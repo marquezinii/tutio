@@ -244,7 +244,8 @@
   // The watchdog and a late error from the same link must not both move on: that would skip
   // a candidate and report the add-on twice.
   let failedAttempt = -1;
-  async function failed(reason: string) {
+  /** `clip`: it was a "downloading…" clip, whose position is no place in the title. */
+  async function failed(reason: string, clip = false) {
     clearTimeout(watchdog);
     if (exiting || !request || failedAttempt === attempt) return;
     failedAttempt = attempt;
@@ -252,7 +253,7 @@
     attemptLive = false;
     creditDue = null;
     if (current) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream));
-    if (time > 1) resumeAt = time; // a link that died mid-film continues where it stopped
+    if (time > 1 && !clip) resumeAt = time; // a link that died mid-film continues where it stopped
     // A play still connecting (a slow torrent the watchdog gave up on) must not come back:
     // it would play behind the error screen, or be credited after being blamed. A full stop
     // cancels it in the backend and lets its torrent go; `attempt` drops its late answer here.
@@ -424,7 +425,7 @@
             if (typeof e.value === "number") {
               duration = e.value;
               // A few seconds of "downloading…" instead of the title: move on (or say so).
-              if (isPlaceholder(e.value)) failed(t("player.placeholder"));
+              if (isPlaceholder(e.value)) failed(t("player.placeholder"), true);
               else settleCredit();
             }
             break;
@@ -510,7 +511,7 @@
     // Over before it could be told from a clip (it never said how long it is): a few seconds
     // of "downloading…", not the title.
     if (creditDue !== null) {
-      failed(t("player.placeholder"));
+      failed(t("player.placeholder"), true);
       return;
     }
     // A link that drops mid-film often looks like an end: well before the credits, it is a
@@ -917,7 +918,7 @@
         .then((m) => {
           runtimeMins = runtimeMinutes(m.runtime);
           // The length may have come first and been judged without the runtime.
-          if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"));
+          if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"), true);
           else settleCredit();
         })
         .catch(() => {});

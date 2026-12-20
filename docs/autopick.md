@@ -219,8 +219,9 @@ Where each evening went (v1's verdict in rows, v2's in columns):
 
 The three evenings v1 got right and v2 didn't are foreign dubs with no mark in the label (noise
 no strategy can see; v1 dodged them by chance). v2's three "nothing played" from a v1 clip were
-evenings where v1 "played" a debrid clip and nothing else worked; the six the other way are
-addons answering between 8 and 12 s, which v1 never heard.
+evenings where v1 "played" a debrid clip and nothing else worked. The six the other way came
+with the 20 s stream timeout: v2's "nothing played" fell by exactly six evenings in the step
+where only the timeout changed, so they are addons answering after 8 s, which v1 never heard.
 
 Other seeds (good evenings; evenings good only with v2 / only with v1):
 
@@ -251,7 +252,8 @@ Alternatives not built, same corpus:
 | v2, the next link joins after 8 s without a picture | 92.5% | 6.1 | 14.2 | 1.47 |
 
 The hedged start at 4 s cuts the slowest tenth from 18.4 s to 12.5 s and opens 9 % more links,
-for two good evenings in 400 (a second link that shows a picture first can be the worse one);
+for two good evenings in 400 (not looked into one by one; likely a second link that shows its
+picture first while being the worse one);
 racing two links cuts more but loses six and opens half again as many.
 
 ## Running it
@@ -278,7 +280,7 @@ floors in `main.rs`. Never edit `v1.rs`: it is the baseline.
 1. **Hedged start**: when the link being tried shows nothing after 4 s, open the next one
    alongside (the torrent engine fetching its metadata, or a range request on a web link) and
    play whichever shows a picture first, preferring the better-ranked one when both arrive
-   within a second or two (that is where the two lost evenings come from).
+   within a second or two (the likely cause of the two evenings it loses in the simulator).
 2. **Real-world check**: watch a few series episodes and films on a phone with real addons
    (Torrentio with and without debrid), Settings → Playback in Portuguese and in English.
 3. **Torrent health before metadata**: expose peer counts while the engine looks for metadata,
