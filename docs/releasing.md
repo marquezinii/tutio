@@ -14,6 +14,10 @@
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
   AS checks FROM tutio_feeds WHERE timestamp > NOW() - INTERVAL '1' DAY GROUP BY platform` in the
   Analytics Engine SQL API. Delete this item once the baseline is in the phase 4 results doc.
+- **Redeploy the site** (`node site/build.mjs`, then `pnpm wrangler deploy` in `site/`): the
+  privacy page now names TMDB and YouTube, lists what really syncs (account settings, not app
+  preferences), the sign-up confirmation email, and says Stremio import asks for its sign-in
+  (domain model round, 2026-12-20).
 - **GitHub repository description**: still says "for Windows"; the product spec's promise covers
   Windows and Android (spec requirement P-1).
 
@@ -94,7 +98,7 @@ After a release, bring `dev` up to date if `main` got anything `dev` doesn't hav
 | `apps/desktop/`, `crates/tutio-player/`, `scripts/fetch-libmpv.ps1` | Windows |
 | `apps/android/` | Android |
 | `apps/tv/` | TV (once it has a release job; until then it is listed as skipped) |
-| `packages/ui/`, `crates/tutio-core/`, `crates/tutio-shell/`, `crates/tutio-stream/`, `assets/app-icons/`, `Cargo.toml`, `Cargo.lock`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` | every app |
+| `packages/ui/`, `crates/tutio-core/`, `crates/tutio-shell/`, `crates/tutio-stream/`, `assets/app-icons/`, `Cargo.toml`, `Cargo.lock`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.node-version`, `rust-toolchain.toml` | every app |
 | anything else (any `.md`, even inside an app's folder; `site/`, `.github/`, `scripts/`, `supabase/`) | nothing |
 
 The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/release-plan.test.mjs`).

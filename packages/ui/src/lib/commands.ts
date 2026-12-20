@@ -44,8 +44,10 @@ export interface UpdateStatus {
   upToDate: boolean;
   /** Error code of the last look, if it failed. */
   error: string | null;
-  /** Android: what keeps `ready` from installing by itself. `autoblocker`: no install
-   * permission, and Samsung's Auto Blocker is likely why; `restricted`: a device policy
+  /** Android: what keeps `ready` from installing by itself. `permission`: no install
+   * permission; `autoblocker`: no install permission, and Samsung's Auto Blocker is likely why;
+   * `confirm`: Android wants a tap to confirm; `retry`: the install failed and can be tried
+   * again; `space`: not enough room; `restricted`: a device policy
    * (parental controls, a work profile) forbids installing apps; `incompatible`: this copy was
    * signed by another key; `device`: this phone can't take the build; `unverified`: Android's
    * developer verification blocked it. */

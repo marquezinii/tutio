@@ -27,3 +27,7 @@ alimenta o sistema").
 - Activation depends on the person already having add-ons: the configurator, Tutio's main
   persona, usually does. The home says "Nothing will play yet" when no add-on gives sources.
 - Screenshots, demos and docs use catalog-only or public-domain content (the Blender open films).
+- The line is about what people are shown or pointed to. Code that reads the marks other source
+  add-ons write in their labels (debrid cache marks, language flags), and the tests that copy
+  those labels, name the add-ons as a data format; they never appear in the app, the site or a
+  document meant for people choosing add-ons. Docs describe them generically ("a torrent add-on").

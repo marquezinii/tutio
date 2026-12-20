@@ -41,7 +41,11 @@ Quem pode depender de quem, onde mora cada tipo de regra e os testes que guardam
 
 Antes de mudar como algo se comporta, leia a regra em
 [docs/product/jornadas-regras-estados.md](docs/product/jornadas-regras-estados.md) (jornadas,
-regras de negócio e estados) e use as palavras do [GLOSSARY.md](GLOSSARY.md).
+regras de negócio e estados) e use as palavras do [GLOSSARY.md](GLOSSARY.md). Como cada
+conceito é identificado, que regra garante o quê e o nome dele no banco, no servidor de sync e no
+arquivo de backup: [docs/domain-model.md](docs/domain-model.md) (em inglês). Nomes gravados (uma
+tabela, uma chave de configuração, um campo do backup) nunca mudam; os nomes no código seguem o
+glossário ([ADR 0005](docs/adr/0005-stored-names-stay-the-code-speaks-the-glossary.md)).
 
 ## Preparando o ambiente
 

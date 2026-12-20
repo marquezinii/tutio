@@ -102,7 +102,7 @@ What lives here, and only here:
 ## Setting up
 
 - JDK 21 (newer JDKs are too new for the Android Gradle plugin).
-- Android SDK with platform 36, build-tools 36 and NDK 30; `ANDROID_HOME` and `NDK_HOME` set.
+- Android SDK with platform 37 (`compileSdk` in `app/build.gradle.kts`) and NDK 30; `ANDROID_HOME` and `NDK_HOME` set.
 - Rust targets: `rustup target add aarch64-linux-android x86_64-linux-android`, run inside the
   repository so they go to the pinned toolchain (`rust-toolchain.toml`). Run it again after
   that file's version changes.
@@ -130,5 +130,5 @@ Debugging the page: open `chrome://inspect` with the phone connected; the app's 
 - Smoke flow (local, not in CI): with the app installed on a phone or emulator in English,
   `maestro test apps/android/maestro/smoke.yaml` (from PowerShell after `. C:\Tools\env.ps1`)
   goes launch → "Who's watching?" → home → search → a title → Watch → the player screen. It needs
-  the network (Cinemeta) but no stream add-on: the player saying no source was found counts.
+  the network (Cinemeta) but no source add-on: the player saying no source was found counts.
   The interface's own smoke flows run in CI with Playwright: `pnpm --filter @tutio/ui e2e`.

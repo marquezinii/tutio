@@ -3,7 +3,8 @@
 The map for people and agents changing Tutio. Each rule below has a test that enforces it, so
 it stays true without anyone having to remember it. Product rules (what the app does) live in
 [product/jornadas-regras-estados.md](product/jornadas-regras-estados.md); the words in
-[GLOSSARY.md](../GLOSSARY.md); the reasons behind hard-to-reverse choices in [adr/](adr/). The
+[GLOSSARY.md](../GLOSSARY.md); each concept's identity, invariants and names per layer in
+[domain-model.md](domain-model.md); the reasons behind hard-to-reverse choices in [adr/](adr/). The
 round that drew this map: [superpowers/specs/2026-12-20-arquitetura-limites-design.md](superpowers/specs/2026-12-20-arquitetura-limites-design.md).
 
 ## The parts
@@ -66,16 +67,22 @@ flowchart TB
 
 - **A business rule lives in `tutio-core`**, with a unit test on an in-memory database. The shell
   reads arguments, calls the core and maps the answer (decision: [ADR 0004](adr/0004-rules-live-in-the-core-the-shell-adapts.md)).
-  Older commands still hold some rules (subtitle ranking, profile merging on import, the player's
-  property mapping); they move to the core with the next change in their area. The list is in
-  the spec, section 4.4.
+  Who may do what in a household (the main profile, the family lock, managing the account) is
+  `tutio-core` `store/household.rs`. Older commands still hold some rules (subtitle ranking,
+  profile merging on import, a reconfigured add-on replacing its old copy, the player's property
+  mapping); they move to the core with the next change in their area. The list is in the
+  architecture spec, section 4.4.
 - **Setting keys** are named once, in `tutio_core::keys`, with the three kinds the app knows:
   account keys (`account.*`, they sync), device secrets (`sync.*`, the active profile: never in
-  backups, gone with the account) and device preferences. An app may keep a key of its own when
+  backups, gone with the account) and device preferences; `keys::travels_in_backup` says which
+  go into a backup file. The interface writes two keys of its own (`home`, `welcome_done`, the
+  latter also named in `keys` because a migration reads it), and an app may keep one when
   nothing else reads it (Android's `update.feed`).
 - **The clock** is `tutio_core::clock`: dates of local changes and the sync server's timestamps.
 - **The finished threshold** (92%) is `tutio_core::store::FINISHED_AT` on the Rust side and
-  `FINISHED` in `packages/ui/src/lib/episodes.ts` on the interface side.
+  `FINISHED` in `packages/ui/src/lib/episodes.ts` on the interface side; `scripts/model.test.mjs`
+  keeps them, the profile cap and the profile name limit equal across the interface, the core
+  and the sync server's migrations.
 - **Sync** ships row state with a `dirty` flag and deletion markers, newest row wins (ADR 0003).
   "Continue watching" is a query over progress and seen marks, not a stored table. The sync
   server repeats the limits and the newest-row rule in its triggers (`supabase/migrations`), so a
@@ -88,7 +95,7 @@ flowchart TB
 | UI → shell | `packages/ui/src/lib/commands.ts` (names, arguments, answers); events `player`, `sync-changed`, `addons-changed` carry nothing the screens read except `player` | `commands.test.ts`, `pnpm check` |
 | shell → app | `tutio_shell::Platform`, the `Player` trait (mpv's vocabulary), `update::Updater` | the compiler |
 | core → add-ons | Stremio's protocol, normalized in `addon.rs` and `types.rs` (16 MiB cap, timeouts) | `tutio-core` tests with `wiremock` |
-| core → sync server | `sync/wire.rs` rows ↔ `supabase/migrations` | `tests/sync_offline.rs`; `tests/live_sync.rs` against `pnpm supabase start` |
+| core → sync server | `sync/wire.rs` rows ↔ `supabase/migrations` | `wire.rs` pins the column names; `scripts/model.test.mjs` the shared limits; `tests/sync_offline.rs` (a mock server); `tests/live_sync.rs` against `pnpm supabase start` |
 | app → update feed | Signed feeds (minisign on Windows, APK certificate and SHA-256 on Android) | `scripts/release-scripts.test.mjs`, `scripts/verify-minisign.test.mjs`, `docs/releasing.md` |
 
 ## What is deliberately not here

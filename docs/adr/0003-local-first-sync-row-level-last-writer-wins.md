@@ -3,7 +3,7 @@
 Every device keeps its full data in its own SQLite database and works with no account at all;
 the optional sync (Supabase, free tier) pulls rows newer than its cursor, keeps whichever copy of
 each row was written last (`updated_at`), then pushes what changed locally. Deletions travel as
-markers kept 180 days. A media center is used offline, on bad Wi-Fi and on devices whose clocks
+markers kept at least 180 days. A media center is used offline, on bad Wi-Fi and on devices whose clocks
 drift, and the project must cost nothing to run: a server-first design would need the server up
 for the app to work, and a merge engine (per-field clocks, CRDTs) is more than progress, seen
 marks and a library need. A local change is always dated after the version it replaces, so a

@@ -2,7 +2,8 @@
 
 The Tutio interface (Svelte 5 + SvelteKit, static build), used by every app.
 
-- `src/routes`: screens (home, explore, search, library, detail, player, settings).
+- `src/routes`: screens (home, explore in `discover`, search, library, detail, player, add-ons,
+  import, settings).
 - `src/lib/components`: building blocks (hero, rows, cards, top bar, bottom navigation).
 - `src/lib/api.ts`: every call to the Rust side (`crates/tutio-shell` and the apps' own commands).
 - `src/lib/platform.ts`: where the page runs. Phone styles hang off `html.mobile`.

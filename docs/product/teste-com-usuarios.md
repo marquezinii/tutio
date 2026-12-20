@@ -18,7 +18,7 @@ Data de início da rodada: _____ · Data das perguntas (início + 14 dias): ____
 
 > Oi! Estou fazendo o Tutio, um app grátis e de código aberto para Windows e Android que usa os
 > mesmos add-ons do Stremio. A ideia: você configura uma vez e a família só aperta Assistir; ele
-> escolhe o link sozinho e troca quando um falha.
+> escolhe a fonte sozinho e troca quando uma falha.
 >
 > Ainda é uma versão de teste (alfa). Topa usar por duas semanas no lugar do que você usa hoje e
 > me contar o que achou? Leva 10 minutos para instalar.

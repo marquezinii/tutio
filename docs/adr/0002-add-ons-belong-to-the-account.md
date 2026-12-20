@@ -18,6 +18,8 @@ accident; that is also why the main profile can't be deleted.
 
 ## Consequences
 
+- Who may change what is answered in one place, `tutio-core` `store/household.rs`; the store
+  itself refuses to delete the main profile.
 - The add-ons table has no profile column, and sync carries add-ons and the lock as account-wide
   data. Moving to per-profile add-ons later means a data migration on every device and in the
   cloud.

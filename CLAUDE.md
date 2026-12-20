@@ -58,7 +58,9 @@ are named only in `tutio_core::keys`.
 - Boundaries: a change to a `Cargo.toml`, a `tauri.conf.json`, `tutio-core/src/store`, `keys.rs`,
   `clock.rs`, the ranking or the shell state files runs `node --test scripts/architecture.test.mjs`
   (CI's tooling job runs it too).
-- Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n). Lint workflows
+- Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n, and
+  `model.test.mjs`, which keeps the numbers the interface, the core and the Supabase migrations
+  each repeat equal). Lint workflows
   with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
   (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.
 - Secrets: the repository is public. CI's `secrets` job runs gitleaks over the whole history
@@ -114,6 +116,14 @@ Architecture and boundaries (phase 5, done 2026-12-20):
 each (sync table descriptor, shared updater download, splitting `AppState`, rules still in
 commands), is in the spec's section 7. The skills it used are lenses, not requirements: no
 services, CQRS, event sourcing, new layers or build tools without a concrete, shown need.
+
+Domain model and consistency (done 2026-12-20):
+`docs/superpowers/specs/2026-12-20-modelagem-dominio-consistencia-design.md`.
+`docs/domain-model.md` maps each concept to its identity, its invariants (and who enforces
+each) and its name in each layer. Stored names (tables, setting keys, backup fields, the
+Supabase schema) never change; code names follow `GLOSSARY.md` (ADR 0005). Who may do what in a
+household is `tutio-core` `store/household.rs`. What it left for later is in the spec's
+section 9.
 
 ## Android
 

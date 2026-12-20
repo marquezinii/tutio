@@ -46,21 +46,21 @@ and install while Tutio is in the background (Android 12+, once you allow it in 
 ## Why Tutio
 
 **It just plays.** People install several add-ons; some have the title, some don't, some are
-slow, some are broken today. Tutio's automatic mode asks all of them at once, ranks every link,
+slow, some are broken today. Tutio's automatic mode asks all of them at once, ranks every source,
 starts the best one and, if it fails or takes too long, quietly moves to the next. It learns
 which add-ons actually work on *your* connection. You can still pick by hand whenever you want.
 
-**Set it up once for the whole family.** The person who creates the account installs the
-add-ons; every profile and every device signed in to that account gets them automatically.
-Grandparents just pick their profile and press Watch. The owner can lock add-ons so nobody
-breaks the setup by accident.
+**Set it up once for the whole family.** One person installs the add-ons; every profile and
+every device signed in to that account gets them automatically. Grandparents just pick their
+profile and press Watch. The main profile can lock add-ons so nobody breaks the setup by
+accident.
 
 <p align="center">
   <img src="docs/screenshots/profiles.png" alt="Who's watching? with family profiles" width="640" />
 </p>
 
 **Picks up exactly where you stopped.** Pause, close the app, pull the plug: your position is
-saved every few seconds and on exit. With the optional free sync it follows you to your other
+saved every 10 seconds, on pause and on exit. With the optional free sync it follows you to your other
 devices, so you can start on the PC and finish somewhere else.
 
 **Light.** One native process: no bundled browser, no Node server, no Java. On Windows, about a
@@ -76,13 +76,13 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 
 | | |
 |---|---|
-| **Automatic sources** | Ranks links by the quality you prefer (up to 1080p by default, 4K or data saver), seeders, your language and each add-on's track record; skips failures by itself |
+| **Automatic sources** | Ranks sources by the quality you prefer (up to 1080p by default, 4K or data saver), seeders, your language and each add-on's track record; skips failures by itself |
 | **Explore** | The whole catalog of your add-ons (Cinemeta brings the IMDb catalog of movies and series) by popularity, release year or rating, filtered by genre, with endless scrolling and sharp posters |
 | **Manual mode** | Prefer choosing? Every source, grouped by add-on, one click away |
 | **Profiles** | Up to 8, each with its own library, progress and seen marks; 42 built-in illustrated avatars, people of every look |
 | **Continue watching** | One click resumes at the exact second, even after closing the app mid-film |
 | **Cloud sync (optional, free)** | Profiles, library, progress, seen marks and add-ons across devices. Private, delta-based, works offline first. The first screen offers *Sign in*, *Create account* or *Continue without an account* |
-| **Family add-ons** | Add-ons belong to the account; the owner can lock them |
+| **Family add-ons** | Add-ons belong to the account; the main profile can lock them |
 | **Import** | One click from **Nuvio** (reads its local data, no login) and **Stremio** (account add-ons and library) |
 | **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, next episode by itself, keyboard shortcuts |
 | **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, volume levelling, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
@@ -94,16 +94,17 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 ## How the automatic mode decides
 
 For every title, Tutio queries all your enabled add-ons in parallel and waits a moment for the
-slow ones (never more than a few seconds). Each link gets a score:
+slow ones (12 seconds at most; later answers still join the next try). Each source gets a score:
 
 - **Picture**: the resolution you asked for wins; CAM/telesync rips are pushed to the bottom.
-- **Health**: direct links start fast; torrents earn points for seeders and lose them when dead or huge.
-- **Language**: dubbed or dual-audio releases in your app language get a boost.
+- **Health**: direct sources start fast; torrents earn points for seeders and lose them when dead or huge.
+- **Language**: dubbed releases in the language you listen in (your audio preference, else the
+  app's language) get a boost; dual-audio ones a smaller one.
 - **Track record**: success rate and time-to-picture of each add-on *on this device*, with old
   results fading so a fixed add-on gets a fair second chance.
 
-The player then tries the best link. No picture in time or a playback error? It reports the
-failure, keeps your position and moves to the next link, spreading attempts across add-ons so one
+The player then tries the best source. No picture in time or a playback error? It reports the
+failure, keeps your position and moves to the next source, spreading attempts across add-ons so one
 broken add-on can't burn every try.
 
 ## Roadmap
@@ -123,7 +124,7 @@ apps can share the add-on protocol, ranking, storage and sync.
 ## About content
 
 Tutio is a player. It ships with **metadata only** (the public Cinemeta catalog: titles,
-posters, descriptions) and **does not host, index, link to or distribute any video**. What you
+posters, descriptions; and the OpenSubtitles add-on for subtitles) and **does not host, index, link to or distribute any video**. What you
 watch comes from add-ons that **you** choose to install; you are responsible for them and for
 respecting the laws of your country. Tutio doesn't provide, recommend or endorse any add-on that
 gives access to content you don't have the right to watch. The screenshots in this README use
@@ -132,15 +133,18 @@ open movies from the Blender Foundation (CC-BY).
 ## Privacy
 
 - Everything is stored locally first (SQLite in your user folder) and works offline.
-- Sync is opt-in. Only profiles, library, progress, seen marks and add-on URLs travel; stream
-  links never leave your device. Rows are protected by per-user row-level security.
+- Sync is opt-in. Only profiles, library, progress, seen marks, add-on addresses and the
+  account settings (the main profile, the family lock) travel; sources never leave your device. Rows are protected by per-user row-level security.
 - Add-on addresses travel as they are. Some add-ons put a personal key in the address (a debrid
   key, for instance): with sync on, that key is stored in your cloud account, which only your
   account can read. On the device, the add-on list and the sign-in session are kept in Tutio's local database
   without extra encryption; moving them to the system's keychain is planned.
 - Delete your cloud account from Settings at any moment; it erases everything stored for it.
-- The app has no analytics, no ads and no third-party trackers. (The website, tutio.online,
-  counts visits with Cloudflare Web Analytics, which sets no cookies.)
+- The app has no analytics, no ads and no third-party trackers. The update check is counted
+  per day and platform, nothing else (no IP, no device). Names, posters and trailers in your
+  language come from TMDB, which gets only the title's code and the language; you can turn
+  that off. (The website, tutio.online, counts visits with Cloudflare Web Analytics, which sets
+  no cookies.)
 
 ## Building from source
 
@@ -208,7 +212,7 @@ supabase functions deploy tutio-signup --no-verify-jwt
 supabase config push   # turns off direct sign-ups: accounts go through the throttled function
 ```
 
-Then in Tutio open Settings → Sync → "Use my own server" and paste the project URL and
+Then in Tutio open Settings → Account and sync → "Use my own server" and paste the project URL and
 publishable key. `cargo test -p tutio-core --test live_sync -- --ignored` with
 `TUTIO_LIVE_URL` / `TUTIO_LIVE_KEY` set checks the whole flow with a throwaway account.
 </details>

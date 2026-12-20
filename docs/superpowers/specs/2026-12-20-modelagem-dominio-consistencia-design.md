@@ -116,10 +116,11 @@ rótulos ou apontadores errados.
 passa a se chamar `main_only`; `AddonsAccess` diz `isMain`, `mainName`, `mainId`.
 
 **Nomes no código (só identificadores; o texto gravado fica, ADR 0005):** `owner` → main profile;
-os quatro sentidos de "source" separados (`StreamSource` → `StreamTransport`,
-`record_source`/`clear_source_stats` → estatísticas por add-on, `import_sources` →
-`import_origins`); `remove_progress` → `remove_from_continue_watching`; "link" → source nos
-identificadores do histórico das fontes (só onde o baseline do `autopick_eval` não depende).
+"source" deixa de nomear o histórico por add-on (`record_addon_attempt`) e a origem de uma
+importação (`import_origins`); `remove_progress` → `remove_from_continue_watching`; "link" →
+source nos identificadores do histórico das fontes (`source_key`, `SourceStat`,
+`record_source_attempt`); `WatchedItem` → `SeenMark`. `StreamSource` (o transporte de uma fonte)
+**fica**: o baseline congelado do `autopick_eval` (`v1.rs`, que não se edita) usa esse nome.
 
 **Testes entre camadas:** `scripts/model.test.mjs` confere `FINISHED` = `FINISHED_AT`, os limites
 do Supabase (8 perfis vivos, nome de 1 a 48) contra `MAX_PROFILES` e `MAX_PROFILE_NAME`, e o
@@ -156,6 +157,12 @@ com caminhos e números certos.
    Num aparelho novo, o principal restaurado é o primeiro da lista, que o backup grava em ordem.
 5. **Títulos e vídeos são conhecidos pelo id do add-on** (ADR 0006): o mesmo filme vindo de dois
    add-ons de catálogo com ids diferentes é dois títulos.
+6. **A ADR 0001 ganhou o limite que o código já seguia**: o código que lê as marcas que outros
+   add-ons de fontes escrevem nas etiquetas (cache de debrid, bandeiras de idioma), e os testes
+   que as copiam, citam esses add-ons como formato de dado. Nada mostrado a pessoas os cita:
+   `docs/autopick.md` passou a descrevê-los de forma genérica, e os rótulos da avaliação também.
+7. **O site só muda na fonte**: publicar é manual e do Felipe; está na lista de pendências de
+   `docs/releasing.md`.
 
 ## 9. Depois (registrado, com o motivo)
 

@@ -43,6 +43,10 @@ boundaries: [docs/architecture.md](docs/architecture.md).
 Before changing how something behaves, read its rule in
 [docs/product/jornadas-regras-estados.md](docs/product/jornadas-regras-estados.md) (journeys,
 business rules and states, in Portuguese) and use the words in [GLOSSARY.md](GLOSSARY.md).
+How each concept is identified, which rule guarantees what, and the name it has in the
+database, on the sync server and in backup files: [docs/domain-model.md](docs/domain-model.md).
+Stored names (a table, a setting key, a backup field) never change; code names follow the
+glossary ([ADR 0005](docs/adr/0005-stored-names-stay-the-code-speaks-the-glossary.md)).
 
 ## Getting set up
 

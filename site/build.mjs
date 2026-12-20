@@ -46,13 +46,13 @@ const L = {
       },
       {
         h: "Cada um com o seu perfil.",
-        p: "Quem cria a conta instala os add-ons uma vez, e todos os perfis e aparelhos da família recebem, com a opção de travar para ninguém bagunçar. Até oito perfis por casa, cada um com a sua lista, o seu progresso e o que já assistiu.",
+        p: "Uma pessoa instala os add-ons uma vez, e todos os perfis e aparelhos da família recebem, com a opção de travar para ninguém bagunçar. Até oito perfis por casa, cada um com a sua biblioteca, o seu progresso e o que já assistiu.",
         img: "profiles",
         alt: "Tela Quem está assistindo, com quatro perfis",
       },
       {
         h: "Leve no PC e no celular.",
-        p: "Um app nativo pequeno, sem navegador embutido: abre rápido no PC e não pesa no celular. Com uma conta grátis, a sua lista e o ponto de cada episódio vão junto para os seus outros aparelhos. Sem conta, tudo funciona igual e fica só neste aqui.",
+        p: "Um app nativo pequeno, sem navegador embutido: abre rápido no PC e não pesa no celular. Com uma conta grátis, a sua biblioteca e o ponto de cada episódio vão junto para os seus outros aparelhos. Sem conta, tudo funciona igual e fica só neste aqui.",
         img: "rows",
         alt: "Fileiras de filmes lançados no ano e filmes populares",
       },
@@ -68,14 +68,14 @@ const L = {
       ["4K e HDR sem esforço", "O vídeo é decodificado pela placa de vídeo, então até 4K roda liso em computador simples."],
       ["Legendas no seu idioma", "Escolhidas sozinhas quando o áudio é em outra língua, com tamanho, cor e fundo do seu jeito."],
       ["Próximo episódio sozinho", "Acabou o episódio, o próximo começa. Dá para pular a contagem ou desligar."],
-      ["Traga tudo do Nuvio e do Stremio", "Add-ons, lista e progresso vêm em um clique, sem precisar digitar senha."],
+      ["Traga tudo do Nuvio e do Stremio", "Add-ons, biblioteca e progresso vêm em poucos toques: do Nuvio sem senha, do Stremio com o login dele, que não fica guardado."],
       ["Atualiza sozinho", "Versões novas chegam em segundo plano, e cada uma tem a assinatura conferida antes de instalar."],
       ["Em cinco idiomas", "Português, inglês, espanhol, francês e alemão, inclusive nos e-mails da conta."],
     ],
     privacyTitle: "Seus dados são seus.",
     privacy: [
       "Sem anúncios, sem rastreamento e sem venda de dados. O Tutio não sabe o que você assiste.",
-      "A conta é opcional. Com ela, viajam só os perfis, a lista, o progresso, as marcações de visto e os endereços dos add-ons. Links de vídeo nunca saem do seu computador.",
+      "A conta é opcional. Com ela, viajam só os perfis, a biblioteca, o progresso, as marcas de visto, os endereços dos add-ons e quem é o perfil principal. As fontes dos vídeos nunca saem do seu aparelho.",
       'Quer sair? Apagar a conta em Configurações apaga tudo na hora. <a href="/privacidade">Leia a política de privacidade</a>.',
     ],
     faqTitle: "Perguntas frequentes",
@@ -123,13 +123,13 @@ const L = {
       },
       {
         h: "A profile for everyone.",
-        p: "Whoever makes the account installs the add-ons once, and every profile and device in the family gets them, with a lock so nobody breaks the setup. Up to eight profiles per home, each with its own list, progress and watched marks.",
+        p: "One person installs the add-ons once, and every profile and device in the family gets them, with a lock so nobody breaks the setup. Up to eight profiles per home, each with its own library, progress and seen marks.",
         img: "profiles",
         alt: "Who's watching screen with four profiles",
       },
       {
         h: "Light on the PC and the phone.",
-        p: "A small native app with no bundled browser: quick to open on the PC and easy on the phone. With a free account, your list and the spot in every episode follow you to your other devices. Without one, everything works the same and stays on this one.",
+        p: "A small native app with no bundled browser: quick to open on the PC and easy on the phone. With a free account, your library and the spot in every episode follow you to your other devices. Without one, everything works the same and stays on this one.",
         img: "rows",
         alt: "Rows of this year's films and popular films",
       },
@@ -145,14 +145,14 @@ const L = {
       ["4K and HDR, effortlessly", "Video is decoded by the graphics card, so even 4K plays smoothly on a modest computer."],
       ["Subtitles in your language", "Picked for you when the audio is in another language, with size, colour and background your way."],
       ["Next episode, automatically", "When an episode ends, the next one starts. Skip the countdown or turn it off."],
-      ["Bring everything from Nuvio and Stremio", "Add-ons, list and progress come over in one click, no password needed."],
+      ["Bring everything from Nuvio and Stremio", "Add-ons, library and progress come over in a few taps: from Nuvio with no password, from Stremio with its sign-in, which isn't kept."],
       ["Updates itself", "New versions arrive in the background, and each one's signature is checked before it installs."],
       ["In five languages", "English, Portuguese, Spanish, French and German, account emails included."],
     ],
     privacyTitle: "Your data stays yours.",
     privacy: [
       "No ads, no tracking and no data sales. Tutio doesn't know what you watch.",
-      "The account is optional. With one, only profiles, the list, progress, watched marks and add-on addresses travel. Video links never leave your computer.",
+      "The account is optional. With one, only profiles, the library, progress, seen marks, add-on addresses and which profile is the main one travel. Video sources never leave your device.",
       'Want out? Deleting the account in Settings erases everything at once. <a href="/en/privacy">Read the privacy policy</a>.',
     ],
     faqTitle: "Questions",
@@ -187,19 +187,19 @@ const LEGAL = {
 <h2>Quem cuida dos seus dados</h2>
 <p>O Tutio é um projeto de código aberto mantido por um desenvolvedor independente no Brasil, que é o controlador dos dados para fins da Lei Geral de Proteção de Dados (LGPD). Contato e encarregado: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Sem conta</h2>
-<p>Sem conta, nada do que você faz no Tutio sai do seu computador. O app conversa apenas com os add-ons que você instalou (que recebem pedidos do seu computador, como qualquer site) e verifica se há atualizações em tutio.online e no GitHub.</p>
+<p>Sem conta, nada do que você faz no Tutio sai do seu aparelho. O app conversa com os add-ons que você instalou (que recebem pedidos do seu aparelho, como qualquer site), verifica se há atualizações em tutio.online e no GitHub e, para mostrar nomes, sinopses, capas e trailers no seu idioma, pergunta ao TMDB (themoviedb.org), mandando só o código do título e o idioma (dá para desligar em Ajustes). Os trailers tocam a partir do YouTube, que recebe o pedido como qualquer site.</p>
 <p>Quando o app pergunta se há versão nova, o site conta quantas vezes isso acontece por dia, separando Windows e Android. Só esse número é guardado: nem o endereço IP, nem o aparelho, nem nada que diferencie uma pessoa da outra. Serve para sabermos quantas instalações estão em uso.</p>
 <h2>Com conta</h2>
 <p>Se você criar uma conta, guardamos:</p>
 <ul>
 <li>seu e-mail e sua senha (a senha é guardada de forma criptografada e ninguém consegue lê-la);</li>
-<li>o que sincroniza: perfis (nome, cor e avatar), lista, progresso de cada vídeo, marcações de visto, endereços dos add-ons e preferências do app;</li>
+<li>o que sincroniza: perfis (nome, cor e avatar), biblioteca, progresso de cada vídeo, marcas de visto, endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada (idioma, player, aparência e as outras preferências ficam só no aparelho);</li>
 <li>o idioma do app, para mandar os e-mails da conta no seu idioma;</li>
 <li>o endereço IP de quem cria uma conta, por até dois dias, para impedir cadastros em massa.</li>
 </ul>
-<p>Nunca guardamos links de vídeo, buscas, arquivos nem o que você assiste fora da sua lista e do seu progresso.</p>
+<p>Nunca guardamos as fontes dos vídeos, buscas, arquivos nem o que você assiste fora da sua biblioteca e do seu progresso.</p>
 <h2>Para que usamos</h2>
-<p>Só para fazer a sincronização funcionar, proteger o serviço contra abuso e mandar e-mails da própria conta (código para criar nova senha e aviso de senha alterada). Não há anúncios, venda de dados nem criação de perfil de consumo.</p>
+<p>Só para fazer a sincronização funcionar, proteger o serviço contra abuso e mandar e-mails da própria conta (código para confirmar o cadastro, código para criar nova senha e aviso de senha alterada). Não há anúncios, venda de dados nem criação de perfil de consumo.</p>
 <p>Bases legais (art. 7º da LGPD): execução do serviço que você pediu ao criar a conta (inciso V) e legítimo interesse na segurança do serviço (inciso IX), no caso do IP do cadastro.</p>
 <h2>Com quem compartilhamos</h2>
 <p>Usamos fornecedores que processam dados em nosso nome, sob contrato:</p>
@@ -211,7 +211,7 @@ const LEGAL = {
 </ul>
 <p>Como alguns desses servidores ficam fora do Brasil, há transferência internacional de dados, feita com as garantias contratuais desses fornecedores (art. 33 da LGPD).</p>
 <h2>Por quanto tempo</h2>
-<p>Enquanto a conta existir. Ao apagar a conta em Configurações, tudo o que estava guardado nela é apagado na hora. Cópias de segurança dos fornecedores podem manter dados por alguns dias antes de serem descartadas.</p>
+<p>Enquanto a conta existir. Ao apagar a conta em Ajustes, tudo o que estava guardado nela é apagado na hora. Cópias de segurança dos fornecedores podem manter dados por alguns dias antes de serem descartadas.</p>
 <h2>Seus direitos</h2>
 <p>Você pode, a qualquer momento: ver e corrigir seus dados no próprio app, levar seus dados com o backup em Configurações, apagar a conta em Configurações e pedir informações sobre o tratamento. Para qualquer pedido, escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>. Você também pode reclamar na Autoridade Nacional de Proteção de Dados (ANPD).</p>
 <h2>Crianças</h2>
@@ -254,19 +254,19 @@ const LEGAL = {
 <h2>Who looks after your data</h2>
 <p>Tutio is an open source project kept by an independent developer in Brazil, who is the data controller under Brazil's data protection law (LGPD). Contact and data protection officer: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Without an account</h2>
-<p>Without an account, nothing you do in Tutio leaves your computer. The app only talks to the add-ons you installed (which receive requests from your computer, like any website) and checks for updates at tutio.online and on GitHub.</p>
+<p>Without an account, nothing you do in Tutio leaves your device. The app talks to the add-ons you installed (which receive requests from your device, like any website), checks for updates at tutio.online and on GitHub and, to show names, synopses, posters and trailers in your language, asks TMDB (themoviedb.org), sending only the title's code and the language (you can turn this off in Settings). Trailers play from YouTube, which gets the request like any website.</p>
 <p>When the app asks whether there's a new version, the site counts how many times that happens each day, Windows and Android apart. Only that number is kept: no IP address, no device, nothing that tells one person from another. It tells us how many installs are in use.</p>
 <h2>With an account</h2>
 <p>If you create an account, we keep:</p>
 <ul>
 <li>your email and password (the password is stored encrypted and nobody can read it);</li>
-<li>what syncs: profiles (name, colour and avatar), list, progress in each video, watched marks, add-on addresses and app preferences;</li>
+<li>what syncs: profiles (name, colour and avatar), library, progress in each video, seen marks, add-on addresses, which profile is the main one and whether the add-on lock is on (language, player, appearance and the other preferences stay on the device);</li>
 <li>the app language, so account emails arrive in it;</li>
 <li>the IP address of whoever creates an account, for up to two days, to stop mass sign-ups.</li>
 </ul>
-<p>We never keep video links, searches, files or anything you watch beyond your list and progress.</p>
+<p>We never keep video sources, searches, files or anything you watch beyond your library and progress.</p>
 <h2>What we use it for</h2>
-<p>Only to make sync work, to protect the service from abuse and to send the account's own emails (a code to set a new password and a notice when it changes). There are no ads, no data sales and no profiling.</p>
+<p>Only to make sync work, to protect the service from abuse and to send the account's own emails (a code to confirm the sign-up, a code to set a new password and a notice when it changes). There are no ads, no data sales and no profiling.</p>
 <h2>Who we share it with</h2>
 <p>We use providers that process data on our behalf, under contract:</p>
 <ul>
