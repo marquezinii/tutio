@@ -209,19 +209,9 @@ pub fn apk_name(version_code: u64) -> String {
 /// Whether `path` already holds the APK with this SHA-256 (an earlier run downloaded it and
 /// it hasn't installed yet): then there is nothing to download again.
 pub async fn already_downloaded(path: &Path, sha256: &str) -> bool {
-    let Ok(mut file) = tokio::fs::File::open(path).await else {
-        return false;
-    };
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        match file.read(&mut buf).await {
-            Ok(0) => break,
-            Ok(n) => hasher.update(&buf[..n]),
-            Err(_) => return false,
-        }
-    }
-    hex(&hasher.finalize()).eq_ignore_ascii_case(sha256.trim())
+    sha256_of(path)
+        .await
+        .is_ok_and(|digest| digest.eq_ignore_ascii_case(sha256.trim()))
 }
 
 /// The build an APK (or its half download) in the updates folder is for.
@@ -229,44 +219,40 @@ fn build_of(name: &str) -> Option<u64> {
     name.strip_prefix("tutio-")?.split('.').next()?.parse().ok()
 }
 
-/// Deletes the APKs, and half downloads, of builds already installed: an update went in since.
-pub async fn remove_installed(dir: &Path, installed: u64) {
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
-        return;
-    };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let name = entry.file_name();
-        if build_of(&name.to_string_lossy()).is_some_and(|build| build <= installed) {
-            tokio::fs::remove_file(entry.path()).await.ok();
-        }
-    }
-}
-
-/// Deletes the half downloads of builds other than `build`: a release that came out before
-/// the last one finished downloading would otherwise leave its part behind for good.
-pub async fn remove_other_parts(dir: &Path, build: u64) {
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
-        return;
-    };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.contains(".part") && build_of(&name) != Some(build) {
-            tokio::fs::remove_file(entry.path()).await.ok();
-        }
-    }
-}
-
-/// Deletes everything in `dir` but `keep` (older APKs, half downloads).
-pub async fn remove_others(dir: &Path, keep: Option<&Path>) {
+/// Deletes the files in `dir` that `spent` picks, by name and by path. A folder that can't be
+/// read, or a file that won't go, waits for the next time.
+async fn remove_where(dir: &Path, spent: impl Fn(&str, &Path) -> bool) {
     let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
         return;
     };
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
-        if Some(path.as_path()) != keep {
+        if spent(&entry.file_name().to_string_lossy(), &path) {
             tokio::fs::remove_file(path).await.ok();
         }
     }
+}
+
+/// Deletes the APKs, and half downloads, of builds already installed: an update went in since.
+pub async fn remove_installed(dir: &Path, installed: u64) {
+    remove_where(dir, |name, _| {
+        build_of(name).is_some_and(|build| build <= installed)
+    })
+    .await;
+}
+
+/// Deletes the half downloads of builds other than `build`: a release that came out before
+/// the last one finished downloading would otherwise leave its part behind for good.
+pub async fn remove_other_parts(dir: &Path, build: u64) {
+    remove_where(dir, |name, _| {
+        name.contains(".part") && build_of(name) != Some(build)
+    })
+    .await;
+}
+
+/// Deletes everything in `dir` but `keep` (older APKs, half downloads).
+pub async fn remove_others(dir: &Path, keep: Option<&Path>) {
+    remove_where(dir, |_, path| Some(path) != keep).await;
 }
 
 /// The feed. A missing (404) or unreadable one is an error, not "up to date": a Wi-Fi login
@@ -395,9 +381,7 @@ async fn fetch_to(
     if have > 0 && resp.status() == StatusCode::RANGE_NOT_SATISFIABLE {
         // Nothing after what is there: it may be the whole file already (the app stopped
         // between the last byte and the rename). Otherwise it doesn't fit: start over.
-        let mut hasher = Sha256::new();
-        hash_into(dest, &mut hasher).await?;
-        let digest = hex(&hasher.finalize());
+        let digest = sha256_of(dest).await?;
         if digest.eq_ignore_ascii_case(sha256.trim()) {
             progress(have, Some(have));
             return Ok(digest);
@@ -479,6 +463,14 @@ fn content_range(resp: &reqwest::Response) -> Option<(u64, Option<u64>)> {
     Some((start, total.trim().parse().ok()))
 }
 
+/// The SHA-256 of the file at `path`, in hex.
+async fn sha256_of(path: &Path) -> anyhow::Result<String> {
+    let mut hasher = Sha256::new();
+    hash_into(path, &mut hasher).await?;
+    Ok(hex(&hasher.finalize()))
+}
+
+/// Feeds the file at `path` to `hasher`, which may go on to take more (the rest of a download).
 async fn hash_into(path: &Path, hasher: &mut Sha256) -> anyhow::Result<()> {
     let mut file = tokio::fs::File::open(path).await?;
     let mut buf = vec![0u8; 256 * 1024];

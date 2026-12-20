@@ -45,9 +45,26 @@ internal object MediaRules {
   /** The page's comma-separated language list, in order, blanks dropped. */
   fun languageList(s: String): Array<String> =
     s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray()
+
+  /**
+   * Where a seek lands (ms), never before the start nor past the end: [seconds] counted from
+   * the start, or from [position] when [relative]; with [percent] (keys 0-9), that share of the
+   * title instead. [duration] is null while the length isn't known: nothing caps the seek then,
+   * and a share of it is nothing to aim at (null: no seek).
+   */
+  fun seekTarget(position: Long, duration: Long?, seconds: Double, relative: Boolean, percent: Double?): Long? {
+    val target = if (percent != null) {
+      if (duration == null) return null
+      (duration * percent.coerceIn(0.0, 100.0) / 100.0).toLong()
+    } else {
+      (if (relative) position else 0L) + (seconds * 1000).toLong()
+    }
+    return (if (duration != null) target.coerceAtMost(duration) else target).coerceAtLeast(0)
+  }
 }
 
-/** When a staged update may install quietly: times and counts only, no Android. */
+/** The updater's decisions that need nothing from Android: when a staged update may install
+ * quietly (times and counts only), whose key signed an APK, what a failed install says. */
 internal object UpdateRules {
   /** Quiet installs that failed for one build before waiting a day (Settings can still try). */
   const val MAX_QUIET_FAILURES = 3
@@ -108,6 +125,15 @@ internal object UpdateRules {
    */
   fun silentInstall(blocked: String?, confirmationPending: Boolean, readySessionSilent: Boolean?, committing: Boolean) =
     blocked == null && !confirmationPending && readySessionSilent != false && !committing
+
+  /**
+   * An APK whose signing certificates are [theirs] is clearly not signed like the installed app
+   * ([ours]): both known, none in common. A side that couldn't be read passes (Android checks
+   * again when installing), and so does a rotation Android accepts, which keeps the old key in
+   * the history.
+   */
+  fun signedByAnotherKey(theirs: Set<String>, ours: Set<String>) =
+    theirs.isNotEmpty() && ours.isNotEmpty() && theirs.intersect(ours).isEmpty()
 
   /*
    * Android's internal install results (PackageManager.INSTALL_FAILED_*, hidden from apps; the
