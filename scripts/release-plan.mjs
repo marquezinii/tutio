@@ -86,6 +86,7 @@ export function plan({
   manual = null,
   buildable = ["desktop", "android"],
 }) {
+  const releaseLabels = labels.filter((l) => l.startsWith("release:"));
   let chosen;
   let why;
   if (manual) {
@@ -94,9 +95,9 @@ export function plan({
   } else if (skipRelease(message, title) || labels.includes("sem-release")) {
     chosen = new Set();
     why = labels.includes("sem-release") ? "label sem-release" : "[skip release] in the message or PR title";
-  } else if (labels.some((l) => l.startsWith("release:"))) {
-    chosen = new Set(labels.filter((l) => l.startsWith("release:")).map((l) => l.slice(8)));
-    why = `labels ${labels.filter((l) => l.startsWith("release:")).join(", ")}`;
+  } else if (releaseLabels.length) {
+    chosen = new Set(releaseLabels.map((l) => l.slice("release:".length)));
+    why = `labels ${releaseLabels.join(", ")}`;
   } else if (Array.isArray(files)) {
     chosen = fromFiles(files);
     why = chosen.size ? "files changed since the last release" : "nothing an app is built from changed";
@@ -116,10 +117,14 @@ function arg(name) {
   return i > 0 ? process.argv[i + 1] : undefined;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && arg("paths")) {
+/** The entries of a comma-separated argument ("a, b"). */
+const list = (text) => text.split(",").map((s) => s.trim()).filter(Boolean);
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isMain && arg("paths")) {
   // `--paths desktop`: the app's paths, one per line (for git log in the release notes).
   console.log(appPaths(arg("paths")).join("\n"));
-} else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+} else if (isMain) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const base = arg("base");
   const manualArg = arg("manual");
@@ -134,10 +139,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && arg
   const files = Object.fromEntries(PLATFORMS.map((p) => [p, diff(arg(`base-${p}`) || base)]));
   const result = plan({
     files,
-    labels: (arg("labels") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    labels: list(arg("labels") ?? ""),
     message: arg("message") ?? "",
     title: arg("title") ?? "",
-    manual: manualArg === undefined ? null : manualArg.split(",").map((s) => s.trim()).filter(Boolean),
+    manual: manualArg === undefined ? null : list(manualArg),
   });
   for (const [k, v] of Object.entries(result)) console.log(`${k}=${v}`);
 }

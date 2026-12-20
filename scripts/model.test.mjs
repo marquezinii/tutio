@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { ciFilter, globMatches } from "./ci-filters.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -67,23 +68,7 @@ test("a torrent without a file index gets the same key in the interface and the 
 });
 
 test("ci runs these checks when a file they read changes", () => {
-  const lines = read(".github/workflows/ci.yml").split(/\r?\n/);
-  const start = lines.findIndex((l) => l.trim() === "tooling:");
-  assert.ok(start >= 0, "no tooling filter in ci.yml");
-  const globs = [];
-  for (const l of lines.slice(start + 1)) {
-    if (/^\s+#/.test(l)) continue;
-    const m = l.match(/^\s+- (.+)$/);
-    if (!m) break;
-    globs.push(m[1].trim());
-  }
-  const matches = (glob, path) =>
-    new RegExp(
-      `^${glob
-        .split("**")
-        .map((part) => part.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*"))
-        .join(".*")}$`,
-    ).test(path);
-  const missing = READ_HERE.filter((p) => !globs.some((g) => matches(g, p)));
+  const globs = ciFilter("tooling");
+  const missing = READ_HERE.filter((p) => !globs.some((g) => globMatches(g, p)));
   assert.deepEqual(missing, [], `the tooling filter misses ${missing.join(", ")}`);
 });
