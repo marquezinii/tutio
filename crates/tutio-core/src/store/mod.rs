@@ -117,6 +117,23 @@ impl Store {
         Ok(())
     }
 
+    /// Run `f` as one change: all of its writes land, or none do. A savepoint, so it also
+    /// works inside a transaction already open (an import, a pull), where a second BEGIN fails.
+    pub(crate) fn atomically<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.conn.execute_batch("SAVEPOINT atomically")?;
+        let done = f().and_then(|v| {
+            self.conn.execute_batch("RELEASE atomically")?;
+            Ok(v)
+        });
+        if done.is_err() {
+            // Undo what it wrote, then close the savepoint (ROLLBACK TO leaves it open).
+            let _ = self
+                .conn
+                .execute_batch("ROLLBACK TO atomically; RELEASE atomically");
+        }
+        done
+    }
+
     fn clear_tombstone(&self, profile: i64, kind: &str, key: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM tombstones WHERE profile_id = ?1 AND kind = ?2 AND item_key = ?3",

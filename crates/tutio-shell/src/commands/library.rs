@@ -28,8 +28,14 @@ pub fn progress_get(state: Shared<'_>, video_id: String) -> CmdResult<Option<Pro
         .map_err(err)
 }
 
+/// The player's position, dated here: a date from the page (a `Progress` read back and sent
+/// again, say) would lose to the copy it came from, or win over newer ones from other devices.
 #[tauri::command]
 pub fn progress_save(state: Shared<'_>, progress: Progress) -> CmdResult<()> {
+    let progress = Progress {
+        updated_at: 0,
+        ..progress
+    };
     let p = state.profile();
     state
         .store
@@ -98,13 +104,15 @@ pub fn watched_for(state: Shared<'_>, meta_id: String) -> CmdResult<Vec<String>>
 #[tauri::command]
 pub fn watched_set(state: Shared<'_>, items: Vec<WatchedItem>, seen: bool) -> CmdResult<()> {
     let p = state.profile();
-    let store = state.store.lock().unwrap();
-    for item in &items {
-        if seen {
-            store.set_watched(p, item).map_err(err)?;
-        } else {
-            store.unset_watched(p, &item.item_id).map_err(err)?;
-        }
-    }
-    Ok(())
+    // Marks the page sets dated here too (see `progress_save`).
+    let items: Vec<WatchedItem> = items
+        .into_iter()
+        .map(|w| WatchedItem { marked_at: 0, ..w })
+        .collect();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .set_watched_items(p, &items, seen)
+        .map_err(err)
 }

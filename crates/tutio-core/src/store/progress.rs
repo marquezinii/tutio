@@ -11,19 +11,32 @@ impl Store {
     ///
     /// A position saved here (`updated_at` 0) becomes its title's newest, even when another
     /// device with a clock running ahead wrote a later time for another episode: what this
-    /// device plays now is what "continue watching" shows. Saving an already finished video
-    /// again (the player leaving during the credits) keeps its time, so it never overtakes
-    /// the next episode queued meanwhile.
+    /// device plays now is what "continue watching" shows. It is also dated after the video's
+    /// own seen mark, so watching it again brings it back to the row on every device. Saving
+    /// an already finished video again (the player leaving during the credits) keeps its time,
+    /// so it never overtakes the next episode queued meanwhile.
+    ///
+    /// A position the player couldn't read (not a finite number) is ignored: the last good
+    /// one stays instead of the save failing.
     pub fn save_progress(&self, profile: i64, p: &Progress) -> Result<()> {
+        if !p.position_secs.is_finite() || !p.duration_secs.is_finite() {
+            return Ok(());
+        }
+        self.atomically(|| self.save_progress_inner(profile, p))
+    }
+
+    fn save_progress_inner(&self, profile: i64, p: &Progress) -> Result<()> {
         let at = if p.updated_at > 0 {
             p.updated_at
         } else {
-            let newest: Option<i64> = self.conn.query_row(
-                "SELECT MAX(updated_at) FROM progress WHERE profile_id = ?1 AND meta_id = ?2",
-                params![profile, p.meta_id],
-                |r| r.get(0),
+            let (newest, seen): (Option<i64>, Option<i64>) = self.conn.query_row(
+                "SELECT (SELECT MAX(updated_at) FROM progress WHERE profile_id = ?1 AND meta_id = ?2),
+                        (SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?3)",
+                params![profile, p.meta_id, p.video_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
-            now().max(newest.map_or(0, |n| n.saturating_add(1)))
+            let after = |t: Option<i64>| t.map_or(0, |t| t.saturating_add(1));
+            now().max(after(newest)).max(after(seen))
         };
         let was_finished: bool = self
             .conn
@@ -103,23 +116,7 @@ impl Store {
     /// unfinished and not marked as seen. A finished episode doesn't send the card back to an
     /// older one; the player queues the next episode instead (position 0).
     pub fn continue_watching(&self, profile: i64, limit: usize) -> Result<Vec<Progress>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT video_id, meta_id, meta_type, name, poster, position_secs, duration_secs,
-                    MAX(updated_at) AS updated_at, background, stream
-             FROM progress p
-             WHERE profile_id = ?1
-               AND updated_at = (SELECT MAX(q.updated_at) FROM progress q
-                                 WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)
-               AND duration_secs > 0 AND position_secs / duration_secs < 0.92
-               -- A seen mark hides it only when given after this position: watching an episode
-               -- again (or skipping past its end and back) puts it back on the row.
-               AND NOT EXISTS (SELECT 1 FROM watched w
-                               WHERE w.profile_id = p.profile_id AND w.item_id = p.video_id
-                                 AND w.marked_at >= p.updated_at)
-             GROUP BY meta_id
-             ORDER BY updated_at DESC
-             LIMIT ?2",
-        )?;
+        let mut stmt = self.conn.prepare(CONTINUE_WATCHING)?;
         let rows = stmt.query_map(params![profile, limit as i64], row_to_progress)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -157,6 +154,10 @@ impl Store {
 
     /// Drop a title from "continue watching" without touching its seen marks.
     pub fn remove_progress(&self, profile: i64, meta_id: &str) -> Result<()> {
+        self.atomically(|| self.remove_progress_inner(profile, meta_id))
+    }
+
+    fn remove_progress_inner(&self, profile: i64, meta_id: &str) -> Result<()> {
         let videos: Vec<String> = {
             let mut stmt = self
                 .conn
@@ -184,6 +185,31 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }
+
+/// One row per title for "continue watching" (see [`Store::continue_watching`]).
+const CONTINUE_WATCHING: &str =
+    "SELECT video_id, meta_id, meta_type, name, poster, position_secs, duration_secs,
+           updated_at, background, stream
+    FROM progress p
+    WHERE profile_id = ?1
+      AND updated_at = (SELECT MAX(q.updated_at) FROM progress q
+                        WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)
+      AND duration_secs > 0 AND position_secs / duration_secs < 0.92
+      -- Two unfinished episodes from the same second (two devices): the highest id,
+      -- so every device shows the same one. (`+` keeps the lookup on the title's
+      -- index: on the primary key it read every later video id, 30x slower.)
+      AND NOT EXISTS (SELECT 1 FROM progress t
+                      WHERE t.profile_id = p.profile_id AND t.meta_id = p.meta_id
+                        AND t.updated_at = p.updated_at AND +t.video_id > p.video_id
+                        AND t.duration_secs > 0
+                        AND t.position_secs / t.duration_secs < 0.92)
+      -- A seen mark hides it only when given after this position: watching an episode
+      -- again (or skipping past its end and back) puts it back on the row.
+      AND NOT EXISTS (SELECT 1 FROM watched w
+                      WHERE w.profile_id = p.profile_id AND w.item_id = p.video_id
+                        AND w.marked_at >= p.updated_at)
+    ORDER BY updated_at DESC, meta_id
+    LIMIT ?2";
 
 fn row_to_progress(r: &rusqlite::Row<'_>) -> rusqlite::Result<Progress> {
     Ok(Progress {
@@ -354,6 +380,93 @@ mod tests {
         assert!(ids(&s).is_empty());
     }
 
+    /// The seen mark came from a device whose clock runs ahead: watching the episode again
+    /// here still brings it back to the row, as it does when the clocks agree.
+    #[test]
+    fn watching_again_beats_a_seen_mark_dated_ahead_of_this_clock() {
+        let s = Store::open_in_memory().unwrap();
+        s.save_progress(
+            P,
+            &Progress {
+                updated_at: now() - 100,
+                ..progress("tt1:1:2", "tt1", 50.0)
+            },
+        )
+        .unwrap();
+        s.set_watched(
+            P,
+            &WatchedItem {
+                item_id: "tt1:1:2".into(),
+                meta_id: "tt1".into(),
+                meta_type: "series".into(),
+                name: "One".into(),
+                marked_at: now() + 600,
+            },
+        )
+        .unwrap();
+        assert!(ids(&s).is_empty());
+        s.save_progress(P, &progress("tt1:1:2", "tt1", 60.0))
+            .unwrap();
+        assert_eq!(ids(&s), ["tt1:1:2"]);
+    }
+
+    /// Two devices wrote two episodes of one title in the same second: every device shows the
+    /// same one (an unfinished one over a finished one, then the highest id), not whichever
+    /// row SQLite happened to read first.
+    #[test]
+    fn a_tie_between_episodes_settles_the_same_everywhere() {
+        let at = |video: &str, pos: f64| Progress {
+            updated_at: 1_000,
+            ..progress(video, "tt1", pos)
+        };
+        for order in [["tt1:1:4", "tt1:1:5"], ["tt1:1:5", "tt1:1:4"]] {
+            let s = Store::open_in_memory().unwrap();
+            for v in order {
+                s.save_progress(P, &at(v, 30.0)).unwrap();
+            }
+            assert_eq!(ids(&s), ["tt1:1:5"], "{order:?}");
+        }
+        // Finished and unfinished at the same time: the unfinished one stays on the row.
+        let s = Store::open_in_memory().unwrap();
+        s.save_progress(P, &at("tt1:1:9", 97.0)).unwrap();
+        s.save_progress(P, &at("tt1:1:10", 0.0)).unwrap();
+        assert_eq!(ids(&s), ["tt1:1:10"]);
+    }
+
+    /// A save is one change: when part of it fails (the seen mark that finishing adds), the
+    /// position is not left behind half done.
+    #[test]
+    fn a_save_lands_whole_or_not_at_all() {
+        let s = Store::open_in_memory().unwrap();
+        s.save_progress(P, &progress("tt2", "tt2", 50.0)).unwrap();
+        s.conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse BEFORE INSERT ON watched
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        assert!(s.save_progress(P, &progress("tt2", "tt2", 95.0)).is_err());
+        assert_eq!(s.progress(P, "tt2").unwrap().unwrap().position_secs, 50.0);
+    }
+
+    /// A position the player couldn't read (NaN, infinite) is not a place to come back to:
+    /// it is ignored instead of failing, and the last good one stays.
+    #[test]
+    fn an_unreadable_position_keeps_the_last_good_one() {
+        let s = Store::open_in_memory().unwrap();
+        s.save_progress(P, &progress("tt2", "tt2", 50.0)).unwrap();
+        for (pos, len) in [(f64::NAN, 100.0), (10.0, f64::INFINITY), (10.0, f64::NAN)] {
+            let p = Progress {
+                position_secs: pos,
+                duration_secs: len,
+                ..progress("tt2", "tt2", 0.0)
+            };
+            s.save_progress(P, &p).unwrap();
+        }
+        assert_eq!(s.progress(P, "tt2").unwrap().unwrap().position_secs, 50.0);
+        assert_eq!(ids(&s), ["tt2"]);
+    }
+
     #[test]
     fn continue_watching_uses_an_index() {
         let s = Store::open_in_memory().unwrap();
@@ -367,6 +480,55 @@ mod tests {
             )
             .unwrap();
         assert!(plan.contains("progress_meta"), "{plan}");
+        // The tie-break looks the title up by its index too, not along the primary key.
+        let mut stmt = s
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {CONTINUE_WATCHING}"))
+            .unwrap();
+        let steps: Vec<String> = stmt
+            .query_map(params![P, 20], |r| r.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            steps
+                .iter()
+                .any(|l| l.starts_with("SEARCH t USING INDEX progress_meta")),
+            "{steps:#?}"
+        );
+    }
+
+    /// The home screen asks for the row at every visit: on a long history (the cloud keeps up
+    /// to 20,000 positions) it must stay quick, tie-break included.
+    #[test]
+    fn continue_watching_is_quick_on_a_long_history() {
+        let s = Store::open_in_memory().unwrap();
+        let tx = s.conn.unchecked_transaction().unwrap();
+        for title in 0..400 {
+            for ep in 0..50 {
+                let meta = format!("tt{title:05}");
+                s.save_progress(
+                    P,
+                    &Progress {
+                        updated_at: 1_000 + ep,
+                        ..progress(&format!("{meta}:1:{ep}"), &meta, 30.0)
+                    },
+                )
+                .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        let took = (0..3)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                assert_eq!(s.continue_watching(P, 20).unwrap().len(), 20);
+                t.elapsed()
+            })
+            .min()
+            .unwrap();
+        // ~18 ms in a debug build (500 ms when the tie lookup used the wrong index).
+        let limit = if cfg!(debug_assertions) { 150 } else { 40 };
+        assert!(took < std::time::Duration::from_millis(limit), "{took:?}");
     }
 
     #[test]

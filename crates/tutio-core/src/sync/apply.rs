@@ -472,6 +472,42 @@ mod tests {
         assert!(b.watched_for(b_pid, "tt9").unwrap().is_empty());
     }
 
+    /// Device A's clock runs ten minutes ahead. B marks the episode A left halfway as seen:
+    /// it leaves "continue watching" on both. B then watches it again: back on both.
+    #[test]
+    fn seen_marks_and_rewatches_travel_across_clocks_that_disagree() {
+        let a = Store::open_in_memory().unwrap();
+        let b = Store::open_in_memory().unwrap();
+        b.apply_profiles(&a.outbox().unwrap().profiles).unwrap();
+        let b_pid = b.id_of(&a.uid_for_test(DEFAULT_PROFILE)).unwrap().unwrap();
+        let ahead = now() + 600;
+        a.save_progress(DEFAULT_PROFILE, &progress("tt1:1:2", 40.0, ahead))
+            .unwrap();
+        b.apply_progress(&a.outbox().unwrap().progress).unwrap();
+        assert_eq!(b.continue_watching(b_pid, 10).unwrap().len(), 1);
+
+        let mark = WatchedItem {
+            item_id: "tt1:1:2".into(),
+            meta_id: "tt1".into(),
+            meta_type: "series".into(),
+            name: "One".into(),
+            marked_at: 0,
+        };
+        b.set_watched(b_pid, &mark).unwrap();
+        a.apply_watched(&b.outbox().unwrap().watched).unwrap();
+        assert!(b.continue_watching(b_pid, 10).unwrap().is_empty());
+        assert!(a.continue_watching(DEFAULT_PROFILE, 10).unwrap().is_empty());
+
+        let mut again = progress("tt1:1:2", 50.0, 0);
+        again.stream = None;
+        b.save_progress(b_pid, &again).unwrap();
+        a.apply_progress(&b.outbox().unwrap().progress).unwrap();
+        assert_eq!(b.continue_watching(b_pid, 10).unwrap().len(), 1);
+        let on_a = a.continue_watching(DEFAULT_PROFILE, 10).unwrap();
+        assert_eq!(on_a.len(), 1);
+        assert_eq!(on_a[0].position_secs, 50.0);
+    }
+
     #[test]
     fn deleted_profiles_and_addons_propagate() {
         let a = Store::open_in_memory().unwrap();
