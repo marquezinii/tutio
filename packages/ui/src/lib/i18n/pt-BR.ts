@@ -581,6 +581,20 @@ export default {
   "settings.notSaved": "Não deu para salvar essa mudança. Tente de novo daqui a pouco.",
   "settings.languageFailed": "Não deu para trocar o idioma. Tente de novo daqui a pouco.",
   "player.changeFailed": "O player não aceitou o comando. Tente de novo.",
+  // Player: subtitle and audio delay (sync).
+  "player.delaySubs": "Sincronia da legenda",
+  "player.delayAudio": "Sincronia do áudio",
+  "player.delaySubsEarlier": "Adiantar a legenda",
+  "player.delaySubsLater": "Atrasar a legenda",
+  "player.delayAudioEarlier": "Adiantar o som",
+  "player.delayAudioLater": "Atrasar o som",
+  "player.delayReset": "Zerar",
+  "player.delaySubsValue": "Legenda {value}",
+  "player.delayAudioValue": "Áudio {value}",
+  "player.delayShortcutDo": "Adiantar ou atrasar a legenda (0,1 s)",
+  // Player: Android picture-in-picture.
+  "player.pip": "Picture-in-picture",
+  "player.pipUnavailable": "O Android não está deixando o Tutio abrir a janelinha. Dá para liberar o picture-in-picture do Tutio nas configurações do Android.",
 
   // first-launch guide (onboarding)
   "onboarding.dialog": "Configurar o Tutio",

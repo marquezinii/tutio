@@ -42,6 +42,13 @@ internal object MediaRules {
     }
   }
 
+  /** The furthest the subtitle delay goes either way; the page stops at 30 s already. */
+  const val MAX_DELAY_SECONDS = 60.0
+
+  /** The page's subtitle delay in seconds as the text renderer's shift in µs; nonsense is 0. */
+  fun delayUs(seconds: Double): Long =
+    if (seconds.isFinite()) Math.round(seconds.coerceIn(-MAX_DELAY_SECONDS, MAX_DELAY_SECONDS) * 1_000_000) else 0L
+
   /** The page's comma-separated language list, in order, blanks dropped. */
   fun languageList(s: String): Array<String> =
     s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray()
@@ -60,6 +67,38 @@ internal object MediaRules {
       (if (relative) position else 0L) + (seconds * 1000).toLong()
     }
     return (if (duration != null) target.coerceAtMost(duration) else target).coerceAtLeast(0)
+  }
+}
+
+/** Picture-in-picture (the film in a small window over other apps): plain numbers, no Android. */
+internal object PipRules {
+  /** Phones have it from Android 8 (API 26); Android 7 kept it for TVs. */
+  const val MIN_SDK = 26
+  /** From Android 12 (API 31) the system enters by itself as the app is left, when told
+   * beforehand (setAutoEnterEnabled): smoother than entering from onUserLeaveHint. */
+  const val AUTO_ENTER_SDK = 31
+  /** Android refuses (an exception) a window wider than 2.39:1 or taller than 1:2.39; a hair
+   * inside, so rounding never lands on the edge. */
+  const val MAX_RATIO = 2.38
+
+  fun supported(sdk: Int, hasFeature: Boolean) = sdk >= MIN_SDK && hasFeature
+
+  /** Leaving the app now keeps the film going in a small window: one is open, its picture has
+   * arrived, and it is playing (a paused one stays paused behind, as before). */
+  fun enterOnLeave(videoOpen: Boolean, pictureShown: Boolean, playing: Boolean) =
+    videoOpen && pictureShown && playing
+
+  /** Below Android 12 the app enters itself from onUserLeaveHint; from 12 the system does
+   * (auto-enter), and entering again from the hint would be a second, clashing transition. */
+  fun enterFromLeaveHint(sdk: Int) = sdk < AUTO_ENTER_SDK
+
+  /** The window's shape for a [width]×[height] picture with pixels [pixelRatio] wide, as a
+   * fraction in thousandths, within Android's limits; null while the size is unknown. */
+  fun aspect(width: Int, height: Int, pixelRatio: Float): Pair<Int, Int>? {
+    if (width <= 0 || height <= 0) return null
+    val pixels = if (pixelRatio > 0f && pixelRatio.isFinite()) pixelRatio.toDouble() else 1.0
+    val ratio = (width * pixels / height).coerceIn(1 / MAX_RATIO, MAX_RATIO)
+    return Pair(Math.round(ratio * 1000).toInt(), 1000)
   }
 }
 

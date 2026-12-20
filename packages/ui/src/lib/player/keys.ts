@@ -9,6 +9,7 @@ export type PlayerAction =
   | { kind: "mute" }
   | { kind: "subtitles" }
   | { kind: "speed"; by: 1 | -1 }
+  | { kind: "subDelay"; by: 1 | -1 }
   | { kind: "nextEpisode" }
   | { kind: "fullscreen" }
   | { kind: "closeMenu" }
@@ -71,6 +72,14 @@ export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | nul
       return { kind: "speed", by: 1 };
     case "<":
       return { kind: "speed", by: -1 };
+    // Subtitles earlier / later by a step (lib/player/delay.ts), as in mpv. Audio delay has no
+    // key: mpv's is Ctrl + / -, which are the window's (zoom) and never reach the player here.
+    case "z":
+    case "Z":
+      return { kind: "subDelay", by: -1 };
+    case "x":
+    case "X":
+      return { kind: "subDelay", by: 1 };
     case "N":
       return e.shiftKey ? { kind: "nextEpisode" } : null;
     case "f":

@@ -590,6 +590,20 @@ export const en = {
   "settings.notSaved": "Couldn't save that change. Try again in a moment.",
   "settings.languageFailed": "Couldn't change the language. Try again in a moment.",
   "player.changeFailed": "The player didn't take that. Try again.",
+  // Player: subtitle and audio delay (sync).
+  "player.delaySubs": "Subtitle timing",
+  "player.delayAudio": "Audio timing",
+  "player.delaySubsEarlier": "Show subtitles earlier",
+  "player.delaySubsLater": "Show subtitles later",
+  "player.delayAudioEarlier": "Play the sound earlier",
+  "player.delayAudioLater": "Play the sound later",
+  "player.delayReset": "Reset",
+  "player.delaySubsValue": "Subtitles {value}",
+  "player.delayAudioValue": "Audio {value}",
+  "player.delayShortcutDo": "Subtitles earlier or later (0.1 s)",
+  // Player: Android picture-in-picture.
+  "player.pip": "Picture in picture",
+  "player.pipUnavailable": "Android isn't letting Tutio open a small window. You can allow picture-in-picture for Tutio in Android's settings.",
 
   // first-launch guide (onboarding)
   "onboarding.dialog": "Set up Tutio",

@@ -15,6 +15,9 @@
     minimize: "M6 12h12",
     maximize: "M6 6h12v12H6z",
     plus: "M12 5v14M5 12h14",
+    minus: "M5 12h14",
+    // Picture-in-picture: a screen with a small window in its corner.
+    pip: "M3 5h18v14H3zM12.5 12h6v4.5h-6z",
     check: "M5 12.5l4.5 4.5L19 7",
     trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13",
     volume: "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11",

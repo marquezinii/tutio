@@ -1,7 +1,8 @@
 <script lang="ts" module>
   // The player engine keeps volume and mute from one title to the next, but only reports them
-  // when they change: the next page starts from what the last one saw.
-  const engine = { volume: 100, muted: false };
+  // when they change: the next page starts from what the last one saw. So with Android's
+  // picture-in-picture: the next episode may start in the small window.
+  const engine = { volume: 100, muted: false, pip: false, pipAvailable: false };
   const LIVE_TYPES = new Set(["tv", "channel"]);
 </script>
 
@@ -17,6 +18,7 @@
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
   import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "$lib/player/attempt";
   import { playerKeyAction } from "$lib/player/keys";
+  import { formatDelay, stepDelay } from "$lib/player/delay";
   import { sendToPlayer } from "$lib/playerSend";
   import { focusIn, menuKey } from "$lib/a11y";
   import { isAndroid, isMobile } from "$lib/platform";
@@ -110,6 +112,15 @@
   // could arrive after this one started).
   const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
   let speed = $state(request?.speed ?? 1);
+  // Sync for the file playing, in seconds (lib/player/delay.ts): back to 0 with every source.
+  // Android has no audio delay (Media3 keeps time by the audio), so it isn't offered there.
+  let subDelay = $state(0);
+  let audioDelay = $state(0);
+  const audioDelayOffered = !isAndroid;
+  // Android: the film in a small window over other apps (PlayerPlugin.kt). Nothing of the page
+  // shows there (the app hides the WebView); its menus close and its controls rest.
+  let pip = $state(engine.pip);
+  let pipAvailable = $state(engine.pipAvailable);
   // The episode after this one (series only), for the "Next episode" button and Shift+N.
   let following = $state<Video | null>(null);
   // Last subtitle track that was on, so C can switch subtitles back on.
@@ -217,6 +228,8 @@
     // The previous link's tracks (and its last subtitle) mean nothing for this one.
     tracks = [];
     lastSub = null;
+    subDelay = 0;
+    audioDelay = 0;
     gotPicture = false;
     lastPos = null;
     attemptLive = false;
@@ -238,6 +251,12 @@
       if (mine !== attempt || exiting) return;
       attemptLive = true;
       api.playerSet("speed", speed).catch(() => {});
+      // mpv keeps both delays from one file to the next, like the speed.
+      api.playerSet("sub-delay", 0).catch(() => {});
+      if (audioDelayOffered) api.playerSet("audio-delay", 0).catch(() => {});
+      // Android: the small window's play/pause button, named in the app's language. Here, once
+      // the player exists (before the first title it doesn't, and the names would be lost).
+      if (isAndroid) api.playerSet("pip-labels", `${t("player.play")}\n${t("player.pause")}`).catch(() => {});
       status = "buffering";
       message = t("player.loading");
       // Connected; now the first picture has to arrive.
@@ -351,7 +370,7 @@
   // Subtitles step up above the control bar while it is on screen, and back down after.
   // On phones the bar (seek row + big buttons) takes a larger share of the screen.
   $effect(() => {
-    const up = showUi;
+    const up = showUi && !pip;
     if (inTauri) api.playerSet("sub-margin-y", up ? (isMobile ? 210 : 120) : 22).catch(() => {});
   });
 
@@ -485,6 +504,17 @@
             // Android, when the player screen opens: the screen's brightness, where the swipe
             // starts from (instead of jumping to the middle).
             if (typeof e.value === "number" && !drag) brightness = Math.min(1, Math.max(0.02, e.value));
+            break;
+          case "pip":
+            pip = engine.pip = e.value === true;
+            if (pip) menu = null;
+            else poke();
+            break;
+          case "pip-available":
+            pipAvailable = engine.pipAvailable = e.value === true;
+            break;
+          case "pip-refused":
+            flash("info", t("player.pipUnavailable"), 4000);
             break;
           case "call-audio":
             // Android: playing during a phone or WhatsApp call, through the call's speaker.
@@ -647,6 +677,29 @@
     const i = SPEEDS.findIndex((s) => s >= speed - 0.01);
     const at = i < 0 ? SPEEDS.length - 1 : i;
     setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, at + dir))]);
+  }
+
+  /**
+   * Subtitles or audio a step earlier (-1), later (+1), or back in sync (0). Shown at once; put
+   * back (and told) when the player refused it. `say`: from a key, so the picture shows the value.
+   */
+  function shiftDelay(kind: "sub" | "audio", dir: -1 | 0 | 1, say = false) {
+    const sub = kind === "sub";
+    const before = sub ? subDelay : audioDelay;
+    const v = dir === 0 ? 0 : stepDelay(before, dir);
+    if (sub) subDelay = v;
+    else audioDelay = v;
+    sendToPlayer(api.playerSet(sub ? "sub-delay" : "audio-delay", v), playerFailed, true, () => {
+      if (sub && subDelay === v) subDelay = before;
+      else if (!sub && audioDelay === v) audioDelay = before;
+    });
+    if (say) flash(sub ? "subtitles" : "volume", t(sub ? "player.delaySubsValue" : "player.delayAudioValue", { value: formatDelay(v, locale()) }));
+  }
+
+  /** Android's picture-in-picture, from the bar's button (leaving the app enters it by itself). */
+  function enterPip() {
+    menu = null;
+    sendToPlayer(api.playerSet("pip", true), playerFailed);
   }
 
   /** C: subtitles off, or back on with the last track used (else the first one). */
@@ -868,6 +921,9 @@
       case "speed":
         stepSpeed(action.by);
         break;
+      case "subDelay":
+        shiftDelay("sub", action.by, true);
+        break;
       case "nextEpisode":
         skipToNext();
         break;
@@ -976,6 +1032,9 @@
       if (isAndroid) api.playerSet("brightness", -1).catch(() => {});
       // The engine outlives the page: a title started from a menu must not inherit 1.5×.
       if (speed !== 1) api.playerSet("speed", 1).catch(() => {});
+      // Nor this file's sync.
+      if (subDelay !== 0) api.playerSet("sub-delay", 0).catch(() => {});
+      if (audioDelay !== 0) api.playerSet("audio-delay", 0).catch(() => {});
       unlisten.then((f) => f());
       unclose.then((f) => f());
       unback.then((l) => l?.unregister()).catch(() => {});
@@ -983,12 +1042,32 @@
   });
 </script>
 
+<!-- Sync at the foot of a column of the audio and subtitles panel: −, the delay, +, and back to
+     0. Each tap leaves the panel open (several are usually needed). -->
+{#snippet delayStepper(kind: "sub" | "audio", value: number)}
+  {@const sub = kind === "sub"}
+  <div class="sync" role="none">
+    <p class="col-head" role="none">{t(sub ? "player.delaySubs" : "player.delayAudio")}</p>
+    <div class="stepper" role="none">
+      <button role="menuitem" onclick={() => shiftDelay(kind, -1)} aria-label={t(sub ? "player.delaySubsEarlier" : "player.delayAudioEarlier")} title={t(sub ? "player.delaySubsEarlier" : "player.delayAudioEarlier")}>
+        <Icon name="minus" size={16} />
+      </button>
+      <span class="delay" class:shifted={value !== 0} aria-live="polite">{formatDelay(value, locale())}</span>
+      <button role="menuitem" onclick={() => shiftDelay(kind, 1)} aria-label={t(sub ? "player.delaySubsLater" : "player.delayAudioLater")} title={t(sub ? "player.delaySubsLater" : "player.delayAudioLater")}>
+        <Icon name="plus" size={16} />
+      </button>
+      <button role="menuitem" class="reset" disabled={value === 0} onclick={() => shiftDelay(kind, 0)}>{t("player.delayReset")}</button>
+    </div>
+  </div>
+{/snippet}
+
 <svelte:window onkeydown={onKey} onpointerdowncapture={onPointerDown} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="player"
   class:mobile={isMobile}
+  class:pip
   class:hide-cursor={!showUi}
   onmousemove={isMobile ? undefined : poke}
   ondblclick={isMobile ? undefined : onDoubleClick}
@@ -1149,6 +1228,9 @@
                   {:else}
                     <p class="empty" role="none">{t("player.noTracks")}</p>
                   {/each}
+                  {#if audioDelayOffered && audioTracks.length}
+                    {@render delayStepper("audio", audioDelay)}
+                  {/if}
                 </div>
                 <div class="col" role="group" aria-labelledby="menu-subs">
                   <p class="col-head" id="menu-subs" role="none">{t("player.subtitles")}</p>
@@ -1160,6 +1242,9 @@
                       <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
                     </button>
                   {/each}
+                  {#if subsOn}
+                    {@render delayStepper("sub", subDelay)}
+                  {/if}
                 </div>
               </div>
             {/if}
@@ -1179,6 +1264,9 @@
             {/if}
           </div>
           <button class="ctl" onclick={otherSource} aria-label={t("player.otherSource")} data-tip={t("player.otherSource")}><Icon name="sources" /></button>
+          {#if isAndroid && pipAvailable}
+            <button class="ctl" onclick={enterPip} aria-label={t("player.pip")} data-tip={t("player.pip")}><Icon name="pip" /></button>
+          {/if}
           {#if !isMobile}
             <button
               class="ctl tip-end"
@@ -1686,6 +1774,46 @@
   [aria-checked="true"] > .tick {
     opacity: 1;
   }
+  /* Sync: a compact row under the tracks, apart from them by a line. */
+  .sync {
+    margin-top: 6px;
+    padding-top: 2px;
+    border-top: 1px solid var(--line);
+  }
+  .stepper {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 4px 4px;
+  }
+  .menu .stepper button {
+    width: 34px;
+    min-height: 34px;
+    flex: 0 0 auto;
+    justify-content: center;
+    padding: 0;
+  }
+  .menu .stepper .reset {
+    width: auto;
+    margin-left: auto;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  .menu .stepper .reset:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .delay {
+    min-width: 58px;
+    text-align: center;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--slate-2);
+  }
+  .delay.shifted {
+    color: var(--snow);
+    font-weight: 650;
+  }
   .menu .empty {
     margin: 0;
     padding: 8px 10px;
@@ -1734,6 +1862,13 @@
   }
   .player.mobile .menu.tracks {
     min-width: min(400px, calc(100vw - 32px));
+  }
+
+  /* Picture-in-picture: the film alone (the app hides the WebView too; this keeps the page from
+     coming back with controls or a menu up). */
+  .player.pip .ui,
+  .player.pip .hint {
+    display: none;
   }
 
   .hint {

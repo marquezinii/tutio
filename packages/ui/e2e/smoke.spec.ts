@@ -163,6 +163,32 @@ test("the player plays, and its audio and subtitles menu works without pausing",
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
 });
 
+test("subtitles shift earlier or later from the menu and with Z / X, and the menu stays open", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  const menu = page.getByRole("menu", { name: "Audio & subtitles" });
+  await menu.getByRole("menuitemradio", { name: "Spanish" }).click();
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  const later = menu.getByRole("menuitem", { name: "Show subtitles later" });
+  await later.click();
+  await later.click();
+  await expect(menu).toBeVisible();
+  await expect(menu.getByText("+0.2 s")).toBeVisible();
+  await menu.getByRole("menuitem", { name: "Show subtitles earlier" }).click();
+  await expect(menu.getByText("+0.1 s")).toBeVisible();
+  const subs = menu.getByRole("group", { name: "Subtitles" });
+  await subs.getByRole("menuitem", { name: "Reset" }).click();
+  await expect(subs.getByText("0.0 s")).toBeVisible();
+  // With the menu closed, Z and X do the same and say so on the picture.
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await page.keyboard.press("z");
+  await expect(page.getByRole("status").filter({ hasText: "Subtitles" })).toContainText(/[-−]0\.1 s/);
+});
+
 test("a link that drops mid-film is replaced, and the player says so", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();

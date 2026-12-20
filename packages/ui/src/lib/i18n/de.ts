@@ -581,6 +581,20 @@ export default {
   "settings.notSaved": "Die Änderung konnte nicht gespeichert werden. Versuche es gleich noch einmal.",
   "settings.languageFailed": "Die Sprache konnte nicht geändert werden. Versuche es gleich noch einmal.",
   "player.changeFailed": "Der Player hat das nicht übernommen. Versuche es noch einmal.",
+  // Player: subtitle and audio delay (sync).
+  "player.delaySubs": "Untertitel-Timing",
+  "player.delayAudio": "Ton-Timing",
+  "player.delaySubsEarlier": "Untertitel früher zeigen",
+  "player.delaySubsLater": "Untertitel später zeigen",
+  "player.delayAudioEarlier": "Ton früher abspielen",
+  "player.delayAudioLater": "Ton später abspielen",
+  "player.delayReset": "Zurücksetzen",
+  "player.delaySubsValue": "Untertitel {value}",
+  "player.delayAudioValue": "Ton {value}",
+  "player.delayShortcutDo": "Untertitel früher oder später (0,1 s)",
+  // Player: Android picture-in-picture.
+  "player.pip": "Bild-im-Bild",
+  "player.pipUnavailable": "Android lässt Tutio kein kleines Fenster öffnen. Du kannst Bild-im-Bild für Tutio in den Android-Einstellungen erlauben.",
 
   // first-launch guide (onboarding)
   "onboarding.dialog": "Tutio einrichten",
