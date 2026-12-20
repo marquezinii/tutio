@@ -40,6 +40,19 @@ Open http://127.0.0.1:8765/. `window.results` holds the outcome of each call.
 | `std::time::Instant::now()` | **traps (`unreachable`)** |
 | OPFS sahpool VFS on the main thread | `NotSupported` |
 | OPFS sahpool + `Store::open("tutio.db")` in a dedicated worker | ok; the data survives a reload ("opened 2 times") |
-| A second worker while another holds the database | `NoModificationAllowedError`: access handles are exclusive |
+| The first worker after a reload, while the old page's worker still held the handles | `NoModificationAllowedError`. Access handles are exclusive and can outlive a reload, so the web build needs one owner (Web Locks) and a retry |
+| Same page under a CSP with `script-src 'self'` (`csp-strict.html`) | `CompileError`: wasm needs `'wasm-unsafe-eval'` |
+| With `script-src 'self' 'wasm-unsafe-eval'` (`csp-wasm.html`) | ok |
+
+Not exercised: `autopick::gather`. It traps on `Instant` first, and then would panic on
+`tokio::time` (`addon.rs` `catalog_within`, `gather.rs` sleep/timeout_at), which has no reactor
+under wasm-bindgen-futures. Also still to change for wasm (untested at runtime): `Store::open`
+sets WAL, which sahpool doesn't support, and the migration backup uses `std::fs`.
+
+Codecs as this Chromium 156 (the Claude desktop app's embedded browser, this machine's GPU)
+reports them; Firefox and Android were not tested. MediaCapabilities (`type: "file"`): H.264,
+VP9, AV1, HEVC, HEVC Main10, AAC, Opus and FLAC supported; AC-3, E-AC-3 and DTS not. With
+`canPlayType`, `video/x-matroska` gives "maybe", and `MediaSource.isTypeSupported` is false for
+Matroska and HLS.
 
 Size: 2.6 MB of wasm, 0.95 MB gzip, 0.71 MB brotli (release build, no `wasm-opt`, no LTO).

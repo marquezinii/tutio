@@ -45,12 +45,13 @@ log("ua", navigator.userAgent);
 log("canPlayType", Object.fromEntries(Object.entries(types).map(([k, t]) => [k, v.canPlayType(t) || "no"])));
 log("mse_isTypeSupported", Object.fromEntries(Object.entries(types).map(([k, t]) => [k, !!globalThis.MediaSource?.isTypeSupported(t)])));
 const mc = {};
-for (const [k, t] of Object.entries(types)) {
-  if (!t.includes("codecs") ) continue;
-  const video = t.startsWith("video") ? { contentType: t, width: 1920, height: 1080, bitrate: 8e6, framerate: 24 } : undefined;
-  const audio = t.startsWith("audio") ? { contentType: t, channels: "6", bitrate: 640000, samplerate: 48000 } : undefined;
-  try { const r = await navigator.mediaCapabilities.decodingInfo({ type: "file", video, audio }); mc[k] = `${r.supported}/${r.smooth}/${r.powerEfficient}`; }
-  catch (e) { mc[k] = "throws: " + e.message; }
-}
+// One codec per configuration (a VideoConfiguration holds exactly one).
+const vids = { h264: 'video/mp4; codecs="avc1.640028"', vp9: 'video/webm; codecs="vp09.00.40.08"', av1: 'video/mp4; codecs="av01.0.08M.08"',
+  hevc: 'video/mp4; codecs="hvc1.1.6.L120.90"', hevc_main10: 'video/mp4; codecs="hvc1.2.4.L120.90"', mkv_h264: 'video/x-matroska; codecs="avc1.640028"' };
+const auds = { aac: 'audio/mp4; codecs="mp4a.40.2"', opus: 'audio/webm; codecs="opus"', flac: 'audio/mp4; codecs="flac"',
+  ac3: 'audio/mp4; codecs="ac-3"', eac3: 'audio/mp4; codecs="ec-3"', dts: 'audio/mp4; codecs="dtsc"' };
+const probe = async (k, cfg) => { try { const r = await navigator.mediaCapabilities.decodingInfo({ type: "file", ...cfg }); mc[k] = `${r.supported}/${r.smooth}/${r.powerEfficient}`; } catch (e) { mc[k] = "throws: " + e.message; } };
+for (const [k, t] of Object.entries(vids)) await probe(k, { video: { contentType: t, width: 1920, height: 1080, bitrate: 8e6, framerate: 24 } });
+for (const [k, t] of Object.entries(auds)) await probe(k, { audio: { contentType: t, channels: "6", bitrate: 640000, samplerate: 48000 } });
 log("mediaCapabilities_file(supported/smooth/powerEfficient)", mc);
 </script>
