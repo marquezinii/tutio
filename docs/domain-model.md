@@ -54,7 +54,7 @@ client could break. `core` = `crates/tutio-core/src`.
 |---|---|---|---|
 | At most 8 profiles | R-PROF-1 | `core/store/profiles.rs` `create_profile` (`MAX_PROFILES`) | The server's `profiles_cap` trigger; the interface (`MAX_PROFILES`); `scripts/i18n.test.mjs` and `scripts/model.test.mjs` keep the three equal |
 | A profile name is trimmed, not empty, at most 48 characters | R-PROF-8 | `core/store/household.rs` `profile_name` (create and edit) | The server's `check (char_length(name) between 1 and 48)`; the interface stops typing at 24; `model.test.mjs` |
-| There is always a main profile, and it can't be deleted | R-PROF-3 | `household.rs` `main_profile_id` (the account's choice, else the first in `position, uid`); `profiles.rs` `delete_profile` | — |
+| There is always a main profile, and no command on this device deletes it | R-PROF-3 | `household.rs` `main_profile_id` (the account's choice, else the first in `position, uid`); `profiles.rs` `delete_profile` | A deletion pulled by sync is applied anyway, and `settle_main_profile` makes the first profile the main one |
 | The list's first profile is the main one when the account names none | R-PROF-3 | `PROFILE_ORDER` (`position, uid`), shared by the list and the main profile | — |
 | Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
 | A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |

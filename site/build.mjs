@@ -187,7 +187,7 @@ const LEGAL = {
 <h2>Quem cuida dos seus dados</h2>
 <p>O Tutio é um projeto de código aberto mantido por um desenvolvedor independente no Brasil, que é o controlador dos dados para fins da Lei Geral de Proteção de Dados (LGPD). Contato e encarregado: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Sem conta</h2>
-<p>Sem conta, nada do que você faz no Tutio sai do seu aparelho. O app conversa com os add-ons que você instalou (que recebem pedidos do seu aparelho, como qualquer site), verifica se há atualizações em tutio.online e no GitHub e, para mostrar nomes, sinopses, capas e trailers no seu idioma, pergunta ao TMDB (themoviedb.org), mandando só o código do título e o idioma (dá para desligar em Ajustes). Os trailers tocam a partir do YouTube, que recebe o pedido como qualquer site.</p>
+<p>Sem conta, nada do que você faz no Tutio sai do seu aparelho. O app conversa com os add-ons que você instalou (que recebem pedidos do seu aparelho, como qualquer site), verifica se há atualizações em tutio.online e no GitHub e, para mostrar nomes, sinopses, capas e trailers no seu idioma, pergunta ao TMDB (themoviedb.org), que recebe o código do título e o idioma, além do pedido do seu aparelho como qualquer site (dá para desligar em Ajustes, em "Títulos e capas no seu idioma"). Os trailers tocam a partir do YouTube, que recebe o pedido como qualquer site.</p>
 <p>Quando o app pergunta se há versão nova, o site conta quantas vezes isso acontece por dia, separando Windows e Android. Só esse número é guardado: nem o endereço IP, nem o aparelho, nem nada que diferencie uma pessoa da outra. Serve para sabermos quantas instalações estão em uso.</p>
 <h2>Com conta</h2>
 <p>Se você criar uma conta, guardamos:</p>
@@ -254,7 +254,7 @@ const LEGAL = {
 <h2>Who looks after your data</h2>
 <p>Tutio is an open source project kept by an independent developer in Brazil, who is the data controller under Brazil's data protection law (LGPD). Contact and data protection officer: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Without an account</h2>
-<p>Without an account, nothing you do in Tutio leaves your device. The app talks to the add-ons you installed (which receive requests from your device, like any website), checks for updates at tutio.online and on GitHub and, to show names, synopses, posters and trailers in your language, asks TMDB (themoviedb.org), sending only the title's code and the language (you can turn this off in Settings). Trailers play from YouTube, which gets the request like any website.</p>
+<p>Without an account, nothing you do in Tutio leaves your device. The app talks to the add-ons you installed (which receive requests from your device, like any website), checks for updates at tutio.online and on GitHub and, to show names, synopses, posters and trailers in your language, asks TMDB (themoviedb.org), which gets the title's code and the language, plus your device's request like any website (you can turn this off in Settings, under "Titles and posters in your language"). Trailers play from YouTube, which gets the request like any website.</p>
 <p>When the app asks whether there's a new version, the site counts how many times that happens each day, Windows and Android apart. Only that number is kept: no IP address, no device, nothing that tells one person from another. It tells us how many installs are in use.</p>
 <h2>With an account</h2>
 <p>If you create an account, we keep:</p>

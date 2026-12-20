@@ -142,8 +142,8 @@ open movies from the Blender Foundation (CC-BY).
 - Delete your cloud account from Settings at any moment; it erases everything stored for it.
 - The app has no analytics, no ads and no third-party trackers. The update check is counted
   per day and platform, nothing else (no IP, no device). Names, posters and trailers in your
-  language come from TMDB, which gets only the title's code and the language; you can turn
-  that off. (The website, tutio.online, counts visits with Cloudflare Web Analytics, which sets
+  language come from TMDB, which gets the title's code and the language (and, like any
+  website, your device's request); you can turn that off. (The website, tutio.online, counts visits with Cloudflare Web Analytics, which sets
   no cookies.)
 
 ## Building from source
