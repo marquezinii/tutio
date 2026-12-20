@@ -2,11 +2,10 @@
   import { errorText, errorTextOr, formatDate, locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
-  import { trailerHref, trailerList, type Trailer } from "$lib/trailer";
-  import { isAndroid } from "$lib/platform";
+  import { trailerList, type Trailer } from "$lib/trailer";
   import { HOLD_MS, localized, request } from "$lib/localize.svelte";
   import { FINISHED, hasSeasons, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "$lib/episodes";
-  import { calm } from "$lib/ui.svelte";
+  import { calm, ui } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api, listen } from "$lib/api";
@@ -148,10 +147,11 @@
         seen = landSeen(w, seen, touched.ids);
       })
       .catch(() => {});
-    // Trailers in the app's language (and English ones for titles whose add-on sends none).
+    // Trailers in the app's language (and English ones for titles whose add-on sends none),
+    // from TMDB: only while the person lets Tutio ask TMDB (Settings › titles in your language).
     metaLoad.then(() => {
       const m = untrack(() => meta);
-      if (stale || !m || (m.type !== "movie" && m.type !== "series")) return;
+      if (stale || !m || (m.type !== "movie" && m.type !== "series") || !untrack(() => ui.localizedArt)) return;
       api
         .trailers({ kind: m.type, id: m.id, tmdbId: m.moviedbId ?? null }, locale())
         .then((found) => {
@@ -340,12 +340,9 @@
   // A translated title without a logo in that language is written out, not drawn in English.
   const shownLogo = $derived(loc?.logo ?? (loc?.name ? null : meta?.logo));
   const shownDesc = $derived(loc?.description ?? meta?.description);
-  // On a PC the trailer plays over the page; a phone hands it to YouTube's app, which plays it
-  // best there (full screen, rotation, its own controls).
+  // The trailer plays over the page, inside Tutio (YouTube's app is a button away in it).
   function openTrailer() {
-    if (!trailers.length) return;
-    if (isAndroid) api.openLink(trailerHref(trailers[0])).catch(() => notify(t("detail.trailerFailed")));
-    else playingTrailers = [...trailers];
+    if (trailers.length) playingTrailers = [...trailers];
   }
 
   // "More like this": the same kind of title in its first genre a catalog can filter by,

@@ -760,4 +760,22 @@ mod tests {
         assert_eq!(l.name.as_deref(), Some("Esqueceram de Mim"));
         println!("{l:#?}");
     }
+
+    /// A big recent release has its trailer dubbed or subtitled for Brazil, and English ones.
+    #[tokio::test]
+    #[ignore]
+    async fn live_trailers_in_brazilian_portuguese() {
+        let token = std::env::var("TUTIO_TMDB_TOKEN").expect("set TUTIO_TMDB_TOKEN");
+        let tmdb = Tmdb::new(reqwest::Client::new(), &token).unwrap();
+        // Dune: Part Two.
+        let id = tmdb
+            .find("movie", "tt15239678")
+            .await
+            .unwrap()
+            .expect("known to TMDB");
+        let t = tmdb.trailers("movie", id, Some(&pt_br())).await.unwrap();
+        println!("{t:#?}");
+        assert!(!t.local.is_empty(), "no Brazilian trailer");
+        assert!(!t.other.is_empty(), "no English trailer");
+    }
 }

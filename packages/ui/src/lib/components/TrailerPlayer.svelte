@@ -1,9 +1,11 @@
 <script lang="ts">
-  // A title's trailer over its page, inside Tutio (desktop). YouTube's player in its no-cookie
+  // A title's trailer over its page, inside Tutio. YouTube's player in its no-cookie
   // form; when YouTube refuses one (embedding switched off, removed, not in this country) the
   // next trailer plays, and when none can, the trailer opens on YouTube instead. Ends, Esc,
-  // the close button or a click beside it: back to the page.
-  import { api } from "$lib/api";
+  // the close button, a click beside it or the phone's Back: back to the page.
+  import { onBackButtonPress } from "@tauri-apps/api/app";
+  import { api, inTauri } from "$lib/api";
+  import { isAndroid, isMobile } from "$lib/platform";
   import { modal } from "$lib/a11y";
   import { locale, t } from "$lib/i18n/index.svelte";
   import { YOUTUBE_EMBED, embedUrl, playerEvent, trailerHref, type Trailer } from "$lib/trailer";
@@ -64,12 +66,22 @@
   }
 
   $effect(() => () => clearInterval(asking));
+
+  // The phone's Back closes the trailer, not the title's page. While this listens the app no
+  // longer goes back by itself, so it goes with the trailer.
+  $effect(() => {
+    if (!inTauri || !isAndroid) return;
+    const back = onBackButtonPress(() => onclose()).catch(() => null);
+    return () => {
+      back.then((l) => l?.unregister()).catch(() => {});
+    };
+  });
 </script>
 
 <svelte:window onmessage={onMessage} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onclick={(e) => e.target === e.currentTarget && onclose()}>
+<div class="backdrop" class:mobile={isMobile} onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="box" role="dialog" aria-modal="true" aria-label={t("detail.trailerOf", { name })} tabindex="-1" use:modal={{ onEscape: onclose }}>
     <header>
       <span class="name">{name}</span>
@@ -125,6 +137,16 @@
     background: rgba(6, 8, 13, 0.82);
     backdrop-filter: blur(6px);
     animation: fade var(--t-med) var(--ease-out) both;
+  }
+  /* A phone: over the whole screen, bottom bar included (it would cover the picture when the
+     phone lies on its side). */
+  .backdrop.mobile {
+    z-index: 55;
+    padding: calc(var(--safe-top) + 12px) calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 12px)
+      calc(var(--safe-left) + 16px);
+  }
+  .mobile .box {
+    width: min(100%, calc((100vh - var(--safe-top) - var(--safe-bottom) - 90px) * 16 / 9));
   }
   .box {
     /* As wide as fits while the 16:9 picture stays whole on short windows. */

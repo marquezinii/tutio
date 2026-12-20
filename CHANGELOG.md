@@ -59,10 +59,10 @@ release is published; each GitHub release also lists every commit.
   stops before changing anything and is tried again the next time you close Tutio.
 
 ### Watching
-- A title's page has a Trailer button. On Windows the trailer plays right there, inside Tutio;
-  on Android it opens in YouTube's app. It comes dubbed or subtitled in your language when one
-  exists, and titles whose add-on has no trailer now get one too. If YouTube won't play one
-  inside the app, the next trailer plays instead.
+- A title's page has a Trailer button: the trailer plays right there, inside Tutio, on Windows
+  and Android (Back closes it). It comes dubbed or subtitled in your language when TMDB has one,
+  and titles whose add-on has no trailer now get one too (with "Titles and posters in your
+  language" on). If YouTube won't play one inside the app, the next trailer plays instead.
 - While a series plays, an Episodes button in the player lists its seasons and episodes, so
   you can go back one or skip ahead without leaving the video. The episode playing is marked,
   the ones you've seen have a check, and one you had started picks up where you left it.
