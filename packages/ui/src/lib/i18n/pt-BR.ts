@@ -375,6 +375,8 @@ export default {
   "player.finding": "Encontrando a melhor fonte…",
   "player.tryingNext": "Essa fonte não funcionou. Tentando outra… ({n})",
   "player.timeout": "A fonte demorou demais para começar.",
+  "player.placeholder": "O serviço ainda está baixando este arquivo: ele ainda não está pronto para tocar.",
+  "player.noPeers": "Ninguém está compartilhando este torrent agora.",
   "player.noneWorked": "Nenhuma das {n} fontes testadas funcionou agora.",
   "player.noSources": "Nenhum addon tem uma fonte para este título.",
   "player.tryAuto": "Encontrar uma automaticamente",

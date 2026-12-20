@@ -7,6 +7,7 @@ import type { ArgsOf, CommandName, NoticeTexts, RetOf } from "./commands";
 import type {
   Addon,
   AddonsAccess,
+  Binge,
   Candidate,
   SyncInfo,
   HomePrefs,
@@ -186,11 +187,21 @@ export const api = {
     channel.onmessage = onResult;
     return invoke("streams", { kind: type, id, onResult: channel });
   },
-  /** Automatic mode: every addon's links for `id`, best first. */
-  autoSources: (type: string, id: string, exclude: string[] = []) =>
-    invoke("auto_sources", { kind: type, id, exclude }),
-  sourceReport: (addonUrl: string, ok: boolean, ms = 0) =>
-    invoke("source_report", { addonUrl, ok, ms: Math.max(0, Math.round(ms)) }).catch(() => {}),
+  /**
+   * Automatic mode: every addon's links for `id`, best first, without the ones in `exclude`
+   * (already tried). `binge`: the link the previous episode played from.
+   */
+  autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null) =>
+    invoke("auto_sources", { kind: type, id, exclude, binge }),
+  /** Gather `id`'s links ahead of time (the next episode, during the credits). */
+  prefetchSources: (type: string, id: string) =>
+    invoke("prefetch_sources", { kind: type, id }).catch(() => 0),
+  /**
+   * How an attempt went, so automatic mode learns: per addon and kind of link (`torrent`), and
+   * per link (`link`, its `streamKey`).
+   */
+  sourceReport: (addonUrl: string, ok: boolean, ms = 0, torrent: boolean | null = null, link: string | null = null) =>
+    invoke("source_report", { addonUrl, ok, ms: Math.max(0, Math.round(ms)), torrent, link }).catch(() => {}),
   clearSourceStats: () => invoke("source_stats_clear"),
   addonsAccess: () => invoke("addons_editable"),
   search: (query: string) =>

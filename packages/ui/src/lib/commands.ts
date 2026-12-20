@@ -7,6 +7,7 @@ import type {
   Addon,
   AddonResult,
   AddonsAccess,
+  Binge,
   Candidate,
   CatalogRef,
   DiscoverCatalog,
@@ -111,8 +112,12 @@ export type Commands = {
   open_link: Cmd<{ url: string }, void>;
   app_ready: Cmd<{ stage: string }, void>;
   start_error: Cmd<None, string | null>;
-  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null }, Candidate[]>;
-  source_report: Cmd<{ addonUrl: string; ok: boolean; ms: number }, void>;
+  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null }, Candidate[]>;
+  prefetch_sources: Cmd<{ kind: string; id: string }, number>;
+  source_report: Cmd<
+    { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; link: string | null },
+    void
+  >;
   source_stats_clear: Cmd<None, void>;
   streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
   search: Cmd<{ query: string }, SearchRow[]>;
@@ -188,6 +193,7 @@ const names: { [K in CommandName]: true } = {
   app_ready: true,
   start_error: true,
   auto_sources: true,
+  prefetch_sources: true,
   source_report: true,
   source_stats_clear: true,
   streams: true,

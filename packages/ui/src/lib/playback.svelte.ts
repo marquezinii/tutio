@@ -1,6 +1,6 @@
 import { goto } from "$app/navigation";
 import { loadPlayerPrefs } from "./playerPrefs.svelte";
-import type { MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
+import type { Binge, Candidate, MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
 import { t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
 
@@ -15,6 +15,8 @@ export interface PlaybackRequest {
   fromStart?: boolean;
   /** Playback speed carried over from the previous episode (binge at 1.25×). Default 1. */
   speed?: number;
+  /** The link the previous episode played from: automatic mode prefers the same release. */
+  binge?: Binge;
   meta: MetaPreview;
   video?: Video;
   videoId: string;
@@ -36,6 +38,39 @@ export function streamKey(s: Stream): string {
   if (s.url && !s.url.startsWith("magnet:")) return s.url;
   if (s.infoHash) return `${s.infoHash.toLowerCase()}:${s.fileIdx ?? 4294967295}`;
   return s.url ?? "";
+}
+
+/** The link an episode played from, for the next episode to prefer the same release. */
+export function bingeOf(c: Pick<Candidate, "stream" | "addonUrl">): Binge {
+  return {
+    addonUrl: c.addonUrl,
+    bingeGroup: c.stream.behaviorHints?.bingeGroup ?? null,
+    infoHash: c.stream.infoHash ?? null,
+  };
+}
+
+/** Minutes from an add-on's runtime text: "45 min", "1h 30min", "2h", "90". */
+export function runtimeMinutes(runtime?: string | null): number | undefined {
+  if (!runtime) return undefined;
+  const text = runtime.toLowerCase();
+  const hours = /(\d+)\s*h/.exec(text);
+  const mins = /(\d+)\s*m/.exec(text);
+  if (hours || mins) return Number(hours?.[1] ?? 0) * 60 + Number(mins?.[1] ?? 0) || undefined;
+  const bare = /^\s*(\d+)\s*$/.exec(text);
+  return bare ? Number(bare[1]) || undefined : undefined;
+}
+
+/**
+ * Whether a file this short can't be the film or episode: a debrid service's "downloading…" or
+ * error clip (Torrentio, Comet and MediaFusion answer an uncached file with one), which would
+ * otherwise "play", count as a success and end the title in seconds. Live channels and short
+ * shows (a runtime of a few minutes) are left alone.
+ */
+export function placeholderClip(durationSecs: number, type: string, runtimeMins?: number): boolean {
+  if (!(durationSecs > 0) || (type !== "movie" && type !== "series")) return false;
+  if (runtimeMins !== undefined && runtimeMins <= 3) return false;
+  const limit = runtimeMins !== undefined && runtimeMins >= 20 ? 120 : 60;
+  return durationSecs < limit;
 }
 
 /**

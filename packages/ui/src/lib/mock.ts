@@ -126,6 +126,7 @@ const handlers: Handlers = {
   app_ready: () => {},
   start_error: () => null,
   auto_sources: () => [],
+  prefetch_sources: () => 0,
   source_report: () => {},
   source_stats_clear: () => {},
   streams: () => 0,

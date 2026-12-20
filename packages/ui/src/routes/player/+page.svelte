@@ -22,7 +22,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import Seekbar from "$lib/components/Seekbar.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
-  import { playback, streamKey } from "$lib/playback.svelte";
+  import { bingeOf, placeholderClip, playback, runtimeMinutes, streamKey } from "$lib/playback.svelte";
   import type { Candidate, PlayerEvent, Video } from "$lib/types";
 
   interface Track {
@@ -93,7 +93,17 @@
   let attempt = $state(0);
   let queue: Candidate[] = [];
   const tried: string[] = [];
-  let fetchedAuto = false;
+  // Batches asked of automatic mode. The backend hands over a dozen links at a time: when a
+  // full batch failed, a second one (without the links tried) may still hold one that works.
+  const BATCH = 12;
+  let fetches = 0;
+  let lastBatch = 0;
+  // The title's length from its page ("45 min"): tells a "downloading…" clip from the episode.
+  let runtimeMins: number | undefined;
+  // The next episode's links were gathered ahead (once, in automatic mode).
+  let prefetched = false;
+  // Since when the torrent being tried has had no peer at all (before its first picture).
+  let peerlessSince: number | null = null;
   let fallback = $state(true);
   let resumeAt: number | undefined;
   let attemptStart = 0;
@@ -143,11 +153,12 @@
   async function next() {
     if (!request || exiting) return;
     clearTimeout(watchdog);
-    if (!queue.length && fallback && !fetchedAuto) {
-      fetchedAuto = true;
+    if (!queue.length && fallback && (fetches === 0 || (fetches === 1 && lastBatch >= BATCH))) {
       status = "opening";
-      message = t("player.finding");
-      queue = await api.autoSources(request.meta.type, request.videoId, tried).catch(() => []);
+      if (fetches === 0) message = t("player.finding");
+      fetches++;
+      queue = await api.autoSources(request.meta.type, request.videoId, tried, request.binge ?? null).catch(() => []);
+      lastBatch = queue.length;
       if (exiting) return;
     }
     let c = queue.shift();
@@ -167,6 +178,7 @@
     gotPicture = false;
     lastPos = null;
     attemptLive = false;
+    peerlessSince = null;
     attemptStart = Date.now();
     status = "opening";
     // Counted in links, not attempts: a failure also bumps `attempt`.
@@ -222,7 +234,7 @@
     failedAttempt = attempt;
     lastFailure = reason;
     attemptLive = false;
-    if (current) api.sourceReport(current.addonUrl, false);
+    if (current) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream));
     if (time > 1) resumeAt = time; // a link that died mid-film continues where it stopped
     // A play still connecting (a slow torrent the watchdog gave up on) must not come back:
     // it would play behind the error screen, or be credited after being blamed. A full stop
@@ -241,7 +253,21 @@
     if (gotPicture) return;
     gotPicture = true;
     clearTimeout(watchdog);
-    if (current) api.sourceReport(current.addonUrl, true, Date.now() - attemptStart);
+    // A "downloading…" clip is about to be failed (see `placeholderClip`): no credit for it.
+    if (current && !isPlaceholder(duration)) {
+      api.sourceReport(current.addonUrl, true, Date.now() - attemptStart, isTorrent(current), streamKey(current.stream));
+    }
+  }
+
+  /**
+   * Whether the file playing is too short to be this title (a debrid "downloading…" clip, or a
+   * torrent's sample). Streamed playlists are left alone: a growing one starts short.
+   */
+  function isPlaceholder(secs: number): boolean {
+    if (!request || !current) return false;
+    const url = current.stream.url ?? "";
+    if (/\.(m3u8|mpd)(\?|#|$)/i.test(url)) return false;
+    return placeholderClip(secs, request.meta.type, runtimeMins);
   }
 
   /** From the error screen in manual mode: let Tutio find a working source. */
@@ -265,9 +291,22 @@
     }, 2600);
   }
 
+  /**
+   * Automatic mode, near the end of an episode: gather the next one's links now, so it starts
+   * the moment the credits are skipped.
+   */
+  function prefetchNext() {
+    if (prefetched || !fallback || !following || !request || !gotPicture || duration <= 0) return;
+    if (time / duration < 0.85) return;
+    prefetched = true;
+    api.prefetchSources(request.meta.type, following.id);
+  }
+
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
   function saveProgress(force = false): Promise<void> {
     if (!request || duration <= 0 || time <= 0) return Promise.resolve();
+    // A "downloading…" clip's few seconds are no place in the title.
+    if (isPlaceholder(duration)) return Promise.resolve();
     // Live channels have no place to come back to (their "duration" is the live window).
     if (LIVE_TYPES.has(request.meta.type)) return Promise.resolve();
     const now = Date.now();
@@ -337,9 +376,14 @@
             lastPos = e.value;
             time = e.value;
             saveProgress();
+            prefetchNext();
             break;
           case "duration":
-            if (typeof e.value === "number") duration = e.value;
+            if (typeof e.value === "number") {
+              duration = e.value;
+              // A few seconds of "downloading…" instead of the title: move on (or say so).
+              if (isPlaceholder(e.value)) failed(t("player.placeholder"));
+            }
             break;
           case "demuxer-cache-time":
             buffered = typeof e.value === "number" ? e.value : 0;
@@ -489,7 +533,10 @@
     await api.playerSet("pause", true).catch(() => {});
     // Not from the start: an episode already begun (watched ahead, another device) resumes;
     // one never started or finished starts at 0 anyway (see `resumable`).
-    playback.request = { meta: request.meta, video: v, videoId: v.id, speed };
+    // The release this episode played from: the next one prefers it (same language, picture,
+    // and often the same season pack, already partly downloaded).
+    const binge = gotPicture && current ? bingeOf(current) : undefined;
+    playback.request = { meta: request.meta, video: v, videoId: v.id, speed, binge };
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replaceState: true });
   }
 
@@ -770,6 +817,15 @@
       peers = live
         ? t("player.peersStats", { peers: live.snapshot?.peer_stats?.live ?? 0, speed: live.download_speed?.human_readable ?? "" })
         : null;
+      // Nobody to download from: after 15 s with no peer at all (and no picture yet) the next
+      // link is tried instead of waiting out the whole minute. Counted once the torrent is
+      // open: before its metadata arrives the engine has nothing to report.
+      const livePeers = live?.snapshot?.peer_stats?.live;
+      if (!gotPicture && attemptLive && fallback && typeof livePeers === "number") {
+        if (livePeers > 0) peerlessSince = null;
+        else if (peerlessSince === null) peerlessSince = Date.now();
+        else if (Date.now() - peerlessSince > 15_000) failed(t("player.noPeers"));
+      }
     }, 2000);
 
     (async () => {
@@ -794,6 +850,11 @@
       const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < 0.92;
       resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
       if (request.video) nextVideo().then((v) => (following = v)).catch(() => {});
+      // The title's length, to tell a debrid service's "downloading…" clip from it.
+      api
+        .meta(request.meta.type, request.meta.id)
+        .then((m) => (runtimeMins = runtimeMinutes(m.runtime)))
+        .catch(() => {});
       if (request.stream) {
         queue = [{ stream: request.stream, addonUrl: request.addonUrl ?? "", addonName: request.addonName ?? "", score: 0, resolution: 0 }];
       }

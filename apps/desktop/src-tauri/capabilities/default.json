@@ -24,6 +24,7 @@
     "allow-addons-reorder",
     "allow-app-ready",
     "allow-auto-sources",
+    "allow-prefetch-sources",
     "allow-backup-export",
     "allow-backup-import",
     "allow-board",

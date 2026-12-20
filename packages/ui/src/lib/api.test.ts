@@ -42,11 +42,12 @@ describe("arguments sent to the backend", () => {
     await api.sourceReport("https://a/manifest.json", true, 1234.6);
     await api.sourceReport("https://a/manifest.json", false, -50);
     await api.sourceReport("https://a/manifest.json", false);
-    expect(calls()).toEqual([
-      ["source_report", { addonUrl: "https://a/manifest.json", ok: true, ms: 1235 }],
-      ["source_report", { addonUrl: "https://a/manifest.json", ok: false, ms: 0 }],
-      ["source_report", { addonUrl: "https://a/manifest.json", ok: false, ms: 0 }],
-    ]);
+    await api.sourceReport("https://a/manifest.json", false, 0, true, "abc:1");
+    const report = (ok: boolean, ms: number, torrent: boolean | null = null, link: string | null = null) => [
+      "source_report",
+      { addonUrl: "https://a/manifest.json", ok, ms, torrent, link },
+    ];
+    expect(calls()).toEqual([report(true, 1235), report(false, 0), report(false, 0), report(false, 0, true, "abc:1")]);
     mockInvoke.mockRejectedValueOnce(new Error("store busy"));
     await expect(api.sourceReport("x", true, 1)).resolves.toBeUndefined();
   });

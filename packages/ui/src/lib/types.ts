@@ -224,6 +224,13 @@ export interface PlayerPrefs {
 }
 
 /** A ranked stream from automatic mode. */
+/** The link the previous episode played from: the next one prefers the same release. */
+export interface Binge {
+  addonUrl: string;
+  bingeGroup?: string | null;
+  infoHash?: string | null;
+}
+
 export interface Candidate {
   stream: Stream;
   addonUrl: string;

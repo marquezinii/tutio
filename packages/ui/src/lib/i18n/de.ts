@@ -375,6 +375,8 @@ export default {
   "player.finding": "Die beste Quelle wird gesucht…",
   "player.tryingNext": "Diese Quelle hat nicht funktioniert. Nächste wird versucht… ({n})",
   "player.timeout": "Die Quelle hat zu lange zum Starten gebraucht.",
+  "player.placeholder": "Der Dienst lädt diese Datei noch herunter: Sie ist noch nicht abspielbereit.",
+  "player.noPeers": "Gerade teilt niemand diesen Torrent.",
   "player.noneWorked": "Keine der {n} getesteten Quellen funktioniert gerade.",
   "player.noSources": "Kein Add-on hat eine Quelle für diesen Titel.",
   "player.tryAuto": "Automatisch eine finden",
