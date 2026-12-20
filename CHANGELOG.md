@@ -128,6 +128,11 @@ release is published; each GitHub release also lists every commit.
   Categories shortcuts under the top bar; the top bar hides while you scroll down; title pages
   have a full-width Play button with Library, Seen and Trailer underneath; posters are smaller,
   so more fit across a row; the play button on Continue watching is always visible.
+- The first launch is a short guided setup for whoever sets Tutio up for the family, in three
+  steps you can each skip: bring your add-ons (import from Stremio or Nuvio right there, add one
+  by its address, sign in, or restore a backup), make a profile with a portrait for each person,
+  and create or sign in to an account so everything reaches every device. What is already done
+  turns into a quick confirmation. Settings › Profiles › "Set up again" opens it any time.
 
 ### Add-ons and browsing
 - When none of your add-ons gives videos yet (as on a first launch, which brings only catalogs

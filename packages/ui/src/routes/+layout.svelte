@@ -12,6 +12,7 @@
   import { CONTACT } from "$lib/feedback";
   import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
+  import { onboarding, openOnboarding } from "$lib/onboarding.svelte";
   import { loadSourcePrefs } from "$lib/playback.svelte";
   import { noticeDue, syncNotice, watchUpdates } from "$lib/updater.svelte";
   import UpdateNotice from "$lib/components/UpdateNotice.svelte";
@@ -39,8 +40,8 @@
   });
 
   let localeReady = $state(false);
-  // First launch shows the welcome (sign in, create an account or continue without one).
-  let welcome = $state<boolean | null>(null);
+  // First launch opens the guide for whoever sets Tutio up (add-ons, profiles, account).
+  let welcomeChecked = $state(false);
 
   async function checkWelcome() {
     // A setting that can't be read counts as done: the welcome is never forced on someone who
@@ -50,7 +51,8 @@
       api.setting("welcome_done").catch(() => "1"),
       api.syncStatus().catch(() => null),
     ]);
-    welcome = !done && !sync?.email;
+    if (!done && !sync?.email) openOnboarding(true);
+    welcomeChecked = true;
   }
 
   // The database seeds one profile called "Principal"; on first launch give it a name in
@@ -96,7 +98,7 @@
   // "/" or Ctrl+K (Ctrl+F too: the WebView's find bar is no use here) opens search from anywhere
   // but the player and text fields; on the search page it focuses the box.
   function searchShortcut(e: KeyboardEvent) {
-    if (e.defaultPrevented || !ready || welcome || showGate || page.url.pathname.startsWith("/player")) return;
+    if (e.defaultPrevented || !ready || onboarding.open || showGate || page.url.pathname.startsWith("/player")) return;
     const typing = (e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
     // Not while typing: an add-on address or a profile name half written would be lost.
     if (typing) return;
@@ -170,7 +172,7 @@
       clearTimeout(leaving);
     };
   }
-  const ready = $derived(session.ready && localeReady && welcome !== null);
+  const ready = $derived(session.ready && localeReady && welcomeChecked);
 
   // Android: the update notification's words follow the app's language; this also picks up a
   // tap on that notification that started the app.
@@ -213,9 +215,9 @@
 {:else if ready}
   <!-- Bare under the two full-screen dialogs: only the drag area and window controls, which
        stay usable (nav links there would be dead behind them). -->
-  <TitleBar {solid} bare={!!welcome || showGate} />
-  {#if welcome}
-    <Welcome ondone={() => (welcome = false)} />
+  <TitleBar {solid} bare={onboarding.open || showGate} />
+  {#if onboarding.open}
+    <Welcome />
   {:else if showGate}
     <ProfileGate />
   {:else}
