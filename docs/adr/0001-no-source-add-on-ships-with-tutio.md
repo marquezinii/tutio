@@ -8,6 +8,12 @@ end the project. The cost is real: a first launch shows full catalogs but plays 
 person brings their own add-ons, so the app guides them there (import from Stremio or Nuvio, or
 paste an add-on address) instead of filling the gap itself.
 
+The line is between metadata and the videos themselves. Shipping a catalog add-on (posters,
+synopses, lists) and a subtitles add-on is what Stremio does and spares a blank home; shipping
+sources would be distributing other people's films. Tutio feeds nothing: every title and every
+video reaches the app through an add-on (the maintainer's words, 2026-12-20: "a gente não
+alimenta o sistema").
+
 ## Considered Options
 
 - **Bundle a public-domain source add-on** (Public Domain Movies) so the first Watch always plays.

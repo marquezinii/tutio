@@ -17,6 +17,9 @@ sign-up function, and Media3's language normalizer passed to `baseLang` (it need
 
 ## Suites, before and after
 
+Counts as they were when this round closed; the suites have grown since (on 2026-12-20: 31
+Vitest files and 16 Playwright flows). Run them for today's numbers.
+
 | Suite | Before | After |
 |---|---|---|
 | `cargo test --workspace` | 203 passed, 10 ignored | 273 passed, 10 ignored |

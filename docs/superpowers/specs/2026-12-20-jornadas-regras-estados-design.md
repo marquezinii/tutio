@@ -120,25 +120,39 @@ pode ser dispensado; e não aparece quando há fontes).
 | "Fim antecipado" (menos de 90% e mais de 2 min restando conta como falha do link) parece outro limiar de "terminado", mas é outra regra | `routes/player/+page.svelte` `ended` | Documentado como R-PLAY-5, separado de R-LIB-3 |
 | Comentários diziam que as fileiras escondidas da home sincronizam; a configuração `home` fica no aparelho | `routes/settings/+page.svelte`, `lib/homePrefs.ts` | Corrigido (só os comentários) |
 
-Encontradas e **não** corrigidas nesta rodada (cada uma muda comportamento e merece teste próprio;
-ficam como acompanhamento):
+Encontradas na primeira passada e **fechadas na segunda** (mesmo dia, pedido do Felipe: "fechando
+tudo"). Cada uma vira regra escrita no documento de regras:
 
-| Achado | Onde |
-|---|---|
-| Fim entre 90% e 92%: não é falha (R-PLAY-5) nem terminado (R-LIB-3), então nem enfileira o próximo episódio nem marca visto | `routes/player/+page.svelte` `ended`, `queueNext` |
-| A UI oferece o que o núcleo recusa: Editar no perfil principal para todos (`owner_only`), Apagar perfis alheios com a trava ligada | `routes/settings/+page.svelte`; `shell/commands/profiles.rs` |
-| Dois erros do núcleo chegam crus, em inglês, sem chave `err.*`: nome de perfil vazio e "último perfil" | `core/store/profiles.rs` |
-| Sem perfil principal registrado, o desempate é por `id` num lugar e por `uid` em outro: depois de restaurar uma cópia com posições iguais, o principal pode mudar no primeiro sync | `core/sync/mod.rs` `owner_profile_id` |
-| O limite de 8 perfis está em 4 lugares (e "8" fixo no texto do erro); um aparelho pode passar de 8 depois de um sync, até os nomes iguais se fundirem | `core/store/mod.rs`, `ProfileGate.svelte`, `settings`, `err.profile_limit` |
-| Nome de perfil: 24 caracteres na UI, 48 na nuvem, sem limite no núcleo | `settings`, `core/sync/outbox.rs`, `core/store/profiles.rs` |
-| A chave da trava só aparece com mais de um perfil | `routes/settings/+page.svelte` |
-| Modo manual num segundo aparelho: as fontes não sincronizam (R-PLAY-6), e "Retomar" precisa da fonte salva, então um título começado em outro aparelho não mostra Retomar | `routes/detail/[type]/[id]/+page.svelte` |
-| Importação do Stremio perde as marcas de visto de séries e não tem "manter separados" | `core/import.rs` |
-| "Sair agora perde as mudanças" (`sync.signOutUnsent`) não conta que uma cópia de segurança foi salva antes | `lib/i18n/*.ts`; R-SYNC-5 |
-| Outros estados sem ação: busca que falhou (sem Tentar de novo), filtro vazio em Explorar e na Biblioteca, página de Addons vazia para quem não é o principal | `routes/search`, `routes/discover`, `routes/library`, `routes/addons` |
-| Se ler `welcome_done` falhar, as boas-vindas são puladas em silêncio | `routes/+layout.svelte` `checkWelcome` |
-| `home.welcome` e `welcome.title` têm o mesmo texto | `lib/i18n/*.ts` |
-| As contagens de testes de `docs/characterization-2026-12.md` estão velhas | esse documento |
+| Achado | O que foi feito | Regra |
+|---|---|---|
+| Fim entre 90% e 92%: nem falha nem terminado, então nem enfileirava o próximo episódio nem marcava visto | Corrigido: todo fim que não é "fim antecipado" é o fim de verdade e é salvo como o fim do vídeo (`lib/episodes.ts` `endOf`, com testes) | R-PLAY-5 |
+| A UI oferecia o que o núcleo recusa (Editar o perfil principal; Apagar perfis alheios com a trava) | Corrigido: a tela só mostra o que o núcleo permite (`mayEdit`, `mayDelete`), e recarrega as permissões ao trocar de perfil ali | R-PROF-6 |
+| Dois erros do núcleo chegavam crus, em inglês | Corrigido: viram códigos (`profile_name_empty`, `last_profile`) com texto nos 5 idiomas | R-PROF-3, R-PROF-8 |
+| Desempate do perfil principal por `id` num lugar e por `uid` no outro | Corrigido: `uid` nos dois (é igual em todo aparelho), com teste | R-PROF-3 |
+| Limite de 8 perfis em 4 lugares | Corrigido: um só `MAX_PROFILES` na UI; um teste confere núcleo, UI e o texto do erro nos 5 idiomas (o erro chega como código e não aceita `{max}`) | R-PROF-1 |
+| Nome: 24 na UI, 48 na nuvem, sem limite no núcleo | **Decidido, sem mudança**: 24 é o limite de digitação (cabe no cartão); nomes importados podem ser maiores e a nuvem guarda até 48. Pôr 24 no núcleo quebraria importações | R-PROF-8 |
+| A chave da trava só aparecia com mais de um perfil | Corrigido: aparece para o principal sempre, para a família ser montada já travada | R-PROF-6 |
+| Criar perfil não olha a trava | **Decidido, sem mudança**: a trava protege os add-ons e o perfil principal, não a lista de perfis | R-PROF-7 |
+| Modo manual num segundo aparelho não mostrava Retomar | Corrigido: Retomar aparece e, sem fonte salva, abre a lista; a fonte escolhida começa na posição salva (o player já fazia isso) | R-LIB-2 |
+| Importação do Stremio sem vistos de séries e sem "manter separados" | **Decidido, sem mudança**: o Stremio guarda episódios vistos num formato compactado próprio (ler exige reimplementá-lo, esforço M); a conta dele é de uma pessoa só, então "separados" não se aplica. Revisitar se a P-4 pedir | R-IMP-1 |
+| "Sair agora perde as mudanças" | Corrigido: o texto diz que elas ficam numa cópia de segurança, que "Restaurar backup" traz de volta | R-SYNC-5 |
+| Estados sem ação: busca que falhou, busca sem add-on que busque, filtro vazio em Explorar e na Biblioteca, página de Addons vazia | Corrigido: Tentar de novo; aviso próprio com Gerenciar addons (antes dizia "confira a grafia"); Mostrar todos os gêneros; Mostrar tudo / Limpar a busca; texto de vazio com Importar | J-1 (tabela de becos) |
+| Se ler `welcome_done` falhar, as boas-vindas são puladas | **Decidido, sem mudança**: nunca forçar as boas-vindas em quem talvez já use o app; a primeira abertura de verdade tem o guia da própria home | E-1 |
+| `home.welcome` e `welcome.title` com o mesmo texto | Corrigido: a home vazia diz "Nenhum catálogo ainda" e explica que o Tutio não tem conteúdo próprio | R-CONT-1 |
+| Contagens de testes velhas em `docs/characterization-2026-12.md` | **Decidido**: é o retrato daquela rodada ("antes e depois"); os números ficam e uma nota diz que são daquela data | — |
+
+### 6.1 Conteúdo: o que vem de fábrica (decisão do Felipe, 2026-12-20)
+
+O Felipe confirmou a regra que a ADR 0001 já registrava, com as palavras dele: **os filmes só vêm
+dos add-ons que a pessoa coloca; o Tutio não alimenta o sistema.** Vir com metadados (Cinemeta,
+OpenSubtitles) é aceitável, como o Stremio faz; trazer as fontes junto seria ilegal. Perguntado
+se a primeira abertura deveria deixar de instalar o Cinemeta, escolheu **manter e deixar claro**.
+Consequências nesta passada:
+- Regras R-CONT-1 e R-CONT-2 no documento de regras; verbetes **Catalog add-on** e **Default
+  add-ons** no glossário, que separam metadados de fontes.
+- Os textos que diziam "o Cinemeta já vem com o Tutio" ou só "Bem-vindo" passam a dizer que o
+  Tutio não tem filmes nem séries próprios, e o topo da página de Addons explica o que vem de
+  fábrica (catálogo e legendas) e o que só a pessoa traz (o que toca).
 
 ## 7. Decisões tomadas por mim (revisáveis)
 
@@ -164,8 +178,6 @@ ficam como acompanhamento):
 
 ## 8. Deixado para depois
 
-- **Estado vazio da busca** ("Nada encontrado") não oferece ação. Baixo impacto: a busca já mostra
-  sugestões antes de digitar. Revisitar se a P-4 trouxer relato.
 - **Primeira abertura sem internet**: o Cinemeta não instala e a home mostra "Instalar add-on". O app
   tenta de novo na próxima abertura (`mark_default_addon` só marca quando deu certo), mas não diz que
   foi a rede. Revisitar com relato.

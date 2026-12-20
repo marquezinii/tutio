@@ -32,15 +32,20 @@ Becos sem saída conhecidos e o que cada um mostra:
 
 | Situação | O que a pessoa vê | Saída |
 |---|---|---|
-| Nenhum add-on (removeu todos) | "Bem-vindo ao Tutio" + "Instale um addon de catálogo…" | Instalar addon · Importar do Nuvio ou Stremio |
+| Nenhum add-on (removeu todos) | "Nenhum catálogo ainda" + "O Tutio não tem filmes nem séries próprios…" | Instalar addon · Importar do Nuvio ou Stremio |
 | Só add-ons sem fontes (primeira abertura) | Aviso "Ainda não dá para assistir" | Importar · Addons · dispensar |
 | Assistir sem fonte nenhuma | Erro "Nenhum addon tem uma fonte para este título." | Gerenciar addons · Voltar |
 | Todas as fontes falharam | "Nenhuma das {n} fontes testadas funcionou agora." | Escolher outra fonte · Voltar |
+| Página de Addons vazia | "Nenhum addon ainda. O Tutio não tem filmes nem séries próprios…" (para quem não é o principal, com a trava: "{dono} ainda não instalou nenhum addon") | Colar o endereço · Importar |
 | Lista de add-ons não carregou | "Não foi possível carregar os catálogos…" | Tentar de novo |
 | Fileiras todas escondidas | "Todas as fileiras estão escondidas." | Escolher fileiras (Configurações) |
 | Biblioteca vazia | "Sua biblioteca está vazia" | Explorar títulos |
+| Biblioteca: categoria ou busca sem nada | "Nada nesta categoria ainda." / "Nada encontrado…" | Mostrar tudo / Limpar a busca |
 | Explorar sem catálogos | "Nada para explorar ainda" | Instalar addon |
-| Busca sem resultado | "Nada encontrado para “…”. Confira a grafia…" | (sem ação; ver spec §8) |
+| Explorar: gênero sem títulos | "Nenhum título aqui…" | Mostrar todos os gêneros |
+| Busca sem resultado | "Nada encontrado para “…”. Confira a grafia…" | Nenhuma: a grafia é a saída |
+| Busca: nenhum add-on faz buscas | "Nenhum dos seus addons faz buscas…" | Gerenciar addons |
+| Busca: add-ons fora do ar | "Não deu para falar com seus addons…" | Tentar de novo |
 | Detalhe sem fontes | "Nenhum addon instalado tem fontes…" | Gerenciar addons |
 
 ### J-2. O espectador assiste (o uso de todo dia)
@@ -77,16 +82,25 @@ Becos sem saída conhecidos e o que cada um mostra:
 
 ## 2. Regras de negócio
 
+### Conteúdo (R-CONT)
+
+| ID | Regra | Onde |
+|---|---|---|
+| R-CONT-1 | **O Tutio não tem conteúdo próprio.** Catálogos, detalhes, fontes e legendas vêm todos de add-ons de terceiros. O projeto não hospeda, não indexa e não alimenta nada | ADR 0001; textos `addons.lead`, `home.welcomeText`, `discover.noneText`, `addons.empty` |
+| R-CONT-2 | **Metadados podem vir de fábrica; os filmes, nunca.** Como no Stremio, o app já vem com um add-on de catálogo (Cinemeta: capas, sinopses, listas) e um de legendas (OpenSubtitles), para a home não abrir vazia. O que toca vem só de add-ons de fontes que a pessoa adiciona; trazer fontes junto seria distribuir conteúdo de terceiros | R-ADD-1; ADR 0001 |
+
 ### Perfis (R-PROF)
 
 | ID | Regra | Onde |
 |---|---|---|
-| R-PROF-1 | No máximo **8 perfis** por aparelho, o mesmo limite da nuvem | `core/store/mod.rs` `MAX_PROFILES`; `core/store/profiles.rs` `create_profile` |
+| R-PROF-1 | No máximo **8 perfis** por aparelho, o mesmo limite da nuvem. A UI repete o número (`MAX_PROFILES`) e o texto do erro o escreve por extenso; um teste confere que os três batem. Depois de um sync o aparelho pode passar de 8 por um momento, até os perfis de mesmo nome se fundirem | `core/store/mod.rs` `MAX_PROFILES`; `ui/lib/session.svelte.ts`; `scripts/i18n.test.mjs` |
 | R-PROF-2 | Cada perfil tem biblioteca, progresso e marcas de visto próprios (F-3). **Add-ons não**: são da conta (R-ADD-3); as configurações e o histórico das fontes são do aparelho | `core/store/migrations.rs` (só `library`, `progress` e `watched` têm `profile_id`) |
-| R-PROF-3 | O **perfil principal** é o escolhido pela conta; sem escolha, o primeiro da lista (menor posição, depois o mais antigo). Ele **não pode ser apagado**. O último perfil restante também não | `core/sync/mod.rs` `owner_profile_id`; `shell/commands/profiles.rs` `profile_delete`; `core/store/profiles.rs` `delete_profile` |
+| R-PROF-3 | O **perfil principal** é o escolhido pela conta; sem escolha, o primeiro da lista (menor posição, depois o `uid`: o mesmo desempate em todo aparelho e no primeiro registro da conta, para o principal não trocar no primeiro sync). Ele **não pode ser apagado**. O último perfil restante também não | `core/sync/mod.rs` `owner_profile_id`; `shell/commands/profiles.rs` `profile_delete`; `core/store/profiles.rs` `delete_profile` |
 | R-PROF-4 | "Quem está assistindo?" aparece uma vez por abertura, só com mais de um perfil. Um perfil sozinho já conta como escolhido (criar o segundo no meio da sessão não expulsa ninguém) | `ui/lib/session.svelte.ts` `loadProfiles`, `askWhoIsWatching` |
 | R-PROF-5 | O perfil semeado ganha um nome no idioma da pessoa na primeira abertura; sem avatar escolhido, um avatar é sorteado (só os retratos do projeto) | `ui/routes/+layout.svelte` `nameDefaultProfile`; `ui/lib/session.svelte.ts` |
-| R-PROF-6 | Só o perfil principal edita o perfil principal e muda as configurações da conta (a trava, quem é o principal). Com a trava ligada, só ele apaga o perfil de outra pessoa (cada um ainda pode apagar o próprio) | `shell/commands/profiles.rs` `may_edit_profile`, `profile_delete`; `shell/commands/settings.rs` |
+| R-PROF-6 | Só o perfil principal edita o perfil principal e muda as configurações da conta (a trava, quem é o principal). Com a trava ligada, só ele apaga o perfil de outra pessoa (cada um ainda pode apagar o próprio). A tela só oferece o que essas regras permitem. A chave da trava aparece para o principal mesmo com um perfil só, para a família ser montada já travada | `shell/commands/profiles.rs` `may_edit_profile`, `profile_delete`; `shell/commands/settings.rs`; `ui/routes/settings/+page.svelte` `mayEdit`, `mayDelete` |
+| R-PROF-7 | A trava protege **os add-ons e o perfil principal**, não a lista de perfis: qualquer perfil cria um perfil novo (é como a família cresce) | `shell/commands/profiles.rs` `profile_create` |
+| R-PROF-8 | Nome obrigatório. Ao digitar, até **24** caracteres (cabe no cartão de perfil). Nomes que chegam por importação podem ser maiores; a nuvem guarda até 48 | `ui/routes/settings/+page.svelte`; `core/sync/outbox.rs` |
 
 ### Add-ons (R-ADD)
 
@@ -108,7 +122,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-PLAY-2 | O automático junta as fontes de todos os add-ons, dá nota a cada uma e tenta em ordem. Quando uma falha, tenta a próxima **sem perguntar** e avisa o add-on no histórico deste aparelho | `core/autopick/mod.rs`; `ui/routes/player/+page.svelte` `next`, `failed`; [`docs/autopick.md`](../autopick.md) |
 | R-PLAY-3 | A nota pesa, nesta ordem: o link poder funcionar (episódio certo, torrent com pares, sem gravação de cinema), a qualidade e o idioma pedidos, o que este aparelho aprendeu (o passado se apaga em dias), a continuidade da série | `core/autopick/mod.rs` |
 | R-PLAY-4 | Prazos de um link antes de desistir dele: conectar em 25 s (web) ou 40 s (torrent); primeiro quadro em 20 s (web) ou 35 s (torrent); torrent sem pares por 15 s é pulado | `ui/routes/player/+page.svelte` `next` (`arm`) |
-| R-PLAY-5 | **Fim antecipado**: um link que "termina" antes de 90% com mais de 2 min restando é falha, não fim; a próxima fonte retoma dali | `ui/routes/player/+page.svelte` `ended` |
+| R-PLAY-5 | **Fim antecipado**: um link que "termina" antes de 90% com mais de 2 min restando é falha, não fim; a próxima fonte retoma dali. **Qualquer outro fim é o fim de verdade** e é salvo como o fim do vídeo: conta como terminado (R-LIB-3) e põe o próximo episódio na fila (R-LIB-5), mesmo que o player tenha parado em 91% | `ui/lib/episodes.ts` `endOf`; `ui/routes/player/+page.svelte` `ended` |
 | R-PLAY-6 | Links (que podem ter tokens pessoais) **nunca saem do aparelho**: nem no sync, nem nos relatos | `core/sync/mod.rs`; N-7 |
 
 ### Biblioteca, progresso e visto (R-LIB)
@@ -116,7 +130,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | ID | Regra | Onde |
 |---|---|---|
 | R-LIB-1 | A posição é salva no máximo a cada 10 s, e sempre ao pausar e ao sair; nunca a cada quadro. Uma posição ilegível é ignorada (fica a última boa) | `ui/routes/player/+page.svelte` `saveProgress`; `core/store/progress.rs` `save_progress` |
-| R-LIB-2 | Abrir de novo volta à posição salva, a não ser que o vídeo esteja **terminado** (R-LIB-3) ou a pessoa peça "do começo" | `ui/routes/player/+page.svelte` (`resumable`) |
+| R-LIB-2 | Abrir de novo volta à posição salva, a não ser que o vídeo esteja **terminado** (R-LIB-3) ou a pessoa peça "do começo". No modo manual sem fonte salva (começado em outro aparelho: fontes não sincronizam), **Retomar** abre a lista, e a fonte escolhida começa na posição salva | `ui/routes/player/+page.svelte` (`resumable`); `ui/routes/detail/[type]/[id]/+page.svelte` |
 | R-LIB-3 | Um vídeo está **terminado** a partir de **92%** da duração; terminar marca como visto. O mesmo limiar na UI e no núcleo | `core/store/progress.rs`; `ui/lib/episodes.ts` `FINISHED` |
 | R-LIB-4 | **Continuar assistindo**: um card por título (até 20), o mais recente primeiro: o episódio (ou filme) tocado por último, se não terminado e não marcado como visto. Não há progresso mínimo: entra no primeiro salvamento. Tirar o card apaga as posições e mantém as marcas de visto | `core/store/progress.rs` `continue_watching`, `remove_progress`; `shell/commands/library.rs` |
 | R-LIB-5 | Terminar um episódio põe o **próximo** na fila de Continuar, na posição 0 (se ele não tiver sido começado). Especiais (temporada 0) nunca são "o próximo" | `ui/routes/player/+page.svelte` `queueNext`; `ui/lib/episodes.ts` `nextEpisode` |
@@ -140,7 +154,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 
 | ID | Regra | Onde |
 |---|---|---|
-| R-IMP-1 | Nuvio: arquivos locais, sem rede nem login; traz perfis, progresso, vistos, biblioteca e add-ons ligados. Stremio: login na API pública dele só para ler add-ons e biblioteca (a senha não é guardada); marcas de visto vêm **só de filmes** e tudo vai para o perfil ativo | `core/import.rs`; `shell/commands/backup.rs` |
+| R-IMP-1 | Nuvio: arquivos locais, sem rede nem login; traz perfis, progresso, vistos, biblioteca e add-ons ligados. Stremio: login na API pública dele só para ler add-ons e biblioteca (a senha não é guardada); marcas de visto vêm **só de filmes** (o Stremio guarda os episódios vistos num formato compactado próprio, que não lemos) e tudo vai para o perfil ativo (a conta do Stremio é de uma pessoa só) | `core/import.rs`; `shell/commands/backup.rs` |
 | R-IMP-2 | Importar **soma**, nunca apaga. No Nuvio a pessoa escolhe: tudo no perfil ativo, ou cada pessoa no perfil de mesmo nome (criado se faltar; passando de 8, o resto vai para o ativo). Uma posição importada só vence se for mais nova. Nunca muda o perfil principal. Os add-ons importados se juntam aos da conta, a não ser que a trava esteja ligada para quem importa | `shell/commands/backup.rs` `apply_import`, `merge_people`; `core/store/backup.rs` |
 | R-IMP-3 | Relatos de add-ons que falharam citam **só o domínio** (a URL pode ter token) | `shell/commands/backup.rs` |
 
@@ -164,6 +178,7 @@ iniciando ──falha ao abrir o banco──► erro de início (tela com o moti
     │
     ▼
 idioma pronto ──welcome_done ausente e sem conta──► Boas-vindas
+    │  (welcome_done ilegível conta como visto: nunca força as boas-vindas em quem já usa)
     │                                                │ criar conta / entrar / sem conta / importar
     │◄──────────────────────── grava welcome_done ◄──┘
     ▼
@@ -180,7 +195,7 @@ Onde: `ui/routes/+layout.svelte` (`checkWelcome`, `showGate`), `ui/lib/component
 |---|---|---|
 | carregando | lista de catálogos ainda não chegou | destaque em espera |
 | falhou | a lista de add-ons não pôde ser lida | "Não deu para carregar" + Tentar de novo |
-| sem add-ons | nenhum catálogo oferecido | Boas-vindas + Instalar add-on · Importar |
+| sem catálogos | nenhum catálogo oferecido | "Nenhum catálogo ainda" + Instalar add-on · Importar |
 | sem fontes | há catálogos, nenhum add-on dá vídeo | fileiras + aviso R-ADD-6 |
 | tudo escondido | a pessoa escondeu todas as fileiras | aviso + Escolher fileiras |
 | normal | — | destaque (se houver arte larga), Continuar, biblioteca, catálogos |
@@ -193,8 +208,8 @@ Onde: `ui/routes/+page.svelte` (`load`).
 abrindo ──primeiro quadro──► tocando ◄──► carregando (buffer)
    │  ▲                         │
    │  └──falha/tempo esgotado───┤ (automático: próxima fonte, retoma da posição)
-   │                            ├──fim antes de 90%──► falha (R-PLAY-5)
-   │                            └──fim──► próximo episódio (contagem) ou sair
+   │                            ├──fim antes de 90%, >2 min restando──► falha (R-PLAY-5)
+   │                            └──qualquer outro fim──► terminado ──► próximo episódio (contagem) ou sair
    └──acabaram as fontes──► erro
                               ├─ nenhuma fonte achada ──► Gerenciar addons · Voltar
                               ├─ manual ──► Tentar automático · Outra fonte · Voltar
@@ -210,7 +225,7 @@ sem conta ──criar──► aguardando código ──código certo──► c
     ▲   └──entrar──────────────────────────────────────►    │
     │                                                       │ a cada 2 min: puxa → aplica (mais
     │                                                       │ recente vence) → envia → limpa
-    └──── sair (envia o pendente; se falhar, pergunta) ◄────┘
+    └── sair (envia o pendente; se falhar, pergunta; guarda cópia) ◄┘
 ```
 Onde: `core/sync/mod.rs`, `shell/commands/sync.rs`.
 

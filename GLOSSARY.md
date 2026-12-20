@@ -55,7 +55,8 @@ _Avoid_: picture, icon
 
 **Add-on** (addon):
 A third-party service, speaking the Stremio add-on protocol, that gives Tutio **Catalogs**,
-**Titles**, **Sources** or **Subtitles**. Tutio hosts and recommends no content of its own.
+**Titles**, **Sources** or **Subtitles**. Tutio has no content of its own: everything a person
+browses or plays comes from an add-on.
 _Avoid_: plugin, extension, provider (in French the app says "extension")
 
 **Manifest** (manifesto):
@@ -63,10 +64,21 @@ An **Add-on**'s self-description, reached at its address: what it offers and for
 **Title**. Installing an add-on means pasting this address.
 _Avoid_: config, add-on URL
 
+**Catalog add-on** (addon de catálogo):
+An **Add-on** that gives **Catalogs** and the details of **Titles** (posters, synopsis, cast,
+episode lists), but nothing that plays.
+_Avoid_: metadata add-on, content add-on
+
 **Source add-on** (addon de fontes):
-An **Add-on** that gives **Sources**, the only kind that makes anything play. Tutio never ships
-one.
+An **Add-on** that gives **Sources**, the only kind that makes anything play. The movies and
+series themselves reach Tutio only through source add-ons a person adds; Tutio never ships,
+names or suggests one.
 _Avoid_: stream add-on, provider, scraper
+
+**Default add-ons** (addons que já vêm com o Tutio):
+The **Catalog add-on** and the **Subtitles** add-on a new **Device** installs by itself, as
+Stremio does, so the home isn't blank; third-party, removable, and never a **Source add-on**.
+_Avoid_: built-in add-ons, Tutio's catalog
 
 **Catalog** (catálogo):
 A list of **Titles** an **Add-on** offers, such as "Popular movies"; the home shows each as a
