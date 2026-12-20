@@ -87,6 +87,9 @@ release is published; each GitHub release also lists every commit.
 - Restoring a backup brings back profile pictures, profile order and disabled add-ons.
 - Removing Cinemeta now sticks; re-adding a title removed on another device is no longer lost.
 - Importing from Stremio brings Continue watching for titles that weren't in the library.
+- Continue watching across devices whose clocks disagree: marking an episode as seen takes it
+  off the row everywhere, watching it again brings it back, and every device shows the same
+  episode when two were watched in the same second.
 
 ### Look and feel
 - Home: "Top 10 movies" and "Top 10 series" rows with big rank numbers, and a row with the

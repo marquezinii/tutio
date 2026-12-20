@@ -195,14 +195,18 @@ const CONTINUE_WATCHING: &str =
       AND updated_at = (SELECT MAX(q.updated_at) FROM progress q
                         WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)
       AND duration_secs > 0 AND position_secs / duration_secs < 0.92
-      -- Two unfinished episodes from the same second (two devices): the highest id,
-      -- so every device shows the same one. (`+` keeps the lookup on the title's
-      -- index: on the primary key it read every later video id, 30x slower.)
+      -- Two episodes from the same second (two devices) that could both show: the
+      -- highest id, so every device shows the same one. (`+` keeps the lookup on the
+      -- title's index: on the primary key it read every later video id, 30x slower.)
       AND NOT EXISTS (SELECT 1 FROM progress t
                       WHERE t.profile_id = p.profile_id AND t.meta_id = p.meta_id
                         AND t.updated_at = p.updated_at AND +t.video_id > p.video_id
                         AND t.duration_secs > 0
-                        AND t.position_secs / t.duration_secs < 0.92)
+                        AND t.position_secs / t.duration_secs < 0.92
+                        AND NOT EXISTS (SELECT 1 FROM watched v
+                                        WHERE v.profile_id = t.profile_id
+                                          AND v.item_id = t.video_id
+                                          AND v.marked_at >= t.updated_at))
       -- A seen mark hides it only when given after this position: watching an episode
       -- again (or skipping past its end and back) puts it back on the row.
       AND NOT EXISTS (SELECT 1 FROM watched w
@@ -431,6 +435,22 @@ mod tests {
         s.save_progress(P, &at("tt1:1:9", 97.0)).unwrap();
         s.save_progress(P, &at("tt1:1:10", 0.0)).unwrap();
         assert_eq!(ids(&s), ["tt1:1:10"]);
+        // The one that wins the tie is marked seen: the other shows, the title stays.
+        let s = Store::open_in_memory().unwrap();
+        s.save_progress(P, &at("tt1:1:4", 30.0)).unwrap();
+        s.save_progress(P, &at("tt1:1:5", 30.0)).unwrap();
+        s.set_watched(
+            P,
+            &WatchedItem {
+                item_id: "tt1:1:5".into(),
+                meta_id: "tt1".into(),
+                meta_type: "series".into(),
+                name: "One".into(),
+                marked_at: 2_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(ids(&s), ["tt1:1:4"]);
     }
 
     /// A save is one change: when part of it fails (the seen mark that finishing adds), the
