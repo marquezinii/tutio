@@ -213,7 +213,9 @@ impl Prefs {
         };
         let mut keep_markers = strings(group(own));
         keep_markers.extend(strings(group("en")));
-        keep_markers.extend(["dual".to_string(), "multi".to_string()]);
+        // German releases say "German DL" (dual language) when the original comes along.
+        keep_markers
+            .extend(["dual", "multi", "german.dl", "german dl", "german-dl"].map(String::from));
         let mut foreign_markers: Vec<String> = LANGUAGES
             .iter()
             .filter(|(code, _)| *code != own && *code != "en")
@@ -509,12 +511,15 @@ pub fn score(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<f64> {
             .as_deref()
             .zip(s.info_hash.as_deref())
             .is_some_and(|(a, b)| !a.is_empty() && a.eq_ignore_ascii_case(b));
+        // Enough to win among links alike (same picture, both healthy), never enough to drop
+        // a step of the picture the person asked for: the last episode may have played in
+        // 720p only because nothing better was there that evening.
         points += if same_addon && same_group {
-            30.0
+            12.0
         } else if same_hash {
-            25.0
+            10.0
         } else if same_addon {
-            4.0
+            2.0
         } else {
             0.0
         };
@@ -907,6 +912,13 @@ mod tests {
         )];
         let order = hashes(&rank(&list, &History::default(), &en)).join(",");
         assert_eq!(order, "multi,orig,rus,ita");
+        // "German DL" carries the original too: no penalty for an English speaker.
+        let o = Origin::default();
+        let dl = score(&torrent("Movie 1080p German.DL\n👤 50", "dl"), &o, &en).unwrap();
+        let plain = score(&torrent("Movie 1080p\n👤 50", "p"), &o, &en).unwrap();
+        assert_eq!(dl, plain);
+        let de = score(&torrent("Movie 1080p German\n👤 50", "de"), &o, &en).unwrap();
+        assert!(de < plain - 20.0);
         // Spanish is no third language for a Spanish speaker.
         let es = Prefs::for_language(Quality::Fhd, "es");
         let list = vec![found(
