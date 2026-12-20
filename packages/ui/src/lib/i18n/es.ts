@@ -47,7 +47,7 @@ export default {
   "home.nuvioFoundText": "Trae tus complementos, lo que estás viendo y lo que ya viste, sin iniciar sesión.",
   "home.import": "Importar",
   "home.noSources": "Todavía no se puede ver nada",
-  "home.noSourcesText": "Tus complementos ahora solo muestran catálogos y subtítulos. Para ver, trae los complementos que ya usas en otra app o añade uno en Complementos.",
+  "home.noSourcesText": "Por ahora, tus complementos solo muestran catálogos y subtítulos. Para ver, trae los complementos que ya usas en otra app o añade uno en Complementos.",
   "hero.label": "Destacados",
   "hero.carousel": "carrusel",
   "hero.slide": "Destacado {n}: {name}",

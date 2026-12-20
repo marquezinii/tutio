@@ -113,6 +113,9 @@ release is published; each GitHub release also lists every commit.
   so more fit across a row; the play button on Continue watching is always visible.
 
 ### Add-ons and browsing
+- When none of your add-ons gives videos yet (as on a first launch, which brings only catalogs
+  and subtitles), the home says so and offers Import and Add-ons, instead of letting Watch fail.
+  Watching a title no add-on has a source for now offers Manage add-ons.
 - A reconfigured add-on (new key) replaces the old one instead of showing twice.
 - One slow or broken add-on no longer holds up a title page or search.
 - New episodes show up within minutes instead of up to half an hour later; episodes are listed

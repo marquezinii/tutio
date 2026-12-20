@@ -97,8 +97,8 @@ actions and the 2027-01-31 close-out (task 7) remain.
 
 How the product behaves (journeys J-, business rules R-<area>-, state machines E-, each pointing
 at the code that enforces it): `docs/product/jornadas-regras-estados.md`; update a rule there in
-the same commit that changes it. Vocabulary: `GLOSSARY.md` (one word per concept; "source", never
-"link" or "stream", for a way to play). Hard-to-reverse decisions: `docs/adr/`. That round's
+the same commit that changes it. Vocabulary: `GLOSSARY.md` (one word per concept; new UI text and docs say
+"source" for a way to play; old code comments saying "link" stay as they are). Hard-to-reverse decisions: `docs/adr/`. That round's
 design: `docs/superpowers/specs/2026-12-20-jornadas-regras-estados-design.md`.
 
 ## Android

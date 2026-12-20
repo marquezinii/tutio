@@ -37,6 +37,10 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
   `tutio_shell::Platform`. Each app's updater plugs in there too (`Platform::updater`, the
   `tutio_shell::update::Updater` trait); the schedule and the Settings commands are shared.
 
+Before changing how something behaves, read its rule in
+[docs/product/jornadas-regras-estados.md](docs/product/jornadas-regras-estados.md) (journeys,
+business rules and states, in Portuguese) and use the words in [GLOSSARY.md](GLOSSARY.md).
+
 ## Getting set up
 
 Rust, Node and pnpm, at the versions the repository pins so your build matches CI's:

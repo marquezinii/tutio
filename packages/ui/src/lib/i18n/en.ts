@@ -47,7 +47,7 @@ export const en = {
   "home.nuvioFoundText": "Bring your add-ons, what you're watching and what you've seen, no login needed.",
   "home.import": "Import",
   "home.noSources": "Nothing will play yet",
-  "home.noSourcesText": "Your add-ons now show catalogs and subtitles only. To watch, bring the add-ons you already use from another app, or add one in Add-ons.",
+  "home.noSourcesText": "For now, your add-ons show only catalogs and subtitles. To watch, bring the add-ons you already use from another app, or add one in Add-ons.",
   "hero.label": "Featured",
   "hero.carousel": "carousel",
   "hero.slide": "Featured {n}: {name}",

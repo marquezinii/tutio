@@ -36,6 +36,10 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
 - Um comando que só um app tem (o atualizador do Windows, as barras do Android) mora naquele
   app e é registrado pelo `tutio_shell::Platform`.
 
+Antes de mudar como algo se comporta, leia a regra em
+[docs/product/jornadas-regras-estados.md](docs/product/jornadas-regras-estados.md) (jornadas,
+regras de negócio e estados) e use as palavras do [GLOSSARY.md](GLOSSARY.md).
+
 ## Preparando o ambiente
 
 Rust, Node e pnpm, nas versões que o repositório fixa, para o seu build bater com o do CI:

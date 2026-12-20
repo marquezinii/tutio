@@ -1,7 +1,7 @@
 # Tutio: jornadas, regras de negócio e estados
 
-Data: 2026-12-20 · Status: feito em modo autônomo a pedido do Felipe ("rodada completa", sem
-perguntas); as decisões estão na seção 7, revisáveis · Branch: `dev`
+Data: 2026-12-20 · Status: feito em modo autônomo (o Felipe pediu uma rodada completa e prefere
+execução sem interrupções); as decisões estão na seção 7, revisáveis · Branch: `dev`
 Antecessora: [objetivo, produto e requisitos](2026-12-19-objetivo-produto-requisitos-design.md)
 (personas, jobs, requisitos F-/N-/P-, anti-metas). Esta rodada não muda nada daquela.
 
@@ -26,8 +26,9 @@ Três motivos para fazer agora:
    que a pessoa não entendeu", a regra precisa estar escrita.
 2. **Contribuidores de fora** (a meta da fase 4) precisam do vocabulário: hoje o mesmo conceito
    aparece como "link", "fonte", "stream" e "source" dependendo do arquivo.
-3. **A primeira sessão decide se o app fica** (skill de onboarding: 40 a 60% abandonam depois de uma
-   sessão). Mapear a jornada de ponta a ponta é o jeito de achar onde ela trava.
+3. **A primeira sessão decide se o app fica.** É o padrão geral de apps (não há dado do Tutio, e
+   nem vai haver: nada é medido no app). Mapear a jornada de ponta a ponta é o jeito de achar onde
+   ela trava.
 
 ## 2. Objetivo, não-objetivos e anti-objetivos
 
@@ -96,7 +97,7 @@ principal e quase sempre já tem add-ons em outro app.
    aparece, o aviso de "Encontramos o Nuvio" não aparece junto: o novo já oferece Importar.
 2. **Player, erro sem fonte nenhuma**: quando a busca não encontrou link algum, o botão vira
    **Gerenciar addons** no lugar de "Escolher outra fonte" (que levava a uma lista vazia).
-3. **Consistência**: o player usa a constante `FINISHED` (0,92) de `lib/episodes.ts` em vez de três
+3. **Consistência**: o pt-BR diz "addon" em todos os textos; o player usa a constante `FINISHED` (0,92) de `lib/episodes.ts` em vez de três
    cópias do número; o francês passa a dizer "extension" em todos os textos (13 diziam "module",
    enquanto o menu e a página se chamam "Extensions").
 4. **Mock de desenvolvimento**: o usuário semeado (`?seed`) ganha um add-on de fontes de mentira
@@ -114,14 +115,14 @@ pode ser dispensado; e não aparece quando há fontes).
 | Desenho do desktop diz sync "last-writer-wins **por campo**"; o código faz por **linha** (`updated_at`), com marcas de exclusão por 180 dias | `docs/.../2026-12-06-tutio-desktop-design.md` §6, `crates/tutio-core/src/sync/mod.rs` | O código vale; ADR 0003 registra |
 | Desenho do desktop diz "add-on padrão: só Cinemeta"; o código instala Cinemeta **e** OpenSubtitles | `crates/tutio-shell/src/state.rs` | O código vale; regra R-ADD-1 |
 | Francês: 13 textos diziam "module", e o menu, a página e outros 28 textos "extension" | `lib/i18n/fr.ts` | Corrigido: "extension" em todos |
-| Português usa "addon" no app e "add-on" nos documentos | `lib/i18n/pt-BR.ts` × docs | Mantido: no app é a grafia que o público do Stremio usa; o glossário registra as duas |
+| Português: 71 textos diziam "addon" e 5 "add-on" | `lib/i18n/pt-BR.ts` | Corrigido: "addon" em todos (a grafia que o público do Stremio usa); os documentos seguem com "add-on" |
 | "Link", "fonte", "stream" e "source" para o mesmo conceito | specs, código, UI | Glossário escolhe **fonte** (UI) / **source** (código e inglês); "stream" só para o recurso do protocolo |
 | "Fim antecipado" (menos de 90% e mais de 2 min restando conta como falha do link) parece outro limiar de "terminado", mas é outra regra | `routes/player/+page.svelte` `ended` | Documentado como R-PLAY-5, separado de R-LIB-3 |
 
 ## 7. Decisões tomadas por mim (revisáveis)
 
-- **Modo autônomo.** O Felipe pediu a rodada completa sem perguntas; nenhuma decisão abaixo é de
-  produto novo, só de forma.
+- **Modo autônomo.** O Felipe pediu a rodada completa e prefere execução sem interrupções; nenhuma
+  decisão abaixo é de produto novo, só de forma.
 - **Idiomas.** Spec e documento de regras em pt-BR, como os documentos de produto. `GLOSSARY.md` e os
   ADRs em inglês, como os arquivos da raiz e o código, com o termo do app em pt-BR ao lado de cada
   verbete do glossário.

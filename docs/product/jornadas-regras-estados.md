@@ -82,7 +82,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | ID | Regra | Onde |
 |---|---|---|
 | R-PROF-1 | No máximo **8 perfis** por aparelho, o mesmo limite da nuvem | `core/store/mod.rs` `MAX_PROFILES`; `core/store/profiles.rs` `create_profile` |
-| R-PROF-2 | Cada perfil tem biblioteca, progresso, marcas de visto e preferências próprios. **Add-ons não**: são da conta (R-ADD-3) | `core/store` (todas as tabelas têm `profile_id`, menos `addons`) |
+| R-PROF-2 | Cada perfil tem biblioteca, progresso e marcas de visto próprios (F-3). **Add-ons não**: são da conta (R-ADD-3); as configurações e o histórico das fontes são do aparelho | `core/store/migrations.rs` (só `library`, `progress` e `watched` têm `profile_id`) |
 | R-PROF-3 | O **perfil principal** é o escolhido pela conta; sem escolha, o primeiro da lista (menor posição, depois o mais antigo). Ele **não pode ser apagado**. O último perfil restante também não | `core/sync/mod.rs` `owner_profile_id`; `shell/commands/profiles.rs` `profile_delete`; `core/store/profiles.rs` `delete_profile` |
 | R-PROF-4 | "Quem está assistindo?" aparece uma vez por abertura, só com mais de um perfil. Um perfil sozinho já conta como escolhido (criar o segundo no meio da sessão não expulsa ninguém) | `ui/lib/session.svelte.ts` `loadProfiles`, `askWhoIsWatching` |
 | R-PROF-5 | O perfil semeado ganha um nome no idioma da pessoa na primeira abertura; sem avatar escolhido, um avatar é sorteado (só os retratos do projeto) | `ui/routes/+layout.svelte` `nameDefaultProfile`; `ui/lib/session.svelte.ts` |
@@ -98,7 +98,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-ADD-4 | Com a **trava** ligada, só o perfil principal instala, remove, liga/desliga ou reordena. Os outros usam e veem "gerenciados por {dono}" | `shell/state.rs` `check_addons_editable`; `shell/commands/addons.rs` `addons_editable` |
 | R-ADD-5 | Remover pede um segundo toque (a URL costuma ter chave pessoal, difícil de achar de novo) | `ui/routes/addons/+page.svelte` `remove` |
 | R-ADD-6 | Quando **nenhum add-on ligado** declara o recurso `stream`, a home avisa "Ainda não dá para assistir" com Importar e Addons. Some sozinho quando um chega; pode ser dispensado | `ui/lib/sources.ts` `nothingPlays`; `ui/routes/+page.svelte` |
-| R-ADD-7 | As sugestões de um toque em Addons são só de conteúdo livre: Cinemeta, Streaming Catalogs (listas), OpenSubtitles, Public Domain Movies. Nenhum texto do projeto cita add-on de fontes de terceiros | `ui/routes/addons/+page.svelte` `RECOMMENDED` |
+| R-ADD-7 | As sugestões de um toque em Addons são só de conteúdo livre: Cinemeta, Streaming Catalogs (listas), OpenSubtitles, Public Domain Movies (o único de fontes, só domínio público). Nenhum texto do projeto cita add-on cujas fontes não sejam de domínio público | `ui/routes/addons/+page.svelte` `RECOMMENDED` |
 
 ### Reprodução e modo automático (R-PLAY)
 
@@ -148,7 +148,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | ID | Regra | Onde |
 |---|---|---|
 | R-SET-1 | Idioma: na primeira abertura segue o sistema (inglês quando não há tradução) e fica guardado. Cinco idiomas | `ui/routes/+layout.svelte` `initLocale` |
-| R-SET-2 | Trailers e nomes traduzidos (TMDB) só são pedidos com a configuração ligada | `core/tmdb.rs`; `shell/commands/localize.rs` |
+| R-SET-2 | Trailers do TMDB só são pedidos com a configuração ligada; nomes e sinopses traduzidos só existem em builds com o token do TMDB (sem ele, fica o texto do add-on) | `core/tmdb.rs`; `shell/commands/localize.rs` |
 | R-SET-3 | Exportar/restaurar em JSON **soma** ao que existe; a sessão da conta e o perfil ativo nunca entram no arquivo | `core/store/mod.rs` `is_device_secret`; `shell/commands/backup.rs` |
 | R-UPD-1 | A primeira verificação de atualização espera 45 s; depois, a cada **6 h** pelo relógio de parede, só em primeiro plano. Falhou: tenta de novo em 15 min, dobrando até 6 h | `shell/update.rs` `FIRST_CHECK`, `RECHECK`, `RETRY` |
 | R-UPD-2 | A atualização baixa e é verificada (assinatura) em segundo plano e instala quando ninguém está usando: no desktop ao fechar, no Android ao ir para o fundo. Nunca no meio de um vídeo | `shell/update.rs` |
