@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tutio_core::autopick::{self, Binge, Found, History, Prefs, Timing};
+use tutio_core::keys;
 use tutio_core::types::Stream;
 
 use super::playback::prefs::player_prefs;
@@ -101,7 +102,7 @@ fn prefs_for(state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
         .store
         .lock()
         .unwrap()
-        .setting("language")
+        .setting(keys::LANGUAGE)
         .ok()
         .flatten()
         .unwrap_or_default();

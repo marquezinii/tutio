@@ -1,6 +1,7 @@
 //! Installing, removing, switching and ordering add-ons, and who may change them.
 
 use serde::Serialize;
+use tutio_core::keys;
 use tutio_core::{Addon, Store};
 
 use super::{CmdResult, err};
@@ -177,7 +178,7 @@ pub fn addons_editable(state: Shared<'_>) -> AddonsAccess {
     let (locked, owner_name, owner_id) = {
         let st = state.store.lock().unwrap();
         let locked = st
-            .setting(crate::state::ADDONS_LOCKED)
+            .setting(keys::ADDONS_LOCKED)
             .ok()
             .flatten()
             .is_some_and(|v| v == "1");

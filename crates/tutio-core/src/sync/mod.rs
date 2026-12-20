@@ -24,21 +24,15 @@ pub use wire::{
 
 use std::collections::HashSet;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::OptionalExtension;
 
+pub(crate) use crate::clock::now;
 use crate::error::{Error, Result};
+use crate::keys;
 use crate::store::Store;
 /// How long deletion markers are kept, here and on the server.
 const TOMBSTONE_DAYS: i64 = 180;
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default()
-}
 
 impl Store {
     #[cfg(test)]
@@ -107,14 +101,14 @@ fn misspelled_live(rows: &[AddonRow]) -> impl Iterator<Item = &str> {
 }
 
 fn cursor_key(user: &str, table: &str) -> String {
-    format!("sync.cursor.{user}.{table}")
+    keys::cursor(user, table)
 }
 
 /// Add-ons installed on another device that this one still has to fetch. Kept on the device
 /// (written with the cursor that moved past them), so a failed install or push retries on the
 /// next sync instead of depending on the pull overlap.
 fn pending_key(user: &str) -> String {
-    format!("sync.pending_addons.{user}")
+    keys::pending_addons(user)
 }
 
 impl Store {
@@ -176,7 +170,7 @@ impl Store {
                 self.set_setting(&cursor_key(user_id, table), c)?;
             }
         }
-        self.set_setting(&format!("sync.joined.{user_id}"), "1")?;
+        self.set_setting(&keys::joined(user_id), "1")?;
         tx.commit()?;
         Ok(pulled)
     }
@@ -234,7 +228,7 @@ impl Store {
         let keys = TABLES
             .iter()
             .map(|t| cursor_key(user_id, t))
-            .chain([format!("sync.joined.{user_id}"), pending_key(user_id)]);
+            .chain([keys::joined(user_id), pending_key(user_id)]);
         for key in keys {
             tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
         }
@@ -319,7 +313,7 @@ pub async fn sync_once(
     // The first sync of this device with this account: recorded once it succeeds, not read
     // off the cursor, which stays at the start while the account is still empty (and would
     // run the joining steps again on every sync).
-    let joined_key = format!("sync.joined.{}", session.user_id);
+    let joined_key = keys::joined(&session.user_id);
     // Devices that synced before this marker existed have a cursor past the start.
     let first_sync =
         store.lock().unwrap().setting(&joined_key)?.is_none() && cursor("profiles") == epoch;

@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
+use tutio_core::keys;
 // ---- cloud sync -----------------------------------------------------------------
 
 #[derive(Serialize)]
@@ -39,7 +40,7 @@ pub fn sync_status(state: Shared<'_>) -> SyncInfo {
         .store
         .lock()
         .unwrap()
-        .setting("sync.url")
+        .setting(keys::SYNC_URL)
         .ok()
         .flatten()
         .is_some_and(|u| !u.trim().is_empty());
@@ -62,7 +63,7 @@ fn save_session(state: &crate::state::AppState, session: Option<&tutio_core::syn
         .and_then(|s| serde_json::to_string(s).ok())
         .unwrap_or_default();
     // Kept in memory either way; a failed write only costs the sign-in at the next start.
-    if let Err(e) = store.set_setting("sync.session", &value) {
+    if let Err(e) = store.set_setting(keys::SYNC_SESSION, &value) {
         tracing::warn!(error = %e, "the sync session couldn't be saved: signed out at the next start");
     }
     *state.sync_session.lock().unwrap() = session.cloned();
@@ -467,8 +468,8 @@ pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdR
             return Err("sync_sign_out_first".into());
         }
         let store = state.store.lock().unwrap();
-        store.set_setting("sync.url", &url).map_err(err)?;
-        store.set_setting("sync.key", &key).map_err(err)?;
+        store.set_setting(keys::SYNC_URL, &url).map_err(err)?;
+        store.set_setting(keys::SYNC_KEY, &key).map_err(err)?;
         *state.cloud.lock().unwrap() = crate::state::cloud_config(&store);
         drop(store);
         save_session(&state, None);

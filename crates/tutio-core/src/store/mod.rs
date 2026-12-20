@@ -19,17 +19,13 @@ pub use model::{
     WatchedItem,
 };
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::clock::now;
 use crate::error::Result;
-/// Same cap as the cloud schema: one account, up to eight people.
-/// Settings that belong to this device's sign-in and never go into backups.
-pub fn is_device_secret(key: &str) -> bool {
-    key.starts_with("sync.") || key == "active_profile"
-}
+pub use crate::keys::is_device_secret;
 
+/// Same cap as the cloud schema: one account, up to eight people.
 pub const MAX_PROFILES: usize = 8;
 
 /// The latest date a backup or an import may carry (the end of year 9999): later ones (a
@@ -45,13 +41,6 @@ fn sane_date(at: i64) -> i64 {
 /// so a device whose clock runs behind still wins with the newer change.
 fn stamp(previous: Option<i64>) -> i64 {
     previous.map_or(now(), |at| now().max(at.saturating_add(1)))
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default()
 }
 
 /// The profile everything belongs to until the person creates more.

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tutio_core::import::{self, ImportPreview, ImportedProfile};
+use tutio_core::keys;
 use tutio_core::store::{BACKUP_FORMAT, Backup, MergeCounts};
 
 use super::{CmdResult, err};
@@ -332,11 +333,11 @@ fn prune_safety_copies(dir: &Path, kind: &str, keep: usize) {
 /// Whether a backup's setting is restored here: never this device's sign-in, never choices
 /// keyed by another device's profile ids, and account-wide ones only by the main profile.
 fn restorable_setting(key: &str, owner: bool) -> bool {
-    let account = key.starts_with(tutio_core::sync::ACCOUNT_PREFIX);
+    let account = keys::is_account(key);
     // `subs.choice.<id>` is keyed by this device's profile ids, which mean other
     // people on another device.
-    let per_profile = key.starts_with("subs.choice.");
-    !tutio_core::store::is_device_secret(key) && !per_profile && (owner || !account)
+    let per_profile = key.starts_with(keys::SUBS_CHOICE_PREFIX);
+    !keys::is_device_secret(key) && !per_profile && (owner || !account)
 }
 
 /// Restore a backup produced by [`backup_export`] (merged, nothing is deleted).

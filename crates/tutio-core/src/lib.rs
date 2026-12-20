@@ -5,8 +5,10 @@
 pub mod addon;
 pub mod aggregate;
 pub mod autopick;
+pub mod clock;
 pub mod error;
 pub mod import;
+pub mod keys;
 pub mod store;
 pub mod sync;
 pub mod tmdb;

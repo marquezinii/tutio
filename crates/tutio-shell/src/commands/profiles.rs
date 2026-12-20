@@ -1,6 +1,7 @@
 //! Profiles: listing, creating, editing, deleting and switching.
 
 use serde::Serialize;
+use tutio_core::keys;
 use tutio_core::store::Profile;
 
 use super::{CmdResult, err};
@@ -72,7 +73,7 @@ pub fn profile_delete(state: Shared<'_>, id: i64) -> CmdResult<()> {
     }
     // With the family setup locked, only the main profile removes other people's profiles.
     let locked = store
-        .setting(crate::state::ADDONS_LOCKED)
+        .setting(keys::ADDONS_LOCKED)
         .map_err(err)?
         .is_some_and(|v| v == "1");
     if locked && !is_owner && *state.profile.lock().unwrap() != id {
@@ -83,7 +84,7 @@ pub fn profile_delete(state: Shared<'_>, id: i64) -> CmdResult<()> {
     if *active == id {
         *active = store.profiles().map_err(err)?[0].id;
         store
-            .set_setting("active_profile", &active.to_string())
+            .set_setting(keys::ACTIVE_PROFILE, &active.to_string())
             .map_err(err)?;
     }
     Ok(())
@@ -96,7 +97,7 @@ pub fn profile_switch(state: Shared<'_>, id: i64) -> CmdResult<()> {
         return Err("profile not found".into());
     }
     store
-        .set_setting("active_profile", &id.to_string())
+        .set_setting(keys::ACTIVE_PROFILE, &id.to_string())
         .map_err(err)?;
     *state.profile.lock().unwrap() = id;
     Ok(())

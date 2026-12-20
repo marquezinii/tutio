@@ -105,11 +105,7 @@ pub struct AddonRow {
     pub deleted: bool,
 }
 
-/// Settings under this prefix belong to the account and sync; all others stay on the device.
-pub const ACCOUNT_PREFIX: &str = "account.";
-
-/// The profile (uid) that manages the family's add-ons, synced so every device agrees.
-pub const OWNER_KEY: &str = "account.owner";
+pub use crate::keys::{ACCOUNT_PREFIX, OWNER as OWNER_KEY};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SettingRow {

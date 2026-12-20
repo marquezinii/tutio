@@ -5,6 +5,7 @@ use rusqlite::params;
 
 use super::ProfileRow;
 use crate::error::Result;
+use crate::keys;
 use crate::store::Store;
 impl Store {
     /// Mark everything as changed so a freshly signed-in device uploads its whole state.
@@ -22,8 +23,8 @@ impl Store {
         }
         self.conn.execute(
             "UPDATE settings SET dirty = 1, updated_at = MAX(updated_at, 1)
-             WHERE key LIKE 'account.%'",
-            [],
+             WHERE key LIKE ?1 || '%'",
+            [keys::ACCOUNT_PREFIX],
         )?;
         Ok(())
     }
@@ -56,10 +57,20 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch(
             "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
-             DELETE FROM tombstones; DELETE FROM profiles;
-             DELETE FROM settings WHERE key LIKE 'sync.cursor.%' OR key LIKE 'sync.pending_addons.%'
-               OR key LIKE 'sync.joined.%' OR key LIKE 'account.%'
-               OR key LIKE 'subs.choice.%' OR key = 'active_profile';",
+             DELETE FROM tombstones; DELETE FROM profiles;",
+        )?;
+        tx.execute(
+            "DELETE FROM settings WHERE key LIKE ?1 || '%' OR key LIKE ?2 || '%'
+               OR key LIKE ?3 || '%' OR key LIKE ?4 || '%'
+               OR key LIKE ?5 || '%' OR key = ?6",
+            [
+                keys::CURSOR_PREFIX,
+                keys::PENDING_ADDONS_PREFIX,
+                keys::JOINED_PREFIX,
+                keys::ACCOUNT_PREFIX,
+                keys::SUBS_CHOICE_PREFIX,
+                keys::ACTIVE_PROFILE,
+            ],
         )?;
         tx.execute(
             "INSERT INTO profiles (id, name, color, position, created_at, updated_at)

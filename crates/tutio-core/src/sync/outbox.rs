@@ -317,10 +317,10 @@ impl Store {
             }
         }
         let mut stmt = self.conn.prepare(
-            "SELECT key, value, updated_at FROM settings WHERE dirty = 1 AND key LIKE 'account.%'",
+            "SELECT key, value, updated_at FROM settings WHERE dirty = 1 AND key LIKE ?1 || '%'",
         )?;
         out.settings = stmt
-            .query_map([], |r| {
+            .query_map([crate::keys::ACCOUNT_PREFIX], |r| {
                 Ok(SettingRow {
                     key: r.get(0)?,
                     value: r.get(1)?,

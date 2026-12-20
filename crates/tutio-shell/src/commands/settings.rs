@@ -2,12 +2,13 @@
 
 use super::{CmdResult, err};
 use crate::state::Shared;
+use tutio_core::keys;
 // ---- settings -------------------------------------------------------------------
 
 /// The session token, the sync server and the active profile have their own commands with their
 /// own rules (sign out first, switch profiles): the page never reads or writes them as settings.
 fn page_may_use_setting(key: &str) -> bool {
-    !tutio_core::store::is_device_secret(key)
+    !keys::is_device_secret(key)
 }
 
 #[tauri::command]
@@ -24,7 +25,7 @@ pub fn setting_set(state: Shared<'_>, key: String, value: String) -> CmdResult<(
         return Err("not_allowed".into());
     }
     // Account-wide choices (synced to the whole family) belong to the owner profile.
-    if key.starts_with(tutio_core::sync::ACCOUNT_PREFIX) && !state.is_owner_profile() {
+    if keys::is_account(&key) && !state.is_owner_profile() {
         return Err("owner_only".into());
     }
     state

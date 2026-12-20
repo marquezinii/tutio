@@ -18,7 +18,7 @@ impl Store {
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         // Only `account.*` keys travel to the cloud; the rest is per device.
-        let account = key.starts_with(crate::sync::ACCOUNT_PREFIX);
+        let account = crate::keys::is_account(key);
         self.conn.execute(
             "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value,

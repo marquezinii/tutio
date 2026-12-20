@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::RwLock;
 use tutio_core::store::DEFAULT_PROFILE;
-use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store};
+use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store, keys};
 use tutio_stream::StreamEngine;
 
 use crate::player::{NewPlayer, SharedPlayer};
@@ -57,7 +57,7 @@ pub struct AppState {
 pub type Shared<'a> = tauri::State<'a, AppState>;
 
 /// Synced account setting: only the owner profile may change addons.
-pub const ADDONS_LOCKED: &str = "account.addons_locked";
+pub use tutio_core::keys::ADDONS_LOCKED;
 
 /// Last sync outcome, shown in Settings.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -131,8 +131,16 @@ pub fn tmdb_token() -> Option<String> {
 /// set but incomplete or unsafe leaves sync unavailable: it never falls back to the official
 /// server, which would take a password typed for another one.
 pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
-    let url = store.setting("sync.url").ok().flatten().unwrap_or_default();
-    let key = store.setting("sync.key").ok().flatten().unwrap_or_default();
+    let url = store
+        .setting(keys::SYNC_URL)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let key = store
+        .setting(keys::SYNC_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     let (url, key) = if url.trim().is_empty() {
         // CI always defines these; they are empty until the official backend exists.
         (
@@ -164,7 +172,7 @@ impl AppState {
         let addons = store.addons()?;
         let profiles = store.profiles()?;
         let profile = store
-            .setting("active_profile")?
+            .setting(keys::ACTIVE_PROFILE)?
             .and_then(|v| v.parse::<i64>().ok())
             .filter(|id| profiles.iter().any(|p| p.id == *id))
             .or_else(|| profiles.first().map(|p| p.id))
@@ -172,7 +180,7 @@ impl AppState {
 
         let cloud = cloud_config(&store);
         let session = store
-            .setting("sync.session")?
+            .setting(keys::SYNC_SESSION)?
             .and_then(|v| serde_json::from_str::<tutio_core::sync::Session>(&v).ok());
 
         let client = AddonClient::default();
@@ -277,7 +285,7 @@ impl AppState {
             return false;
         };
         *active = first.id;
-        let _ = st.set_setting("active_profile", &first.id.to_string());
+        let _ = st.set_setting(keys::ACTIVE_PROFILE, &first.id.to_string());
         true
     }
 
