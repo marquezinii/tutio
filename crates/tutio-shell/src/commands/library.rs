@@ -1,19 +1,34 @@
 //! The active profile's library, playback positions and seen marks.
 
-use tutio_core::store::{LibraryItem, Progress, SeenMark};
+use tutio_core::store::{CustomList, LibraryItem, Progress, SeenMark};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
+use crate::tmdb_gate::TitleRef;
 
+/// A title of the profile's history, as the kids filter asks about it.
+fn title_ref(kind: &str, id: &str) -> TitleRef {
+    TitleRef {
+        kind: kind.to_owned(),
+        id: id.to_owned(),
+        tmdb_id: None,
+    }
+}
+
+/// A kids profile sees only what is rated for children here too (R-PROF-10): history from
+/// before the profile was marked.
 #[tauri::command]
-pub fn continue_watching(state: Shared<'_>) -> CmdResult<Vec<Progress>> {
+pub async fn continue_watching(state: Shared<'_>) -> CmdResult<Vec<Progress>> {
     let p = state.profile();
-    state
+    let list = state
         .store
         .lock()
         .unwrap()
         .continue_watching(p, tutio_core::Store::CONTINUE_WATCHING_CARDS)
-        .map_err(err)
+        .map_err(err)?;
+    Ok(state
+        .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+        .await)
 }
 
 #[tauri::command]
@@ -56,9 +71,12 @@ pub fn progress_remove(state: Shared<'_>, meta_id: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn library_list(state: Shared<'_>) -> CmdResult<Vec<LibraryItem>> {
+pub async fn library_list(state: Shared<'_>) -> CmdResult<Vec<LibraryItem>> {
     let p = state.profile();
-    state.store.lock().unwrap().library(p).map_err(err)
+    let list = state.store.lock().unwrap().library(p).map_err(err)?;
+    Ok(state
+        .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+        .await)
 }
 
 #[tauri::command]
@@ -86,6 +104,109 @@ pub fn library_remove(state: Shared<'_>, meta_id: String) -> CmdResult<()> {
         .lock()
         .unwrap()
         .remove_from_library(p, &meta_id)
+        .map_err(err)
+}
+
+/// The profile's own lists (R-LIB-8).
+#[tauri::command]
+pub fn lists_list(state: Shared<'_>) -> CmdResult<Vec<CustomList>> {
+    let p = state.profile();
+    state.store.lock().unwrap().lists(p).map_err(err)
+}
+
+#[tauri::command]
+pub fn list_create(state: Shared<'_>, name: String) -> CmdResult<CustomList> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .create_list(p, &name)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn list_rename(state: Shared<'_>, uid: String, name: String) -> CmdResult<()> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .rename_list(p, &uid, &name)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn list_delete(state: Shared<'_>, uid: String) -> CmdResult<()> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .delete_list(p, &uid)
+        .map_err(err)
+}
+
+/// A list's titles; a kids profile sees only those rated for children (R-PROF-10).
+#[tauri::command]
+pub async fn list_items(state: Shared<'_>, uid: String) -> CmdResult<Vec<LibraryItem>> {
+    let p = state.profile();
+    let list = state
+        .store
+        .lock()
+        .unwrap()
+        .list_items(p, &uid)
+        .map_err(err)?;
+    Ok(state
+        .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+        .await)
+}
+
+/// The uids of the lists holding title `meta_id`.
+#[tauri::command]
+pub fn lists_with(state: Shared<'_>, meta_id: String) -> CmdResult<Vec<String>> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .lists_with(p, &meta_id)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn list_add(
+    state: Shared<'_>,
+    uid: String,
+    meta_id: String,
+    meta_type: String,
+    name: String,
+    poster: Option<String>,
+) -> CmdResult<()> {
+    let p = state.profile();
+    let item = LibraryItem {
+        meta_id,
+        meta_type,
+        name,
+        poster,
+        added_at: 0,
+    };
+    state
+        .store
+        .lock()
+        .unwrap()
+        .add_to_list(p, &uid, &item)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn list_remove(state: Shared<'_>, uid: String, meta_id: String) -> CmdResult<()> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .remove_from_list(p, &uid, &meta_id)
         .map_err(err)
 }
 

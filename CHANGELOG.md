@@ -111,6 +111,15 @@ release is published; each GitHub release also lists every commit.
   film; live channels that fall behind jump back to live.
 
 ### Your data
+- A profile can have a PIN, set on your account's page at tutio.online (Settings › Profiles
+  has the link). Choosing that profile then asks for it, and five wrong tries in a row pause
+  it for a moment. It keeps the kids out of your profile on a shared TV; it isn't a password.
+- Lists of your own: make up to 25 per profile ("Weekend films", "For the kids") from the
+  Lists button on a title's page, and find them in the Library. They sync like the library
+  and travel in backups.
+- Kids profiles, also set on your account's page: they show only titles rated for children
+  where you live (by TMDB's age ratings; a title without one stays hidden), can't change
+  add-ons, profiles or the account, and leaving one asks the main profile's PIN.
 - Updating never loses your library, progress or settings: the local database is copied before
   each upgrade, and settings are only saved once they were read.
 - Sync: when the server asks you to sign in again, nothing is erased; signing out always keeps a
@@ -175,6 +184,9 @@ release is published; each GitHub release also lists every commit.
   (Windows or Android) and nothing else: no address, device or account.
 
 ### Settings
+- Signing in can take a code by email instead of the password, so a family member's device
+  joins without anyone typing the password there; signed in, Settings › Account and sync
+  shows how to add such a device (nothing secret on screen).
 - Settings › About has "Report by email", for people without a GitHub account. The message
   carries only Tutio's version and your system's name and version.
 - Settings › About has "Support Tutio", for anyone who wants to chip in. Tutio stays free:

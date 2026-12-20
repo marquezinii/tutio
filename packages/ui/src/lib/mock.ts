@@ -53,6 +53,7 @@ const loadAddons = () =>
   ]));
 
 const library = new Map<string, LibraryItem>();
+let lists: { uid: string; name: string; position: number; items: Map<string, LibraryItem> }[] = [];
 const watched = new Set<string>();
 const settings = new Map<string, string>();
 // `?fresh` in the first address: a real first launch, with only the profile the database seeds
@@ -63,11 +64,20 @@ let profiles: Profile[] = fresh
   : [
       { id: 1, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0 },
       { id: 2, uid: "b", name: "Ana", color: "#C88CB4", avatar: "a14", position: 1 },
-      { id: 3, uid: "c", name: "Clarissa", color: "#D4A65A", avatar: "a29", position: 2 },
+      // Locked: its PIN is 1234 (set on the account's web page in the real app).
+      { id: 3, uid: "c", name: "Clarissa", color: "#D4A65A", avatar: "a29", position: 2, locked: true },
       { id: 4, uid: "d", name: "Nilson", color: "#6FB7B7", avatar: null, position: 3 },
+      // A kids profile (marked on the account's web page in the real app).
+      { id: 5, uid: "e", name: "Bia", color: "#9B8CD4", avatar: null, position: 4, kids: true },
     ];
 let active = 1;
+let wrongPins = 0;
+let pinPausedUntil = 0;
 const progress = new Map<string, Progress>();
+
+const isKids = () => !!profiles.find((p) => p.id === active)?.kids;
+/** The mock's stand-in for TMDB's ratings: a kids profile sees animation and family titles. */
+const forKids = (m: MetaPreview) => !isKids() || (m.genres ?? []).some((g) => g === "Animation" || g === "Family");
 
 function board(list: Addon[]): CatalogRef[] {
   return list.flatMap((a) =>
@@ -146,7 +156,13 @@ const handlers: Handlers = {
     const parts = [genre ? `genre=${encodeURIComponent(genre)}` : "", skip ? `skip=${skip}` : ""].filter(Boolean);
     const extra = parts.length ? `/${parts.join("&")}` : "";
     const r = await get<{ metas: MetaPreview[] }>(`${base(transportUrl)}/catalog/${kind}/${id}${extra}.json`);
-    return r.metas.map(normalize);
+    return r.metas.map(normalize).filter(forKids);
+  },
+  catalog_page: async ({ transportUrl, kind, id, skip, genre }) => {
+    const parts = [genre ? `genre=${encodeURIComponent(genre)}` : "", skip ? `skip=${skip}` : ""].filter(Boolean);
+    const extra = parts.length ? `/${parts.join("&")}` : "";
+    const r = await get<{ metas: MetaPreview[] }>(`${base(transportUrl)}/catalog/${kind}/${id}${extra}.json`);
+    return { items: r.metas.map(normalize).filter(forKids), sent: r.metas.length };
   },
   meta: async ({ kind, id }) => {
     const r = await get<{ meta: MetaPreview & { videos?: unknown[] } }>(`${base(CINEMETA)}/meta/${kind}/${encodeURIComponent(id)}.json`);
@@ -231,13 +247,14 @@ const handlers: Handlers = {
         const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top/search=${q}.json`).catch(() => ({ metas: [] }));
         return {
           catalog: { transportUrl: CINEMETA, addonName: "Cinemeta", type, id: "top", name: "Busca" },
-          result: { addonId: "cinemeta", addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize) },
+          result: { addonId: "cinemeta", addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize).filter(forKids) },
         };
       }),
     );
   },
   profiles_list: () => ({ profiles, active }),
   profile_create: ({ name, color, avatar }) => {
+    if (isKids()) throw new Error("kids_profile");
     const p = { id: Date.now(), uid: String(Date.now()), name, color, avatar, position: profiles.length };
     profiles = [...profiles, p];
     return p;
@@ -248,7 +265,21 @@ const handlers: Handlers = {
   profile_delete: ({ id }) => {
     profiles = profiles.filter((p) => p.id !== id);
   },
-  profile_switch: ({ id }) => {
+  // The backend's PIN rule, short: 1234 opens the locked profile, five wrong ones pause it.
+  kids_status: () => ({ kids: isKids(), blocked: null }),
+  profile_switch: ({ id, pin }) => {
+    if (profiles.find((p) => p.id === id)?.locked) {
+      if (Date.now() < pinPausedUntil) throw new Error(`pin_wait:${Math.ceil((pinPausedUntil - Date.now()) / 1000)}`);
+      if (!pin) throw new Error("pin_required");
+      if (pin !== "1234") {
+        if (++wrongPins % 5 === 0) {
+          pinPausedUntil = Date.now() + 30_000;
+          throw new Error("pin_wait:30");
+        }
+        throw new Error("pin_wrong");
+      }
+      wrongPins = 0;
+    }
     active = id;
   },
   continue_watching: () => [...progress.values()],
@@ -266,6 +297,35 @@ const handlers: Handlers = {
   library_remove: ({ metaId }) => {
     library.delete(metaId);
   },
+  // The backend's list rules, short (crates/tutio-core/src/store/lists.rs).
+  lists_list: () => lists.map((l) => ({ uid: l.uid, name: l.name, position: l.position, items: l.items.size })),
+  list_create: ({ name }) => {
+    const clean = name.trim().slice(0, 40);
+    if (!clean) throw new Error("list_name_empty");
+    if (lists.length >= 25) throw new Error("list_limit");
+    const l = { uid: `l${Date.now()}${lists.length}`, name: clean, position: lists.length, items: new Map<string, LibraryItem>() };
+    lists.push(l);
+    return { uid: l.uid, name: l.name, position: l.position, items: 0 };
+  },
+  list_rename: ({ uid, name }) => {
+    const l = lists.find((x) => x.uid === uid);
+    if (!l) throw new Error("list_not_found");
+    if (!name.trim()) throw new Error("list_name_empty");
+    l.name = name.trim().slice(0, 40);
+  },
+  list_delete: ({ uid }) => {
+    lists = lists.filter((x) => x.uid !== uid);
+  },
+  list_items: ({ uid }) => [...(lists.find((x) => x.uid === uid)?.items.values() ?? [])].reverse(),
+  lists_with: ({ metaId }) => lists.filter((l) => l.items.has(metaId)).map((l) => l.uid),
+  list_add: ({ uid, metaId, metaType, name, poster }) => {
+    const l = lists.find((x) => x.uid === uid);
+    if (!l) throw new Error("list_not_found");
+    l.items.set(metaId, { metaId, metaType, name, poster, addedAt: Date.now() });
+  },
+  list_remove: ({ uid, metaId }) => {
+    lists.find((x) => x.uid === uid)?.items.delete(metaId);
+  },
   watched_for: ({ metaId }) => [...watched].filter((w) => w === metaId || w.startsWith(`${metaId}:`)),
   watched_set: ({ items, seen }) => {
     for (const it of items) {
@@ -275,6 +335,8 @@ const handlers: Handlers = {
   },
   setting_get: ({ key }) => settings.get(key) ?? null,
   setting_set: ({ key, value }) => {
+    // The backend's rule, short: a kids profile keeps the language (R-PROF-10).
+    if (isKids() && key === "language" && settings.has(key) && settings.get(key) !== value) throw new Error("kids_profile");
     settings.set(key, value);
   },
   import_origins: () => ({
@@ -313,6 +375,11 @@ const handlers: Handlers = {
     return signIn(email);
   },
   sync_sign_in: ({ email }) => signIn(email),
+  sync_request_code: () => {},
+  sync_sign_in_code: ({ email, code }) => {
+    checkCode(code);
+    return signIn(email);
+  },
   sync_sign_out: () => {
     settings.delete("mock.email");
   },

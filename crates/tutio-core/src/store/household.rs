@@ -20,8 +20,9 @@ pub const PROFILE_COLOR: &str = "#8CA0C8";
 /// the same profile everywhere, ties included.
 pub(crate) const PROFILE_ORDER: &str = "position, uid";
 
-/// The tables holding one profile's own data: its library, progress and seen marks.
-pub(crate) const PER_PROFILE_TABLES: [&str; 3] = ["library", "progress", "watched"];
+/// The tables holding one profile's own data: its library, progress, seen marks and lists.
+pub(crate) const PER_PROFILE_TABLES: [&str; 5] =
+    ["library", "progress", "watched", "lists", "list_items"];
 
 /// A profile name as stored: trimmed, not empty, at most [`MAX_PROFILE_NAME`] characters.
 pub fn profile_name(raw: &str) -> Result<String> {
@@ -87,21 +88,85 @@ impl Store {
         Ok(self.setting(keys::FAMILY_LOCK)?.is_some_and(|v| v == "1"))
     }
 
-    /// Whether `active` may install, remove, switch or reorder add-ons (R-ADD-4).
+    /// Whether `id` is a kids profile (R-PROF-10), as the account marks it. Never the main
+    /// profile, which speaks for the household: a mark on it is not followed.
+    pub fn is_kids(&self, id: i64) -> Result<bool> {
+        let marked: bool = self
+            .conn
+            .query_row("SELECT kids FROM profiles WHERE id = ?1", [id], |r| {
+                r.get::<_, i64>(0)
+            })
+            .optional()?
+            .is_some_and(|k| k != 0);
+        Ok(marked && !self.is_main_profile(id)?)
+    }
+
+    /// Whose PIN must be typed to go from `active` to `target` (R-PROF-9, R-PROF-10): the
+    /// target's own when it has one; leaving a kids profile for one that isn't, the main
+    /// profile's when the target has none (so a child can't walk into an open profile); else
+    /// nobody's. With no PIN anywhere a kids profile is left freely.
+    pub fn pin_guard(&self, active: i64, target: i64) -> Result<Option<i64>> {
+        if self.profile_pin(target)?.is_some() {
+            return Ok(Some(target));
+        }
+        if active != target && self.is_kids(active)? && !self.is_kids(target)? {
+            let main = self.main_profile_id()?;
+            if let Some(main) = main
+                && self.profile_pin(main)?.is_some()
+            {
+                return Ok(Some(main));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether `active` may save setting `key` as `value`. A kids profile may not change what
+    /// decides its titles (R-PROF-10): the app language (whose country rates them; the very
+    /// first one, before any is saved, is still written) nor "Titles and posters in your
+    /// language", without which nothing is rated. Its other preferences stay its own.
+    pub fn may_set_setting(&self, active: i64, key: &str, value: &str) -> Result<bool> {
+        if !self.is_kids(active)? {
+            return Ok(true);
+        }
+        let saved = self.setting(key)?;
+        Ok(match key {
+            keys::LANGUAGE => saved.is_none() || saved.as_deref() == Some(value),
+            keys::UI => {
+                crate::kids::tmdb_switch_on(saved.as_deref())
+                    == crate::kids::tmdb_switch_on(Some(value))
+            }
+            _ => true,
+        })
+    }
+
+    /// Whether `active` may change what this device holds beyond its own viewing: create
+    /// profiles, import, restore a backup, sign out or point sync elsewhere. Not a kids
+    /// profile (R-PROF-10): each of those would leave it a way out of its limits.
+    pub fn may_manage_device(&self, active: i64) -> Result<bool> {
+        Ok(!self.is_kids(active)?)
+    }
+
+    /// Whether `active` may install, remove, switch or reorder add-ons (R-ADD-4). Never a
+    /// kids profile (R-PROF-10).
     pub fn may_change_addons(&self, active: i64) -> Result<bool> {
-        Ok(!self.family_locked()? || self.is_main_profile(active)?)
+        Ok(!self.is_kids(active)? && (!self.family_locked()? || self.is_main_profile(active)?))
     }
 
     /// Whether `active` may rename or restyle `target`: the main profile is edited only by
-    /// itself; anyone edits the others (R-PROF-6).
+    /// itself; anyone edits the others (R-PROF-6); a kids profile edits none (R-PROF-10).
     pub fn may_edit_profile(&self, active: i64, target: i64) -> Result<bool> {
-        Ok(self.is_main_profile(active)? || !self.is_main_profile(target)?)
+        Ok(!self.is_kids(active)?
+            && (self.is_main_profile(active)? || !self.is_main_profile(target)?))
     }
 
     /// Whether `active` may delete `target`: never the main profile; with the family lock on,
-    /// only the main profile deletes someone else's (R-PROF-3, R-PROF-6). The errors are the
-    /// codes the interface translates.
+    /// only the main profile deletes someone else's (R-PROF-3, R-PROF-6); a kids profile
+    /// deletes none, not even its own (R-PROF-10). The errors are the codes the interface
+    /// translates.
     pub fn check_profile_delete(&self, active: i64, target: i64) -> Result<()> {
+        if self.is_kids(active)? {
+            return Err(Error::Invalid("kids_profile".into()));
+        }
         if self.main_profile_id()? == Some(target) {
             return Err(Error::Invalid("main_profile".into()));
         }
@@ -198,6 +263,107 @@ mod tests {
 
         assert!(s.may_manage_account(P).unwrap());
         assert!(!s.may_manage_account(kid).unwrap());
+    }
+
+    /// A kids profile (marked on the account's page) keeps to watching: no add-ons, no other
+    /// profiles, nothing that would undo its limits. The mark is never followed on the main
+    /// profile, which must always be able to manage the household.
+    #[test]
+    fn a_kids_profile_keeps_to_watching() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", PROFILE_COLOR, None).unwrap().id;
+        let other = s.create_profile("Other", PROFILE_COLOR, None).unwrap().id;
+        assert!(s.may_manage_device(kid).unwrap());
+        s.set_account_kids(kid, true).unwrap();
+        assert!(s.is_kids(kid).unwrap());
+        assert!(!s.may_manage_device(kid).unwrap());
+        assert!(
+            !s.may_change_addons(kid).unwrap(),
+            "unlocked, still not a kid"
+        );
+        assert!(!s.may_edit_profile(kid, kid).unwrap());
+        assert!(!s.may_edit_profile(kid, other).unwrap());
+        assert!(s.check_profile_delete(kid, kid).is_err());
+        assert!(s.check_profile_delete(kid, other).is_err());
+        assert!(!s.may_manage_account(kid).unwrap());
+        // Others still manage the kid's profile.
+        assert!(s.may_edit_profile(P, kid).unwrap());
+        assert!(s.check_profile_delete(other, kid).is_ok());
+
+        s.set_account_kids(P, true).unwrap();
+        assert!(
+            !s.is_kids(P).unwrap(),
+            "the main profile is never a kids profile"
+        );
+        assert!(s.may_change_addons(P).unwrap() && s.may_manage_account(P).unwrap());
+        let listed = s.profiles().unwrap();
+        assert!(!listed.iter().find(|p| p.id == P).unwrap().kids);
+        assert!(listed.iter().find(|p| p.id == kid).unwrap().kids);
+    }
+
+    /// A kids profile can't change the language or the TMDB switch, which decide its titles.
+    #[test]
+    fn a_kids_profile_keeps_the_language_and_the_tmdb_switch() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", PROFILE_COLOR, None).unwrap().id;
+        s.set_account_kids(kid, true).unwrap();
+        // Before any language is saved, the first one is written.
+        assert!(s.may_set_setting(kid, keys::LANGUAGE, "pt-BR").unwrap());
+        s.set_setting(keys::LANGUAGE, "pt-BR").unwrap();
+        assert!(!s.may_set_setting(kid, keys::LANGUAGE, "en").unwrap());
+        assert!(s.may_set_setting(kid, keys::LANGUAGE, "pt-BR").unwrap());
+        assert!(s.may_set_setting(P, keys::LANGUAGE, "en").unwrap());
+        // The look is its own; the TMDB switch isn't, either way.
+        assert!(
+            s.may_set_setting(kid, keys::UI, r#"{"posterSize":"large"}"#)
+                .unwrap()
+        );
+        assert!(
+            !s.may_set_setting(kid, keys::UI, r#"{"localizedArt":false}"#)
+                .unwrap()
+        );
+        s.set_setting(keys::UI, r#"{"localizedArt":false}"#)
+            .unwrap();
+        assert!(
+            !s.may_set_setting(kid, keys::UI, r#"{"localizedArt":true}"#)
+                .unwrap()
+        );
+        assert!(
+            s.may_set_setting(
+                kid,
+                keys::UI,
+                r#"{"localizedArt":false,"posterSize":"small"}"#
+            )
+            .unwrap()
+        );
+        assert!(s.may_set_setting(kid, "player", "{}").unwrap());
+    }
+
+    /// Leaving a kids profile takes the main profile's PIN when the profile chosen has none of
+    /// its own; another kids profile is free to choose.
+    #[test]
+    fn leaving_a_kids_profile_takes_a_pin() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", PROFILE_COLOR, None).unwrap().id;
+        let kid2 = s.create_profile("Kid 2", PROFILE_COLOR, None).unwrap().id;
+        let open = s.create_profile("Open", PROFILE_COLOR, None).unwrap().id;
+        let locked = s.create_profile("Locked", PROFILE_COLOR, None).unwrap().id;
+        let hash = crate::store::hash_pin("1234", &[7; 16], 1000);
+        s.set_account_pin(locked, Some(&hash)).unwrap();
+        s.set_account_kids(kid, true).unwrap();
+        s.set_account_kids(kid2, true).unwrap();
+        // No PIN on the main profile: nothing guards the way out.
+        assert_eq!(s.pin_guard(kid, open).unwrap(), None);
+        assert_eq!(s.pin_guard(kid, locked).unwrap(), Some(locked));
+        s.set_account_pin(P, Some(&hash)).unwrap();
+        assert_eq!(s.pin_guard(kid, open).unwrap(), Some(P));
+        assert_eq!(s.pin_guard(kid, P).unwrap(), Some(P));
+        assert_eq!(s.pin_guard(kid, locked).unwrap(), Some(locked));
+        assert_eq!(s.pin_guard(kid, kid2).unwrap(), None);
+        assert_eq!(s.pin_guard(kid, kid).unwrap(), None);
+        // Anyone else: only the target's own PIN.
+        assert_eq!(s.pin_guard(open, kid).unwrap(), None);
+        assert_eq!(s.pin_guard(P, open).unwrap(), None);
     }
 
     /// The store itself refuses to delete the main profile, whoever calls it.

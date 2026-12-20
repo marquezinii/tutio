@@ -9,8 +9,10 @@ mod cache;
 mod followed;
 mod household;
 mod library;
+mod lists;
 mod migrations;
 mod model;
+mod pin;
 mod profiles;
 mod progress;
 mod settings;
@@ -19,9 +21,14 @@ mod watched;
 pub use followed::{EPISODIC, FollowedSeries};
 pub use household::{MAX_PROFILE_NAME, PROFILE_COLOR, profile_name, same_profile_name};
 pub(crate) use household::{PER_PROFILE_TABLES, PROFILE_ORDER};
+pub use lists::{MAX_LIST_ITEMS, MAX_LIST_NAME, MAX_LISTS, list_name};
+pub(crate) use lists::{is_list_uid, item_key};
 pub use model::{
-    AddonEntry, BACKUP_FORMAT, Backup, FINISHED_AT, LibraryItem, MergeCounts, Profile, ProfileData,
-    Progress, SeenMark,
+    AddonEntry, BACKUP_FORMAT, Backup, CustomList, FINISHED_AT, LibraryItem, ListData, MergeCounts,
+    Profile, ProfileData, Progress, SeenMark,
+};
+pub use pin::{
+    PIN_ITERATIONS, PIN_TRIES, PinRefusal, PinTries, hash_pin, is_pin, is_pin_hash, verify_pin,
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -78,6 +85,14 @@ impl Store {
             )?,
             "watched" => self.date_of(
                 "SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?2",
+                params![profile, key],
+            )?,
+            "list" => self.date_of(
+                "SELECT updated_at FROM lists WHERE profile_id = ?1 AND uid = ?2",
+                params![profile, key],
+            )?,
+            "list_item" => self.date_of(
+                "SELECT updated_at FROM list_items WHERE profile_id = ?1 AND list_uid || '|' || meta_id = ?2",
                 params![profile, key],
             )?,
             _ => None,

@@ -52,6 +52,9 @@ pub struct AppState {
     cache_dir: PathBuf,
     /// Automatic mode's links gathered lately (the next episode's, prefetched).
     pub sources: Arc<crate::sources_cache::SourceCache>,
+    /// Held while a PIN is checked, so two tries at once can't both count from the same
+    /// record (the record itself is in the store: `tutio_core::store::PinTries`).
+    pub pin_turn: Mutex<()>,
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;
@@ -196,6 +199,7 @@ impl AppState {
             player_building: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             sources: Default::default(),
+            pin_turn: Default::default(),
             new_player,
         };
         state.offer_default_addons(app);
@@ -298,6 +302,18 @@ impl AppState {
         let active = *self.profile.lock().unwrap();
         let st = self.store.lock().unwrap();
         st.is_main_profile(active).unwrap_or(true)
+    }
+
+    /// Importing, restoring a backup, signing out and pointing sync elsewhere are not for a
+    /// kids profile (`Store::may_manage_device`, R-PROF-10).
+    pub fn check_manage_device(&self) -> Result<(), String> {
+        let active = *self.profile.lock().unwrap();
+        let may = self.store.lock().unwrap().may_manage_device(active);
+        if may.unwrap_or(true) {
+            Ok(())
+        } else {
+            Err("kids_profile".into())
+        }
     }
 
     /// Add-ons are shared by every profile. With the family lock on, the other profiles use
@@ -508,6 +524,7 @@ impl AppState {
             player_building: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
+            pin_turn: Default::default(),
             new_player: Box::new(|_| anyhow::bail!("no player in tests")),
         }
     }

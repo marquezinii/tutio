@@ -11,31 +11,19 @@
 use std::time::Instant;
 
 use futures::StreamExt;
-use serde::Deserialize;
 use tutio_core::Store;
 use tutio_core::tmdb::{self, Lang, Localized, Tmdb, Trailers};
 
 use super::CmdResult;
 use crate::state::{AppState, Shared};
-use crate::tmdb_gate::PARALLEL;
+use crate::tmdb_gate::{PARALLEL, known_id, resolve_id, tally};
 
 /// Answers are kept a month (the cache's own limit): official titles and art rarely change.
 const MAX_AGE: i64 = 30 * 24 * 3600;
 /// Trailers are kept a week: new ones (a dubbed one, the final trailer) arrive around a premiere.
 const TRAILERS_MAX_AGE: i64 = 7 * 24 * 3600;
-/// How long "TMDB doesn't know this IMDb id" is believed: new releases get their IMDb link on
-/// TMDB days after they show up in catalogs.
-pub(super) const UNKNOWN_MAX_AGE: i64 = 2 * 24 * 3600;
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalizeItem {
-    pub(super) kind: String,
-    pub(super) id: String,
-    /// TMDB's id when the add-on sent it (Cinemeta's `moviedb_id`).
-    #[serde(default)]
-    tmdb_id: Option<String>,
-}
+pub use crate::tmdb_gate::TitleRef as LocalizeItem;
 
 /// The build has a TMDB token: Settings offers the switch only then.
 #[tauri::command]
@@ -97,62 +85,9 @@ fn answer_key(locale: &str, kind: &str, id: u64) -> Option<String> {
     Some(format!("tmdb|{locale}|{}|{id}", tmdb::media(kind)?))
 }
 
-fn id_key(item: &LocalizeItem) -> String {
-    format!("tmdbid|{}|{}", item.kind, item.id)
-}
-
 fn cached_answer(store: &Store, locale: &str, kind: &str, id: u64) -> Option<Localized> {
     let (json, age) = store.cache_get(&answer_key(locale, kind, id)?).ok()??;
     (age <= MAX_AGE).then(|| serde_json::from_str(&json).ok())?
-}
-
-/// TMDB's id for an item without asking the network: sent along, `tmdb:123`, or found before
-/// (kept, it never changes; `0` remembers for a while that TMDB doesn't know the title).
-/// `Some(None)`: no TMDB title; `None`: needs a lookup. An id of 0 is no id (TMDB starts at 1).
-fn known_id(store: &Store, item: &LocalizeItem) -> Option<Option<u64>> {
-    if tmdb::media(&item.kind).is_none() {
-        return Some(None);
-    }
-    let sent = item.tmdb_id.as_deref().and_then(|s| s.trim().parse().ok());
-    if let Some(id) = sent.filter(|&id: &u64| id != 0) {
-        return Some(Some(id));
-    }
-    if let Some(rest) = item.id.strip_prefix("tmdb:") {
-        let id = rest.split(':').next().and_then(|n| n.parse().ok());
-        return Some(id.filter(|&id: &u64| id != 0));
-    }
-    let (v, age) = store.cache_get(&id_key(item)).ok()??;
-    id_from_cache(&v, age)
-}
-
-/// A remembered lookup: the id, or `0` for "TMDB doesn't know it" while that is recent enough
-/// to believe.
-fn id_from_cache(value: &str, age: i64) -> Option<Option<u64>> {
-    match value.parse::<u64>().ok()? {
-        0 if age > UNKNOWN_MAX_AGE => None,
-        0 => Some(None),
-        id => Some(Some(id)),
-    }
-}
-
-/// Counts a TMDB answer: failures in a row make it rest (`Breaker`). Only the service
-/// failing counts (network, refused token, rate limit, server errors). An id TMDB doesn't have
-/// (404, 422: an add-on may send a wrong one) is that title's answer, "nothing in this
-/// language", so one add-on can't switch the feature off for everybody's cards.
-pub(super) fn tally<T: Default>(state: &AppState, r: tutio_core::Result<T>) -> Option<T> {
-    match r {
-        Ok(v) => {
-            state.tmdb_breaker.lock().unwrap().succeeded();
-            Some(v)
-        }
-        Err(tutio_core::Error::Status(_, 404 | 422)) => Some(T::default()),
-        Err(e) => {
-            if state.tmdb_breaker.lock().unwrap().failed(Instant::now()) {
-                tracing::warn!(error = %e, "TMDB keeps failing: titles stay as the add-ons send them for a while");
-            }
-            None
-        }
-    }
 }
 
 async fn ask(
@@ -182,28 +117,6 @@ async fn ask(
         let _ = state.store.lock().unwrap().cache_put(&key, &json);
     }
     Some(answer)
-}
-
-/// TMDB's id for an item: known here, or looked up (and remembered). `None`: TMDB couldn't be
-/// asked; `Some(None)`: TMDB doesn't know the title.
-pub(super) async fn resolve_id(
-    state: &AppState,
-    tmdb: &Tmdb,
-    item: &LocalizeItem,
-) -> Option<Option<u64>> {
-    let known = known_id(&state.store.lock().unwrap(), item);
-    match known {
-        Some(id) => Some(id),
-        None => {
-            let found = tally(state, tmdb.find(&item.kind, &item.id).await)?;
-            let _ = state
-                .store
-                .lock()
-                .unwrap()
-                .cache_put(&id_key(item), &found.unwrap_or(0).to_string());
-            Some(found)
-        }
-    }
 }
 
 fn trailers_key(locale: &str, kind: &str, id: u64) -> Option<String> {
@@ -260,7 +173,7 @@ pub async fn trailers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tmdb_gate::GIVE_UP_AFTER;
+    use crate::tmdb_gate::{GIVE_UP_AFTER, UNKNOWN_MAX_AGE, id_from_cache, id_key};
 
     fn item(kind: &str, id: &str, tmdb_id: Option<&str>) -> LocalizeItem {
         LocalizeItem {

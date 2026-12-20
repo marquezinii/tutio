@@ -42,6 +42,7 @@
     calendar: "M4 6h16v14H4zM4 10.5h16M8.5 3.5v5M15.5 3.5v5",
     // Opens outside Tutio (the browser, YouTube's app).
     external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
+    lock: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",
     info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 7.5v.5",
     left: "M14.5 5.5 8 12l6.5 6.5",
     right: "M9.5 5.5 16 12l-6.5 6.5",

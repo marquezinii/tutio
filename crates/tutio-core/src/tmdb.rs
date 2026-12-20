@@ -761,6 +761,22 @@ impl Tmdb {
         Ok(pick(&details, lang))
     }
 
+    /// The ratings TMDB knows for the title, in every country (one request): a movie's
+    /// release certifications, a series' content ratings (`kids::for_children` reads them).
+    pub async fn ratings(&self, kind: &str, id: u64) -> Result<crate::kids::Ratings> {
+        Ok(match media(kind) {
+            Some("movie") => crate::kids::Ratings::from_release_dates(
+                &self.get(&format!("/movie/{id}/release_dates"), &[]).await?,
+            ),
+            Some(media) => crate::kids::Ratings::from_content_ratings(
+                &self
+                    .get(&format!("/{media}/{id}/content_ratings"), &[])
+                    .await?,
+            ),
+            None => crate::kids::Ratings::default(),
+        })
+    }
+
     /// The title's trailers in `lang` (`None`: English) and in English (one request).
     pub async fn trailers(&self, kind: &str, id: u64, lang: Option<&Lang>) -> Result<Trailers> {
         let Some(media) = media(kind) else {

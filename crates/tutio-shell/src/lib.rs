@@ -4,6 +4,7 @@
 //! commands and its plugins.
 
 pub mod commands;
+pub mod kids;
 pub mod player;
 pub mod sources_cache;
 pub mod state;
@@ -163,6 +164,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::browse::discover_catalogs,
             commands::browse::cache_clear,
             commands::browse::catalog,
+            commands::browse::catalog_page,
             commands::browse::meta,
             commands::browse::streams,
             commands::calendar::calendar,
@@ -181,6 +183,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::profiles::profile_update,
             commands::profiles::profile_delete,
             commands::profiles::profile_switch,
+            commands::profiles::kids_status,
             commands::library::continue_watching,
             commands::library::progress_remove,
             commands::library::watched_for,
@@ -200,6 +203,8 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::sync::sync_sign_up,
             commands::sync::sync_confirm_sign_up,
             commands::sync::sync_sign_in,
+            commands::sync::sync_request_code,
+            commands::sync::sync_sign_in_code,
             commands::sync::sync_request_reset,
             commands::sync::sync_reset_password,
             commands::sync::sync_sign_out,
@@ -216,6 +221,14 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::library::library_list,
             commands::library::library_add,
             commands::library::library_remove,
+            commands::library::lists_list,
+            commands::library::list_create,
+            commands::library::list_rename,
+            commands::library::list_delete,
+            commands::library::list_items,
+            commands::library::lists_with,
+            commands::library::list_add,
+            commands::library::list_remove,
             commands::playback::play::play,
             commands::playback::play::player_command,
             commands::playback::play::player_set,

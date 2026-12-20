@@ -10,6 +10,7 @@ pub mod episodes;
 pub mod error;
 pub mod import;
 pub mod keys;
+pub mod kids;
 pub mod skip;
 pub mod store;
 pub mod sync;

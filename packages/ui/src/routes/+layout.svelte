@@ -4,6 +4,7 @@
   import { goto, onNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import ProfileGate from "$lib/components/ProfileGate.svelte";
+  import PinPrompt from "$lib/components/PinPrompt.svelte";
   import BottomNav from "$lib/components/BottomNav.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { isAndroid, isMobile } from "$lib/platform";
@@ -232,6 +233,7 @@
     {#if isMobile}<BottomNav />{/if}
     {#if notice}<UpdateNotice />{/if}
   {/if}
+  <PinPrompt />
 {/if}
 
 <style>

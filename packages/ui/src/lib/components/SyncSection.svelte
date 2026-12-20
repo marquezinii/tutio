@@ -7,13 +7,14 @@
   import LegalNote from "./LegalNote.svelte";
   import ConfirmSignUp from "./ConfirmSignUp.svelte";
   import ResetPassword from "./ResetPassword.svelte";
+  import CodeSignIn from "./CodeSignIn.svelte";
 
   // Deleting the household's account is the main profile's (R-PROF-6); the backend refuses
   // anyone else.
   let { mayDeleteAccount = true }: { mayDeleteAccount?: boolean } = $props();
 
   let info = $state<SyncInfo | null>(null);
-  let mode = $state<"signIn" | "signUp" | "reset" | "confirm">("signIn");
+  let mode = $state<"signIn" | "signUp" | "reset" | "confirm" | "code">("signIn");
   let email = $state("");
   let password = $state("");
   let busy = $state(false);
@@ -201,6 +202,18 @@
       </form>
     {/if}
     {#if error}<p class="err" role="alert">{error}</p>{/if}
+    <!-- Another device of the family joins with an emailed code: nothing secret is shown here
+         (no code, link or QR), only where to go on that device (R-SYNC-12). -->
+    <details class="family">
+      <summary>{t("invite.addDevice")}</summary>
+      <p class="muted small">{t("invite.addDeviceText")}</p>
+      <ol class="small">
+        <li>{t("invite.step1")}</li>
+        <li>{t("invite.step2", { email: info.email })}</li>
+        <li>{t("invite.step3", { email: info.email })}</li>
+      </ol>
+      <p class="muted small">{t("invite.stepNote")}</p>
+    </details>
     {#if leaving}
       <p class="muted small" role="alert">{leaving === "unsent" ? t("sync.signOutUnsent") : t("sync.signOutHint")}</p>
     {/if}
@@ -229,6 +242,8 @@
     />
   {:else if info && mode === "reset"}
     <ResetPassword bind:email ondone={signedIn} oncancel={() => show("signIn")} />
+  {:else if info && mode === "code"}
+    <CodeSignIn bind:email ondone={signedIn} oncancel={() => show("signIn")} />
   {:else if info}
     <form onsubmit={submit}>
       <label for="sync-email">{t("sync.email")}</label>
@@ -255,6 +270,7 @@
         </button>
         {#if mode === "signIn"}
           <button type="button" class="link" onclick={() => show("reset")}>{t("reset.forgot")}</button>
+          <button type="button" class="link" onclick={() => show("code")}>{t("invite.codeInstead")}</button>
         {/if}
       </div>
     </form>

@@ -297,6 +297,11 @@
         "recovery": {
           "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Seu código do Tutio: {{ .Token }}{{ else if eq $l \"es\" }}Tu código de Tutio: {{ .Token }}{{ else if eq $l \"fr\" }}Votre code Tutio : {{ .Token }}{{ else if eq $l \"de\" }}Dein Tutio-Code: {{ .Token }}{{ else }}Your Tutio code: {{ .Token }}{{ end }}",
           "content_path": "./supabase/templates/recovery.html"
+        },
+        // "Get a code by email instead" (R-SYNC-12): GoTrue sends its sign-in OTP with this one.
+        "magic_link": {
+          "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Seu código para entrar no Tutio: {{ .Token }}{{ else if eq $l \"es\" }}Tu código para entrar en Tutio: {{ .Token }}{{ else if eq $l \"fr\" }}Votre code de connexion Tutio : {{ .Token }}{{ else if eq $l \"de\" }}Dein Tutio-Anmeldecode: {{ .Token }}{{ else }}Your Tutio sign-in code: {{ .Token }}{{ end }}",
+          "content_path": "./supabase/templates/magic_link.html"
         }
       },
       "notification": {

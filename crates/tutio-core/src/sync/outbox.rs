@@ -5,7 +5,10 @@ use std::collections::HashMap;
 
 use rusqlite::params;
 
-use super::{AddonRow, LibraryRow, Outbox, ProfileRow, ProgressRow, SettingRow, WatchedRow};
+use super::{
+    AddonRow, LibraryRow, ListItemRow, ListRow, Outbox, ProfileRow, ProgressRow, SettingRow,
+    WatchedRow,
+};
 use crate::error::Result;
 use crate::store::{MAX_PROFILES, Store};
 
@@ -69,6 +72,20 @@ fn fit_for_cloud(out: &mut Outbox) {
         clip(&mut r.meta_type, 32);
         clip(&mut r.name, 300);
     }
+    // Lists: 20261220020000. A list's name is at most 60 there (the app keeps 40).
+    out.lists
+        .retain(|r| fits(&r.profile_uid, 64) && crate::store::is_list_uid(&r.uid));
+    for r in &mut out.lists {
+        clip(&mut r.name, 60);
+    }
+    out.list_items.retain(|r| {
+        fits(&r.profile_uid, 64) && crate::store::is_list_uid(&r.list_uid) && fits(&r.meta_id, 200)
+    });
+    for r in &mut out.list_items {
+        clip(&mut r.meta_type, 32);
+        clip(&mut r.name, 300);
+        link(&mut r.poster);
+    }
     out.addons.retain(|a| fits(&a.transport_url, 2000));
     out.settings
         .retain(|s| fits(&s.key, 64) && fits(&s.value, 8000));
@@ -88,7 +105,12 @@ impl Store {
              DELETE FROM tombstones WHERE kind = 'progress' AND EXISTS (SELECT 1 FROM progress p
                WHERE p.profile_id = tombstones.profile_id AND p.video_id = tombstones.item_key);
              DELETE FROM tombstones WHERE kind = 'watched' AND EXISTS (SELECT 1 FROM watched w
-               WHERE w.profile_id = tombstones.profile_id AND w.item_id = tombstones.item_key);",
+               WHERE w.profile_id = tombstones.profile_id AND w.item_id = tombstones.item_key);
+             DELETE FROM tombstones WHERE kind = 'list' AND EXISTS (SELECT 1 FROM lists l
+               WHERE l.profile_id = tombstones.profile_id AND l.uid = tombstones.item_key);
+             DELETE FROM tombstones WHERE kind = 'list_item' AND EXISTS (SELECT 1 FROM list_items i
+               WHERE i.profile_id = tombstones.profile_id
+                 AND i.list_uid || '|' || i.meta_id = tombstones.item_key);",
         )?;
         Ok(())
     }
@@ -127,6 +149,8 @@ impl Store {
                         position: r.get(4)?,
                         updated_at: r.get(5)?,
                         deleted: false,
+                        pin: None,
+                        kids: false,
                     },
                     r.get(6)?,
                 ))
@@ -239,6 +263,66 @@ impl Store {
             .collect();
 
         let mut stmt = self.conn.prepare(
+            "SELECT profile_id, uid, name, position, updated_at FROM lists WHERE dirty = 1",
+        )?;
+        let rows: Vec<(i64, ListRow)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    ListRow {
+                        profile_uid: String::new(),
+                        uid: r.get(1)?,
+                        name: r.get(2)?,
+                        position: r.get(3)?,
+                        updated_at: r.get(4)?,
+                        deleted: false,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        out.lists = rows
+            .into_iter()
+            .filter_map(|(pid, mut row)| {
+                uids.get(&pid).map(|u| {
+                    row.profile_uid = u.clone();
+                    row
+                })
+            })
+            .collect();
+
+        let mut stmt = self.conn.prepare(
+            "SELECT profile_id, list_uid, meta_id, meta_type, name, poster, added_at, updated_at
+             FROM list_items WHERE dirty = 1",
+        )?;
+        let rows: Vec<(i64, ListItemRow)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    ListItemRow {
+                        profile_uid: String::new(),
+                        list_uid: r.get(1)?,
+                        meta_id: r.get(2)?,
+                        meta_type: r.get(3)?,
+                        name: r.get(4)?,
+                        poster: r.get(5)?,
+                        added_at: r.get(6)?,
+                        updated_at: r.get(7)?,
+                        deleted: false,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        out.list_items = rows
+            .into_iter()
+            .filter_map(|(pid, mut row)| {
+                uids.get(&pid).map(|u| {
+                    row.profile_uid = u.clone();
+                    row
+                })
+            })
+            .collect();
+
+        let mut stmt = self.conn.prepare(
             "SELECT transport_url, position, enabled, updated_at FROM addons WHERE dirty = 1",
         )?;
         out.addons = stmt
@@ -271,6 +355,8 @@ impl Store {
                     position: 0,
                     updated_at: at,
                     deleted: true,
+                    pin: None,
+                    kids: false,
                 }),
                 ("addon", _) => out.addons.push(AddonRow {
                     transport_url: key,
@@ -302,6 +388,29 @@ impl Store {
                     updated_at: at,
                     deleted: true,
                 }),
+                ("list", Some(u)) => out.lists.push(ListRow {
+                    profile_uid: u,
+                    uid: key,
+                    name: String::new(),
+                    position: 0,
+                    updated_at: at,
+                    deleted: true,
+                }),
+                ("list_item", Some(u)) => {
+                    if let Some((list_uid, meta_id)) = key.split_once('|') {
+                        out.list_items.push(ListItemRow {
+                            profile_uid: u,
+                            list_uid: list_uid.into(),
+                            meta_id: meta_id.into(),
+                            meta_type: String::new(),
+                            name: String::new(),
+                            poster: None,
+                            added_at: 0,
+                            updated_at: at,
+                            deleted: true,
+                        });
+                    }
+                }
                 ("watched", Some(u)) => out.watched.push(WatchedRow {
                     profile_uid: u,
                     item_id: key,
@@ -330,6 +439,9 @@ impl Store {
         out.library.retain(|r| !held_back.contains(&r.profile_uid));
         out.progress.retain(|r| !held_back.contains(&r.profile_uid));
         out.watched.retain(|r| !held_back.contains(&r.profile_uid));
+        out.lists.retain(|r| !held_back.contains(&r.profile_uid));
+        out.list_items
+            .retain(|r| !held_back.contains(&r.profile_uid));
         fit_for_cloud(&mut out);
         Ok(out)
     }
@@ -396,6 +508,34 @@ impl Store {
                 c.execute(
                     "UPDATE progress SET dirty = 0 WHERE profile_id = ?1 AND video_id = ?2 AND updated_at = ?3",
                     params![pid, r.video_id, r.updated_at],
+                )?;
+            }
+        }
+        for r in &out.lists {
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            if r.deleted {
+                deletion_sent(pid, "list", &r.uid, r.updated_at)?;
+            } else {
+                c.execute(
+                    "UPDATE lists SET dirty = 0 WHERE profile_id = ?1 AND uid = ?2 AND updated_at = ?3",
+                    params![pid, r.uid, r.updated_at],
+                )?;
+            }
+        }
+        for r in &out.list_items {
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            if r.deleted {
+                let key = crate::store::item_key(&r.list_uid, &r.meta_id);
+                deletion_sent(pid, "list_item", &key, r.updated_at)?;
+            } else {
+                c.execute(
+                    "UPDATE list_items SET dirty = 0 WHERE profile_id = ?1 AND list_uid = ?2
+                       AND meta_id = ?3 AND updated_at = ?4",
+                    params![pid, r.list_uid, r.meta_id, r.updated_at],
                 )?;
             }
         }

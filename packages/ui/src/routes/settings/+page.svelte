@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AccountManageNote from "$lib/components/AccountManageNote.svelte";
   import { switchLanguage } from "$lib/language";
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri } from "$lib/api";
@@ -11,7 +12,7 @@
   import SyncSection from "$lib/components/SyncSection.svelte";
   import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
-  import { MAX_PROFILES, session, switchProfile } from "$lib/session.svelte";
+  import { MAX_PROFILES, isKids, session, switchProfile } from "$lib/session.svelte";
   import { openOnboarding } from "$lib/onboarding.svelte";
   import { restoreBackup } from "$lib/restore";
   import { mayDeleteProfile, mayEditProfile } from "$lib/household";
@@ -47,9 +48,11 @@
   let access = $state<AddonsAccess | null>(null);
   let activeSection = $state("perfis");
 
-  const SECTIONS: [string, MessageKey][] = [
+  // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
+  const kids = $derived(isKids());
+  const SECTIONS: [string, MessageKey][] = $derived([
     ["perfis", "settings.profiles"],
-    ["conta", "settings.account"],
+    ...(kids ? [] : [["conta", "settings.account"] as [string, MessageKey]]),
     ["fontes", "settings.sources"],
     ["reproducao", "settings.playback"],
     ["legendas", "settings.subtitles"],
@@ -57,11 +60,11 @@
     ["inicio", "settings.home"],
     ["idioma", "settings.language"],
     ["atualizacoes", "settings.updates"],
-    ["dados", "settings.data"],
+    ...(kids ? [] : [["dados", "settings.data"] as [string, MessageKey]]),
     // Keyboard shortcuts only mean something where there is a keyboard.
     ...(isAndroid ? [] : [["atalhos", "settings.shortcuts"] as [string, MessageKey]]),
     ["sobre", "settings.aboutTitle"],
-  ];
+  ]);
 
   // Highlight the section being read in the side menu.
   $effect(() => {
@@ -194,7 +197,7 @@
   }
 
   // What the core allows (lib/household.ts), so the page offers nothing it would refuse.
-  const mayEdit = (id: number) => mayEditProfile(access, id);
+  const mayEdit = (id: number) => !kids && mayEditProfile(access, id);
   const mayDelete = (id: number) => mayDeleteProfile(access, id, session.active);
 
   async function toggleAddonLock() {
@@ -352,7 +355,7 @@
   </nav>
 
   <div class="sections">
-  {#if isMobile}
+  {#if isMobile && !kids}
     <!-- Phones have no top bar link to Add-ons: it starts here. -->
     <section id="complementos">
       <header>
@@ -367,6 +370,8 @@
       <h2>{t("settings.profiles")}</h2>
       <p>{t("settings.profilesText", { max: MAX_PROFILES })}</p>
     </header>
+    <AccountManageNote />
+    {#if kids}<p class="small kidsnote">{t("kids.note")}</p>{/if}
     <ul class="profiles">
       {#each session.profiles as p (p.id)}
         <li class:current={p.id === session.active}>
@@ -376,7 +381,7 @@
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           {#if p.id !== session.active}
-            <button class="btn small" onclick={() => switchProfile(p.id).then(loadAccess, () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
+            <button class="btn small" onclick={() => switchProfile(p.id).then((done) => done && loadAccess(), () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
           {/if}
           {#if mayEdit(p.id)}
             <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
@@ -393,13 +398,15 @@
           onclose={() => (editing = null)}
         />
       {/key}
+    {:else if kids}
+      <!-- Nothing to add or change from a kids profile. -->
     {:else if session.profiles.length < MAX_PROFILES}
       <button class="btn" onclick={() => edit(null)}><Icon name="plus" size={18} />{t("settings.addProfile")}</button>
     {:else}
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
 
-    {#if access && (access.isMain || session.profiles.length > 1)}
+    {#if access && !kids && (access.isMain || session.profiles.length > 1)}
       <div class="family">
         <h3>{t("settings.familyAddons")}</h3>
         <p class="muted small">{t("settings.familyAddonsText", { main: access.mainName })}</p>
@@ -415,14 +422,18 @@
       </div>
     {/if}
 
+    {#if !kids}
     <div class="family">
       <h3>{t("onboarding.reopen")}</h3>
       <p class="muted small">{t("onboarding.reopenText")}</p>
       <button class="btn small" onclick={() => openOnboarding()}>{t("onboarding.reopenButton")}</button>
     </div>
+    {/if}
   </section>
 
-  <div id="conta" class="anchor"><SyncSection mayDeleteAccount={!access || access.isMain} /></div>
+  {#if !kids}
+    <div id="conta" class="anchor"><SyncSection mayDeleteAccount={!access || access.isMain} /></div>
+  {/if}
 
   <section id="fontes">
     <header>
@@ -666,12 +677,15 @@
       <h2>{t("settings.language")}</h2>
       <p>{t("settings.languageText")}</p>
     </header>
-    <select class="field select" value={locale()} onchange={changeLanguage} aria-label={t("settings.language")}>
+    <!-- The language's country rates a kids profile's titles: not its choice (R-PROF-10). -->
+    <select class="field select" value={locale()} onchange={changeLanguage} aria-label={t("settings.language")} disabled={kids}>
       {#each LOCALES as l (l.code)}
         <option value={l.code}>{l.label}</option>
       {/each}
     </select>
-    {#if canLocalize()}
+    {#if kids}
+      <p class="muted small">{t("kids.languageNote")}</p>
+    {:else if canLocalize()}
       {@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}
     {/if}
   </section>
@@ -702,6 +716,7 @@
     {/if}
   </section>
 
+  {#if !kids}
   <section id="dados">
     <header>
       <h2>{t("settings.data")}</h2>
@@ -736,6 +751,7 @@
       <button class="btn small danger" class:armed={clearArmed} onclick={clearContinue}>{clearArmed ? t("settings.confirmClear") : t("common.clear")}</button>
     </div>
   </section>
+  {/if}
 
   {#if !isAndroid}
   <section id="atalhos">
@@ -968,6 +984,10 @@
   }
   .top {
     margin-top: 16px;
+  }
+  .kidsnote {
+    margin: 0 0 12px;
+    color: var(--muted, #a0a0a0);
   }
   .family {
     margin-top: 22px;

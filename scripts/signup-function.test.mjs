@@ -240,3 +240,51 @@ test("finish_says_try_again_when_the_session_couldnt_be_checked", async () => {
   admin.answers.getUser = async () => ({ data: { user: null }, error: null });
   assert.deepEqual(await finish(), { status: 401, body: { code: "sync_code_invalid" } });
 });
+
+// The account's web page (app.tutio.online, ADR 0007) calls the function from the browser.
+test("the_web_page_gets_its_preflight_and_cors_headers_on_every_reply", async () => {
+  const app = "https://app.tutio.online";
+  const pre = await handler(
+    new Request("http://fn.test/tutio-signup", {
+      method: "OPTIONS",
+      headers: { Origin: app, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization, apikey, content-type" },
+    }),
+  );
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get("Access-Control-Allow-Origin"), app);
+  assert.match(pre.headers.get("Access-Control-Allow-Methods"), /POST/);
+  for (const h of ["authorization", "apikey", "content-type", "x-client-info"]) {
+    assert.match(pre.headers.get("Access-Control-Allow-Headers"), new RegExp(h));
+  }
+  assert.equal(pre.headers.get("Vary"), "Origin");
+  assert.equal(admin.calls.length, 0, "a preflight does nothing");
+
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn) => realSetTimeout(fn, 0);
+  try {
+    const ask = (origin, method = "POST") =>
+      handler(
+        new Request("http://fn.test/tutio-signup", {
+          method,
+          headers: { "Content-Type": "application/json", Origin: origin },
+          body: method === "POST" ? JSON.stringify(signUp()) : undefined,
+        }),
+      );
+    const ok = await ask(app);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get("Access-Control-Allow-Origin"), app);
+    assert.equal(ok.headers.get("Content-Type"), "application/json");
+    // The web page's dev server too.
+    const dev = await ask("http://localhost:5173");
+    assert.equal(dev.headers.get("Access-Control-Allow-Origin"), "http://localhost:5173");
+    // Refusals carry them as well, so the page can read the code.
+    const wrong = await ask(app, "GET");
+    assert.equal(wrong.status, 405);
+    assert.equal(wrong.headers.get("Access-Control-Allow-Origin"), app);
+    // Any other page is never named: the browser keeps the answer from it.
+    const other = await ask("https://evil.example");
+    assert.equal(other.headers.get("Access-Control-Allow-Origin"), app);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+});

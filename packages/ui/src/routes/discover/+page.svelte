@@ -25,6 +25,8 @@
   // Items the add-on has sent so far, repeats included (the backend keeps them so this
   // count matches the add-on's own): the next page's `skip`.
   let offset = 0;
+  // Pages in a row a kids profile saw none of (see loadMore).
+  let hiddenPages = 0;
 
   const types = $derived([...new Set((catalogs ?? []).map((c) => c.type))].sort((a, b) => typeRank(a) - typeRank(b)));
   const forType = $derived((catalogs ?? []).filter((c) => c.type === choice.type));
@@ -82,6 +84,7 @@
       }
       generation++;
       offset = 0;
+      hiddenPages = 0;
       items = [];
       done = false;
       failed = false;
@@ -96,9 +99,9 @@
     const gen = generation;
     loading = true;
     try {
-      const page = await api.catalog(c, offset, g || undefined);
+      const { items: page, sent } = await api.catalogPage(c, offset, g || undefined);
       if (gen !== generation) return;
-      offset += page.length;
+      offset += sent;
       // Each title once, also when the add-on lists it twice in the same page.
       const seen = new Set(items.map((m) => m.id));
       const fresh: MetaPreview[] = [];
@@ -108,8 +111,11 @@
         fresh.push(m);
       }
       items = [...items, ...fresh];
-      // Catalogs without paging answer once; an empty or repeated page means the end.
-      if (!c.paged || fresh.length === 0) done = true;
+      // Catalogs without paging answer once; an empty or repeated page means the end. A page a
+      // kids profile sees none of goes on to the next, a few times at most (an add-on that
+      // ignores `skip` would send the same page forever).
+      hiddenPages = page.length === 0 && sent > 0 ? hiddenPages + 1 : 0;
+      if (!c.paged || sent === 0 || (page.length > 0 && fresh.length === 0) || hiddenPages > 5) done = true;
     } catch {
       if (gen === generation) failed = true;
     } finally {

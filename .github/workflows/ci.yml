@@ -90,6 +90,7 @@ jobs:
               - crates/tutio-shell/src/state.rs
               - crates/tutio-shell/src/player.rs
               - crates/tutio-shell/src/tmdb_gate.rs
+              - crates/tutio-shell/src/kids.rs
               - crates/tutio-shell/src/sources_cache.rs
               - packages/ui/src/lib/commands.test.ts
               # Numbers the interface, the core and the server each keep (model.test.mjs).

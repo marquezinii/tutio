@@ -86,7 +86,8 @@ export const api = {
   updateProfile: (id: number, name: string, color: string, avatar: string | null) =>
     invoke("profile_update", { id, name, color, avatar }),
   deleteProfile: (id: number) => invoke("profile_delete", { id }),
-  switchProfile: (id: number) => invoke("profile_switch", { id }),
+  switchProfile: (id: number, pin: string | null = null) => invoke("profile_switch", { id, pin }),
+  kidsStatus: () => invoke("kids_status"),
 
   watchedFor: (metaId: string) => invoke("watched_for", { metaId }),
   setWatched: (items: SeenMark[], seen: boolean) => invoke("watched_set", { items, seen }),
@@ -110,6 +111,9 @@ export const api = {
   syncSignIn: (email: string, password: string) =>
     invoke("sync_sign_in", { email, password, locale: locale() }),
   syncRequestReset: (email: string) => invoke("sync_request_reset", { email }),
+  /** "Get a code by email instead" (R-SYNC-12): the same answer whether or not the address has an account. */
+  syncRequestCode: (email: string) => invoke("sync_request_code", { email }),
+  syncSignInCode: (email: string, code: string) => invoke("sync_sign_in_code", { email, code, locale: locale() }),
   syncResetPassword: (email: string, code: string, password: string) =>
     invoke("sync_reset_password", { email, code, password, locale: locale() }),
   /** `defaultName`: the profile left on the device. Throws `sync_unsent` unless `force`. */
@@ -165,6 +169,9 @@ export const api = {
         genre: genre || null,
       }),
     ),
+  /** One page of a catalog for Discover (not cached here: each page is asked once). */
+  catalogPage: (c: CatalogRef, skip = 0, genre?: string) =>
+    invoke("catalog_page", { transportUrl: c.transportUrl, kind: c.type, id: c.id, skip, genre: genre || null }),
   /** Forget cached catalogs and title pages (memory and disk). */
   clearCache: () => {
     cacheClear();
@@ -218,6 +225,16 @@ export const api = {
       poster: m.poster ?? null,
     }),
   removeFromLibrary: (metaId: string) => invoke("library_remove", { metaId }),
+  /** The profile's own lists (R-LIB-8). */
+  lists: () => invoke("lists_list"),
+  createList: (name: string) => invoke("list_create", { name }),
+  renameList: (uid: string, name: string) => invoke("list_rename", { uid, name }),
+  deleteList: (uid: string) => invoke("list_delete", { uid }),
+  listItems: (uid: string) => invoke("list_items", { uid }),
+  listsWith: (metaId: string) => invoke("lists_with", { metaId }),
+  addToList: (uid: string, m: MetaPreview) =>
+    invoke("list_add", { uid, metaId: m.id, metaType: m.type, name: m.name, poster: m.poster ?? null }),
+  removeFromList: (uid: string, metaId: string) => invoke("list_remove", { uid, metaId }),
 
   play: (stream: Stream, resumeAt?: number, kind?: string, videoId?: string) =>
     invoke("play", { request: { stream, resumeAt: resumeAt ?? null, kind: kind ?? null, videoId: videoId ?? null } }),

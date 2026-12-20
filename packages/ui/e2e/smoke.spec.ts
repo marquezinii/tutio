@@ -515,3 +515,70 @@ test.describe("first launch on a phone", () => {
     await expect(page.locator("a.card").first()).toBeVisible();
   });
 });
+
+// A profile with a PIN (set on the account's page; the mock's is 1234) asks it when chosen.
+test("a locked profile opens only with its PIN", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Clarissa/ }).click();
+  const prompt = page.getByRole("dialog", { name: "Enter Clarissa's PIN" });
+  await prompt.getByLabel("PIN").fill("0000");
+  await prompt.getByRole("button", { name: "Open" }).click();
+  await expect(prompt.getByText("That's not the PIN. Try again.")).toBeVisible();
+  await prompt.getByLabel("PIN").fill("1234");
+  await prompt.getByRole("button", { name: "Open" }).click();
+  await expect(prompt).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Who's watching?" })).toHaveCount(0);
+});
+
+// A kids profile (marked on the account's page) keeps to watching: no add-ons in the menu,
+// nothing to add or change in Settings, and it is said why.
+test("a kids profile has nothing to manage", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Bia/ }).click();
+  await expect(page.getByRole("dialog", { name: "Who's watching?" })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Add-ons" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByText("This is a kids profile")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add profile" })).toHaveCount(0);
+  await expect(page.locator("ul.profiles").getByRole("button", { name: "Edit" })).toHaveCount(0);
+  // The language decides which country rates its titles: not the kid's to change.
+  await expect(page.getByRole("combobox", { name: "Language", exact: true })).toBeDisabled();
+});
+
+// A profile's own lists: made from a title's page, then found in the library.
+test("a title goes into a new list and the library shows it", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  const title = (await page.locator("h1").first().textContent())?.trim() ?? "";
+  await page.getByRole("button", { name: "Lists", exact: true }).click();
+  await expect(page.getByText("No lists yet")).toBeVisible();
+  await page.getByRole("textbox", { name: "New list" }).fill("Weekend");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("checkbox", { name: "Weekend" })).toBeChecked();
+  await page.getByRole("link", { name: "Library" }).first().click();
+  await page.getByRole("group", { name: "Library and lists" }).getByRole("button", { name: "Weekend" }).click();
+  await expect(page.getByRole("heading", { name: "Weekend", level: 1 })).toBeVisible();
+  await expect(page.locator(".poster-grid a.card")).toHaveCount(1);
+  if (title) await expect(page.locator(".poster-grid")).toContainText(title);
+});
+
+// A family member's device signs in with a code emailed to the account (the mock's is
+// 123456); the signed-in device then says how, without showing anything secret.
+test("a device signs in with an emailed code and shows how to add another", async ({ page }) => {
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByRole("button", { name: "Get a code by email instead" }).click();
+  await page.getByLabel("Email").fill("family@example.com");
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await page.getByLabel("Code from the email").fill("000000");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText("That code is wrong or has expired")).toBeVisible();
+  await page.getByLabel("Code from the email").fill("123456");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText("Signed in as family@example.com")).toBeVisible();
+  await page.getByText("Add a family member's device").click();
+  await expect(page.getByText("Choose “Get a code by email instead” and type family@example.com.")).toBeVisible();
+});

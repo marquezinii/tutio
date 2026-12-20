@@ -11,7 +11,17 @@ use tutio_core::aggregate::{self, AddonResult, CatalogRef};
 use tutio_core::types::{Meta, MetaPreview, Stream};
 
 use super::{CmdResult, err};
-use crate::state::Shared;
+use crate::state::{AppState, Shared};
+use crate::tmdb_gate::TitleRef;
+
+/// A title of a list, as the kids filter asks about it.
+fn title_ref(m: &MetaPreview) -> TitleRef {
+    TitleRef {
+        kind: m.kind.clone(),
+        id: m.id.clone(),
+        tmdb_id: m.moviedb_id.clone(),
+    }
+}
 
 #[tauri::command]
 pub async fn board(state: Shared<'_>) -> CmdResult<Vec<CatalogRef>> {
@@ -79,10 +89,53 @@ where
     Ok(fresh)
 }
 
+/// One page of a catalog for Discover: the titles shown, and how many the add-on sent (the next
+/// page's `skip` counts those, also the ones a kids profile doesn't see).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogPage {
+    pub items: Vec<MetaPreview>,
+    pub sent: usize,
+}
+
 #[tauri::command]
 pub async fn catalog(
     app: AppHandle,
     state: Shared<'_>,
+    transport_url: String,
+    kind: String,
+    id: String,
+    skip: Option<u32>,
+    genre: Option<String>,
+) -> CmdResult<Vec<MetaPreview>> {
+    let list = addon_catalog(&app, &state, transport_url, kind, id, skip, genre).await?;
+    // A kids profile sees only what is rated for children (R-PROF-10).
+    Ok(state.kids_keep(list, title_ref).await)
+}
+
+/// [`catalog`] with the count Discover pages by.
+#[tauri::command]
+pub async fn catalog_page(
+    app: AppHandle,
+    state: Shared<'_>,
+    transport_url: String,
+    kind: String,
+    id: String,
+    skip: Option<u32>,
+    genre: Option<String>,
+) -> CmdResult<CatalogPage> {
+    let list = addon_catalog(&app, &state, transport_url, kind, id, skip, genre).await?;
+    let sent = list.len();
+    Ok(CatalogPage {
+        items: state.kids_keep(list, title_ref).await,
+        sent,
+    })
+}
+
+/// A catalog page as the add-on sent it (cached a quarter of an hour).
+async fn addon_catalog(
+    app: &AppHandle,
+    state: &AppState,
     transport_url: String,
     kind: String,
     id: String,
@@ -105,7 +158,7 @@ pub async fn catalog(
     );
     let client = state.client.clone();
     // Rows paint from the cache at once; a slightly old list does no harm.
-    cached_json(&app, key, 15 * 60, Duration::ZERO, move || async move {
+    cached_json(app, key, 15 * 60, Duration::ZERO, move || async move {
         let skip = skip.map(|s| s.to_string());
         let mut extra: Vec<(&str, &str)> = Vec::new();
         if let Some(g) = genre.as_deref() {
@@ -129,6 +182,8 @@ pub(super) fn meta_key(kind: &str, id: &str, addons: &[Addon]) -> String {
 
 #[tauri::command]
 pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -> CmdResult<Meta> {
+    // A title page opened directly (a link, Continue watching) is checked too.
+    state.check_kids_title(&kind, &id).await?;
     let addons = state.enabled_addons().await;
     let key = meta_key(&kind, &id, &addons);
     let client = state.client.clone();
@@ -149,6 +204,7 @@ pub async fn streams(
     id: String,
     on_result: Channel<AddonResult<Vec<Stream>>>,
 ) -> CmdResult<usize> {
+    state.check_kids_title(&kind, &id).await?;
     let addons = state.enabled_addons().await;
     let mut results = std::pin::pin!(aggregate::streams_from_all(
         &state.client,
@@ -178,9 +234,12 @@ pub async fn search(state: Shared<'_>, query: String) -> CmdResult<Vec<SearchRow
         return Ok(Vec::new());
     }
     let addons = state.enabled_addons().await;
-    Ok(aggregate::search(&state.client, &addons, query)
-        .await
-        .into_iter()
-        .map(|(catalog, result)| SearchRow { catalog, result })
-        .collect())
+    let mut rows = Vec::new();
+    for (catalog, mut result) in aggregate::search(&state.client, &addons, query).await {
+        if let aggregate::Outcome::Ok { data } = &mut result.outcome {
+            *data = state.kids_keep(std::mem::take(data), title_ref).await;
+        }
+        rows.push(SearchRow { catalog, result });
+    }
+    Ok(rows)
 }

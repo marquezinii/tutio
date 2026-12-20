@@ -4,8 +4,8 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::{
-    ACCOUNT_PREFIX, AddonChanges, AddonRow, LibraryRow, ProfileRow, ProgressRow, SettingRow,
-    WatchedRow, misspelled_live, normal_spelling, normalised_addons,
+    ACCOUNT_PREFIX, AddonChanges, AddonRow, LibraryRow, ListItemRow, ListRow, ProfileRow,
+    ProgressRow, SettingRow, WatchedRow, misspelled_live, normal_spelling, normalised_addons,
 };
 use crate::error::Result;
 use crate::store::Store;
@@ -82,6 +82,15 @@ impl Store {
                 .query_row([&r.uid], |q| Ok((q.get(0)?, q.get(1)?, q.get(2)?)))
                 .optional()?;
             let stone = self.stone_at(0, "profile", &r.uid)?;
+            // The PIN is the account's alone (its web page writes it, devices never send it):
+            // whatever the account holds now is taken, even when this device has a newer
+            // change of its own to the rest of the row. Not a change of this device's: no
+            // new date, nothing to send.
+            if !r.deleted
+                && let Some((id, ..)) = local
+            {
+                n += self.adopt_profile_lock(id, r)?;
+            }
             let local_at = local.map(|(_, at, dirty)| (at, dirty));
             if !Self::is_news(local_at, stone, r.updated_at, r.deleted) {
                 continue;
@@ -125,8 +134,8 @@ impl Store {
                     self.conn
                         .prepare_cached(
                             "INSERT INTO profiles (uid, name, color, avatar, position,
-                                                   created_at, updated_at, dirty, in_cloud)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1)",
+                                                   created_at, updated_at, dirty, in_cloud, pin, kids)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1, ?7, ?8)",
                         )?
                         .execute(params![
                             r.uid,
@@ -134,7 +143,9 @@ impl Store {
                             r.color,
                             r.avatar,
                             r.position,
-                            r.updated_at
+                            r.updated_at,
+                            Self::readable_pin(r),
+                            r.kids
                         ])?;
                     n += 1;
                 }
@@ -143,6 +154,23 @@ impl Store {
             }
         }
         Ok(n)
+    }
+
+    /// The account's PIN hash; an empty text is no PIN. Any other text is kept even when this
+    /// app can't read it (damaged, a newer format): the profile then stays locked, not open.
+    fn readable_pin(r: &ProfileRow) -> Option<&str> {
+        r.pin.as_deref().filter(|p| !p.is_empty())
+    }
+
+    /// Take the account's PIN and kids mark for local profile `id`. Changes nothing else.
+    fn adopt_profile_lock(&self, id: i64, r: &ProfileRow) -> Result<usize> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "UPDATE profiles SET pin = ?2, kids = ?3
+                 WHERE id = ?1 AND NOT (pin IS ?2 AND kids = ?3)",
+            )?
+            .execute(params![id, Self::readable_pin(r), r.kids])?)
     }
 
     /// Apply pulled library rows and return how many changed here. Rows of a profile this
@@ -265,6 +293,134 @@ impl Store {
                         r.background,
                         r.position_secs,
                         r.duration_secs,
+                        r.updated_at
+                    ])?;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Apply pulled lists, like [`Self::apply_library`]. A list deleted elsewhere takes its
+    /// titles here too (the server marks them deleted as well, so they need no marker of
+    /// their own). Uids this app couldn't name a list with are skipped.
+    pub fn apply_lists(&self, rows: &[ListRow]) -> Result<usize> {
+        let mut n = 0;
+        for r in rows {
+            if !crate::store::is_list_uid(&r.uid) {
+                continue;
+            }
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            let local: Option<(i64, bool)> = self
+                .conn
+                .prepare_cached(
+                    "SELECT updated_at, dirty FROM lists WHERE profile_id = ?1 AND uid = ?2",
+                )?
+                .query_row(params![pid, r.uid], |q| Ok((q.get(0)?, q.get(1)?)))
+                .optional()?;
+            let stone = self.stone_at(pid, "list", &r.uid)?;
+            if r.deleted {
+                self.remember_deletion(pid, "list", &r.uid, r.updated_at, stone)?;
+            }
+            if !Self::is_news(local, stone, r.updated_at, r.deleted) {
+                continue;
+            }
+            if r.deleted {
+                self.conn
+                    .prepare_cached(
+                        "DELETE FROM list_items WHERE profile_id = ?1 AND list_uid = ?2",
+                    )?
+                    .execute(params![pid, r.uid])?;
+                n += self
+                    .conn
+                    .prepare_cached("DELETE FROM lists WHERE profile_id = ?1 AND uid = ?2")?
+                    .execute(params![pid, r.uid])?;
+            } else {
+                let name = crate::store::list_name(&r.name).unwrap_or_else(|_| "-".into());
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "INSERT INTO lists (profile_id, uid, name, position, updated_at, dirty)
+                         VALUES (?1, ?2, ?3, ?4, ?5, 0)
+                         ON CONFLICT(profile_id, uid) DO UPDATE SET
+                           name = excluded.name, position = excluded.position,
+                           updated_at = excluded.updated_at, dirty = 0
+                         WHERE NOT (lists.name IS excluded.name
+                           AND lists.position IS excluded.position
+                           AND lists.updated_at IS excluded.updated_at AND lists.dirty = 0)",
+                    )?
+                    .execute(params![pid, r.uid, name, r.position, r.updated_at])?;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Apply pulled list titles, like [`Self::apply_library`]. Titles of a list this device
+    /// deleted are not taken back.
+    pub fn apply_list_items(&self, rows: &[ListItemRow]) -> Result<usize> {
+        let mut n = 0;
+        for r in rows {
+            if !crate::store::is_list_uid(&r.list_uid) {
+                continue;
+            }
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            let key = crate::store::item_key(&r.list_uid, &r.meta_id);
+            let local: Option<(i64, bool)> = self
+                .conn
+                .prepare_cached(
+                    "SELECT updated_at, dirty FROM list_items
+                     WHERE profile_id = ?1 AND list_uid = ?2 AND meta_id = ?3",
+                )?
+                .query_row(params![pid, r.list_uid, r.meta_id], |q| {
+                    Ok((q.get(0)?, q.get(1)?))
+                })
+                .optional()?;
+            let stone = self.stone_at(pid, "list_item", &key)?;
+            if r.deleted {
+                self.remember_deletion(pid, "list_item", &key, r.updated_at, stone)?;
+            }
+            if !Self::is_news(local, stone, r.updated_at, r.deleted) {
+                continue;
+            }
+            if r.deleted {
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "DELETE FROM list_items WHERE profile_id = ?1 AND list_uid = ?2 AND meta_id = ?3",
+                    )?
+                    .execute(params![pid, r.list_uid, r.meta_id])?;
+            } else {
+                if self.stone_at(pid, "list", &r.list_uid)?.is_some() {
+                    continue;
+                }
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "INSERT INTO list_items (profile_id, list_uid, meta_id, meta_type, name,
+                                                 poster, added_at, updated_at, dirty)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+                         ON CONFLICT(profile_id, list_uid, meta_id) DO UPDATE SET
+                           meta_type = excluded.meta_type, name = excluded.name,
+                           poster = excluded.poster, added_at = excluded.added_at,
+                           updated_at = excluded.updated_at, dirty = 0
+                         WHERE NOT (list_items.meta_type IS excluded.meta_type
+                           AND list_items.name IS excluded.name
+                           AND list_items.poster IS excluded.poster
+                           AND list_items.added_at IS excluded.added_at
+                           AND list_items.updated_at IS excluded.updated_at
+                           AND list_items.dirty = 0)",
+                    )?
+                    .execute(params![
+                        pid,
+                        r.list_uid,
+                        r.meta_id,
+                        r.meta_type,
+                        r.name,
+                        r.poster,
+                        r.added_at,
                         r.updated_at
                     ])?;
             }
@@ -705,6 +861,8 @@ mod tests {
             position: 0,
             updated_at: t,
             deleted: true,
+            pin: None,
+            kids: false,
         };
         // Deleted, with nothing to replace it: it stays and goes back newer than the deletion.
         st.apply_profiles(std::slice::from_ref(&gone)).unwrap();
@@ -721,6 +879,8 @@ mod tests {
             position: 1,
             updated_at: t + 1,
             deleted: false,
+            pin: None,
+            kids: false,
         };
         let gone = ProfileRow {
             updated_at: t + 2,
@@ -754,6 +914,8 @@ mod tests {
             position: 0,
             updated_at: now() + 100,
             deleted: true,
+            pin: None,
+            kids: false,
         };
         assert_eq!(st.apply_profiles(&[gone]).unwrap(), 1);
         assert_eq!(st.profiles().unwrap().len(), 1);
@@ -863,5 +1025,77 @@ mod tests {
         assert!(!row.deleted && row.updated_at > ahead);
         // The pulled deletion itself is not sent back.
         assert!(!out.library.iter().any(|r| r.meta_id == "tt9" && r.deleted));
+    }
+
+    /// The PIN comes from the account even while this device has a newer change of its own
+    /// to that profile, and taking it is no change of this device's (nothing to send).
+    #[test]
+    fn the_accounts_pin_lands_even_over_a_newer_local_change() {
+        let st = Store::open_in_memory().unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        st.update_profile(SEEDED_PROFILE, "Renamed", "#8CA0C8", None)
+            .unwrap();
+        let mine = st.outbox().unwrap().profiles[0].clone();
+        let hash = crate::store::hash_pin("1234", &[1; 16], 1_000);
+        let from_account = ProfileRow {
+            name: "Old name".into(),
+            updated_at: mine.updated_at - 5,
+            pin: Some(hash.clone()),
+            kids: true,
+            ..mine.clone()
+        };
+        st.apply_profiles(std::slice::from_ref(&from_account))
+            .unwrap();
+        let p = &st.profiles().unwrap()[0];
+        assert_eq!(p.name, "Renamed", "the newer rename stays");
+        assert!(p.locked);
+        let kids: bool = st
+            .conn
+            .query_row(
+                "SELECT kids FROM profiles WHERE id = ?1",
+                [SEEDED_PROFILE],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(kids, "the kids mark lands the same way");
+        assert_eq!(st.profile_pin(SEEDED_PROFILE).unwrap(), Some(hash));
+        let out = st.outbox().unwrap();
+        assert_eq!(out.profiles, [mine], "still only the rename to send");
+        let sent = serde_json::to_string(&out.profiles).unwrap();
+        assert!(
+            !sent.contains("pin") && !sent.contains("kids"),
+            "the PIN and the kids mark never go up"
+        );
+        // Removed on the web page: gone here too.
+        st.apply_profiles(&[ProfileRow {
+            pin: None,
+            kids: false,
+            ..from_account
+        }])
+        .unwrap();
+        assert!(!st.profiles().unwrap()[0].locked);
+    }
+
+    /// A profile that arrives from the account brings its PIN; one deleted account forgets
+    /// PINs nobody could change any more.
+    #[test]
+    fn new_profiles_arrive_locked_and_a_deleted_account_takes_its_pins() {
+        let st = Store::open_in_memory().unwrap();
+        st.apply_profiles(&[ProfileRow {
+            uid: "kid".into(),
+            name: "Kid".into(),
+            color: "#8CA0C8".into(),
+            avatar: None,
+            position: 1,
+            updated_at: 10,
+            deleted: false,
+            pin: Some("pbkdf2-sha256$1000$AQEBAQEBAQEBAQEBAQEBAQ==$x".into()),
+            kids: false,
+        }])
+        .unwrap();
+        let kid = st.profiles().unwrap().into_iter().find(|p| p.uid == "kid");
+        assert!(kid.unwrap().locked, "unreadable hashes lock, never open");
+        st.forget_deleted_account("u").unwrap();
+        assert!(st.profiles().unwrap().iter().all(|p| !p.locked));
     }
 }

@@ -23,7 +23,7 @@ test("the_committed_email_templates_are_what_the_script_writes", (t) => {
   const run = spawnSync(process.execPath, [script], { cwd, encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
   const names = readdirSync(written).sort();
-  assert.deepEqual(names, ["invite.html", "password_changed.html", "recovery.html"]);
+  assert.deepEqual(names, ["invite.html", "magic_link.html", "password_changed.html", "recovery.html"]);
   assert.deepEqual(readdirSync(committed).sort(), names, "a template the script doesn't write");
   for (const name of names) {
     assert.equal(read(written, name), read(committed, name), `supabase/templates/${name} is out of date: run node scripts/email-templates.mjs`);

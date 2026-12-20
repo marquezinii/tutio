@@ -20,6 +20,14 @@ pub struct Profile {
     #[serde(default)]
     pub avatar: Option<String>,
     pub position: i64,
+    /// Choosing this profile asks its PIN (set on the account's web page). The hash itself
+    /// never leaves the core.
+    #[serde(default)]
+    pub locked: bool,
+    /// A kids profile (set on the account's web page): sees only titles rated for children,
+    /// and can't manage add-ons, other profiles or the account. Never true for the main profile.
+    #[serde(default)]
+    pub kids: bool,
 }
 
 /// A title a profile keeps for later.
@@ -31,6 +39,25 @@ pub struct LibraryItem {
     pub name: String,
     pub poster: Option<String>,
     pub added_at: i64,
+}
+
+/// One of a profile's own lists (`store/lists.rs`), with how many titles it holds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomList {
+    pub uid: String,
+    pub name: String,
+    pub position: i64,
+    pub items: i64,
+}
+
+/// A list as a backup carries it: by name, with its titles.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListData {
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<LibraryItem>,
 }
 
 /// The position a profile reached in one video.
@@ -102,6 +129,9 @@ pub struct ProfileData {
     pub progress: Vec<Progress>,
     #[serde(default)]
     pub watched: Vec<SeenMark>,
+    /// The profile's own lists. Absent in backups from before they existed.
+    #[serde(default)]
+    pub lists: Vec<ListData>,
 }
 
 /// An add-on as a backup lists it: its address and whether it was switched on.
@@ -140,6 +170,8 @@ pub struct MergeCounts {
     pub library: usize,
     pub progress: usize,
     pub watched: usize,
+    /// Titles put in lists.
+    pub lists: usize,
 }
 
 #[cfg(test)]

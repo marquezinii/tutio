@@ -30,6 +30,11 @@ The optional sign-in that carries a household's **Profiles**, **Add-ons**, **Acc
 **Library**, **Progress** and **Seen marks** across **Devices**. Tutio works fully without one.
 _Avoid_: user, login, cloud profile
 
+**Sign-in code** (código de entrada):
+A one-time code emailed to the **Account**'s address that signs a **Device** in without the
+password ("Get a code by email instead"); how a family member's device joins.
+_Avoid_: magic link, invite code, token, OTP (in the interface)
+
 **Device** (aparelho):
 One installed copy of Tutio, on a computer or phone, with its own **Device settings** and
 **Source history**.
@@ -54,6 +59,19 @@ _Avoid_: default profile
 The switch that lets only the **Main profile** change the **Add-ons**, so nobody else breaks the
 setup by accident.
 _Avoid_: parental control, PIN
+
+**PIN** (PIN):
+A 4 to 6 digit code that a **Profile** may have, asked whenever someone chooses that profile;
+set on the **Account**'s web page, never in the app. A convenience lock for a shared screen,
+not security.
+_Avoid_: password, passcode, lock code
+
+**Kids profile** (perfil infantil):
+A **Profile** marked on the **Account**'s web page that sees only titles rated for children (by
+TMDB's age ratings for the app language's country) and can't change **Add-ons**, other
+profiles, the account or the device's data. Leaving it asks the **Main profile**'s **PIN** when
+it has one. Never the main profile. Not security either.
+_Avoid_: child profile, kid mode, parental control
 
 **Avatar** (avatar):
 The portrait that stands for a **Profile**: one of the project's own illustrations, or the first
@@ -197,7 +215,12 @@ _Avoid_: up next, autoplay
 
 **Library** (biblioteca):
 The **Titles** a **Profile** chose to keep for later; **Home** shows it as "Your library".
-_Avoid_: my list, list, watchlist, favorites, saved
+_Avoid_: my list, watchlist, favorites, saved
+
+**List** (lista):
+A named set of **Titles** a **Profile** makes itself ("Weekend films"), besides the
+**Library**; synced like it. Found in the Library page and filled from a title's page.
+_Avoid_: collection, playlist, folder, custom list (in the interface)
 
 **Followed series** (série acompanhada):
 A series in a **Profile**'s **Library** or with **Progress** saved: the ones the **Calendar**

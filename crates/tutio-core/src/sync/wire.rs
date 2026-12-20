@@ -60,11 +60,44 @@ pub struct ProfileRow {
     pub position: i64,
     pub updated_at: i64,
     pub deleted: bool,
+    /// The PIN hash (`store/pin.rs`). Written only by the account's web page: read on every
+    /// pull, never sent. A push leaves the column out, and the server's upsert only changes
+    /// the columns it is sent, so no device (this version or an older one) can wipe it.
+    #[serde(default, skip_serializing)]
+    pub pin: Option<String>,
+    /// A kids profile, marked on the account's web page: read, never sent, like `pin`.
+    #[serde(default, skip_serializing)]
+    pub kids: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LibraryRow {
     pub profile_uid: String,
+    pub meta_id: String,
+    pub meta_type: String,
+    pub name: String,
+    pub poster: Option<String>,
+    pub added_at: i64,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
+/// One of a profile's own lists (`store/lists.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ListRow {
+    pub profile_uid: String,
+    pub uid: String,
+    pub name: String,
+    pub position: i64,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
+/// A title in one of a profile's lists.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ListItemRow {
+    pub profile_uid: String,
+    pub list_uid: String,
     pub meta_id: String,
     pub meta_type: String,
     pub name: String,
@@ -127,6 +160,8 @@ pub struct Outbox {
     pub watched: Vec<WatchedRow>,
     pub addons: Vec<AddonRow>,
     pub settings: Vec<SettingRow>,
+    pub lists: Vec<ListRow>,
+    pub list_items: Vec<ListItemRow>,
 }
 
 impl Outbox {
@@ -137,6 +172,8 @@ impl Outbox {
             + self.watched.len()
             + self.addons.len()
             + self.settings.len()
+            + self.lists.len()
+            + self.list_items.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -185,6 +222,8 @@ mod tests {
             position: 0,
             updated_at: 1,
             deleted: false,
+            pin: None,
+            kids: false,
         };
         assert_eq!(
             serde_json::to_value(&profile).unwrap(),
@@ -296,6 +335,28 @@ mod tests {
             crate::keys::MAIN_PROFILE.starts_with(ACCOUNT_PREFIX),
             "the owner is an account setting"
         );
+    }
+
+    /// The PIN hash is read from the account's rows (old servers have no such column) and
+    /// never written to them.
+    #[test]
+    fn the_pin_is_read_never_sent() {
+        let row = |extra: &str| -> ProfileRow {
+            serde_json::from_str(&format!(
+                r##"{{"uid":"u","name":"Ana","color":"#fff","avatar":null,"position":0,
+                    "updated_at":1,"deleted":false{extra}}}"##
+            ))
+            .unwrap()
+        };
+        assert_eq!(row("").pin, None);
+        assert_eq!(row(r#","pin":null"#).pin, None);
+        let locked = row(r#","pin":"pbkdf2-sha256$1$a$b""#);
+        assert_eq!(locked.pin.as_deref(), Some("pbkdf2-sha256$1$a$b"));
+        assert!(serde_json::to_value(&locked).unwrap().get("pin").is_none());
+        assert!(!locked.kids);
+        let kid = row(r#","kids":true"#);
+        assert!(kid.kids);
+        assert!(serde_json::to_value(&kid).unwrap().get("kids").is_none());
     }
 
     /// The saved sign-in and the backend address are kept in camelCase on the device: a

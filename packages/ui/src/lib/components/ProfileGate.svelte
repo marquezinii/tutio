@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { goto } from "$app/navigation";
-  import { MAX_PROFILES, markChosen, session, switchProfile } from "$lib/session.svelte";
+  import { MAX_PROFILES, isKids, markChosen, session, switchProfile } from "$lib/session.svelte";
   import { isMobile } from "$lib/platform";
   import { modal } from "$lib/a11y";
   import Avatar from "./Avatar.svelte";
@@ -14,7 +14,8 @@
   async function pick(id: number) {
     failed = false;
     try {
-      await switchProfile(id);
+      // Gave up on a locked profile's PIN: still here, pick again.
+      if (!(await switchProfile(id))) return;
     } catch {
       // The list is fresh again (switchProfile reloads it): pick from what is left.
       failed = true;
@@ -44,11 +45,11 @@
       <li style:--i={i}>
         <button onclick={() => pick(p.id)}>
           <Avatar name={p.name} color={p.color} avatar={p.avatar} {size} />
-          <span>{p.name}</span>
+          <span>{p.name}{#if p.kids}<span class="kids">{t("kids.badge")}</span>{/if}{#if p.locked}<span class="lock" aria-label={t("pin.locked")}><Icon name="lock" size={14} /></span>{/if}</span>
         </button>
       </li>
     {/each}
-    {#if session.profiles.length < MAX_PROFILES}
+    {#if session.profiles.length < MAX_PROFILES && !isKids()}
       <li style:--i={session.profiles.length}>
         <button class="add" onclick={add}>
           <span class="plus" style:width="{size}px" style:height="{size}px"><Icon name="plus" size={Math.round(size / 3)} /></span>
@@ -155,6 +156,20 @@
   }
   li button:active :global(.avatar) {
     transform: scale(0.98);
+  }
+  .kids {
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.12);
+    font-size: 0.75em;
+    vertical-align: 1px;
+  }
+  .lock {
+    display: inline-flex;
+    margin-left: 6px;
+    vertical-align: -1px;
+    opacity: 0.75;
   }
   .plus {
     display: grid;

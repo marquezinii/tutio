@@ -16,6 +16,8 @@ impl Store {
             "library",
             "progress",
             "watched",
+            "lists",
+            "list_items",
             "addons",
             "tombstones",
         ] {
@@ -58,6 +60,7 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute_batch(
             "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
+             DELETE FROM list_items; DELETE FROM lists;
              DELETE FROM tombstones; DELETE FROM profiles;",
         )?;
         tx.execute(
@@ -130,6 +133,15 @@ impl Store {
                     ),
                     params![tid, src],
                 )?;
+                self.conn.execute(
+                    &format!(
+                        "UPDATE OR IGNORE {table} SET profile_id = ?1, dirty = 1 WHERE profile_id = ?2"
+                    ),
+                    params![tid, src],
+                )?;
+            }
+            // Lists have random uids: the local profile's lists simply join the target's.
+            for table in ["lists", "list_items"] {
                 self.conn.execute(
                     &format!(
                         "UPDATE OR IGNORE {table} SET profile_id = ?1, dirty = 1 WHERE profile_id = ?2"
@@ -292,6 +304,8 @@ mod tests {
             position: 1,
             updated_at: 10,
             deleted: false,
+            pin: None,
+            kids: false,
         }];
         s.apply_profiles(&remote).unwrap();
         s.merge_same_name_profiles(&remote).unwrap();

@@ -11,9 +11,10 @@ use futures::StreamExt;
 use tutio_core::tmdb::{self, CreditCandidate, Lang, Person, PersonCredit, Tmdb};
 
 use super::CmdResult;
-use super::localize::{LocalizeItem, UNKNOWN_MAX_AGE, resolve_id, tally};
+use super::localize::LocalizeItem;
 use crate::state::{AppState, Shared};
 use crate::tmdb_gate::PARALLEL;
+use crate::tmdb_gate::{UNKNOWN_MAX_AGE, resolve_id, tally};
 
 /// A person's page is kept a week (a new role shows up within that).
 const PERSON_MAX_AGE: i64 = 7 * 24 * 3600;

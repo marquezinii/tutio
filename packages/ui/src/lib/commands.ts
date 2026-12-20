@@ -10,14 +10,16 @@ import type {
   Binge,
   Calendar,
   Candidate,
+  CatalogPage,
   CatalogRef,
+  CustomList,
   DiscoverCatalog,
   ImportPreview,
   ImportReport,
+  KidsStatus,
   LibraryItem,
-  Localized,
   LocalizeItem,
-  Trailers,
+  Localized,
   Meta,
   MetaPreview,
   Person,
@@ -26,9 +28,10 @@ import type {
   SkipSegment,
   Profile,
   Progress,
+  SeenMark,
   Stream,
   SyncInfo,
-  SeenMark,
+  Trailers,
 } from "./types";
 
 /** A command that takes no arguments. */
@@ -115,6 +118,10 @@ export type Commands = {
     { transportUrl: string; kind: string; id: string; skip: number | null; genre: string | null },
     MetaPreview[]
   >;
+  catalog_page: Cmd<
+    { transportUrl: string; kind: string; id: string; skip: number | null; genre: string | null },
+    CatalogPage
+  >;
   meta: Cmd<{ kind: string; id: string }, Meta>;
   open_link: Cmd<{ url: string }, void>;
   app_ready: Cmd<{ stage: string }, void>;
@@ -137,7 +144,8 @@ export type Commands = {
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
   profile_delete: Cmd<{ id: number }, void>;
-  profile_switch: Cmd<{ id: number }, void>;
+  profile_switch: Cmd<{ id: number; pin: string | null }, void>;
+  kids_status: Cmd<None, KidsStatus>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
   progress_save: Cmd<{ progress: Progress }, void>;
@@ -145,6 +153,14 @@ export type Commands = {
   library_list: Cmd<None, LibraryItem[]>;
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
   library_remove: Cmd<{ metaId: string }, void>;
+  lists_list: Cmd<None, CustomList[]>;
+  list_create: Cmd<{ name: string }, CustomList>;
+  list_rename: Cmd<{ uid: string; name: string }, void>;
+  list_delete: Cmd<{ uid: string }, void>;
+  list_items: Cmd<{ uid: string }, LibraryItem[]>;
+  lists_with: Cmd<{ metaId: string }, string[]>;
+  list_add: Cmd<{ uid: string; metaId: string; metaType: string; name: string; poster: string | null }, void>;
+  list_remove: Cmd<{ uid: string; metaId: string }, void>;
   watched_for: Cmd<{ metaId: string }, string[]>;
   watched_set: Cmd<{ items: SeenMark[]; seen: boolean }, void>;
   setting_get: Cmd<{ key: string }, string | null>;
@@ -168,6 +184,8 @@ export type Commands = {
   sync_sign_up: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo | null>;
   sync_confirm_sign_up: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
   sync_sign_in: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo>;
+  sync_request_code: Cmd<{ email: string }, void>;
+  sync_sign_in_code: Cmd<{ email: string; code: string; locale: string | null }, SyncInfo>;
   sync_request_reset: Cmd<{ email: string }, void>;
   sync_reset_password: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
   sync_now: Cmd<None, { pulled: number; pushed: number }>;
@@ -199,6 +217,7 @@ const names: { [K in CommandName]: true } = {
   discover_catalogs: true,
   cache_clear: true,
   catalog: true,
+  catalog_page: true,
   meta: true,
   open_link: true,
   app_ready: true,
@@ -219,6 +238,7 @@ const names: { [K in CommandName]: true } = {
   profile_update: true,
   profile_delete: true,
   profile_switch: true,
+  kids_status: true,
   continue_watching: true,
   progress_get: true,
   progress_save: true,
@@ -226,6 +246,14 @@ const names: { [K in CommandName]: true } = {
   library_list: true,
   library_add: true,
   library_remove: true,
+  lists_list: true,
+  list_create: true,
+  list_rename: true,
+  list_delete: true,
+  list_items: true,
+  lists_with: true,
+  list_add: true,
+  list_remove: true,
   watched_for: true,
   watched_set: true,
   setting_get: true,
@@ -246,6 +274,8 @@ const names: { [K in CommandName]: true } = {
   sync_sign_up: true,
   sync_confirm_sign_up: true,
   sync_sign_in: true,
+  sync_request_code: true,
+  sync_sign_in_code: true,
   sync_request_reset: true,
   sync_reset_password: true,
   sync_now: true,

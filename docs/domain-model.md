@@ -40,6 +40,8 @@ Without an account, the device is the household: the same entities, nothing leav
 | Add-on | Its address, normalized to `…/manifest.json` (`addon::normalize_transport_url`) | Another address with the same `manifest.id` is the same add-on reconfigured: it replaces the old copy (R-ADD-8). A row the account holds under another spelling of the address (`…/manifest.json/`, written by another app) is the same add-on: once it is installed here, that row is retired and the add-on sent under this app's spelling, dated after it (R-SYNC-11) |
 | Title, episode, movie | The add-on's id, opaque (ADR 0006) | A series' episode is `<title id>:<season>:<episode>` for most add-ons; reading the numbers is a guess per format, never stored |
 | Library entry | (profile, title id) | |
+| List | (profile, list uid): random, 1 to 64 of `A-Z a-z 0-9 _ -` (`is_list_uid`) | Made on any device, so never matched by name in sync; backups match by name |
+| List entry | (profile, list uid, title id) | Its deletion marker's key is `<list uid>\|<title id>` (`item_key`) |
 | Progress | (profile, video id) | The title id rides along to group by title |
 | Seen mark | (profile, video id), where a movie's or a whole series' video id is the title id | |
 | Account setting | Its key (`account.*`) | |
@@ -56,6 +58,13 @@ client could break. `core` = `crates/tutio-core/src`.
 | A profile name is trimmed, not empty, at most 48 characters | R-PROF-8 | `core/store/household.rs` `profile_name` (create and edit) | The server's `check (char_length(name) between 1 and 48)`; the interface stops typing at 24; `model.test.mjs` |
 | There is always a main profile, and no command on this device deletes it | R-PROF-3 | `household.rs` `main_profile_id` (the account's choice, else the first in `position, uid`); `profiles.rs` `delete_profile` | A deletion pulled by sync is applied anyway, and `settle_main_profile` makes the first profile the main one |
 | The list's first profile is the main one when the account names none | R-PROF-3 | `PROFILE_ORDER` (`position, uid`), shared by the list and the main profile | — |
+| A profile with a PIN is chosen only with it; five wrong PINs in a row pause that profile | R-PROF-9 | `core/store/pin.rs` `PinTries::unlock` (the count is kept on the device under `keys::pin_tries`), called by `shell/commands/profiles.rs` `profile_switch` | The interface asks (`ui/lib/session.svelte.ts` `switchProfile`) |
+| A kids profile sees only titles rated for children, in the language's country and in the US when both rated them; unknown ratings are hidden; it can't change the language or the TMDB switch | R-PROF-10 | `core/kids.rs` `for_children`, applied by `shell/kids.rs` `kids_allowed` (catalogs, search, title pages, sources, Continue watching, library); `core/store/household.rs` `may_set_setting`, called by `shell/commands/settings.rs` `setting_set` | The interface hides what it can't do (`ui/lib/session.svelte.ts` `isKids`) |
+| A kids profile changes no add-ons, profiles, account or device data; the main profile is never one | R-PROF-10 | `core/store/household.rs` `is_kids`, `may_manage_device`, `may_change_addons`, `may_edit_profile`, `check_profile_delete` | `shell/state.rs` `check_manage_device` |
+| Leaving a kids profile asks the main profile's PIN when the profile chosen has none | R-PROF-10 | `core/store/household.rs` `pin_guard`, called by `shell/commands/profiles.rs` `profile_switch` | The interface says "ask a grown-up" (`ui/lib/pin.svelte.ts`) |
+| A profile keeps at most 25 lists and 2500 titles in them together; a list's name is 1 to 40 characters | R-LIB-8 | `core/store/lists.rs` `create_list`, `add_to_list`, `list_name` | The server's caps (`20261220020000_custom_lists.sql`, 8 times as many per account; `scripts/model.test.mjs`) |
+| A deleted list takes its titles, on every device | R-LIB-8 | `core/store/lists.rs` `delete_list`; `core/sync/apply.rs` `apply_lists` | The server's `tutio_list_cascade`, `tutio_list_gone` |
+| A PIN or kids mark is written only by the account's web page; no device sends it | R-PROF-9, R-PROF-10 | `core/sync/wire.rs` (`ProfileRow.pin` and `.kids` are never serialized); `core/sync/apply.rs` `adopt_profile_lock` | The server's `pin` format check (`20261220000000_profile_pin.sql`); row security keeps both to the account (`20261220010000_kids_profiles.sql`) |
 | Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
 | A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |
 | The newest row wins, as a whole | R-SYNC-3 | `core/sync/apply.rs`; `core/store/mod.rs` `stamp` | The server's triggers |
@@ -72,12 +81,16 @@ the concept doesn't exist in that layer.
 | Concept | Code (Rust, TypeScript) | Device database (SQLite) | Sync server (Supabase) | Backup file |
 |---|---|---|---|---|
 | Profile | `Profile` | `profiles` | `profiles` | `profiles[]` (no uid) |
+| PIN | `Profile.locked` (never the hash), `profile_pin`, `PinTries` | `profiles.pin` (the hash); wrong tries in setting `pin_tries.<local id>` | `profiles.pin` | — (never) |
+| Kids profile | `Profile.kids`, `is_kids`, `KidsStatus`, `isKids` | `profiles.kids` (0/1); ratings cached as `cache` rows `ratings|movie|<tmdb id>`, `ratings|tv|<tmdb id>` | `profiles.kids` | — (never) |
 | Main profile | `keys::MAIN_PROFILE`, `main_profile_id`, `isMain` | setting `account.owner` | `settings` row `account.owner` | — (not carried) |
 | Family lock | `keys::FAMILY_LOCK`, `family_locked` | setting `account.addons_locked` | `settings` row `account.addons_locked` | `settings` |
 | Seeded profile | `SEEDED_PROFILE` | `profiles` row with local id 1 | — | — |
 | Add-on | `Addon`, `AddonRow` | `addons` (`transport_url`) | `addons` | `addons[]` (`transportUrl`, `enabled`) |
 | Title id, kind | `meta_id`, `meta_type` (stored), `kind` (commands), `type` (protocol) | `meta_id`, `meta_type` | `meta_id`, `meta_type` | `metaId`, `metaType` |
 | Library entry | `LibraryItem` | `library` | `library` | `profiles[].library` |
+| List | `CustomList`, `ListRow`, `ListData` | `lists` (`uid`), tombstone kind `list` | `lists` | `profiles[].lists` (`name`, `items`) |
+| List entry | `LibraryItem` (as a list's title), `ListItemRow` | `list_items` (`list_uid`, `meta_id`), tombstone kind `list_item` | `list_items` | `profiles[].lists[].items` |
 | Progress | `Progress` | `progress` (`video_id`) | `progress` | `profiles[].progress` |
 | Seen mark | `SeenMark`, `mark_seen`, `seen_marks_for` | `watched` (`item_id`, `marked_at`) | `watched` | `profiles[].watched` (`itemId`, `markedAt`) |
 | Source (last played) | `Progress.stream` | `progress.stream` | — (never) | `stream`, always empty |
@@ -85,6 +98,38 @@ the concept doesn't exist in that layer.
 | Deletion marker | `Store::tombstone` | `tombstones` (`kind`: `profile`, `addon`, `library`, `progress`, `watched`) | the row itself with `deleted = true` | — |
 | Device setting | `keys::*` without a prefix | `settings` | — | `settings` |
 | Device secret | `keys::is_device_secret` (`sync.*`, `active_profile`) | `settings` | — | — (never) |
+
+## The PIN hash (shared with the account's web page)
+
+A profile's PIN is set, changed and removed only on the account's web page
+(`https://tutio.online/account`), which writes the hash with WebCrypto; the app (Rust,
+`core/store/pin.rs`) only verifies it. Both must agree on this format, one string:
+
+```
+pbkdf2-sha256$<iterations>$<salt>$<hash>
+```
+
+- PBKDF2-HMAC-SHA256 over the PIN's digits as UTF-8 bytes (`"1234"` is 4 bytes).
+- `<iterations>`: decimal. New PINs use **100000** (`PIN_ITERATIONS`); the app accepts 1000 to
+  1000000, so the web page may raise it without an app release.
+- `<salt>`: 16 random bytes (the app accepts 8 to 64), standard base64 with `=` padding (what
+  `btoa` gives).
+- `<hash>`: the 32-byte derived key, standard base64 with padding.
+- A PIN is 4 to 6 ASCII digits. An empty or absent `pin` is no PIN. A text the app can't read
+  keeps the profile locked (it never opens it).
+- The web page changes only `pin` (and `kids`) with a PATCH of those columns, leaving
+  `updated_at` as it is, so a device's pending edit of the profile still lands.
+
+Test vector (made with Python's `hashlib.pbkdf2_hmac`, asserted by `pin.rs`
+`the_documented_vector_checks_out`): PIN `1234`, salt bytes `00 01 02 … 0f`, 100000 iterations:
+
+```
+pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw==$hp5sg1DFvrCsw5n7qsO2DSIEM4lrJqZHc00NjxWG4fo=
+```
+
+This is a convenience lock against children and relatives, not security: a 4-6 digit PIN is
+found from its hash in seconds by anyone who can read the row or this device's database.
+Backups never carry it (R-SET-3).
 
 ## Sync's own words
 
@@ -102,6 +147,10 @@ These exist only to move data between devices; people never see them.
   account's cap holds the rest back instead of losing them.
 - **Safety copy**: the backup Tutio writes by itself before signing out with changes that didn't
   reach the account (`before-sign-out-<time>.json`).
+- **Sign-in code**: GoTrue's email OTP (`/auth/v1/otp` with `create_user: false`, then
+  `/auth/v1/verify` with `type: "email"`), sent with the `magic_link` template. It is a way into
+  an existing **Account**, never a new identity: the device that uses it gets an ordinary session
+  and joins like one signed in with the password (R-SYNC-12).
 
 ## Known gaps
 

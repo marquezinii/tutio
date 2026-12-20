@@ -229,6 +229,41 @@ const MIGRATIONS: &[&str] = &[
     UPDATE addons     SET updated_at = CAST(MIN(MAX(updated_at, 0), 253402300799) AS INTEGER) WHERE typeof(updated_at) = 'real';
     UPDATE settings   SET updated_at = CAST(MIN(MAX(updated_at, 0), 253402300799) AS INTEGER) WHERE typeof(updated_at) = 'real';
 "#,
+    // v15: a profile's PIN, as the hash the account's web page wrote (`store/pin.rs`). Comes
+    // only from the account (sync); this device never writes or sends it.
+    r#"
+    ALTER TABLE profiles ADD COLUMN pin TEXT;
+"#,
+    // v16: kids profiles (`kids.rs`), marked on the account's web page like the PIN: comes only
+    // from the account (sync), never written or sent by this device.
+    r#"
+    ALTER TABLE profiles ADD COLUMN kids INTEGER NOT NULL DEFAULT 0;
+"#,
+    // v17: each profile's own lists (`lists.rs`), synced like the library.
+    r#"
+    CREATE TABLE lists (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        uid        TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        position   INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        dirty      INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (profile_id, uid)
+    );
+    CREATE TABLE list_items (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        list_uid   TEXT NOT NULL,
+        meta_id    TEXT NOT NULL,
+        meta_type  TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        poster     TEXT,
+        added_at   INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        dirty      INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (profile_id, list_uid, meta_id)
+    );
+    CREATE INDEX list_items_meta ON list_items(profile_id, meta_id);
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).

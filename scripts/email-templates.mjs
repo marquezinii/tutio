@@ -39,6 +39,40 @@ const COPY = {
       ignore: "Das warst nicht du? Ignoriere diese E-Mail: Ohne den Code wird kein Konto erstellt.",
     },
   },
+  // "Get a code by email instead" (R-SYNC-12): signs a device in to an existing account. It
+  // never creates one (the app asks with create_user: false).
+  magic_link: {
+    en: {
+      title: "Your code to sign in to Tutio",
+      intro: "Someone (hopefully you or your family) wants to sign a device in to the Tutio account {{ .Email }}. Type this code on that device:",
+      expiry: "The code works once, for 15 minutes.",
+      ignore: "Didn't ask for it? Ignore this email: nobody signs in without the code, and your password stays the same.",
+    },
+    "pt-BR": {
+      title: "Seu código para entrar no Tutio",
+      intro: "Alguém (esperamos que você ou sua família) quer entrar com um aparelho na conta do Tutio {{ .Email }}. Digite este código nesse aparelho:",
+      expiry: "O código vale uma vez, por 15 minutos.",
+      ignore: "Não foi você? Ignore este e-mail: ninguém entra sem o código, e sua senha continua a mesma.",
+    },
+    es: {
+      title: "Tu código para entrar en Tutio",
+      intro: "Alguien (esperamos que tú o tu familia) quiere entrar con un dispositivo en la cuenta de Tutio {{ .Email }}. Escribe este código en ese dispositivo:",
+      expiry: "El código sirve una vez, durante 15 minutos.",
+      ignore: "¿No lo pediste? Ignora este correo: nadie entra sin el código, y tu contraseña no cambia.",
+    },
+    fr: {
+      title: "Votre code pour vous connecter à Tutio",
+      intro: "Quelqu'un (vous ou un proche, espérons-le) veut connecter un appareil au compte Tutio {{ .Email }}. Saisissez ce code sur cet appareil :",
+      expiry: "Le code ne sert qu'une fois, pendant 15 minutes.",
+      ignore: "Ce n'était pas vous ? Ignorez cet e-mail : personne ne se connecte sans le code, et votre mot de passe ne change pas.",
+    },
+    de: {
+      title: "Dein Code für die Anmeldung bei Tutio",
+      intro: "Jemand (hoffentlich du oder deine Familie) möchte ein Gerät beim Tutio-Konto {{ .Email }} anmelden. Gib diesen Code auf diesem Gerät ein:",
+      expiry: "Der Code gilt einmal, 15 Minuten lang.",
+      ignore: "Das warst nicht du? Ignoriere diese E-Mail: Ohne den Code meldet sich niemand an, und dein Passwort bleibt gleich.",
+    },
+  },
   recovery: {
     en: {
       title: "Your code to set a new password",
@@ -152,5 +186,6 @@ function build(kind, withCode) {
 
 writeFileSync("supabase/templates/invite.html", build("invite", true));
 writeFileSync("supabase/templates/recovery.html", build("recovery", true));
+writeFileSync("supabase/templates/magic_link.html", build("magic_link", true));
 writeFileSync("supabase/templates/password_changed.html", build("password_changed", false));
-console.log("supabase/templates: recovery.html, password_changed.html");
+console.log("supabase/templates: invite.html, recovery.html, magic_link.html, password_changed.html");

@@ -1,6 +1,6 @@
 //! Profiles: the people sharing the app, each with their own library and history.
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use super::{
     MAX_PROFILES, PER_PROFILE_TABLES, PROFILE_ORDER, Profile, ProfileData, Store, now, profile_name,
@@ -13,7 +13,8 @@ const MAX_POSITION: i64 = 1000;
 impl Store {
     pub fn profiles(&self) -> Result<Vec<Profile>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, uid, name, color, position, avatar FROM profiles ORDER BY {PROFILE_ORDER}"
+            "SELECT id, uid, name, color, position, avatar, pin IS NOT NULL, kids FROM profiles
+             ORDER BY {PROFILE_ORDER}"
         ))?;
         let rows = stmt.query_map([], |r| {
             Ok(Profile {
@@ -23,9 +24,21 @@ impl Store {
                 color: r.get(3)?,
                 position: r.get(4)?,
                 avatar: r.get(5)?,
+                locked: r.get(6)?,
+                kids: r.get::<_, i64>(7)? != 0,
             })
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut list: Vec<Profile> = rows.collect::<Result<_, _>>()?;
+        // The main profile speaks for the household: a kids mark on it is not followed, or
+        // nobody could manage the household from the app (R-PROF-10).
+        if list.iter().any(|p| p.kids)
+            && let Some(main) = self.main_profile_id()?
+        {
+            for p in list.iter_mut().filter(|p| p.id == main) {
+                p.kids = false;
+            }
+        }
+        Ok(list)
     }
 
     /// Add a profile at the end of the list. Refused with a code the interface translates:
@@ -103,6 +116,36 @@ impl Store {
             "UPDATE profiles SET position = ?2, updated_at = MAX(?3, updated_at + 1), dirty = 1
              WHERE id = ?1 AND position != ?2",
             params![id, (min_other - 1).max(0), now()],
+        )?;
+        Ok(())
+    }
+
+    /// The PIN hash of profile `id`, when it has one (checked with `pin::verify_pin`).
+    pub fn profile_pin(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT pin FROM profiles WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// Records whether the account marks profile `id` as a kids profile, like
+    /// [`Store::set_account_pin`]: the account's alone, never a change of this device's.
+    pub fn set_account_kids(&self, id: i64, kids: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET kids = ?2 WHERE id = ?1",
+            params![id, kids],
+        )?;
+        Ok(())
+    }
+
+    /// Records the PIN hash the account holds for profile `id` (`None`: no PIN), without dating
+    /// it as a change of this device's: PINs are the account's, set on its web page and only
+    /// read here (pulls do this; tests too). Never sent.
+    pub fn set_account_pin(&self, id: i64, hash: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET pin = ?2 WHERE id = ?1",
+            params![id, hash.filter(|h| !h.is_empty())],
         )?;
         Ok(())
     }

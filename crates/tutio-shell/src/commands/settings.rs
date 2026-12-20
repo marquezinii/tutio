@@ -27,12 +27,13 @@ pub fn setting_set(state: Shared<'_>, key: String, value: String) -> CmdResult<(
     if keys::is_account(&key) && !state.is_main_profile() {
         return Err("main_only".into());
     }
-    state
-        .store
-        .lock()
-        .unwrap()
-        .set_setting(&key, &value)
-        .map_err(err)
+    let active = state.profile();
+    let store = state.store.lock().unwrap();
+    // A kids profile keeps the language and the TMDB switch (R-PROF-10).
+    if !store.may_set_setting(active, &key, &value).map_err(err)? {
+        return Err("kids_profile".into());
+    }
+    store.set_setting(&key, &value).map_err(err)
 }
 
 #[cfg(test)]

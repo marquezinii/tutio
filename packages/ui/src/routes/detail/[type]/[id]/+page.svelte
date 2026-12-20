@@ -19,6 +19,7 @@
   import { api, listen } from "$lib/api";
   import { exploreLink, similarCatalog } from "$lib/catalogs";
   import { LibraryButton } from "$lib/libraryButton.svelte";
+  import ListPicker from "$lib/components/ListPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "$lib/marks";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -477,6 +478,7 @@
               <Icon name={library.saved ? "check" : "plus"} size={18} />
               <span>{library.saved ? t("action.inLibrary") : t("action.library")}</span>
             </button>
+            <ListPicker {meta} onerror={notify} />
             {#if !isSeries}
               <button class="btn glass" onclick={() => toggleSeen(meta!.id)} aria-pressed={seen.has(meta.id)}>
                 <Icon name="check" size={18} />
