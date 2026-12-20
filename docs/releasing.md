@@ -9,6 +9,18 @@
 
 ## Pending
 
+- **Supabase for profile PINs, kids profiles, lists and sign-in codes** (from the
+  `worktree-agent-a75e88422137603cd` round; nothing deployed yet). With the maintainer's OK,
+  before the app release that uses them and before the account page that writes `pin`/`kids`:
+  1. `pnpm supabase db push`: applies `20261220000000_profile_pin.sql`,
+     `20261220010000_kids_profiles.sql` and `20261220020000_custom_lists.sql`, in that order.
+     Apps already installed keep working (they never read the new columns or tables).
+  2. `pnpm supabase functions deploy tutio-signup`: answers the account page's CORS
+     preflight (`https://app.tutio.online`).
+  3. In a shell with `RESEND_API_KEY` exported: `pnpm supabase config push`, which adds the
+     `magic_link` email (`supabase/templates/magic_link.html`) used by "Get a code by email
+     instead". Check its diff before confirming: it pushes the whole auth config.
+  Then the account page (app.tutio.online), then the merge that publishes the apps.
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
@@ -30,8 +42,8 @@ against the pinned key. The first real release through `windows-sign` is still t
 that job; a dry run beforehand (`gh workflow run release.yml --ref main -f desktop=true -f
 android=true -f dry-run=true`) costs nothing.
 
-Supabase production is at migration `20261219040000` with the current `tutio-signup` function
-(deployed 2026-12-19): nothing waiting there.
+Supabase production is at migration `20261219040000` with the `tutio-signup` function of
+2026-12-19: the first item above is waiting.
 - **Decide on Android developer verification before its 2027 global rollout.** Since
   2026-09-30 Google enforces it only for installs from a few partner stores; sideloaded APKs
   like Tutio's aren't affected yet. Once it reaches all sources, installing *or updating* an

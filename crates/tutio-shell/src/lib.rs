@@ -201,6 +201,8 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::sync::sync_sign_up,
             commands::sync::sync_confirm_sign_up,
             commands::sync::sync_sign_in,
+            commands::sync::sync_request_code,
+            commands::sync::sync_sign_in_code,
             commands::sync::sync_request_reset,
             commands::sync::sync_reset_password,
             commands::sync::sync_sign_out,

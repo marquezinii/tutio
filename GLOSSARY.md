@@ -30,6 +30,11 @@ The optional sign-in that carries a household's **Profiles**, **Add-ons**, **Acc
 **Library**, **Progress** and **Seen marks** across **Devices**. Tutio works fully without one.
 _Avoid_: user, login, cloud profile
 
+**Sign-in code** (código de entrada):
+A one-time code emailed to the **Account**'s address that signs a **Device** in without the
+password ("Get a code by email instead"); how a family member's device joins.
+_Avoid_: magic link, invite code, token, OTP (in the interface)
+
 **Device** (aparelho):
 One installed copy of Tutio, on a computer or phone, with its own **Device settings** and
 **Source history**.

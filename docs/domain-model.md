@@ -147,6 +147,10 @@ These exist only to move data between devices; people never see them.
   account's cap holds the rest back instead of losing them.
 - **Safety copy**: the backup Tutio writes by itself before signing out with changes that didn't
   reach the account (`before-sign-out-<time>.json`).
+- **Sign-in code**: GoTrue's email OTP (`/auth/v1/otp` with `create_user: false`, then
+  `/auth/v1/verify` with `type: "email"`), sent with the `magic_link` template. It is a way into
+  an existing **Account**, never a new identity: the device that uses it gets an ordinary session
+  and joins like one signed in with the password (R-SYNC-12).
 
 ## Known gaps
 

@@ -286,6 +286,36 @@ pub async fn sync_sign_in(
     start_session(&app, &state, &cloud, session, locale.as_deref()).await
 }
 
+/// "Get a code by email instead": email a sign-in code to an account's address (R-SYNC-12).
+/// Answers the same for an address without an account.
+#[tauri::command]
+pub async fn sync_request_code(state: Shared<'_>, email: String) -> CmdResult<()> {
+    let cloud = configured_cloud(&state)?;
+    let http = state.client.http().clone();
+    cloud
+        .request_sign_in_code(&http, email.trim())
+        .await
+        .map_err(err)
+}
+
+/// Sign this device in with the emailed code.
+#[tauri::command]
+pub async fn sync_sign_in_code(
+    app: AppHandle,
+    state: Shared<'_>,
+    email: String,
+    code: String,
+    locale: Option<String>,
+) -> CmdResult<SyncInfo> {
+    let cloud = configured_cloud(&state)?;
+    let http = state.client.http().clone();
+    let session = cloud
+        .sign_in_with_code(&http, email.trim(), &code)
+        .await
+        .map_err(err)?;
+    start_session(&app, &state, &cloud, session, locale.as_deref()).await
+}
+
 /// "Forgot password": email a one-time code to the address.
 #[tauri::command]
 pub async fn sync_request_reset(state: Shared<'_>, email: String) -> CmdResult<()> {

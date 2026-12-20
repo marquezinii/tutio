@@ -72,6 +72,8 @@
     "allow-sync-request-reset",
     "allow-sync-reset-password",
     "allow-sync-sign-in",
+    "allow-sync-request-code",
+    "allow-sync-sign-in-code",
     "allow-sync-sign-out",
     "allow-sync-sign-up",
     "allow-sync-status",

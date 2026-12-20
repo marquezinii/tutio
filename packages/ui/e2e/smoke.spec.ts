@@ -367,3 +367,22 @@ test("a title goes into a new list and the library shows it", async ({ page }) =
   await expect(page.locator(".poster-grid a.card")).toHaveCount(1);
   if (title) await expect(page.locator(".poster-grid")).toContainText(title);
 });
+
+// A family member's device signs in with a code emailed to the account (the mock's is
+// 123456); the signed-in device then says how, without showing anything secret.
+test("a device signs in with an emailed code and shows how to add another", async ({ page }) => {
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByRole("button", { name: "Get a code by email instead" }).click();
+  await page.getByLabel("Email").fill("family@example.com");
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await page.getByLabel("Code from the email").fill("000000");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText("That code is wrong or has expired")).toBeVisible();
+  await page.getByLabel("Code from the email").fill("123456");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText("Signed in as family@example.com")).toBeVisible();
+  await page.getByText("Add a family member's device").click();
+  await expect(page.getByText("Choose “Get a code by email instead” and type family@example.com.")).toBeVisible();
+});

@@ -319,6 +319,11 @@ const handlers: Handlers = {
     return signIn(email);
   },
   sync_sign_in: ({ email }) => signIn(email),
+  sync_request_code: () => {},
+  sync_sign_in_code: ({ email, code }) => {
+    checkCode(code);
+    return signIn(email);
+  },
   sync_sign_out: () => {
     settings.delete("mock.email");
   },

@@ -159,6 +159,9 @@ release is published; each GitHub release also lists every commit.
   (Windows or Android) and nothing else: no address, device or account.
 
 ### Settings
+- Signing in can take a code by email instead of the password, so a family member's device
+  joins without anyone typing the password there; signed in, Settings › Account and sync
+  shows how to add such a device (nothing secret on screen).
 - Settings › About has "Report by email", for people without a GitHub account. The message
   carries only Tutio's version and your system's name and version.
 - Settings › About has "Support Tutio", for anyone who wants to chip in. Tutio stays free:

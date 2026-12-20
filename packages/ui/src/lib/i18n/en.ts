@@ -640,6 +640,22 @@ export const en = {
   "err.list_full": "Your lists are full: a profile keeps up to 2500 titles in them.",
   "err.list_name_empty": "Give the list a name.",
   "err.list_not_found": "That list was deleted, maybe on another device.",
+  // Signing in with an emailed code, and adding a family member's device (R-SYNC-12).
+  "invite.codeInstead": "Get a code by email instead",
+  "invite.text": "We'll email a sign-in code to the account's address. Handy on a family member's device: no password is typed there.",
+  "invite.send": "Email me a code",
+  "invite.sentTo": "If {email} has a Tutio account, a code is on its way. It works for 15 minutes; check the spam folder too.",
+  "invite.code": "Code from the email",
+  "invite.signIn": "Sign in",
+  "invite.resend": "Send another code",
+  "invite.resent": "New code sent.",
+  "invite.back": "Back to sign in",
+  "invite.addDevice": "Add a family member's device",
+  "invite.addDeviceText": "No password is needed on the other device:",
+  "invite.step1": "On that device, open Tutio and go to Settings › Account and sync.",
+  "invite.step2": "Choose “Get a code by email instead” and type {email}.",
+  "invite.step3": "A code arrives at {email}: read it there and type it on that device.",
+  "invite.stepNote": "Each code works once, for 15 minutes. Only the code is shared, never the password.",
 } as const;
 
 export type MessageKey = keyof typeof en;

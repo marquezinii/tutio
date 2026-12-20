@@ -1357,3 +1357,78 @@ async fn lists_reach_other_devices_and_a_deleted_list_takes_its_titles() {
     cloud.delete_account(&http, &session).await.expect("delete");
     result
 }
+
+/// "Get a code by email instead": an address without an account is answered like one with an
+/// account (and no account is made), and the account's emailed code signs a new device in.
+/// The code is read with the admin API (no email sent), so the local stack's hourly email
+/// allowance is left for the sign-up tests. Local stack only: it needs the secret key.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn a_family_device_signs_in_with_an_emailed_code() {
+    let Some(cloud) = live() else { return };
+    let Ok(key) = std::env::var("TUTIO_LIVE_SECRET_KEY") else {
+        eprintln!("TUTIO_LIVE_SECRET_KEY not set: skipping");
+        return;
+    };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-otp-{n:x}@example.com");
+    let session = new_account(&cloud, &http, &email, &format!("pw-{n:x}-Live")).await;
+    let result = async {
+        // Nobody by that address: "sent", and still nobody.
+        let stranger = format!("tutio-nobody-{n:x}@example.com");
+        cloud
+            .request_sign_in_code(&http, &stranger)
+            .await
+            .expect("an unknown address is answered like a known one");
+        let users: Value = http
+            .get(format!("{}/auth/v1/admin/users?per_page=1000", cloud.url))
+            .header("apikey", &key)
+            .bearer_auth(&key)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            !users.to_string().contains(&stranger),
+            "asking for a code never makes an account"
+        );
+
+        let link: Value = http
+            .post(format!("{}/auth/v1/admin/generate_link", cloud.url))
+            .header("apikey", &key)
+            .bearer_auth(&key)
+            .json(&serde_json::json!({ "type": "magiclink", "email": email }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let code = link["email_otp"].as_str().expect("email_otp").to_owned();
+        assert_eq!(
+            cloud
+                .sign_in_with_code(&http, &email, "00000000")
+                .await
+                .unwrap_err()
+                .to_string(),
+            "sync_code_invalid"
+        );
+        let joined = cloud
+            .sign_in_with_code(&http, &email, &format!(" {code} "))
+            .await
+            .expect("the code signs in");
+        assert_eq!(joined.user_id, session.user_id);
+        // The new device syncs as the account.
+        let b = Mutex::new(Store::open_in_memory().unwrap());
+        let out = sync_once(&http, &cloud, &joined, &b).await.expect("sync");
+        assert!(out.push_error.is_none(), "{:?}", out.push_error);
+        // Each code works once.
+        assert!(cloud.sign_in_with_code(&http, &email, &code).await.is_err());
+    }
+    .await;
+    cloud.delete_account(&http, &session).await.expect("delete");
+    result
+}

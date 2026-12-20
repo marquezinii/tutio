@@ -1,5 +1,5 @@
-//! Accounts on the sync backend (GoTrue): sign-up with an emailed code, sign-in, password
-//! reset, token refresh, sign-out and account deletion.
+//! Accounts on the sync backend (GoTrue): sign-up with an emailed code, sign-in (with the
+//! password or an emailed code), password reset, token refresh, sign-out and account deletion.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -75,6 +75,15 @@ fn auth_error(body: &str) -> Error {
         })
         .unwrap_or("sync_failed");
     Error::Invalid(code.to_owned())
+}
+
+/// GoTrue's answer to a sign-in code asked for an address without an account (with
+/// `create_user: false`): 422 `otp_disabled`, "Signups not allowed for otp".
+fn no_such_account(status: u16, body: &str) -> bool {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let code = v.get("error_code").and_then(Value::as_str);
+    let msg = v.get("msg").and_then(Value::as_str).unwrap_or_default();
+    status == 422 && (code == Some("otp_disabled") || msg.contains("Signups not allowed"))
 }
 
 /// GoTrue stores passwords with bcrypt, which takes at most 72 bytes, and refuses longer ones;
@@ -266,6 +275,41 @@ impl Cloud {
         Ok(())
     }
 
+    /// "Get a code by email instead": email a one-time sign-in code to an account's address,
+    /// so a family member's device joins without anyone typing the password there (R-SYNC-12).
+    /// Never makes an account (`create_user: false`). An address with no account answers
+    /// "sent" too, so the app can't be asked who uses Tutio; as with the password reset, the
+    /// server's timing can still tell, which nothing in the app can change.
+    pub async fn request_sign_in_code(&self, http: &reqwest::Client, email: &str) -> Result<()> {
+        let url = self.endpoint("auth/v1/otp");
+        let res = http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .json(&serde_json::json!({ "email": email, "create_user": false }))
+            .send()
+            .await
+            .map_err(|e| Error::http(url.clone(), e))?;
+        if res.status().is_success() {
+            return Ok(());
+        }
+        let status = res.status().as_u16();
+        let text = res.text().await.unwrap_or_default();
+        if no_such_account(status, &text) {
+            return Ok(());
+        }
+        Err(auth_error(&text))
+    }
+
+    /// Trade the code from [`Self::request_sign_in_code`] for a session.
+    pub async fn sign_in_with_code(
+        &self,
+        http: &reqwest::Client,
+        email: &str,
+        code: &str,
+    ) -> Result<Session> {
+        self.verify_code(http, email, code.trim(), "email").await
+    }
+
     /// Trade the emailed code for a session, set the new password and return the session.
     pub async fn reset_password(
         &self,
@@ -410,6 +454,51 @@ mod tests {
             "sync_too_many_emails"
         );
         assert_eq!(code("not json"), "sync_failed");
+    }
+
+    /// A sign-in code for an address without an account answers "sent" like any other; the
+    /// server's other refusals still come through.
+    #[tokio::test]
+    async fn a_sign_in_code_never_tells_who_has_an_account() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+        let server = MockServer::start().await;
+        Mock::given(path("/auth/v1/otp"))
+            .respond_with(|req: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                assert_eq!(body["create_user"], false, "never makes an account");
+                match body["email"].as_str().unwrap() {
+                    "known@example.com" => ResponseTemplate::new(200).set_body_string("{}"),
+                    "busy@example.com" => ResponseTemplate::new(429).set_body_string(
+                        r#"{"code":429,"error_code":"over_email_send_rate_limit","msg":"x"}"#,
+                    ),
+                    _ => ResponseTemplate::new(422).set_body_string(
+                        r#"{"code":422,"error_code":"otp_disabled","msg":"Signups not allowed for otp"}"#,
+                    ),
+                }
+            })
+            .mount(&server)
+            .await;
+        let cloud = Cloud {
+            url: server.uri(),
+            anon_key: "anon".into(),
+        };
+        let http = reqwest::Client::new();
+        cloud
+            .request_sign_in_code(&http, "known@example.com")
+            .await
+            .unwrap();
+        cloud
+            .request_sign_in_code(&http, "nobody@example.com")
+            .await
+            .unwrap();
+        assert_eq!(
+            cloud
+                .request_sign_in_code(&http, "busy@example.com")
+                .await
+                .unwrap_err()
+                .to_string(),
+            "sync_too_many_emails"
+        );
     }
 
     #[test]

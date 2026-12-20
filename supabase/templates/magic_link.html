@@ -1,0 +1,59 @@
+{{ $l := or .Data.locale "en" }}<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
+<body style="margin:0;padding:0;background:#eef0f4">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef0f4">
+    <tr><td align="center" style="padding:40px 16px">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px">
+        <tr><td style="padding:0 4px 18px;font:700 24px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019;letter-spacing:-0.5px">Tutio</td></tr>
+        <tr><td style="padding:34px 32px;border-radius:18px;background:#ffffff">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        {{ if eq $l "pt-BR" }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Seu código para entrar no Tutio</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Alguém (esperamos que você ou sua família) quer entrar com um aparelho na conta do Tutio <b>{{ .Email }}</b>. Digite este código nesse aparelho:</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">O código vale uma vez, por 15 minutos.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Não foi você? Ignore este e-mail: ninguém entra sem o código, e sua senha continua a mesma.</td></tr>
+        {{ else if eq $l "es" }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Tu código para entrar en Tutio</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Alguien (esperamos que tú o tu familia) quiere entrar con un dispositivo en la cuenta de Tutio <b>{{ .Email }}</b>. Escribe este código en ese dispositivo:</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">El código sirve una vez, durante 15 minutos.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">¿No lo pediste? Ignora este correo: nadie entra sin el código, y tu contraseña no cambia.</td></tr>
+        {{ else if eq $l "fr" }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Votre code pour vous connecter à Tutio</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Quelqu'un (vous ou un proche, espérons-le) veut connecter un appareil au compte Tutio <b>{{ .Email }}</b>. Saisissez ce code sur cet appareil :</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Le code ne sert qu'une fois, pendant 15 minutes.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Ce n'était pas vous ? Ignorez cet e-mail : personne ne se connecte sans le code, et votre mot de passe ne change pas.</td></tr>
+        {{ else if eq $l "de" }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Dein Code für die Anmeldung bei Tutio</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Jemand (hoffentlich du oder deine Familie) möchte ein Gerät beim Tutio-Konto <b>{{ .Email }}</b> anmelden. Gib diesen Code auf diesem Gerät ein:</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Der Code gilt einmal, 15 Minuten lang.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Das warst nicht du? Ignoriere diese E-Mail: Ohne den Code meldet sich niemand an, und dein Passwort bleibt gleich.</td></tr>
+        {{ else }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Your code to sign in to Tutio</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Someone (hopefully you or your family) wants to sign a device in to the Tutio account <b>{{ .Email }}</b>. Type this code on that device:</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">The code works once, for 15 minutes.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Didn't ask for it? Ignore this email: nobody signs in without the code, and your password stays the same.</td></tr>
+        {{ end }}
+          </table>
+        </td></tr>
+        <tr><td style="padding:18px 4px 0;font:400 12px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Tutio &mdash; <a href="https://tutio.online" style="color:#848b9d">tutio.online</a></td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>

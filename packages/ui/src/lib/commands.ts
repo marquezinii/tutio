@@ -177,6 +177,8 @@ export type Commands = {
   sync_sign_up: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo | null>;
   sync_confirm_sign_up: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
   sync_sign_in: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo>;
+  sync_request_code: Cmd<{ email: string }, void>;
+  sync_sign_in_code: Cmd<{ email: string; code: string; locale: string | null }, SyncInfo>;
   sync_request_reset: Cmd<{ email: string }, void>;
   sync_reset_password: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
   sync_now: Cmd<None, { pulled: number; pushed: number }>;
@@ -262,6 +264,8 @@ const names: { [K in CommandName]: true } = {
   sync_sign_up: true,
   sync_confirm_sign_up: true,
   sync_sign_in: true,
+  sync_request_code: true,
+  sync_sign_in_code: true,
   sync_request_reset: true,
   sync_reset_password: true,
   sync_now: true,

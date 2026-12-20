@@ -110,6 +110,9 @@ export const api = {
   syncSignIn: (email: string, password: string) =>
     invoke("sync_sign_in", { email, password, locale: locale() }),
   syncRequestReset: (email: string) => invoke("sync_request_reset", { email }),
+  /** "Get a code by email instead" (R-SYNC-12): the same answer whether or not the address has an account. */
+  syncRequestCode: (email: string) => invoke("sync_request_code", { email }),
+  syncSignInCode: (email: string, code: string) => invoke("sync_sign_in_code", { email, code, locale: locale() }),
   syncResetPassword: (email: string, code: string, password: string) =>
     invoke("sync_reset_password", { email, code, password, locale: locale() }),
   /** `defaultName`: the profile left on the device. Throws `sync_unsent` unless `force`. */
