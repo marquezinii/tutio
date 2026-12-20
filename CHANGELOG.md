@@ -59,6 +59,9 @@ release is published; each GitHub release also lists every commit.
   stops before changing anything and is tried again the next time you close Tutio.
 
 ### Watching
+- While a series plays, an Episodes button in the player lists its seasons and episodes, so
+  you can go back one or skip ahead without leaving the video. The episode playing is marked,
+  the ones you've seen have a check, and one you had started picks up where you left it.
 - Android: you can watch during a phone or WhatsApp call. A ringing call pauses the film (it
   resumes if you decline); during the call, press play and it plays with sound, through the
   call's speaker or headset. Use headphones so the other person doesn't hear the film.

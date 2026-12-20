@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FINISHED, hasSeasons, nextEpisode, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "./episodes";
+import { FINISHED, hasSeasons, nextEpisode, resumeEpisode, seasonEpisodes, seasonList, seasonOf, seriesEpisodes, sortEpisodes, upcoming } from "./episodes";
 import type { Video } from "./types";
 
 const ep = (season: number | null, episode: number | null): Video => ({ id: `tt1:${season}:${episode}`, season, episode });
@@ -61,5 +61,29 @@ describe("episodes", () => {
     expect(hasSeasons([ep(0, 1), ep(1, 1)])).toBe(true);
     // With seasons, extras stay out of the series' own episodes.
     expect(seriesEpisodes([ep(0, 1), ep(1, 1)]).map((v) => v.id)).toEqual(["tt1:1:1"]);
+  });
+
+  it("season_list_puts_extras_last", () => {
+    expect(seasonList([ep(0, 1), ep(2, 1), ep(null, 3), ep(1, 1), ep(2, 2)])).toEqual([1, 2, 0]);
+    // No seasons at all (anime): one list, the episodes.
+    expect(seasonList([ep(null, 2), ep(null, 1)])).toEqual([0]);
+    expect(seasonList([])).toEqual([]);
+  });
+
+  it("the_episode_list_opens_where_the_person_is", () => {
+    const videos = [ep(1, 1), ep(2, 1), ep(2, 2), ep(0, 1)];
+    expect(seasonOf(videos, "tt1:2:2")).toBe(2);
+    expect(seasonOf(videos, "tt1:0:1")).toBe(0);
+    // Not in the list (the add-on changed it): the first season.
+    expect(seasonOf(videos, "tt1:9:9")).toBe(1);
+    expect(seasonOf([], "tt1:1:1")).toBeNull();
+  });
+
+  it("upcoming_episodes_are_told_apart", () => {
+    const now = Date.parse("2026-12-20T12:00:00Z");
+    expect(upcoming({ ...ep(1, 1), released: "2027-01-05T00:00:00.000Z" }, now)).toBe(true);
+    expect(upcoming({ ...ep(1, 1), released: "2026-12-01T00:00:00.000Z" }, now)).toBe(false);
+    expect(upcoming({ ...ep(1, 1), released: "not a date" }, now)).toBe(false);
+    expect(upcoming(ep(1, 1), now)).toBe(false);
   });
 });

@@ -20,6 +20,7 @@
   import { focusIn, menuKey } from "$lib/a11y";
   import { isAndroid, isMobile } from "$lib/platform";
   import Icon from "$lib/components/Icon.svelte";
+  import EpisodesPanel from "$lib/components/EpisodesPanel.svelte";
   import Seekbar from "$lib/components/Seekbar.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, playback, runtimeMinutes, streamKey } from "$lib/playback.svelte";
@@ -50,10 +51,12 @@
   let muted = $state(engine.muted);
   let tracks = $state<Track[]>([]);
   let showUi = $state(true);
-  let menu = $state<"audio" | "sub" | "speed" | null>(null);
+  // "episodes": the series' seasons and episodes, to go back one or skip ahead.
+  type Menu = "audio" | "sub" | "speed" | "episodes";
+  let menu = $state<Menu | null>(null);
   // The button that opened the menu: Esc gives it focus back.
   let menuOpener: HTMLElement | null = null;
-  function toggleMenu(name: "audio" | "sub" | "speed", e: MouseEvent) {
+  function toggleMenu(name: Menu, e: MouseEvent) {
     menuOpener = e.currentTarget as HTMLElement;
     menu = menu === name ? null : name;
   }
@@ -593,6 +596,18 @@
     playNext(following);
   }
 
+  /**
+   * An episode picked in the episodes panel (one back, a few ahead, another season): this one
+   * keeps its place, and the picked one starts as "Next episode" would start it (where it was
+   * left off, if it was begun).
+   */
+  async function pickEpisode(v: Video) {
+    menu = null;
+    if (!request || exiting || v.id === request.videoId) return;
+    await saveProgress(true);
+    playNext(v);
+  }
+
   function setSpeed(v: number) {
     const was = speed;
     speed = v;
@@ -1016,6 +1031,16 @@
         </div>
         {/if}
         <div class="spacer"></div>
+        {#if request?.video}
+          <div class="menu-wrap">
+            <button onclick={(e) => toggleMenu("episodes", e)} aria-label={t("detail.episodes")} title={t("detail.episodes")} aria-haspopup="dialog" aria-expanded={menu === "episodes"}>
+              <Icon name="episodes" /><span class="lbl">{t("detail.episodes")}</span>
+            </button>
+            {#if menu === "episodes"}
+              <EpisodesPanel type={request.meta.type} metaId={request.meta.id} current={request.videoId} onpick={pickEpisode} onclose={closeMenu} />
+            {/if}
+          </div>
+        {/if}
         <button onclick={otherSource} aria-label={t("player.otherSource")} title={t("player.otherSource")}>
           <Icon name="sources" /><span class="lbl">{t("player.sources")}</span>
         </button>

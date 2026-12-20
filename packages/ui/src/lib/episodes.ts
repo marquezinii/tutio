@@ -60,3 +60,24 @@ export function resumeEpisode(videos: Video[], seen: Set<string>): Video | undef
   });
   return own.slice(last + 1).find(unseen) ?? own.find(unseen) ?? own[0] ?? all.find(unseen) ?? all[0];
 }
+
+/**
+ * The seasons to pick from, in watching order: 1, 2…, then the extras (season 0, or none). An
+ * add-on that numbers no seasons (anime) gives just one, 0: its episodes.
+ */
+export function seasonList(videos: Video[]): number[] {
+  const order = (s: number) => (s > 0 ? s : Number.MAX_SAFE_INTEGER);
+  return [...new Set(videos.map((v) => v.season ?? 0))].sort((a, b) => order(a) - order(b));
+}
+
+/** The season an episode list opens on: the one of the episode playing, else the first. */
+export function seasonOf(videos: Video[], currentId: string): number | null {
+  const at = videos.find((v) => v.id === currentId);
+  return at ? (at.season ?? 0) : (seasonList(videos)[0] ?? null);
+}
+
+/** An episode announced but not out yet (no add-on has it to play). */
+export function upcoming(v: Video, now = Date.now()): boolean {
+  const at = v.released ? Date.parse(v.released) : Number.NaN;
+  return at > now;
+}
