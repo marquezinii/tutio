@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tutio_core::Store;
-use tutio_core::store::{DEFAULT_PROFILE, Progress, WatchedItem};
+use tutio_core::store::{Progress, SEEDED_PROFILE, WatchedItem};
 use tutio_core::sync::{Cloud, SignUp, sync_once};
 
 fn progress(pos: f64, at: i64) -> Progress {
@@ -62,12 +62,12 @@ async fn main() {
         let st = a.lock().unwrap();
         st.create_profile("Ana", "#C88CB4", Some("p-aisha"))
             .unwrap();
-        st.add_to_library(DEFAULT_PROFILE, "tt0903747", "series", "Breaking Bad", None)
+        st.add_to_library(SEEDED_PROFILE, "tt0903747", "series", "Breaking Bad", None)
             .unwrap();
-        st.save_progress(DEFAULT_PROFILE, &progress(300.0, ts - 100))
+        st.save_progress(SEEDED_PROFILE, &progress(300.0, ts - 100))
             .unwrap();
         st.set_watched(
-            DEFAULT_PROFILE,
+            SEEDED_PROFILE,
             &WatchedItem {
                 item_id: "tt1254207".into(),
                 meta_id: "tt1254207".into(),
@@ -138,19 +138,19 @@ async fn main() {
     {
         let st = a.lock().unwrap();
         let p = st
-            .progress(DEFAULT_PROFILE, "tt0386676:2:3")
+            .progress(SEEDED_PROFILE, "tt0386676:2:3")
             .unwrap()
             .unwrap();
         println!("A now resumes at {}s", p.position_secs);
         assert_eq!(p.position_secs, 900.0);
         assert!(p.stream.is_some(), "A keeps its own local stream link");
-        assert!(st.library(DEFAULT_PROFILE).unwrap().is_empty());
+        assert!(st.library(SEEDED_PROFILE).unwrap().is_empty());
     }
 
     // A stale write (an offline device with an older clock) must not win on the server.
     {
         let st = a.lock().unwrap();
-        st.save_progress(DEFAULT_PROFILE, &progress(10.0, ts - 1000))
+        st.save_progress(SEEDED_PROFILE, &progress(10.0, ts - 1000))
             .unwrap();
     }
     sync_once(&http, &cloud, &sa, &a).await.expect("stale push");

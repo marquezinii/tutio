@@ -61,7 +61,7 @@ fn merge_people(
     let main = if store.is_pristine()? {
         None
     } else {
-        store.owner_profile_id()?
+        store.main_profile_id()?
     };
     for person in imported {
         // `own`: the person's own profile, which also takes their avatar and place in the
@@ -72,7 +72,7 @@ fn merge_people(
             match store
                 .profiles()?
                 .into_iter()
-                .find(|p| p.name.eq_ignore_ascii_case(&person.data.name))
+                .find(|p| tutio_core::store::same_profile_name(&p.name, &person.data.name))
             {
                 Some(p) => (p.id, true),
                 // A fresh install (one profile, nothing watched, listed or saved): adopt the
@@ -86,7 +86,7 @@ fn merge_people(
                         .data
                         .color
                         .clone()
-                        .unwrap_or_else(|| "#8CA0C8".into());
+                        .unwrap_or_else(|| tutio_core::store::PROFILE_COLOR.into());
                     let avatar = person.data.avatar.clone().or_else(|| {
                         store
                             .profiles()
@@ -103,7 +103,7 @@ fn merge_people(
                         .data
                         .color
                         .clone()
-                        .unwrap_or_else(|| "#8CA0C8".into());
+                        .unwrap_or_else(|| tutio_core::store::PROFILE_COLOR.into());
                     match store.create_profile(
                         &person.data.name,
                         &color,
@@ -138,7 +138,7 @@ fn merge_people(
     // Restored places in the list never hand over the main profile (with none recorded, the
     // first one is it): the family lock and the "can't delete" guard stay where they were.
     if let Some(main) = main
-        && store.owner_profile_id()? != Some(main)
+        && store.main_profile_id()? != Some(main)
     {
         store.keep_first(main)?;
     }
@@ -161,7 +161,7 @@ async fn apply_import(
     };
 
     // A locked family setup keeps its addons; the history still comes in.
-    if state.check_addons_editable().is_err() {
+    if state.check_family_lock().is_err() {
         urls.clear();
     }
     let installed: Vec<String> = state
@@ -330,14 +330,11 @@ fn prune_safety_copies(dir: &Path, kind: &str, keep: usize) {
     }
 }
 
-/// Whether a backup's setting is restored here: never this device's sign-in, never choices
-/// keyed by another device's profile ids, and account-wide ones only by the main profile.
-fn restorable_setting(key: &str, owner: bool) -> bool {
-    let account = keys::is_account(key);
-    // `subs.choice.<id>` is keyed by this device's profile ids, which mean other
-    // people on another device.
-    let per_profile = key.starts_with(keys::SUBS_CHOICE_PREFIX);
-    !keys::is_device_secret(key) && !per_profile && (owner || !account)
+/// Whether a backup's setting is restored here: only what travels in backups
+/// (`keys::travels_in_backup`: never this device's sign-in, choices keyed by another device's
+/// profile ids, or the main profile), and account-wide ones only by the main profile.
+fn restorable_setting(key: &str, main: bool) -> bool {
+    keys::travels_in_backup(key) && (main || !keys::is_account(key))
 }
 
 /// Restore a backup produced by [`backup_export`] (merged, nothing is deleted).
@@ -354,10 +351,10 @@ pub async fn backup_import(
     {
         // Account-wide choices (the family lock, the main profile) are the main profile's to
         // restore, as when set by hand.
-        let owner = state.is_owner_profile();
+        let main = state.is_main_profile();
         let store = state.store.lock().unwrap();
         for (k, v) in &backup.settings {
-            if restorable_setting(k, owner) {
+            if restorable_setting(k, main) {
                 store.set_setting(k, v).map_err(err)?;
             }
         }
@@ -378,7 +375,7 @@ pub async fn backup_import(
         })
         .collect();
     let report = apply_import(&state, people, true).await.map_err(err)?;
-    if state.check_addons_editable().is_ok() {
+    if state.check_family_lock().is_ok() {
         state
             .store
             .lock()
@@ -451,13 +448,13 @@ mod tests {
             .add_to_library(ana, "tt0", "movie", "Mine", None)
             .unwrap();
         let bia = store.create_profile("Bia", "#8CA0C8", None).unwrap().id;
-        assert_eq!(store.owner_profile_id().unwrap(), Some(ana));
+        assert_eq!(store.main_profile_id().unwrap(), Some(ana));
         let mut first = person("Bia", &["tt1"]);
         first.data.position = Some(0);
         let mut later = person(&store.profiles().unwrap()[0].name, &[]);
         later.data.position = Some(5);
         merge_people(&store, bia, &[first, later], true).unwrap();
-        assert_eq!(store.owner_profile_id().unwrap(), Some(ana));
+        assert_eq!(store.main_profile_id().unwrap(), Some(ana));
         // Bia keeps her history and the rest of the restored order.
         assert_eq!(store.library(bia).unwrap().len(), 1);
     }
@@ -472,7 +469,7 @@ mod tests {
         let mut ana = person("Ana", &["tt2"]);
         ana.data.position = Some(0);
         merge_people(&store, active, &[bia, ana], true).unwrap();
-        let main = store.owner_profile_id().unwrap().unwrap();
+        let main = store.main_profile_id().unwrap().unwrap();
         let profiles = store.profiles().unwrap();
         let main = profiles.iter().find(|p| p.id == main).unwrap();
         assert_eq!(main.name, "Ana");
@@ -564,18 +561,18 @@ mod tests {
             assert!(restorable_setting(key, false), "{key}");
             assert!(restorable_setting(key, true), "{key}");
         }
-        // Account-wide choices (the family lock, the main profile): the main profile's only.
-        for key in ["account.addons_locked", "account.owner"] {
-            assert!(!restorable_setting(key, false), "{key}");
-            assert!(restorable_setting(key, true), "{key}");
-        }
-        // Never this device's sign-in, its active profile, or choices keyed by another
-        // device's profile ids.
+        // The family lock is account-wide: the main profile's only.
+        assert!(!restorable_setting("account.addons_locked", false));
+        assert!(restorable_setting("account.addons_locked", true));
+        // Never this device's sign-in, its active profile, choices keyed by another device's
+        // profile ids, or the main profile: it names a uid the file doesn't carry, and once
+        // handed the main profile to whoever came first in the list.
         for key in [
             "sync.session",
             "sync.cloud",
             "active_profile",
             "subs.choice.3",
+            "account.owner",
         ] {
             assert!(!restorable_setting(key, true), "{key}");
             assert!(!restorable_setting(key, false), "{key}");
@@ -586,8 +583,8 @@ mod tests {
     #[test]
     fn addons_are_named_by_host_only() {
         assert_eq!(
-            addon_label("https://torrentio.example/realdebrid=KEY/manifest.json"),
-            "torrentio.example"
+            addon_label("https://addon.example/debrid=KEY/manifest.json"),
+            "addon.example"
         );
         assert_eq!(addon_label("http://127.0.0.1:7000/x"), "127.0.0.1");
         assert_eq!(addon_label("not a url"), "addon");

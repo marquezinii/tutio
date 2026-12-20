@@ -209,15 +209,15 @@
     }
   }
 
-  // What the backend allows (shell/commands/profiles.rs), so the page offers nothing it would
+  // What the core allows (tutio-core store/household.rs), so the page offers nothing it would
   // refuse. Until `access` loads, everything is offered and the backend still decides.
   function mayEdit(id: number) {
-    return !access || access.isOwner || id !== access.ownerId;
+    return !access || access.isMain || id !== access.mainId;
   }
   function mayDelete(id: number) {
     if (!access) return true;
-    if (id === access.ownerId) return false;
-    return !access.locked || access.isOwner || id === session.active;
+    if (id === access.mainId) return false;
+    return !access.locked || access.isMain || id === session.active;
   }
 
   async function toggleAddonLock() {
@@ -517,24 +517,24 @@
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
 
-    {#if access && (access.isOwner || session.profiles.length > 1)}
+    {#if access && (access.isMain || session.profiles.length > 1)}
       <div class="family">
         <h3>{t("settings.familyAddons")}</h3>
-        <p class="muted small">{t("settings.familyAddonsText", { owner: access.ownerName })}</p>
-        {#if access.isOwner}
+        <p class="muted small">{t("settings.familyAddonsText", { main: access.mainName })}</p>
+        {#if access.isMain}
           <label class="switch">
             <input type="checkbox" checked={access.locked} onchange={toggleAddonLock} />
             <span class="track" aria-hidden="true"></span>
             <span class="row-name">{t("settings.addonLock")}<small>{t("settings.addonLockHint")}</small></span>
           </label>
         {:else if access.locked}
-          <p class="small lockinfo"><Icon name="check" size={14} />{t("settings.addonLockedBy", { owner: access.ownerName })}</p>
+          <p class="small lockinfo"><Icon name="check" size={14} />{t("settings.addonLockedBy", { main: access.mainName })}</p>
         {/if}
       </div>
     {/if}
   </section>
 
-  <div id="conta" class="anchor"><SyncSection /></div>
+  <div id="conta" class="anchor"><SyncSection mayDeleteAccount={!access || access.isMain} /></div>
 
   <section id="fontes">
     <header>

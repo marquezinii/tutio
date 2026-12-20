@@ -12,11 +12,12 @@
 /// Settings under this prefix belong to the account and sync; all others stay on the device.
 pub const ACCOUNT_PREFIX: &str = "account.";
 
-/// The profile (uid) that manages the family's add-ons, synced so every device agrees.
-pub const OWNER: &str = "account.owner";
+/// The main profile (its uid), synced so every device agrees. The text says "owner", the
+/// project's first word for it: devices and the sync server already store it (ADR 0005).
+pub const MAIN_PROFILE: &str = "account.owner";
 
 /// The family lock: `"1"` when only the main profile may change add-ons.
-pub const ADDONS_LOCKED: &str = "account.addons_locked";
+pub const FAMILY_LOCK: &str = "account.addons_locked";
 
 /// The profile in use on this device (its local id).
 pub const ACTIVE_PROFILE: &str = "active_profile";
@@ -72,6 +73,15 @@ pub const PLAYER: &str = "player";
 /// The language titles and art are asked in.
 pub const LANGUAGE: &str = "language";
 
+/// Set once the welcome screen was answered on this device (written by the interface).
+pub const WELCOME_DONE: &str = "welcome_done";
+
+/// Set once Cinemeta, a default add-on, was offered on this device (installed or not by now).
+pub const DEFAULTS_CINEMETA: &str = "defaults.cinemeta";
+
+/// Set once OpenSubtitles, a default add-on, was offered on this device.
+pub const DEFAULTS_OPENSUBTITLES: &str = "defaults.opensubtitles";
+
 /// Whether `key` belongs to the account (and syncs).
 pub fn is_account(key: &str) -> bool {
     key.starts_with(ACCOUNT_PREFIX)
@@ -82,6 +92,14 @@ pub fn is_device_secret(key: &str) -> bool {
     key.starts_with(SYNC_PREFIX) || key == ACTIVE_PROFILE
 }
 
+/// Whether a setting goes into a backup file and comes back from one. Not this device's
+/// sign-in, not choices keyed by its local profile ids (`subs.choice.<id>` would name other
+/// people elsewhere), and not the main profile: it names a profile uid, and backups carry no
+/// uids, so restoring it would point at nobody and hand the main profile to the first one.
+pub fn travels_in_backup(key: &str) -> bool {
+    !is_device_secret(key) && !key.starts_with(SUBS_CHOICE_PREFIX) && key != MAIN_PROFILE
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,8 +108,8 @@ mod tests {
     #[test]
     fn texts_stay_what_devices_already_store() {
         assert_eq!(ACCOUNT_PREFIX, "account.");
-        assert_eq!(OWNER, "account.owner");
-        assert_eq!(ADDONS_LOCKED, "account.addons_locked");
+        assert_eq!(MAIN_PROFILE, "account.owner");
+        assert_eq!(FAMILY_LOCK, "account.addons_locked");
         assert_eq!(ACTIVE_PROFILE, "active_profile");
         assert_eq!(SYNC_SESSION, "sync.session");
         assert_eq!(SYNC_URL, "sync.url");
@@ -102,10 +120,13 @@ mod tests {
         assert_eq!(subs_choice(3), "subs.choice.3");
         assert_eq!(PLAYER, "player");
         assert_eq!(LANGUAGE, "language");
+        assert_eq!(WELCOME_DONE, "welcome_done");
+        assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");
+        assert_eq!(DEFAULTS_OPENSUBTITLES, "defaults.opensubtitles");
         assert!(cursor("u", "x").starts_with(CURSOR_PREFIX));
         assert!(joined("u").starts_with(JOINED_PREFIX));
         assert!(pending_addons("u").starts_with(PENDING_ADDONS_PREFIX));
-        assert!(is_account(OWNER) && is_account(ADDONS_LOCKED));
+        assert!(is_account(MAIN_PROFILE) && is_account(FAMILY_LOCK));
     }
 
     #[test]
@@ -113,8 +134,25 @@ mod tests {
         for key in [SYNC_SESSION, "sync.cloud", SYNC_PREFIX, ACTIVE_PROFILE] {
             assert!(is_device_secret(key), "{key}");
         }
-        for key in [OWNER, PLAYER, "home", "ui.lang", "update.feed", "syncx"] {
+        for key in [
+            MAIN_PROFILE,
+            PLAYER,
+            "home",
+            "ui.lang",
+            "update.feed",
+            "syncx",
+        ] {
             assert!(!is_device_secret(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn backups_carry_preferences_but_not_sign_in_profile_ids_or_the_main_profile() {
+        for key in [PLAYER, LANGUAGE, FAMILY_LOCK, "home", DEFAULTS_CINEMETA] {
+            assert!(travels_in_backup(key), "{key}");
+        }
+        for key in [SYNC_SESSION, ACTIVE_PROFILE, MAIN_PROFILE, &subs_choice(2)] {
+            assert!(!travels_in_backup(key), "{key}");
         }
     }
 }

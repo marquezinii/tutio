@@ -407,7 +407,7 @@ pub async fn sync_sign_out(
             &[tutio_core::CINEMETA_URL, tutio_core::OPENSUBTITLES_URL],
         )
         .map_err(err)?;
-    *state.profile.lock().unwrap() = tutio_core::store::DEFAULT_PROFILE;
+    *state.profile.lock().unwrap() = tutio_core::store::SEEDED_PROFILE;
     let _ = state.reload_addons().await;
     let _ = app.emit("addons-changed", ());
     let _ = app.emit("sync-changed", ());
@@ -417,6 +417,17 @@ pub async fn sync_sign_out(
 /// Delete the cloud account and its data. Local data on this device is kept.
 #[tauri::command]
 pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
+    // The account is the whole household's: only the main profile deletes it (R-PROF-6).
+    let active = state.profile();
+    if !state
+        .store
+        .lock()
+        .unwrap()
+        .may_manage_account(active)
+        .map_err(err)?
+    {
+        return Err("main_only".into());
+    }
     let _guard = state.sync_lock.lock().await;
     let cloud = state
         .cloud

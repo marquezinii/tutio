@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::RwLock;
-use tutio_core::store::DEFAULT_PROFILE;
+use tutio_core::store::SEEDED_PROFILE;
 use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store, keys};
 use tutio_stream::StreamEngine;
 
@@ -55,9 +55,6 @@ pub struct AppState {
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;
-
-/// Synced account setting: only the owner profile may change addons.
-pub use tutio_core::keys::ADDONS_LOCKED;
 
 /// Last sync outcome, shown in Settings.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -176,7 +173,7 @@ impl AppState {
             .and_then(|v| v.parse::<i64>().ok())
             .filter(|id| profiles.iter().any(|p| p.id == *id))
             .or_else(|| profiles.first().map(|p| p.id))
-            .unwrap_or(DEFAULT_PROFILE);
+            .unwrap_or(SEEDED_PROFILE);
 
         let cloud = cloud_config(&store);
         let session = store
@@ -289,31 +286,23 @@ impl AppState {
         true
     }
 
-    /// The main profile manages add-ons for the family (the same one on every device).
-    pub fn is_owner_profile(&self) -> bool {
+    /// Whether the active profile is the main profile (the same one on every device). The
+    /// rule is the core's (`Store::is_main_profile`).
+    pub fn is_main_profile(&self) -> bool {
         let active = *self.profile.lock().unwrap();
         let st = self.store.lock().unwrap();
-        st.owner_profile_id()
-            .ok()
-            .flatten()
-            .is_none_or(|owner| owner == active)
+        st.is_main_profile(active).unwrap_or(true)
     }
 
-    /// Addons are shared by every profile. When the owner locks them, other profiles use them
-    /// as they are (grandparents can't break the setup by accident).
-    pub fn check_addons_editable(&self) -> Result<(), String> {
-        let locked = self
-            .store
-            .lock()
-            .unwrap()
-            .setting(ADDONS_LOCKED)
-            .ok()
-            .flatten()
-            .is_some_and(|v| v == "1");
-        if locked && !self.is_owner_profile() {
-            Err("addons_locked".into())
-        } else {
+    /// Add-ons are shared by every profile. With the family lock on, the other profiles use
+    /// them as they are (grandparents can't break the setup by accident): `Store::may_change_addons`.
+    pub fn check_family_lock(&self) -> Result<(), String> {
+        let active = *self.profile.lock().unwrap();
+        let may = self.store.lock().unwrap().may_change_addons(active);
+        if may.unwrap_or(true) {
             Ok(())
+        } else {
+            Err("addons_locked".into())
         }
     }
 
@@ -480,9 +469,9 @@ fn fill<T: Clone>(
 /// from before this marker already have.
 fn default_marker(url: &str) -> String {
     if url == OPENSUBTITLES_URL {
-        "defaults.opensubtitles".into()
+        keys::DEFAULTS_OPENSUBTITLES.into()
     } else {
-        "defaults.cinemeta".into()
+        keys::DEFAULTS_CINEMETA.into()
     }
 }
 
@@ -522,9 +511,9 @@ impl AppState {
 mod tests {
     use super::custom_server;
 
-    use super::{ADDONS_LOCKED, AppState};
+    use super::AppState;
     use tutio_core::Store;
-    use tutio_core::sync::OWNER_KEY;
+    use tutio_core::keys::{FAMILY_LOCK, MAIN_PROFILE};
 
     /// Stopping the engine forgets the torrent that was playing on it: the next play of the
     /// same hash runs on a new engine, and closing the old one's would delete it there.
@@ -619,41 +608,41 @@ mod tests {
             (st.profiles().unwrap()[0].clone(), kid)
         };
         assert!(
-            state.is_owner_profile(),
+            state.is_main_profile(),
             "no choice recorded: the first profile"
         );
         *state.profile.lock().unwrap() = kid.id;
-        assert!(!state.is_owner_profile());
-        assert_eq!(state.check_addons_editable(), Ok(()), "unlocked: anyone");
+        assert!(!state.is_main_profile());
+        assert_eq!(state.check_family_lock(), Ok(()), "unlocked: anyone");
         state
             .store
             .lock()
             .unwrap()
-            .set_setting(ADDONS_LOCKED, "1")
+            .set_setting(FAMILY_LOCK, "1")
             .unwrap();
-        assert_eq!(state.check_addons_editable(), Err("addons_locked".into()));
+        assert_eq!(state.check_family_lock(), Err("addons_locked".into()));
         *state.profile.lock().unwrap() = first.id;
-        assert_eq!(state.check_addons_editable(), Ok(()));
+        assert_eq!(state.check_family_lock(), Ok(()));
         // The account names the kid as main profile (synced from another device).
         state
             .store
             .lock()
             .unwrap()
-            .set_setting(OWNER_KEY, &kid.uid)
+            .set_setting(MAIN_PROFILE, &kid.uid)
             .unwrap();
-        assert!(!state.is_owner_profile());
+        assert!(!state.is_main_profile());
         *state.profile.lock().unwrap() = kid.id;
-        assert_eq!(state.check_addons_editable(), Ok(()));
+        assert_eq!(state.check_family_lock(), Ok(()));
         // A main profile this device doesn't have: the first one stands in.
         state
             .store
             .lock()
             .unwrap()
-            .set_setting(OWNER_KEY, "gone")
+            .set_setting(MAIN_PROFILE, "gone")
             .unwrap();
-        assert!(!state.is_owner_profile());
+        assert!(!state.is_main_profile());
         *state.profile.lock().unwrap() = first.id;
-        assert!(state.is_owner_profile());
+        assert!(state.is_main_profile());
     }
 
     use super::SyncStatus;

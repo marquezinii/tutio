@@ -250,9 +250,9 @@ export interface Candidate {
 export interface AddonsAccess {
   editable: boolean;
   locked: boolean;
-  isOwner: boolean;
-  ownerName: string;
-  ownerId: number | null;
+  isMain: boolean;
+  mainName: string;
+  mainId: number | null;
 }
 
 export interface HomePrefs {

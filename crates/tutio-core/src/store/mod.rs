@@ -6,6 +6,7 @@
 mod addons;
 mod backup;
 mod cache;
+mod household;
 mod library;
 mod migrations;
 mod model;
@@ -14,6 +15,8 @@ mod progress;
 mod settings;
 mod watched;
 
+pub use household::{MAX_PROFILE_NAME, PROFILE_COLOR, profile_name, same_profile_name};
+pub(crate) use household::{PER_PROFILE_TABLES, PROFILE_ORDER};
 pub use model::{
     AddonEntry, BACKUP_FORMAT, Backup, FINISHED_AT, LibraryItem, MergeCounts, Profile, ProfileData,
     Progress, WatchedItem,
@@ -43,8 +46,9 @@ fn stamp(previous: Option<i64>) -> i64 {
     previous.map_or(now(), |at| now().max(at.saturating_add(1)))
 }
 
-/// The profile everything belongs to until the person creates more.
-pub const DEFAULT_PROFILE: i64 = 1;
+/// The profile a new device starts with (local id 1), which everything belongs to until the
+/// person creates more. Not necessarily the main profile: that is whichever the account names.
+pub const SEEDED_PROFILE: i64 = 1;
 
 pub struct Store {
     pub(crate) conn: Connection,
@@ -136,7 +140,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    pub(super) const P: i64 = DEFAULT_PROFILE;
+    pub(super) const P: i64 = SEEDED_PROFILE;
 
     pub(super) fn progress(video: &str, meta: &str, pos: f64) -> Progress {
         Progress {

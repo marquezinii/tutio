@@ -2,7 +2,9 @@
 
 use rusqlite::params;
 
-use super::{MAX_PROFILES, Profile, ProfileData, Store, now};
+use super::{
+    MAX_PROFILES, PER_PROFILE_TABLES, PROFILE_ORDER, Profile, ProfileData, Store, now, profile_name,
+};
 
 /// The highest place in the profile list a backup can restore (places are only an order).
 pub const MAX_POSITION: i64 = 1000;
@@ -11,9 +13,9 @@ impl Store {
     // ---- profiles -----------------------------------------------------------
 
     pub fn profiles(&self) -> Result<Vec<Profile>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, uid, name, color, position, avatar FROM profiles ORDER BY position, id",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, uid, name, color, position, avatar FROM profiles ORDER BY {PROFILE_ORDER}"
+        ))?;
         let rows = stmt.query_map([], |r| {
             Ok(Profile {
                 id: r.get(0)?,
@@ -28,10 +30,7 @@ impl Store {
     }
 
     pub fn create_profile(&self, name: &str, color: &str, avatar: Option<&str>) -> Result<Profile> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(Error::Invalid("profile_name_empty".into()));
-        }
+        let name = profile_name(name)?;
         if self.profiles()?.len() >= MAX_PROFILES {
             return Err(Error::Invalid("profile_limit".into()));
         }
@@ -55,10 +54,7 @@ impl Store {
         color: &str,
         avatar: Option<&str>,
     ) -> Result<()> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(Error::Invalid("profile_name_empty".into()));
-        }
+        let name = profile_name(name)?;
         self.conn.execute(
             "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4,
                updated_at = MAX(?5, updated_at + 1), dirty = 1
@@ -110,16 +106,20 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes a profile and all of its data. The last remaining profile cannot be deleted.
+    /// Deletes a profile and all of its data. Neither the last remaining profile nor the main
+    /// one can be deleted; who may delete whom is [`Store::check_profile_delete`].
     pub fn delete_profile(&self, id: i64) -> Result<()> {
         let profiles = self.profiles()?;
         if profiles.len() <= 1 {
             return Err(Error::Invalid("last_profile".into()));
         }
+        if self.main_profile_id()? == Some(id) {
+            return Err(Error::Invalid("main_profile".into()));
+        }
         if let Some(p) = profiles.iter().find(|p| p.id == id) {
             self.tombstone(0, "profile", &p.uid)?;
         }
-        for table in ["library", "progress", "watched", "tombstones"] {
+        for table in PER_PROFILE_TABLES.iter().chain(&["tombstones"]) {
             self.conn
                 .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;
         }
@@ -156,8 +156,11 @@ mod tests {
         at(c, 3);
         s.keep_first(c).unwrap();
         let order: Vec<i64> = s.profiles().unwrap().iter().map(|p| p.id).collect();
-        assert_eq!(order, [c, P, b]);
-        assert_eq!(s.owner_profile_id().unwrap(), Some(c));
+        // P and b stay tied, in uid order (the list's tie-break, the same as the main one's).
+        let mut tied = [P, b];
+        tied.sort_by_key(|id| s.uid_for_test(*id));
+        assert_eq!(order, [c, tied[0], tied[1]]);
+        assert_eq!(s.main_profile_id().unwrap(), Some(c));
         // Already first: nothing changes.
         s.keep_first(c).unwrap();
         let again: Vec<i64> = s.profiles().unwrap().iter().map(|p| p.id).collect();

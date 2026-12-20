@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::{
     AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, ProfileData, Progress, Store,
-    WatchedItem, is_device_secret, now, sane_date,
+    WatchedItem, now, sane_date,
 };
 use crate::error::Result;
 impl Store {
@@ -79,8 +79,9 @@ impl Store {
         let mut stmt = self.conn.prepare("SELECT key, value FROM settings")?;
         for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (k, v) = row?;
-            // Never write sign-in tokens or sync bookkeeping into a file people pass around.
-            if !is_device_secret(&k) {
+            // Never sign-in tokens or sync bookkeeping in a file people pass around, nor what
+            // only means something on this device (`keys::travels_in_backup`).
+            if crate::keys::travels_in_backup(&k) {
                 settings.insert(k, v);
             }
         }

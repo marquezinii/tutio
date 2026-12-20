@@ -105,7 +105,7 @@ pub struct AddonRow {
     pub deleted: bool,
 }
 
-pub use crate::keys::{ACCOUNT_PREFIX, OWNER as OWNER_KEY};
+pub use crate::keys::ACCOUNT_PREFIX;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SettingRow {
@@ -280,7 +280,7 @@ mod tests {
             ]
         );
         let setting = SettingRow {
-            key: OWNER_KEY.into(),
+            key: crate::keys::MAIN_PROFILE.into(),
             value: "u".into(),
             updated_at: 1,
         };
@@ -289,7 +289,7 @@ mod tests {
             json!({"key":"account.owner","value":"u","updated_at":1})
         );
         assert!(
-            OWNER_KEY.starts_with(ACCOUNT_PREFIX),
+            crate::keys::MAIN_PROFILE.starts_with(ACCOUNT_PREFIX),
             "the owner is an account setting"
         );
     }

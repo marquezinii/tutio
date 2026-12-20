@@ -35,12 +35,12 @@ fn fit_for_cloud(out: &mut Outbox) {
     out.profiles
         .retain(|p| !p.uid.is_empty() && fits(&p.uid, 64));
     for p in &mut out.profiles {
-        clip(&mut p.name, 48);
+        clip(&mut p.name, crate::store::MAX_PROFILE_NAME);
         if p.name.trim().is_empty() {
             p.name = "-".into();
         }
         if !fits(&p.color, 16) {
-            p.color = "#8CA0C8".into();
+            p.color = crate::store::PROFILE_COLOR.into();
         }
         if p.avatar.as_deref().is_some_and(|a| !fits(a, 32)) {
             p.avatar = None;
@@ -427,13 +427,13 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::DEFAULT_PROFILE;
+    use crate::store::SEEDED_PROFILE;
     use crate::sync::now;
     use crate::sync::tests::progress;
     #[test]
     fn outbox_holds_changes_until_pushed_and_never_streams() {
         let s = Store::open_in_memory().unwrap();
-        s.save_progress(DEFAULT_PROFILE, &progress("tt1:1:1", 30.0, 100))
+        s.save_progress(SEEDED_PROFILE, &progress("tt1:1:1", 30.0, 100))
             .unwrap();
         let out = s.outbox().unwrap();
         assert_eq!(out.progress.len(), 1);
@@ -442,7 +442,7 @@ mod tests {
         s.mark_pushed(&out).unwrap();
         assert!(s.outbox().unwrap().is_empty());
         // A later change dirties the row again.
-        s.save_progress(DEFAULT_PROFILE, &progress("tt1:1:1", 40.0, 200))
+        s.save_progress(SEEDED_PROFILE, &progress("tt1:1:1", 40.0, 200))
             .unwrap();
         assert_eq!(s.outbox().unwrap().progress.len(), 1);
     }
@@ -451,7 +451,7 @@ mod tests {
     fn a_device_with_a_slow_clock_still_wins_with_newer_changes() {
         let st = Store::open_in_memory().unwrap();
         let ahead = now() + 3_600; // written by a device whose clock runs an hour ahead
-        let uid = st.uid_for_test(DEFAULT_PROFILE);
+        let uid = st.uid_for_test(SEEDED_PROFILE);
         st.apply_library(&[LibraryRow {
             profile_uid: uid.clone(),
             meta_id: "tt1".into(),
@@ -465,21 +465,21 @@ mod tests {
         .unwrap();
         st.apply_addons(&[]).unwrap();
         // Removing it here is dated after the row, not at this device's (earlier) "now".
-        st.remove_from_library(DEFAULT_PROFILE, "tt1").unwrap();
+        st.remove_from_library(SEEDED_PROFILE, "tt1").unwrap();
         let out = st.outbox().unwrap();
         assert!(out.library[0].deleted && out.library[0].updated_at > ahead);
         // Added back: dated after the removal.
-        st.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "One", None)
+        st.add_to_library(SEEDED_PROFILE, "tt1", "movie", "One", None)
             .unwrap();
         let back = st.outbox().unwrap().library;
         assert!(back.iter().all(|r| !r.deleted && r.updated_at > ahead + 1));
 
         // Two edits within one second: the second gets a newer date, so marking the first as
         // pushed can't swallow it.
-        st.update_profile(DEFAULT_PROFILE, "A", "#000000", None)
+        st.update_profile(SEEDED_PROFILE, "A", "#000000", None)
             .unwrap();
         let first = st.outbox().unwrap();
-        st.update_profile(DEFAULT_PROFILE, "B", "#000000", None)
+        st.update_profile(SEEDED_PROFILE, "B", "#000000", None)
             .unwrap();
         st.mark_pushed(&first).unwrap();
         let left = st.outbox().unwrap().profiles;
@@ -491,19 +491,19 @@ mod tests {
     fn rows_the_server_would_reject_are_fitted_or_kept_home() {
         let st = Store::open_in_memory().unwrap();
         let long_name = "Á".repeat(60);
-        st.update_profile(DEFAULT_PROFILE, &long_name, "#000000", None)
+        st.update_profile(SEEDED_PROFILE, &long_name, "#000000", None)
             .unwrap();
-        st.add_to_library(DEFAULT_PROFILE, &"t".repeat(201), "movie", "Long id", None)
+        st.add_to_library(SEEDED_PROFILE, &"t".repeat(201), "movie", "Long id", None)
             .unwrap();
         st.add_to_library(
-            DEFAULT_PROFILE,
+            SEEDED_PROFILE,
             "tt1",
             "movie",
             &"N".repeat(400),
             Some(&format!("https://img.example/{}", "p".repeat(1200))),
         )
         .unwrap();
-        st.save_progress(DEFAULT_PROFILE, &progress("tt1", -5.0, 0))
+        st.save_progress(SEEDED_PROFILE, &progress("tt1", -5.0, 0))
             .unwrap();
         let out = st.outbox().unwrap();
         assert_eq!(out.profiles[0].name.chars().count(), 48);
@@ -567,10 +567,10 @@ mod tests {
         assert_eq!(keys.len(), 1);
         assert!(!keys[0].deleted);
         // Same for library items re-added after a removal.
-        s.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "One", None)
+        s.add_to_library(SEEDED_PROFILE, "tt1", "movie", "One", None)
             .unwrap();
-        s.remove_from_library(DEFAULT_PROFILE, "tt1").unwrap();
-        s.add_to_library(DEFAULT_PROFILE, "tt1", "movie", "One", None)
+        s.remove_from_library(SEEDED_PROFILE, "tt1").unwrap();
+        s.add_to_library(SEEDED_PROFILE, "tt1", "movie", "One", None)
             .unwrap();
         assert_eq!(
             s.outbox()

@@ -118,7 +118,7 @@
   </p>
 
   {#if !editable && access}
-    <p class="locked"><Icon name="check" size={16} />{t("addons.lockedBy", { owner: access.ownerName })}</p>
+    <p class="locked"><Icon name="check" size={16} />{t("addons.lockedBy", { main: access.mainName })}</p>
   {:else}
   <form onsubmit={install}>
     <input class="field" placeholder="https://example.com/manifest.json" bind:value={url} disabled={busy} />
@@ -134,7 +134,7 @@
       {#if editable || !access}
         {t("addons.empty")} <a class="inline" href="/import">{t("addons.importLink")}</a>
       {:else}
-        {t("addons.emptyLocked", { owner: access.ownerName })}
+        {t("addons.emptyLocked", { main: access.mainName })}
       {/if}
     </p>
   {/if}

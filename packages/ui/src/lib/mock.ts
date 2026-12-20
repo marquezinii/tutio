@@ -102,9 +102,9 @@ const handlers: Handlers = {
   addons_reorder: () => {},
   // As the backend decides it: the first profile is the main one, the lock is the account's.
   addons_editable: () => {
-    const isOwner = active === 1;
+    const isMain = active === 1;
     const locked = settings.get("account.addons_locked") === "1";
-    return { editable: isOwner || !locked, locked, isOwner, ownerName: profiles[0]?.name ?? "", ownerId: profiles[0]?.id ?? null };
+    return { editable: isMain || !locked, locked, isMain, mainName: profiles[0]?.name ?? "", mainId: profiles[0]?.id ?? null };
   },
   board: async () => board(await loadAddons()),
   discover_catalogs: async () =>
