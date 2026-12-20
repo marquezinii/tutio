@@ -176,7 +176,7 @@ const L = {
     ],
     privacyTitle: "Seus dados são seus.",
     privacy: [
-      "Sem anúncios, sem rastreamento e sem venda de dados. O Tutio não sabe o que você assiste. A conta é opcional.",
+      "Sem anúncios, sem rastreamento e sem venda de dados. Sem conta, o que você assiste fica só no seu aparelho; com ela, só a biblioteca e o progresso viajam, para sincronizar.",
       'Quer sair? Apagar a conta em Ajustes apaga tudo na hora. <a href="/privacidade">Leia a política de privacidade</a>.',
     ],
     travels: {
@@ -318,7 +318,7 @@ const L = {
     ],
     privacyTitle: "Your data stays yours.",
     privacy: [
-      "No ads, no tracking and no data sales. Tutio doesn't know what you watch. The account is optional.",
+      "No ads, no tracking and no data sales. Without an account, what you watch stays on your device; with one, only your library and progress travel, to sync.",
       'Want out? Deleting the account in Settings erases everything at once. <a href="/en/privacy">Read the privacy policy</a>.',
     ],
     travels: {
