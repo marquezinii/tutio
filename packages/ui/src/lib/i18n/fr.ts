@@ -628,4 +628,11 @@ export default {
   "onboarding.reopen": "Configuration guidée",
   "onboarding.reopenText": "Le petit guide du premier lancement : extensions, profils et compte.",
   "onboarding.reopenButton": "Reconfigurer",
+  // Player: skip intro / recap / credits.
+  "player.skipIntro": "Passer le générique",
+  "player.skipRecap": "Passer le résumé",
+  "player.skipCredits": "Passer le générique de fin",
+  "player.skipShortcutDo": "Passer le générique, le résumé ou le générique de fin",
+  "player.skipAniSkip": "Repères AniSkip (anime)",
+  "player.skipAniSkipHint": "Propose « Passer le générique » dans les anime avec les repères partagés par la communauté AniSkip. Pour les trouver, Tutio indique à AniSkip quel anime et quel épisode sont en cours.",
 } satisfies Messages;

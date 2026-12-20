@@ -628,4 +628,11 @@ export default {
   "onboarding.reopen": "Configuración guiada",
   "onboarding.reopenText": "La guía breve del primer inicio: complementos, perfiles y la cuenta.",
   "onboarding.reopenButton": "Configurar de nuevo",
+  // Player: skip intro / recap / credits.
+  "player.skipIntro": "Saltar intro",
+  "player.skipRecap": "Saltar resumen",
+  "player.skipCredits": "Saltar créditos",
+  "player.skipShortcutDo": "Saltar la intro, el resumen o los créditos",
+  "player.skipAniSkip": "Tiempos de AniSkip (anime)",
+  "player.skipAniSkipHint": "Ofrece \"Saltar intro\" en el anime con los tiempos que comparte la comunidad de AniSkip. Para encontrarlos, Tutio le dice a AniSkip qué anime y qué episodio se está viendo.",
 } satisfies Messages;

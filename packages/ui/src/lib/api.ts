@@ -6,6 +6,7 @@ import { cacheClear, cached } from "./cache";
 import type { ArgsOf, CommandName, NoticeTexts, RetOf } from "./commands";
 import type {
   Binge,
+  Chapter,
   HomePrefs,
   PlayerPrefs,
   SeenMark,
@@ -227,4 +228,7 @@ export const api = {
   deviceInsets: () =>
     invoke("device_insets"),
   torrentStats: () => invoke("torrent_stats"),
+  /** "Skip intro / recap / credits": the file's chapters and, for anime, AniSkip's times. */
+  skipSegments: (kind: string, videoId: string, chapters: Chapter[], duration: number) =>
+    invoke("skip_segments", { kind, videoId, chapters, duration }),
 };

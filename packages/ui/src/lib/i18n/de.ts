@@ -628,4 +628,11 @@ export default {
   "onboarding.reopen": "Geführte Einrichtung",
   "onboarding.reopenText": "Die kurze Anleitung vom ersten Start: Add-ons, Profile und das Konto.",
   "onboarding.reopenButton": "Neu einrichten",
+  // Player: skip intro / recap / credits.
+  "player.skipIntro": "Intro überspringen",
+  "player.skipRecap": "Rückblick überspringen",
+  "player.skipCredits": "Abspann überspringen",
+  "player.skipShortcutDo": "Intro, Rückblick oder Abspann überspringen",
+  "player.skipAniSkip": "Zeiten von AniSkip (Anime)",
+  "player.skipAniSkipHint": "Bietet in Anime „Intro überspringen“ mit den Zeiten der AniSkip-Community an. Dafür teilt Tutio AniSkip mit, welcher Anime und welche Folge gerade läuft.",
 } satisfies Messages;

@@ -2,7 +2,7 @@
 // screen and its controls can be reviewed and tested in a plain browser. It "plays" a silent
 // 42-minute title: the clock runs, pause/seek/volume/tracks answer like the real engine, by the
 // same "player" events. Never bundled in production builds (only `mock.ts` imports it).
-import type { PlaybackInfo, PlayerEvent } from "./types";
+import type { Chapter, PlaybackInfo, PlayerEvent, SkipSegment } from "./types";
 
 type Listener = (e: PlayerEvent) => void;
 const listeners = new Set<Listener>();
@@ -13,6 +13,26 @@ let clock: ReturnType<typeof setInterval> | undefined;
 
 const emit = (e: PlayerEvent) => listeners.forEach((l) => l(e));
 const prop = (name: string, value: unknown) => emit({ type: "property", name, value });
+
+// A recap, the opening and the credits, as chapters (mpv's `chapter-list`).
+const CHAPTERS: Chapter[] = [
+  { title: "Recap", time: 0 },
+  { title: "Opening", time: 20 },
+  { title: "Part A", time: 110 },
+  { title: "Credits", time: LENGTH - 120 },
+];
+
+/**
+ * Stand-in for `skip_segments` (crates/tutio-core/src/skip.rs, whose rules are tested there):
+ * each chapter named after a part, up to the next one.
+ */
+export function mockSkipSegments(chapters: Chapter[], duration: number): SkipSegment[] {
+  const kinds: Record<string, SkipSegment["kind"]> = { Recap: "recap", Opening: "intro", Credits: "credits" };
+  return chapters.flatMap((c, i) => {
+    const kind = kinds[c.title ?? ""];
+    return kind ? [{ kind, start: c.time, end: chapters[i + 1]?.time ?? duration }] : [];
+  });
+}
 
 function tracks() {
   return [
@@ -62,6 +82,7 @@ function started() {
   emit({ type: "fileLoaded" });
   prop("duration", LENGTH);
   prop("track-list", tracks());
+  prop("chapter-list", CHAPTERS);
   prop("volume", state.volume);
   prop("mute", state.muted);
   prop("pause", false);

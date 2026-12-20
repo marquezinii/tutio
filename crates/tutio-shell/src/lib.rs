@@ -219,6 +219,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::playback::play::player_set,
             commands::playback::play::player_stop,
             commands::playback::play::torrent_stats,
+            commands::playback::skip::skip_segments,
         ]);
 
     builder

@@ -10,6 +10,7 @@ export type PlayerAction =
   | { kind: "subtitles" }
   | { kind: "speed"; by: 1 | -1 }
   | { kind: "subDelay"; by: 1 | -1 }
+  | { kind: "skip" }
   | { kind: "nextEpisode" }
   | { kind: "fullscreen" }
   | { kind: "closeMenu" }
@@ -80,6 +81,10 @@ export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | nul
     case "x":
     case "X":
       return { kind: "subDelay", by: 1 };
+    // "Skip intro / recap / credits" while its button shows (S, as on Netflix).
+    case "s":
+    case "S":
+      return { kind: "skip" };
     case "N":
       return e.shiftKey ? { kind: "nextEpisode" } : null;
     case "f":

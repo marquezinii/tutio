@@ -159,6 +159,7 @@
       .then((v) => (version = v))
       .catch(() => {});
     loadPlayerPrefs().catch(() => {});
+    api.setting(ANISKIP_KEY).then((v) => (aniskip = v !== "0")).catch(() => {});
     loadHiddenRows()
       .then((h) => (hidden = h))
       .catch(() => {});
@@ -211,6 +212,23 @@
     note = text;
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => (note = null), 3000);
+  }
+
+  // AniSkip's times for anime ("Skip intro"): a key of its own, read by the core (tutio_core::keys
+  // ANISKIP), on unless set to "0". A switch that didn't save flips back and says so.
+  const ANISKIP_KEY = "skip.aniskip";
+  let aniskip = $state(true);
+  async function setAniskip(e: Event) {
+    const box = e.currentTarget as HTMLInputElement;
+    const on = box.checked;
+    try {
+      await api.setSetting(ANISKIP_KEY, on ? "1" : "0");
+      aniskip = on;
+      flash(t("settings.playerSaved"));
+    } catch {
+      box.checked = aniskip;
+      flash(t("settings.notSaved"));
+    }
   }
 
   async function savePrefs() {
@@ -476,6 +494,13 @@
         <span class="hint">{t("settings.autoNextHint")}</span>
       </label>
 
+      <span class="grid-label">{t("player.skipAniSkip")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={aniskip} onchange={setAniskip} aria-label={t("player.skipAniSkip")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("player.skipAniSkipHint")}</span>
+      </label>
+
       <!-- Android always plays full screen, its player has no volume normaliser, chooses the
            decoder itself and can't go past 100 %: those options would do nothing there. -->
       {#if !isAndroid}
@@ -725,6 +750,7 @@
       <dt>C</dt><dd>{t("shortcut.subsDo")}</dd>
       <dt>&lt; / &gt;</dt><dd>{t("shortcut.speedDo")}</dd>
       <dt>Z / X</dt><dd>{t("player.delayShortcutDo")}</dd>
+      <dt>S</dt><dd>{t("player.skipShortcutDo")}</dd>
       <dt>Shift + N</dt><dd>{t("shortcut.nextDo")}</dd>
       <dt>{t("shortcut.full")}</dt><dd>{t("shortcut.fullDo")}</dd>
       <dt>Esc</dt><dd>{t("shortcut.escDo")}</dd>

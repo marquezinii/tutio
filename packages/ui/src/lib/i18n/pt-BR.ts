@@ -628,4 +628,11 @@ export default {
   "onboarding.reopen": "Configuração guiada",
   "onboarding.reopenText": "O guia curto da primeira abertura: addons, perfis e a conta.",
   "onboarding.reopenButton": "Configurar de novo",
+  // Player: skip intro / recap / credits.
+  "player.skipIntro": "Pular abertura",
+  "player.skipRecap": "Pular resumo",
+  "player.skipCredits": "Pular créditos",
+  "player.skipShortcutDo": "Pular abertura, resumo ou créditos",
+  "player.skipAniSkip": "Tempos do AniSkip (animes)",
+  "player.skipAniSkipHint": "Mostra \"Pular abertura\" em animes com os tempos que a comunidade do AniSkip compartilha. Para encontrá-los, o Tutio conta ao AniSkip qual anime e qual episódio está passando.",
 } satisfies Messages;

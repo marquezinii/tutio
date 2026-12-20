@@ -3,7 +3,7 @@
 // and reviewed with real artwork. Never bundled in production builds.
 import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
-import { mockCommand, mockPlay, mockSet, mockStop } from "./mockPlayer";
+import { mockCommand, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
 export { mockListen } from "./mockPlayer";
 import type { Addon, CatalogRef, ImportReport, LibraryItem, Localized, Manifest, MetaPreview, Profile, Progress, SyncInfo } from "./types";
 
@@ -245,6 +245,7 @@ const handlers: Handlers = {
   player_set: ({ name, value }) => mockSet(name, value),
   player_stop: () => mockStop(),
   torrent_stats: () => null,
+  skip_segments: ({ chapters, duration }) => mockSkipSegments(chapters, duration),
   sync_status: () => ({
     available: true,
     email: settings.get("mock.email") ?? null,

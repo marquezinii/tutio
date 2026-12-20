@@ -637,6 +637,13 @@ export const en = {
   "onboarding.reopen": "Guided setup",
   "onboarding.reopenText": "The short guide from the first launch: add-ons, profiles and the account.",
   "onboarding.reopenButton": "Set up again",
+  // Player: skip intro / recap / credits.
+  "player.skipIntro": "Skip intro",
+  "player.skipRecap": "Skip recap",
+  "player.skipCredits": "Skip credits",
+  "player.skipShortcutDo": "Skip the intro, recap or credits",
+  "player.skipAniSkip": "Skip times from AniSkip (anime)",
+  "player.skipAniSkipHint": "Offers \"Skip intro\" in anime with times shared by AniSkip's community. To find them, Tutio tells AniSkip which anime and episode is playing.",
 } as const;
 
 export type MessageKey = keyof typeof en;

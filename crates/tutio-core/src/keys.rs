@@ -82,6 +82,10 @@ pub const DEFAULTS_CINEMETA: &str = "defaults.cinemeta";
 /// Set once OpenSubtitles, a default add-on, was offered on this device.
 pub const DEFAULTS_OPENSUBTITLES: &str = "defaults.opensubtitles";
 
+/// AniSkip's skip times for anime in the player (the core's `skip` module): `"0"` turns them off; on when
+/// unset. A preference of this device, written by Settings › Playback.
+pub const ANISKIP: &str = "skip.aniskip";
+
 /// Whether `key` belongs to the account (and syncs).
 pub fn is_account(key: &str) -> bool {
     key.starts_with(ACCOUNT_PREFIX)
@@ -123,6 +127,7 @@ mod tests {
         assert_eq!(WELCOME_DONE, "welcome_done");
         assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");
         assert_eq!(DEFAULTS_OPENSUBTITLES, "defaults.opensubtitles");
+        assert_eq!(ANISKIP, "skip.aniskip");
         assert!(cursor("u", "x").starts_with(CURSOR_PREFIX));
         assert!(joined("u").starts_with(JOINED_PREFIX));
         assert!(pending_addons("u").starts_with(PENDING_ADDONS_PREFIX));
@@ -148,7 +153,14 @@ mod tests {
 
     #[test]
     fn backups_carry_preferences_but_not_sign_in_profile_ids_or_the_main_profile() {
-        for key in [PLAYER, LANGUAGE, FAMILY_LOCK, "home", DEFAULTS_CINEMETA] {
+        for key in [
+            PLAYER,
+            LANGUAGE,
+            FAMILY_LOCK,
+            "home",
+            DEFAULTS_CINEMETA,
+            ANISKIP,
+        ] {
             assert!(travels_in_backup(key), "{key}");
         }
         for key in [SYNC_SESSION, ACTIVE_PROFILE, MAIN_PROFILE, &subs_choice(2)] {
