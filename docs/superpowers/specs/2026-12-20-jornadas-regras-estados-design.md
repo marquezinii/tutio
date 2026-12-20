@@ -118,6 +118,27 @@ pode ser dispensado; e não aparece quando há fontes).
 | Português: 71 textos diziam "addon" e 5 "add-on" | `lib/i18n/pt-BR.ts` | Corrigido: "addon" em todos (a grafia que o público do Stremio usa); os documentos seguem com "add-on" |
 | "Link", "fonte", "stream" e "source" para o mesmo conceito | specs, código, UI | Glossário escolhe **fonte** (UI) / **source** (código e inglês); "stream" só para o recurso do protocolo |
 | "Fim antecipado" (menos de 90% e mais de 2 min restando conta como falha do link) parece outro limiar de "terminado", mas é outra regra | `routes/player/+page.svelte` `ended` | Documentado como R-PLAY-5, separado de R-LIB-3 |
+| Comentários diziam que as fileiras escondidas da home sincronizam; a configuração `home` fica no aparelho | `routes/settings/+page.svelte`, `lib/homePrefs.ts` | Corrigido (só os comentários) |
+
+Encontradas e **não** corrigidas nesta rodada (cada uma muda comportamento e merece teste próprio;
+ficam como acompanhamento):
+
+| Achado | Onde |
+|---|---|
+| Fim entre 90% e 92%: não é falha (R-PLAY-5) nem terminado (R-LIB-3), então nem enfileira o próximo episódio nem marca visto | `routes/player/+page.svelte` `ended`, `queueNext` |
+| A UI oferece o que o núcleo recusa: Editar no perfil principal para todos (`owner_only`), Apagar perfis alheios com a trava ligada | `routes/settings/+page.svelte`; `shell/commands/profiles.rs` |
+| Dois erros do núcleo chegam crus, em inglês, sem chave `err.*`: nome de perfil vazio e "último perfil" | `core/store/profiles.rs` |
+| Sem perfil principal registrado, o desempate é por `id` num lugar e por `uid` em outro: depois de restaurar uma cópia com posições iguais, o principal pode mudar no primeiro sync | `core/sync/mod.rs` `owner_profile_id` |
+| O limite de 8 perfis está em 4 lugares (e "8" fixo no texto do erro); um aparelho pode passar de 8 depois de um sync, até os nomes iguais se fundirem | `core/store/mod.rs`, `ProfileGate.svelte`, `settings`, `err.profile_limit` |
+| Nome de perfil: 24 caracteres na UI, 48 na nuvem, sem limite no núcleo | `settings`, `core/sync/outbox.rs`, `core/store/profiles.rs` |
+| A chave da trava só aparece com mais de um perfil | `routes/settings/+page.svelte` |
+| Modo manual num segundo aparelho: as fontes não sincronizam (R-PLAY-6), e "Retomar" precisa da fonte salva, então um título começado em outro aparelho não mostra Retomar | `routes/detail/[type]/[id]/+page.svelte` |
+| Importação do Stremio perde as marcas de visto de séries e não tem "manter separados" | `core/import.rs` |
+| "Sair agora perde as mudanças" (`sync.signOutUnsent`) não conta que uma cópia de segurança foi salva antes | `lib/i18n/*.ts`; R-SYNC-5 |
+| Outros estados sem ação: busca que falhou (sem Tentar de novo), filtro vazio em Explorar e na Biblioteca, página de Addons vazia para quem não é o principal | `routes/search`, `routes/discover`, `routes/library`, `routes/addons` |
+| Se ler `welcome_done` falhar, as boas-vindas são puladas em silêncio | `routes/+layout.svelte` `checkWelcome` |
+| `home.welcome` e `welcome.title` têm o mesmo texto | `lib/i18n/*.ts` |
+| As contagens de testes de `docs/characterization-2026-12.md` estão velhas | esse documento |
 
 ## 7. Decisões tomadas por mim (revisáveis)
 

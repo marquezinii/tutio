@@ -1,5 +1,6 @@
-// Which catalogs the home screen leaves out (Settings › Home screen). Saved as the synced
-// `home` setting, so a save made on defaults would hide-list nothing on every device.
+// Which catalogs the home screen leaves out (Settings › Home screen). Saved as the `home`
+// setting, shared by every profile on this device (it doesn't sync), so a save made on defaults
+// would hide-list nothing for all of them.
 import { api } from "./api";
 import { settledStore } from "./prefs";
 import type { HomePrefs } from "./types";

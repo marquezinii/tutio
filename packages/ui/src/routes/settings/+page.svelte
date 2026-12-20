@@ -228,8 +228,8 @@
 
   const key = (c: CatalogRef) => `${c.transportUrl}|${c.type}|${c.id}`;
   // Saved on the saved copy, never on what this page drew: until that copy is read, the
-  // switches show every row on, and saving that would drop every row hidden before, on every
-  // device (the setting is synced).
+  // switches show every row on, and saving that would drop every row hidden before (for every
+  // profile on this device: the setting stays on the device and doesn't sync).
   async function toggleCatalog(c: CatalogRef, e: Event) {
     const box = e.currentTarget as HTMLInputElement;
     try {
