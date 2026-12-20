@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 
-const { default: worker } = await import("../site/worker.js");
+const { default: worker, accountRedirect } = await import("../site/worker.js");
 
 const LATEST = "https://github.com/marquezinii/tutio/releases/latest/download/";
 const RELEASES = "https://github.com/marquezinii/tutio/releases/latest";
@@ -262,4 +262,50 @@ test("workers logs keep no invocation logs", () => {
   const text = readFileSync(new URL("../site/wrangler.jsonc", import.meta.url), "utf8");
   const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
   assert.equal(config.observability?.logs?.invocation_logs, false);
+});
+
+// The apps open tutio.online/account; the page itself lives on the app host (ADR 0007).
+const PAGE = "https://app.tutio.online/account";
+
+test("the account paths redirect to the app host keeping the language", async () => {
+  const cases = [
+    ["/conta", undefined, "pt-BR"],
+    ["/conta/", "en-US,en;q=0.9", "pt-BR"],
+    ["/en/account", "pt-BR", "en"],
+    ["/en/account/", undefined, "en"],
+    ["/account", "en-GB,en;q=0.9", "en"],
+    ["/account/", "pt-BR,pt;q=0.9,en;q=0.8", "pt-BR"],
+    ["/account", "fr-FR,fr;q=0.9,en;q=0.5,pt;q=0.4", "en"],
+    ["/account", "de-DE, pt;q=0.7, en;q=0.6", "pt-BR"],
+    ["/account", "en;q=0, pt;q=0.1", "pt-BR"],
+    ["/account", "fr", "pt-BR"],
+    ["/account", undefined, "pt-BR"],
+  ];
+  for (const [path, lang, want] of cases) {
+    const headers = lang ? { "Accept-Language": lang } : {};
+    const res = await getWith(path, env, { headers });
+    assert.equal(res.status, 302, path);
+    assert.equal(res.headers.get("Location"), `${PAGE}?lang=${want}`, `${path} ${lang}`);
+    // Chosen per visitor: no cache keeps one person's language for the next.
+    assert.equal(res.headers.get("Cache-Control"), "no-store");
+    assert.equal(res.headers.get("Vary"), "Accept-Language");
+  }
+  assert.equal(fetched.length, 0, "GitHub is never asked");
+});
+
+test("only the account paths redirect", () => {
+  for (const path of ["/accounts", "/en/conta", "/account/x", "/", "/en/"]) {
+    assert.equal(accountRedirect(path, "en"), null, path);
+  }
+});
+
+test("the worker runs first on every account path, or the 404 page would answer", () => {
+  const text = readFileSync(new URL("../site/wrangler.jsonc", import.meta.url), "utf8");
+  const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
+  for (const p of ["/account", "/conta", "/en/account"]) {
+    for (const path of [p, `${p}/`]) {
+      assert.ok(config.assets.run_worker_first.includes(path), path);
+      assert.ok(accountRedirect(path.replace(/\/$/, ""), "") !== null, path);
+    }
+  }
 });

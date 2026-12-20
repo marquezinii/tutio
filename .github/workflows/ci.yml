@@ -63,6 +63,8 @@ jobs:
               - supabase/functions/**
               # The account emails, checked against their generator by email-templates.test.mjs.
               - supabase/templates/**
+              # The PIN's documented test vector, which account-page.test.mjs hashes like the page.
+              - docs/domain-model.md
               # Command lists and the capabilities that allow them (commands.test.mjs).
               - crates/tutio-shell/src/lib.rs
               - apps/*/src-tauri/src/lib.rs

@@ -1,0 +1,468 @@
+// The account page's logic, without the page: signing in (password or emailed code), keeping
+// the session in sessionStorage, and the writes only this page makes (a profile's PIN and kids
+// mark, the family add-on lock, the password, deleting the account). It talks to the sync
+// server as the app does (crates/tutio-core/src/sync/auth.rs and rest.rs), and its writes follow
+// sync's row versioning (docs/domain-model.md, supabase/migrations/20261220000000_profile_pin.sql)
+// so devices pick them up on their next pull and an old device's push can't undo them.
+//
+// Nothing here touches the DOM: the browser passes its own fetch, sessionStorage, clock and
+// WebCrypto, and the tests (scripts/account-page.test.mjs) pass fakes.
+
+/** Rounds for new PINs: `PIN_ITERATIONS` in crates/tutio-core/src/store/pin.rs. */
+export const PIN_ITERATIONS = 100000;
+/** Random salt bytes for a new PIN (the app accepts 8 to 64). */
+export const PIN_SALT_BYTES = 16;
+/** A PIN as typed: 4 to 6 ASCII digits (`is_pin` in pin.rs). */
+export const PIN_PATTERN = /^[0-9]{4,6}$/;
+
+/** The account settings this page reads (crates/tutio-core/src/keys.rs). */
+export const MAIN_PROFILE_KEY = "account.owner";
+export const FAMILY_LOCK_KEY = "account.addons_locked";
+
+/** A sign-in older than this asks for the password again before a household change. */
+export const REAUTH_AFTER_SECS = 5 * 60;
+/** The token is refreshed from this long before it expires (`Session::needs_refresh`). */
+export const REFRESH_WITHIN_SECS = 120;
+/** GoTrue keeps passwords with bcrypt: at most 72 bytes (`MAX_PASSWORD_BYTES` in auth.rs). */
+export const MAX_PASSWORD_BYTES = 72;
+export const MIN_PASSWORD_CHARS = 8;
+
+/** Where the session lives in sessionStorage: closing the tab ends it. */
+export const SESSION_KEY = "tutio.account";
+
+/** The live-row caps per account (supabase/migrations): what "storage used" is measured against. */
+export const USAGE_TABLES = [
+  ["library", 20000],
+  ["progress", 20000],
+  ["watched", 20000],
+  ["list_items", 20000],
+];
+
+/** A refusal the page has a sentence for; `code` names it. */
+export class AccountError extends Error {
+  constructor(code, detail) {
+    super(detail ? `${code}: ${detail}` : code);
+    this.code = code;
+  }
+}
+
+/** Whether `pin` is a PIN as typed. */
+export function isPin(pin) {
+  return typeof pin === "string" && PIN_PATTERN.test(pin);
+}
+
+function base64(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+}
+
+/**
+ * The stored form of `pin` (docs/domain-model.md): `pbkdf2-sha256$<iterations>$<salt>$<hash>`,
+ * PBKDF2-HMAC-SHA256 over the digits as UTF-8, salt and 32-byte hash in standard base64.
+ */
+export async function hashPin(pin, { subtle, salt, iterations = PIN_ITERATIONS }) {
+  if (!isPin(pin)) throw new AccountError("pin_invalid");
+  const key = await subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256);
+  return `pbkdf2-sha256$${iterations}$${base64(salt)}$${base64(new Uint8Array(bits))}`;
+}
+
+/**
+ * Why a new password can't be used, or null: at least 8 characters and at most 72 bytes
+ * (`check_new_password` in auth.rs; an accented letter takes two bytes).
+ */
+export function passwordProblem(password) {
+  if ([...password].length < MIN_PASSWORD_CHARS) return "weak_password";
+  if (new TextEncoder().encode(password).length > MAX_PASSWORD_BYTES) return "password_too_long";
+  return null;
+}
+
+/** Profiles in the household's order (`PROFILE_ORDER` in store/household.rs: position, uid). */
+export function sortProfiles(profiles) {
+  return [...profiles].sort((a, b) => a.position - b.position || (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0));
+}
+
+/**
+ * The main profile's uid (`main_profile_id` in store/household.rs): the account's choice when it
+ * is one of the live profiles, else the first in the household's order.
+ */
+export function mainProfileUid(profiles, owner) {
+  if (owner && profiles.some((p) => p.uid === owner)) return owner;
+  return sortProfiles(profiles)[0]?.uid ?? null;
+}
+
+/** A server error as a code the page can explain (`auth_error` in auth.rs, trimmed). */
+export function errorCode(status, body) {
+  let v = null;
+  try {
+    v = JSON.parse(body);
+  } catch {
+    // Not JSON: told by the status alone.
+  }
+  const code = v?.error_code ?? (typeof v?.code === "string" ? v.code : null);
+  const message = String(v?.msg ?? v?.message ?? v?.error_description ?? v?.error ?? "").toLowerCase();
+  switch (code) {
+    case "invalid_credentials":
+      return "invalid_credentials";
+    case "otp_expired":
+    case "otp_disabled":
+    case "invalid_otp":
+      return "code_invalid";
+    case "over_email_send_rate_limit":
+    case "over_request_rate_limit":
+      return "too_many_requests";
+    case "weak_password":
+      return "weak_password";
+    case "same_password":
+      return "same_password";
+    case "email_address_invalid":
+      return "invalid_email";
+    case "validation_failed":
+      if (message.includes("password")) return message.includes("long") ? "password_too_long" : "weak_password";
+      if (message.includes("email")) return "invalid_email";
+      return "failed";
+    case "refresh_token_not_found":
+    case "refresh_token_already_used":
+    case "session_not_found":
+    case "session_expired":
+    case "user_not_found":
+    case "bad_jwt":
+      return "session_expired";
+  }
+  if (message.includes("invalid login credentials")) return "invalid_credentials";
+  if (status === 401 || status === 403) return "session_expired";
+  if (status === 429) return "too_many_requests";
+  return "failed";
+}
+
+/**
+ * The account's client. `config` holds the server (`url`, the public `key`) and what the page
+ * runs on: `fetch`, `storage` (sessionStorage), `now()` in Unix seconds and `crypto`.
+ */
+export class Account {
+  constructor({ url, key, fetch, storage, now, crypto }) {
+    this.url = url.replace(/\/+$/, "");
+    this.key = key;
+    this.fetch = fetch;
+    this.storage = storage;
+    this.now = now ?? (() => Math.floor(Date.now() / 1000));
+    this.crypto = crypto;
+  }
+
+  // ---- the session ----------------------------------------------------------------
+
+  /** The saved session, or null. */
+  get session() {
+    try {
+      const s = JSON.parse(this.storage.getItem(SESSION_KEY) ?? "null");
+      return s && typeof s.accessToken === "string" ? s : null;
+    } catch {
+      return null;
+    }
+  }
+
+  save(session) {
+    if (session) this.storage.setItem(SESSION_KEY, JSON.stringify(session));
+    else this.storage.removeItem(SESSION_KEY);
+  }
+
+  /** True when the last password or code was typed more than five minutes ago. */
+  needsReauth() {
+    const s = this.session;
+    return !s || this.now() - s.authAt > REAUTH_AFTER_SECS;
+  }
+
+  async request(path, { method = "GET", token, body, prefer } = {}) {
+    const headers = { apikey: this.key };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (prefer) headers.Prefer = prefer;
+    let res;
+    try {
+      res = await this.fetch(`${this.url}/${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (e) {
+      throw new AccountError("network", e?.message);
+    }
+    return res;
+  }
+
+  /** The body of a successful answer, or the server's refusal as an AccountError. */
+  async read(res) {
+    const text = await res.text();
+    if (!res.ok) throw new AccountError(errorCode(res.status, text), `${res.status}`);
+    return text ? JSON.parse(text) : null;
+  }
+
+  /** A token answer as the session kept; `authAt` moves only when a secret was typed. */
+  toSession(t, authAt) {
+    return {
+      accessToken: t.access_token,
+      refreshToken: t.refresh_token,
+      expiresAt: this.now() + Number(t.expires_in ?? 3600),
+      userId: t.user?.id ?? "",
+      email: t.user?.email ?? "",
+      authAt,
+    };
+  }
+
+  async passwordGrant(email, password) {
+    const res = await this.request("auth/v1/token?grant_type=password", { method: "POST", body: { email, password } });
+    return this.read(res);
+  }
+
+  async signIn(email, password) {
+    const t = await this.passwordGrant(email.trim(), password);
+    const s = this.toSession(t, this.now());
+    this.save(s);
+    return s;
+  }
+
+  /**
+   * Email a sign-in code. Never makes an account (`create_user: false`); an address without one
+   * is answered "sent" too, so the page can't be asked who uses Tutio (auth.rs
+   * `request_sign_in_code`).
+   */
+  async requestCode(email) {
+    const res = await this.request("auth/v1/otp", { method: "POST", body: { email: email.trim(), create_user: false } });
+    if (res.ok) return;
+    const text = await res.text();
+    let v = null;
+    try {
+      v = JSON.parse(text);
+    } catch {
+      // Not JSON.
+    }
+    const noAccount = res.status === 422 && (v?.error_code === "otp_disabled" || String(v?.msg ?? "").includes("Signups not allowed"));
+    if (noAccount) return;
+    throw new AccountError(errorCode(res.status, text), `${res.status}`);
+  }
+
+  async verifyCode(email, code) {
+    const res = await this.request("auth/v1/verify", {
+      method: "POST",
+      body: { type: "email", email: email.trim(), token: code.replace(/\s+/g, "") },
+    });
+    return this.read(res);
+  }
+
+  async signInWithCode(email, code) {
+    const t = await this.verifyCode(email, code);
+    const s = this.toSession(t, this.now());
+    this.save(s);
+    return s;
+  }
+
+  /** Same account again, by its password: a fresh `authAt` for a household change. */
+  async reauth(password) {
+    const s = this.session;
+    if (!s) throw new AccountError("session_expired");
+    const t = await this.passwordGrant(s.email, password);
+    return this.adoptReauth(s, t);
+  }
+
+  /** Same account again, by an emailed code (for whoever signs in that way). */
+  async reauthWithCode(code) {
+    const s = this.session;
+    if (!s) throw new AccountError("session_expired");
+    const t = await this.verifyCode(s.email, code);
+    return this.adoptReauth(s, t);
+  }
+
+  adoptReauth(old, t) {
+    if (t.user?.id !== old.userId) throw new AccountError("session_expired", "another account");
+    const s = this.toSession(t, this.now());
+    this.save(s);
+    return s;
+  }
+
+  /** The session with a token good for two more minutes at least, refreshed if needed. */
+  async fresh() {
+    const s = this.session;
+    if (!s) throw new AccountError("session_expired");
+    if (s.expiresAt - this.now() >= REFRESH_WITHIN_SECS) return s;
+    const res = await this.request("auth/v1/token?grant_type=refresh_token", {
+      method: "POST",
+      body: { refresh_token: s.refreshToken },
+    });
+    try {
+      const t = await this.read(res);
+      const next = { ...this.toSession(t, s.authAt), email: t.user?.email ?? s.email };
+      this.save(next);
+      return next;
+    } catch (e) {
+      if (e.code === "session_expired" || e.code === "invalid_credentials") this.save(null);
+      throw e.code === "invalid_credentials" ? new AccountError("session_expired") : e;
+    }
+  }
+
+  /** Throws `reauth_needed` when the sign-in is too old for a household change. */
+  requireRecent() {
+    if (this.needsReauth()) throw new AccountError("reauth_needed");
+  }
+
+  /** Ends this tab's session only (`scope=local`: the family's devices stay signed in). */
+  async signOut() {
+    const s = this.session;
+    this.save(null);
+    if (!s) return;
+    try {
+      await this.request("auth/v1/logout?scope=local", { method: "POST", token: s.accessToken });
+    } catch {
+      // The tab forgot the session; the server lets the token run out.
+    }
+  }
+
+  // ---- reading the household ------------------------------------------------------
+
+  async get(path) {
+    const s = await this.fresh();
+    return this.read(await this.request(path, { token: s.accessToken }));
+  }
+
+  /** The account's live profiles (household order) and settings, and which profile is main. */
+  async household() {
+    const [rows, settings] = await Promise.all([
+      this.get("rest/v1/profiles?select=uid,name,color,avatar,position,pin,kids&deleted=eq.false&order=position.asc,uid.asc"),
+      this.get(
+        `rest/v1/settings?select=key,value,updated_at&key=in.(${MAIN_PROFILE_KEY},${FAMILY_LOCK_KEY})`,
+      ),
+    ]);
+    const profiles = sortProfiles(
+      rows.map((r) => ({
+        uid: r.uid,
+        name: r.name,
+        color: r.color,
+        position: Number(r.position) || 0,
+        hasPin: typeof r.pin === "string" && r.pin !== "",
+        kids: r.kids === true,
+      })),
+    );
+    const owner = settings.find((r) => r.key === MAIN_PROFILE_KEY)?.value ?? null;
+    const lock = settings.find((r) => r.key === FAMILY_LOCK_KEY);
+    const mainUid = mainProfileUid(profiles, owner);
+    for (const p of profiles) {
+      p.main = p.uid === mainUid;
+      // The app never follows a kids mark on the main profile (`is_kids`): shown as it acts.
+      if (p.main) p.kids = false;
+    }
+    return { email: this.session?.email ?? "", profiles, mainUid, locked: lock?.value === "1", lockUpdatedAt: Number(lock?.updated_at ?? 0) };
+  }
+
+  /** Live rows per synced table, against the account's caps: what the account takes up. */
+  async usage() {
+    const s = await this.fresh();
+    return Promise.all(
+      USAGE_TABLES.map(async ([table, cap]) => {
+        const res = await this.request(`rest/v1/${table}?select=user_id&deleted=eq.false&limit=1`, {
+          method: "HEAD",
+          token: s.accessToken,
+          prefer: "count=exact",
+        });
+        if (!res.ok) throw new AccountError(errorCode(res.status, ""), `${res.status}`);
+        const total = Number(String(res.headers.get("content-range") ?? "").split("/")[1]);
+        return { table, used: Number.isFinite(total) ? total : 0, cap };
+      }),
+    );
+  }
+
+  // ---- the writes -----------------------------------------------------------------
+
+  /**
+   * Change only `change`'s columns of one live profile. `updated_at` stays as it is, so a
+   * device's pending edit of the name still lands; the server moves `synced_at`, which is how
+   * devices pick the change up. A profile deleted meanwhile is `profile_gone`.
+   */
+  async patchProfile(uid, change) {
+    this.requireRecent();
+    const s = await this.fresh();
+    const res = await this.request(`rest/v1/profiles?uid=eq.${encodeURIComponent(uid)}&deleted=eq.false`, {
+      method: "PATCH",
+      token: s.accessToken,
+      prefer: "return=representation",
+      body: change,
+    });
+    const rows = await this.read(res);
+    if (!Array.isArray(rows) || rows.length !== 1) throw new AccountError("profile_gone");
+    return rows[0];
+  }
+
+  /** Set (a 4-6 digit PIN) or remove (null) a profile's PIN. The PIN never leaves the browser. */
+  async setPin(uid, pin) {
+    if (pin === null) return this.patchProfile(uid, { pin: null });
+    if (!isPin(pin)) throw new AccountError("pin_invalid");
+    const salt = this.crypto.getRandomValues(new Uint8Array(PIN_SALT_BYTES));
+    const hash = await hashPin(pin, { subtle: this.crypto.subtle, salt });
+    return this.patchProfile(uid, { pin: hash });
+  }
+
+  /** Mark a profile as a kids profile or not. Never the main profile, which speaks for the household. */
+  async setKids(uid, kids) {
+    this.requireRecent();
+    if (kids) {
+      const { mainUid } = await this.household();
+      if (uid === mainUid) throw new AccountError("main_profile");
+    }
+    return this.patchProfile(uid, { kids: kids === true });
+  }
+
+  /**
+   * The family add-on lock: the `account.addons_locked` row, "1" or "0". Devices take a setting
+   * only when it is newer than theirs and the server drops an older write without a word, so the
+   * row is dated after both this clock and the server's copy, and read back: a device that wrote
+   * between the read and the write wins that race, and the write is tried once more.
+   */
+  async setFamilyLock(on) {
+    this.requireRecent();
+    const value = on ? "1" : "0";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const s = await this.fresh();
+      const rows = await this.read(
+        await this.request(`rest/v1/settings?select=value,updated_at&key=eq.${FAMILY_LOCK_KEY}`, { token: s.accessToken }),
+      );
+      const known = Number(rows?.[0]?.updated_at ?? 0);
+      const updatedAt = Math.max(this.now(), known + 1);
+      await this.read(
+        // The row as a device's push sends it (`SettingRow` in sync/wire.rs), upserted the same way.
+        await this.request("rest/v1/settings", {
+          method: "POST",
+          token: s.accessToken,
+          prefer: "resolution=merge-duplicates,return=minimal",
+          body: [{ key: FAMILY_LOCK_KEY, value, updated_at: updatedAt }],
+        }),
+      );
+      const now = await this.read(
+        await this.request(`rest/v1/settings?select=value,updated_at&key=eq.${FAMILY_LOCK_KEY}`, { token: s.accessToken }),
+      );
+      const row = now?.[0];
+      if (row && row.value === value && Number(row.updated_at) >= updatedAt) return { value, updatedAt: Number(row.updated_at) };
+    }
+    throw new AccountError("lock_race");
+  }
+
+  /** A new password, after the current one is typed again (and checked by signing in with it). */
+  async changePassword(current, next) {
+    const problem = passwordProblem(next);
+    if (problem) throw new AccountError(problem);
+    const s = await this.reauth(current);
+    const res = await this.request("auth/v1/user", { method: "PUT", token: s.accessToken, body: { password: next } });
+    await this.read(res);
+  }
+
+  /**
+   * Delete the account and everything the server keeps for it (`delete_my_account`). The page
+   * asks for the account's email to be typed first; `typed` is checked here too.
+   */
+  async deleteAccount(typed) {
+    this.requireRecent();
+    const s = await this.fresh();
+    if (String(typed ?? "").trim().toLowerCase() !== s.email.toLowerCase()) throw new AccountError("confirm_mismatch");
+    const res = await this.request("rest/v1/rpc/delete_my_account", { method: "POST", token: s.accessToken, body: {} });
+    await this.read(res);
+    this.save(null);
+  }
+}

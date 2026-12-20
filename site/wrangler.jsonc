@@ -7,7 +7,9 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/download", "/download/", "/download/android", "/download/android/", "/latest.json", "/latest-android.json"]
+    "run_worker_first": ["/download", "/download/", "/download/android", "/download/android/", "/latest.json", "/latest-android.json",
+      // The account page's redirects (worker.js accountRedirect): without them the 404 page wins.
+      "/account", "/account/", "/conta", "/conta/", "/en/account", "/en/account/"]
   },
   // Errors and the Worker's own logs only: invocation logs would keep each request's headers,
   // client IP included, for days, and the privacy policy says no IP is kept.
