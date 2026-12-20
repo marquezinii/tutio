@@ -604,4 +604,7 @@ export default {
   "calendar.nothingTitle": "Nada novo este mês",
   "calendar.nothingText": "Nenhuma das suas séries tem episódio da última semana ou anunciado para os próximos 30 dias.",
   "calendar.failed": "Não deu para carregar o calendário.",
+
+  // new episode mark on the followed series' cards (lib/newEpisodes.svelte.ts)
+  "badge.newEpisode": "Episódio novo",
 } satisfies Messages;

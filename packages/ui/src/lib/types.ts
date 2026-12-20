@@ -106,6 +106,8 @@ export interface Calendar {
   episodes: CalendarEpisode[];
   /** How many followed series were read: 0 means there is nothing to follow yet. */
   followed: number;
+  /** The followed series with a new episode (R-LIB-9): their cards carry a mark. */
+  newEpisodes: string[];
 }
 
 export interface Meta extends MetaPreview {

@@ -1,5 +1,6 @@
 //! The episodes of the series a profile follows (in its library or in Continue watching): the
-//! calendar of the ones just out and coming up (R-LIB-8).
+//! calendar of the ones just out and coming up (R-LIB-8), and which series have a new one
+//! (R-LIB-9).
 //!
 //! Dates are the add-on's (each video's `released` in the title's meta); nothing here asks the
 //! network or the database.
@@ -49,6 +50,8 @@ pub struct Calendar {
     pub episodes: Vec<CalendarEpisode>,
     /// How many followed series were read: none means there is nothing to follow yet.
     pub followed: usize,
+    /// The followed series with a new episode ([`has_new_episode`]): their cards say so.
+    pub new_episodes: Vec<String>,
 }
 
 /// A season of the series itself: extras (season 0, or none) never count.
@@ -81,7 +84,11 @@ pub fn calendar(followed: &[(FollowedSeries, Meta)]) -> Calendar {
 pub fn calendar_at(followed: &[(FollowedSeries, Meta)], now: i64) -> Calendar {
     let window = (now - RECENT_SECS)..=(now + AHEAD_SECS);
     let mut episodes: Vec<CalendarEpisode> = Vec::new();
+    let mut new_episodes = Vec::new();
     for (series, meta) in followed {
+        if has_new_episode(series, &meta.videos, now) {
+            new_episodes.push(series.meta_id.clone());
+        }
         let name = Some(meta.preview.name.trim())
             .filter(|n| !n.is_empty())
             .unwrap_or(&series.name);
@@ -122,7 +129,32 @@ pub fn calendar_at(followed: &[(FollowedSeries, Meta)], now: i64) -> Calendar {
     Calendar {
         episodes,
         followed: followed.len(),
+        new_episodes,
     }
+}
+
+/// When a video comes out, if the add-on says.
+fn released(v: &Video) -> Option<i64> {
+    date_secs(v.released.as_deref()?)
+}
+
+/// The series has a **new episode** at `now`: one of its own (never an extra) that is out,
+/// isn't marked as seen, comes after the last one the profile watched (in watching order) and
+/// came out after the last time the profile watched or marked anything of it. A series only
+/// in the library (nothing watched yet) has none: its whole back catalogue would count. Neither
+/// does an old backlog: episodes out before the profile last watched are not new, just unseen.
+pub fn has_new_episode(series: &FollowedSeries, videos: &[Video], now: i64) -> bool {
+    let Some(since) = series.last_activity else {
+        return false;
+    };
+    let own = series_episodes(videos);
+    let after = own
+        .iter()
+        .rposition(|v| series.watched.contains(&v.id))
+        .map_or(0, |last| last + 1);
+    own[after..].iter().any(|v| {
+        !series.seen.contains(&v.id) && released(v).is_some_and(|at| at > since && at <= now)
+    })
 }
 
 fn order(a: &CalendarEpisode, b: &CalendarEpisode) -> Ordering {
@@ -241,6 +273,84 @@ pub(crate) mod tests {
         assert_eq!(c.episodes.len(), 1);
         assert_eq!(c.episodes[0].name, "Saved kitsu:1");
         assert_eq!(c.episodes[0].poster.as_deref(), Some("saved.jpg"));
+    }
+
+    /// Someone up to date on a weekly series: the episode out since they last watched is new;
+    /// once seen (or played), it isn't. One announced for next week isn't new yet.
+    #[test]
+    fn an_episode_out_since_the_last_one_watched_is_new() {
+        let videos = vec![
+            video("tt1:1:1", Some(1), 1, Some(&day(-14))),
+            video("tt1:1:2", Some(1), 2, Some(&day(-7))),
+            video("tt1:1:3", Some(1), 3, Some(&day(-1))),
+            video("tt1:1:4", Some(1), 4, Some(&day(6))),
+        ];
+        let mut f = followed("tt1");
+        f.seen.insert("tt1:1:2".into());
+        f.watched.insert("tt1:1:2".into());
+        f.last_activity = Some(NOW - 5 * DAY);
+        assert!(has_new_episode(&f, &videos, NOW));
+        // The calendar lists it.
+        let c = calendar_at(&[(f.clone(), meta("tt1", videos.clone()))], NOW);
+        assert_eq!(c.new_episodes, ["tt1"]);
+        // Started: not new any more (it's in Continue watching).
+        let mut started = f.clone();
+        started.watched.insert("tt1:1:3".into());
+        started.last_activity = Some(NOW - 60);
+        assert!(!has_new_episode(&started, &videos, NOW));
+        // Marked as seen.
+        let mut marked = started.clone();
+        marked.seen.insert("tt1:1:3".into());
+        assert!(!has_new_episode(&marked, &videos, NOW));
+        // Before it came out: nothing new.
+        assert!(!has_new_episode(&f, &videos, NOW - 2 * DAY));
+    }
+
+    /// Unseen episodes that were already out when the profile last watched are a backlog, not
+    /// new; a series only in the library has nothing new; extras and undated ones never count.
+    #[test]
+    fn backlogs_library_only_series_and_extras_are_not_new() {
+        let videos = vec![
+            video("tt1:1:1", Some(1), 1, Some(&day(-30))),
+            video("tt1:1:2", Some(1), 2, Some(&day(-20))),
+            video("tt1:1:3", Some(1), 3, Some(&day(-10))),
+            video("tt1:0:1", Some(0), 1, Some(&day(-1))),
+            video("tt1:1:4", Some(1), 4, None),
+        ];
+        let mut f = followed("tt1");
+        f.watched.insert("tt1:1:1".into());
+        f.last_activity = Some(NOW - 2 * DAY);
+        assert!(!has_new_episode(&f, &videos, NOW), "a backlog and an extra");
+        assert!(
+            !has_new_episode(&followed("tt1"), &videos, NOW),
+            "library only"
+        );
+        // The add-on numbers no seasons: its episodes count.
+        let anime = vec![
+            video("k:1", None, 1, Some(&day(-9))),
+            video("k:2", None, 2, Some(&day(-1))),
+        ];
+        let mut k = followed("k");
+        k.watched.insert("k:1".into());
+        k.seen.insert("k:1".into());
+        k.last_activity = Some(NOW - 8 * DAY);
+        assert!(has_new_episode(&k, &anime, NOW));
+    }
+
+    /// A series watched further on than the newest dated episode, or whose episodes the
+    /// profile watched under other ids, only counts what came out since it last watched.
+    #[test]
+    fn only_what_came_out_since_counts_when_nothing_watched_is_listed() {
+        let videos = vec![
+            video("tt1:1:1", Some(1), 1, Some(&day(-10))),
+            video("tt1:1:2", Some(1), 2, Some(&day(-1))),
+        ];
+        let mut f = followed("tt1");
+        f.watched.insert("other:1:1".into());
+        f.last_activity = Some(NOW - 3 * DAY);
+        assert!(has_new_episode(&f, &videos, NOW));
+        f.last_activity = Some(NOW - 60);
+        assert!(!has_new_episode(&f, &videos, NOW));
     }
 
     #[test]

@@ -113,6 +113,9 @@ release is published; each GitHub release also lists every commit.
   episode when two were watched in the same second.
 
 ### Look and feel
+- A series you follow (in your library or in Continue watching) shows "New episode" on its
+  card when an episode came out since you last watched it and you haven't seen it yet. Only
+  inside the app: no notifications.
 - Home: "Top 10 movies" and "Top 10 series" rows with big rank numbers, and a row with the
   titles in your library. Both can be turned off in Settings › Home screen.
 - Title pages: a "More like this" row.

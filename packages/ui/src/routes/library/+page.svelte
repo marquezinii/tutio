@@ -4,6 +4,7 @@
   import { typeRank } from "$lib/catalogs";
   import Icon from "$lib/components/Icon.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
+  import { refreshNewEpisodes } from "$lib/newEpisodes.svelte";
   import { typeLabel } from "$lib/playback.svelte";
   import type { LibraryItem } from "$lib/types";
 
@@ -24,6 +25,7 @@
       .library()
       .then((l) => (items = l))
       .catch(() => (items = []));
+    refreshNewEpisodes().catch(() => {});
   });
 
   // One chip per kind actually in the library (add-ons bring anime, channels…), movies first.

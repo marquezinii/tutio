@@ -3,6 +3,7 @@
   import { api } from "$lib/api";
   import { groupByDay, localKey, nearDay, type DayGroup } from "$lib/calendar";
   import { localized, onVisible, request } from "$lib/localize.svelte";
+  import { noteCalendar } from "$lib/newEpisodes.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import type { Calendar, CalendarEpisode } from "$lib/types";
 
@@ -14,7 +15,10 @@
     calendar = null;
     api
       .calendar()
-      .then((c) => (calendar = c))
+      .then((c) => {
+        calendar = c;
+        noteCalendar(c);
+      })
       .catch(() => (failed = true));
   }
   $effect(load);

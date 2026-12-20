@@ -180,7 +180,10 @@ const handlers: Handlers = {
   prefetch_sources: () => 0,
   calendar: () => {
     const followed = mockFollowed();
-    return { episodes: followed.flatMap(mockEpisodes), followed: followed.length };
+    const episodes = followed.flatMap(mockEpisodes);
+    // The one each series just got (yesterday or before) is new until it is seen.
+    const newEpisodes = followed.filter((s) => !watched.has(`${s.metaId}:1:4`)).map((s) => s.metaId);
+    return { episodes, followed: followed.length, newEpisodes };
   },
   source_report: () => {},
   source_stats_clear: () => {},

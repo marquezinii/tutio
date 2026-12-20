@@ -3,6 +3,8 @@
   import Icon from "./Icon.svelte";
   import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
   import { HOLD_MS, localized, onVisible, request } from "$lib/localize.svelte";
+  import { hasNewEpisode } from "$lib/newEpisodes.svelte";
+  import { t } from "$lib/i18n/index.svelte";
 
   let { meta, href }: { meta: MetaPreview; href?: string } = $props();
   let loaded = $state(false);
@@ -45,6 +47,7 @@
     {:else}
       <span class="fallback">{name}</span>
     {/if}
+    {#if hasNewEpisode(meta.id)}<span class="new-ep">{t("badge.newEpisode")}</span>{/if}
     {#if meta.imdbRating || year}
       <!-- Pointer hover: the rating and year rise over the artwork's foot. -->
       <div class="peek" aria-hidden="true">
@@ -126,6 +129,32 @@
     font-weight: 600;
     color: var(--slate-2);
     background: linear-gradient(160deg, var(--ink-4), var(--ink-2));
+  }
+  /* A followed series has an episode out since it was last watched (R-LIB-9). Inside the
+     link, so it is part of what a screen reader announces; it never moves. */
+  .new-ep {
+    position: absolute;
+    top: 7px;
+    left: 7px;
+    z-index: 1;
+    max-width: calc(100% - 14px);
+    padding: 3px 7px;
+    border-radius: 999px;
+    background: var(--snow);
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
+  :global(html.mobile) .new-ep {
+    top: 5px;
+    left: 5px;
+    padding: 2px 6px;
+    font-size: 10px;
   }
   .peek {
     position: absolute;

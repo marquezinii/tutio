@@ -604,4 +604,7 @@ export default {
   "calendar.nothingTitle": "Diesen Monat nichts Neues",
   "calendar.nothingText": "Keine deiner Serien hat eine Folge aus der letzten Woche oder eine angekündigte in den nächsten 30 Tagen.",
   "calendar.failed": "Der Kalender konnte nicht geladen werden.",
+
+  // new episode mark on the followed series' cards (lib/newEpisodes.svelte.ts)
+  "badge.newEpisode": "Neue Folge",
 } satisfies Messages;

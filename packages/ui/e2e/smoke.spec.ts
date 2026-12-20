@@ -76,6 +76,13 @@ test("home shows rows of titles", async ({ page }) => {
   await expect(page.getByText("Film 1").first()).toBeVisible();
 });
 
+// The mock's followed series each got an episode yesterday that nobody has seen: their
+// Continue watching cards say so, as part of the card's name.
+test("a followed series with an episode out since it was watched says so on its card", async ({ page }) => {
+  await openHome(page);
+  await expect(page.getByRole("link", { name: /New episode.*Show 1/ }).first()).toBeVisible();
+});
+
 // A first launch brings only catalogs and subtitles: the rows fill with posters, but nothing
 // would play. The home says so up front, with the two ways out.
 test("a home whose add-ons give no videos says so and points to import and add-ons", async ({ page }) => {
