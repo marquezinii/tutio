@@ -211,8 +211,8 @@ pub struct VideoItem {
     pub official: bool,
 }
 
-fn clean(s: Option<&String>) -> Option<String> {
-    s.map(|s| s.trim())
+fn clean(s: Option<&str>) -> Option<String> {
+    s.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
 }
@@ -221,7 +221,7 @@ fn clean(s: Option<&String>) -> Option<String> {
 fn best_text<'a>(
     list: &'a [Translation],
     lang: &Lang,
-    field: impl Fn(&'a TranslationData) -> Option<&'a String>,
+    field: impl Fn(&'a TranslationData) -> Option<&'a str>,
 ) -> Option<String> {
     list.iter()
         .filter_map(|t| {
@@ -256,8 +256,8 @@ fn best_image(list: &[Image], lang: &Lang, base: &str) -> Option<String> {
 pub fn pick(details: &Details, lang: &Lang) -> Localized {
     let t = &details.translations.translations;
     Localized {
-        name: best_text(t, lang, |d| d.title.as_ref().or(d.name.as_ref())),
-        description: best_text(t, lang, |d| d.overview.as_ref()),
+        name: best_text(t, lang, |d| d.title.as_deref().or(d.name.as_deref())),
+        description: best_text(t, lang, |d| d.overview.as_deref()),
         poster: best_image(&details.images.posters, lang, POSTER),
         logo: best_image(&details.images.logos, lang, LOGO),
     }
@@ -367,8 +367,9 @@ impl Tmdb {
     ) -> Result<T> {
         let legacy_key =
             self.token.len() == 32 && self.token.bytes().all(|b| b.is_ascii_hexdigit());
-        let mut full = url::Url::parse(&format!("{}{path}", self.base))
-            .map_err(|_| Error::InvalidUrl(redact(&self.base)))?;
+        // The address without its query, for errors: the query may carry the key.
+        let url = format!("{}{path}", self.base);
+        let mut full = url::Url::parse(&url).map_err(|_| Error::InvalidUrl(redact(&self.base)))?;
         {
             let mut pairs = full.query_pairs_mut();
             pairs.extend_pairs(query);
@@ -376,8 +377,6 @@ impl Tmdb {
                 pairs.append_pair("api_key", &self.token);
             }
         }
-        // Errors name the host only: the query may carry the key.
-        let url = format!("{}{path}", self.base);
         let mut req = self.http.get(full);
         if !legacy_key {
             req = req.bearer_auth(&self.token);

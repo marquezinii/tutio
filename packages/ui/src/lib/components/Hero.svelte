@@ -35,8 +35,8 @@
   $effect(() => {
     if (!items.length) return;
     request(...items);
-    const t = setTimeout(() => (gaveUp = true), HOLD_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => (gaveUp = true), HOLD_MS);
+    return () => clearTimeout(timer);
   });
   const holdCopy = $derived(loc === undefined && !gaveUp);
   const name = $derived(loc?.name ?? current?.name ?? "");

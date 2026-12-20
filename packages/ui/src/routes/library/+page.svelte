@@ -1,6 +1,7 @@
 <script lang="ts">
   import { locale, t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
+  import { typeRank } from "$lib/catalogs";
   import Icon from "$lib/components/Icon.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import { typeLabel } from "$lib/playback.svelte";
@@ -26,9 +27,7 @@
   });
 
   // One chip per kind actually in the library (add-ons bring anime, channels…), movies first.
-  const ORDER = ["movie", "series", "anime", "channel", "tv"];
-  const rank = (type: string) => (ORDER.includes(type) ? ORDER.indexOf(type) : 99);
-  const kinds = $derived([...new Set((items ?? []).map((i) => i.metaType))].sort((a, b) => rank(a) - rank(b)));
+  const kinds = $derived([...new Set((items ?? []).map((i) => i.metaType))].sort((a, b) => typeRank(a) - typeRank(b)));
   const collator = $derived(new Intl.Collator(locale(), { sensitivity: "base", numeric: true }));
   const shown = $derived.by(() => {
     const q = query.trim().toLocaleLowerCase();

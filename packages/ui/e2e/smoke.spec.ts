@@ -44,13 +44,21 @@ async function fixedCinemeta(page: Page, wide = false) {
   });
 }
 
-/** Opens the app with the mock's sample data, past "Who's watching?" when it shows. `fail`:
- * mock commands that fail (`library_add`, `setting_set:language`…). `touch`: the profile is
- * picked with a tap, so no mouse is left resting over the page (a phone has none). `extra`: more
- * of the mock's query (`nosource`: no add-on gives videos, as on a first launch). */
-async function openHome(page: Page, wide = false, fail = "", touch = false, extra = "") {
+interface HomeOptions {
+  /** The titles have the wide artwork the home hero shows. */
+  wide?: boolean;
+  /** Mock commands that fail (`library_add`, `setting_set:language`…). */
+  fail?: string;
+  /** The profile is picked with a tap, so no mouse is left resting over the page (a phone has none). */
+  touch?: boolean;
+  /** No add-on gives videos, as on a first launch. */
+  noSource?: boolean;
+}
+
+/** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
+async function openHome(page: Page, { wide = false, fail = "", touch = false, noSource = false }: HomeOptions = {}) {
   await fixedCinemeta(page, wide);
-  const query = ["seed", fail && `fail=${fail}`, extra].filter(Boolean).join("&");
+  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource"].filter(Boolean).join("&");
   await page.goto(`/?${query}`);
   const gate = page.getByRole("dialog", { name: "Who's watching?" });
   const card = page.locator("a.card").first();
@@ -71,7 +79,7 @@ test("home shows rows of titles", async ({ page }) => {
 // A first launch brings only catalogs and subtitles: the rows fill with posters, but nothing
 // would play. The home says so up front, with the two ways out.
 test("a home whose add-ons give no videos says so and points to import and add-ons", async ({ page }) => {
-  await openHome(page, false, "", false, "nosource");
+  await openHome(page, { noSource: true });
   const hint = page.getByRole("complementary", { name: "Nothing will play yet" });
   await expect(hint).toBeVisible();
   await expect(hint.getByRole("link", { name: "Import" })).toHaveAttribute("href", "/import");
@@ -98,7 +106,7 @@ test("home without wide artwork shows no endless hero placeholder", async ({ pag
 });
 
 test("home with wide artwork features it", async ({ page }) => {
-  await openHome(page, true);
+  await openHome(page, { wide: true });
   await expect(page.getByRole("region", { name: "Featured" })).toBeVisible();
   await expect(page.locator(".hero.placeholder")).toHaveCount(0);
 });
@@ -211,7 +219,7 @@ async function pageErrors(page: Page, run: () => Promise<void>) {
 }
 
 test("the hero's library button tells when a save fails and goes back", async ({ page }) => {
-  await openHome(page, true, "library_add");
+  await openHome(page, { wide: true, fail: "library_add" });
   const hero = page.getByRole("region", { name: "Featured" });
   const errors = await pageErrors(page, async () => {
     await hero.getByRole("button", { name: "Library", exact: true }).click();
@@ -222,7 +230,7 @@ test("the hero's library button tells when a save fails and goes back", async ({
 });
 
 test("removing a resume card that fails tells the person", async ({ page }) => {
-  await openHome(page, false, "progress_remove");
+  await openHome(page, { fail: "progress_remove" });
   const remove = page.getByRole("button", { name: /^Remove .+ from Continue watching$/ }).first();
   const errors = await pageErrors(page, async () => {
     await remove.click();
@@ -232,7 +240,7 @@ test("removing a resume card that fails tells the person", async ({ page }) => {
 });
 
 test("a language that can't be saved is told and the choice goes back", async ({ page }) => {
-  await openHome(page, false, "setting_set:language");
+  await openHome(page, { fail: "setting_set:language" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   const select = page.getByLabel("Language", { exact: true });
   const errors = await pageErrors(page, async () => {
@@ -244,7 +252,7 @@ test("a language that can't be saved is told and the choice goes back", async ({
 });
 
 test("a home switch that can't be saved is told and flips back", async ({ page }) => {
-  await openHome(page, false, "setting_set:ui");
+  await openHome(page, { fail: "setting_set:ui" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   const box = page.getByRole("checkbox", { name: /Show Top 10 rows/ });
   await expect(box).toBeChecked();
@@ -259,7 +267,7 @@ test("a home switch that can't be saved is told and flips back", async ({ page }
 // A removal that fails stops the clearing and says so. Failures were counted as cleared: the
 // same list went round fifty times and "Removed 1000 titles" showed while nothing was removed.
 test("clearing Continue watching that fails says so, not how many went", async ({ page }) => {
-  await openHome(page, false, "progress_remove");
+  await openHome(page, { fail: "progress_remove" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   const row = page.locator(".maint").filter({ hasText: "Clear Continue watching" });
   await row.getByRole("button", { name: "Clear" }).click();
@@ -273,7 +281,7 @@ test("clearing Continue watching that fails says so, not how many went", async (
 
 // Someone moving through the page with the keyboard keeps the slide they reached.
 test("keyboard focus in the hero holds its slide", async ({ page }) => {
-  await openHome(page, true);
+  await openHome(page, { wide: true });
   await page.mouse.move(640, 715); // off the hero: a resting mouse holds it too
   const hero = page.getByRole("region", { name: "Featured" });
   const library = hero.getByRole("button", { name: "Library", exact: true });
@@ -291,7 +299,7 @@ test.describe("on a phone", () => {
 
   // A tap focuses the dot and nothing ever blurs it on a phone: rotation must not stop for good.
   test("the hero keeps rotating after a tap on its dots", async ({ page }) => {
-    await openHome(page, true, "", true);
+    await openHome(page, { wide: true, touch: true });
     const dots = page.locator(".hero .dots");
     await expect(dots).not.toHaveClass(/paused/);
     await dots.getByRole("button").nth(1).tap();
@@ -304,7 +312,7 @@ test.describe("on a phone", () => {
 
 // Search that couldn't reach any add-on offers to try again, instead of a dead end.
 test("a search that fails offers to try again", async ({ page }) => {
-  await openHome(page, false, "search");
+  await openHome(page, { fail: "search" });
   await page.getByRole("link", { name: "Search" }).first().click();
   await page.getByRole("textbox", { name: "Search" }).fill("film");
   await page.keyboard.press("Enter");

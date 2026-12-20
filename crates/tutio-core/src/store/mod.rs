@@ -1,7 +1,7 @@
 //! Local-first persistence (SQLite). Everything the app needs works offline.
 //!
 //! Every per-person table is scoped by profile. Rows carry `updated_at` and deletions
-//! leave a tombstone, so an optional cloud sync can later exchange only what changed.
+//! leave a tombstone, so the optional cloud sync exchanges only what changed.
 
 mod addons;
 mod backup;
@@ -52,6 +52,7 @@ fn stamp(previous: Option<i64>) -> i64 {
 /// person creates more. Not necessarily the main profile: that is whichever the account names.
 pub const SEEDED_PROFILE: i64 = 1;
 
+/// This device's database. Everything the app keeps is read and written through it.
 pub struct Store {
     pub(crate) conn: Connection,
 }
@@ -61,47 +62,24 @@ impl Store {
     /// row's own date even when this device's clock runs behind the one that wrote the row,
     /// or the cloud (last writer wins) would keep the row.
     pub(crate) fn tombstone(&self, profile: i64, kind: &str, key: &str) -> Result<()> {
-        let row_at: Option<i64> = match kind {
-            "profile" => self
-                .conn
-                .query_row(
-                    "SELECT updated_at FROM profiles WHERE uid = ?1",
-                    [key],
-                    |r| r.get(0),
-                )
-                .optional()?,
-            "addon" => self
-                .conn
-                .query_row(
-                    "SELECT updated_at FROM addons WHERE transport_url = ?1",
-                    [key],
-                    |r| r.get(0),
-                )
-                .optional()?,
-            "library" => self
-                .conn
-                .query_row(
-                    "SELECT updated_at FROM library WHERE profile_id = ?1 AND meta_id = ?2",
-                    params![profile, key],
-                    |r| r.get(0),
-                )
-                .optional()?,
-            "progress" => self
-                .conn
-                .query_row(
-                    "SELECT updated_at FROM progress WHERE profile_id = ?1 AND video_id = ?2",
-                    params![profile, key],
-                    |r| r.get(0),
-                )
-                .optional()?,
-            "watched" => self
-                .conn
-                .query_row(
-                    "SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?2",
-                    params![profile, key],
-                    |r| r.get(0),
-                )
-                .optional()?,
+        let row_at = match kind {
+            "profile" => self.date_of("SELECT updated_at FROM profiles WHERE uid = ?1", [key])?,
+            "addon" => self.date_of(
+                "SELECT updated_at FROM addons WHERE transport_url = ?1",
+                [key],
+            )?,
+            "library" => self.date_of(
+                "SELECT updated_at FROM library WHERE profile_id = ?1 AND meta_id = ?2",
+                params![profile, key],
+            )?,
+            "progress" => self.date_of(
+                "SELECT updated_at FROM progress WHERE profile_id = ?1 AND video_id = ?2",
+                params![profile, key],
+            )?,
+            "watched" => self.date_of(
+                "SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?2",
+                params![profile, key],
+            )?,
             _ => None,
         };
         self.conn.execute(
@@ -110,6 +88,11 @@ impl Store {
             params![profile, kind, key, stamp(row_at)],
         )?;
         Ok(())
+    }
+
+    /// The date `sql` reads from one row, when that row exists.
+    fn date_of(&self, sql: &str, key: impl rusqlite::Params) -> Result<Option<i64>> {
+        Ok(self.conn.query_row(sql, key, |r| r.get(0)).optional()?)
     }
 
     /// Run `f` as one change: all of its writes land, or none do. A savepoint, so it also
@@ -226,5 +209,52 @@ mod tests {
             )
             .unwrap();
         assert_eq!(again, ahead + 2);
+    }
+
+    /// Whatever is deleted (a profile, an add-on, a library entry, a position, a seen mark),
+    /// the deletion is dated after that row's own date; with no row to read, it is dated now.
+    #[test]
+    fn every_kind_of_deletion_is_dated_after_its_row() {
+        let s = Store::open_in_memory().unwrap();
+        let ahead = now() + 10_000;
+        s.conn
+            .execute_batch(&format!(
+                "UPDATE profiles SET uid = 'u1', updated_at = {ahead};
+                 INSERT INTO addons (transport_url, position, manifest, updated_at)
+                 VALUES ('https://a/manifest.json', 0, '{{}}', {ahead});
+                 INSERT INTO library (profile_id, meta_id, meta_type, name, added_at, updated_at)
+                 VALUES (1, 'tt1', 'movie', 'One', 1, {ahead});
+                 INSERT INTO progress (profile_id, video_id, meta_id, meta_type, name,
+                                       position_secs, duration_secs, updated_at)
+                 VALUES (1, 'tt1', 'tt1', 'movie', 'One', 1, 100, {ahead});
+                 INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at)
+                 VALUES (1, 'tt1', 'tt1', 'movie', 'One', {ahead});"
+            ))
+            .unwrap();
+        let deleted_at = |profile: i64, kind: &str, key: &str| -> i64 {
+            s.tombstone(profile, kind, key).unwrap();
+            s.conn
+                .query_row(
+                    "SELECT deleted_at FROM tombstones
+                     WHERE profile_id = ?1 AND kind = ?2 AND item_key = ?3",
+                    params![profile, kind, key],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        for (profile, kind, key) in [
+            (0, "profile", "u1"),
+            (0, "addon", "https://a/manifest.json"),
+            (P, "library", "tt1"),
+            (P, "progress", "tt1"),
+            (P, "watched", "tt1"),
+        ] {
+            assert_eq!(deleted_at(profile, kind, key), ahead + 1, "{kind}");
+        }
+        let t = now();
+        for (kind, key) in [("library", "tt404"), ("unknown", "tt1")] {
+            let at = deleted_at(P, kind, key);
+            assert!((t..ahead).contains(&at), "{kind}: {at}");
+        }
     }
 }

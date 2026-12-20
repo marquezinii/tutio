@@ -5,24 +5,24 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{
     ACCOUNT_PREFIX, AddonChanges, AddonRow, LibraryRow, ProfileRow, ProgressRow, SettingRow,
-    WatchedRow, misspelled_live, normalised_addons,
+    WatchedRow, misspelled_live, normal_spelling, normalised_addons,
 };
 use crate::error::Result;
 use crate::store::Store;
+
 impl Store {
     /// When this device deleted `key`, if it did (a pulled row older than that stays deleted).
     fn stone_at(&self, profile: i64, kind: &str, key: &str) -> Result<Option<i64>> {
-        Ok(self.conn.prepare_cached("SELECT deleted_at FROM tombstones WHERE profile_id = ?1 AND kind = ?2 AND item_key = ?3")?.query_row(params![profile, kind, key],
-                |r| r.get(0),
-            )
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT deleted_at FROM tombstones
+                 WHERE profile_id = ?1 AND kind = ?2 AND item_key = ?3",
+            )?
+            .query_row(params![profile, kind, key], |r| r.get(0))
             .optional()?)
     }
 
-    /// A pulled row is news only if it is newer than what we hold. Ties follow the server
-    /// (supabase/migrations: deletions win, otherwise the copy the server kept): a tie with a
-    /// local change still to send keeps ours, which the server then settles; otherwise the
-    /// server's copy is taken. Repeats of our own rows (pulls overlap on purpose) write
-    /// nothing: the apply statements only touch rows whose content differs.
     /// A deletion pulled from the account is remembered like one made here (the server already
     /// has it, so not dirty). Re-adding the item here is then dated after it: with no marker, a
     /// device whose clock runs behind stamped the re-add before the deletion, and the server
@@ -49,6 +49,12 @@ impl Store {
         Ok(())
     }
 
+    /// A pulled row is news only if it is newer than what we hold: `local` is our copy's date
+    /// and whether it still has a change to send, `stone` when we deleted it. Ties follow the
+    /// server (supabase/migrations: deletions win, otherwise the copy the server kept): a tie
+    /// with a local change still to send keeps ours, which the server then settles; otherwise
+    /// the server's copy is taken. Repeats of our own rows (pulls overlap on purpose) write
+    /// nothing: the apply statements only touch rows whose content differs.
     fn is_news(local: Option<(i64, bool)>, stone: Option<i64>, row_at: i64, deleted: bool) -> bool {
         if stone.is_some_and(|at| at > row_at || (at == row_at && !deleted)) {
             return false;
@@ -59,7 +65,8 @@ impl Store {
         }
     }
 
-    /// Apply pulled profiles. Unknown profiles are created (up to the limit).
+    /// Apply pulled profiles and return how many changed here. Profiles this device doesn't
+    /// have are created, even past the cap (see below).
     pub fn apply_profiles(&self, rows: &[ProfileRow]) -> Result<usize> {
         let mut n = 0;
         // New and changed profiles first: a deletion of this device's only profile can then
@@ -79,8 +86,8 @@ impl Store {
             if !Self::is_news(local_at, stone, r.updated_at, r.deleted) {
                 continue;
             }
-            match (local.map(|(id, ..)| (id, ())), r.deleted) {
-                (Some((id, _)), true) => {
+            match (local.map(|(id, ..)| id), r.deleted) {
+                (Some(id), true) => {
                     if self.profiles()?.len() <= 1 {
                         // A device can't be left without profiles: this one stays, and goes
                         // back to the account dated after the deletion, so both agree again.
@@ -90,28 +97,18 @@ impl Store {
                             )?
                             .execute(params![id, r.updated_at + 1])?;
                     } else {
-                        for table in crate::store::PER_PROFILE_TABLES
-                            .iter()
-                            .chain(&["tombstones"])
-                        {
-                            self.conn.execute(
-                                &format!("DELETE FROM {table} WHERE profile_id = ?1"),
-                                [id],
-                            )?;
-                        }
-                        self.conn
-                            .execute("DELETE FROM profiles WHERE id = ?1", [id])?;
+                        self.erase_profile(id)?;
                         n += 1;
                     }
                 }
-                (Some((id, _)), false) => {
+                (Some(id), false) => {
                     n += self
                         .conn
                         .prepare_cached(
                             "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4, position = ?5,
-                                updated_at = ?6, dirty = 0, in_cloud = 1
-                         WHERE id = ?1 AND NOT (name IS ?2 AND color IS ?3 AND avatar IS ?4
-                           AND position IS ?5 AND updated_at IS ?6 AND dirty = 0)",
+                               updated_at = ?6, dirty = 0, in_cloud = 1
+                             WHERE id = ?1 AND NOT (name IS ?2 AND color IS ?3 AND avatar IS ?4
+                               AND position IS ?5 AND updated_at IS ?6 AND dirty = 0)",
                         )?
                         .execute(params![
                             id,
@@ -125,17 +122,31 @@ impl Store {
                 // The account's profiles always arrive, even past the cap on a device that had
                 // its own: same-name ones merge right after, the rest wait (see `outbox`).
                 (None, false) => {
-                    self.conn.prepare_cached("INSERT INTO profiles (uid, name, color, avatar, position, created_at, updated_at, dirty, in_cloud)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1)")?.execute(params![r.uid, r.name, r.color, r.avatar, r.position, r.updated_at],
-                    )?;
+                    self.conn
+                        .prepare_cached(
+                            "INSERT INTO profiles (uid, name, color, avatar, position,
+                                                   created_at, updated_at, dirty, in_cloud)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1)",
+                        )?
+                        .execute(params![
+                            r.uid,
+                            r.name,
+                            r.color,
+                            r.avatar,
+                            r.position,
+                            r.updated_at
+                        ])?;
                     n += 1;
                 }
-                _ => {}
+                // Never reached: deleting a profile this device doesn't have is not news.
+                (None, true) => {}
             }
         }
         Ok(n)
     }
 
+    /// Apply pulled library rows and return how many changed here. Rows of a profile this
+    /// device doesn't have are skipped.
     pub fn apply_library(&self, rows: &[LibraryRow]) -> Result<usize> {
         let mut n = 0;
         for r in rows {
@@ -162,29 +173,50 @@ impl Store {
                     .prepare_cached("DELETE FROM library WHERE profile_id = ?1 AND meta_id = ?2")?
                     .execute(params![pid, r.meta_id])?;
             } else {
-                n += self.conn.prepare_cached("INSERT INTO library (profile_id, meta_id, meta_type, name, poster, added_at, updated_at, dirty)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
-                     ON CONFLICT(profile_id, meta_id) DO UPDATE SET meta_type = excluded.meta_type,
-                       name = excluded.name, poster = excluded.poster, added_at = excluded.added_at,
-                       updated_at = excluded.updated_at, dirty = 0
-                     WHERE NOT (library.meta_type IS excluded.meta_type AND library.name IS excluded.name
-                       AND library.poster IS excluded.poster AND library.added_at IS excluded.added_at
-                       AND library.updated_at IS excluded.updated_at AND library.dirty = 0)")?.execute(params![pid, r.meta_id, r.meta_type, r.name, r.poster, r.added_at, r.updated_at],
-                )?;
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "INSERT INTO library (profile_id, meta_id, meta_type, name, poster,
+                                              added_at, updated_at, dirty)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+                         ON CONFLICT(profile_id, meta_id) DO UPDATE SET
+                           meta_type = excluded.meta_type, name = excluded.name,
+                           poster = excluded.poster, added_at = excluded.added_at,
+                           updated_at = excluded.updated_at, dirty = 0
+                         WHERE NOT (library.meta_type IS excluded.meta_type
+                           AND library.name IS excluded.name
+                           AND library.poster IS excluded.poster
+                           AND library.added_at IS excluded.added_at
+                           AND library.updated_at IS excluded.updated_at AND library.dirty = 0)",
+                    )?
+                    .execute(params![
+                        pid,
+                        r.meta_id,
+                        r.meta_type,
+                        r.name,
+                        r.poster,
+                        r.added_at,
+                        r.updated_at
+                    ])?;
             }
         }
         Ok(n)
     }
 
+    /// Apply pulled positions, like [`Self::apply_library`]. The source last played here stays.
     pub fn apply_progress(&self, rows: &[ProgressRow]) -> Result<usize> {
         let mut n = 0;
         for r in rows {
             let Some(pid) = self.id_of(&r.profile_uid)? else {
                 continue;
             };
-            let local: Option<(i64, bool)> = self.conn.prepare_cached("SELECT updated_at, dirty FROM progress WHERE profile_id = ?1 AND video_id = ?2")?.query_row(params![pid, r.video_id],
-                    |q| Ok((q.get(0)?, q.get(1)?)),
-                )
+            let local: Option<(i64, bool)> = self
+                .conn
+                .prepare_cached(
+                    "SELECT updated_at, dirty FROM progress
+                     WHERE profile_id = ?1 AND video_id = ?2",
+                )?
+                .query_row(params![pid, r.video_id], |q| Ok((q.get(0)?, q.get(1)?)))
                 .optional()?;
             let stone = self.stone_at(pid, "progress", &r.video_id)?;
             if r.deleted {
@@ -200,19 +232,30 @@ impl Store {
                     .execute(params![pid, r.video_id])?;
             } else {
                 // The local stream link (if any) is kept: it never travels.
-                n += self.conn.prepare_cached("INSERT INTO progress (profile_id, video_id, meta_id, meta_type, name, poster, background,
-                                           position_secs, duration_secs, updated_at, dirty)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)
-                     ON CONFLICT(profile_id, video_id) DO UPDATE SET meta_id = excluded.meta_id,
-                       meta_type = excluded.meta_type, name = excluded.name, poster = excluded.poster,
-                       background = excluded.background, position_secs = excluded.position_secs,
-                       duration_secs = excluded.duration_secs, updated_at = excluded.updated_at, dirty = 0
-                     WHERE NOT (progress.meta_id IS excluded.meta_id AND progress.meta_type IS excluded.meta_type
-                       AND progress.name IS excluded.name AND progress.poster IS excluded.poster
-                       AND progress.background IS excluded.background
-                       AND progress.position_secs IS excluded.position_secs
-                       AND progress.duration_secs IS excluded.duration_secs
-                       AND progress.updated_at IS excluded.updated_at AND progress.dirty = 0)")?.execute(params![
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "INSERT INTO progress (profile_id, video_id, meta_id, meta_type, name,
+                                               poster, background, position_secs, duration_secs,
+                                               updated_at, dirty)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)
+                         ON CONFLICT(profile_id, video_id) DO UPDATE SET
+                           meta_id = excluded.meta_id, meta_type = excluded.meta_type,
+                           name = excluded.name, poster = excluded.poster,
+                           background = excluded.background,
+                           position_secs = excluded.position_secs,
+                           duration_secs = excluded.duration_secs,
+                           updated_at = excluded.updated_at, dirty = 0
+                         WHERE NOT (progress.meta_id IS excluded.meta_id
+                           AND progress.meta_type IS excluded.meta_type
+                           AND progress.name IS excluded.name
+                           AND progress.poster IS excluded.poster
+                           AND progress.background IS excluded.background
+                           AND progress.position_secs IS excluded.position_secs
+                           AND progress.duration_secs IS excluded.duration_secs
+                           AND progress.updated_at IS excluded.updated_at AND progress.dirty = 0)",
+                    )?
+                    .execute(params![
                         pid,
                         r.video_id,
                         r.meta_id,
@@ -223,13 +266,13 @@ impl Store {
                         r.position_secs,
                         r.duration_secs,
                         r.updated_at
-                    ],
-                )?;
+                    ])?;
             }
         }
         Ok(n)
     }
 
+    /// Apply pulled seen marks, like [`Self::apply_library`].
     pub fn apply_watched(&self, rows: &[WatchedRow]) -> Result<usize> {
         let mut n = 0;
         for r in rows {
@@ -256,11 +299,24 @@ impl Store {
                     .prepare_cached("DELETE FROM watched WHERE profile_id = ?1 AND item_id = ?2")?
                     .execute(params![pid, r.item_id])?;
             } else {
-                n += self.conn.prepare_cached("INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at, dirty)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
-                     ON CONFLICT(profile_id, item_id) DO UPDATE SET marked_at = excluded.marked_at, dirty = 0
-                     WHERE NOT (watched.marked_at IS excluded.marked_at AND watched.dirty = 0)")?.execute(params![pid, r.item_id, r.meta_id, r.meta_type, r.name, r.marked_at],
-                )?;
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name,
+                                              marked_at, dirty)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
+                         ON CONFLICT(profile_id, item_id) DO UPDATE SET
+                           marked_at = excluded.marked_at, dirty = 0
+                         WHERE NOT (watched.marked_at IS excluded.marked_at AND watched.dirty = 0)",
+                    )?
+                    .execute(params![
+                        pid,
+                        r.item_id,
+                        r.meta_id,
+                        r.meta_type,
+                        r.name,
+                        r.marked_at
+                    ])?;
             }
         }
         Ok(n)
@@ -295,10 +351,19 @@ impl Store {
                         .execute([&r.transport_url])?;
                 }
                 Some(_) => {
-                    self.conn.prepare_cached("UPDATE addons SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0
-                         WHERE transport_url = ?1 AND NOT (position IS ?2 AND enabled IS ?3
-                           AND updated_at IS ?4 AND dirty = 0)")?.execute(params![r.transport_url, r.position, r.enabled, r.updated_at],
-                    )?;
+                    self.conn
+                        .prepare_cached(
+                            "UPDATE addons
+                             SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0
+                             WHERE transport_url = ?1 AND NOT (position IS ?2 AND enabled IS ?3
+                               AND updated_at IS ?4 AND dirty = 0)",
+                        )?
+                        .execute(params![
+                            r.transport_url,
+                            r.position,
+                            r.enabled,
+                            r.updated_at
+                        ])?;
                 }
                 None if !r.deleted && !changes.install.contains(&r.transport_url) => {
                     changes.install.push(r.transport_url.clone())
@@ -306,12 +371,38 @@ impl Store {
                 None => {}
             }
         }
-        for url in misspelled_live(rows) {
-            if self.stone_at(0, "addon", url)?.is_none() {
-                self.tombstone(0, "addon", url)?;
-            }
+        for spelt in misspelled_live(rows) {
+            self.retire_spelling(spelt, &normal_spelling(spelt))?;
         }
         Ok(changes)
+    }
+
+    /// Retire the row the account holds for an add-on under another spelling (`spelt`), if
+    /// the add-on is installed here under this app's (`url`). Not before: the deletion would
+    /// reach the other devices with nothing to take its place (the add-on's server may be
+    /// down for days), and they would drop the add-on. The add-on itself is sent again, dated
+    /// after the retirement: both spellings are one address once normalised, so read back
+    /// (pulls overlap) the retired row would otherwise remove it, here and everywhere.
+    fn retire_spelling(&self, spelt: &str, url: &str) -> Result<()> {
+        let installed: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM addons WHERE transport_url = ?1)",
+            [url],
+            |r| r.get(0),
+        )?;
+        if !installed {
+            return Ok(());
+        }
+        if self.stone_at(0, "addon", spelt)?.is_none() {
+            self.tombstone(0, "addon", spelt)?;
+        }
+        if let Some(retired_at) = self.stone_at(0, "addon", spelt)? {
+            self.conn.execute(
+                "UPDATE addons SET updated_at = ?2 + 1, dirty = 1
+                 WHERE transport_url = ?1 AND updated_at <= ?2",
+                params![url, retired_at],
+            )?;
+        }
+        Ok(())
     }
 
     /// Apply account settings from the cloud (newest wins). Ties follow the server, as for
@@ -324,23 +415,30 @@ impl Store {
                 .conn
                 .prepare_cached(
                     "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, 0)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value,
-                   updated_at = excluded.updated_at, dirty = 0
-                 WHERE excluded.updated_at > settings.updated_at
-                    OR (excluded.updated_at = settings.updated_at AND settings.dirty = 0
-                        AND settings.value IS NOT excluded.value)",
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+                       updated_at = excluded.updated_at, dirty = 0
+                     WHERE excluded.updated_at > settings.updated_at
+                        OR (excluded.updated_at = settings.updated_at AND settings.dirty = 0
+                            AND settings.value IS NOT excluded.value)",
                 )?
                 .execute(params![r.key, r.value, r.updated_at])?;
         }
         Ok(n)
     }
 
-    /// After installing an add-on that came from the cloud, adopt its synced flags.
+    /// After installing an add-on that came from the cloud, adopt its synced flags. A row
+    /// that came under another spelling is retired now that the add-on is here to take its
+    /// place (see `retire_spelling`).
     pub fn adopt_synced_addon(&self, row: &AddonRow) -> Result<()> {
+        let url = normal_spelling(&row.transport_url);
         self.conn.execute(
-            "UPDATE addons SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0 WHERE transport_url = ?1",
-            params![row.transport_url, row.position, row.enabled, row.updated_at],
+            "UPDATE addons SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0
+             WHERE transport_url = ?1",
+            params![url, row.position, row.enabled, row.updated_at],
         )?;
+        if url != row.transport_url {
+            self.retire_spelling(&row.transport_url, &url)?;
+        }
         Ok(())
     }
 }
@@ -351,6 +449,7 @@ mod tests {
     use crate::store::{SEEDED_PROFILE, SeenMark};
     use crate::sync::now;
     use crate::sync::tests::progress;
+
     /// Other apps write the same add-on as `…/manifest.json/` or without the manifest name:
     /// one add-on, stored under the address the app itself uses.
     #[test]
@@ -394,28 +493,6 @@ mod tests {
             ])
             .unwrap();
         assert!(changes.install.is_empty());
-    }
-
-    /// A row synced under another spelling is retired on the server: removing the add-on
-    /// here (under the normal spelling) would otherwise leave it live there, and a new device
-    /// would install it again.
-    #[test]
-    fn an_addon_synced_under_another_spelling_is_retired() {
-        let s = Store::open_in_memory().unwrap();
-        s.apply_addons(&[AddonRow {
-            transport_url: "https://x.example/manifest.json/".into(),
-            position: 0,
-            enabled: true,
-            updated_at: 5,
-            deleted: false,
-        }])
-        .unwrap();
-        let out = s.outbox().unwrap();
-        assert!(
-            out.addons
-                .iter()
-                .any(|r| r.transport_url == "https://x.example/manifest.json/" && r.deleted)
-        );
     }
 
     #[test]
@@ -654,6 +731,46 @@ mod tests {
         assert_eq!(names, vec!["Ana".to_string()]);
     }
 
+    /// A profile deleted on another device goes with everything it held here, deletion markers
+    /// included, and nothing is left to send back: the account already has the deletion.
+    #[test]
+    fn a_pulled_profile_deletion_takes_the_profiles_data_and_sends_nothing_back() {
+        let st = Store::open_in_memory().unwrap();
+        let kid = st.create_profile("Kid", "#fff", None).unwrap();
+        st.add_to_library(kid.id, "tt1", "movie", "One", None)
+            .unwrap();
+        st.add_to_library(kid.id, "tt2", "movie", "Two", None)
+            .unwrap();
+        st.remove_from_library(kid.id, "tt2").unwrap();
+        // Finished: it gets a seen mark too.
+        st.save_progress(kid.id, &progress("tt1:1:1", 95.0, 0))
+            .unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        let gone = ProfileRow {
+            uid: kid.uid.clone(),
+            name: "-".into(),
+            color: "#000000".into(),
+            avatar: None,
+            position: 0,
+            updated_at: now() + 100,
+            deleted: true,
+        };
+        assert_eq!(st.apply_profiles(&[gone]).unwrap(), 1);
+        assert_eq!(st.profiles().unwrap().len(), 1);
+        for table in ["library", "progress", "watched", "tombstones"] {
+            let left: i64 = st
+                .conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE profile_id = ?1"),
+                    [kid.id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(left, 0, "{table}");
+        }
+        assert!(st.outbox().unwrap().is_empty());
+    }
+
     #[test]
     fn deleted_here_stays_deleted_when_an_older_copy_arrives() {
         let s = Store::open_in_memory().unwrap();
@@ -727,7 +844,7 @@ mod tests {
     fn re_adding_after_a_pulled_deletion_is_dated_after_it() {
         let st = Store::open_in_memory().unwrap();
         let uid = st.uid_for_test(SEEDED_PROFILE);
-        let ahead = chrono_now() + 3600;
+        let ahead = now() + 3600;
         st.apply_library(&[LibraryRow {
             profile_uid: uid,
             meta_id: "tt9".into(),
@@ -746,12 +863,5 @@ mod tests {
         assert!(!row.deleted && row.updated_at > ahead);
         // The pulled deletion itself is not sent back.
         assert!(!out.library.iter().any(|r| r.meta_id == "tt9" && r.deleted));
-    }
-
-    fn chrono_now() -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64
     }
 }

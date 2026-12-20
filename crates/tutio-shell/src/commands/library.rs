@@ -4,7 +4,6 @@ use tutio_core::store::{LibraryItem, Progress, SeenMark};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
-// ---- library, progress & seen marks -------------------------------------------
 
 #[tauri::command]
 pub fn continue_watching(state: Shared<'_>) -> CmdResult<Vec<Progress>> {

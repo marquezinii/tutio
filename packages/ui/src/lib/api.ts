@@ -5,25 +5,14 @@ import { isAndroid } from "./platform";
 import { cacheClear, cached } from "./cache";
 import type { ArgsOf, CommandName, NoticeTexts, RetOf } from "./commands";
 import type {
-  Addon,
-  AddonsAccess,
   Binge,
-  Candidate,
-  SyncInfo,
   HomePrefs,
-  ImportPreview,
-  ImportReport,
   PlayerPrefs,
-  Profile,
   SeenMark,
   AddonResult,
   CatalogRef,
-  DiscoverCatalog,
-  LibraryItem,
   LocalizeItem,
-  Meta,
   MetaPreview,
-  PlaybackInfo,
   Progress,
   Stream,
 } from "./types";

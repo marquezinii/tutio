@@ -1,6 +1,7 @@
 // Dev-only stand-in for the Rust backend, used when the UI runs in a plain browser
 // (`pnpm dev` without Tauri). It talks to Cinemeta directly so screens can be designed
 // and reviewed with real artwork. Never bundled in production builds.
+import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { mockCommand, mockPlay, mockSet, mockStop } from "./mockPlayer";
 export { mockListen } from "./mockPlayer";
@@ -18,7 +19,6 @@ import type {
   SyncInfo,
 } from "./types";
 
-const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
 const base = (u: string) => u.replace(/\/manifest\.json$/, "");
 const get = async <T>(url: string): Promise<T> => {
   const r = await fetch(url);

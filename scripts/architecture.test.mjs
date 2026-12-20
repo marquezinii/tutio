@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { ciFilter, globMatches } from "./ci-filters.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 /** A Rust file without its unit tests (they may use anything). */
@@ -48,29 +49,6 @@ const SHELL_STATE = [
 const APP_CONFIGS = ["apps/desktop/src-tauri/tauri.conf.json", "apps/android/src-tauri/tauri.conf.json"];
 const UI_COMMANDS_TEST = "packages/ui/src/lib/commands.test.ts";
 
-/** The globs of one of CI's path filters (`name:` under `filters: |`). */
-function ciFilter(name) {
-  const lines = read(".github/workflows/ci.yml").split(/\r?\n/);
-  const start = lines.findIndex((l) => l.startsWith("            ") && l.trim() === `${name}:`);
-  assert.ok(start >= 0, `no ${name} filter in ci.yml`);
-  const globs = [];
-  for (const l of lines.slice(start + 1)) {
-    if (/^\s+#/.test(l)) continue;
-    const m = l.match(/^\s+- (.+)$/);
-    if (!m) break;
-    globs.push(m[1].trim());
-  }
-  return globs;
-}
-
-/** Whether a paths-filter glob matches `path` (`**` any folders, `*` one name). */
-function matches(glob, path) {
-  const re = glob
-    .split("**")
-    .map((part) => part.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*"))
-    .join(".*");
-  return new RegExp(`^${re}$`).test(path);
-}
 const tauri = (path) => deps(path).filter((d) => d.startsWith("tauri"));
 
 test("crates_depend_only_along_allowed_edges", () => {
@@ -130,7 +108,7 @@ test("ui_filter_covers_command_lists", () => {
   const globs = ciFilter("ui");
   const read_by_test = [...read(UI_COMMANDS_TEST).matchAll(/"(?:\.\.\/)+([^"?]+)\?raw"/g)].map((m) => m[1]);
   assert.ok(read_by_test.length >= 3, "commands.test.ts reads the Rust command lists");
-  const missing = read_by_test.filter((p) => !globs.some((g) => matches(g, p)));
+  const missing = read_by_test.filter((p) => !globs.some((g) => globMatches(g, p)));
   assert.deepEqual(missing, [], `ui filter misses ${missing.join(", ")}`);
 });
 
@@ -148,6 +126,6 @@ test("tooling_filter_covers_what_these_checks_read", () => {
     UI_COMMANDS_TEST,
     ".github/workflows/ci.yml",
   ];
-  const missing = read_here.filter((p) => !globs.some((g) => matches(g, p)));
+  const missing = read_here.filter((p) => !globs.some((g) => globMatches(g, p)));
   assert.deepEqual(missing, [], `tooling filter misses ${missing.join(", ")}`);
 });

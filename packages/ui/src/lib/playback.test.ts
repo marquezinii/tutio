@@ -2,8 +2,18 @@ import { describe, expect, test, vi } from "vitest";
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 
-const { bingeOf, episodeOf, formatTime, isTorrentStream, placeholderClip, placeholderLimit, runtimeMinutes, streamKey } =
-  await import("./playback.svelte");
+const {
+  bingeOf,
+  episodeOf,
+  formatTime,
+  isTorrentStream,
+  placeholderClip,
+  placeholderLimit,
+  runtimeMinutes,
+  streamKey,
+  typeLabel,
+  typeLabelOne,
+} = await import("./playback.svelte");
 
 describe("streamKey", () => {
   // Must match the backend's autopick::source_key: no file index is u32::MAX.
@@ -116,5 +126,21 @@ describe("bingeOf", () => {
       bingeGroup: null,
       infoHash: null,
     });
+  });
+});
+
+describe("typeLabel", () => {
+  test("the kinds the app knows are named in its language, plural and singular", () => {
+    expect(typeLabel("movie")).toBe("Movies");
+    expect(typeLabel("series")).toBe("Series");
+    expect(typeLabel("channel")).toBe("Channels");
+    expect(typeLabel("tv")).toBe("TV");
+    expect(typeLabelOne("movie")).toBe("Movie");
+    expect(typeLabelOne("channel")).toBe("Channel");
+  });
+  test("an add-on's own kind shows as it comes, capitalized", () => {
+    expect(typeLabel("anime")).toBe("Anime");
+    expect(typeLabelOne("podcasts")).toBe("Podcasts");
+    expect(typeLabel("")).toBe("");
   });
 });

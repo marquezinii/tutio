@@ -96,6 +96,23 @@ impl Respond for Fake {
     }
 }
 
+fn cloud_at(server: &MockServer) -> Cloud {
+    Cloud {
+        url: server.uri(),
+        anon_key: "anon".into(),
+    }
+}
+
+fn session() -> Session {
+    Session {
+        access_token: "token".into(),
+        refresh_token: "refresh".into(),
+        expires_at: i64::MAX / 2,
+        user_id: USER.into(),
+        email: "me@example.com".into(),
+    }
+}
+
 async fn backend() -> (MockServer, Arc<Mutex<Backend>>, Cloud, Session) {
     let server = MockServer::start().await;
     let db = Arc::new(Mutex::new(Backend::default()));
@@ -103,18 +120,8 @@ async fn backend() -> (MockServer, Arc<Mutex<Backend>>, Cloud, Session) {
         .respond_with(Fake(db.clone()))
         .mount(&server)
         .await;
-    let cloud = Cloud {
-        url: server.uri(),
-        anon_key: "anon".into(),
-    };
-    let session = Session {
-        access_token: "token".into(),
-        refresh_token: "refresh".into(),
-        expires_at: i64::MAX / 2,
-        user_id: USER.into(),
-        email: "me@example.com".into(),
-    };
-    (server, db, cloud, session)
+    let cloud = cloud_at(&server);
+    (server, db, cloud, session())
 }
 
 fn profile_row(uid: &str) -> Value {
@@ -127,6 +134,8 @@ fn library_row(profile: &str, i: usize) -> Value {
            "name": "Film", "poster": null, "added_at": 1, "updated_at": 1, "deleted": false})
 }
 
+/// A pull reads page after page until an empty one (2,300 rows: three pages of rows, then the
+/// empty fourth) and leaves the cursor at the last row.
 #[tokio::test]
 async fn pull_pages_until_a_short_page() {
     let (_server, db, cloud, session) = backend().await;
@@ -355,13 +364,9 @@ async fn a_push_refused_for_another_reason_is_reported_by_status() {
         .respond_with(ResponseTemplate::new(503).set_body_string("busy"))
         .mount(&server)
         .await;
-    let cloud = Cloud {
-        url: server.uri(),
-        anon_key: "anon".into(),
-    };
-    let (_s, _db, _c, session) = backend().await;
     let store = Mutex::new(Store::open_in_memory().unwrap());
-    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+    let http = reqwest::Client::new();
+    let out = sync_once(&http, &cloud_at(&server), &session(), &store)
         .await
         .unwrap();
     let err = out.push_error.expect("the push failed");
@@ -384,13 +389,9 @@ async fn a_refused_pull_changes_nothing() {
         .expect(0)
         .mount(&server)
         .await;
-    let cloud = Cloud {
-        url: server.uri(),
-        anon_key: "anon".into(),
-    };
-    let (_s, _db, _c, session) = backend().await;
     let store = Mutex::new(Store::open_in_memory().unwrap());
-    let err = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+    let http = reqwest::Client::new();
+    let err = sync_once(&http, &cloud_at(&server), &session(), &store)
         .await
         .unwrap_err();
     assert!(err.is_auth_failure(), "{err}");

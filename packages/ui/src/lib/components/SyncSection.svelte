@@ -69,6 +69,19 @@
     }
   }
 
+  /** Another form (sign in, create, forgot password); the last one's error goes with it. */
+  function show(next: typeof mode) {
+    mode = next;
+    error = null;
+  }
+
+  /** A code screen (new account, new password) ended signed in. */
+  async function signedIn() {
+    mode = "signIn";
+    await refresh();
+    await loadProfiles();
+  }
+
   /** Same account again: keeps what this device hasn't sent yet (see `needsSignIn`). */
   function signInAgain(e: SubmitEvent) {
     mode = "signIn";
@@ -172,15 +185,7 @@
       </button>
     </div>
     {#if info.needsSignIn && mode === "reset"}
-      <ResetPassword
-        bind:email
-        ondone={async () => {
-          mode = "signIn";
-          await refresh();
-          await loadProfiles();
-        }}
-        oncancel={() => ((mode = "signIn"), (error = null))}
-      />
+      <ResetPassword bind:email ondone={signedIn} oncancel={() => show("signIn")} />
     {:else if info.needsSignIn}
       <form class="again" onsubmit={signInAgain}>
         <label for="sync-again-email">{t("sync.email")}</label>
@@ -191,7 +196,7 @@
           <button class="btn primary" disabled={busy || !email || !password}>
             {busy ? t("sync.syncing") : t("sync.signInAgain")}
           </button>
-          <button type="button" class="link" onclick={() => ((mode = "reset"), (error = null))}>{t("reset.forgot")}</button>
+          <button type="button" class="link" onclick={() => show("reset")}>{t("reset.forgot")}</button>
         </div>
       </form>
     {/if}
@@ -216,24 +221,14 @@
     <ConfirmSignUp
       {email}
       {password}
-      ondone={async () => {
+      ondone={() => {
         password = "";
-        mode = "signIn";
-        await refresh();
-        await loadProfiles();
+        return signedIn();
       }}
-      onback={() => ((mode = "signUp"), (error = null))}
+      onback={() => show("signUp")}
     />
   {:else if info && mode === "reset"}
-    <ResetPassword
-      bind:email
-      ondone={async () => {
-        mode = "signIn";
-        await refresh();
-        await loadProfiles();
-      }}
-      oncancel={() => ((mode = "signIn"), (error = null))}
-    />
+    <ResetPassword bind:email ondone={signedIn} oncancel={() => show("signIn")} />
   {:else if info}
     <form onsubmit={submit}>
       <label for="sync-email">{t("sync.email")}</label>
@@ -255,11 +250,11 @@
         <button class="btn primary" disabled={busy || !email || !password}>
           {busy ? t("sync.syncing") : mode === "signIn" ? t("sync.signIn") : t("sync.signUp")}
         </button>
-        <button type="button" class="link" onclick={() => ((mode = mode === "signIn" ? "signUp" : "signIn"), (error = null))}>
+        <button type="button" class="link" onclick={() => show(mode === "signIn" ? "signUp" : "signIn")}>
           {mode === "signIn" ? t("sync.noAccount") : t("sync.haveAccount")}
         </button>
         {#if mode === "signIn"}
-          <button type="button" class="link" onclick={() => ((mode = "reset"), (error = null))}>{t("reset.forgot")}</button>
+          <button type="button" class="link" onclick={() => show("reset")}>{t("reset.forgot")}</button>
         {/if}
       </div>
     </form>

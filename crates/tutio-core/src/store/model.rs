@@ -3,10 +3,15 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+/// One person's space in a household: their own library, progress and seen marks.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
+    /// This device's id for the profile. It differs between devices, so it may key only what
+    /// never leaves this one.
     pub id: i64,
+    /// The id the profile travels by (sync, the main profile setting).
     pub uid: String,
     pub name: String,
     pub color: String,
@@ -17,6 +22,7 @@ pub struct Profile {
     pub position: i64,
 }
 
+/// A title a profile keeps for later.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryItem {
@@ -27,10 +33,13 @@ pub struct LibraryItem {
     pub added_at: i64,
 }
 
+/// The position a profile reached in one video.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
+    /// The video itself: an episode's id for a series, the title's id for a movie.
     pub video_id: String,
+    /// The title the video belongs to ("continue watching" shows one card per title).
     pub meta_id: String,
     pub meta_type: String,
     pub name: String,
@@ -95,6 +104,7 @@ pub struct ProfileData {
     pub watched: Vec<SeenMark>,
 }
 
+/// An add-on as a backup lists it: its address and whether it was switched on.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AddonEntry {
@@ -120,6 +130,7 @@ pub struct Backup {
     pub settings: BTreeMap<String, String>,
 }
 
+/// What [`Backup::format`] says in every backup file Tutio writes.
 pub const BACKUP_FORMAT: &str = "tutio-backup";
 
 /// What an import changed, for the confirmation shown to the person.

@@ -12,7 +12,6 @@ use tutio_core::types::{Meta, MetaPreview, Stream};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
-// ---- browsing -----------------------------------------------------------------
 
 #[tauri::command]
 pub async fn board(state: Shared<'_>) -> CmdResult<Vec<CatalogRef>> {

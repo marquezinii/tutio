@@ -4,9 +4,8 @@ use rusqlite::params;
 
 use super::{LibraryItem, Store, now};
 use crate::error::Result;
-impl Store {
-    // ---- library ------------------------------------------------------------
 
+impl Store {
     pub fn library(&self, profile: i64) -> Result<Vec<LibraryItem>> {
         let mut stmt = self.conn.prepare(
             "SELECT meta_id, meta_type, name, poster, added_at FROM library
@@ -24,6 +23,8 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Keep a title for later. Adding one that is already there refreshes its name (and its
+    /// poster, when one is given); the date it was first added and its type stay.
     pub fn add_to_library(
         &self,
         profile: i64,
@@ -44,6 +45,8 @@ impl Store {
         )
     }
 
+    /// [`Self::add_to_library`] for an entry that may bring its own date (a backup, an import):
+    /// an `added_at` of 0 means now.
     pub(super) fn put_library(&self, profile: i64, item: &LibraryItem) -> Result<()> {
         let added = if item.added_at > 0 {
             item.added_at

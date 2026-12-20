@@ -3,7 +3,6 @@
 use super::{CmdResult, err};
 use crate::state::Shared;
 use tutio_core::keys;
-// ---- settings -------------------------------------------------------------------
 
 /// The session token, the sync server and the active profile have their own commands with their
 /// own rules (sign out first, switch profiles): the page never reads or writes them as settings.
