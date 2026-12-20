@@ -782,28 +782,9 @@ mod tests {
             .await
             .unwrap()
             .expect("known to TMDB");
-        // What TMDB sent, for when the pick comes out empty.
-        for query in [
-            vec![
-                ("language", "pt-BR"),
-                ("include_video_language", "pt-BR,pt,en"),
-            ],
-            vec![("include_video_language", "pt-BR")],
-        ] {
-            let raw: Videos = tmdb
-                .get(&format!("/movie/{id}/videos"), &query)
-                .await
-                .unwrap();
-            println!("{query:?}:");
-            for v in &raw.results {
-                println!(
-                    "  {:?}-{:?} {:?} {:?} {:?}",
-                    v.iso_639_1, v.iso_3166_1, v.kind, v.site, v.key
-                );
-            }
-        }
         let t = tmdb.trailers("movie", id, Some(&pt_br())).await.unwrap();
         println!("{t:#?}");
+        // Its three Brazilian trailers (dubbed and subtitled), never Portugal's.
         assert!(!t.local.is_empty(), "no Brazilian trailer");
         assert!(!t.other.is_empty(), "no English trailer");
     }
