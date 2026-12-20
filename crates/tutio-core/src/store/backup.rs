@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, ProfileData, Progress, Store,
-    WatchedItem, now, sane_date,
+    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, ProfileData, Progress, SeenMark,
+    Store, now, sane_date,
 };
 use crate::error::Result;
 impl Store {
@@ -52,11 +52,11 @@ impl Store {
             }
         }
         for w in &data.watched {
-            let w = WatchedItem {
+            let w = SeenMark {
                 marked_at: sane_date(w.marked_at),
                 ..w.clone()
             };
-            self.set_watched(profile, &w)?;
+            self.mark_seen(profile, &w)?;
             counts.watched += 1;
         }
         Ok(counts)
@@ -72,7 +72,7 @@ impl Store {
                 position: Some(p.position),
                 library: self.library(p.id)?,
                 progress: self.all_progress(p.id)?,
-                watched: self.all_watched(p.id)?,
+                watched: self.all_seen_marks(p.id)?,
             });
         }
         let mut settings = BTreeMap::new();
@@ -127,7 +127,7 @@ mod tests {
                 added_at: i64::MAX,
             }],
             progress: vec![p],
-            watched: vec![WatchedItem {
+            watched: vec![SeenMark {
                 item_id: "tt3".into(),
                 meta_id: "tt3".into(),
                 meta_type: "movie".into(),
@@ -140,10 +140,10 @@ mod tests {
         // The next local changes on those titles.
         s.save_progress(P, &progress("tt1", "tt1:1:1", 20.0))
             .unwrap();
-        s.unset_watched(P, "tt3").unwrap();
-        s.set_watched(
+        s.unmark_seen(P, "tt3").unwrap();
+        s.mark_seen(
             P,
-            &WatchedItem {
+            &SeenMark {
                 item_id: "tt3".into(),
                 meta_id: "tt3".into(),
                 meta_type: "movie".into(),

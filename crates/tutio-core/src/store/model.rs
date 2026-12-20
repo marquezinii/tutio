@@ -64,7 +64,7 @@ impl Progress {
 /// "Seen" mark for a movie, a whole series or a single episode (`item_id` is the video id).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct WatchedItem {
+pub struct SeenMark {
     pub item_id: String,
     pub meta_id: String,
     pub meta_type: String,
@@ -92,7 +92,7 @@ pub struct ProfileData {
     #[serde(default)]
     pub progress: Vec<Progress>,
     #[serde(default)]
-    pub watched: Vec<WatchedItem>,
+    pub watched: Vec<SeenMark>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -173,7 +173,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!((p.background, p.updated_at, p.stream), (None, 0, None));
-        let w: WatchedItem =
+        let w: SeenMark =
             serde_json::from_str(r#"{"itemId":"i","metaId":"m","metaType":"movie","name":"N"}"#)
                 .unwrap();
         assert_eq!(w.marked_at, 0);

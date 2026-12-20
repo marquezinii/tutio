@@ -348,7 +348,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{SEEDED_PROFILE, WatchedItem};
+    use crate::store::{SEEDED_PROFILE, SeenMark};
     use crate::sync::now;
     use crate::sync::tests::progress;
     /// Other apps write the same add-on as `…/manifest.json/` or without the manifest name:
@@ -455,9 +455,9 @@ mod tests {
         );
 
         // Seen marks and their removal travel too.
-        a.set_watched(
+        a.mark_seen(
             SEEDED_PROFILE,
-            &WatchedItem {
+            &SeenMark {
                 item_id: "tt9".into(),
                 meta_id: "tt9".into(),
                 meta_type: "movie".into(),
@@ -467,12 +467,12 @@ mod tests {
         )
         .unwrap();
         b.apply_watched(&a.outbox().unwrap().watched).unwrap();
-        assert_eq!(b.watched_for(b_pid, "tt9").unwrap(), ["tt9"]);
-        a.unset_watched(SEEDED_PROFILE, "tt9").unwrap();
+        assert_eq!(b.seen_marks_for(b_pid, "tt9").unwrap(), ["tt9"]);
+        a.unmark_seen(SEEDED_PROFILE, "tt9").unwrap();
         let stones = a.outbox().unwrap().watched;
         assert!(stones.iter().any(|w| w.deleted));
         b.apply_watched(&stones).unwrap();
-        assert!(b.watched_for(b_pid, "tt9").unwrap().is_empty());
+        assert!(b.seen_marks_for(b_pid, "tt9").unwrap().is_empty());
     }
 
     /// Device A's clock runs ten minutes ahead. B marks the episode A left halfway as seen:
@@ -489,14 +489,14 @@ mod tests {
         b.apply_progress(&a.outbox().unwrap().progress).unwrap();
         assert_eq!(b.continue_watching(b_pid, 10).unwrap().len(), 1);
 
-        let mark = WatchedItem {
+        let mark = SeenMark {
             item_id: "tt1:1:2".into(),
             meta_id: "tt1".into(),
             meta_type: "series".into(),
             name: "One".into(),
             marked_at: 0,
         };
-        b.set_watched(b_pid, &mark).unwrap();
+        b.mark_seen(b_pid, &mark).unwrap();
         a.apply_watched(&b.outbox().unwrap().watched).unwrap();
         assert!(b.continue_watching(b_pid, 10).unwrap().is_empty());
         assert!(a.continue_watching(SEEDED_PROFILE, 10).unwrap().is_empty());

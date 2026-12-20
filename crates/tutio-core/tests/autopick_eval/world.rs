@@ -262,7 +262,7 @@ pub fn regressions() -> Vec<Scenario> {
     // pt-BR viewer got the original before the dub.
     {
         let mut s = scenario(
-            "pt-BR dub flagged 🇵🇹 by Torrentio",
+            "pt-BR dub flagged 🇵🇹 by a torrent add-on",
             "pt-BR",
             "tt3",
             vec![addon(
@@ -443,7 +443,7 @@ pub fn regressions() -> Vec<Scenario> {
     // Opened again after a failure: the top link is the dead one from last night.
     {
         let mut s = scenario(
-            "dead link from last night (en)",
+            "dead source from last night (en)",
             "en",
             "tt8",
             vec![addon(
@@ -510,7 +510,7 @@ pub fn regressions() -> Vec<Scenario> {
     // addon's links fail today. Mixed history dragged the good direct links down.
     {
         let mut s = scenario(
-            "torrents drag direct links (en)",
+            "torrents drag direct sources (en)",
             "en",
             "tt10",
             vec![
@@ -1041,7 +1041,7 @@ fn one(m: &Model, rng: &mut Rng, index: usize) -> Scenario {
                 (0.0, 1.0)
             };
             link_past.insert(
-                tutio_core::autopick::link_key(&l.stream),
+                tutio_core::autopick::source_key(&l.stream),
                 (ok, fail, rng.f() * 5.0),
             );
         }

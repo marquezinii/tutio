@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use tutio_core::Store;
-use tutio_core::store::{Progress, WatchedItem};
+use tutio_core::store::{Progress, SeenMark};
 use tutio_core::sync::{Cloud, Session, SignUp, sync_once};
 
 fn mail_url() -> String {
@@ -505,9 +505,9 @@ async fn deleting_a_profile_deletes_its_rows_on_the_server() {
             st.add_to_library(bia.id, id, "movie", "Film", None)
                 .unwrap();
         }
-        st.set_watched(
+        st.mark_seen(
             bia.id,
-            &WatchedItem {
+            &SeenMark {
                 item_id: "tt0000001".into(),
                 meta_id: "tt0000001".into(),
                 meta_type: "movie".into(),

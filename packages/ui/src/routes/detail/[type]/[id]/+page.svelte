@@ -24,7 +24,7 @@
   import TrailerPlayer from "$lib/components/TrailerPlayer.svelte";
   import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
   import { untrack } from "svelte";
-  import type { DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, WatchedItem } from "$lib/types";
+  import type { DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "$lib/types";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -260,7 +260,7 @@
 
   /** Saves seen marks; if that fails, those marks go back to what is really saved (only
    * those: another mark made meanwhile stays), unless the page moved on to another title. */
-  async function saveSeen(items: WatchedItem[], on: boolean, prev: Set<string>) {
+  async function saveSeen(items: SeenMark[], on: boolean, prev: Set<string>) {
     const ids = items.map((x) => x.itemId);
     const marks = touched;
     const rev = marks.touch(ids);

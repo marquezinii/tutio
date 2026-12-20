@@ -262,7 +262,7 @@ impl AddonStat {
 
 /// How one link played here lately (counts already faded with time).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-pub struct LinkStat {
+pub struct SourceStat {
     pub ok: f64,
     pub fail: f64,
 }
@@ -273,8 +273,8 @@ pub struct History {
     /// By [`addon_key`] (an addon's direct and torrent links apart), or by the bare addon URL
     /// for history recorded before they were told apart.
     pub addons: HashMap<String, AddonStat>,
-    /// By [`link_key`].
-    pub links: HashMap<String, LinkStat>,
+    /// By [`source_key`].
+    pub sources: HashMap<String, SourceStat>,
 }
 
 impl History {
@@ -294,7 +294,7 @@ pub fn addon_key(addon_url: &str, torrent: bool) -> String {
 
 /// Stable identity of a link, the same the player uses (`streamKey`): a web address (a debrid
 /// link that also names its torrent is the link), else the torrent and file.
-pub fn link_key(s: &Stream) -> String {
+pub fn source_key(s: &Stream) -> String {
     match s.source() {
         StreamSource::Torrent {
             info_hash,
@@ -305,7 +305,7 @@ pub fn link_key(s: &Stream) -> String {
     }
 }
 
-/// Key of a torrent's file, as [`link_key`] writes it.
+/// Key of a torrent's file, as [`source_key`] writes it.
 pub fn hash_key(info_hash: &str, file_idx: Option<u32>) -> String {
     format!(
         "{}:{}",
@@ -397,7 +397,7 @@ pub struct Origin<'a> {
     /// The addon's record for this kind of link ([`History::addon`]).
     pub stat: Option<&'a AddonStat>,
     /// This very link's record.
-    pub link: Option<&'a LinkStat>,
+    pub source_stat: Option<&'a SourceStat>,
     /// The best picture ([`quality_points`]) among links worth playing on their own: the
     /// previous episode's release gets its bonus only at that picture, so continuity wins
     /// among links alike and never costs a step of the picture asked for. `None`: at any.
@@ -541,7 +541,7 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
         }
     }
     // This very link, lately: one that just failed is tried after the others.
-    if let Some(l) = from.link {
+    if let Some(l) = from.source_stat {
         points += 8.0 * l.ok.min(1.0) - 25.0 * l.fail.min(2.0);
     }
     let mut binge = 0.0;
@@ -611,7 +611,7 @@ pub fn rank(found: &[Found], history: &History, prefs: &Prefs) -> Vec<Candidate>
                 index: i,
                 position: f.position,
                 stat: history.addon(&f.addon_url, is_torrent(s)),
-                link: history.links.get(&link_key(s)),
+                source_stat: history.sources.get(&source_key(s)),
                 top_tier: None,
                 keep_mismatch,
             };
@@ -637,7 +637,7 @@ pub fn rank(found: &[Found], history: &History, prefs: &Prefs) -> Vec<Candidate>
     // Stable: equal scores keep the addons' order.
     pool.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut seen = HashSet::new();
-    pool.retain(|c| seen.insert(link_key(&c.stream)));
+    pool.retain(|c| seen.insert(source_key(&c.stream)));
     // "Avoid torrents": every direct link first, however low its score; torrents only after.
     if prefs.torrents == TorrentPolicy::Avoid {
         let (direct, torrents): (Vec<_>, Vec<_>) =
@@ -1203,8 +1203,8 @@ mod tests {
         let mut history = History::default();
         assert_eq!(hashes(&rank(&list, &history, &Prefs::default()))[0], "dead");
         history
-            .links
-            .insert(hash_key("dead", None), LinkStat { ok: 0.0, fail: 1.0 });
+            .sources
+            .insert(hash_key("dead", None), SourceStat { ok: 0.0, fail: 1.0 });
         assert_eq!(
             hashes(&rank(&list, &history, &Prefs::default()))[0],
             "alive"

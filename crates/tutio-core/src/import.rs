@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::store::{LibraryItem, ProfileData, Progress, WatchedItem};
+use crate::store::{LibraryItem, ProfileData, Progress, SeenMark};
 
 /// One person's data from another app, ready to merge.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -276,7 +276,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
                 });
             }
             if completed {
-                data.watched.push(WatchedItem {
+                data.watched.push(SeenMark {
                     item_id: video_id,
                     meta_id,
                     meta_type,
@@ -292,7 +292,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
         for w in &marks {
             let Some(id) = s(w, &["id"]) else { continue };
             let kind = s(w, &["type"]).unwrap_or_else(|| "movie".into());
-            data.watched.push(WatchedItem {
+            data.watched.push(SeenMark {
                 meta_id: meta_id_of(&id, &kind),
                 name: s(w, &["name"]).unwrap_or_else(|| id.clone()),
                 marked_at: n(w, "markedAtEpochMs")
@@ -458,7 +458,7 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let flagged = n(state, "flaggedWatched").unwrap_or(0.0) > 0.0;
         let times = n(state, "timesWatched").unwrap_or(0.0) > 0.0;
         if kind == "movie" && (flagged || times) {
-            data.watched.push(WatchedItem {
+            data.watched.push(SeenMark {
                 item_id: id.clone(),
                 meta_id: id,
                 meta_type: kind,

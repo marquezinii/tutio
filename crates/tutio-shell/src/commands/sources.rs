@@ -117,18 +117,18 @@ pub async fn prefetch_sources(state: Shared<'_>, kind: String, id: String) -> Cm
     Ok(found.iter().filter(|f| !f.streams.is_empty()).count())
 }
 
-/// Whether the player already tried this link, named as the player names it (`streamKey`, the
-/// same as [`autopick::link_key`]). A debrid link that also carries its torrent's hash is its
-/// address: the same torrent failing over peers says nothing about the debrid copy.
+/// Whether the player already tried this source, named as the player names it (`streamKey`,
+/// the same as [`autopick::source_key`]). A debrid source that also carries its torrent's hash
+/// is its address: the same torrent failing over peers says nothing about the debrid copy.
 fn tried(s: &Stream, exclude: &[String]) -> bool {
-    let key = autopick::link_key(s);
+    let key = autopick::source_key(s);
     !key.is_empty() && exclude.contains(&key)
 }
 
 /// The player reports how each attempt went; this is what makes automatic mode learn.
-/// `torrent`: which kind of link it was, so an addon's torrents and direct links are judged
-/// apart. `link`: the link's key (`streamKey`), so one that failed is tried after the others
-/// next time.
+/// `torrent`: which kind of source it was, so an add-on's torrents and direct sources are
+/// judged apart. `source_key`: the source's key (`streamKey`), so one that failed is tried after
+/// the others next time.
 #[tauri::command]
 pub fn source_report(
     state: Shared<'_>,
@@ -136,11 +136,11 @@ pub fn source_report(
     ok: bool,
     ms: u64,
     torrent: Option<bool>,
-    link: Option<String>,
+    source_key: Option<String>,
 ) -> CmdResult<()> {
     let st = state.store.lock().unwrap();
-    if let Some(link) = link.as_deref().filter(|l| !l.is_empty()) {
-        st.record_link(link, ok).map_err(err)?;
+    if let Some(key) = source_key.as_deref().filter(|k| !k.is_empty()) {
+        st.record_source_attempt(key, ok).map_err(err)?;
     }
     if addon_url.is_empty() {
         return Ok(());
@@ -149,7 +149,7 @@ pub fn source_report(
         Some(torrent) => autopick::addon_key(&addon_url, torrent),
         None => addon_url,
     };
-    st.record_source(&key, ok, ms).map_err(err)
+    st.record_addon_attempt(&key, ok, ms).map_err(err)
 }
 
 #[tauri::command]
@@ -159,7 +159,7 @@ pub fn source_stats_clear(state: Shared<'_>) -> CmdResult<()> {
         .store
         .lock()
         .unwrap()
-        .clear_source_stats()
+        .clear_source_history()
         .map_err(err)
 }
 

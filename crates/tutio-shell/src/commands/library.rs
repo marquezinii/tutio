@@ -1,6 +1,6 @@
 //! The active profile's library, playback positions and seen marks.
 
-use tutio_core::store::{LibraryItem, Progress, WatchedItem};
+use tutio_core::store::{LibraryItem, Progress, SeenMark};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
@@ -13,7 +13,7 @@ pub fn continue_watching(state: Shared<'_>) -> CmdResult<Vec<Progress>> {
         .store
         .lock()
         .unwrap()
-        .continue_watching(p, 20)
+        .continue_watching(p, tutio_core::Store::CONTINUE_WATCHING_CARDS)
         .map_err(err)
 }
 
@@ -52,7 +52,7 @@ pub fn progress_remove(state: Shared<'_>, meta_id: String) -> CmdResult<()> {
         .store
         .lock()
         .unwrap()
-        .remove_progress(p, &meta_id)
+        .remove_from_continue_watching(p, &meta_id)
         .map_err(err)
 }
 
@@ -97,22 +97,22 @@ pub fn watched_for(state: Shared<'_>, meta_id: String) -> CmdResult<Vec<String>>
         .store
         .lock()
         .unwrap()
-        .watched_for(p, &meta_id)
+        .seen_marks_for(p, &meta_id)
         .map_err(err)
 }
 
 #[tauri::command]
-pub fn watched_set(state: Shared<'_>, items: Vec<WatchedItem>, seen: bool) -> CmdResult<()> {
+pub fn watched_set(state: Shared<'_>, items: Vec<SeenMark>, seen: bool) -> CmdResult<()> {
     let p = state.profile();
     // Marks the page sets dated here too (see `progress_save`).
-    let items: Vec<WatchedItem> = items
+    let items: Vec<SeenMark> = items
         .into_iter()
-        .map(|w| WatchedItem { marked_at: 0, ..w })
+        .map(|w| SeenMark { marked_at: 0, ..w })
         .collect();
     state
         .store
         .lock()
         .unwrap()
-        .set_watched_items(p, &items, seen)
+        .set_seen_marks(p, &items, seen)
         .map_err(err)
 }

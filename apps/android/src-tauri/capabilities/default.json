@@ -25,7 +25,7 @@
     "allow-device-insets",
     "allow-discover-catalogs",
     "allow-import-nuvio",
-    "allow-import-sources",
+    "allow-import-origins",
     "allow-import-stremio",
     "allow-library-add",
     "allow-library-list",

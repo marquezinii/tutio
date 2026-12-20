@@ -18,7 +18,7 @@
 
   $effect(() => {
     api
-      .importSources()
+      .importOrigins()
       .then((s) => {
         nuvio = s.nuvio;
         if (!s.nuvio) source = "stremio";

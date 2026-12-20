@@ -19,7 +19,7 @@ pub use household::{MAX_PROFILE_NAME, PROFILE_COLOR, profile_name, same_profile_
 pub(crate) use household::{PER_PROFILE_TABLES, PROFILE_ORDER};
 pub use model::{
     AddonEntry, BACKUP_FORMAT, Backup, FINISHED_AT, LibraryItem, MergeCounts, Profile, ProfileData,
-    Progress, WatchedItem,
+    Progress, SeenMark,
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -203,7 +203,7 @@ mod tests {
                 params![P, ahead],
             )
             .unwrap();
-        s.unset_watched(P, "tt1").unwrap();
+        s.unmark_seen(P, "tt1").unwrap();
         let deleted_at: i64 = s
             .conn
             .query_row(

@@ -24,7 +24,7 @@ import type {
   Progress,
   Stream,
   SyncInfo,
-  WatchedItem,
+  SeenMark,
 } from "./types";
 
 /** A command that takes no arguments. */
@@ -116,7 +116,7 @@ export type Commands = {
   auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null }, Candidate[]>;
   prefetch_sources: Cmd<{ kind: string; id: string }, number>;
   source_report: Cmd<
-    { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; link: string | null },
+    { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; sourceKey: string | null },
     void
   >;
   source_stats_clear: Cmd<None, void>;
@@ -138,10 +138,10 @@ export type Commands = {
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
   library_remove: Cmd<{ metaId: string }, void>;
   watched_for: Cmd<{ metaId: string }, string[]>;
-  watched_set: Cmd<{ items: WatchedItem[]; seen: boolean }, void>;
+  watched_set: Cmd<{ items: SeenMark[]; seen: boolean }, void>;
   setting_get: Cmd<{ key: string }, string | null>;
   setting_set: Cmd<{ key: string; value: string }, void>;
-  import_sources: Cmd<None, { nuvio: ImportPreview[] | null }>;
+  import_origins: Cmd<None, { nuvio: ImportPreview[] | null }>;
   import_nuvio: Cmd<{ separate: boolean }, ImportReport>;
   import_stremio: Cmd<{ email: string | null; password: string | null; authKey: string | null }, ImportReport>;
   backup_export: Cmd<None, string>;
@@ -219,7 +219,7 @@ const names: { [K in CommandName]: true } = {
   watched_set: true,
   setting_get: true,
   setting_set: true,
-  import_sources: true,
+  import_origins: true,
   import_nuvio: true,
   import_stremio: true,
   backup_export: true,

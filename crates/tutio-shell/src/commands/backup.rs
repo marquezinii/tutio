@@ -15,17 +15,17 @@ use crate::state::Shared;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ImportSources {
+pub struct ImportOrigins {
     /// Profiles found in a local Nuvio install, if any.
     nuvio: Option<Vec<ImportPreview>>,
 }
 
 #[tauri::command]
-pub fn import_sources() -> ImportSources {
+pub fn import_origins() -> ImportOrigins {
     let nuvio = import::nuvio_data_dir()
         .and_then(|dir| import::read_nuvio(&dir).ok())
         .map(|ps| ps.iter().map(ImportedProfile::preview).collect());
-    ImportSources { nuvio }
+    ImportOrigins { nuvio }
 }
 
 #[derive(Serialize, Default)]

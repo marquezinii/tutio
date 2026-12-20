@@ -6,7 +6,7 @@ const { bingeOf, episodeOf, formatTime, isTorrentStream, placeholderClip, placeh
   await import("./playback.svelte");
 
 describe("streamKey", () => {
-  // Must match the backend's stream_key: no file index is u32::MAX.
+  // Must match the backend's autopick::source_key: no file index is u32::MAX.
   test("torrents are keyed by hash and file", () => {
     expect(streamKey({ infoHash: "ABC" } as never)).toBe("abc:4294967295");
     expect(streamKey({ infoHash: "abc", fileIdx: 2 } as never)).toBe("abc:2");

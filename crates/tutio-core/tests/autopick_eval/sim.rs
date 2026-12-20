@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use tutio_core::autopick::{
-    self, AddonStat, Found, History, LinkStat, Prefs, Quality, addon_key, link_key,
+    self, AddonStat, Found, History, Prefs, Quality, SourceStat, addon_key, source_key,
 };
 use tutio_core::types::Stream;
 
@@ -30,7 +30,7 @@ impl Strategy {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::FirstLink => "first link",
+            Self::FirstLink => "first source",
             Self::V1 => "v1",
             Self::V2RankOnly => "v2 ranking only",
             Self::V2 => "v2",
@@ -170,9 +170,9 @@ fn history_v2(s: &Scenario) -> History {
     }
     for (key, (ok, fail, age)) in &s.link_past {
         let k = fade(*age, 3.0);
-        h.links.insert(
+        h.sources.insert(
             key.clone(),
-            LinkStat {
+            SourceStat {
                 ok: ok * k,
                 fail: fail * k,
             },
@@ -258,7 +258,7 @@ fn order(
 ) -> Vec<(String, Stream)> {
     let pick = |c: Vec<(String, Stream)>| -> Vec<(String, Stream)> {
         c.into_iter()
-            .filter(|(_, st)| !tried.contains(&link_key(st)))
+            .filter(|(_, st)| !tried.contains(&source_key(st)))
             .take(BATCH)
             .collect()
     };
@@ -296,7 +296,7 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
         .addons
         .iter()
         .flat_map(|a| a.links.iter())
-        .map(|l| (link_key(&l.stream), &l.truth))
+        .map(|l| (source_key(&l.stream), &l.truth))
         .collect();
     let mut history = history_v2(s);
     let mut ms = gather_ms;
@@ -318,7 +318,7 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
         }
         let full = queue.len() >= BATCH;
         for (addon_url, stream) in queue {
-            let key = link_key(&stream);
+            let key = source_key(&stream);
             tried.push(key.clone());
             attempts += 1;
             ms += SWITCH_MS;
@@ -379,7 +379,7 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
                     .or_default();
                 e.ok *= 0.9;
                 e.fail = e.fail * 0.9 + 1.0;
-                history.links.entry(key).or_default().fail += 1.0;
+                history.sources.entry(key).or_default().fail += 1.0;
             }
         }
         if !full {
@@ -470,7 +470,7 @@ pub fn race(s: &Scenario, width: usize) -> Session {
         .addons
         .iter()
         .flat_map(|a| a.links.iter())
-        .map(|l| (link_key(&l.stream), &l.truth))
+        .map(|l| (source_key(&l.stream), &l.truth))
         .collect();
     let queue = order(s, Strategy::V2, &found, &history_v2(s), &[]);
     let mut ms = gather_ms + SWITCH_MS;
@@ -480,7 +480,7 @@ pub fn race(s: &Scenario, width: usize) -> Session {
         let mut first: Option<(u64, &Truth)> = None;
         let mut slowest_failure = 0;
         for (_, stream) in chunk {
-            let t = truth[&link_key(stream)];
+            let t = truth[&source_key(stream)];
             match t.outcome {
                 Outcome::Plays(time) => {
                     if first.is_none_or(|(best, _)| time < best) {
@@ -525,7 +525,7 @@ pub fn hedged(s: &Scenario, delay_ms: u64) -> Session {
         .addons
         .iter()
         .flat_map(|a| a.links.iter())
-        .map(|l| (link_key(&l.stream), &l.truth))
+        .map(|l| (source_key(&l.stream), &l.truth))
         .collect();
     let queue = order(s, Strategy::V2, &found, &history_v2(s), &[]);
     // When a link ends, and whether with a picture.
@@ -550,7 +550,7 @@ pub fn hedged(s: &Scenario, delay_ms: u64) -> Session {
     let mut attempts = 0;
     let mut i = 0;
     while i < queue.len() {
-        let a = truth[&link_key(&queue[i].1)];
+        let a = truth[&source_key(&queue[i].1)];
         attempts += 1;
         let (a_end, a_plays) = end(a);
         if a_end <= delay_ms || i + 1 == queue.len() {
@@ -562,7 +562,7 @@ pub fn hedged(s: &Scenario, delay_ms: u64) -> Session {
             continue;
         }
         // Still nothing after the delay: the next link starts too.
-        let b = truth[&link_key(&queue[i + 1].1)];
+        let b = truth[&source_key(&queue[i + 1].1)];
         attempts += 1;
         let (b_end, b_plays) = end(b);
         let b_end = delay_ms + b_end;

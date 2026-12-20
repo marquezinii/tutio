@@ -2,12 +2,12 @@
 
 use rusqlite::params;
 
-use super::{Store, WatchedItem, now};
+use super::{SeenMark, Store, now};
 use crate::error::Result;
 impl Store {
     // ---- watched ------------------------------------------------------------
 
-    pub fn set_watched(&self, profile: i64, item: &WatchedItem) -> Result<()> {
+    pub fn mark_seen(&self, profile: i64, item: &SeenMark) -> Result<()> {
         self.atomically(|| {
             let at = if item.marked_at > 0 {
                 item.marked_at
@@ -41,7 +41,7 @@ impl Store {
         })
     }
 
-    pub fn unset_watched(&self, profile: i64, item_id: &str) -> Result<()> {
+    pub fn unmark_seen(&self, profile: i64, item_id: &str) -> Result<()> {
         self.atomically(|| {
             self.tombstone(profile, "watched", item_id)?;
             self.conn.execute(
@@ -54,13 +54,13 @@ impl Store {
 
     /// Set or clear several marks (an episode and the ones before it) as one change: all of
     /// them or none, so a failure can't leave some saved while the screen puts them all back.
-    pub fn set_watched_items(&self, profile: i64, items: &[WatchedItem], seen: bool) -> Result<()> {
+    pub fn set_seen_marks(&self, profile: i64, items: &[SeenMark], seen: bool) -> Result<()> {
         self.atomically(|| {
             for item in items {
                 if seen {
-                    self.set_watched(profile, item)?;
+                    self.mark_seen(profile, item)?;
                 } else {
-                    self.unset_watched(profile, &item.item_id)?;
+                    self.unmark_seen(profile, &item.item_id)?;
                 }
             }
             Ok(())
@@ -68,7 +68,7 @@ impl Store {
     }
 
     /// Seen marks for one title (the title itself and any of its episodes).
-    pub fn watched_for(&self, profile: i64, meta_id: &str) -> Result<Vec<String>> {
+    pub fn seen_marks_for(&self, profile: i64, meta_id: &str) -> Result<Vec<String>> {
         let mut stmt = self
             .conn
             .prepare("SELECT item_id FROM watched WHERE profile_id = ?1 AND meta_id = ?2")?;
@@ -76,13 +76,13 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub(super) fn all_watched(&self, profile: i64) -> Result<Vec<WatchedItem>> {
+    pub(super) fn all_seen_marks(&self, profile: i64) -> Result<Vec<SeenMark>> {
         let mut stmt = self.conn.prepare(
             "SELECT item_id, meta_id, meta_type, name, marked_at FROM watched
              WHERE profile_id = ?1 ORDER BY marked_at DESC",
         )?;
         let rows = stmt.query_map([profile], |r| {
-            Ok(WatchedItem {
+            Ok(SeenMark {
                 item_id: r.get(0)?,
                 meta_id: r.get(1)?,
                 meta_type: r.get(2)?,
@@ -105,21 +105,21 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         s.save_progress(P, &progress("tt1:1:1", "tt1", 30.0))
             .unwrap();
-        let w = WatchedItem {
+        let w = SeenMark {
             item_id: "tt1:1:1".into(),
             meta_id: "tt1".into(),
             meta_type: "series".into(),
             name: "One".into(),
             marked_at: 0,
         };
-        s.set_watched(P, &w).unwrap();
+        s.mark_seen(P, &w).unwrap();
         assert!(s.continue_watching(P, 10).unwrap().is_empty());
-        s.unset_watched(P, "tt1:1:1").unwrap();
+        s.unmark_seen(P, "tt1:1:1").unwrap();
         assert_eq!(s.continue_watching(P, 10).unwrap().len(), 1);
     }
 
-    fn mark(id: &str) -> WatchedItem {
-        WatchedItem {
+    fn mark(id: &str) -> SeenMark {
+        SeenMark {
             item_id: id.into(),
             meta_id: "tt1".into(),
             meta_type: "series".into(),
@@ -142,7 +142,7 @@ mod tests {
             },
         )
         .unwrap();
-        s.set_watched(P, &mark("tt1:1:2")).unwrap();
+        s.mark_seen(P, &mark("tt1:1:2")).unwrap();
         assert!(s.continue_watching(P, 10).unwrap().is_empty());
     }
 
@@ -158,12 +158,12 @@ mod tests {
             )
             .unwrap();
         let items = [mark("tt1:1:1"), mark("tt1:1:2"), mark("tt1:1:3")];
-        assert!(s.set_watched_items(P, &items, true).is_err());
-        assert!(s.watched_for(P, "tt1").unwrap().is_empty());
+        assert!(s.set_seen_marks(P, &items, true).is_err());
+        assert!(s.seen_marks_for(P, "tt1").unwrap().is_empty());
         s.conn.execute_batch("DROP TRIGGER refuse").unwrap();
-        s.set_watched_items(P, &items, true).unwrap();
-        assert_eq!(s.watched_for(P, "tt1").unwrap().len(), 3);
-        s.set_watched_items(P, &items[..2], false).unwrap();
-        assert_eq!(s.watched_for(P, "tt1").unwrap(), ["tt1:1:3"]);
+        s.set_seen_marks(P, &items, true).unwrap();
+        assert_eq!(s.seen_marks_for(P, "tt1").unwrap().len(), 3);
+        s.set_seen_marks(P, &items[..2], false).unwrap();
+        assert_eq!(s.seen_marks_for(P, "tt1").unwrap(), ["tt1:1:3"]);
     }
 }

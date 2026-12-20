@@ -15,7 +15,7 @@ import type {
   ImportReport,
   PlayerPrefs,
   Profile,
-  WatchedItem,
+  SeenMark,
   AddonResult,
   CatalogRef,
   DiscoverCatalog,
@@ -99,7 +99,7 @@ export const api = {
   switchProfile: (id: number) => invoke("profile_switch", { id }),
 
   watchedFor: (metaId: string) => invoke("watched_for", { metaId }),
-  setWatched: (items: WatchedItem[], seen: boolean) => invoke("watched_set", { items, seen }),
+  setWatched: (items: SeenMark[], seen: boolean) => invoke("watched_set", { items, seen }),
   removeProgress: (metaId: string) => invoke("progress_remove", { metaId }),
 
   setting: (key: string) => invoke("setting_get", { key }),
@@ -144,7 +144,7 @@ export const api = {
    * to find them where they were. 0 lets go. */
   holdUpdates,
 
-  importSources: () => invoke("import_sources"),
+  importOrigins: () => invoke("import_origins"),
   importNuvio: (separate: boolean) => {
     cacheClear();
     return invoke("import_nuvio", { separate });
@@ -198,11 +198,11 @@ export const api = {
   prefetchSources: (type: string, id: string) =>
     invoke("prefetch_sources", { kind: type, id }).catch(() => 0),
   /**
-   * How an attempt went, so automatic mode learns: per addon and kind of link (`torrent`), and
-   * per link (`link`, its `streamKey`).
+   * How an attempt went, so automatic mode learns: per add-on and kind of source (`torrent`),
+   * and per source (`sourceKey`, its `streamKey`).
    */
-  sourceReport: (addonUrl: string, ok: boolean, ms = 0, torrent: boolean | null = null, link: string | null = null) =>
-    invoke("source_report", { addonUrl, ok, ms: Math.max(0, Math.round(ms)), torrent, link }).catch(() => {}),
+  sourceReport: (addonUrl: string, ok: boolean, ms = 0, torrent: boolean | null = null, sourceKey: string | null = null) =>
+    invoke("source_report", { addonUrl, ok, ms: Math.max(0, Math.round(ms)), torrent, sourceKey }).catch(() => {}),
   clearSourceStats: () => invoke("source_stats_clear"),
   addonsAccess: () => invoke("addons_editable"),
   search: (query: string) =>

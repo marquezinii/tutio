@@ -222,7 +222,7 @@ const handlers: Handlers = {
   setting_set: ({ key, value }) => {
     settings.set(key, value);
   },
-  import_sources: () => ({
+  import_origins: () => ({
     nuvio: [
       { name: "Felipe", addons: 8, library: 0, progress: 15, watched: 86 },
       { name: "Ana", addons: 8, library: 0, progress: 0, watched: 0 },

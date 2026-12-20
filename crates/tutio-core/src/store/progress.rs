@@ -2,7 +2,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use super::{FINISHED_AT, Progress, Store, WatchedItem, now};
+use super::{FINISHED_AT, Progress, SeenMark, Store, now};
 use crate::error::Result;
 impl Store {
     // ---- progress -----------------------------------------------------------
@@ -86,9 +86,9 @@ impl Store {
         self.clear_tombstone(profile, "progress", &p.video_id)?;
         // Already finished before: the seen mark keeps its time too (see above).
         if p.is_finished() && !was_finished {
-            self.set_watched(
+            self.mark_seen(
                 profile,
-                &WatchedItem {
+                &SeenMark {
                     item_id: p.video_id.clone(),
                     meta_id: p.meta_id.clone(),
                     meta_type: p.meta_type.clone(),
@@ -112,6 +112,9 @@ impl Store {
             )
             .optional()?)
     }
+
+    /// The most cards "Continue watching" shows (R-LIB-4).
+    pub const CONTINUE_WATCHING_CARDS: usize = 20;
 
     /// One entry per title, most recent first: the episode (or film) touched last, when it is
     /// unfinished and not marked as seen. A finished episode doesn't send the card back to an
@@ -154,11 +157,11 @@ impl Store {
     }
 
     /// Drop a title from "continue watching" without touching its seen marks.
-    pub fn remove_progress(&self, profile: i64, meta_id: &str) -> Result<()> {
-        self.atomically(|| self.remove_progress_inner(profile, meta_id))
+    pub fn remove_from_continue_watching(&self, profile: i64, meta_id: &str) -> Result<()> {
+        self.atomically(|| self.remove_from_continue_watching_inner(profile, meta_id))
     }
 
-    fn remove_progress_inner(&self, profile: i64, meta_id: &str) -> Result<()> {
+    fn remove_from_continue_watching_inner(&self, profile: i64, meta_id: &str) -> Result<()> {
         let videos: Vec<String> = {
             let mut stmt = self
                 .conn
@@ -241,7 +244,7 @@ mod tests {
     #[test]
     fn finished_and_seen_progress_is_pruned() {
         let s = Store::open_in_memory().unwrap();
-        let seen = |id: &str| WatchedItem {
+        let seen = |id: &str| SeenMark {
             item_id: id.into(),
             meta_id: "tt1".into(),
             meta_type: "series".into(),
@@ -256,7 +259,7 @@ mod tests {
             },
         )
         .unwrap();
-        s.set_watched(P, &seen("tt1:1:1")).unwrap();
+        s.mark_seen(P, &seen("tt1:1:1")).unwrap();
         s.save_progress(
             P,
             &Progress {
@@ -266,7 +269,7 @@ mod tests {
         )
         .unwrap();
         // Finishing marks it seen; the person took the mark off again: keep the position.
-        s.unset_watched(P, "tt1:1:2").unwrap();
+        s.unmark_seen(P, "tt1:1:2").unwrap();
         s.save_progress(
             P,
             &Progress {
@@ -275,7 +278,7 @@ mod tests {
             },
         )
         .unwrap();
-        s.set_watched(P, &seen("tt1:1:3")).unwrap();
+        s.mark_seen(P, &seen("tt1:1:3")).unwrap();
         assert_eq!(s.prune_finished_progress().unwrap(), 1);
         let left: Vec<String> = s
             .all_progress(P)
@@ -371,9 +374,9 @@ mod tests {
             .unwrap();
         assert_eq!(ids(&s), ["tt1:1:2"]);
         // Marking it seen now hides it again.
-        s.set_watched(
+        s.mark_seen(
             P,
-            &WatchedItem {
+            &SeenMark {
                 item_id: "tt1:1:2".into(),
                 meta_id: "tt1".into(),
                 meta_type: "series".into(),
@@ -398,9 +401,9 @@ mod tests {
             },
         )
         .unwrap();
-        s.set_watched(
+        s.mark_seen(
             P,
-            &WatchedItem {
+            &SeenMark {
                 item_id: "tt1:1:2".into(),
                 meta_id: "tt1".into(),
                 meta_type: "series".into(),
@@ -440,9 +443,9 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         s.save_progress(P, &at("tt1:1:4", 30.0)).unwrap();
         s.save_progress(P, &at("tt1:1:5", 30.0)).unwrap();
-        s.set_watched(
+        s.mark_seen(
             P,
-            &WatchedItem {
+            &SeenMark {
                 item_id: "tt1:1:5".into(),
                 meta_id: "tt1".into(),
                 meta_type: "series".into(),
@@ -569,8 +572,8 @@ mod tests {
             .map(|p| p.meta_id)
             .collect();
         assert_eq!(row, ["tt2"]);
-        assert_eq!(s.watched_for(P, "tt1").unwrap(), ["tt1"]);
-        assert!(s.watched_for(P, "tt2").unwrap().is_empty());
+        assert_eq!(s.seen_marks_for(P, "tt1").unwrap(), ["tt1"]);
+        assert!(s.seen_marks_for(P, "tt2").unwrap().is_empty());
     }
 
     #[test]
@@ -584,7 +587,7 @@ mod tests {
         assert_eq!(items[0].meta_id, "tt1");
         assert!(s.progress(P, "tt2").unwrap().unwrap().is_finished());
         // Finishing marks the video as seen.
-        assert_eq!(s.watched_for(P, "tt2").unwrap(), ["tt2"]);
+        assert_eq!(s.seen_marks_for(P, "tt2").unwrap(), ["tt2"]);
     }
 
     /// The newest position of a title is what keeps an older, unfinished episode out of
@@ -596,7 +599,7 @@ mod tests {
             updated_at: when,
             ..progress(video, "tt1", pos)
         };
-        let seen = |id: &str| WatchedItem {
+        let seen = |id: &str| SeenMark {
             item_id: id.into(),
             meta_id: "tt1".into(),
             meta_type: "series".into(),
@@ -605,9 +608,9 @@ mod tests {
         };
         s.save_progress(P, &at("tt1:1:2", 40.0, 1_000)).unwrap();
         s.save_progress(P, &at("tt1:1:3", 98.0, 2_000)).unwrap();
-        s.set_watched(P, &seen("tt1:1:3")).unwrap();
+        s.mark_seen(P, &seen("tt1:1:3")).unwrap();
         s.save_progress(P, &at("tt1:1:4", 99.0, 3_000)).unwrap();
-        s.set_watched(P, &seen("tt1:1:4")).unwrap();
+        s.mark_seen(P, &seen("tt1:1:4")).unwrap();
         assert!(s.continue_watching(P, 10).unwrap().is_empty());
         assert_eq!(
             s.prune_finished_progress().unwrap(),

@@ -165,7 +165,7 @@ impl AppState {
         // Responses older than a month are never shown again; keep the file small.
         let _ = store.cache_prune(30 * 24 * 3600);
         // Links nobody played for a month say nothing any more.
-        let _ = store.prune_link_stats(30 * 24 * 3600);
+        let _ = store.prune_source_records(30 * 24 * 3600);
         let addons = store.addons()?;
         let profiles = store.profiles()?;
         let profile = store

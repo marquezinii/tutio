@@ -168,7 +168,7 @@ export interface Profile {
   position: number;
 }
 
-export interface WatchedItem {
+export interface SeenMark {
   itemId: string;
   metaId: string;
   metaType: string;

@@ -152,7 +152,7 @@
   async function checkImportHint() {
     const [dismissed, sources, cw, sourcesDismissed] = await Promise.all([
       api.setting("import_hint_dismissed"),
-      api.importSources(),
+      api.importOrigins(),
       api.continueWatching(),
       api.setting("sources_hint_dismissed").catch(() => null),
     ]);

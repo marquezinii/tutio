@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tutio_core::Store;
-use tutio_core::store::{Progress, SEEDED_PROFILE, WatchedItem};
+use tutio_core::store::{Progress, SEEDED_PROFILE, SeenMark};
 use tutio_core::sync::{Cloud, SignUp, sync_once};
 
 fn progress(pos: f64, at: i64) -> Progress {
@@ -66,9 +66,9 @@ async fn main() {
             .unwrap();
         st.save_progress(SEEDED_PROFILE, &progress(300.0, ts - 100))
             .unwrap();
-        st.set_watched(
+        st.mark_seen(
             SEEDED_PROFILE,
-            &WatchedItem {
+            &SeenMark {
                 item_id: "tt1254207".into(),
                 meta_id: "tt1254207".into(),
                 meta_type: "movie".into(),
@@ -122,7 +122,10 @@ async fn main() {
         assert_eq!(p.position_secs, 300.0);
         assert!(p.stream.is_none(), "stream links never sync");
         assert_eq!(st.library(b_main).unwrap().len(), 1);
-        assert_eq!(st.watched_for(b_main, "tt1254207").unwrap(), ["tt1254207"]);
+        assert_eq!(
+            st.seen_marks_for(b_main, "tt1254207").unwrap(),
+            ["tt1254207"]
+        );
         // B keeps watching on the TV.
         st.save_progress(b_main, &progress(900.0, ts)).unwrap();
         st.remove_from_library(b_main, "tt0903747").unwrap();

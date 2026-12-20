@@ -186,7 +186,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::settings::setting_get,
             commands::settings::setting_set,
             commands::playback::subtitles::subs_remember,
-            commands::backup::import_sources,
+            commands::backup::import_origins,
             commands::backup::import_nuvio,
             commands::backup::import_stremio,
             commands::backup::backup_export,

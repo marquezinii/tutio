@@ -1,5 +1,5 @@
 //! Offline evaluation of automatic source choice: the old choice ("v1", frozen in `v1.rs`),
-//! today's, and a plain "first link" baseline play the same evenings; the hidden truth of each
+//! today's, and a plain "first source" baseline play the same evenings; the hidden truth of each
 //! link says what the person ended up watching, and how long it took.
 //!
 //! `cargo test -p tutio-core --test autopick_eval -- --nocapture` prints the tables
@@ -362,8 +362,8 @@ fn show_evenings() {
                     .iter()
                     .flat_map(|a| a.links.iter())
                     .find(|l| {
-                        tutio_core::autopick::link_key(&l.stream)
-                            == tutio_core::autopick::link_key(&stream)
+                        tutio_core::autopick::source_key(&l.stream)
+                            == tutio_core::autopick::source_key(&stream)
                     })
                     .map(|l| l.truth.clone());
                 let label = [stream.name.as_deref(), stream.title.as_deref()]

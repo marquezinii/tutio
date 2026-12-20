@@ -32,7 +32,7 @@ export async function loadSourcePrefs() {
   sourcePrefs.mode = p.sourceMode === "manual" ? "manual" : "auto";
 }
 
-/** Same identity the backend uses (`stream_key`), to skip links already tried. */
+/** Same identity the backend uses (`autopick::source_key`), to skip sources already tried. */
 export function streamKey(s: Stream): string {
   // Same order as the player's source(): a debrid link that also names its torrent is the link.
   if (s.url && !s.url.startsWith("magnet:")) return s.url;

@@ -9,7 +9,7 @@ use crate::error::Result;
 const ADDON_HALF_LIFE: i64 = 30 * 24 * 3600;
 /// A link's record halves in three days: a torrent with no peers tonight may have some next
 /// week, and a debrid service that was down comes back.
-const LINK_HALF_LIFE: i64 = 3 * 24 * 3600;
+const SOURCE_HALF_LIFE: i64 = 3 * 24 * 3600;
 
 /// How much of a record `age_secs` old still counts (1 when new, ½ after `half_life`).
 /// A clock moved back counts as new.
@@ -44,7 +44,7 @@ impl Store {
     // ---- automatic source choice: what played here ----------------------------------
 
     /// What this device remembers about addons and links, faded with time: an addon's record
-    /// halves every [`ADDON_HALF_LIFE`] without new attempts, a link's every [`LINK_HALF_LIFE`].
+    /// halves every [`ADDON_HALF_LIFE`] without new attempts, a link's every [`SOURCE_HALF_LIFE`].
     /// Without the fading, an addon that failed a few times and so is never tried first again
     /// would never get the chance to show it works now.
     pub fn source_history(&self) -> Result<crate::autopick::History> {
@@ -87,10 +87,10 @@ impl Store {
         })?;
         for row in rows {
             let (link, ok, fail, at) = row?;
-            let k = faded(now - at, LINK_HALF_LIFE);
-            history.links.insert(
+            let k = faded(now - at, SOURCE_HALF_LIFE);
+            history.sources.insert(
                 link,
-                crate::autopick::LinkStat {
+                crate::autopick::SourceStat {
                     ok: ok * k,
                     fail: fail * k,
                 },
@@ -103,7 +103,7 @@ impl Store {
     /// counts it had are faded to now first (as [`Self::source_history`] reads them), then by
     /// x0.9 per attempt, so an addon that was broken last month gets a fair chance again;
     /// `avg_ms` is a moving average of time to picture.
-    pub fn record_source(&self, addon: &str, ok: bool, ms: u64) -> Result<()> {
+    pub fn record_addon_attempt(&self, addon: &str, ok: bool, ms: u64) -> Result<()> {
         let now = now();
         let old: Option<(f64, f64, f64, i64)> = self
             .conn
@@ -140,9 +140,9 @@ impl Store {
         Ok(())
     }
 
-    /// Record how one link (a [`link_key`](crate::autopick::link_key)) went. The counts it
+    /// Record how one link (a [`source_key`](crate::autopick::source_key)) went. The counts it
     /// had are faded to now first, so they stay comparable whenever they are read.
-    pub fn record_link(&self, link: &str, ok: bool) -> Result<()> {
+    pub fn record_source_attempt(&self, link: &str, ok: bool) -> Result<()> {
         if link.is_empty() {
             return Ok(());
         }
@@ -157,7 +157,7 @@ impl Store {
             .optional()?;
         let (ok_n, fail_n) = old
             .map(|(o, f, at)| {
-                let k = faded(now - at, LINK_HALF_LIFE);
+                let k = faded(now - at, SOURCE_HALF_LIFE);
                 (o * k, f * k)
             })
             .unwrap_or_default();
@@ -177,14 +177,14 @@ impl Store {
     }
 
     /// Drop link records nobody played for `max_age_secs` (called at startup).
-    pub fn prune_link_stats(&self, max_age_secs: i64) -> Result<usize> {
+    pub fn prune_source_records(&self, max_age_secs: i64) -> Result<usize> {
         Ok(self.conn.execute(
             "DELETE FROM link_stats WHERE updated_at < ?1",
             [now() - max_age_secs],
         )?)
     }
 
-    pub fn clear_source_stats(&self) -> Result<()> {
+    pub fn clear_source_history(&self) -> Result<()> {
         self.conn.execute("DELETE FROM source_stats", [])?;
         self.conn.execute("DELETE FROM link_stats", [])?;
         Ok(())
@@ -226,8 +226,8 @@ mod tests {
     #[test]
     fn source_history_fades_with_time() {
         let s = Store::open_in_memory().unwrap();
-        s.record_source("a|direct", false, 0).unwrap();
-        s.record_source("a|direct", false, 0).unwrap();
+        s.record_addon_attempt("a|direct", false, 0).unwrap();
+        s.record_addon_attempt("a|direct", false, 0).unwrap();
         let fresh = s.source_history().unwrap().addons["a|direct"];
         assert!((fresh.fail - 1.9).abs() < 1e-9);
         // Two months without an attempt: a quarter of it is left.
@@ -255,20 +255,20 @@ mod tests {
         // Broken two months ago, then one success: better than before, not worse.
         let s = Store::open_in_memory().unwrap();
         for _ in 0..10 {
-            s.record_source("a|direct", false, 0).unwrap();
+            s.record_addon_attempt("a|direct", false, 0).unwrap();
         }
         age(&s, 60);
         let before = rate(&s);
-        s.record_source("a|direct", true, 3000).unwrap();
+        s.record_addon_attempt("a|direct", true, 3000).unwrap();
         assert!(rate(&s) > before, "{} <= {before}", rate(&s));
         // Fine two months ago, then one failure: worse than before, not better.
         let s = Store::open_in_memory().unwrap();
         for _ in 0..10 {
-            s.record_source("a|direct", true, 3000).unwrap();
+            s.record_addon_attempt("a|direct", true, 3000).unwrap();
         }
         age(&s, 60);
         let before = rate(&s);
-        s.record_source("a|direct", false, 0).unwrap();
+        s.record_addon_attempt("a|direct", false, 0).unwrap();
         assert!(rate(&s) < before, "{} >= {before}", rate(&s));
         // The time to picture is still a moving average of successes only.
         let avg = s.source_history().unwrap().addons["a|direct"].avg_ms;
@@ -278,15 +278,15 @@ mod tests {
     #[test]
     fn link_records_fade_and_forgive() {
         let s = Store::open_in_memory().unwrap();
-        s.record_link("", false).unwrap();
-        assert!(s.source_history().unwrap().links.is_empty());
-        s.record_link("abc:1", false).unwrap();
-        s.record_link("abc:1", false).unwrap();
-        let l = s.source_history().unwrap().links["abc:1"];
+        s.record_source_attempt("", false).unwrap();
+        assert!(s.source_history().unwrap().sources.is_empty());
+        s.record_source_attempt("abc:1", false).unwrap();
+        s.record_source_attempt("abc:1", false).unwrap();
+        let l = s.source_history().unwrap().sources["abc:1"];
         assert!((l.fail - 2.0).abs() < 0.01 && l.ok == 0.0, "{l:?}");
         // Played after all: most of the blame goes.
-        s.record_link("abc:1", true).unwrap();
-        let l = s.source_history().unwrap().links["abc:1"];
+        s.record_source_attempt("abc:1", true).unwrap();
+        let l = s.source_history().unwrap().sources["abc:1"];
         assert!(l.ok > 0.99 && l.fail < 0.51, "{l:?}");
         // Six days on, a quarter is left; a month on, it is gone.
         s.conn
@@ -295,7 +295,7 @@ mod tests {
                 [6 * 24 * 3600],
             )
             .unwrap();
-        let l = s.source_history().unwrap().links["abc:1"];
+        let l = s.source_history().unwrap().sources["abc:1"];
         assert!(l.ok > 0.24 && l.ok < 0.26, "{l:?}");
         s.conn
             .execute(
@@ -303,11 +303,11 @@ mod tests {
                 [30 * 24 * 3600],
             )
             .unwrap();
-        assert_eq!(s.prune_link_stats(30 * 24 * 3600).unwrap(), 1);
-        s.record_link("x", true).unwrap();
-        s.record_source("a|direct", true, 900).unwrap();
-        s.clear_source_stats().unwrap();
+        assert_eq!(s.prune_source_records(30 * 24 * 3600).unwrap(), 1);
+        s.record_source_attempt("x", true).unwrap();
+        s.record_addon_attempt("a|direct", true, 900).unwrap();
+        s.clear_source_history().unwrap();
         let h = s.source_history().unwrap();
-        assert!(h.links.is_empty() && h.addons.is_empty());
+        assert!(h.sources.is_empty() && h.addons.is_empty());
     }
 }
