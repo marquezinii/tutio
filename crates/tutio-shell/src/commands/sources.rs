@@ -18,14 +18,7 @@ const BATCH: usize = 12;
 /// The person's preferences for automatic mode, for the title `id` on this device.
 fn prefs_for(state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
     let pp = player_prefs(state);
-    let app_language = state
-        .store
-        .lock()
-        .unwrap()
-        .setting(keys::LANGUAGE)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let app_language = state.setting(keys::LANGUAGE).unwrap_or_default();
     let language = autopick::listening_language(&app_language, pp.audio_langs.as_deref());
     let mut prefs = Prefs::for_language(pp.quality.unwrap_or_default(), language);
     prefs.torrents = pp.torrents.unwrap_or_default();

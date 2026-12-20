@@ -10,6 +10,7 @@ use super::prefs::{PlayerPrefs, default_langs, player_prefs};
 use super::subfiles::SubFile;
 use crate::commands::{CmdResult, err};
 use crate::state::Shared;
+
 /// What the active profile last did in the player's subtitle menu, Netflix-style: titles
 /// start the way it left them. `Off`, `On(lang)` (lang may be empty when the track had no
 /// language), or `Unset` when it never touched the menu (then the settings decide).
@@ -20,13 +21,8 @@ pub(super) enum SubsChoice {
     On(String),
 }
 
-fn subs_choice_key(profile: i64) -> String {
-    keys::subs_choice(profile)
-}
-
 pub(super) fn subs_choice(state: &Shared<'_>) -> SubsChoice {
-    let key = subs_choice_key(state.profile());
-    match state.store.lock().unwrap().setting(&key).ok().flatten() {
+    match state.setting(&keys::subs_choice(state.profile())) {
         None => SubsChoice::Unset,
         Some(v) if v == "off" => SubsChoice::Off,
         Some(v) => SubsChoice::On(v.strip_prefix("on:").unwrap_or("").to_owned()),
@@ -44,7 +40,7 @@ pub fn subs_remember(state: Shared<'_>, lang: Option<String>) -> CmdResult<()> {
         .store
         .lock()
         .unwrap()
-        .set_setting(&subs_choice_key(state.profile()), &value)
+        .set_setting(&keys::subs_choice(state.profile()), &value)
         .map_err(err)
 }
 
@@ -171,14 +167,7 @@ pub(super) async fn addon_subtitles(
         return Vec::new();
     }
     let prefs = player_prefs(&state);
-    let language = state
-        .store
-        .lock()
-        .unwrap()
-        .setting(keys::LANGUAGE)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let language = state.setting(keys::LANGUAGE).unwrap_or_default();
     let choice = subs_choice(&state);
     let mut wanted: Vec<String> = sub_langs_for(&prefs, &choice, &language)
         .split(',')

@@ -1,5 +1,6 @@
 //! What the page may ask of the player: the commands and properties its controls use, and
 //! web addresses only.
+
 /// The page may only ask the player for what its controls do. mpv itself can run programs
 /// (`run`, `subprocess`), load scripts or read files, so nothing else goes through.
 pub(super) fn allowed_command(args: &[&str]) -> bool {

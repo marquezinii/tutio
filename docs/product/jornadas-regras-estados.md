@@ -107,7 +107,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 
 | ID | Regra | Onde |
 |---|---|---|
-| R-ADD-1 | A primeira abertura instala **Cinemeta** (catálogos) e **OpenSubtitles** (legendas), em segundo plano. Fica marcado só quando deu certo: sem internet, tenta de novo na próxima abertura. **Nunca** vem add-on de fontes (ADR 0001) | `shell/state.rs` (instalação padrão); `core/store/addons.rs` `mark_default_addon` |
+| R-ADD-1 | A primeira abertura instala **Cinemeta** (catálogos) e **OpenSubtitles** (legendas), em segundo plano. Fica marcado só quando deu certo: sem internet, tenta de novo na próxima abertura. **Nunca** vem add-on de fontes (ADR 0001) | `shell/state.rs` `pending_default_addons`, `offer_default_addons`; `core/store/addons.rs` `mark_default_addon` |
 | R-ADD-2 | Instalar é colar a URL do `manifest.json`. Um add-on lento ou quebrado nunca trava a tela: cada um tem seu tempo-limite e os resultados chegam aos poucos | `shell/commands/addons.rs`; `core/aggregate.rs` |
 | R-ADD-3 | Add-ons são **da conta**: o mesmo conjunto, na mesma ordem, para todos os perfis e aparelhos. A ordem é prioridade (o primeiro com metadados abastece a página do título) | `core/store/addons.rs`; ADR 0002 |
 | R-ADD-4 | Com a **trava** ligada, só o perfil principal instala, remove, liga/desliga ou reordena. Os outros usam e veem "gerenciados por {nome do principal}" | `core/store/household.rs` `may_change_addons`; `shell/state.rs` `check_family_lock`; `shell/commands/addons.rs` `addons_editable` |
@@ -144,7 +144,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 
 | ID | Regra | Onde |
 |---|---|---|
-| R-SYNC-1 | Sync é **opcional, grátis e local primeiro**: o app funciona inteiro sem conta; com conta, sincroniza logo depois de abrir e a cada 2 min, só em primeiro plano | `shell/lib.rs` (laço de sync); ADR 0003 |
+| R-SYNC-1 | Sync é **opcional, grátis e local primeiro**: o app funciona inteiro sem conta; com conta, sincroniza logo depois de abrir e a cada 2 min, só em primeiro plano | `shell/lib.rs` `spawn_sync_loop`; ADR 0003 |
 | R-SYNC-2 | Criar conta manda um **código por e-mail**; a conta só existe depois do código digitado | `shell/commands/sync.rs` `sync_sign_up`, `sync_confirm_sign_up` |
 | R-SYNC-3 | Conflito: **a escrita mais recente vence, por registro inteiro** (`updated_at`), nunca por campo. Empate: a exclusão vence; senão, se este aparelho ainda tem a mudança a enviar, fica a dele, e se não, a do servidor. Uma mudança local é sempre datada depois da versão que substitui, para um relógio atrasado não perder | `core/sync/apply.rs`; `core/store/mod.rs` `stamp`; ADR 0003 |
 | R-SYNC-4 | Exclusões viajam como marcas de exclusão e são guardadas por **pelo menos 180 dias**, aqui e no servidor | `core/sync/mod.rs` `TOMBSTONE_DAYS` |
