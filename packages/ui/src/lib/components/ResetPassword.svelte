@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from "$lib/api";
   import { errorText, t } from "$lib/i18n/index.svelte";
+  import { holdUpdatesWhileOpen } from "$lib/updater.svelte";
 
   /**
    * "Forgot password": a one-time code arrives by email and is typed here, so the whole
@@ -17,17 +18,10 @@
   let password = $state("");
   let busy = $state(false);
   let error = $state<string | null>(null);
-
-  // The person goes to their email for the code: an update must not restart the app under this
-  // screen meanwhile (Android). Renewed while it stays open; on leaving, the hold runs out by
-  // itself instead of being lifted, which would also lift one a link just set.
-  $effect(() => {
-    const renew = () => api.holdUpdates(15 * 60 * 1000);
-    renew();
-    const timer = setInterval(renew, 10 * 60 * 1000);
-    return () => clearInterval(timer);
-  });
   let note = $state<string | null>(null);
+
+  // The person goes to their email for the code: no update restarts the app under this screen.
+  $effect(() => holdUpdatesWhileOpen());
 
   async function send(e?: SubmitEvent) {
     e?.preventDefault();

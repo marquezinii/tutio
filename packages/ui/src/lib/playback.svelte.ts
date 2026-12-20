@@ -142,17 +142,18 @@ export function formatTime(secs: number | null | undefined): string {
   return h > 0 ? `${h}:${m.toString().padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
-const KNOWN_TYPES = ["movie", "series", "channel", "tv"] as const;
+/** The kinds of content the app has its own words for (`type.<kind>` and `type.<kind>.one`). */
+const KNOWN_TYPES = new Set(["movie", "series", "channel", "tv"]);
 
 /** An add-on's own type ("anime", "podcasts") as a label: "Anime". */
 const capitalized = (type: string) => type.charAt(0).toLocaleUpperCase() + type.slice(1);
 
 /** Plural label for a content type ("Movies"); unknown addon types show as they come, capitalized. */
 export function typeLabel(type: string): string {
-  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}` as MessageKey) : capitalized(type);
+  return KNOWN_TYPES.has(type) ? t(`type.${type}` as MessageKey) : capitalized(type);
 }
 
 /** Singular label for a content type ("Movie"). */
 export function typeLabelOne(type: string): string {
-  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}.one` as MessageKey) : capitalized(type);
+  return KNOWN_TYPES.has(type) ? t(`type.${type}.one` as MessageKey) : capitalized(type);
 }

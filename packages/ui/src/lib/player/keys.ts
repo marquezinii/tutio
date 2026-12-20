@@ -77,7 +77,6 @@ export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | nul
     case "F":
       return { kind: "fullscreen" };
     case "Escape":
-      if (ctx.menuOpen) return { kind: "closeMenu" };
       return ctx.fullscreen ? { kind: "fullscreen" } : { kind: "back" };
   }
   return null;

@@ -8,6 +8,12 @@ const isYoutubeId = (id: string | null | undefined): id is string => !!id && /^[
 
 const watchPage = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 
+/** A trailer's plain https link to a video file, if it has one. */
+function httpsLink(s: Stream): string | null {
+  const link = s.externalUrl ?? s.url;
+  return link && /^https:\/\//i.test(link) ? link : null;
+}
+
 /**
  * Where a title's trailer opens: the first YouTube id as a YouTube page, else the first https
  * link. Anything else (magnets, plain http, odd ids) is skipped, since it opens outside Tutio.
@@ -15,8 +21,8 @@ const watchPage = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 export function trailerLink(streams: Stream[] | undefined): string | null {
   for (const s of streams ?? []) {
     if (isYoutubeId(s.ytId)) return watchPage(s.ytId);
-    const link = s.externalUrl ?? s.url;
-    if (link && /^https:\/\//i.test(link)) return link;
+    const link = httpsLink(s);
+    if (link) return link;
   }
   return null;
 }
@@ -37,11 +43,12 @@ export function trailerList(fromTmdb: Trailers | null | undefined, streams: Stre
   };
   for (const id of fromTmdb?.local ?? []) if (isYoutubeId(id)) add({ youtube: id });
   for (const s of streams ?? []) {
-    if (isYoutubeId(s.ytId)) add({ youtube: s.ytId });
-    else {
-      const link = s.externalUrl ?? s.url;
-      if (link && /^https:\/\//i.test(link)) add({ link });
+    if (isYoutubeId(s.ytId)) {
+      add({ youtube: s.ytId });
+      continue;
     }
+    const link = httpsLink(s);
+    if (link) add({ link });
   }
   for (const id of fromTmdb?.other ?? []) if (isYoutubeId(id)) add({ youtube: id });
   return list;

@@ -3,6 +3,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "$lib/api";
+  import { exploreKey, typeRank } from "$lib/catalogs";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import { genreLabel } from "$lib/genres";
   import { locale, t, tn } from "$lib/i18n/index.svelte";
@@ -25,16 +26,10 @@
   // count matches the add-on's own): the next page's `skip`.
   let offset = 0;
 
-  const keyOf = (c: DiscoverCatalog) => `${c.transportUrl}|${c.id}`;
-  const types = $derived([...new Set((catalogs ?? []).map((c) => c.type))].sort((a, b) => rank(a) - rank(b)));
+  const types = $derived([...new Set((catalogs ?? []).map((c) => c.type))].sort((a, b) => typeRank(a) - typeRank(b)));
   const forType = $derived((catalogs ?? []).filter((c) => c.type === choice.type));
-  const current = $derived(forType.find((c) => keyOf(c) === choice.catalog) ?? forType[0]);
+  const current = $derived(forType.find((c) => exploreKey(c) === choice.catalog) ?? forType[0]);
   const multiAddon = $derived(new Set(forType.map((c) => c.transportUrl)).size > 1);
-
-  function rank(type: string) {
-    const i = ["movie", "series", "anime", "channel", "tv"].indexOf(type);
-    return i < 0 ? 99 : i;
-  }
 
   // The list of catalogs couldn't be read (not the same as "no add-on installed").
   let listFailed = $state(false);
@@ -157,7 +152,7 @@
     choice = { type, catalog: "", genre: "" };
   }
   function pickCatalog(c: DiscoverCatalog) {
-    choice = { ...choice, catalog: keyOf(c), genre: c.genres.includes(choice.genre) ? choice.genre : "" };
+    choice = { ...choice, catalog: exploreKey(c), genre: c.genres.includes(choice.genre) ? choice.genre : "" };
   }
   function pickGenre(g: string) {
     choice = { ...choice, genre: g };
@@ -196,7 +191,7 @@
   {:else}
     {#if forType.length > 1}
       <div class="sorts" role="group" aria-label={t("discover.list")}>
-        {#each forType as c, i (`${keyOf(c)}:${i}`)}
+        {#each forType as c, i (`${exploreKey(c)}:${i}`)}
           <button aria-pressed={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
             {c.name}{#if multiAddon}<small>{c.addonName}</small>{/if}
           </button>
