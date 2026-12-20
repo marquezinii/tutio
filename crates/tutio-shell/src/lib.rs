@@ -175,6 +175,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::localize::localize,
             commands::localize::localize_available,
             commands::localize::trailers,
+            commands::people::person,
             commands::profiles::profiles_list,
             commands::profiles::profile_create,
             commands::profiles::profile_update,

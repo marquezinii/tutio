@@ -20,6 +20,7 @@ import type {
   Trailers,
   Meta,
   MetaPreview,
+  Person,
   PlaybackInfo,
   Profile,
   Progress,
@@ -129,6 +130,7 @@ export type Commands = {
   localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
   localize_available: Cmd<None, boolean>;
   trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;
+  person: Cmd<{ name: string; title: LocalizeItem; locale: string }, Person | null>;
   profiles_list: Cmd<None, { profiles: Profile[]; active: number }>;
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
@@ -208,6 +210,7 @@ const names: { [K in CommandName]: true } = {
   localize: true,
   localize_available: true,
   trailers: true,
+  person: true,
   profiles_list: true,
   profile_create: true,
   profile_update: true,

@@ -160,6 +160,35 @@ const handlers: Handlers = {
   localize_available: () => true,
   // No TMDB token in the preview: the add-on's own trailers.
   trailers: () => null,
+  // A stand-in person: the preview's filmography is Cinemeta's most popular titles.
+  person: async ({ name }) => {
+    const top = await Promise.all(
+      (["movie", "series"] as const).map((type) =>
+        get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top.json`).catch(() => ({ metas: [] })),
+      ),
+    );
+    const credits = top.flatMap((r) =>
+      r.metas.slice(0, 6).map((m, i) => ({
+        id: m.id,
+        kind: m.type,
+        tmdbId: 1000 + i,
+        name: m.name,
+        poster: m.poster ?? null,
+        year: m.releaseInfo?.slice(0, 4) ?? null,
+      })),
+    );
+    return {
+      id: 1,
+      name,
+      photo: null,
+      bio: `${name} is an actor and director. This biography stands in for TMDB's in the browser preview, which has no TMDB token.`,
+      department: "Acting",
+      birthday: "1970-05-04",
+      deathday: null,
+      placeOfBirth: "Lisbon, Portugal",
+      credits,
+    };
+  },
   open_link: ({ url }) => {
     window.open(url, "_blank", "noopener");
   },

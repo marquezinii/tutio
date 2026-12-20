@@ -7,6 +7,7 @@ pub mod browse;
 pub mod calendar;
 pub mod library;
 pub mod localize;
+pub mod people;
 pub mod playback;
 pub mod profiles;
 pub mod settings;

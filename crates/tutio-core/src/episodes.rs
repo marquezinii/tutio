@@ -1,6 +1,6 @@
 //! The episodes of the series a profile follows (in its library or in Continue watching): the
-//! calendar of the ones just out and coming up (R-LIB-8), and which series have a new one
-//! (R-LIB-9).
+//! calendar of the ones just out and coming up (R-DESC-1), and which series have a new one
+//! (R-DESC-2).
 //!
 //! Dates are the add-on's (each video's `released` in the title's meta); nothing here asks the
 //! network or the database.

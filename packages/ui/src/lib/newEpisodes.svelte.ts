@@ -1,4 +1,4 @@
-// Which followed series have a new episode (R-LIB-9): their cards carry a small mark. The rule
+// Which followed series have a new episode (R-DESC-2): their cards carry a small mark. The rule
 // is the core's (`episodes::has_new_episode`); the answer comes with the calendar, which reads
 // the title pages from the cache (asking the add-ons again only past 12 hours).
 //

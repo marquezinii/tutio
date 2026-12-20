@@ -1,4 +1,4 @@
-//! The calendar of the followed series' episodes (R-LIB-8): the core picks the episodes, this
+//! The calendar of the followed series' episodes (R-DESC-1): the core picks the episodes, this
 //! reads the title pages they come from.
 
 use futures::StreamExt;

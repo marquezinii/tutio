@@ -607,4 +607,17 @@ export default {
 
   // new episode mark on the followed series' cards (lib/newEpisodes.svelte.ts)
   "badge.newEpisode": "Episódio novo",
+
+  // a person's page: cast and directors (routes/person)
+  "person.filmography": "Filmes e séries",
+  "person.acting": "Atuação",
+  "person.directing": "Direção",
+  "person.writing": "Roteiro",
+  "person.born": "Nasceu em {date}",
+  "person.bornIn": "Nasceu em {date}, em {place}",
+  "person.died": "Morreu em {date}",
+  "person.more": "Ler mais",
+  "person.less": "Mostrar menos",
+  "person.notFound": "Não deu para achar informações sobre {name} agora.",
+  "person.noTitles": "Nenhum dos filmes ou séries dessa pessoa pode ser aberto aqui ainda.",
 } satisfies Messages;

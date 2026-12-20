@@ -323,6 +323,341 @@ pub fn pick_trailers(list: &[VideoItem], lang: Option<&Lang>) -> Trailers {
     }
 }
 
+// ---- people (cast and directors) -------------------------------------------------------------
+
+/// Photos on a person's page.
+const PHOTO: &str = "https://image.tmdb.org/t/p/w342";
+/// Titles kept from a person's filmography: each costs a lookup of its IMDb id the first time.
+pub const MAX_CREDITS: usize = 24;
+/// TMDB genres that are people appearing as themselves: news, reality and talk shows.
+const NOT_A_ROLE: [u32; 3] = [10763, 10764, 10767];
+
+/// A name as compared across add-ons and TMDB: lower case, without accents, spaces or
+/// punctuation ("J.J. Abrams" and "J. J. Abrams" are the same person).
+pub fn same_name_key(name: &str) -> String {
+    name.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
+            'ç' | 'ć' | 'č' => 'c',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' => 'e',
+            'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ı' => 'i',
+            'ñ' | 'ń' | 'ň' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ś' | 'š' | 'ş' => 's',
+            'ź' | 'ż' | 'ž' => 'z',
+            'ł' => 'l',
+            'ř' => 'r',
+            'ď' => 'd',
+            'ť' => 't',
+            c => c,
+        })
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+/// Someone credited on a title (`credits`, `aggregate_credits`) or found by name.
+#[derive(Debug, Deserialize)]
+struct Credited {
+    id: u64,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    original_name: Option<String>,
+}
+
+/// A title's cast and crew, as far as finding a person by name needs.
+#[derive(Debug, Default, Deserialize)]
+pub struct Credits {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    cast: Vec<Credited>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    crew: Vec<Credited>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PeopleFound {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    results: Vec<Credited>,
+}
+
+fn named<'a>(people: impl IntoIterator<Item = &'a Credited>, name: &str) -> Option<u64> {
+    let key = same_name_key(name);
+    if key.is_empty() {
+        return None;
+    }
+    people.into_iter().find_map(|p| {
+        [&p.name, &p.original_name]
+            .into_iter()
+            .flatten()
+            .any(|n| same_name_key(n) == key)
+            .then_some(p.id)
+    })
+}
+
+/// TMDB's id for the person called `name` on a title: the cast first, then the crew.
+pub fn find_person(credits: &Credits, name: &str) -> Option<u64> {
+    named(credits.cast.iter().chain(&credits.crew), name)
+}
+
+/// A person's page as TMDB answers it (`/person/{id}` with its credits and translations).
+#[derive(Debug, Default, Deserialize)]
+pub struct PersonDetails {
+    #[serde(default, deserialize_with = "or_default")]
+    pub id: u64,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub biography: Option<String>,
+    #[serde(default)]
+    pub profile_path: Option<String>,
+    #[serde(default)]
+    pub known_for_department: Option<String>,
+    #[serde(default)]
+    pub birthday: Option<String>,
+    #[serde(default)]
+    pub deathday: Option<String>,
+    #[serde(default)]
+    pub place_of_birth: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub translations: PersonTranslations,
+    #[serde(default, deserialize_with = "or_default")]
+    pub combined_credits: CombinedCredits,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct PersonTranslations {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub translations: Vec<PersonTranslation>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct PersonTranslation {
+    #[serde(default)]
+    pub iso_639_1: Option<String>,
+    #[serde(default)]
+    pub iso_3166_1: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub data: PersonText,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct PersonText {
+    #[serde(default)]
+    pub biography: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct CombinedCredits {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub cast: Vec<CreditItem>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub crew: Vec<CreditItem>,
+}
+
+/// One title in a person's filmography.
+#[derive(Debug, Default, Deserialize)]
+pub struct CreditItem {
+    pub id: u64,
+    #[serde(default)]
+    pub media_type: Option<String>,
+    /// Movies.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Series.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub first_air_date: Option<String>,
+    #[serde(default)]
+    pub character: Option<String>,
+    #[serde(default)]
+    pub job: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub vote_count: u64,
+    #[serde(default, deserialize_with = "or_default")]
+    pub popularity: f64,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub genre_ids: Vec<u32>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub adult: bool,
+}
+
+/// A person's page in the app: who they are and the titles they are known for, each known by
+/// the IMDb id the add-ons use (a title without one is left out, never given a made-up id).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub id: u64,
+    pub name: String,
+    pub photo: Option<String>,
+    /// In the app's language when TMDB has it, else in English: there is no add-on text to
+    /// fall back to.
+    pub bio: Option<String>,
+    /// TMDB's `known_for_department` (`Acting`, `Directing`…).
+    pub department: Option<String>,
+    pub birthday: Option<String>,
+    pub deathday: Option<String>,
+    pub place_of_birth: Option<String>,
+    pub credits: Vec<PersonCredit>,
+}
+
+/// One title of a person's filmography.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonCredit {
+    /// The IMDb id (`tt…`), the one the add-ons know.
+    pub id: String,
+    /// `movie` or `series`, as the add-ons say.
+    pub kind: String,
+    pub tmdb_id: u64,
+    pub name: String,
+    pub poster: Option<String>,
+    pub year: Option<String>,
+}
+
+/// A filmography title before its IMDb id is known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreditCandidate {
+    /// TMDB's `movie` or `tv`.
+    pub media: &'static str,
+    pub tmdb_id: u64,
+    pub name: String,
+    pub poster: Option<String>,
+    pub year: Option<String>,
+}
+
+impl CreditCandidate {
+    pub fn with_imdb(self, imdb: String) -> PersonCredit {
+        PersonCredit {
+            id: imdb,
+            kind: if self.media == "tv" {
+                "series"
+            } else {
+                "movie"
+            }
+            .to_owned(),
+            tmdb_id: self.tmdb_id,
+            name: self.name,
+            poster: self.poster,
+            year: self.year,
+        }
+    }
+}
+
+/// An IMDb id as IMDb writes them: anything else is no id.
+pub fn imdb_id(s: Option<&str>) -> Option<String> {
+    let s = s?.trim();
+    (s.len() > 2 && s.starts_with("tt") && s[2..].bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.to_owned())
+}
+
+/// Playing themselves (a talk show guest, a documentary's interviewee) isn't a role.
+fn as_themselves(character: Option<&str>) -> bool {
+    let c = character.unwrap_or("").trim().to_lowercase();
+    ["self", "himself", "herself", "themselves"]
+        .iter()
+        .any(|w| c == *w || c.starts_with(&format!("{w} ")) || c.starts_with(&format!("{w},")))
+}
+
+/// What a person's page shows: the person, and the titles to look up (their roles and the
+/// titles they directed or created, best known first, at most [`MAX_CREDITS`]). `lang`: the
+/// app's language when it isn't English and titles are shown in it.
+pub fn pick_person(details: &PersonDetails, lang: Option<&Lang>) -> (Person, Vec<CreditCandidate>) {
+    let local_bio = lang.and_then(|lang| {
+        let t = &details.translations.translations;
+        t.iter()
+            .filter_map(|t| {
+                let fit = lang.fit(t.iso_639_1.as_deref(), t.iso_3166_1.as_deref())?;
+                Some((fit, clean(t.data.biography.as_deref())?))
+            })
+            .fold(None::<(u8, String)>, |best, (fit, text)| match best {
+                Some((b, _)) if b >= fit => best,
+                _ => Some((fit, text)),
+            })
+            .map(|(_, text)| text)
+    });
+    let person = Person {
+        id: details.id,
+        name: clean(details.name.as_deref()).unwrap_or_default(),
+        photo: details
+            .profile_path
+            .as_deref()
+            .filter(|p| p.starts_with('/'))
+            .map(|p| format!("{PHOTO}{p}")),
+        bio: local_bio.or_else(|| clean(details.biography.as_deref())),
+        department: clean(details.known_for_department.as_deref()),
+        birthday: clean(details.birthday.as_deref()),
+        deathday: clean(details.deathday.as_deref()),
+        place_of_birth: clean(details.place_of_birth.as_deref()),
+        credits: Vec::new(),
+    };
+    let roles = details
+        .combined_credits
+        .cast
+        .iter()
+        .filter(|c| !as_themselves(c.character.as_deref()));
+    let made = details
+        .combined_credits
+        .crew
+        .iter()
+        .filter(|c| matches!(c.job.as_deref(), Some("Director" | "Creator")));
+    let mut seen = std::collections::HashSet::new();
+    let mut found: Vec<(&CreditItem, CreditCandidate)> = roles
+        .chain(made)
+        .filter(|c| !c.adult && !c.genre_ids.iter().any(|g| NOT_A_ROLE.contains(g)))
+        .filter_map(|c| {
+            let media = match c.media_type.as_deref()? {
+                "movie" => "movie",
+                "tv" => "tv",
+                _ => return None,
+            };
+            seen.insert((media, c.id)).then_some(())?;
+            let year = c
+                .release_date
+                .as_deref()
+                .or(c.first_air_date.as_deref())
+                .and_then(|d| d.get(..4))
+                .filter(|y| y.bytes().all(|b| b.is_ascii_digit()))
+                .map(str::to_owned);
+            Some((
+                c,
+                CreditCandidate {
+                    media,
+                    tmdb_id: c.id,
+                    name: clean(c.title.as_deref().or(c.name.as_deref()))?,
+                    poster: c
+                        .poster_path
+                        .as_deref()
+                        .filter(|p| p.starts_with('/'))
+                        .map(|p| format!("{POSTER}{p}")),
+                    year,
+                },
+            ))
+        })
+        .collect();
+    // Best known first: most votes, then popularity; equal ones keep TMDB's order.
+    found.sort_by(|(a, _), (b, _)| {
+        b.vote_count.cmp(&a.vote_count).then(
+            b.popularity
+                .partial_cmp(&a.popularity)
+                .unwrap_or(std::cmp::Ordering::Equal),
+        )
+    });
+    let list = found
+        .into_iter()
+        .take(MAX_CREDITS)
+        .map(|(_, c)| c)
+        .collect();
+    (person, list)
+}
+
 // ---- client ---------------------------------------------------------------------------------
 
 /// A TMDB API client. The token is either the "API Read Access Token" (sent as a bearer
@@ -450,6 +785,60 @@ impl Tmdb {
             )
             .await?;
         Ok(pick_trailers(&videos.results, lang))
+    }
+
+    /// Who is credited on a title (TMDB's `movie` or `series` id): `aggregate_credits` for a
+    /// series, so every season's cast is there.
+    pub async fn credits(&self, kind: &str, id: u64) -> Result<Credits> {
+        match media(kind) {
+            Some("movie") => self.get(&format!("/movie/{id}/credits"), &[]).await,
+            Some(_) => self.get(&format!("/tv/{id}/aggregate_credits"), &[]).await,
+            None => Ok(Credits::default()),
+        }
+    }
+
+    /// TMDB's id for someone called `name`, when the title's credits don't have them: the best
+    /// known person with exactly that name.
+    pub async fn search_person(&self, name: &str) -> Result<Option<u64>> {
+        if same_name_key(name).is_empty() {
+            return Ok(None);
+        }
+        let found: PeopleFound = self
+            .get(
+                "/search/person",
+                &[("query", name.trim()), ("include_adult", "false")],
+            )
+            .await?;
+        Ok(named(&found.results, name))
+    }
+
+    /// A person's page with their filmography and the translations of their biography, in
+    /// English (titles are shown in the app's language card by card, like everywhere else).
+    pub async fn person(&self, id: u64) -> Result<PersonDetails> {
+        self.get(
+            &format!("/person/{id}"),
+            &[
+                ("language", "en-US"),
+                ("append_to_response", "combined_credits,translations"),
+            ],
+        )
+        .await
+    }
+
+    /// The IMDb id of TMDB's `movie` or `tv` title `id`; `None` when TMDB has none.
+    pub async fn imdb_of(&self, media: &str, id: u64) -> Result<Option<String>> {
+        #[derive(Default, Deserialize)]
+        struct External {
+            #[serde(default)]
+            imdb_id: Option<String>,
+        }
+        if !matches!(media, "movie" | "tv") {
+            return Ok(None);
+        }
+        let found: External = self
+            .get(&format!("/{media}/{id}/external_ids"), &[])
+            .await?;
+        Ok(imdb_id(found.imdb_id.as_deref()))
     }
 }
 
@@ -632,6 +1021,125 @@ mod tests {
         );
     }
 
+    /// Names match across add-ons and TMDB whatever the case, accents or initials' dots:
+    /// the cast first, then the crew, by the credited or the original name.
+    #[test]
+    fn a_name_finds_its_person_in_the_credits() {
+        let c: Credits = serde_json::from_value(json!({
+            "cast": [
+                { "id": 1, "name": "Penélope Cruz" },
+                { "id": 2, "name": "Ken Watanabe", "original_name": "渡辺謙" },
+                { "name": "no id" },
+            ],
+            "crew": [{ "id": 3, "name": "J. J. Abrams", "job": "Director" }],
+        }))
+        .unwrap();
+        assert_eq!(find_person(&c, "Penelope Cruz"), Some(1));
+        assert_eq!(find_person(&c, " penélope  CRUZ "), Some(1));
+        assert_eq!(find_person(&c, "渡辺謙"), Some(2));
+        assert_eq!(find_person(&c, "J.J. Abrams"), Some(3));
+        assert_eq!(find_person(&c, "Someone Else"), None);
+        assert_eq!(find_person(&c, " . "), None);
+    }
+
+    fn person_details(v: serde_json::Value) -> PersonDetails {
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// The filmography: roles and what they directed, best known first, without talk shows,
+    /// playing themselves, adult titles, people or duplicates; series become `series`.
+    #[test]
+    fn the_filmography_keeps_roles_and_directing_best_known_first() {
+        let d = person_details(json!({
+            "id": 31, "name": "Tom Hanks", "profile_path": "/th.jpg",
+            "biography": "Thomas Jeffrey Hanks is an actor.", "known_for_department": "Acting",
+            "birthday": "1956-07-09", "place_of_birth": "Concord, California, USA",
+            "combined_credits": {
+                "cast": [
+                    { "id": 13, "media_type": "movie", "title": "Forrest Gump", "poster_path": "/fg.jpg", "release_date": "1994-06-23", "character": "Forrest Gump", "vote_count": 27000 },
+                    { "id": 862, "media_type": "movie", "title": "Toy Story", "release_date": "1995-10-30", "character": "Woody (voice)", "vote_count": 18000 },
+                    { "id": 1, "media_type": "tv", "name": "The Late Show", "genre_ids": [10767], "character": "Guest", "vote_count": 99999 },
+                    { "id": 2, "media_type": "movie", "title": "A Documentary", "character": "Self", "vote_count": 99998 },
+                    { "id": 3, "media_type": "movie", "title": "Adult", "adult": true, "vote_count": 99997 },
+                    { "id": 4, "media_type": "person", "name": "Nobody" },
+                    { "id": 13, "media_type": "movie", "title": "Forrest Gump", "character": "Again", "vote_count": 27000 },
+                    { "id": 4613, "media_type": "tv", "name": "Band of Brothers", "first_air_date": "2001-09-09", "character": "Narrator", "vote_count": 5000 },
+                    "junk",
+                ],
+                "crew": [
+                    { "id": 9591, "media_type": "movie", "title": "That Thing You Do!", "job": "Director", "release_date": "1996-10-04", "vote_count": 900 },
+                    { "id": 13, "media_type": "movie", "title": "Forrest Gump", "job": "Director", "vote_count": 27000 },
+                    { "id": 5, "media_type": "movie", "title": "Produced", "job": "Producer", "vote_count": 99996 },
+                ],
+            },
+        }));
+        let (p, list) = pick_person(&d, None);
+        assert_eq!(p.name, "Tom Hanks");
+        assert_eq!(
+            p.photo.as_deref(),
+            Some("https://image.tmdb.org/t/p/w342/th.jpg")
+        );
+        assert_eq!(p.bio.as_deref(), Some("Thomas Jeffrey Hanks is an actor."));
+        assert_eq!(p.department.as_deref(), Some("Acting"));
+        assert_eq!(p.birthday.as_deref(), Some("1956-07-09"));
+        let names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Forrest Gump",
+                "Toy Story",
+                "Band of Brothers",
+                "That Thing You Do!"
+            ]
+        );
+        assert_eq!(list[0].year.as_deref(), Some("1994"));
+        assert!(
+            list[0]
+                .poster
+                .as_deref()
+                .is_some_and(|p| p.ends_with("/fg.jpg"))
+        );
+        assert_eq!(list[2].media, "tv");
+        let credit = list[2].clone().with_imdb("tt0185906".into());
+        assert_eq!(
+            (credit.kind.as_str(), credit.id.as_str()),
+            ("series", "tt0185906")
+        );
+    }
+
+    /// The biography in the app's language when TMDB has one (Brazil's, never Portugal's),
+    /// else the English one.
+    #[test]
+    fn the_biography_is_in_the_apps_language_or_english() {
+        let d = person_details(json!({
+            "id": 1, "name": "Fernanda Montenegro", "biography": "A Brazilian actress.",
+            "translations": { "translations": [
+                { "iso_639_1": "pt", "iso_3166_1": "PT", "data": { "biography": "Uma atriz (PT)." } },
+                { "iso_639_1": "pt", "iso_3166_1": "BR", "data": { "biography": "Uma atriz brasileira." } },
+                { "iso_639_1": "de", "iso_3166_1": "DE", "data": { "biography": "  " } },
+            ]},
+        }));
+        let bio = |lang: Option<Lang>| pick_person(&d, lang.as_ref()).0.bio;
+        assert_eq!(bio(Some(pt_br())).as_deref(), Some("Uma atriz brasileira."));
+        assert_eq!(
+            bio(Lang::from_locale("de")).as_deref(),
+            Some("A Brazilian actress.")
+        );
+        assert_eq!(bio(None).as_deref(), Some("A Brazilian actress."));
+        assert_eq!(
+            pick_person(&PersonDetails::default(), None).0,
+            Person::default()
+        );
+    }
+
+    #[test]
+    fn imdb_ids_are_checked() {
+        assert_eq!(imdb_id(Some(" tt0109830 ")).as_deref(), Some("tt0109830"));
+        for bad in [None, Some(""), Some("tt"), Some("nm0000158"), Some("tt12a")] {
+            assert_eq!(imdb_id(bad), None, "{bad:?}");
+        }
+    }
+
     mod http {
         use super::*;
         use wiremock::matchers::{header, method, path, query_param};
@@ -722,6 +1230,66 @@ mod tests {
                 .await;
             let tmdb = client(&server, key).await;
             assert_eq!(tmdb.find("series", "tt1").await.unwrap(), Some(5));
+        }
+
+        /// A person: found in a series' credits (every season's), then their page in English
+        /// with credits and translations in one request, then a title's IMDb id.
+        #[tokio::test]
+        async fn a_person_is_found_and_read() {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/tv/1396/aggregate_credits"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "cast": [{ "id": 17419, "name": "Bryan Cranston" }], "crew": []
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/person/17419"))
+                .and(query_param("language", "en-US"))
+                .and(query_param("append_to_response", "combined_credits,translations"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "id": 17419, "name": "Bryan Cranston", "combined_credits": { "cast": [
+                        { "id": 1396, "media_type": "tv", "name": "Breaking Bad", "character": "Walter White" }
+                    ]}
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/tv/1396/external_ids"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({ "imdb_id": "tt0903747" })),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/search/person"))
+                .and(query_param("query", "Aaron Paul"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({ "results": [
+                        { "id": 9, "name": "Aaron Paulson" }, { "id": 84497, "name": "Aaron Paul" }
+                    ]})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            let tmdb = client(&server, "eyJ.token").await;
+            let credits = tmdb.credits("series", 1396).await.unwrap();
+            let id = find_person(&credits, "Bryan Cranston").unwrap();
+            let (p, list) = pick_person(&tmdb.person(id).await.unwrap(), None);
+            assert_eq!(p.name, "Bryan Cranston");
+            assert_eq!(list[0].media, "tv");
+            assert_eq!(
+                tmdb.imdb_of("tv", 1396).await.unwrap().as_deref(),
+                Some("tt0903747")
+            );
+            assert_eq!(tmdb.search_person("Aaron Paul").await.unwrap(), Some(84497));
+            // Nothing asked for what can't have an answer.
+            assert_eq!(tmdb.imdb_of("person", 1).await.unwrap(), None);
+            assert_eq!(tmdb.search_person(" ").await.unwrap(), None);
         }
 
         #[tokio::test]

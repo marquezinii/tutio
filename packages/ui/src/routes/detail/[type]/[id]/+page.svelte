@@ -3,7 +3,7 @@
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
   import { trailerList, type Trailer } from "$lib/trailer";
-  import { HOLD_MS, localized, request } from "$lib/localize.svelte";
+  import { HOLD_MS, canLocalize, localized, request } from "$lib/localize.svelte";
   import {
     FINISHED,
     hasSeasons,
@@ -387,8 +387,23 @@
   const watchLabel = (v: Video) =>
     seasonless ? t("detail.watchEpisodeOnly", { n: v.episode ?? "" }) : t("detail.watchEpisode", { s: v.season ?? 0, e: v.episode ?? 0 });
   const streamInfo = (s: Stream) => s.description ?? s.title ?? s.behaviorHints.filename ?? "";
+  const people = $derived(canLocalize() && ui.localizedArt);
+  const personLink = (name: string, m: Meta) => {
+    const q = new URLSearchParams({ name, type: m.type, id: m.id });
+    if (m.moviedbId) q.set("tmdb", m.moviedbId);
+    return `/person?${q}`;
+  };
   const epDate = (v: Video) => (v.released ? formatDate(v.released, { day: "numeric", month: "short", year: "numeric" }) : "");
 </script>
+
+<!-- Cast and directors open their page when TMDB can be asked (a token in the build and
+     "Titles and posters in your language" on, as for trailers: R-DESC-3); plain names otherwise. -->
+{#snippet names(list: string[])}
+  {#each list as name, i (`${name}:${i}`)}{#if i > 0}, {/if}{#if people && meta}<a
+        class="person"
+        href={personLink(name, meta)}>{name}</a
+      >{:else}{name}{/if}{/each}
+{/snippet}
 
 {#if error}
   <div class="page state">
@@ -478,8 +493,8 @@
         </div>
         {#if meta.cast.length || meta.director.length}
           <dl class="credits">
-            {#if meta.cast.length}<dt>{t("detail.cast")}</dt><dd>{meta.cast.slice(0, 4).join(", ")}</dd>{/if}
-            {#if meta.director.length}<dt>{t("detail.director")}</dt><dd>{meta.director.slice(0, 2).join(", ")}</dd>{/if}
+            {#if meta.cast.length}<dt>{t("detail.cast")}</dt><dd>{@render names(meta.cast.slice(0, 4))}</dd>{/if}
+            {#if meta.director.length}<dt>{t("detail.director")}</dt><dd>{@render names(meta.director.slice(0, 2))}</dd>{/if}
           </dl>
         {/if}
       </div>
@@ -784,6 +799,20 @@
   .credits dd {
     margin: 0;
     color: var(--slate-2);
+  }
+  .credits .person {
+    color: var(--slate-2);
+    text-decoration: underline;
+    text-decoration-color: rgba(245, 245, 245, 0.25);
+    text-underline-offset: 3px;
+    transition:
+      color var(--t-fast),
+      text-decoration-color var(--t-fast);
+  }
+  .credits .person:hover,
+  .credits .person:focus-visible {
+    color: var(--snow);
+    text-decoration-color: currentColor;
   }
 
   /* --- below the fold --- */

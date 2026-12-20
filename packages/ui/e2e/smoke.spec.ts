@@ -38,7 +38,15 @@ async function fixedCinemeta(page: Page, wide = false) {
     if (meta) {
       const found = titles(meta[1]).find((m) => m.id === meta[2]) ?? titles(meta[1])[0];
       // Two trailers: the trailer test has YouTube refuse the first.
-      return json({ meta: { ...found, videos: [], trailerStreams: [{ ytId: "firstTrail1" }, { ytId: "secondTrail" }] } });
+      return json({
+        meta: {
+          ...found,
+          videos: [],
+          trailerStreams: [{ ytId: "firstTrail1" }, { ytId: "secondTrail" }],
+          cast: ["Ann Actor", "Bo Actor"],
+          director: ["Di Rector"],
+        },
+      });
     }
     return json({});
   });
@@ -203,6 +211,19 @@ test("the calendar lists the followed series' episodes by day", async ({ page })
   await page.getByRole("link", { name: /Show 1 S1 E5/ }).click();
   await expect(page).toHaveURL(/\/detail\/series\/tt2000\?video=tt2000%3A1%3A5$/);
   await expect(page.getByRole("heading", { name: "Show 1" }).first()).toBeVisible();
+});
+
+// Cast and directors open a person's page; their titles open title pages.
+test("a name in the cast opens the person's page, and their titles open", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await expect(page.getByRole("link", { name: "Di Rector" })).toBeVisible();
+  await page.getByRole("link", { name: "Ann Actor" }).click();
+  await expect(page.getByRole("heading", { name: "Ann Actor", level: 1 })).toBeVisible();
+  const titles = page.getByRole("region", { name: "Movies and series" });
+  await expect(titles.locator("a.card")).not.toHaveCount(0);
+  await titles.locator('a.card[href*="/series/"]').first().click();
+  await expect(page).toHaveURL(/\/detail\/series\/tt200\d$/);
 });
 
 test("settings change the subtitle size", async ({ page }) => {

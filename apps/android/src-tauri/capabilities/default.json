@@ -34,6 +34,7 @@
     "allow-localize",
     "allow-localize-available",
     "allow-trailers",
+    "allow-person",
     "allow-meta",
     "allow-open-link",
     "allow-play",

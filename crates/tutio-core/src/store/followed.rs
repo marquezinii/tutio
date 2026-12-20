@@ -1,4 +1,4 @@
-//! The series a profile follows: the ones in its library or in Continue watching (R-LIB-8).
+//! The series a profile follows: the ones in its library or in Continue watching (R-DESC-1).
 
 use std::collections::{BTreeMap, HashSet};
 

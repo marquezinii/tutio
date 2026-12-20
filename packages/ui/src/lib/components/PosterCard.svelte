@@ -130,7 +130,7 @@
     color: var(--slate-2);
     background: linear-gradient(160deg, var(--ink-4), var(--ink-2));
   }
-  /* A followed series has an episode out since it was last watched (R-LIB-9). Inside the
+  /* A followed series has an episode out since it was last watched (R-DESC-2). Inside the
      link, so it is part of what a screen reader announces; it never moves. */
   .new-ep {
     position: absolute;

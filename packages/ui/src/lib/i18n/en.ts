@@ -616,6 +616,19 @@ export const en = {
 
   // new episode mark on the followed series' cards (lib/newEpisodes.svelte.ts)
   "badge.newEpisode": "New episode",
+
+  // a person's page: cast and directors (routes/person)
+  "person.filmography": "Movies and series",
+  "person.acting": "Acting",
+  "person.directing": "Directing",
+  "person.writing": "Writing",
+  "person.born": "Born {date}",
+  "person.bornIn": "Born {date} in {place}",
+  "person.died": "Died {date}",
+  "person.more": "Read more",
+  "person.less": "Show less",
+  "person.notFound": "Couldn't find details about {name} right now.",
+  "person.noTitles": "None of their movies or series can be opened here yet.",
 } as const;
 
 export type MessageKey = keyof typeof en;

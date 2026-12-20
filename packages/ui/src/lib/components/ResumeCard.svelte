@@ -68,7 +68,7 @@
 </div>
 
 <style>
-  /* A new episode is out since it was last watched (R-LIB-9): part of the link's name. */
+  /* A new episode is out since it was last watched (R-DESC-2): part of the link's name. */
   .new-ep {
     position: absolute;
     top: 8px;
