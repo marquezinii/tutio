@@ -7,9 +7,11 @@ release is published; each GitHub release also lists every commit.
 
 ### Updates
 - Tutio now updates itself silently in the background: no cards or pop-ups about a new
-  version where it can install by itself. On Windows the new version installs when you close the app; on Android it installs
-  while Tutio is in the background and you aren't watching anything, including after you
-  close it by swiping it away from recent apps.
+  version where it can install by itself. On Windows the new version installs when you close
+  the app; on Android it installs while Tutio is in the background and you aren't watching
+  anything, including after you close it by swiping it away from recent apps.
+- Android: updates are looked up at tutio.online and on GitHub, and the newer of the two wins,
+  so neither being down stops an update.
 - Android: an update no longer restarts Tutio while you're away on something Tutio sent you to
   (a link, the backup file picker, your email for a sign-up code, Android's install
   permission), nor a second after you come back and leave again.
@@ -66,6 +68,21 @@ release is published; each GitHub release also lists every commit.
 - While a series plays, an Episodes button in the player lists its seasons and episodes, so
   you can go back one or skip ahead without leaving the video. The episode playing is marked,
   the ones you've seen have a check, and one you had started picks up where you left it.
+- The player's controls are quieter: icons that show their name on hover, audio and subtitles
+  in one panel, and the volume opening out of the speaker. Until the picture starts, the
+  title's artwork stands in with what is happening and a way to choose another source. A click
+  outside an open menu only closes it instead of pausing the film.
+- Automatic mode picks better sources: it never plays a link labelled as another episode when
+  one for this episode exists, prefers copies your debrid service already has, prefers your
+  language (and the original over a dub in a third language), keeps the next episode on the
+  release the last one played from, and ranks down formats your phone plays badly.
+- Debrid add-ons that take a while to check their cache (Comet, MediaFusion, AIOStreams) now
+  get 20 seconds to answer instead of 8, and an answer that arrives late is kept for the next
+  try instead of being lost.
+- A debrid service's few-seconds "downloading…" clip no longer counts as the film: Tutio tries
+  the next source, and the clip's position never replaces where you had stopped. A torrent with
+  no peers at all is skipped after 15 seconds instead of a minute, and when a full round of
+  sources fails, automatic mode tries once more with the ones it hadn't.
 - Android: you can watch during a phone or WhatsApp call. A ringing call pauses the film (it
   resumes if you decline); during the call, press play and it plays with sound, through the
   call's speaker or headset. Use headphones so the other person doesn't hear the film.
@@ -98,7 +115,7 @@ release is published; each GitHub release also lists every commit.
 ### Look and feel
 - Home: "Top 10 movies" and "Top 10 series" rows with big rank numbers, and a row with the
   titles in your library. Both can be turned off in Settings › Home screen.
-- Title pages: a Trailer button (opens on YouTube) and a "More like this" row.
+- Title pages: a "More like this" row.
 - Search: popular titles show while the search box is empty.
 - Hovering a poster on the computer shows its rating and year.
 - Titles, synopses, posters and logos in the app's language when an official version exists
@@ -129,6 +146,12 @@ release is published; each GitHub release also lists every commit.
 - A self-hosted sync server must use https (http only on your local network), and Tutio never
   signs in to the official server while showing yours.
 - Posters and backgrounds served over plain http show again.
+- tutio.online counts how many times a day the installed apps check for updates, per platform
+  (Windows or Android) and nothing else: no address, device or account.
+
+### Settings
+- Settings › About has "Report by email", for people without a GitHub account. The message
+  carries only Tutio's version and your system's name and version.
 
 ### Fixes
 - A tap that fails no longer pretends it worked: removing a title from Continue watching, the
@@ -163,4 +186,6 @@ release is published; each GitHub release also lists every commit.
   list follows the add-ons you have.
 - Android: an update that was set aside says why again later (a phone too old for it, a copy
   signed differently), instead of "not the announced version".
+- With a player menu open (audio and subtitles, speed, episodes), the keyboard works the menu
+  only: a digit no longer jumps the film, nor M mutes it.
 - Many smaller fixes to accessibility, translations and Android layouts.
