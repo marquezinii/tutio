@@ -92,9 +92,10 @@ export function mockCommand(args: string[]) {
   else if (cmd === "cycle" && a === "mute") mockSet("mute", String(!state.muted));
   else if (cmd === "seek") {
     const n = Number(a);
-    state.time =
-      b === "relative" ? state.time + n : b === "absolute-percent" ? (LENGTH * n) / 100 : n;
-    state.time = Math.min(LENGTH, Math.max(0, state.time));
+    let to = n;
+    if (b === "relative") to = state.time + n;
+    else if (b === "absolute-percent") to = (LENGTH * n) / 100;
+    state.time = Math.min(LENGTH, Math.max(0, to));
     prop("time-pos", state.time);
     reportEnd();
   }

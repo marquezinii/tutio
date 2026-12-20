@@ -499,6 +499,7 @@ export default {
   "settings.sourceCode": "Code source",
   "settings.reportBug": "Signaler sur GitHub",
   "settings.reportByEmail": "Signaler par e-mail",
+  "settings.support": "Soutenir Tutio",
   "feedback.subject": "Un problème avec Tutio",
   "feedback.body": "Que s'est-il passé ?\n\n\nQu'attendiez-vous ?\n\n\n---\nTutio {version} · {platform} · {os}",
   "settings.whatsNew": "Nouveautés",

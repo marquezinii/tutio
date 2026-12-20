@@ -157,6 +157,8 @@ release is published; each GitHub release also lists every commit.
 ### Settings
 - Settings › About has "Report by email", for people without a GitHub account. The message
   carries only Tutio's version and your system's name and version.
+- Settings › About has "Support Tutio", for anyone who wants to chip in. Tutio stays free:
+  supporters only ever get cosmetic extras.
 
 ### Fixes
 - A tap that fails no longer pretends it worked: removing a title from Continue watching, the
@@ -194,3 +196,14 @@ release is published; each GitHub release also lists every commit.
 - With a player menu open (audio and subtitles, speed, episodes), the keyboard works the menu
   only: a digit no longer jumps the film, nor M mutes it.
 - Many smaller fixes to accessibility, translations and Android layouts.
+- Hiding the "Popular" list in Settings › Home screen now hides its genre rows too (Action,
+  Comedy and the rest are that same list by genre). "New" rows keep their own switch.
+- Picking a source automatically no longer takes a film for a low-quality copy when its add-on
+  sends no file size: the size written in the source's label counts instead.
+- An add-on that another app saved to your account with its address written another way is
+  kept as one add-on on the account once Tutio installs it, so removing it later removes it
+  for good instead of bringing it back on a new device.
+- Settings: an audio or subtitle language saved by an older version no longer shows twice in
+  the list.
+- A torrent that couldn't be opened because the previous one was still closing no longer keeps
+  downloading in the background.

@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import type { Candidate, Stream } from "../types";
+import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "./attempt";
+
+const stream = (over: Partial<Stream> = {}): Stream => ({ sources: [], subtitles: [], behaviorHints: { notWebReady: false }, ...over });
+const candidate = (over: Partial<Candidate> = {}): Candidate => ({ stream: stream(), addonUrl: "https://a/manifest.json", addonName: "Add-on", score: 0, resolution: 0, ...over });
+
+describe("candidateLabel", () => {
+  it("the_addon_and_the_resolution_automatic_mode_read", () => {
+    expect(candidateLabel(candidate({ resolution: 1080 }))).toBe("Add-on · 1080p");
+    expect(candidateLabel(candidate({ resolution: 2160 }))).toBe("Add-on · 4K");
+    // The resolution read from the source wins over what its own label says.
+    expect(candidateLabel(candidate({ resolution: 720, stream: stream({ name: "Add-on\n4K HDR" }) }))).toBe("Add-on · 720p");
+  });
+
+  it("without_a_resolution_the_rest_of_the_sources_own_label", () => {
+    expect(candidateLabel(candidate({ stream: stream({ name: "Other\n 720p \nHDR" }) }))).toBe("Add-on · 720p HDR");
+    expect(candidateLabel(candidate())).toBe("Add-on");
+  });
+
+  it("a_resumed_source_has_no_addon_name_and_falls_back_to_its_label", () => {
+    expect(candidateLabel(candidate({ addonName: "", stream: stream({ name: " Torrentio \n1080p" }) }))).toBe("Torrentio · 1080p");
+    expect(candidateLabel(candidate({ addonName: "", stream: stream({ name: "Torrentio" }) }))).toBe("Torrentio");
+    expect(candidateLabel(candidate({ addonName: "" }))).toBe("");
+  });
+});
+
+describe("isPlaylist", () => {
+  it("hls_and_dash_addresses_with_or_without_a_query", () => {
+    expect(isPlaylist("https://x/live/index.m3u8")).toBe(true);
+    expect(isPlaylist("https://x/a.M3U8?token=1")).toBe(true);
+    expect(isPlaylist("https://x/manifest.mpd#t=3")).toBe(true);
+  });
+
+  it("files_are_not_playlists", () => {
+    expect(isPlaylist("https://x/film.mkv")).toBe(false);
+    expect(isPlaylist("https://x/m3u8/film.mp4")).toBe(false);
+    expect(isPlaylist("https://x/a.m3u8x")).toBe(false);
+    expect(isPlaylist("")).toBe(false);
+  });
+});
+
+describe("pastClip", () => {
+  it("no_file_is_too_short_when_there_is_no_limit", () => {
+    expect(pastClip(0, 0, null)).toBe(true);
+    expect(pastClip(0, 12, null)).toBe(true);
+  });
+
+  it("a_known_length_decides_at_once", () => {
+    expect(pastClip(120, 119, 500)).toBe(false);
+    expect(pastClip(120, 120, null)).toBe(true);
+    expect(pastClip(60, 5400, null)).toBe(true);
+  });
+
+  it("a_source_that_never_says_its_length_has_to_outlast_a_clip", () => {
+    // The picture came but the position hasn't moved yet.
+    expect(pastClip(60, 0, null)).toBe(false);
+    expect(pastClip(60, 0, 59.9)).toBe(false);
+    expect(pastClip(60, 0, 60)).toBe(true);
+    expect(pastClip(120, 0, 60)).toBe(false);
+  });
+});
+
+describe("liveStats", () => {
+  it("peers_and_speed_of_the_live_torrent", () => {
+    const stats = { live: { snapshot: { peer_stats: { live: 7 } }, download_speed: { human_readable: "2.1 MiB/s" } } };
+    expect(liveStats(stats)).toEqual({ peers: 7, speed: "2.1 MiB/s" });
+    expect(liveStats({ live: { snapshot: { peer_stats: { live: 0 } } } })).toEqual({ peers: 0, speed: "" });
+  });
+
+  it("no_peer_count_until_the_engine_has_one", () => {
+    expect(liveStats({ live: {} })).toEqual({ peers: undefined, speed: "" });
+    expect(liveStats({ live: { download_speed: { human_readable: "0 B/s" } } })).toEqual({ peers: undefined, speed: "0 B/s" });
+  });
+
+  it("nothing_when_no_torrent_is_live", () => {
+    expect(liveStats(null)).toBeNull();
+    expect(liveStats({})).toBeNull();
+    expect(liveStats({ live: null })).toBeNull();
+  });
+});
+
+describe("progressRow", () => {
+  const meta = { id: "tt1", type: "series", name: "Show", poster: "https://p/1.jpg", genres: [] };
+
+  it("the_title_the_video_and_where_it_stands", () => {
+    expect(progressRow(meta, "tt1:1:2", { positionSecs: 61.5, durationSecs: 2700, stream: null })).toEqual({
+      videoId: "tt1:1:2",
+      metaId: "tt1",
+      metaType: "series",
+      name: "Show",
+      poster: "https://p/1.jpg",
+      background: null,
+      positionSecs: 61.5,
+      durationSecs: 2700,
+      updatedAt: 0,
+      stream: null,
+    });
+  });
+
+  it("the_source_that_played_travels_as_json", () => {
+    const played = stream({ url: "https://x/film.mkv", name: "Add-on\n1080p" });
+    const row = progressRow({ ...meta, poster: undefined, background: "https://b/1.jpg" }, "tt1", { positionSecs: 10, durationSecs: 100, stream: played });
+    expect(row.poster).toBeNull();
+    expect(row.background).toBe("https://b/1.jpg");
+    expect(JSON.parse(row.stream ?? "")).toEqual(played);
+  });
+});
+
+describe("sourcesPage", () => {
+  it("a_movie_opens_on_its_sources_list", () => {
+    expect(sourcesPage("movie", "tt0111161")).toBe("/detail/movie/tt0111161?pick=1");
+  });
+
+  it("an_episode_is_selected_first", () => {
+    expect(sourcesPage("series", "tt0944947", "tt0944947:2:5")).toBe("/detail/series/tt0944947?video=tt0944947%3A2%3A5&pick=1");
+  });
+
+  it("ids_from_addons_are_escaped", () => {
+    expect(sourcesPage("tv", "ch/1 hd", "a&b")).toBe("/detail/tv/ch%2F1%20hd?video=a%26b&pick=1");
+  });
+});

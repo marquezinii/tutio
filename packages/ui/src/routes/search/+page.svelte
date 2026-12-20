@@ -9,6 +9,7 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
+  import { rowKey } from "$lib/catalogs";
   import { loadTrending } from "$lib/trending";
   import { outcome } from "$lib/outcome";
   import Icon from "$lib/components/Icon.svelte";
@@ -173,7 +174,7 @@
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="results" onclick={(e) => (e.target as Element).closest?.("a") && remember(query)}>
-  {#each rows as r, i (`${r.catalog.transportUrl}|${r.catalog.type}|${r.catalog.id}|${i}`)}
+  {#each rows as r, i (`${rowKey(r.catalog)}|${i}`)}
     <section>
       <h2>{typeLabel(r.catalog.type)}<span class="note">{r.catalog.addonName}</span></h2>
       <div class="poster-grid">

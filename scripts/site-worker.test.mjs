@@ -1,6 +1,7 @@
 // Characterization tests for the tutio.online Worker (site/worker.js): the download redirects,
 // the updater feeds it relays, and what it caches. GitHub and the Cloudflare cache are faked.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 
 const { default: worker } = await import("../site/worker.js");
@@ -43,12 +44,14 @@ afterEach(() => {
 
 const env = { ASSETS: { fetch: async (req) => new Response(`asset ${new URL(req.url).pathname}`) } };
 
-async function get(path) {
+/** The Worker's answer for `path`, once what it left running (ctx.waitUntil) has finished. */
+async function getWith(path, withEnv, init) {
   const ctx = { waitUntil: (p) => waited.push(p) };
-  const res = await worker.fetch(new Request(`https://tutio.online${path}`), env, ctx);
+  const res = await worker.fetch(new Request(`https://tutio.online${path}`, init), withEnv, ctx);
   await Promise.all(waited);
   return res;
 }
+const get = (path) => getWith(path, env);
 
 const json = (value) => () =>
   new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
@@ -193,13 +196,6 @@ function counting(throws = false) {
   };
 }
 
-async function getWith(path, withEnv, init) {
-  const ctx = { waitUntil: (p) => waited.push(p) };
-  const res = await worker.fetch(new Request(`https://tutio.online${path}`, init), withEnv, ctx);
-  await Promise.all(waited);
-  return res;
-}
-
 test("feed requests are counted by platform", async () => {
   upstream["latest.json"] = json(desktopFeed(`${OURS}v1/Tutio.exe`));
   upstream["latest-android.json"] = json({ version: "1.3.2026", url: `${OURS}v1/Tutio.apk` });
@@ -254,8 +250,7 @@ test("the site's own version lookup is not counted", async () => {
   assert.deepEqual(points, []);
 });
 
-test("the home page asks for the feed as the site, not as an app", async () => {
-  const { readFileSync } = await import("node:fs");
+test("the home page asks for the feed as the site, not as an app", () => {
   const build = readFileSync(new URL("../site/build.mjs", import.meta.url), "utf8");
   assert.match(build, /fetch\("\/latest\.json\?site"\)/);
   assert.doesNotMatch(build, /fetch\("\/latest\.json"\)/);
@@ -263,8 +258,7 @@ test("the home page asks for the feed as the site, not as an app", async () => {
 
 // Request headers (with the client's IP) would otherwise sit in Workers Logs for days,
 // which the privacy policy says is not kept.
-test("workers logs keep no invocation logs", async () => {
-  const { readFileSync } = await import("node:fs");
+test("workers logs keep no invocation logs", () => {
   const text = readFileSync(new URL("../site/wrangler.jsonc", import.meta.url), "utf8");
   const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
   assert.equal(config.observability?.logs?.invocation_logs, false);

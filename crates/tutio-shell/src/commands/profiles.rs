@@ -6,7 +6,6 @@ use tutio_core::store::Profile;
 
 use super::{CmdResult, err};
 use crate::state::Shared;
-// ---- profiles ---------------------------------------------------------------
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

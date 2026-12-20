@@ -8,7 +8,6 @@ use rusqlite::params;
 use super::{AddonRow, LibraryRow, Outbox, ProfileRow, ProgressRow, SettingRow, WatchedRow};
 use crate::error::Result;
 use crate::store::{MAX_PROFILES, Store};
-// ---- store side ------------------------------------------------------------------
 
 /// Cut `s` to at most `max` characters (the server counts characters, not bytes).
 fn clip(s: &mut String, max: usize) {
@@ -338,6 +337,15 @@ impl Store {
     /// Clear `dirty` on pushed rows that still hold the pushed version.
     pub fn mark_pushed(&self, out: &Outbox) -> Result<()> {
         let c = &self.conn;
+        // Settled only if the deletion wasn't dated again while the push was in flight.
+        let deletion_sent = |pid: i64, kind: &str, key: &str, at: i64| -> Result<()> {
+            c.execute(
+                "UPDATE tombstones SET dirty = 0 WHERE profile_id = ?1 AND kind = ?2
+                 AND item_key = ?3 AND deleted_at = ?4",
+                params![pid, kind, key, at],
+            )?;
+            Ok(())
+        };
         for st in &out.settings {
             c.execute(
                 "UPDATE settings SET dirty = 0 WHERE key = ?1 AND updated_at = ?2",
@@ -346,11 +354,7 @@ impl Store {
         }
         for p in &out.profiles {
             if p.deleted {
-                c.execute(
-                    "UPDATE tombstones SET dirty = 0 WHERE profile_id = 0 AND kind = 'profile'
-                     AND item_key = ?1 AND deleted_at = ?2",
-                    params![p.uid, p.updated_at],
-                )?;
+                deletion_sent(0, "profile", &p.uid, p.updated_at)?;
             } else {
                 c.execute("UPDATE profiles SET in_cloud = 1 WHERE uid = ?1", [&p.uid])?;
                 c.execute(
@@ -361,11 +365,7 @@ impl Store {
         }
         for a in &out.addons {
             if a.deleted {
-                c.execute(
-                    "UPDATE tombstones SET dirty = 0 WHERE profile_id = 0 AND kind = 'addon'
-                     AND item_key = ?1 AND deleted_at = ?2",
-                    params![a.transport_url, a.updated_at],
-                )?;
+                deletion_sent(0, "addon", &a.transport_url, a.updated_at)?;
             } else {
                 c.execute(
                     "UPDATE addons SET dirty = 0 WHERE transport_url = ?1 AND updated_at = ?2",
@@ -373,20 +373,12 @@ impl Store {
                 )?;
             }
         }
-        let clear_stone = |pid: i64, kind: &str, key: &str, at: i64| -> Result<()> {
-            c.execute(
-                "UPDATE tombstones SET dirty = 0 WHERE profile_id = ?1 AND kind = ?2
-                 AND item_key = ?3 AND deleted_at = ?4",
-                params![pid, kind, key, at],
-            )?;
-            Ok(())
-        };
         for r in &out.library {
             let Some(pid) = self.id_of(&r.profile_uid)? else {
                 continue;
             };
             if r.deleted {
-                clear_stone(pid, "library", &r.meta_id, r.updated_at)?;
+                deletion_sent(pid, "library", &r.meta_id, r.updated_at)?;
             } else {
                 c.execute(
                     "UPDATE library SET dirty = 0 WHERE profile_id = ?1 AND meta_id = ?2 AND updated_at = ?3",
@@ -399,7 +391,7 @@ impl Store {
                 continue;
             };
             if r.deleted {
-                clear_stone(pid, "progress", &r.video_id, r.updated_at)?;
+                deletion_sent(pid, "progress", &r.video_id, r.updated_at)?;
             } else {
                 c.execute(
                     "UPDATE progress SET dirty = 0 WHERE profile_id = ?1 AND video_id = ?2 AND updated_at = ?3",
@@ -412,7 +404,7 @@ impl Store {
                 continue;
             };
             if r.deleted {
-                clear_stone(pid, "watched", &r.item_id, r.updated_at)?;
+                deletion_sent(pid, "watched", &r.item_id, r.updated_at)?;
             } else {
                 c.execute(
                     "UPDATE watched SET dirty = 0 WHERE profile_id = ?1 AND item_id = ?2 AND marked_at = ?3",
@@ -430,6 +422,7 @@ mod tests {
     use crate::store::SEEDED_PROFILE;
     use crate::sync::now;
     use crate::sync::tests::progress;
+
     #[test]
     fn outbox_holds_changes_until_pushed_and_never_streams() {
         let s = Store::open_in_memory().unwrap();
@@ -445,6 +438,52 @@ mod tests {
         s.save_progress(SEEDED_PROFILE, &progress("tt1:1:1", 40.0, 200))
             .unwrap();
         assert_eq!(s.outbox().unwrap().progress.len(), 1);
+    }
+
+    /// A deletion of any kind is sent once: marked as sent, it leaves the outbox. One that
+    /// was dated again while the push was in flight stays for the next sync.
+    #[test]
+    fn sent_deletions_of_every_kind_leave_the_outbox() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", "#000000", None).unwrap();
+        let addon: crate::Addon = serde_json::from_value(serde_json::json!({
+            "transportUrl": "https://a.example/manifest.json",
+            "manifest": { "id": "a", "version": "1.0.0", "name": "A", "resources": [], "types": [] }
+        }))
+        .unwrap();
+        s.upsert_addon(&addon).unwrap();
+        s.add_to_library(SEEDED_PROFILE, "tt9", "movie", "Nine", None)
+            .unwrap();
+        // Finished: it gets a seen mark too.
+        s.save_progress(SEEDED_PROFILE, &progress("tt1:1:1", 95.0, 100))
+            .unwrap();
+        s.mark_pushed(&s.outbox().unwrap()).unwrap();
+
+        s.delete_profile(kid.id).unwrap();
+        s.remove_addon(&addon.transport_url).unwrap();
+        s.remove_from_library(SEEDED_PROFILE, "tt9").unwrap();
+        s.remove_from_continue_watching(SEEDED_PROFILE, "tt1")
+            .unwrap();
+        s.unmark_seen(SEEDED_PROFILE, "tt1:1:1").unwrap();
+        let out = s.outbox().unwrap();
+        let deleted = [
+            out.profiles.iter().filter(|r| r.deleted).count(),
+            out.addons.iter().filter(|r| r.deleted).count(),
+            out.library.iter().filter(|r| r.deleted).count(),
+            out.progress.iter().filter(|r| r.deleted).count(),
+            out.watched.iter().filter(|r| r.deleted).count(),
+        ];
+        assert_eq!(deleted, [1, 1, 1, 1, 1]);
+        assert_eq!(out.len(), 5);
+
+        // The add-on's deletion is dated again before the push is marked as sent.
+        s.tombstone(0, "addon", &addon.transport_url).unwrap();
+        s.mark_pushed(&out).unwrap();
+        let left = s.outbox().unwrap();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left.addons[0].deleted);
+        s.mark_pushed(&left).unwrap();
+        assert!(s.outbox().unwrap().is_empty());
     }
 
     #[test]

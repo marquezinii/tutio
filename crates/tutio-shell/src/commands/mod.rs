@@ -12,6 +12,7 @@ pub mod settings;
 pub mod sources;
 pub mod sync;
 pub mod update;
+
 use std::fmt::Display;
 
 type CmdResult<T> = Result<T, String>;

@@ -60,7 +60,9 @@ are named only in `tutio_core::keys`.
   (CI's tooling job runs it too).
 - Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n, and
   `model.test.mjs`, which keeps the numbers the interface, the core and the Supabase migrations
-  each repeat equal). Lint workflows
+  each repeat equal). A test that checks CI's path filters reads them through
+  `scripts/ci-filters.mjs`. The account emails in `supabase/templates` are generated: edit
+  `scripts/email-templates.mjs` and run it (`email-templates.test.mjs` fails on a stale one). Lint workflows
   with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
   (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.
 - Secrets: the repository is public. CI's `secrets` job runs gitleaks over the whole history

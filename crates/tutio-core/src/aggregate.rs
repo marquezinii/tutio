@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::addon::{Addon, AddonClient, Resource};
 use crate::error::{Error, Result};
-use crate::types::{Meta, MetaPreview, Stream};
+use crate::types::{ManifestCatalog, Meta, MetaPreview, Stream};
 
 /// One addon's answer, tagged so the UI can show results as they arrive.
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +67,19 @@ pub struct CatalogRef {
     pub kind: String,
     pub id: String,
     pub name: String,
+}
+
+impl CatalogRef {
+    /// Named by the catalog, or by its id when it has no name.
+    fn new(addon: &Addon, catalog: &ManifestCatalog) -> Self {
+        Self {
+            transport_url: addon.transport_url.clone(),
+            addon_name: addon.manifest.name.clone(),
+            kind: catalog.kind.clone(),
+            id: catalog.id.clone(),
+            name: catalog.name.clone().unwrap_or_else(|| catalog.id.clone()),
+        }
+    }
 }
 
 /// A catalog the Explore page can browse: optionally filtered by genre (or year) and paged.
@@ -138,13 +151,7 @@ pub fn board_catalogs(addons: &[Addon]) -> Vec<CatalogRef> {
                 .catalogs
                 .iter()
                 .filter(|c| c.is_browsable())
-                .map(move |c| CatalogRef {
-                    transport_url: a.transport_url.clone(),
-                    addon_name: a.manifest.name.clone(),
-                    kind: c.kind.clone(),
-                    id: c.id.clone(),
-                    name: c.name.clone().unwrap_or_else(|| c.id.clone()),
-                })
+                .map(move |c| CatalogRef::new(a, c))
         })
         .collect()
 }
@@ -219,16 +226,7 @@ pub async fn search(
                     .catalog_within(a, &c.kind, &c.id, &[("search", query)], SEARCH_LIMIT)
                     .await
                     .map(unique);
-                (
-                    CatalogRef {
-                        transport_url: a.transport_url.clone(),
-                        addon_name: a.manifest.name.clone(),
-                        kind: c.kind.clone(),
-                        id: c.id.clone(),
-                        name: c.name.clone().unwrap_or_else(|| c.id.clone()),
-                    },
-                    AddonResult::new(a, r),
-                )
+                (CatalogRef::new(a, c), AddonResult::new(a, r))
             })
     });
     futures::future::join_all(jobs).await
@@ -369,6 +367,65 @@ mod tests {
                 row("B", "series", "new", "new"),
             ]
         );
+    }
+
+    /// A search asks every catalog that takes `search`, each as its own row: named by the
+    /// catalog (or its id), repeats dropped, a failing catalog reported in its row.
+    #[tokio::test]
+    async fn search_gives_a_row_per_catalog_that_takes_a_query() {
+        let s = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/catalog/movie/top/search=matrix.json"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"metas": [
+                    {"id": "tt1", "type": "movie", "name": "The Matrix"},
+                    {"id": "tt1", "type": "movie", "name": "The Matrix"},
+                    {"id": "tt2", "type": "movie", "name": "Reloaded"}
+                ]})),
+            )
+            .mount(&s)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/catalog/series/shows/search=matrix.json"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&s)
+            .await;
+        let url = format!("{}/manifest.json", s.uri());
+        let a = addon_with(
+            &url,
+            "A",
+            serde_json::json!([
+                {"type": "movie", "id": "top", "name": "Popular", "extra": [{"name": "search"}]},
+                {"type": "series", "id": "shows", "extraSupported": ["search"]},
+                {"type": "movie", "id": "browse-only"}
+            ]),
+        );
+        let rows = search(&AddonClient::default(), &[a], "matrix").await;
+        assert_eq!(rows.len(), 2);
+        let (catalog, result) = &rows[0];
+        assert_eq!(
+            *catalog,
+            CatalogRef {
+                transport_url: url.clone(),
+                addon_name: "A".into(),
+                kind: "movie".into(),
+                id: "top".into(),
+                name: "Popular".into(),
+            }
+        );
+        match &result.outcome {
+            Outcome::Ok { data } => {
+                let ids: Vec<_> = data.iter().map(|m| m.id.as_str()).collect();
+                assert_eq!(ids, ["tt1", "tt2"]);
+            }
+            Outcome::Err { message } => panic!("unexpected error: {message}"),
+        }
+        let (catalog, result) = &rows[1];
+        assert_eq!(
+            (catalog.kind.as_str(), catalog.id.as_str(), &*catalog.name),
+            ("series", "shows", "shows")
+        );
+        assert!(matches!(result.outcome, Outcome::Err { .. }));
     }
 
     /// Explore takes browsable catalogs and those whose only requirement is a genre it can

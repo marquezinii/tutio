@@ -69,6 +69,8 @@ pub struct Binge {
     pub info_hash: Option<String>,
 }
 
+/// What a score follows: the person's settings, their language's markers, and the title being
+/// played (its episode, the release the last one played from, the kind of device).
 #[derive(Debug, Clone, Default)]
 pub struct Prefs {
     pub quality: Quality,
@@ -339,6 +341,7 @@ pub struct Found {
     pub elapsed_ms: u64,
 }
 
+/// A stream worth trying, under the add-on it came from; [`rank`] returns them best first.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
@@ -401,7 +404,7 @@ pub struct Origin<'a> {
     pub stat: Option<&'a AddonStat>,
     /// This very link's record.
     pub source_stat: Option<&'a SourceStat>,
-    /// The best picture ([`quality_points`]) among links worth playing on their own: the
+    /// The best picture (`quality_points`) among links worth playing on their own: the
     /// previous episode's release gets its bonus only at that picture, so continuity wins
     /// among links alike and never costs a step of the picture asked for. `None`: at any.
     pub top_tier: Option<f64>,
@@ -527,16 +530,7 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     {
         points -= 8.0;
     }
-    let marked = |markers: &[String]| markers.iter().any(|m| has_marker(&text, m));
-    let foreign = marked(&prefs.foreign_markers);
-    if marked(&prefs.lang_markers) {
-        points += 15.0;
-    } else if !foreign && marked(&prefs.weak_markers) {
-        points += 6.0;
-    } else if foreign && !marked(&prefs.keep_markers) && !german_dual(&text) {
-        // Dubbed into a third language: for someone else.
-        points -= 30.0;
-    }
+    points += language_points(&text, prefs);
     if let Some(st) = from.stat {
         points += (st.rate() - 0.5) * 40.0;
         if st.avg_ms > 0.0 {
@@ -547,32 +541,10 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     if let Some(l) = from.source_stat {
         points += 8.0 * l.ok.min(1.0) - 25.0 * l.fail.min(2.0);
     }
-    let mut binge = 0.0;
-    if let Some(b) = &prefs.binge {
-        let same_addon = !b.addon_url.is_empty() && b.addon_url == from.addon_url;
-        let same_group = s
-            .behavior_hints
-            .binge_group
-            .as_deref()
-            .is_some_and(|g| !g.is_empty() && Some(g) == b.binge_group.as_deref());
-        let same_hash = b
-            .info_hash
-            .as_deref()
-            .zip(s.info_hash.as_deref())
-            .is_some_and(|(a, b)| !a.is_empty() && a.eq_ignore_ascii_case(b));
-        // Enough to win among links alike (same picture, both healthy); given only at the
-        // best picture worth playing tonight (see `Origin::top_tier`): the last episode may
-        // have played in 720p only because nothing better was there that evening.
-        binge = if same_addon && same_group {
-            12.0
-        } else if same_hash {
-            10.0
-        } else if same_addon {
-            2.0
-        } else {
-            0.0
-        };
-    }
+    let binge = prefs
+        .binge
+        .as_ref()
+        .map_or(0.0, |last| binge_points(s, from.addon_url, last));
     // Addons usually sort their own best first; the person's addon order breaks ties.
     points -= (from.index as f64 * 0.4).min(6.0);
     points -= from.position as f64 * 0.5;
@@ -582,6 +554,50 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
         tier,
         resolution: t.resolution,
     })
+}
+
+/// Points for the audio a label names: the person's language, two languages unsaid (a little),
+/// or a dub in a third language (against it).
+fn language_points(text: &str, prefs: &Prefs) -> f64 {
+    let marked = |markers: &[String]| markers.iter().any(|m| has_marker(text, m));
+    let foreign = marked(&prefs.foreign_markers);
+    if marked(&prefs.lang_markers) {
+        15.0
+    } else if !foreign && marked(&prefs.weak_markers) {
+        6.0
+    } else if foreign && !marked(&prefs.keep_markers) && !german_dual(text) {
+        // Dubbed into a third language: for someone else.
+        -30.0
+    } else {
+        0.0
+    }
+}
+
+/// The bonus for the release the previous episode played from (`last`). Enough to win among
+/// links alike (same picture, both healthy); given only at the best picture worth playing
+/// tonight (see [`Origin::top_tier`]): the last episode may have played in 720p only because
+/// nothing better was there that evening.
+fn binge_points(s: &Stream, addon_url: &str, last: &Binge) -> f64 {
+    let same_addon = !last.addon_url.is_empty() && last.addon_url == addon_url;
+    let same_group = s
+        .behavior_hints
+        .binge_group
+        .as_deref()
+        .is_some_and(|g| !g.is_empty() && Some(g) == last.binge_group.as_deref());
+    let same_hash = last
+        .info_hash
+        .as_deref()
+        .zip(s.info_hash.as_deref())
+        .is_some_and(|(a, b)| !a.is_empty() && a.eq_ignore_ascii_case(b));
+    if same_addon && same_group {
+        12.0
+    } else if same_hash {
+        10.0
+    } else if same_addon {
+        2.0
+    } else {
+        0.0
+    }
 }
 
 /// Whether a link is worth playing at once (see [`GOOD_ENOUGH`]): judged alone, without the
@@ -594,17 +610,16 @@ pub fn good_enough(s: &Stream, prefs: &Prefs) -> bool {
 /// addon that is down today can't burn every attempt. A link several addons offer is tried
 /// once, under the addon where it scores best.
 pub fn rank(found: &[Found], history: &History, prefs: &Prefs) -> Vec<Candidate> {
-    let streams = || {
-        found.iter().flat_map(|f| {
+    let fit = |s: &Stream| prefs.episode.map(|(se, ep)| traits(s).episodes.fit(se, ep));
+    let mut scored: Vec<(&Found, &Stream, Parts)> = found
+        .iter()
+        .flat_map(|f| {
             f.streams
                 .iter()
                 .take(MAX_PER_ADDON)
                 .enumerate()
                 .map(move |(i, s)| (f, i, s))
         })
-    };
-    let fit = |s: &Stream| prefs.episode.map(|(se, ep)| traits(s).episodes.fit(se, ep));
-    let mut scored: Vec<(&Found, &Stream, Parts)> = streams()
         .filter_map(|(f, i, s)| {
             let from = Origin {
                 addon_url: &f.addon_url,

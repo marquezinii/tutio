@@ -41,6 +41,19 @@ impl Store {
         Ok(())
     }
 
+    /// Forget every cached catalog and title page (they are fetched again on demand).
+    pub fn cache_clear(&self) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM cache", [])?)
+    }
+
+    /// Drop cache entries older than `max_age_secs` (called at startup).
+    pub fn cache_prune(&self, max_age_secs: i64) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM cache WHERE fetched_at < ?1",
+            [now() - max_age_secs],
+        )?)
+    }
+
     // ---- automatic source choice: what played here ----------------------------------
 
     /// What this device remembers about addons and links, faded with time: an addon's record
@@ -188,19 +201,6 @@ impl Store {
         self.conn.execute("DELETE FROM source_stats", [])?;
         self.conn.execute("DELETE FROM link_stats", [])?;
         Ok(())
-    }
-
-    /// Forget every cached catalog and title page (they are fetched again on demand).
-    pub fn cache_clear(&self) -> Result<usize> {
-        Ok(self.conn.execute("DELETE FROM cache", [])?)
-    }
-
-    /// Drop cache entries older than `max_age_secs` (called at startup).
-    pub fn cache_prune(&self, max_age_secs: i64) -> Result<usize> {
-        Ok(self.conn.execute(
-            "DELETE FROM cache WHERE fetched_at < ?1",
-            [now() - max_age_secs],
-        )?)
     }
 }
 

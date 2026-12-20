@@ -508,6 +508,7 @@ export const en = {
   "settings.sourceCode": "Source code",
   "settings.reportBug": "Report on GitHub",
   "settings.reportByEmail": "Report by email",
+  "settings.support": "Support Tutio",
   "feedback.subject": "A problem with Tutio",
   "feedback.body": "What happened?\n\n\nWhat did you expect?\n\n\n---\nTutio {version} · {platform} · {os}",
   "settings.whatsNew": "What's new",

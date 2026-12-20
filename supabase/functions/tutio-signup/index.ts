@@ -59,7 +59,7 @@ function v6Groups(ip: string): string[] | null {
   }
   const [head, tail] = ip.split("::");
   const left = head ? head.split(":") : [];
-  const right = tail === undefined ? [] : tail ? tail.split(":") : [];
+  const right = tail ? tail.split(":") : [];
   if (tail4.length) right.splice(right.length - 1, 1, ...tail4);
   const missing = 8 - left.length - right.length;
   if (tail === undefined ? missing !== 0 : missing < 1) return null;

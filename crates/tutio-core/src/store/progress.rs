@@ -4,9 +4,8 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{FINISHED_AT, Progress, SeenMark, Store, now};
 use crate::error::Result;
-impl Store {
-    // ---- progress -----------------------------------------------------------
 
+impl Store {
     /// Save a position. Reaching the end also marks the video as watched.
     ///
     /// A position saved here (`updated_at` 0) becomes its title's newest, even when another

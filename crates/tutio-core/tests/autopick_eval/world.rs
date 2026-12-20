@@ -1032,7 +1032,7 @@ fn one(m: &Model, rng: &mut Rng, index: usize) -> Scenario {
         // A link tried here lately (a third of evenings): its past matches what it does now
         // most of the time.
         if rng.chance(0.33) && !links.is_empty() {
-            let l = &links[rng.next() as usize % links.len()];
+            let l = rng.pick(&links);
             let works = matches!(l.truth.outcome, Outcome::Plays(_));
             let agrees = rng.chance(0.85);
             let (ok, fail) = if works == agrees {
@@ -1060,7 +1060,7 @@ fn one(m: &Model, rng: &mut Rng, index: usize) -> Scenario {
                 .filter(|l| !usual || l.truth.resolution == asked)
                 .collect();
             if !candidates.is_empty() {
-                let l = candidates[rng.next() as usize % candidates.len()];
+                let l = *rng.pick(&candidates);
                 binge = Some(Binge {
                     addon_url: url.clone(),
                     binge_group: l.stream.behavior_hints.binge_group.clone(),

@@ -3,6 +3,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri } from "$lib/api";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
+  import { rowKey } from "$lib/catalogs";
   import { loadHiddenRows, toggleHomeRow } from "$lib/homePrefs";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -21,6 +22,8 @@
   import { saveUi, ui, type PosterSize, type UiPrefs } from "$lib/ui.svelte";
   import { canLocalize } from "$lib/localize.svelte";
   import { feedbackMailto, osLabel } from "$lib/feedback";
+  import { LANG_CHOICES, isKnownLang, langValue, withFallback } from "$lib/langChoices";
+  import { describeUpdate } from "$lib/updateLine";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
 
@@ -76,25 +79,7 @@
     return () => io.disconnect();
   });
 
-  // Languages offered for audio and subtitles; English is always the fallback.
-  const LANGS: [string, string][] = [
-    ["pt-BR,pob,pt,por", "Português (Brasil)"],
-    ["pt-PT,pt,por", "Português (Portugal)"],
-    ["en,eng", "English"],
-    ["es,spa,es-419", "Español"],
-    ["fr,fre,fra", "Français"],
-    ["de,ger,deu", "Deutsch"],
-    ["it,ita", "Italiano"],
-    ["ja,jpn", "日本語"],
-    ["ko,kor", "한국어"],
-    ["zh,chi,zho", "中文"],
-  ];
-  const withFallback = (codes: string) => (codes.includes("en,eng") ? codes : `${codes},en,eng`);
-  // Older copies saved Brazilian Portuguese as "pt-BR,pt,por,pob": still the same choice.
-  const normLang = (v: string) => v.replace("pt-BR,pt,por,pob", "pt-BR,pob,pt,por");
-  const langValue = (v: string | undefined) => (v ? (LANGS.find(([codes]) => withFallback(codes) === normLang(v))?.[0] ?? v) : "");
-  const isKnownLang = (v: string | undefined) => !v || LANGS.some(([codes]) => withFallback(codes) === normLang(v));
-
+  // Audio and subtitle language (lib/langChoices.ts): a choice is saved with English as its fallback.
   async function setLang(field: "audioLangs" | "subLangs", e: Event) {
     const v = (e.currentTarget as HTMLSelectElement).value;
     prefs[field] = v ? withFallback(v) : "";
@@ -232,14 +217,13 @@
     if (await savePlayerPrefs()) flash(t("settings.playerSaved"));
   }
 
-  const key = (c: CatalogRef) => `${c.transportUrl}|${c.type}|${c.id}`;
   // Saved on the saved copy, never on what this page drew: until that copy is read, the
   // switches show every row on, and saving that would drop every row hidden before (for every
   // profile on this device: the setting stays on the device and doesn't sync).
   async function toggleCatalog(c: CatalogRef, e: Event) {
     const box = e.currentTarget as HTMLInputElement;
     try {
-      const next = await toggleHomeRow(key(c));
+      const next = await toggleHomeRow(rowKey(c));
       if (next) hidden = next;
       else flash(t("settings.homeNotSaved"));
     } catch (err) {
@@ -247,7 +231,7 @@
     }
     // The switch flipped itself; when nothing was saved, `checked` doesn't change, so Svelte
     // wouldn't touch the box: set it to what the saved rows say.
-    box.checked = !hidden.includes(key(c));
+    box.checked = !hidden.includes(rowKey(c));
   }
 
   async function changeLanguage(e: Event) {
@@ -285,46 +269,7 @@
   });
 
   const upd = $derived(updates.status);
-  const updateLine = $derived.by(() => {
-    const s = upd;
-    if (!s) return null;
-    if (s.busy === "checking") return t("settings.checking");
-    if (s.busy === "downloading") {
-      return s.progress === null ? t("settings.updateDownloading") : `${t("settings.updateDownloading")} ${s.progress}%`;
-    }
-    if (s.ready) {
-      const version = s.ready;
-      if (s.blocked === "permission") return t("settings.updateNeedsPermission", { version });
-      if (s.blocked === "restricted") return t("settings.updateRestricted", { version });
-      if (s.blocked === "autoblocker") {
-        return `${t("settings.updateNeedsPermission", { version })} ${t("settings.updateAutoBlocker")}`;
-      }
-      if (s.blocked === "confirm") return t("settings.updateNeedsConfirm", { version });
-      if (s.blocked === "retry") {
-        return t(isAndroid ? "settings.updateNeedsRetry" : "settings.updateNeedsRetryDesktop", { version });
-      }
-      if (s.blocked === "space") return t("settings.updateNoSpace", { version });
-      if (s.blocked === "incompatible") return t("settings.updateIncompatible", { version });
-      if (s.blocked === "device") return t("settings.updateNeedsDevice", { version });
-      if (s.blocked === "unverified") return t("settings.updateUnverified", { version });
-      if (s.error?.includes("update_install_failed")) return t("settings.updateInstallFailed", { version });
-      return t(isAndroid ? "settings.updateReadyAndroid" : "settings.updateReadyDesktop", { version });
-    }
-    if (s.error?.includes("update_metered")) {
-      return t(isAndroid ? "settings.updateWaitingWifi" : "settings.updateWaitingUnmetered");
-    }
-    if (s.error?.includes("update_watching")) return t("settings.updateWaitingPlayback");
-    if (s.error?.includes("update_signature")) return t("settings.updateSignature");
-    if (s.error?.includes("update_mismatch")) return t("settings.updateMismatch");
-    if (s.error?.includes("update_device")) return t("settings.updateDevice");
-    if (s.error?.includes("update_space")) return t(isAndroid ? "settings.updateNoRoom" : "settings.updateNoRoomDesktop");
-    if (s.error?.includes("update_download") || s.error?.includes("update_corrupt")) {
-      return t("settings.updateDownloadFailed");
-    }
-    if (s.error) return t("settings.updateFailed");
-    if (s.upToDate) return t("settings.upToDate");
-    return null;
-  });
+  const updateLine = $derived(describeUpdate(upd, isAndroid));
 
   async function checkUpdates() {
     await checkNow().catch(() => flash(t("settings.updateFailed")));
@@ -368,6 +313,15 @@
 
   const editingProfile = $derived(editing ? session.profiles.find((x) => x.id === editing) : undefined);
 </script>
+
+<!-- A look-and-feel switch with its name and what it does: the Home rows, titles in your language. -->
+{#snippet lookSwitch(k: Switch, label: MessageKey, hint: MessageKey)}
+  <label class="switch spaced">
+    <input type="checkbox" checked={ui[k]} onchange={(e) => saveSwitch(k, e)} />
+    <span class="track" aria-hidden="true"></span>
+    <span class="row-name">{t(label)}<small>{t(hint)}</small></span>
+  </label>
+{/snippet}
 
 <div class="page settings">
   <h1 class="page-title">{t("settings.title")}</h1>
@@ -511,7 +465,7 @@
       <label for="alang">{t("settings.audioLang")}</label>
       <select id="alang" class="field select" value={langValue(prefs.audioLangs)} onchange={(e) => setLang("audioLangs", e)}>
         <option value="">{t("settings.langApp")}</option>
-        {#each LANGS as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
+        {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
         {#if !isKnownLang(prefs.audioLangs)}<option value={prefs.audioLangs}>{prefs.audioLangs}</option>{/if}
       </select>
 
@@ -588,7 +542,7 @@
       <label for="slang">{t("settings.subLang")}</label>
       <select id="slang" class="field select" value={langValue(prefs.subLangs)} onchange={(e) => setLang("subLangs", e)} disabled={prefs.subsOff}>
         <option value="">{t("settings.langApp")}</option>
-        {#each LANGS as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
+        {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
         {#if !isKnownLang(prefs.subLangs)}<option value={prefs.subLangs}>{prefs.subLangs}</option>{/if}
       </select>
 
@@ -660,37 +614,17 @@
       <h2>{t("settings.home")}</h2>
       <p>{t("settings.homeText")}</p>
     </header>
-    <label class="switch spaced">
-      <input type="checkbox" checked={ui.showContinue} onchange={(e) => saveSwitch("showContinue", e)} />
-      <span class="track" aria-hidden="true"></span>
-      <span class="row-name">{t("settings.showContinue")}<small>{t("settings.showContinueHint")}</small></span>
-    </label>
-    <label class="switch spaced">
-      <input type="checkbox" checked={ui.showMyList} onchange={(e) => saveSwitch("showMyList", e)} />
-      <span class="track" aria-hidden="true"></span>
-      <span class="row-name">{t("settings.showMyList")}<small>{t("settings.showMyListHint")}</small></span>
-    </label>
-    <label class="switch spaced">
-      <input type="checkbox" checked={ui.showTop10} onchange={(e) => saveSwitch("showTop10", e)} />
-      <span class="track" aria-hidden="true"></span>
-      <span class="row-name">{t("settings.showTop10")}<small>{t("settings.showTop10Hint")}</small></span>
-    </label>
-    <label class="switch spaced">
-      <input type="checkbox" checked={ui.showReleases} onchange={(e) => saveSwitch("showReleases", e)} />
-      <span class="track" aria-hidden="true"></span>
-      <span class="row-name">{t("settings.showReleases")}<small>{t("settings.showReleasesHint")}</small></span>
-    </label>
-    <label class="switch spaced">
-      <input type="checkbox" checked={ui.showGenres} onchange={(e) => saveSwitch("showGenres", e)} />
-      <span class="track" aria-hidden="true"></span>
-      <span class="row-name">{t("settings.showGenres")}<small>{t("settings.showGenresHint")}</small></span>
-    </label>
+    {@render lookSwitch("showContinue", "settings.showContinue", "settings.showContinueHint")}
+    {@render lookSwitch("showMyList", "settings.showMyList", "settings.showMyListHint")}
+    {@render lookSwitch("showTop10", "settings.showTop10", "settings.showTop10Hint")}
+    {@render lookSwitch("showReleases", "settings.showReleases", "settings.showReleasesHint")}
+    {@render lookSwitch("showGenres", "settings.showGenres", "settings.showGenresHint")}
     {#if catalogs.length}
       <ul class="rows">
-        {#each catalogs as c, i (`${key(c)}:${i}`)}
+        {#each catalogs as c, i (`${rowKey(c)}:${i}`)}
           <li>
             <label class="switch">
-              <input type="checkbox" checked={!hidden.includes(key(c))} onchange={(e) => toggleCatalog(c, e)} />
+              <input type="checkbox" checked={!hidden.includes(rowKey(c))} onchange={(e) => toggleCatalog(c, e)} />
               <span class="track" aria-hidden="true"></span>
               <span class="row-name">{c.name}<small>{typeLabel(c.type)}, {c.addonName}</small></span>
             </label>
@@ -713,11 +647,7 @@
       {/each}
     </select>
     {#if canLocalize()}
-      <label class="switch spaced">
-        <input type="checkbox" checked={ui.localizedArt} onchange={(e) => saveSwitch("localizedArt", e)} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="row-name">{t("settings.localizedArt")}<small>{t("settings.localizedArtHint")}</small></span>
-      </label>
+      {@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}
     {/if}
   </section>
 
@@ -820,6 +750,8 @@
         <a class="btn small" href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/releases" target="_blank" rel="noreferrer">{t("settings.whatsNew")}</a>
         <a class="btn small" href="/settings/licenses">{t("settings.notices")}</a>
+        <!-- Tutio is free; support is voluntary and buys cosmetic perks only (README). Ko-fi needs no GitHub account. -->
+        <a class="btn small" href="https://ko-fi.com/tutio" target="_blank" rel="noreferrer">{t("settings.support")}</a>
       </div>
     </div>
   </section>

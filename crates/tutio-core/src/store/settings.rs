@@ -4,9 +4,8 @@ use rusqlite::OptionalExtension;
 
 use super::{Store, now};
 use crate::error::Result;
-impl Store {
-    // ---- settings -----------------------------------------------------------
 
+impl Store {
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn

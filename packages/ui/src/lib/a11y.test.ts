@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { modal } from "./a11y";
+import { focusIn, menuKey, modal } from "./a11y";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -86,5 +86,78 @@ describe("modal", () => {
     const m = modal(dialog("gate"));
     m.destroy();
     expect(bar.inert).toBe(true);
+  });
+});
+
+describe("menu keys", () => {
+  /** A menu of three profiles (the second one unavailable) and a link, as the top bar's. */
+  function menu() {
+    document.body.innerHTML = `<div id="menu">
+      <button role="menuitemradio" aria-checked="false">Ana</button>
+      <button role="menuitemradio" aria-checked="false" disabled>Bia</button>
+      <button role="menuitemradio" aria-checked="true">Caio</button>
+      <a role="menuitem" href="/settings">Manage</a>
+    </div>`;
+    const el = document.getElementById("menu")!;
+    const item = (name: string) => [...el.children].find((c) => c.textContent === name) as HTMLElement;
+    let closed = 0;
+    const press = (key: string) => {
+      const e = new KeyboardEvent("keydown", { key, cancelable: true });
+      const handled = menuKey(e, el, () => closed++);
+      return { handled, prevented: e.defaultPrevented };
+    };
+    return { el, item, press, closed: () => closed };
+  }
+  const focused = () => document.activeElement?.textContent;
+
+  it("arrows_walk_the_items_skipping_disabled_ones_and_wrap_around", () => {
+    const { press } = menu();
+    expect(press("ArrowDown")).toEqual({ handled: true, prevented: true });
+    expect(focused()).toBe("Ana");
+    press("ArrowDown");
+    expect(focused()).toBe("Caio");
+    press("ArrowDown");
+    expect(focused()).toBe("Manage");
+    press("ArrowDown");
+    expect(focused()).toBe("Ana");
+    press("ArrowUp");
+    expect(focused()).toBe("Manage");
+  });
+
+  it("arrow_up_with_nothing_focused_starts_at_the_last_item", () => {
+    const { press } = menu();
+    press("ArrowUp");
+    expect(focused()).toBe("Manage");
+  });
+
+  it("home_and_end_jump_to_the_first_and_last_item", () => {
+    const { item, press } = menu();
+    item("Caio").focus();
+    press("Home");
+    expect(focused()).toBe("Ana");
+    press("End");
+    expect(focused()).toBe("Manage");
+  });
+
+  it("escape_closes_and_other_keys_are_left_to_the_page", () => {
+    const { item, press, closed } = menu();
+    item("Ana").focus();
+    expect(press("Escape")).toEqual({ handled: true, prevented: true });
+    expect(closed()).toBe(1);
+    expect(press("Enter")).toEqual({ handled: false, prevented: false });
+    expect(press("a")).toEqual({ handled: false, prevented: false });
+    expect(focused()).toBe("Ana");
+    expect(closed()).toBe(1);
+  });
+
+  it("a_menu_that_opens_focuses_its_chosen_item_else_the_first", async () => {
+    const { el, item } = menu();
+    focusIn(el);
+    await tick();
+    expect(focused()).toBe("Caio");
+    item("Caio").setAttribute("aria-checked", "false");
+    focusIn(el);
+    await tick();
+    expect(focused()).toBe("Ana");
   });
 });

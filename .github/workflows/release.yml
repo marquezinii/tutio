@@ -4,7 +4,7 @@ name: Release
 # a new version of every app that changed. Nobody tags or stamps anything by hand.
 #
 #   plan     decides which apps ship (scripts/release-plan.mjs: PR labels, "[skip release]",
-#            else the files changed since the last release), picks the version
+#            else the files changed since each app's last release), picks the version
 #            (1.<minutes since 2025>.<year>) and opens a draft release.
 #   windows       builds the installer, unsigned, if desktop ships.
 #   windows-sign  signs it for the updater and uploads it with its feed (latest.json).

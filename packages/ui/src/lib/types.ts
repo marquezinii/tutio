@@ -231,7 +231,6 @@ export interface PlayerPrefs {
   quality?: QualityPref;
 }
 
-/** A ranked stream from automatic mode. */
 /** The link the previous episode played from: the next one prefers the same release. */
 export interface Binge {
   addonUrl: string;
@@ -239,6 +238,7 @@ export interface Binge {
   infoHash?: string | null;
 }
 
+/** A ranked stream from automatic mode. */
 export interface Candidate {
   stream: Stream;
   addonUrl: string;
