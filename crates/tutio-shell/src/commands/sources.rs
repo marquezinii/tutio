@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tutio_core::autopick::{self, Binge, Found, History, Prefs};
+use tutio_core::autopick::{self, Binge, Found, History, Prefs, Timing};
 use tutio_core::types::Stream;
 
 use super::playback::prefs::player_prefs;
@@ -35,22 +35,50 @@ pub struct SourceCache {
 }
 
 impl SourceCache {
+    /// The title's links, when gathered lately. Nothing at all is worth no memory: the next try
+    /// asks again.
     fn get(&self, key: &str) -> Option<Arc<Vec<Found>>> {
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|(_, at, _)| at.elapsed() < FRESH_FOR);
         entries
             .iter()
-            .find(|(k, _, _)| k == key)
+            .find(|(k, _, found)| k == key && found.iter().any(|f| !f.streams.is_empty()))
             .map(|(_, _, found)| found.clone())
     }
 
-    fn put(&self, key: String, found: Arc<Vec<Found>>) {
+    /// Keep what was gathered for `key`; the moment returned names this gathering (see
+    /// [`Self::merge`]).
+    fn put(&self, key: String, found: Arc<Vec<Found>>) -> Instant {
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|(k, _, _)| *k != key);
-        entries.push((key, Instant::now(), found));
+        let at = Instant::now();
+        entries.push((key, at, found));
         if entries.len() > KEEP {
             entries.remove(0);
         }
+        at
+    }
+
+    /// Add the links of addons that answered after the wait to the gathering made at `at`,
+    /// if it is still kept (not cleared, nor replaced by a newer one). It stays as fresh as it
+    /// was: debrid links expire from when they were asked for.
+    fn merge(&self, key: &str, at: Instant, late: Vec<Found>) {
+        let late: Vec<Found> = late.into_iter().filter(|f| !f.streams.is_empty()).collect();
+        if late.is_empty() {
+            return;
+        }
+        let mut entries = self.entries.lock().unwrap();
+        let Some((_, _, found)) = entries.iter_mut().find(|(k, t, _)| k == key && *t == at) else {
+            return;
+        };
+        let mut all: Vec<Found> = found.as_ref().clone();
+        let new: Vec<Found> = late
+            .into_iter()
+            .filter(|f| !all.iter().any(|g| g.position == f.position))
+            .collect();
+        all.extend(new);
+        all.sort_by_key(|f| f.position);
+        *found = Arc::new(all);
     }
 
     fn lock_for(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -95,8 +123,16 @@ fn prefs_for(state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
     prefs
 }
 
-/// Every enabled addon's links for `id`: from the cache when gathered lately, else asked now.
-async fn found_for(state: &Shared<'_>, kind: &str, id: &str, prefs: &Prefs) -> Arc<Vec<Found>> {
+/// Every enabled addon's links for `id`: from the cache when gathered lately, else asked now
+/// (waiting as `timing` says). The addons still asking when the wait ends add their links to
+/// the cache as they come, for the next batch or the next try.
+async fn found_for(
+    state: &Shared<'_>,
+    kind: &str,
+    id: &str,
+    prefs: &Prefs,
+    timing: Timing,
+) -> Arc<Vec<Found>> {
     let addons = state.enabled_addons().await;
     let order: Vec<&str> = addons.iter().map(|a| a.transport_url.as_str()).collect();
     // The addon list is part of the key: one turned off must not keep serving links.
@@ -107,20 +143,17 @@ async fn found_for(state: &Shared<'_>, kind: &str, id: &str, prefs: &Prefs) -> A
     if let Some(found) = cache.get(&key) {
         return found;
     }
-    let found = Arc::new(
-        autopick::gather(
-            &state.client,
-            &addons,
-            kind,
-            id,
-            autopick::Timing::default(),
-            |s| autopick::good_enough(s, prefs),
-        )
-        .await,
-    );
-    // Nothing at all is worth no memory: the next try asks again.
-    if found.iter().any(|f| !f.streams.is_empty()) {
-        cache.put(key, found.clone());
+    let gathered = autopick::gather(&state.client, &addons, kind, id, timing, |s| {
+        autopick::good_enough(s, prefs)
+    })
+    .await;
+    let found = Arc::new(gathered.found);
+    let at = cache.put(key.clone(), found.clone());
+    if let Some(late) = gathered.late {
+        let cache = state.sources.clone();
+        tauri::async_runtime::spawn(async move {
+            cache.merge(&key, at, late.await);
+        });
     }
     found
 }
@@ -137,7 +170,7 @@ pub async fn auto_sources(
     binge: Option<Binge>,
 ) -> CmdResult<Vec<autopick::Candidate>> {
     let prefs = prefs_for(&state, &id, binge);
-    let found = found_for(&state, &kind, &id, &prefs).await;
+    let found = found_for(&state, &kind, &id, &prefs, Timing::default()).await;
     let history = {
         let st = state.store.lock().unwrap();
         st.source_history().unwrap_or_else(|e| {
@@ -158,7 +191,8 @@ pub async fn auto_sources(
 #[tauri::command]
 pub async fn prefetch_sources(state: Shared<'_>, kind: String, id: String) -> CmdResult<usize> {
     let prefs = prefs_for(&state, &id, None);
-    let found = found_for(&state, &kind, &id, &prefs).await;
+    // Nobody waits on it: every addon gets until the limit.
+    let found = found_for(&state, &kind, &id, &prefs, Timing::patient()).await;
     Ok(found.iter().filter(|f| !f.streams.is_empty()).count())
 }
 
@@ -235,7 +269,7 @@ mod tests {
     fn the_cache_keeps_recent_titles_only() {
         let cache = SourceCache::default();
         for i in 0..=KEEP {
-            cache.put(format!("k{i}"), Arc::new(Vec::new()));
+            cache.put(format!("k{i}"), Arc::new(vec![links(0, 1)]));
         }
         assert!(cache.get("k0").is_none(), "the oldest went");
         assert!(cache.get(&format!("k{KEEP}")).is_some());
@@ -247,5 +281,45 @@ mod tests {
         drop(cache.lock_for("c"));
         let busy = cache.busy.lock().unwrap();
         assert!(!busy.contains_key("a") && busy.contains_key("b"));
+    }
+
+    fn links(position: usize, n: usize) -> Found {
+        let stream: Stream =
+            serde_json::from_value(serde_json::json!({ "url": format!("https://x/{position}") }))
+                .unwrap();
+        Found {
+            addon_url: format!("addon{position}"),
+            addon_name: String::new(),
+            position,
+            streams: vec![stream; n],
+            elapsed_ms: 0,
+        }
+    }
+
+    #[test]
+    fn late_answers_join_their_own_gathering_only() {
+        let cache = SourceCache::default();
+        // The window heard nothing: no memory of it, the next try asks again...
+        let at = cache.put("t".into(), Arc::new(vec![]));
+        assert!(cache.get("t").is_none());
+        // ...unless the slow addons bring links before that.
+        cache.merge("t", at, vec![links(2, 1), links(1, 0)]);
+        let found = cache.get("t").unwrap();
+        assert_eq!(found.iter().map(|f| f.position).collect::<Vec<_>>(), [2]);
+        // In the person's addon order, and never twice the same addon.
+        cache.merge("t", at, vec![links(0, 1), links(2, 3)]);
+        let found = cache.get("t").unwrap();
+        let positions: Vec<_> = found
+            .iter()
+            .map(|f| (f.position, f.streams.len()))
+            .collect();
+        assert_eq!(positions, [(0, 1), (2, 1)]);
+        // A newer gathering of the title, or a cleared cache, takes no late answers of the old.
+        let newer = cache.put("t".into(), Arc::new(vec![links(0, 1)]));
+        cache.merge("t", at, vec![links(5, 1)]);
+        assert_eq!(cache.get("t").unwrap().len(), 1);
+        cache.clear();
+        cache.merge("t", newer, vec![links(5, 1)]);
+        assert!(cache.get("t").is_none());
     }
 }

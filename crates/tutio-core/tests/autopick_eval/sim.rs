@@ -70,19 +70,26 @@ pub struct Session {
 }
 
 const LIMIT: u64 = 12_000;
-/// The add-on client gave up on every request after this long (its default timeout), for the
-/// old app and today's alike: an addon slower than that was never heard, whatever the window.
-const REQUEST_TIMEOUT: u64 = 8_000;
+/// The yardstick's reach: links of addons answering within the window's limit were there to
+/// be had (by the old app's 8 s timeout or not).
+const REACHABLE: u64 = LIMIT;
+/// How long one addon request may take: the old app gave up on every request after 8 s (the
+/// add-on client's timeout), whatever the window; today a stream list gets 20 s (debrid
+/// addons check their cache before they answer), and the window decides who is waited for.
+fn request_timeout(strategy: Strategy) -> u64 {
+    if strategy.new_window() { 20_000 } else { 8_000 }
+}
 const SWITCH_MS: u64 = 300;
 const BATCH: usize = 12;
 
 /// When gathering stops, and which addons made it, for this strategy.
 fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) {
+    let timeout = request_timeout(strategy);
     let answered: Vec<(usize, u64)> = s
         .addons
         .iter()
         .enumerate()
-        .filter(|(_, a)| !a.links.is_empty() && a.answer_ms <= REQUEST_TIMEOUT)
+        .filter(|(_, a)| !a.links.is_empty() && a.answer_ms <= timeout)
         .map(|(i, a)| (i, a.answer_ms))
         .collect();
     let first = answered.iter().map(|(_, t)| *t).min();
@@ -111,14 +118,14 @@ fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) 
         .addons
         .iter()
         .enumerate()
-        .filter(|(_, a)| a.answer_ms <= deadline.min(REQUEST_TIMEOUT))
+        .filter(|(_, a)| a.answer_ms <= deadline.min(timeout))
         .map(|(i, _)| i)
         .collect();
     // Everyone answered, or gave up, before the deadline.
     let last = s
         .addons
         .iter()
-        .map(|a| a.answer_ms.min(REQUEST_TIMEOUT))
+        .map(|a| a.answer_ms.min(timeout))
         .max()
         .unwrap_or(0);
     (deadline.min(last), heard)
@@ -284,7 +291,7 @@ fn order(
 pub fn play(s: &Scenario, strategy: Strategy) -> Session {
     let prefs = prefs_v2(s);
     let (gather_ms, heard) = window(s, strategy, &prefs);
-    let found = found(s, &heard);
+    let mut found = found(s, &heard);
     let truth: HashMap<String, &Truth> = s
         .addons
         .iter()
@@ -297,6 +304,14 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
     let mut tried: Vec<String> = Vec::new();
     let batches = if strategy.new_player() { 2 } else { 1 };
     for batch in 0..batches {
+        if batch > 0 {
+            // The addons the window cut off kept answering meanwhile: their links joined.
+            let timeout = request_timeout(strategy);
+            let heard: Vec<usize> = (0..s.addons.len())
+                .filter(|i| s.addons[*i].answer_ms <= ms.min(timeout))
+                .collect();
+            found = self::found(s, &heard);
+        }
         let queue = order(s, strategy, &found, &history, &tried);
         if batch > 0 && queue.is_empty() {
             break;
@@ -385,7 +400,7 @@ pub fn target_resolution(s: &Scenario) -> Option<u32> {
     let mut good: Vec<u32> = s
         .addons
         .iter()
-        .filter(|a| a.answer_ms <= REQUEST_TIMEOUT)
+        .filter(|a| a.answer_ms <= REACHABLE)
         .flat_map(|a| a.links.iter())
         .filter(|l| {
             matches!(l.truth.outcome, Outcome::Plays(_)) && verdict(&l.truth) == Verdict::Good
@@ -414,7 +429,7 @@ pub fn target_resolution(s: &Scenario) -> Option<u32> {
 pub fn dub_available(s: &Scenario) -> bool {
     s.addons
         .iter()
-        .filter(|a| a.answer_ms <= REQUEST_TIMEOUT)
+        .filter(|a| a.answer_ms <= REACHABLE)
         .flat_map(|a| a.links.iter())
         .any(|l| {
             l.truth.own_language

@@ -145,6 +145,11 @@ impl Default for AddonClient {
     }
 }
 
+/// How long an add-on may take over a title's streams. Debrid add-ons check their cache for
+/// every release before they answer (Comet, MediaFusion, AIOStreams often take 10 s or more);
+/// catalogs and title pages keep the client's shorter limit.
+pub const STREAMS_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// Largest add-on answer read: catalogs, metas and stream lists stay far below this.
 pub const MAX_ADDON_BODY: usize = 16 * 1024 * 1024;
 
@@ -165,9 +170,20 @@ impl AddonClient {
     }
 
     async fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T> {
-        let mut res = self
-            .http
-            .get(url)
+        self.get_json_within(url, None).await
+    }
+
+    /// [`Self::get_json`], with its own time limit instead of the client's.
+    async fn get_json_within<T: DeserializeOwned>(
+        &self,
+        url: &str,
+        limit: Option<Duration>,
+    ) -> Result<T> {
+        let mut req = self.http.get(url);
+        if let Some(limit) = limit {
+            req = req.timeout(limit);
+        }
+        let mut res = req
             .send()
             .await
             .map_err(|e| Error::http(url.to_owned(), e))?;
@@ -252,7 +268,10 @@ impl AddonClient {
 
     pub async fn streams(&self, addon: &Addon, kind: &str, id: &str) -> Result<Vec<Stream>> {
         let url = addon.resource_url("stream", kind, id, &[]);
-        Ok(self.get_json::<StreamsResponse>(&url).await?.streams)
+        Ok(self
+            .get_json_within::<StreamsResponse>(&url, Some(STREAMS_TIMEOUT))
+            .await?
+            .streams)
     }
 
     pub async fn subtitles(

@@ -51,7 +51,7 @@ pub struct AppState {
     player_building: AtomicBool,
     cache_dir: PathBuf,
     /// Automatic mode's links gathered lately (the next episode's, prefetched).
-    pub sources: crate::commands::sources::SourceCache,
+    pub sources: Arc<crate::commands::sources::SourceCache>,
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;

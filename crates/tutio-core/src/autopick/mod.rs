@@ -21,7 +21,7 @@
 mod gather;
 mod traits;
 
-pub use gather::{Timing, gather};
+pub use gather::{Gathered, Timing, gather};
 pub use traits::{Cache, EpisodeFit, EpisodeTags, Release, Traits, traits};
 
 use std::collections::{HashMap, HashSet, VecDeque};
