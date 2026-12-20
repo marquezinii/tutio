@@ -22,7 +22,8 @@ export const withFallback = (codes: string) => (codes.includes("en,eng") ? codes
 // Older copies saved Brazilian Portuguese as "pt-BR,pt,por,pob": still the same choice.
 const normLang = (saved: string) => saved.replace("pt-BR,pt,por,pob", "pt-BR,pob,pt,por");
 
-const choiceOf = (saved: string) => LANG_CHOICES.find(([codes]) => withFallback(codes) === normLang(saved))?.[0];
+// A value saved without the fallback (an older copy, an edited backup) is still its choice.
+const choiceOf = (saved: string) => LANG_CHOICES.find(([codes]) => withFallback(codes) === withFallback(normLang(saved)))?.[0];
 
 /**
  * The choice a saved value selects in the list: its codes, "" for none saved (the app's

@@ -32,8 +32,16 @@ describe("language choices", () => {
   test("a_value_that_is_no_choice_is_shown_as_it_is", () => {
     expect(langValue("ru,rus,en,eng")).toBe("ru,rus,en,eng");
     expect(isKnownLang("ru,rus,en,eng")).toBe(false);
-    // Saved without the fallback: not what any choice saves.
+  });
+
+  // An older copy, or a backup edited by hand, may hold a choice without English after it.
+  // It is still that choice: listed once, not a second time as an unknown value.
+  test("a_choice_saved_without_its_fallback_is_still_that_choice", () => {
     expect(langValue("fr,fre,fra")).toBe("fr,fre,fra");
-    expect(isKnownLang("fr,fre,fra")).toBe(false);
+    expect(isKnownLang("fr,fre,fra")).toBe(true);
+    expect(langValue("pt-BR,pt,por,pob")).toBe("pt-BR,pob,pt,por");
+    expect(isKnownLang("pt-BR,pt,por,pob")).toBe(true);
+    // Not a choice with or without it.
+    expect(isKnownLang("ru,rus")).toBe(false);
   });
 });
