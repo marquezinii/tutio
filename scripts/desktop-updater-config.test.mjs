@@ -73,7 +73,8 @@ test("the_installer_hooks_stay_silent", () => {
   assert.match(code, /\$\{GetOptions\} \$CMDLINE "\/R" \$R1\n\$\{IfNot\} \$\{Errors\}\nnsis_tauri_utils::RunAsUser/);
   // A running Tutio is closed (silently, as the installer's own check does) before waiting on
   // files, or its own libmpv would make the update stop.
-  assert.ok(code.indexOf("CheckIfAppIsRunning") < code.indexOf("FindFirst"));
+  const closes = code.indexOf("!insertmacro CheckIfAppIsRunning");
+  assert.ok(closes >= 0 && closes < code.indexOf("FindFirst"));
   // Only the hooks reviewed so far: the wait for locked files before an update copies anything.
   const macros = [...code.matchAll(/^!macro\s+(\w+)/gm)].map((m) => m[1]);
   assert.deepEqual(macros, ["NSIS_HOOK_PREINSTALL"]);

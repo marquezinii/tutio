@@ -58,6 +58,7 @@
           ${GetOptions} $CMDLINE "/R" $R1
           ${IfNot} ${Errors}
             nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+            Pop $R1 ; its result, so the registers below come back as they were
           ${EndIf}
           Pop $R4
           Pop $R3

@@ -475,10 +475,12 @@ async fn watching(app: &AppHandle) -> bool {
     let asked = tokio::task::spawn_blocking(move || {
         tauri::async_runtime::block_on(player.get("idle-active"))
     });
-    matches!(
-        tokio::time::timeout(Duration::from_secs(2), asked).await,
-        Ok(Ok(Ok(Some(idle)))) if idle == "no"
-    )
+    match tokio::time::timeout(Duration::from_secs(2), asked).await {
+        Ok(Ok(Ok(Some(idle)))) => idle == "no",
+        // A player too busy to answer is most likely opening or playing a stream.
+        Err(_) => true,
+        _ => false,
+    }
 }
 
 /// Windows counts the connection by the megabyte (marked metered, roaming, over its limit).
