@@ -319,3 +319,115 @@ test("settings offer another profile no edit of the main one", async ({ page }) 
   await expect(row("Felipe").getByRole("button", { name: "Edit" })).toHaveCount(0);
   await expect(page.getByText("Only I can change add-ons")).toHaveCount(0);
 });
+
+// A device's first launch: the guide for whoever sets Tutio up for the family. `?fresh`: the
+// mock starts like a new install, with only the seeded profile and nothing that gives videos.
+async function openFirstLaunch(page: Page) {
+  await fixedCinemeta(page);
+  await page.goto("/?fresh");
+  const guide = page.getByRole("dialog", { name: "Set up Tutio" });
+  await expect(guide).toBeVisible();
+  return guide;
+}
+
+test("the first launch guides through add-ons, profiles and the account, then lands home", async ({ page }) => {
+  const guide = await openFirstLaunch(page);
+  await expect(guide.getByRole("heading", { name: "Bring your add-ons" })).toBeVisible();
+  await expect(guide.getByText("Step 1 of 3")).toBeVisible();
+
+  // Importing happens in place, and its button moves on to the next step.
+  await guide.getByRole("button", { name: /Import from Stremio or Nuvio/ }).click();
+  await guide.getByRole("button", { name: "Import", exact: true }).click();
+  await guide.getByRole("status").getByRole("button", { name: "Next" }).click();
+
+  // The seeded profile, named in the person's language, and one more with a portrait.
+  await expect(guide.getByRole("heading", { name: "Who watches?" })).toBeFocused();
+  await expect(guide.getByText("Step 2 of 3")).toBeVisible();
+  await expect(guide.getByRole("button", { name: "Change Me" })).toBeVisible();
+  await guide.getByRole("button", { name: "Add profile" }).click();
+  await guide.getByLabel("Name").fill("Ana");
+  await guide.getByRole("radio", { name: "Avatar 5", exact: true }).click();
+  await guide.getByRole("button", { name: "Create profile" }).click();
+  await expect(guide.getByRole("button", { name: "Change Ana" })).toBeVisible();
+  // The editor's buttons are gone: focus stays in the guide, on its heading.
+  await expect(guide.getByRole("heading", { name: "Who watches?" })).toBeFocused();
+  await guide.getByRole("button", { name: "Next" }).click();
+
+  // The account, by its emailed code (the mock's is 123456). The family's own choices are on the
+  // site: no lock switch here.
+  await expect(guide.getByRole("heading", { name: "Family on every device" })).toBeVisible();
+  await expect(guide.getByRole("checkbox")).toHaveCount(0);
+  await expect(guide.getByRole("link", { name: "Open my account" })).toHaveAttribute("href", "https://tutio.online/account");
+  await guide.getByRole("button", { name: "Create account" }).click();
+  await guide.getByLabel("Email").fill("family@example.com");
+  await guide.getByLabel("Password").fill("a long password");
+  await guide.getByRole("button", { name: "Create account" }).click();
+  await guide.getByLabel("Code from the email").fill("123456");
+  await guide.getByRole("button", { name: "Create account" }).click();
+  await expect(guide.getByText("Signed in as family@example.com.")).toBeVisible();
+  await guide.getByRole("button", { name: "Done" }).click();
+
+  // Two profiles now, one account: "who's watching?" comes once, then the home.
+  await expect(guide).toHaveCount(0);
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Me/ }).click();
+  await expect(page.locator("a.card").first()).toBeVisible();
+});
+
+test("the first-launch guide keeps the keyboard inside and can be skipped to Add-ons", async ({ page }) => {
+  const guide = await openFirstLaunch(page);
+  await expect(guide.getByRole("heading", { name: "Bring your add-ons" })).toBeVisible();
+  // Tab never reaches the page behind; only the window's own controls stay reachable (kept on
+  // purpose over every full-screen dialog, a11y.ts `data-modal-keep`).
+  let inside = 0;
+  for (let i = 0; i < 16; i++) {
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (el?.closest('[role="dialog"]')) return "guide";
+      return el?.closest("[data-modal-keep]") || el === document.body ? "window" : "page";
+    });
+    expect(at).not.toBe("page");
+    if (at === "guide") inside++;
+  }
+  expect(inside).toBeGreaterThan(8);
+  // No Esc way out on a first launch: the buttons say what happens.
+  await page.keyboard.press("Escape");
+  await expect(guide).toBeVisible();
+  const addAddon = guide.getByRole("button", { name: /Add an add-on/ });
+  await addAddon.click();
+  await expect(addAddon).toHaveAttribute("aria-pressed", "true");
+  await guide.getByRole("button", { name: "Skip setup" }).click();
+  await expect(guide).toHaveCount(0);
+  await expect(page).toHaveURL(/\/addons$/);
+});
+
+test("settings open the guide again, with what is done as confirmations", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByRole("button", { name: "Set up again" }).click();
+  const guide = page.getByRole("dialog", { name: "Set up Tutio" });
+  await expect(guide.getByText("Your add-ons are in, and titles can play.")).toBeVisible();
+  await guide.getByRole("button", { name: "Next" }).click();
+  await expect(guide.getByText("These are the profiles on this device.")).toBeVisible();
+  // Reopened, Esc closes it where it was opened.
+  await page.keyboard.press("Escape");
+  await expect(guide).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+});
+
+test.describe("first launch on a phone", () => {
+  const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
+  test.use(phone);
+
+  test("the guide fits the screen and its way out leads home", async ({ page }) => {
+    const guide = await openFirstLaunch(page);
+    const skip = guide.getByRole("button", { name: "Skip setup" });
+    await skip.scrollIntoViewIfNeeded();
+    const box = await guide.getByRole("button", { name: /Import from Stremio or Nuvio/ }).boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await skip.tap();
+    await expect(guide).toHaveCount(0);
+    await expect(page.locator("a.card").first()).toBeVisible();
+  });
+});

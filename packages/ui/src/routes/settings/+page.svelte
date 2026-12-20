@@ -3,15 +3,18 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri } from "$lib/api";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
-  import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
   import { rowKey } from "$lib/catalogs";
   import { loadHiddenRows, toggleHomeRow } from "$lib/homePrefs";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import ProfileEditor from "$lib/components/ProfileEditor.svelte";
   import SyncSection from "$lib/components/SyncSection.svelte";
   import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
-  import { MAX_PROFILES, PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
+  import { MAX_PROFILES, session, switchProfile } from "$lib/session.svelte";
+  import { openOnboarding } from "$lib/onboarding.svelte";
+  import { restoreBackup } from "$lib/restore";
+  import { mayDeleteProfile, mayEditProfile } from "$lib/household";
   import { page } from "$app/state";
   import { afterNavigate, goto } from "$app/navigation";
   import { isAndroid, isMobile } from "$lib/platform";
@@ -133,11 +136,6 @@
 
   // Profile editor: null = closed, 0 = new profile.
   let editing = $state<number | null>(null);
-  let draftName = $state("");
-  let draftColor = $state(PROFILE_COLORS[0]);
-  let draftAvatar = $state<string>(INITIAL_AVATAR);
-  let profileError = $state<string | null>(null);
-  let armed = $state(false);
 
   // "Add profile" from "who's watching?" opens the editor straight away, once: switching or
   // deleting a profile remounts this page, and a ?new=1 still in the address would open an
@@ -194,16 +192,9 @@
     }
   }
 
-  // What the core allows (tutio-core store/household.rs), so the page offers nothing it would
-  // refuse. Until `access` loads, everything is offered and the backend still decides.
-  function mayEdit(id: number) {
-    return !access || access.isMain || id !== access.mainId;
-  }
-  function mayDelete(id: number) {
-    if (!access) return true;
-    if (id === access.mainId) return false;
-    return !access.locked || access.isMain || id === session.active;
-  }
+  // What the core allows (lib/household.ts), so the page offers nothing it would refuse.
+  const mayEdit = (id: number) => mayEditProfile(access, id);
+  const mayDelete = (id: number) => mayDeleteProfile(access, id, session.active);
 
   async function toggleAddonLock() {
     if (!access) return;
@@ -290,48 +281,8 @@
     );
   }
 
-  /** A new profile starts on an avatar nobody at home is using yet. */
-  function suggestAvatar(): string {
-    const taken = new Set(session.profiles.map((p) => p.avatar));
-    const free = AVATARS.filter((a) => !taken.has(a.id));
-    const pool = free.length ? free : AVATARS;
-    return pool[Math.floor(Math.random() * pool.length)].id;
-  }
-
   function edit(p: Profile | null) {
-    profileError = null;
-    armed = false;
     editing = p ? p.id : 0;
-    draftName = p?.name ?? "";
-    draftColor = p?.color ?? PROFILE_COLORS[session.profiles.length % PROFILE_COLORS.length];
-    draftAvatar = p?.avatar ?? suggestAvatar();
-  }
-
-  async function saveProfile() {
-    profileError = null;
-    try {
-      if (editing === 0) await api.createProfile(draftName, draftColor, draftAvatar);
-      else if (editing) await api.updateProfile(editing, draftName, draftColor, draftAvatar);
-      editing = null;
-      await loadProfiles();
-    } catch (e) {
-      profileError = errorText(e);
-    }
-  }
-
-  async function removeProfile(p: Profile) {
-    // First click arms, second click deletes: no blocking dialog.
-    if (!armed) {
-      armed = true;
-      return;
-    }
-    try {
-      await api.deleteProfile(p.id);
-      editing = null;
-      await loadProfiles();
-    } catch (e) {
-      profileError = errorText(e);
-    }
   }
 
   async function exportBackup() {
@@ -352,9 +303,7 @@
     if (!file) return;
     backupBusy = true;
     try {
-      const r = await api.importBackup(await file.text());
-      await loadProfiles();
-      flash(t("settings.backupRestored", { profiles: tn("count.profiles", r.profiles.length), addons: tn("count.addons", r.addonsAdded) }));
+      flash(await restoreBackup(file));
     } catch (err) {
       flash(errorText(err));
     } finally {
@@ -418,53 +367,14 @@
       {/each}
     </ul>
 
-    {#if editing !== null}
-      <div class="editor">
-        <div class="preview">
-          <Avatar name={draftName || "?"} color={draftColor} avatar={draftAvatar} size={96} />
-        </div>
-        <div class="fields">
-          <label for="pname">{t("settings.name")}</label>
-          <input id="pname" class="field" bind:value={draftName} maxlength="24" placeholder={t("settings.namePlaceholder")}
-            onkeydown={(e) => e.key === "Enter" && draftName.trim() && saveProfile()} />
-
-          <span class="lbl">{t("settings.avatar")}</span>
-          <div class="avatars" role="radiogroup" aria-label={t("settings.avatar")}>
-            {#each AVATARS as a, i (a.id)}
-              {@const label = t("settings.avatarN", { n: i + 1 })}
-              <button role="radio" aria-checked={draftAvatar === a.id} aria-label={label} title={label} class:on={draftAvatar === a.id} onclick={() => (draftAvatar = a.id)}>
-                <Avatar name={draftName || "?"} color={draftColor} avatar={a.id} size={60} />
-              </button>
-            {/each}
-            <button role="radio" aria-checked={draftAvatar === INITIAL_AVATAR} class:on={draftAvatar === INITIAL_AVATAR} onclick={() => (draftAvatar = INITIAL_AVATAR)} title={t("settings.initial")} aria-label={t("settings.initial")}>
-              <Avatar name={draftName || "?"} color={draftColor} size={60} />
-            </button>
-          </div>
-
-          {#if draftAvatar === INITIAL_AVATAR}
-            <span class="lbl">{t("settings.color")}</span>
-            <div class="swatches" role="radiogroup" aria-label={t("settings.color")}>
-              {#each PROFILE_COLORS as c, i (c)}
-                {@const label = t("settings.colorN", { n: i + 1 })}
-                <button role="radio" aria-checked={draftColor === c} aria-label={label} title={label} class:on={draftColor === c} style:background={c} onclick={() => (draftColor = c)}></button>
-              {/each}
-            </div>
-          {/if}
-
-          {#if profileError}<p class="err">{profileError}</p>{/if}
-          <div class="row">
-            <button class="btn primary" onclick={saveProfile} disabled={!draftName.trim()}>
-              {editing === 0 ? t("settings.createProfile") : t("common.save")}
-            </button>
-            <button class="btn" onclick={() => (editing = null)}>{t("common.cancel")}</button>
-            {#if editingProfile && session.profiles.length > 1 && mayDelete(editingProfile.id)}
-              <button class="btn danger" class:armed onclick={() => removeProfile(editingProfile)}>
-                <Icon name="trash" size={16} />{armed ? t("settings.confirmDelete", { name: editingProfile.name }) : t("settings.deleteProfile")}
-              </button>
-            {/if}
-          </div>
-        </div>
-      </div>
+    {#if editing !== null && (editing === 0 || editingProfile)}
+      {#key editing}
+        <ProfileEditor
+          profile={editingProfile ?? null}
+          canDelete={!!editingProfile && session.profiles.length > 1 && mayDelete(editingProfile.id)}
+          onclose={() => (editing = null)}
+        />
+      {/key}
     {:else if session.profiles.length < MAX_PROFILES}
       <button class="btn" onclick={() => edit(null)}><Icon name="plus" size={18} />{t("settings.addProfile")}</button>
     {:else}
@@ -486,6 +396,12 @@
         {/if}
       </div>
     {/if}
+
+    <div class="family">
+      <h3>{t("onboarding.reopen")}</h3>
+      <p class="muted small">{t("onboarding.reopenText")}</p>
+      <button class="btn small" onclick={() => openOnboarding()}>{t("onboarding.reopenButton")}</button>
+    </div>
   </section>
 
   <div id="conta" class="anchor"><SyncSection mayDeleteAccount={!access || access.isMain} /></div>
@@ -1106,75 +1022,6 @@
     background: rgba(240, 122, 122, 0.2);
     color: var(--danger);
   }
-  .editor {
-    display: flex;
-    gap: 24px;
-    padding: 20px;
-    border-radius: var(--radius-m);
-    background: var(--ink-3);
-  }
-  .preview {
-    flex: 0 0 auto;
-  }
-  .fields {
-    flex: 1;
-    min-width: 0;
-    display: grid;
-    gap: 8px;
-    align-content: start;
-  }
-  .fields label,
-  .lbl {
-    font-size: 13px;
-    font-weight: 650;
-    color: var(--slate-2);
-  }
-  .lbl {
-    margin-top: 6px;
-  }
-  .fields .field {
-    width: min(360px, 100%);
-    background: var(--ink-2);
-  }
-  .avatars {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .avatars button {
-    padding: 4px;
-    border-radius: 23px;
-    transition:
-      transform var(--t-fast) var(--ease-out),
-      box-shadow var(--t-fast);
-  }
-  .avatars button:hover {
-    transform: translateY(-2px) scale(1.04);
-  }
-  .avatars button:active {
-    transform: scale(0.94);
-  }
-  .avatars button.on {
-    box-shadow: 0 0 0 2.5px var(--snow);
-  }
-  .swatches {
-    display: flex;
-    gap: 8px;
-  }
-  .swatches button {
-    width: 30px;
-    height: 30px;
-    border-radius: 30%;
-    transition: transform var(--t-fast) var(--ease-out);
-  }
-  .swatches button.on {
-    box-shadow:
-      0 0 0 2px var(--ink-3),
-      0 0 0 4px var(--snow);
-  }
-  .swatches button:active {
-    transform: scale(0.9);
-  }
   .row {
     display: flex;
     align-items: center;
@@ -1345,14 +1192,7 @@
   .small {
     font-size: 12.5px;
   }
-  .err {
-    color: var(--danger);
-    margin: 0;
-  }
   @media (max-width: 760px) {
-    .editor {
-      flex-direction: column;
-    }
     .grid {
       grid-template-columns: 1fr;
     }
