@@ -25,7 +25,8 @@
     onclose: () => void;
   } = $props();
 
-  let videos = $state<Video[] | null>(null);
+  // Raw: the add-on's list (hundreds of episodes for a long show) is only ever replaced whole.
+  let videos = $state.raw<Video[] | null>(null);
   let failed = $state(false);
   let seen = $state<Set<string>>(new Set());
   let season = $state<number | null>(null);
@@ -65,8 +66,10 @@
     };
   });
 
-  const seasonLabel = (s: number) =>
-    s > 0 ? t("detail.season", { n: s }) : seasonless ? t("detail.episodes") : t("detail.extras");
+  function seasonLabel(s: number) {
+    if (s > 0) return t("detail.season", { n: s });
+    return seasonless ? t("detail.episodes") : t("detail.extras");
+  }
   const epTitle = (v: Video) => v.title || t("detail.episode", { n: v.episode ?? "" });
   const epLabel = (v: Video) =>
     [

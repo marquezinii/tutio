@@ -45,7 +45,6 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -766,19 +765,15 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     val p = player
     if (p != null) {
       val args = invoke.getArgs()
-      val secs = args.optDouble("seconds", 0.0)
-      val base = if (args.optBoolean("relative")) p.currentPosition else 0L
-      var target = base + (secs * 1000).toLong()
-      // "percent": a share of the title (keys 0-9); unknown length, nothing to aim at.
-      if (args.has("percent")) {
-        if (p.duration == C.TIME_UNSET) {
-          invoke.resolve()
-          return
-        }
-        target = (p.duration * args.optDouble("percent", 0.0).coerceIn(0.0, 100.0) / 100.0).toLong()
-      }
-      if (p.duration != C.TIME_UNSET) target = target.coerceAtMost(p.duration)
-      p.seekTo(target.coerceAtLeast(0))
+      val target = MediaRules.seekTarget(
+        position = p.currentPosition,
+        duration = p.duration.takeIf { it != C.TIME_UNSET },
+        seconds = args.optDouble("seconds", 0.0),
+        relative = args.optBoolean("relative"),
+        // A share of the title (keys 0-9).
+        percent = if (args.has("percent")) args.optDouble("percent", 0.0) else null,
+      )
+      if (target != null) p.seekTo(target)
     }
     invoke.resolve()
   }

@@ -75,6 +75,8 @@ const INLINE_SCRIPT = `
 const SCRIPT_HASH = `sha256-${createHash("sha256").update(INLINE_SCRIPT).digest("base64")}`;
 const SITE = "https://tutio.online";
 const GITHUB = "https://github.com/marquezinii/tutio";
+// The same address as link text.
+const GITHUB_TEXT = GITHUB.replace("https://", "");
 const CONTACT = "contact@tutio.online";
 const UPDATED = { "pt-BR": "20 de dezembro de 2026", en: "December 19, 2026" };
 
@@ -209,7 +211,7 @@ const L = {
       ],
       [
         "O Windows disse que o app é desconhecido. É seguro?",
-        `É o aviso do SmartScreen para apps novos que ainda não têm certificado pago. Clique em "Mais informações" e depois em "Executar assim mesmo". O código é aberto e cada versão é compilada pelo GitHub, à vista de todos, em <a href="${GITHUB}/releases">${GITHUB.replace("https://", "")}/releases</a>.`,
+        `É o aviso do SmartScreen para apps novos que ainda não têm certificado pago. Clique em "Mais informações" e depois em "Executar assim mesmo". O código é aberto e cada versão é compilada pelo GitHub, à vista de todos, em <a href="${GITHUB}/releases">${GITHUB_TEXT}/releases</a>.`,
       ],
       ["Tem para Mac, Linux, TV ou celular?", "Tem para Windows e para celulares Android. Linux é o próximo; TV está nos planos. Mac ainda não."],
       ["Esqueci a senha. E agora?", 'Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.'],
@@ -351,7 +353,7 @@ const L = {
       ],
       [
         "Windows says the app is unrecognised. Is it safe?",
-        `That's SmartScreen's notice for new apps without a paid certificate yet. Click "More info", then "Run anyway". The code is open and every version is built by GitHub in the open, at <a href="${GITHUB}/releases">${GITHUB.replace("https://", "")}/releases</a>.`,
+        `That's SmartScreen's notice for new apps without a paid certificate yet. Click "More info", then "Run anyway". The code is open and every version is built by GitHub in the open, at <a href="${GITHUB}/releases">${GITHUB_TEXT}/releases</a>.`,
       ],
       ["Is there a Mac, Linux, TV or phone version?", "Tutio runs on Windows and Android phones. Linux is next and TVs are planned. No Mac version yet."],
       ["I forgot my password.", 'On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.'],
@@ -416,7 +418,7 @@ const LEGAL = {
 <h2>Add-ons e conteúdo</h2>
 <p>Você escolhe os add-ons que instala e é o único responsável pelo uso que faz deles e pelo conteúdo que acessa. Respeite os direitos autorais e as leis do seu país. O Tutio não tem relação com add-ons de terceiros nem controle sobre eles.</p>
 <h2>Licença</h2>
-<p>O Tutio é software livre, distribuído sob a licença GNU GPL versão 3 ou posterior. O código está em <a href="${GITHUB}">${GITHUB.replace("https://", "")}</a>. A marca e o logotipo do Tutio não fazem parte da licença do código.</p>
+<p>O Tutio é software livre, distribuído sob a licença GNU GPL versão 3 ou posterior. O código está em <a href="${GITHUB}">${GITHUB_TEXT}</a>. A marca e o logotipo do Tutio não fazem parte da licença do código.</p>
 <h2>Conta</h2>
 <ul>
 <li>Use um e-mail seu e guarde bem a sua senha.</li>
@@ -481,7 +483,7 @@ const LEGAL = {
 <h2>Add-ons and content</h2>
 <p>You choose the add-ons you install and are solely responsible for how you use them and for the content you access. Respect copyright and the laws of your country. Tutio has no relationship with, or control over, third-party add-ons.</p>
 <h2>Licence</h2>
-<p>Tutio is free software, released under the GNU GPL version 3 or later. The code is at <a href="${GITHUB}">${GITHUB.replace("https://", "")}</a>. The Tutio name and logo are not part of the code licence.</p>
+<p>Tutio is free software, released under the GNU GPL version 3 or later. The code is at <a href="${GITHUB}">${GITHUB_TEXT}</a>. The Tutio name and logo are not part of the code licence.</p>
 <h2>Account</h2>
 <ul>
 <li>Use your own email and keep your password safe.</li>
@@ -591,9 +593,11 @@ const REPLAY_ICON =
 function autopick(t) {
   const d = t.demo;
   const f = t.features[0];
+  // How the demo ends: the best source failed, the second one plays, the rest were never tried.
+  const endState = ["failed", "playing"];
   const rows = d.sources
     .map(([q, what, addon, size, arrive], slot) => {
-      const state = slot === 0 ? "failed" : slot === 1 ? "playing" : "";
+      const state = endState[slot] ?? "";
       return `      <li class="src${slot === d.sources.length - 1 ? " cam" : ""}" data-slot="${slot}" data-arrive="${arrive}" data-state="${state}" style="--slot:${slot}">
         <span class="q">${q}</span>
         <span class="what"><b>${what}</b><small><span>${addon}</span><span>${size}</span></small></span>
@@ -636,14 +640,10 @@ function start(t) {
           <a class="btn ${cls === "win" ? "primary dl-win" : "dl-droid"}" href="${href}">${DL_ICON}${label}</a>
           <p>${p.tip}</p>
         </div>`;
-  const extra = [
-    `<div class="platforms">
+  const downloads = `<div class="platforms">
         ${platform(s.windows, "/download", PC_ICON, t.download, "win")}
         ${platform(s.androidCard, "/download/android", PHONE_ICON, t.android, "droid")}
-      </div>`,
-    "",
-    "",
-  ];
+      </div>`;
   return `<section id="comecar" class="wrap start">
   <h2 class="section-title">${s.title}</h2>
   <ol class="steps">
@@ -651,7 +651,7 @@ ${s.steps
   .map(
     (st, i) => `    <li>
       <h3><span class="n" aria-hidden="true">${i + 1}</span>${st.h}</h3>
-      <div class="body"><p>${st.p}</p>${extra[i]}</div>
+      <div class="body"><p>${st.p}</p>${i === 0 ? downloads : ""}</div>
     </li>`,
   )
   .join("\n")}
@@ -734,14 +734,14 @@ ${t.faq.map(([q, a]) => `    <details><summary>${q}</summary><div class="answer"
     ${cta}
   </div>
 </section>`;
-  return page(lang, { path: t.base, title: t.title, description: t.description, body, alternate: L[lang].other.href, jsonLd });
+  return page(lang, { path: t.base, title: t.title, description: t.description, body, alternate: t.other.href, jsonLd });
 }
 
 function legal(lang, kind) {
   const t = L[lang];
   const doc = LEGAL[lang][kind];
   const path = kind === "privacy" ? t.privacyPath : t.termsPath;
-  const other = lang === "en" ? L["pt-BR"] : L.en;
+  const other = L[t.other.lang];
   const alternate = kind === "privacy" ? other.privacyPath : other.termsPath;
   const updated = lang === "en" ? `Last updated ${UPDATED.en}.` : `Atualizada em ${UPDATED["pt-BR"]}.`;
   const body = `<article class="legal"><div class="wrap"><h1>${doc.title}</h1><p class="updated">${updated}</p>${doc.body}</div></article>`;
@@ -752,7 +752,7 @@ function legal(lang, kind) {
 function help(lang) {
   const t = L[lang];
   const h = HELP[lang];
-  const other = lang === "en" ? L["pt-BR"] : L.en;
+  const other = L[t.other.lang];
   const fill = (s) => s.replaceAll("{contact}", CONTACT).replaceAll("{github}", GITHUB);
   const body = `<article class="help">
   <div class="wrap">

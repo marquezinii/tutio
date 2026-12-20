@@ -286,21 +286,10 @@ fn the_corpus_prefers_v2() {
 #[ignore = "diagnosis: run with --ignored --nocapture"]
 fn where_v2_loses() {
     let corpus = world::generated(CORPUS, SEED);
-    let mut both = 0;
-    let (mut fit, mut dub, mut faster) = ((0, 0), (0, 0), (0, 0));
     for s in &corpus {
         let old = sim::play(s, Strategy::V1);
         let new = sim::play(s, Strategy::V2);
         if old.verdict == Verdict::Good && new.verdict == Verdict::Good {
-            both += 1;
-            if let Some(t) = sim::target_resolution(s) {
-                fit.0 += (old.resolution == t) as usize;
-                fit.1 += (new.resolution == t) as usize;
-            }
-            dub.0 += old.own_language as usize;
-            dub.1 += new.own_language as usize;
-            faster.0 += (new.ms < old.ms) as usize;
-            faster.1 += (new.ms > old.ms) as usize;
             if old.resolution != new.resolution || old.own_language != new.own_language {
                 println!(
                     "{}: v1 {}p dub={} {} ms | v2 {}p dub={} {} ms | target {:?} quality {:?} lang {} audio {:?}",
@@ -321,9 +310,10 @@ fn where_v2_loses() {
             println!("{}: v1 good, v2 {:?}", s.name, new.verdict);
         }
     }
+    let p = paired(&corpus);
     println!(
-        "both good: {both}; at the asked resolution v1 {} v2 {}; own dub v1 {} v2 {}; v2 faster {} slower {}",
-        fit.0, fit.1, dub.0, dub.1, faster.0, faster.1
+        "both good: {}; at the asked resolution v1 {} v2 {}; own dub v1 {} v2 {}; v2 faster {} slower {}",
+        p.both, p.fit.0, p.fit.1, p.dub.0, p.dub.1, p.faster.0, p.faster.1
     );
 }
 

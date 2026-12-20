@@ -28,7 +28,7 @@
 
   const totals = $derived(
     (nuvio ?? []).reduce(
-      (t, p) => ({ progress: t.progress + p.progress, watched: t.watched + p.watched, library: t.library + p.library }),
+      (sum, p) => ({ progress: sum.progress + p.progress, watched: sum.watched + p.watched, library: sum.library + p.library }),
       { progress: 0, watched: 0, library: 0 },
     ),
   );
@@ -52,9 +52,12 @@
     }
   }
 
-  const canRun = $derived(
-    !busy && (source === "nuvio" ? !!nuvio?.length : useKey ? authKey.trim().length > 8 : email.includes("@") && password.length > 0),
-  );
+  const canRun = $derived.by(() => {
+    if (busy) return false;
+    if (source === "nuvio") return !!nuvio?.length;
+    if (useKey) return authKey.trim().length > 8;
+    return email.includes("@") && password.length > 0;
+  });
 </script>
 
 <div class="page imp">

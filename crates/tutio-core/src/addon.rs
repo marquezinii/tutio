@@ -77,16 +77,17 @@ impl Addon {
         let Some(res) = m.resources.iter().find(|r| r.name() == resource.as_str()) else {
             return false;
         };
+        // A resource without its own types or prefixes answers for the manifest's.
         let (types, prefixes) = match res {
-            ManifestResource::Short(_) => (Some(&m.types), m.id_prefixes.as_ref()),
+            ManifestResource::Short(_) => (&m.types, m.id_prefixes.as_ref()),
             ManifestResource::Full {
                 types, id_prefixes, ..
             } => (
-                types.as_ref().or(Some(&m.types)),
+                types.as_ref().unwrap_or(&m.types),
                 id_prefixes.as_ref().or(m.id_prefixes.as_ref()),
             ),
         };
-        let type_ok = types.is_none_or(|t| t.iter().any(|t| t == kind));
+        let type_ok = types.iter().any(|t| t == kind);
         let prefix_ok = prefixes.is_none_or(|p| p.iter().any(|p| id.starts_with(p.as_str())));
         type_ok && prefix_ok
     }

@@ -6,14 +6,18 @@ use crate::types::{Stream, StreamSource, is_web_url};
 /// Facts read from an addon's free-form stream labels.
 #[derive(Debug, Default, PartialEq)]
 pub struct Traits {
+    /// Vertical resolution: 2160, 1440, 1080, 720, or 480 for any standard definition; 0 when
+    /// the label doesn't say.
     pub resolution: u32,
     pub seeders: Option<u32>,
     pub size_gb: Option<f64>,
+    /// A cinema recording (CAM, TS, screener).
     pub low_quality: bool,
     pub torrent: bool,
     /// Whether a debrid service already has the file (plays at once) or would first have to
     /// download it (usually never starts in time).
     pub cache: Cache,
+    /// Where the file was ripped from (not a "source" in the glossary's sense).
     pub source: Release,
     /// Episodes and seasons the label names (`S01E03`, `1x03`, `S01-S03`, `Season 2`).
     pub episodes: EpisodeTags,
@@ -73,6 +77,8 @@ pub enum EpisodeFit {
 }
 
 impl EpisodeTags {
+    /// How these tags fit the wanted episode. A tag naming episodes decides before one naming
+    /// whole seasons: a pack whose file names another episode is a mismatch.
     pub fn fit(&self, season: u32, episode: u32) -> EpisodeFit {
         if self
             .episodes
@@ -92,6 +98,7 @@ impl EpisodeTags {
     }
 }
 
+/// Everything an add-on wrote about a stream, lower-cased, each field on its own line.
 pub(super) fn label(s: &Stream) -> String {
     [
         s.name.as_deref(),
@@ -106,15 +113,21 @@ pub(super) fn label(s: &Stream) -> String {
     .to_lowercase()
 }
 
-/// Number right after `marker` (e.g. "👤 42" → 42).
-fn number_after(text: &str, marker: &str) -> Option<f64> {
+/// The digits and separators right after `marker` ("👤 1,234 💾" → "1,234"), without a
+/// separator that only ends them, and the text that follows.
+fn digits_after<'a>(text: &'a str, marker: &str) -> Option<(&'a str, &'a str)> {
     let start = text.find(marker)? + marker.len();
     let rest = text[start..].trim_start_matches([' ', ':', '\u{fe0f}']);
-    let num: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
-        .collect();
-    parse_number(num.trim_end_matches(['.', ',']))
+    let len = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+        .unwrap_or(rest.len());
+    let (digits, after) = rest.split_at(len);
+    Some((digits.trim_end_matches(['.', ',']), after))
+}
+
+/// Number right after `marker` (e.g. "👤 42" → 42).
+fn number_after(text: &str, marker: &str) -> Option<f64> {
+    parse_number(digits_after(text, marker)?.0)
 }
 
 /// A number as labels write it, in either convention: "1,234" and "1.234.567" group
@@ -147,20 +160,13 @@ fn parse_number(num: &str) -> Option<f64> {
 /// In GB and TB a lone separator is the decimal one ("2.345 GB" from a formatter that prints
 /// bytes with three decimals): a thousand GB is written in TB.
 fn size_after(text: &str, marker: &str) -> Option<f64> {
-    let mut n = number_after(text, marker)?;
-    let start = text.find(marker)? + marker.len();
-    let rest = text[start..].trim_start_matches([' ', ':', '\u{fe0f}']);
-    let digits: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
-        .collect();
-    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ',');
-    let unit: String = rest
+    let (digits, after) = digits_after(text, marker)?;
+    let mut n = parse_number(digits)?;
+    let unit: String = after
         .trim_start()
         .chars()
         .take_while(char::is_ascii_alphabetic)
         .collect();
-    let digits = digits.trim_end_matches(['.', ',']);
     if matches!(unit.as_str(), "gb" | "gib" | "tb" | "tib" | "")
         && digits.matches(['.', ',']).count() == 1
     {
@@ -218,6 +224,7 @@ pub(super) fn playable(s: &Stream) -> bool {
     }
 }
 
+/// Reads a stream's labels (name, title, description, file name) into [`Traits`].
 pub fn traits(s: &Stream) -> Traits {
     let text = label(s);
     // A pixel count says what the file is; "4K" can be the source ("4K Remastered 1080p").
@@ -265,9 +272,11 @@ pub fn traits(s: &Stream) -> Traits {
         .or_else(|| number_after(&text, "seeders"))
         .or_else(|| number_after(&text, "seeds"))
         .map(|n| n as u32);
+    // Zero is how some add-ons say "unknown": the label may still name the size.
     let size_gb = s
         .behavior_hints
         .video_size
+        .filter(|&bytes| bytes > 0)
         .map(|b| b as f64 / 1e9)
         .or_else(|| size_after(&text, "💾"));
     let torrent = is_torrent(s);
@@ -466,17 +475,18 @@ fn episode_tags(text: &str) -> EpisodeTags {
         "staffeln",
         "staffel",
     ] {
-        for (at, _) in text.match_indices(word) {
+        for (start, _) in text.match_indices(word) {
+            let end = start + word.len();
             let around = (
-                text[..at].chars().next_back(),
-                text[at + word.len()..].chars().next(),
+                text[..start].chars().next_back(),
+                text[end..].chars().next(),
             );
             if around.0.is_some_and(char::is_alphanumeric)
                 || around.1.is_some_and(char::is_alphabetic)
             {
                 continue;
             }
-            let rest = text[at + word.len()..].trim_start_matches([' ', '.', '_', '-']);
+            let rest = text[end..].trim_start_matches([' ', '.', '_', '-']);
             let Some((first, len)) = number_at(rest) else {
                 continue;
             };
@@ -703,6 +713,24 @@ mod tests {
         assert!((size("👤 3 💾 2 GiB") - 2.0).abs() < 1e-9);
         assert!(size("👤 3 💾 512 kB") < 0.001);
         assert!((size("💾 4.37 GB ⚙️ mbtorrent") - 4.37).abs() < 1e-9);
+    }
+
+    /// Some add-ons send `videoSize: 0` for a size they don't know. That is no size: the one
+    /// in the label still counts, and a film isn't taken for a "1080p in 300 MB" fake.
+    #[test]
+    fn a_video_size_of_zero_is_no_size() {
+        let sized = |label: &str, bytes: u64| -> Option<f64> {
+            let s: Stream = serde_json::from_value(serde_json::json!({
+                "name": "Torrent", "title": label, "infoHash": "a",
+                "behaviorHints": { "videoSize": bytes }
+            }))
+            .unwrap();
+            traits(&s).size_gb
+        };
+        assert_eq!(sized("Movie 1080p 💾 4.37 GB", 0), Some(4.37));
+        assert_eq!(sized("Movie 1080p", 0), None);
+        // A real size still wins over the label.
+        assert_eq!(sized("Movie 1080p 💾 4.37 GB", 2_000_000_000), Some(2.0));
     }
 
     #[test]

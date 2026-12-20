@@ -95,8 +95,8 @@ struct Inner {
     handle: MpvHandle,
 }
 
-// SAFETY: libmpv's client API is thread-safe; `mpv_wait_event` is only ever called
-// from the single event thread, and destruction happens once, from the last owner.
+// SAFETY (Send and Sync): libmpv's client API is thread-safe; `mpv_wait_event` is only ever
+// called from the single event thread, and destruction happens once, from the last owner.
 unsafe impl Send for Inner {}
 unsafe impl Sync for Inner {}
 
@@ -112,14 +112,10 @@ impl Inner {
         if code >= 0 {
             return Ok(());
         }
-        // SAFETY: mpv_error_string returns a static, NUL-terminated string.
-        let message = unsafe { CStr::from_ptr((self.api.error_string)(code)) }
-            .to_string_lossy()
-            .into_owned();
         Err(PlayerError::Mpv {
             op: op.to_owned(),
             code,
-            message,
+            message: self.api.error_text(code),
         })
     }
 }

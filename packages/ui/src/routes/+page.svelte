@@ -4,11 +4,11 @@
 </script>
 
 <script lang="ts">
-  import { locale, t } from "$lib/i18n/index.svelte";
-  import { genreLabel } from "$lib/genres";
-  import { typeLabel } from "$lib/playback.svelte";
+  import { t } from "$lib/i18n/index.svelte";
   import { api, listen } from "$lib/api";
+  import { rowKey } from "$lib/catalogs";
   import { pickFeatured } from "$lib/featured";
+  import { buildRows } from "$lib/homeRows";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Hero from "$lib/components/Hero.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -24,72 +24,9 @@
   // Rows the add-ons offer before the person hid some: none at all means "install one".
   let offered = $state(0);
   let discovered = $state<DiscoverCatalog[]>([]);
-  // Rebuilt when settings (genres, releases) or the language change.
-  const rows = $derived(buildRows(catalogs ?? [], discovered));
   const year = String(new Date().getFullYear());
-
-  type Row = {
-    key: string;
-    catalog: CatalogRef;
-    genre?: string;
-    title?: string;
-    note?: string;
-    more?: string;
-    ranked?: boolean;
-    from?: number;
-  };
-
-  /** The Explore page opened on this catalog (and genre or year), for a row's "See all". */
-  function exploreLink(c: CatalogRef, genre?: string): string {
-    const q = new URLSearchParams({ type: c.type, catalog: `${c.transportUrl}|${c.id}` });
-    if (genre) q.set("genre", genre);
-    return `/discover?${q}`;
-  }
-  const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
-  const MOVIE_GENRES = ["Action", "Comedy", "Horror", "Animation", "Sci-Fi", "Thriller", "Romance", "Documentary", "Family"];
-  const SERIES_GENRES = ["Crime", "Comedy", "Animation", "Documentary", "Reality-TV"];
-
-  /**
-   * Cinemeta's three lists (Popular, New by year, Featured) become the rows people expect
-   * from a streaming app: new and popular movies and series, top rated, then genres.
-   * Other add-ons keep their own rows, in add-on order.
-   */
-  function buildRows(board: CatalogRef[], discover: DiscoverCatalog[]): Row[] {
-    const out: Row[] = [];
-    const find = (type: string, id: string) => discover.find((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
-    const visible = (type: string, id: string) => board.some((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
-    const add = (c: DiscoverCatalog | undefined, title: string, genre?: string, note = "", ranked = false, from = 0) => {
-      if (c && (!genre || c.genres.includes(genre)))
-        out.push({ key: `${c.type}|${c.id}|${genre ?? ""}${ranked ? "|top10" : ""}`, catalog: c, genre, title, note, more: exploreLink(c, genre), ranked, from });
-    };
-    // With the Top 10 on, the popular row goes on from number 11 instead of repeating it.
-    const after = ui.showTop10 ? 10 : 0;
-    let cinemetaDone = false;
-    for (const c of board) {
-      if (c.transportUrl !== CINEMETA) {
-        // Only catalogs Explore can browse (no required filter it can't fill) get "See all".
-        const browsable = discover.find((d) => d.transportUrl === c.transportUrl && d.type === c.type && d.id === c.id);
-        out.push({ key: `${c.transportUrl}|${c.type}|${c.id}`, catalog: c, more: browsable ? exploreLink(c) : undefined });
-        continue;
-      }
-      if (cinemetaDone) continue;
-      cinemetaDone = true;
-      // Like the streaming services: a ranked "Top 10" after the first row of each kind.
-      if (ui.showReleases) add(find("movie", "year"), t("home.newMovies", { year }), year);
-      if (ui.showTop10 && visible("movie", "top")) add(find("movie", "top"), t("home.top10Movies"), undefined, "", true);
-      if (visible("movie", "top")) add(find("movie", "top"), t("home.popularMovies"), undefined, "", false, after);
-      if (ui.showReleases) add(find("series", "year"), t("home.newSeries", { year }), year);
-      if (ui.showTop10 && visible("series", "top")) add(find("series", "top"), t("home.top10Series"), undefined, "", true);
-      if (visible("series", "top")) add(find("series", "top"), t("home.popularSeries"), undefined, "", false, after);
-      if (visible("movie", "imdbRating")) add(find("movie", "imdbRating"), t("home.topMovies"));
-      if (visible("series", "imdbRating")) add(find("series", "imdbRating"), t("home.topSeries"));
-      if (ui.showGenres) {
-        for (const g of MOVIE_GENRES) add(find("movie", "top"), genreLabel(g, locale()), g, typeLabel("movie"));
-        for (const g of SERIES_GENRES) add(find("series", "top"), genreLabel(g, locale()), g, typeLabel("series"));
-      }
-    }
-    return out;
-  }
+  // Rebuilt when settings (genres, releases) or the language change.
+  const rows = $derived(buildRows(catalogs ?? [], discovered, ui, year));
   let resume = $state<Progress[]>([]);
   // The library as a row of posters, newest first.
   let saved = $state<LibraryItem[]>([]);
@@ -131,7 +68,7 @@
     boardFailed = all === null;
     if (all === null) return;
     const hidden = new Set(home.hidden ?? []);
-    const board = all.filter((c) => !hidden.has(`${c.transportUrl}|${c.type}|${c.id}`));
+    const board = all.filter((c) => !hidden.has(rowKey(c)));
     catalogs = board;
     offered = all.length;
     discovered = discover;

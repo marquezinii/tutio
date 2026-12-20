@@ -6,7 +6,6 @@ use serde_json::Value;
 
 use super::{Cloud, Session, now};
 use crate::error::{Error, Result};
-// ---- network side ----------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -49,34 +48,33 @@ fn auth_error(body: &str) -> Error {
         .or_else(|| v.get("error"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let msg = v
+    let code = v
         .get("error_code")
         .or_else(|| v.get("code"))
         .and_then(Value::as_str)
         .map(|c| match c {
-            "invalid_credentials" => "sync_invalid_credentials".to_owned(),
+            "invalid_credentials" => "sync_invalid_credentials",
             // `signup_done`: the account is already set up, so signing in is the way.
-            "user_already_exists" | "email_exists" | "signup_done" => "sync_email_taken".to_owned(),
-            "weak_password" => "sync_weak_password".to_owned(),
-            "otp_expired" | "otp_disabled" | "invalid_otp" => "sync_code_invalid".to_owned(),
-            "over_email_send_rate_limit" | "over_request_rate_limit" => {
-                "sync_too_many_emails".to_owned()
-            }
-            "email_address_invalid" => "invalid_email".to_owned(),
-            "validation_failed" => validation_error(message).to_owned(),
+            "user_already_exists" | "email_exists" | "signup_done" => "sync_email_taken",
+            "weak_password" => "sync_weak_password",
+            "otp_expired" | "otp_disabled" | "invalid_otp" => "sync_code_invalid",
+            "over_email_send_rate_limit" | "over_request_rate_limit" => "sync_too_many_emails",
+            "email_address_invalid" => "invalid_email",
+            "validation_failed" => validation_error(message),
             "signup_failed" | "bad_request" | "method_not_allowed" | "unexpected_failure" => {
-                "sync_auth_failed".to_owned()
+                "sync_auth_failed"
             }
-            other => other.to_owned(),
+            // Any other code goes through as it is (the dead-session ones are told apart by
+            // `Error::is_auth_failure`).
+            other => other,
         })
         .or_else(|| {
             v.get("msg")
                 .or_else(|| v.get("error"))
                 .and_then(Value::as_str)
-                .map(str::to_owned)
         })
-        .unwrap_or_else(|| "sync_failed".into());
-    Error::Invalid(msg)
+        .unwrap_or("sync_failed");
+    Error::Invalid(code.to_owned())
 }
 
 /// GoTrue stores passwords with bcrypt, which takes at most 72 bytes, and refuses longer ones;
@@ -104,9 +102,14 @@ pub enum SignUp {
     SignedIn(Session),
 }
 
-fn session_from(url: &str, body: &str) -> Result<Session> {
-    let t: TokenResponse =
-        serde_json::from_str(body).map_err(|e| Error::Parse(url.to_owned(), e))?;
+/// The session in the answer to a token or code request, or the server's refusal as a code.
+async fn read_session(url: String, res: reqwest::Response) -> Result<Session> {
+    let status = res.status();
+    let text = res.text().await.map_err(|e| Error::http(url.clone(), e))?;
+    if !status.is_success() {
+        return Err(auth_error(&text));
+    }
+    let t: TokenResponse = serde_json::from_str(&text).map_err(|e| Error::Parse(url, e))?;
     Ok(Session {
         access_token: t.access_token,
         refresh_token: t.refresh_token,
@@ -134,12 +137,7 @@ impl Cloud {
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
-        let status = res.status();
-        let text = res.text().await.map_err(|e| Error::http(url.clone(), e))?;
-        if !status.is_success() {
-            return Err(auth_error(&text));
-        }
-        session_from(&url, &text)
+        read_session(url, res).await
     }
 
     /// Start an account through the `tutio-signup` Edge Function. It emails a code (see
@@ -336,12 +334,7 @@ impl Cloud {
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
-        let status = res.status();
-        let text = res.text().await.map_err(|e| Error::http(url.clone(), e))?;
-        if !status.is_success() {
-            return Err(auth_error(&text));
-        }
-        session_from(&url, &text)
+        read_session(url, res).await
     }
 
     pub async fn refresh(&self, http: &reqwest::Client, s: &Session) -> Result<Session> {

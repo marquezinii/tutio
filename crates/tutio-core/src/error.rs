@@ -1,3 +1,6 @@
+//! The core's one error type. A variant that carries an address shows only its scheme and host
+//! (see [`redact`]): add-on addresses often hold personal keys.
+
 use thiserror::Error;
 
 #[derive(Debug, Error)]

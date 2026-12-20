@@ -107,7 +107,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 
 | ID | Regra | Onde |
 |---|---|---|
-| R-ADD-1 | A primeira abertura instala **Cinemeta** (catálogos) e **OpenSubtitles** (legendas), em segundo plano. Fica marcado só quando deu certo: sem internet, tenta de novo na próxima abertura. **Nunca** vem add-on de fontes (ADR 0001) | `shell/state.rs` (instalação padrão); `core/store/addons.rs` `mark_default_addon` |
+| R-ADD-1 | A primeira abertura instala **Cinemeta** (catálogos) e **OpenSubtitles** (legendas), em segundo plano. Fica marcado só quando deu certo: sem internet, tenta de novo na próxima abertura. **Nunca** vem add-on de fontes (ADR 0001) | `shell/state.rs` `pending_default_addons`, `offer_default_addons`; `core/store/addons.rs` `mark_default_addon` |
 | R-ADD-2 | Instalar é colar a URL do `manifest.json`. Um add-on lento ou quebrado nunca trava a tela: cada um tem seu tempo-limite e os resultados chegam aos poucos | `shell/commands/addons.rs`; `core/aggregate.rs` |
 | R-ADD-3 | Add-ons são **da conta**: o mesmo conjunto, na mesma ordem, para todos os perfis e aparelhos. A ordem é prioridade (o primeiro com metadados abastece a página do título) | `core/store/addons.rs`; ADR 0002 |
 | R-ADD-4 | Com a **trava** ligada, só o perfil principal instala, remove, liga/desliga ou reordena. Os outros usam e veem "gerenciados por {nome do principal}" | `core/store/household.rs` `may_change_addons`; `shell/state.rs` `check_family_lock`; `shell/commands/addons.rs` `addons_editable` |
@@ -146,7 +146,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 
 | ID | Regra | Onde |
 |---|---|---|
-| R-SYNC-1 | Sync é **opcional, grátis e local primeiro**: o app funciona inteiro sem conta; com conta, sincroniza logo depois de abrir e a cada 2 min, só em primeiro plano | `shell/lib.rs` (laço de sync); ADR 0003 |
+| R-SYNC-1 | Sync é **opcional, grátis e local primeiro**: o app funciona inteiro sem conta; com conta, sincroniza logo depois de abrir e a cada 2 min, só em primeiro plano | `shell/lib.rs` `spawn_sync_loop`; ADR 0003 |
 | R-SYNC-2 | Criar conta manda um **código por e-mail**; a conta só existe depois do código digitado | `shell/commands/sync.rs` `sync_sign_up`, `sync_confirm_sign_up` |
 | R-SYNC-3 | Conflito: **a escrita mais recente vence, por registro inteiro** (`updated_at`), nunca por campo. Empate: a exclusão vence; senão, se este aparelho ainda tem a mudança a enviar, fica a dele, e se não, a do servidor. Uma mudança local é sempre datada depois da versão que substitui, para um relógio atrasado não perder | `core/sync/apply.rs`; `core/store/mod.rs` `stamp`; ADR 0003 |
 | R-SYNC-4 | Exclusões viajam como marcas de exclusão e são guardadas por **pelo menos 180 dias**, aqui e no servidor | `core/sync/mod.rs` `TOMBSTONE_DAYS` |
@@ -156,6 +156,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-SYNC-8 | **O que sincroniza:** perfis, add-ons (lista, ordem, ligado/desligado), biblioteca, progresso, marcas de visto e as configurações da conta (`account.*`: o perfil principal e a trava). **Nunca:** fontes, idioma, player, aparência, fileiras da home, legendas | `core/keys.rs` `ACCOUNT_PREFIX`; `core/sync/mod.rs` |
 | R-SYNC-9 | Um aparelho guarda os dados de uma conta só: entrar em outra pede sair antes | `shell/commands/sync.rs` `start_session` (`sync_other_account`) |
 | R-SYNC-10 | **Limites da nuvem por conta:** 8 perfis, 200 add-ons, 100 configurações e 20.000 itens em cada uma de biblioteca, progresso e marcas de visto (com um teto em bytes). Passou: as mudanças novas ficam só neste aparelho e a tela avisa (`err.sync_full`) | `supabase/migrations/20261219000000_byte_budget_signup_resends.sql`; `scripts/model.test.mjs` (perfis) |
+| R-SYNC-11 | Um add-on que a conta guarda com o endereço escrito de outro jeito (`…/manifest.json/`, por outro app) é o mesmo add-on: instala uma vez só. A linha da outra grafia só é aposentada **depois** que o add-on está instalado aqui, e ele sobe com a grafia do Tutio datado depois dela. Antes disso, não: a remoção chegaria aos outros aparelhos sem nada no lugar e eles perderiam o add-on | `core/sync/apply.rs` `retire_spelling`, `adopt_synced_addon`; `core/sync/mod.rs` `track_pending_addons` |
 
 ### Importação (R-IMP)
 
@@ -172,6 +173,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-SET-1 | Idioma: na primeira abertura segue o sistema (inglês quando não há tradução) e fica guardado. Cinco idiomas | `ui/routes/+layout.svelte` `initLocale` |
 | R-SET-2 | Trailers do TMDB só são pedidos com a configuração ligada; nomes e sinopses traduzidos só existem em builds com o token do TMDB (sem ele, fica o texto do add-on) | `ui/routes/detail/[type]/[id]/+page.svelte` (só pede com `ui.localizedArt`); `core/tmdb.rs`; `shell/commands/localize.rs` |
 | R-SET-3 | Exportar/restaurar em JSON **soma** ao que existe. Nunca entram no arquivo: a sessão da conta, o perfil ativo, as escolhas de legenda de cada perfil (usam ids deste aparelho) e o perfil principal (aponta para um `uid`, que o arquivo não leva). Num aparelho novo, o principal restaurado é o primeiro da lista do arquivo, como já era no aparelho de origem (a tela não escolhe outro) | `core/keys.rs` `travels_in_backup`; `shell/commands/backup.rs` `restorable_setting` |
+| R-SET-4 | Fileiras da Home: cada tipo de fileira tem o seu interruptor (Continuar, biblioteca, Top 10, lançamentos, gêneros) e cada lista dos add-ons o seu. Uma lista escondida não dá fileira nenhuma: sem a "Popular" de filmes não há Top 10 de filmes nem fileiras de gênero de filmes, que são essa mesma lista por gênero. Os lançamentos vêm de outra lista e só seguem o interruptor deles | `ui/lib/homeRows.ts` `buildRows`; `ui/routes/settings/+page.svelte` |
 | R-UPD-1 | A primeira verificação de atualização espera 45 s; depois, a cada **6 h** pelo relógio de parede, só em primeiro plano. Falhou: tenta de novo em 15 min, dobrando até 6 h | `shell/update.rs` `FIRST_CHECK`, `RECHECK`, `RETRY` |
 | R-UPD-2 | A atualização baixa e é verificada (assinatura) em segundo plano e instala quando ninguém está usando: no desktop ao fechar, no Android ao ir para o fundo. Nunca no meio de um vídeo | `shell/update.rs` |
 | R-UPD-3 | Só quando o Android não deixa instalar sozinho o app avisa: notificação ao sair e, depois de alguns dias, um aviso na home | `shell/update.rs`; `ui/lib/updater.svelte.ts` |

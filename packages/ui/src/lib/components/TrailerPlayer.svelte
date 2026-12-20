@@ -59,9 +59,9 @@
   }
 
   function openOutside() {
-    const t = current ?? trailers[0];
-    if (!t) return;
-    api.openLink(trailerHref(t)).catch(() => {});
+    const trailer = current ?? trailers[0];
+    if (!trailer) return;
+    api.openLink(trailerHref(trailer)).catch(() => {});
     onclose();
   }
 

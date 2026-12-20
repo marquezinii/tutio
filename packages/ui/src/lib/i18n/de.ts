@@ -508,6 +508,7 @@ export default {
   "settings.sourceCode": "Quellcode",
   "settings.reportBug": "Auf GitHub melden",
   "settings.reportByEmail": "Per E-Mail melden",
+  "settings.support": "Tutio unterstützen",
   "feedback.subject": "Ein Problem mit Tutio",
   "feedback.body": "Was ist passiert?\n\n\nWas hast du erwartet?\n\n\n---\nTutio {version} · {platform} · {os}",
   "settings.whatsNew": "Neuigkeiten",

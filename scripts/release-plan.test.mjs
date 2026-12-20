@@ -1,9 +1,34 @@
 // node --test scripts/release-plan.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { ciFilter } from "./ci-filters.mjs";
 import { SHARED, appPaths, plan } from "./release-plan.mjs";
 
 const ships = (r) => ["desktop", "android", "tv"].filter((p) => r[p]);
+
+/** A workflow's text, by file name. */
+const workflow = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+
+/** The lines of a workflow's step called `name` (after its `- name:` line, up to the next step). */
+function stepLines(file, name) {
+  const lines = workflow(file).split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() === `- name: ${name}`);
+  assert.ok(start >= 0, `no ${name} step in ${file}`);
+  const indent = lines[start].indexOf("-");
+  const step = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.trim() && l.search(/\S/) <= indent) break;
+    step.push(l);
+  }
+  return step;
+}
+
+/** The script as release.yml runs it. Without --base: the first-release path, no git history. */
+const cli = (...args) =>
+  execFileSync(process.execPath, [fileURLToPath(new URL("./release-plan.mjs", import.meta.url)), ...args], { encoding: "utf8" });
 
 test("an app's own folder ships only that app", () => {
   assert.deepEqual(ships(plan({ files: ["apps/android/src-tauri/src/lib.rs"] })), ["android"]);
@@ -58,28 +83,11 @@ test("each app counts its changes from the release that last shipped it", () => 
 
 // The release waits for CI on the commit it ships. If CI's path filters miss a file every app
 // is built from, an app could be released without its build ever having run.
-test("ci_filters_cover_every_path_an_app_is_built_from", async () => {
-  const { readFileSync } = await import("node:fs");
-  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const lines = ci.split(/\r?\n/);
-  const block = (name) => {
-    const start = lines.findIndex(
-      (l) => l.startsWith("            ") && (l.trim() === `${name}:` || l.trim().startsWith(`${name}: &`)),
-    );
-    assert.ok(start >= 0, `no ${name} filter in ci.yml`);
-    const out = [];
-    for (const l of lines.slice(start + 1)) {
-      const m = l.match(/^\s+- (.+)$/);
-      if (!m) break;
-      out.push(m[1].trim());
-    }
-    // `*shared` pulls in the anchored list.
-    return out.flatMap((g) => (g === "*shared" ? block("shared") : [g]));
-  };
+test("ci_filters_cover_every_path_an_app_is_built_from", () => {
   const covers = (globs, entry) =>
     globs.some((g) => (g.endsWith("/**") ? entry.startsWith(g.slice(0, -2)) : g === entry || g === `${entry}**`));
   for (const app of ["desktop", "android"]) {
-    const globs = block(app);
+    const globs = ciFilter(app);
     const missing = appPaths(app).filter((p) => !covers(globs, p));
     assert.deepEqual(missing, [], `${app} filter misses ${missing.join(", ")}`);
   }
@@ -89,10 +97,8 @@ test("ci_filters_cover_every_path_an_app_is_built_from", async () => {
 // commit succeeded. A job skipped by the path filters would let an app ship code no job ever
 // checked (for example a shell change merged with `sem-release`, then a desktop-only merge
 // shipping Android). On main every job runs.
-test("main_pushes_run_every_job", async () => {
-  const { readFileSync } = await import("node:fs");
-  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const outputs = ci.split(/\r?\n/).filter((l) => /^ {6}(core|ui|desktop|android|tooling): \$\{\{/.test(l));
+test("main_pushes_run_every_job", () => {
+  const outputs = workflow("ci.yml").split(/\r?\n/).filter((l) => /^ {6}(core|ui|desktop|android|tooling): \$\{\{/.test(l));
   assert.equal(outputs.length, 5);
   for (const l of outputs) assert.match(l, /refs\/heads\/main/, l.trim());
 });
@@ -173,31 +179,41 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
 });
 
 // release.yml calls the script, not plan(): the title must reach it through --title.
-test("cli_reads_the_pr_title_apart_from_the_message", async () => {
-  const { execFileSync } = await import("node:child_process");
-  const { fileURLToPath } = await import("node:url");
-  const script = fileURLToPath(new URL("./release-plan.mjs", import.meta.url));
-  // No --base: the first-release path, which needs no git history.
-  const run = (...args) => execFileSync(process.execPath, [script, ...args], { encoding: "utf8" });
-  assert.match(run("--message", "Merge pull request #3 from x/dev", "--title", "Docs [skip release]"), /^any=false$/m);
-  assert.match(run("--message", 'Merge dev\n\n- "[skip release]" counts in a title', "--title", "Release"), /^any=true$/m);
+test("cli_reads_the_pr_title_apart_from_the_message", () => {
+  assert.match(cli("--message", "Merge pull request #3 from x/dev", "--title", "Docs [skip release]"), /^any=false$/m);
+  assert.match(cli("--message", 'Merge dev\n\n- "[skip release]" counts in a title', "--title", "Release"), /^any=true$/m);
+});
+
+// What release.yml appends to $GITHUB_OUTPUT, line for line. With no --base every app's diff is
+// "everything is new".
+test("cli_prints_one_key_value_line_per_answer", () => {
+  assert.equal(
+    cli(),
+    "desktop=true\nandroid=true\ntv=false\nany=true\nwhy=files changed since each app's last release (no build yet for: tv)\n",
+  );
+});
+
+test("cli_lists_take_commas_spaces_and_empty_entries", () => {
+  assert.equal(cli("--manual", " desktop , android,"), "desktop=true\nandroid=true\ntv=false\nany=true\nwhy=manual run\n");
+  // A manual run with nothing ticked is still a manual run: nothing ships.
+  assert.equal(cli("--manual", ""), "desktop=false\nandroid=false\ntv=false\nany=false\nwhy=manual run\n");
+  assert.equal(
+    cli("--labels", " release:android , other ,"),
+    "desktop=false\nandroid=true\ntv=false\nany=true\nwhy=labels release:android\n",
+  );
+  assert.match(cli("--labels", "sem-release"), /^any=false\nwhy=label sem-release$/m);
+});
+
+// `--paths <app>`: what the release notes' git log is limited to.
+test("cli_paths_prints_an_apps_paths_one_per_line", () => {
+  assert.equal(cli("--paths", "android"), `${appPaths("android").join("\n")}\n`);
 });
 
 // A release only ships when CI on main succeeded. The live TMDB test depends on a third party
 // (outages, rate limits, an edited title), so on main its failure must not fail the run, or it
 // would hold back every release, fix-forward ones included. On dev and PRs it stays strict.
-test("live_tmdb_check_cannot_fail_ci_on_main", async () => {
-  const { readFileSync } = await import("node:fs");
-  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const lines = ci.split(/\r?\n/);
-  const start = lines.findIndex((l) => l.trim() === "- name: TMDB live check");
-  assert.ok(start >= 0, "no TMDB live check step in ci.yml");
-  const indent = lines[start].indexOf("-");
-  const step = [];
-  for (const l of lines.slice(start + 1)) {
-    if (l.trim() && l.search(/\S/) <= indent) break;
-    step.push(l);
-  }
+test("live_tmdb_check_cannot_fail_ci_on_main", () => {
+  const step = stepLines("ci.yml", "TMDB live check");
   const coe = step.find((l) => /^\s+continue-on-error:/.test(l));
   assert.ok(coe, "the TMDB live check has no continue-on-error");
   assert.match(coe, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
@@ -207,19 +223,9 @@ test("live_tmdb_check_cannot_fail_ci_on_main", async () => {
 // A dry run and a real release can wait on the same CI run and pick the same version. The dry
 // run deletes its draft by tag at the end, so its tag must never be a real release's, and file
 // names come from the version, not from the tag.
-test("a_dry_run_drafts_under_a_tag_of_its_own", async () => {
-  const { readFileSync } = await import("node:fs");
-  const release = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  const lines = release.split("\n");
-  const start = lines.findIndex((l) => l.trim() === "- name: Version");
-  assert.ok(start >= 0, "no Version step in release.yml");
-  const indent = lines[start].indexOf("-");
-  const step = [];
-  for (const l of lines.slice(start + 1)) {
-    if (l.trim() && l.search(/\S/) <= indent) break;
-    step.push(l);
-  }
-  const text = step.join("\n");
+test("a_dry_run_drafts_under_a_tag_of_its_own", () => {
+  const release = workflow("release.yml").replace(/\r\n/g, "\n");
+  const text = stepLines("release.yml", "Version").join("\n");
   assert.match(text, /DRY_RUN: \$\{\{ inputs\.dry-run \}\}/);
   assert.match(text, /if \[ "\$DRY_RUN" = "true" \]; then tag="\$tag-dry-run"; fi/);
   assert.match(text, /echo "tag=\$tag" >> "\$GITHUB_OUTPUT"/);

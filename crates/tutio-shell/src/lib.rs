@@ -249,30 +249,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             tauri::async_runtime::spawn(async move {
                 handle.state::<state::AppState>().clear_stale_cache().await;
             });
-            // Background sync: shortly after launch, then every two minutes while signed in.
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                loop {
-                    let signed_in = handle
-                        .state::<state::AppState>()
-                        .sync_session
-                        .lock()
-                        .unwrap()
-                        .is_some();
-                    // A plugin call that never answers must not stop sync for good.
-                    let foreground = tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
-                        in_foreground(&handle),
-                    )
-                    .await
-                    .unwrap_or(true);
-                    if signed_in && foreground && !QUITTING.load(Ordering::SeqCst) {
-                        let _ = commands::sync::run_sync(&handle).await;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(120)).await;
-                }
-            });
+            spawn_sync_loop(app.handle().clone(), in_foreground);
             spawn_update_loop(app.handle().clone(), in_foreground);
             Ok(())
         })
@@ -363,6 +340,38 @@ pub fn resume_after_wind_down() {
     QUITTING.store(false, Ordering::SeqCst);
 }
 
+/// Whether the app is on screen ([`Platform::in_foreground`]). A plugin call that never
+/// answers must not stop a background loop for good: after five seconds it counts as yes.
+async fn on_screen(
+    app: &AppHandle,
+    in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>,
+) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(5), in_foreground(app))
+        .await
+        .unwrap_or(true)
+}
+
+/// Background sync: shortly after launch, then every two minutes while signed in and on
+/// screen.
+fn spawn_sync_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        loop {
+            let signed_in = app
+                .state::<state::AppState>()
+                .sync_session
+                .lock()
+                .unwrap()
+                .is_some();
+            let foreground = on_screen(&app, in_foreground).await;
+            if signed_in && foreground && !QUITTING.load(Ordering::SeqCst) {
+                let _ = commands::sync::run_sync(&app).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        }
+    });
+}
+
 /// Looks for updates in the background: a while after launch, then every few hours (sooner
 /// after a failure). Only while the app is on screen: a phone in someone's pocket shouldn't
 /// download anything.
@@ -386,11 +395,7 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
                 }
                 next = std::time::SystemTime::now();
             }
-            let foreground =
-                tokio::time::timeout(std::time::Duration::from_secs(5), in_foreground(&app))
-                    .await
-                    .unwrap_or(true);
-            if !foreground {
+            if !on_screen(&app, in_foreground).await {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 continue;
             }

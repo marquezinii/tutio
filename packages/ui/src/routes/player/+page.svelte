@@ -16,6 +16,7 @@
   import { api, inTauri, listen } from "$lib/api";
   import { FINISHED, endOf, nextEpisode } from "$lib/episodes";
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
+  import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "$lib/player/attempt";
   import { playerKeyAction } from "$lib/player/keys";
   import { formatDelay, stepDelay } from "$lib/player/delay";
   import { sendToPlayer } from "$lib/playerSend";
@@ -139,7 +140,7 @@
   // Automatic mode: links are tried best-first; one that errors or shows no picture in time
   // is skipped and reported, so the addon ranking learns what works on this device.
   let current = $state<Candidate | null>(null);
-  let attempt = $state(0);
+  let attempt = 0;
   let queue: Candidate[] = [];
   const tried: string[] = [];
   // Batches asked of automatic mode. The backend hands over a dozen links at a time: when a
@@ -184,16 +185,7 @@
   );
   const episodeTitle = $derived(request?.video?.title ?? "");
   const subsOn = $derived(subTracks.some((tr) => tr.selected));
-  const sourceLabel = $derived.by(() => {
-    if (!current) return "";
-    // Resumed links carry no addon name: fall back to the link's own label ("Addon\n720p").
-    const lines = (current.stream.name ?? "").split("\n").map((l) => l.trim());
-    const name = current.addonName || lines[0];
-    const res = current.resolution
-      ? current.resolution === 2160 ? "4K" : `${current.resolution}p`
-      : lines.slice(1).join(" ");
-    return [name, res].filter(Boolean).join(" · ");
-  });
+  const sourceLabel = $derived(current ? candidateLabel(current) : "");
 
   const isTorrent = (c: Candidate) => isTorrentStream(c.stream);
 
@@ -345,11 +337,8 @@
    */
   function settleCredit() {
     if (creditDue === null || !current) return;
-    const limit = clipLimit();
-    if (limit > 0) {
-      if (duration > 0 && duration < limit) return;
-      if (duration <= 0 && (creditFrom === null || time - creditFrom < limit)) return;
-    }
+    const played = creditFrom === null ? null : time - creditFrom;
+    if (!pastClip(clipLimit(), duration, played)) return;
     api.sourceReport(current.addonUrl, true, creditDue, isTorrent(current), streamKey(current.stream));
     creditDue = null;
   }
@@ -361,8 +350,7 @@
    */
   function clipLimit(): number {
     if (!request || !current) return 0;
-    const url = current.stream.url ?? "";
-    if (/\.(m3u8|mpd)(\?|#|$)/i.test(url)) return 0;
+    if (isPlaylist(current.stream.url ?? "")) return 0;
     return placeholderLimit(request.meta.type, runtimeMins);
   }
 
@@ -413,19 +401,11 @@
     const now = Date.now();
     if (!force && now - lastSaved < 10_000) return Promise.resolve();
     lastSaved = now;
-    return api.saveProgress({
-      videoId: request.videoId,
-      metaId: request.meta.id,
-      metaType: request.meta.type,
-      name: request.meta.name,
-      poster: request.meta.poster ?? null,
-      background: request.meta.background ?? null,
-      positionSecs: time,
-      durationSecs: duration,
-      updatedAt: 0,
-      // Only a link that actually played is worth resuming with.
-      stream: gotPicture && current ? JSON.stringify(current.stream) : null,
-    }).catch(() => {});
+    // Only a link that actually played is worth resuming with.
+    const stream = gotPicture && current ? current.stream : null;
+    return api
+      .saveProgress(progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream }))
+      .catch(() => {});
   }
 
   // The window stays opaque until mpv has drawn a frame, so nothing behind the app shows
@@ -565,20 +545,7 @@
     const started = await api.progress(next.id).catch(() => null);
     const finishedBefore = started && started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
     if (started && started.positionSecs > 0 && !finishedBefore) return;
-    await api
-      .saveProgress({
-        videoId: next.id,
-        metaId: request.meta.id,
-        metaType: request.meta.type,
-        name: request.meta.name,
-        poster: request.meta.poster ?? null,
-        background: request.meta.background ?? null,
-        positionSecs: 0,
-        durationSecs: duration,
-        updatedAt: 0,
-        stream: null,
-      })
-      .catch(() => {});
+    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null })).catch(() => {});
   }
 
   /** The title finished: offer the next episode, or leave. */
@@ -658,7 +625,7 @@
       // Manual mode: let the person pick the next episode's source.
       await api.playerStop().catch(() => {});
       if (fullscreen) await setFull(false).catch(() => {});
-      goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}?video=${encodeURIComponent(v.id)}&pick=1`, { replaceState: true });
+      goto(sourcesPage(request.meta.type, request.meta.id, v.id), { replaceState: true });
       return;
     }
     // Paused, not stopped: stopping would close the torrent, and the next episode of the same
@@ -799,8 +766,7 @@
   /** Leave for the title page (sources list), e.g. when every link failed. */
   async function otherSource() {
     if (!request) return;
-    const q = request.video ? `?video=${encodeURIComponent(request.videoId)}&pick=1` : "?pick=1";
-    await leaveFor(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}${q}`);
+    await leaveFor(sourcesPage(request.meta.type, request.meta.id, request.video ? request.videoId : undefined));
   }
 
   /** Leave for another page in place of this one (the player is not a page to come back to). */
@@ -993,15 +959,12 @@
         peers = null;
         return;
       }
-      const s = await api.torrentStats().catch(() => null);
-      const live = (s as { live?: { snapshot?: { peer_stats?: { live?: number } }; download_speed?: { human_readable?: string } } } | null)?.live;
-      peers = live
-        ? t("player.peersStats", { peers: live.snapshot?.peer_stats?.live ?? 0, speed: live.download_speed?.human_readable ?? "" })
-        : null;
+      const live = liveStats(await api.torrentStats().catch(() => null));
+      peers = live ? t("player.peersStats", { peers: live.peers ?? 0, speed: live.speed }) : null;
       // Nobody to download from: after 15 s with no peer at all (and no picture yet) the next
       // link is tried instead of waiting out the whole minute. Counted once the torrent is
       // open: before its metadata arrives the engine has nothing to report.
-      const livePeers = live?.snapshot?.peer_stats?.live;
+      const livePeers = live?.peers;
       if (!gotPicture && attemptLive && fallback && typeof livePeers === "number") {
         if (livePeers > 0) peerlessSince = null;
         else if (peerlessSince === null) peerlessSince = Date.now();

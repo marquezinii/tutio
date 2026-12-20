@@ -411,18 +411,13 @@ object Updates {
       val theirs = archive.signatures.orEmpty().map { it.toCharsString() }.toSet()
       val ours = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
         .signatures.orEmpty().map { it.toCharsString() }.toSet()
-      if (theirs.isNotEmpty() && ours.isNotEmpty() && theirs.intersect(ours).isEmpty()) {
-        return "update_signature"
-      }
+      if (UpdateRules.signedByAnotherKey(theirs, ours)) return "update_signature"
     } else {
+      // The signers' history too: a rotation Android accepts keeps the old key in it.
       val installed = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
       val theirs = signers(archive.signingInfo)
       val ours = signers(installed.signingInfo)
-      // Only a clear mismatch: both known, no key in common (a rotation Android accepts keeps
-      // the old key in the history).
-      if (theirs.isNotEmpty() && ours.isNotEmpty() && theirs.intersect(ours).isEmpty()) {
-        return "update_signature"
-      }
+      if (UpdateRules.signedByAnotherKey(theirs, ours)) return "update_signature"
     }
     return null
   }
@@ -843,8 +838,9 @@ object Updates {
  * the first time the app is left after it is ready, and once more a few days later if it is
  * still waiting. Never while the person is in the app, never for something a tap won't fix.
  * A tap opens Tutio, whose page installs it the way the Settings button does. On Android 13+
- * it shows only if the person allowed Tutio's notifications (Tutio doesn't ask); the page's
- * notice on the home page covers the rest.
+ * it shows only if the person allowed Tutio's notifications, which Tutio asks for as it opens
+ * with such an update waiting ([askForNotifications]); the page's notice on the home page
+ * covers the rest.
  */
 object UpdateNotice {
   private const val TAG = "Tutio"

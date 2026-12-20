@@ -246,8 +246,7 @@ impl Tracker {
     }
 }
 
-/// When to look again after a look that `failed` for the `failures`-th time in a row (0:
-/// it worked).
+/// When to look again after `failures` failed looks in a row (0: the last one worked).
 pub fn next_check(failures: u32) -> Duration {
     if failures == 0 {
         return RECHECK;
@@ -295,10 +294,12 @@ impl Updates {
         self.tracker.begin();
         let progress = |downloaded, total| self.tracker.progress(downloaded, total);
         let result = updater.prepare(app, manual, &progress).await;
-        if let Err(e) = &result {
-            tracing::warn!(error = %format!("{e:#}"), manual, "update check failed");
-        } else if let Ok(Some(version)) = &result {
-            tracing::info!(%version, "update ready, installs at the next quiet moment");
+        match &result {
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), manual, "update check failed"),
+            Ok(Some(version)) => {
+                tracing::info!(%version, "update ready, installs at the next quiet moment");
+            }
+            Ok(None) => {}
         }
         self.tracker.finish(&result, now());
         self.refresh(app).await;

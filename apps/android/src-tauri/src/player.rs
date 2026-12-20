@@ -14,7 +14,8 @@ use crate::translate::{self, Call};
 
 struct Handle(PluginHandle<Wry>);
 
-/// Registers the Kotlin plugin; its events reach the page as `plugin:tutio-player` `player`.
+/// Registers the Kotlin plugin. Its events don't cross Rust: Kotlin hands them straight to the
+/// page's `player` listener (`window.__tutioPlayer`, set by `listen` in `packages/ui`'s `api.ts`).
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("tutio-player")
         .setup(|app, api| {
@@ -59,11 +60,12 @@ enum Job {
     State(oneshot::Sender<Value>),
 }
 
-/// Cheap to clone. Calls run one after another on a worker task, never on the caller's
-/// thread: Android runs plugin commands on the main thread, which must never wait on itself.
+/// Calls run one after another on a worker task, never on the caller's thread: Android runs
+/// plugin commands on the main thread, which must never wait on itself.
 pub struct Player {
     tx: mpsc::UnboundedSender<Job>,
-    headers: Arc<Mutex<String>>,
+    /// mpv's `http-header-fields`, as last set: sent with the next `load`.
+    headers: Mutex<String>,
 }
 
 impl Player {
@@ -93,7 +95,7 @@ impl Player {
         });
         Ok(Self {
             tx,
-            headers: Arc::default(),
+            headers: Mutex::default(),
         })
     }
 

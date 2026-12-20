@@ -17,6 +17,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api, listen } from "$lib/api";
+  import { exploreLink, similarCatalog } from "$lib/catalogs";
   import { LibraryButton } from "$lib/libraryButton.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "$lib/marks";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
@@ -88,11 +89,7 @@
   );
   const year = $derived(meta?.releaseInfo?.split(/[–-]/)[0]);
   /** Episodes in watching order: seasons 1, 2…, extras (season 0) last. */
-  const ordered = $derived(
-    meta
-      ? sortEpisodes(meta.videos)
-      : [],
-  );
+  const ordered = $derived(meta ? sortEpisodes(meta.videos) : []);
   /** Episode "Watch" starts in automatic mode: the selected one, else where to resume. */
   const nextEpisode = $derived.by(() => {
     if (!meta || !isSeries) return null;
@@ -110,7 +107,7 @@
   let titleSeq = 0;
 
   $effect(() => {
-    const [t, i] = [type, id];
+    const [metaType, metaId] = [type, id];
     const wanted = page.url.searchParams.get("video");
     const pick = page.url.searchParams.get("pick") === "1";
     let stale = false;
@@ -129,25 +126,25 @@
     tmdbTrailers = null;
     playingTrailers = null;
     const metaLoad = api
-      .meta(t, i)
+      .meta(metaType, metaId)
       .then((m) => {
         if (stale) return false;
         meta = m;
         const target = wanted ? m.videos.find((v) => v.id === wanted) : undefined;
         season = target ? (target.season ?? 0) : (seasons.find((s) => s > 0) ?? seasons[0] ?? null);
         if (target) selectEpisode(target);
-        else if (!isSeries && untrack(() => showList)) loadStreams(i);
+        else if (!isSeries && untrack(() => showList)) loadStreams(metaId);
         return !target;
       })
       .catch((e) => {
         if (!stale) error = String(e);
         return false;
       });
-    library.open(i);
+    library.open(metaId);
     seen = new Set();
     touched = new TouchedMarks();
     const seenLoad = api
-      .watchedFor(i)
+      .watchedFor(metaId)
       .then((w) => {
         if (stale) return;
         touched.landed(w);
@@ -243,7 +240,11 @@
     goto("/player");
   }
 
-  async function toggleSeen(itemId: string, name: string) {
+  /** Seen marks for items of a title (the movie itself, or episodes): each carries the title's name. */
+  const seenMarks = (title: Meta, itemIds: string[]): SeenMark[] =>
+    itemIds.map((itemId) => ({ itemId, metaId: title.id, metaType: title.type, name: title.name }));
+
+  async function toggleSeen(itemId: string) {
     if (!meta) return;
     const prev = seen;
     const on = !seen.has(itemId);
@@ -252,10 +253,10 @@
     else next.delete(itemId);
     seen = next;
     // Catching up on a series: the episodes before this one were probably seen too.
-    const main = meta ? seriesEpisodes(meta.videos) : [];
+    const main = seriesEpisodes(meta.videos);
     const at = main.findIndex((v) => v.id === itemId);
     earlier = on && at > 0 ? main.slice(0, at).filter((v) => !next.has(v.id)) : [];
-    await saveSeen([{ itemId, metaId: meta.id, metaType: meta.type, name }], on, prev);
+    await saveSeen(seenMarks(meta, [itemId]), on, prev);
   }
 
   /** Saves seen marks; if that fails, those marks go back to what is really saved (only
@@ -287,11 +288,7 @@
     const prev = seen;
     earlier = [];
     seen = new Set([...seen, ...list.map((v) => v.id)]);
-    await saveSeen(
-      list.map((v) => ({ itemId: v.id, metaId: meta!.id, metaType: meta!.type, name: meta!.name })),
-      true,
-      prev,
-    );
+    await saveSeen(seenMarks(meta, list.map((v) => v.id)), true, prev);
   }
 
   async function toggleSeasonSeen() {
@@ -307,11 +304,7 @@
     // Marking season 3 by hand: seasons 1 and 2 are likely seen too.
     const first = ordered.findIndex((v) => v.id === episodes[0]?.id);
     earlier = !all && season && first > 0 ? ordered.slice(0, first).filter((v) => (v.season ?? 0) > 0 && !next.has(v.id)) : [];
-    await saveSeen(
-      episodes.map((v) => ({ itemId: v.id, metaId: meta!.id, metaType: meta!.type, name: meta!.name })),
-      !all,
-      prev,
-    );
+    await saveSeen(seenMarks(meta, episodes.map((v) => v.id)), !all, prev);
   }
 
   // The button flips at once and goes back if the save fails (lib/libraryButton.svelte.ts).
@@ -354,25 +347,13 @@
 
   // "More like this": the same kind of title in its first genre a catalog can filter by,
   // Cinemeta's popular list first. Loaded once; the row itself waits until it scrolls in.
-  const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
   let browsable = $state<DiscoverCatalog[]>([]);
   $effect(() => {
     api.discoverCatalogs().then((l) => (browsable = l)).catch(() => {});
   });
   const similar = $derived.by(() => {
-    if (!meta) return null;
-    const m = meta;
-    const fits = browsable
-      .filter((c) => c.type === m.type && !c.genreRequired)
-      .sort((a, b) => Number(b.transportUrl === CINEMETA && b.id === "top") - Number(a.transportUrl === CINEMETA && a.id === "top"));
-    for (const g of m.genres) {
-      const c = fits.find((x) => x.genres.includes(g));
-      if (c) {
-        const q = new URLSearchParams({ type: c.type, catalog: `${c.transportUrl}|${c.id}`, genre: g });
-        return { catalog: c, genre: g, more: `/discover?${q}` };
-      }
-    }
-    return null;
+    const found = meta && similarCatalog(meta, browsable);
+    return found ? { ...found, more: exploreLink(found.catalog, found.genre) } : null;
   });
 
   /** A plain web address that another player (VLC, mpv…) can open; torrents have none. */
@@ -395,6 +376,11 @@
 
   // Addon stream names often pack "Addon\nQuality" in one string; split them for layout.
   const streamName = (s: Stream) => (s.name ?? (isTorrentStream(s) ? t("detail.torrent") : t("detail.link"))).split("\n");
+  /** A season's tab. Season 0 holds the extras, or every episode when the add-on numbers no seasons. */
+  function seasonLabel(s: number) {
+    if (s !== 0) return t("detail.season", { n: s });
+    return seasonless ? t("detail.episodes") : t("detail.extras");
+  }
   /** "S1 E5", or "Episode 5" when the add-on numbers no seasons. */
   const epCode = (v: Video) =>
     seasonless ? t("detail.episode", { n: v.episode ?? "" }) : t("detail.sourcesFor", { s: v.season ?? 0, e: v.episode ?? 0 });
@@ -477,7 +463,7 @@
               <span>{library.saved ? t("action.inLibrary") : t("action.library")}</span>
             </button>
             {#if !isSeries}
-              <button class="btn glass" onclick={() => toggleSeen(meta!.id, meta!.name)} aria-pressed={seen.has(meta.id)}>
+              <button class="btn glass" onclick={() => toggleSeen(meta!.id)} aria-pressed={seen.has(meta.id)}>
                 <Icon name="check" size={18} />
                 <span>{seen.has(meta.id) ? t("action.seen") : t("action.markSeen")}</span>
               </button>
@@ -506,7 +492,7 @@
           <div class="seasons" role="group" aria-label={t("detail.seasons")}>
             {#each seasons as s (s)}
               <button aria-pressed={s === season} class:active={s === season} onclick={() => ((season = s), (seasonPicked = true))}>
-                {s !== 0 ? t("detail.season", { n: s }) : seasonless ? t("detail.episodes") : t("detail.extras")}
+                {seasonLabel(s)}
               </button>
             {/each}
           </div>
@@ -529,7 +515,7 @@
               <li class="ep-row" class:seen={seen.has(v.id)}>
                 <button
                   class="seen-btn"
-                  onclick={() => toggleSeen(v.id, meta!.name)}
+                  onclick={() => toggleSeen(v.id)}
                   aria-pressed={seen.has(v.id)}
                   aria-label={seen.has(v.id) ? t("detail.unmarkEpisode", { n: v.episode ?? "" }) : t("detail.markEpisode", { n: v.episode ?? "" })}
                   title={seen.has(v.id) ? t("action.seen") : t("action.markSeen")}

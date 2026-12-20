@@ -11,7 +11,6 @@ use tutio_core::store::{BACKUP_FORMAT, Backup, MergeCounts};
 use super::{CmdResult, err};
 use crate::BoxFuture;
 use crate::state::Shared;
-// ---- import & backup ------------------------------------------------------------
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +68,11 @@ fn merge_people(
         // A person without a name (a damaged or hand-edited file) can't have a profile of
         // their own: their history goes to the active profile, as when profiles are full.
         let (target, own) = if separate && !person.data.name.trim().is_empty() {
+            let color = person
+                .data
+                .color
+                .as_deref()
+                .unwrap_or(tutio_core::store::PROFILE_COLOR);
             match store
                 .profiles()?
                 .into_iter()
@@ -82,11 +86,6 @@ fn merge_people(
                 // would rename them away.
                 None if !adopted && store.is_pristine()? => {
                     adopted = true;
-                    let color = person
-                        .data
-                        .color
-                        .clone()
-                        .unwrap_or_else(|| tutio_core::store::PROFILE_COLOR.into());
                     let avatar = person.data.avatar.clone().or_else(|| {
                         store
                             .profiles()
@@ -95,28 +94,21 @@ fn merge_people(
                             .find(|p| p.id == active)
                             .and_then(|p| p.avatar)
                     });
-                    store.update_profile(active, &person.data.name, &color, avatar.as_deref())?;
+                    store.update_profile(active, &person.data.name, color, avatar.as_deref())?;
                     (active, true)
                 }
-                None => {
-                    let color = person
-                        .data
-                        .color
-                        .clone()
-                        .unwrap_or_else(|| tutio_core::store::PROFILE_COLOR.into());
-                    match store.create_profile(
-                        &person.data.name,
-                        &color,
-                        person.data.avatar.as_deref(),
-                    ) {
-                        Ok(p) => (p.id, true),
-                        // Over the profile limit: merge the rest into the active profile.
-                        Err(tutio_core::Error::Invalid(why)) if why == "profile_limit" => {
-                            (active, false)
-                        }
-                        Err(e) => return Err(e.into()),
+                None => match store.create_profile(
+                    &person.data.name,
+                    color,
+                    person.data.avatar.as_deref(),
+                ) {
+                    Ok(p) => (p.id, true),
+                    // Over the profile limit: merge the rest into the active profile.
+                    Err(tutio_core::Error::Invalid(why)) if why == "profile_limit" => {
+                        (active, false)
                     }
-                }
+                    Err(e) => return Err(e.into()),
+                },
             }
         } else {
             (active, false)

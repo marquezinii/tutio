@@ -58,6 +58,28 @@ class RulesTest {
     assertArrayEquals(arrayOf<String>(), MediaRules.languageList(""))
   }
 
+  @Test
+  fun a_seek_lands_inside_the_title() {
+    // A minute into a ten-minute title, unless said otherwise.
+    fun target(seconds: Double, relative: Boolean = false, percent: Double? = null, duration: Long? = 600_000L) =
+      MediaRules.seekTarget(position = 60_000L, duration = duration, seconds = seconds, relative = relative, percent = percent)
+
+    assertEquals(42_500L, target(42.5))
+    assertEquals(70_000L, target(10.0, relative = true))
+    assertEquals(50_000L, target(-10.0, relative = true))
+    // Never before the start nor past the end.
+    assertEquals(0L, target(-90.0, relative = true))
+    assertEquals(600_000L, target(900.0))
+    // A length not known yet caps nothing.
+    assertEquals(900_000L, target(900.0, duration = null))
+    // Keys 0-9: a share of the title, whatever the seconds say.
+    assertEquals(300_000L, target(5.0, relative = true, percent = 50.0))
+    assertEquals(600_000L, target(0.0, percent = 250.0))
+    assertEquals(0L, target(0.0, percent = -5.0))
+    // A share of an unknown length is nothing to aim at.
+    assertNull(target(0.0, percent = 50.0, duration = null))
+  }
+
   private val min = 60 * 1000L
 
   @Test
@@ -200,6 +222,18 @@ class RulesTest {
     assertFalse(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = false, committing = false))
     // Installing already: "Install now" does nothing, Android may still be asking.
     assertFalse(UpdateRules.silentInstall(null, confirmationPending = false, readySessionSilent = null, committing = true))
+  }
+
+  @Test
+  fun only_a_clear_key_mismatch_refuses_an_apk() {
+    assertTrue(UpdateRules.signedByAnotherKey(theirs = setOf("other"), ours = setOf("tutio")))
+    assertTrue(UpdateRules.signedByAnotherKey(theirs = setOf("other", "another"), ours = setOf("tutio")))
+    // The same key, or a rotation that keeps the old key in its history.
+    assertFalse(UpdateRules.signedByAnotherKey(theirs = setOf("tutio"), ours = setOf("tutio")))
+    assertFalse(UpdateRules.signedByAnotherKey(theirs = setOf("rotated", "tutio"), ours = setOf("tutio")))
+    // A side that couldn't be read passes: Android checks it again when installing.
+    assertFalse(UpdateRules.signedByAnotherKey(theirs = emptySet(), ours = setOf("tutio")))
+    assertFalse(UpdateRules.signedByAnotherKey(theirs = setOf("other"), ours = emptySet()))
   }
 
   @Test

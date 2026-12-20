@@ -34,27 +34,31 @@
     from?: number;
   } = $props();
 
-  let items = $state<MetaPreview[] | null>(null);
+  // Raw: the add-on's answer is only ever replaced whole, never changed in place.
+  let items = $state.raw<MetaPreview[] | null>(null);
   let error = $state<string | null>(null);
   let sentinel: HTMLElement;
+
+  function load() {
+    api
+      .catalog(catalog, 0, genre)
+      .then((r) => {
+        // Some add-ons list a title twice: the row shows it once.
+        const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);
+        items = ranked ? once.slice(0, 10) : once.slice(from);
+        // The cards in view ask anyway; asking for the first ones together saves calls.
+        request(...items.slice(0, 14));
+      })
+      .catch((e) => (error = String(e)));
+  }
 
   // Only fetch when the row is about to scroll into view.
   $effect(() => {
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          io.disconnect();
-          api
-            .catalog(catalog, 0, genre)
-            // Some add-ons list a title twice: the row shows it once.
-            .then((r) => {
-              const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);
-              items = ranked ? once.slice(0, 10) : once.slice(from);
-              // The cards in view ask anyway; asking for the first ones together saves calls.
-              request(...items.slice(0, 14));
-            })
-            .catch((e) => (error = String(e)));
-        }
+        if (!entries.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        load();
       },
       { rootMargin: "600px 0px" },
     );

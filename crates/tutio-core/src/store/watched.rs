@@ -4,9 +4,10 @@ use rusqlite::params;
 
 use super::{SeenMark, Store, now};
 use crate::error::Result;
-impl Store {
-    // ---- watched ------------------------------------------------------------
 
+impl Store {
+    /// Mark a video (or a whole title) as seen. A `marked_at` of 0 means now; a mark that is
+    /// already there only moves forward in time.
     pub fn mark_seen(&self, profile: i64, item: &SeenMark) -> Result<()> {
         self.atomically(|| {
             let at = if item.marked_at > 0 {
@@ -100,24 +101,7 @@ mod tests {
     use crate::store::Progress;
     use crate::store::tests::{P, progress};
 
-    #[test]
-    fn marking_seen_hides_from_continue_watching_and_can_be_undone() {
-        let s = Store::open_in_memory().unwrap();
-        s.save_progress(P, &progress("tt1:1:1", "tt1", 30.0))
-            .unwrap();
-        let w = SeenMark {
-            item_id: "tt1:1:1".into(),
-            meta_id: "tt1".into(),
-            meta_type: "series".into(),
-            name: "One".into(),
-            marked_at: 0,
-        };
-        s.mark_seen(P, &w).unwrap();
-        assert!(s.continue_watching(P, 10).unwrap().is_empty());
-        s.unmark_seen(P, "tt1:1:1").unwrap();
-        assert_eq!(s.continue_watching(P, 10).unwrap().len(), 1);
-    }
-
+    /// A mark for an episode of "tt1", dated when it is saved.
     fn mark(id: &str) -> SeenMark {
         SeenMark {
             item_id: id.into(),
@@ -126,6 +110,17 @@ mod tests {
             name: "One".into(),
             marked_at: 0,
         }
+    }
+
+    #[test]
+    fn marking_seen_hides_from_continue_watching_and_can_be_undone() {
+        let s = Store::open_in_memory().unwrap();
+        s.save_progress(P, &progress("tt1:1:1", "tt1", 30.0))
+            .unwrap();
+        s.mark_seen(P, &mark("tt1:1:1")).unwrap();
+        assert!(s.continue_watching(P, 10).unwrap().is_empty());
+        s.unmark_seen(P, "tt1:1:1").unwrap();
+        assert_eq!(s.continue_watching(P, 10).unwrap().len(), 1);
     }
 
     /// The position came from a device whose clock runs ahead (or was dated after the title's

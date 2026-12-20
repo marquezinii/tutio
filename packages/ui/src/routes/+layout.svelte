@@ -68,9 +68,9 @@
     try {
       const saved = (await api.setting("language")) as Locale | null;
       const known = LOCALES.some((l) => l.code === saved);
-      const locale = known && saved ? saved : systemLocale();
-      if (!known) await api.setSetting("language", locale);
-      await setLocale(locale);
+      const chosen = known && saved ? saved : systemLocale();
+      if (!known) await api.setSetting("language", chosen);
+      await setLocale(chosen);
       if (!known) await nameDefaultProfile();
     } catch {
       await setLocale(systemLocale()).catch(() => {});

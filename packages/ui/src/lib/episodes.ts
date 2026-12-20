@@ -15,9 +15,12 @@ export function endOf(time: number, duration: number): "cutShort" | "finished" {
 
 const main = (v: Video) => (v.season ?? 0) > 0;
 
+/** Where a season sorts: 1, 2…, then the extras (season 0, or none) last. */
+const seasonRank = (season: number) => (season > 0 ? season : Number.MAX_SAFE_INTEGER);
+
 /** Watching order: seasons 1, 2…, then extras (season 0 or none), each by episode. */
 export function sortEpisodes(videos: Video[]): Video[] {
-  const rank = (v: Video) => (main(v) ? (v.season as number) : Number.MAX_SAFE_INTEGER);
+  const rank = (v: Video) => seasonRank(v.season ?? 0);
   return [...videos].sort((a, b) => rank(a) - rank(b) || (a.episode ?? 0) - (b.episode ?? 0));
 }
 
@@ -76,8 +79,7 @@ export function resumeEpisode(videos: Video[], seen: Set<string>): Video | undef
  * add-on that numbers no seasons (anime) gives just one, 0: its episodes.
  */
 export function seasonList(videos: Video[]): number[] {
-  const order = (s: number) => (s > 0 ? s : Number.MAX_SAFE_INTEGER);
-  return [...new Set(videos.map((v) => v.season ?? 0))].sort((a, b) => order(a) - order(b));
+  return [...new Set(videos.map((v) => v.season ?? 0))].sort((a, b) => seasonRank(a) - seasonRank(b));
 }
 
 /** The season an episode list opens on: the one of the episode playing, else the first. */

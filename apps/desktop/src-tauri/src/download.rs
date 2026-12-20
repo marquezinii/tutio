@@ -104,7 +104,7 @@ async fn fetch_part(
         have = 0;
         resp = request(client, url, 0).await?;
     }
-    let resp = resp.error_for_status()?;
+    let mut resp = resp.error_for_status()?;
     let resumed = have > 0 && resp.status() == StatusCode::PARTIAL_CONTENT;
     let (mut file, mut downloaded, total) = if resumed {
         let Some((start, total)) = content_range(&resp) else {
@@ -135,7 +135,6 @@ async fn fetch_part(
         return Err(NoSpace.into());
     }
     progress(downloaded, total);
-    let mut resp = resp;
     while let Some(chunk) = resp.chunk().await? {
         file.write_all(&chunk).await?;
         downloaded += chunk.len() as u64;
@@ -202,6 +201,18 @@ mod tests {
         reqwest::Client::new()
     }
 
+    /// What an earlier download of the release `tag` left beside `dest`.
+    fn leave_part(dest: &Path, bytes: &[u8], tag: &str) {
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(dest.with_extension("part"), bytes).unwrap();
+        std::fs::write(dest.with_extension("part.sig"), tag).unwrap();
+    }
+
+    /// A download with room for anything and nobody watching its progress.
+    async fn download(server: &MockServer, dest: &Path, tag: &str) -> anyhow::Result<Fetched> {
+        fetch(&client(), &server.uri(), dest, tag, |_, _| true, |_, _| {}).await
+    }
+
     #[tokio::test]
     async fn a_whole_download_is_renamed_once_complete() {
         let server = MockServer::start().await;
@@ -243,9 +254,7 @@ mod tests {
             .await;
         let d = dir("resume");
         let dest = d.join("tutio-1.2.2026.pkg");
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(dest.with_extension("part"), b"0123").unwrap();
-        std::fs::write(dest.with_extension("part.sig"), "sig-a").unwrap();
+        leave_part(&dest, b"0123", "sig-a");
         let mut first = None;
         fetch(
             &client(),
@@ -279,19 +288,8 @@ mod tests {
             .await;
         let d = dir("other");
         let dest = d.join("tutio-1.2.2026.pkg");
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(dest.with_extension("part"), b"old bytes").unwrap();
-        std::fs::write(dest.with_extension("part.sig"), "sig-old").unwrap();
-        fetch(
-            &client(),
-            &server.uri(),
-            &dest,
-            "sig-new",
-            |_, _| true,
-            |_, _| {},
-        )
-        .await
-        .unwrap();
+        leave_part(&dest, b"old bytes", "sig-old");
+        download(&server, &dest, "sig-new").await.unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"new");
         std::fs::remove_dir_all(d).ok();
     }
@@ -305,19 +303,8 @@ mod tests {
             .await;
         let d = dir("norange");
         let dest = d.join("tutio-1.2.2026.pkg");
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(dest.with_extension("part"), b"0123").unwrap();
-        std::fs::write(dest.with_extension("part.sig"), "sig-a").unwrap();
-        fetch(
-            &client(),
-            &server.uri(),
-            &dest,
-            "sig-a",
-            |_, _| true,
-            |_, _| {},
-        )
-        .await
-        .unwrap();
+        leave_part(&dest, b"0123", "sig-a");
+        download(&server, &dest, "sig-a").await.unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"0123456789");
         std::fs::remove_dir_all(d).ok();
     }
@@ -335,18 +322,8 @@ mod tests {
             .await;
         let d = dir("wrongplace");
         let dest = d.join("tutio-1.2.2026.pkg");
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(dest.with_extension("part"), b"0123").unwrap();
-        std::fs::write(dest.with_extension("part.sig"), "sig-a").unwrap();
-        let got = fetch(
-            &client(),
-            &server.uri(),
-            &dest,
-            "sig-a",
-            |_, _| true,
-            |_, _| {},
-        )
-        .await;
+        leave_part(&dest, b"0123", "sig-a");
+        let got = download(&server, &dest, "sig-a").await;
         assert!(got.is_err());
         assert!(!dest.exists());
         assert!(
@@ -365,19 +342,8 @@ mod tests {
             .await;
         let d = dir("complete");
         let dest = d.join("tutio-1.2.2026.pkg");
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(dest.with_extension("part"), b"0123").unwrap();
-        std::fs::write(dest.with_extension("part.sig"), "sig-a").unwrap();
-        fetch(
-            &client(),
-            &server.uri(),
-            &dest,
-            "sig-a",
-            |_, _| true,
-            |_, _| {},
-        )
-        .await
-        .unwrap();
+        leave_part(&dest, b"0123", "sig-a");
+        download(&server, &dest, "sig-a").await.unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"0123");
         std::fs::remove_dir_all(d).ok();
     }
@@ -396,19 +362,8 @@ mod tests {
             .await;
         let d = dir("bigger");
         let dest = d.join("tutio-1.2.2026.pkg");
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(dest.with_extension("part"), b"0123456").unwrap();
-        std::fs::write(dest.with_extension("part.sig"), "sig-a").unwrap();
-        let got = fetch(
-            &client(),
-            &server.uri(),
-            &dest,
-            "sig-a",
-            |_, _| true,
-            |_, _| {},
-        )
-        .await
-        .unwrap();
+        leave_part(&dest, b"0123456", "sig-a");
+        let got = download(&server, &dest, "sig-a").await.unwrap();
         assert_eq!(got, Fetched::Whole);
         assert_eq!(std::fs::read(&dest).unwrap(), b"0123");
         std::fs::remove_dir_all(d).ok();
@@ -432,30 +387,11 @@ mod tests {
             .await;
         let d = dir("how");
         let dest = d.join("tutio-1.2.2026.pkg");
-        let whole = fetch(
-            &client(),
-            &server.uri(),
-            &dest,
-            "sig-a",
-            |_, _| true,
-            |_, _| {},
-        )
-        .await
-        .unwrap();
+        let whole = download(&server, &dest, "sig-a").await.unwrap();
         assert_eq!(whole, Fetched::Whole);
         std::fs::remove_file(&dest).unwrap();
-        std::fs::write(dest.with_extension("part"), b"01").unwrap();
-        std::fs::write(dest.with_extension("part.sig"), "sig-a").unwrap();
-        let resumed = fetch(
-            &client(),
-            &server.uri(),
-            &dest,
-            "sig-a",
-            |_, _| true,
-            |_, _| {},
-        )
-        .await
-        .unwrap();
+        leave_part(&dest, b"01", "sig-a");
+        let resumed = download(&server, &dest, "sig-a").await.unwrap();
         assert_eq!(resumed, Fetched::Resumed);
         assert_eq!(std::fs::read(&dest).unwrap(), b"0123");
         std::fs::remove_dir_all(d).ok();
@@ -499,18 +435,8 @@ mod tests {
             .await;
         let d = dir("503");
         let dest = d.join("tutio-1.2.2026.pkg");
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(dest.with_extension("part"), b"0123").unwrap();
-        std::fs::write(dest.with_extension("part.sig"), "sig-a").unwrap();
-        let got = fetch(
-            &client(),
-            &server.uri(),
-            &dest,
-            "sig-a",
-            |_, _| true,
-            |_, _| {},
-        )
-        .await;
+        leave_part(&dest, b"0123", "sig-a");
+        let got = download(&server, &dest, "sig-a").await;
         assert!(got.is_err() && !is_no_space(&got.unwrap_err()));
         assert_eq!(std::fs::read(dest.with_extension("part")).unwrap(), b"0123");
         std::fs::remove_dir_all(d).ok();

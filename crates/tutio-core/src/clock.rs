@@ -13,8 +13,7 @@ pub(crate) fn now() -> i64 {
 
 /// Parse `YYYY-MM-DDTHH:MM:SS[.fff]Z` into Unix seconds (UTC only; enough for API timestamps).
 pub fn iso8601_secs(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    if b.len() < 19 {
+    if s.len() < 19 {
         return None;
     }
     let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
