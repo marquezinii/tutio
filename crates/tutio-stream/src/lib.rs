@@ -159,7 +159,7 @@ async fn wait_and_hold(
     while !holders.lock().unwrap().hold(key) {
         if started.elapsed() >= limit {
             tracing::warn!(key, "torrent still closing, open gave up");
-            anyhow::bail!("torrent_busy");
+            bail!("torrent_busy");
         }
         waited = true;
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

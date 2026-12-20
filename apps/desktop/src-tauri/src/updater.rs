@@ -375,7 +375,7 @@ impl Updater for DesktopUpdater {
     }
 
     fn restored<'a>(&'a self, _app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move { self.staged().map(|s| s.update.version.clone()) })
+        Box::pin(async move { self.staged().map(|s| s.update.version) })
     }
 
     fn prepare<'a>(
@@ -579,6 +579,7 @@ fn has_room(cache: &Disk, temp: &Disk, left: u64, total: u64) -> bool {
 fn volume_of(path: &Path) -> Option<PathBuf> {
     use windows::Win32::Storage::FileSystem::GetVolumePathNameW;
     use windows::core::HSTRING;
+    // MAX_PATH and its NUL; a volume path that doesn't fit fails the call (an unknown volume).
     let mut buf = [0u16; 261];
     // SAFETY: a valid, NUL-terminated path and a buffer whose length is passed with it.
     unsafe { GetVolumePathNameW(&HSTRING::from(path.as_os_str()), &mut buf) }.ok()?;

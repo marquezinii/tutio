@@ -32,6 +32,9 @@ const EVENT_FILE_LOADED: c_int = 8;
 const EVENT_PLAYBACK_RESTART: c_int = 21;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
 
+/// The end-file reason (client.h) that comes with an error code.
+const END_FILE_REASON_ERROR: c_int = 4;
+
 #[repr(C)]
 pub struct Event {
     pub event_id: c_int,
@@ -79,7 +82,7 @@ pub struct Api {
     pub free: FreeFn,
     pub observe_property: ObserveFn,
     pub wait_event: WaitEventFn,
-    pub error_string: ErrorStringFn,
+    error_string: ErrorStringFn,
     // Keeps the function pointers above valid; must be dropped last.
     _lib: Library,
 }
@@ -128,6 +131,14 @@ impl Api {
             _lib: lib,
         })
     }
+
+    /// mpv's words for one of its error codes.
+    pub fn error_text(&self, code: c_int) -> String {
+        // SAFETY: mpv_error_string takes any code and returns a static, NUL-terminated string.
+        unsafe { CStr::from_ptr((self.error_string)(code)) }
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 fn end_reason(code: c_int) -> &'static str {
@@ -135,7 +146,7 @@ fn end_reason(code: c_int) -> &'static str {
         0 => "eof",
         2 => "stop",
         3 => "quit",
-        4 => "error",
+        END_FILE_REASON_ERROR => "error",
         5 => "redirect",
         _ => "unknown",
     }
@@ -151,12 +162,7 @@ pub fn decode_event(api: &Api, event: &Event) -> Option<PlayerEvent> {
         EVENT_END_FILE if !event.data.is_null() => {
             // SAFETY: for END_FILE, `data` points to an mpv_event_end_file.
             let end = unsafe { &*(event.data as *const EventEndFile) };
-            let error = (end.reason == 4).then(|| {
-                // SAFETY: mpv_error_string returns a static string.
-                unsafe { CStr::from_ptr((api.error_string)(end.error)) }
-                    .to_string_lossy()
-                    .into_owned()
-            });
+            let error = (end.reason == END_FILE_REASON_ERROR).then(|| api.error_text(end.error));
             Some(PlayerEvent::EndFile {
                 reason: end_reason(end.reason).to_owned(),
                 error,
@@ -179,20 +185,24 @@ pub fn decode_event(api: &Api, event: &Event) -> Option<PlayerEvent> {
 
 unsafe fn decode_value(format: c_int, data: *mut c_void) -> serde_json::Value {
     use serde_json::Value;
+    const STRING: c_int = Format::String as c_int;
+    const FLAG: c_int = Format::Flag as c_int;
+    const INT64: c_int = Format::Int64 as c_int;
+    const DOUBLE: c_int = Format::Double as c_int;
     if data.is_null() {
         return Value::Null;
     }
     // SAFETY (all arms): the caller guarantees `data` points to a value of `format`.
     unsafe {
         match format {
-            1 => {
+            STRING => {
                 let s = CStr::from_ptr(*(data as *const *const c_char)).to_string_lossy();
                 // track-list and friends arrive as JSON strings; pass structured data through.
                 serde_json::from_str(&s).unwrap_or_else(|_| Value::String(s.into_owned()))
             }
-            3 => Value::Bool(*(data as *const c_int) != 0),
-            4 => Value::from(*(data as *const i64)),
-            5 => serde_json::Number::from_f64(*(data as *const f64))
+            FLAG => Value::Bool(*(data as *const c_int) != 0),
+            INT64 => Value::from(*(data as *const i64)),
+            DOUBLE => serde_json::Number::from_f64(*(data as *const f64))
                 .map(Value::Number)
                 .unwrap_or(Value::Null),
             _ => Value::Null,
