@@ -5,7 +5,9 @@
 
 pub mod commands;
 pub mod player;
+pub mod sources_cache;
 pub mod state;
+pub mod tmdb_gate;
 pub mod update;
 
 use std::sync::OnceLock;

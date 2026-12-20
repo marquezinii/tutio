@@ -46,12 +46,12 @@ pub struct AppState {
     /// Limits requests to TMDB at once, across every batch the UI sends.
     pub tmdb_gate: tokio::sync::Semaphore,
     /// TMDB failures in a row: past a few, it rests for a few minutes.
-    pub tmdb_breaker: Mutex<crate::commands::localize::Breaker>,
+    pub tmdb_breaker: Mutex<crate::tmdb_gate::Breaker>,
     /// A player build holds `player` (see [`AppState::player_now`]).
     player_building: AtomicBool,
     cache_dir: PathBuf,
     /// Automatic mode's links gathered lately (the next episode's, prefetched).
-    pub sources: Arc<crate::commands::sources::SourceCache>,
+    pub sources: Arc<crate::sources_cache::SourceCache>,
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;
@@ -202,7 +202,7 @@ impl AppState {
             play_gen: Default::default(),
             play_lock: Mutex::new(()),
             tmdb,
-            tmdb_gate: tokio::sync::Semaphore::new(crate::commands::localize::PARALLEL),
+            tmdb_gate: tokio::sync::Semaphore::new(crate::tmdb_gate::PARALLEL),
             tmdb_breaker: Default::default(),
             player_building: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
@@ -508,7 +508,7 @@ impl AppState {
             play_gen: Default::default(),
             play_lock: Mutex::new(()),
             tmdb: None,
-            tmdb_gate: tokio::sync::Semaphore::new(crate::commands::localize::PARALLEL),
+            tmdb_gate: tokio::sync::Semaphore::new(crate::tmdb_gate::PARALLEL),
             tmdb_breaker: Default::default(),
             player_building: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
