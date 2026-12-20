@@ -9,7 +9,7 @@ use crate::state::Shared;
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct PlayerPrefs {
     #[serde(deserialize_with = "lenient")]
-    audio_langs: Option<String>,
+    pub(crate) audio_langs: Option<String>,
     #[serde(deserialize_with = "lenient")]
     pub(super) sub_langs: Option<String>,
     /// Start every title with subtitles off (the person can still turn them on).

@@ -176,6 +176,17 @@ const MIGRATIONS: &[&str] = &[
     WHERE EXISTS (SELECT 1 FROM addons)
        OR EXISTS (SELECT 1 FROM settings WHERE key IN ('defaults.opensubtitles', 'welcome_done'));
 "#,
+    // v13: how each link played on this device lately (automatic source choice): one that just
+    // failed is tried after the others the next time. Local only, like `source_stats`; rows
+    // fade in days and old ones are dropped at startup.
+    r#"
+    CREATE TABLE link_stats (
+        link       TEXT PRIMARY KEY,
+        ok         REAL NOT NULL DEFAULT 0,
+        fail       REAL NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+    );
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).

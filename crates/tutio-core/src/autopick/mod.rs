@@ -2,23 +2,34 @@
 //!
 //! People install several addons; some have the title, some don't, some are slow, some are
 //! broken today. Instead of making them pick from a wall of links, Tutio gathers every addon's
-//! streams for a short window, scores each one (picture quality the person asked for, health
-//! signals such as seeders, language, and how well that addon has actually played on *this*
-//! device before) and returns them best-first. The player tries them in order and moves on by
-//! itself when one fails, reporting back so the next choice is smarter.
+//! streams for a short window, scores each one and returns them best-first. The player tries
+//! them in order and moves on by itself when one fails, reporting back so the next choice is
+//! smarter.
+//!
+//! What a score weighs, roughly from most to least:
+//! - whether the link can work at all: the right episode, a debrid copy that is ready (not one
+//!   the service would first have to download), a torrent with peers, no cinema recording;
+//! - the picture the person asked for, and the language: their own (or the original), never a
+//!   dub in a third language;
+//! - what this device learned: how each addon's direct and torrent links played here, and the
+//!   very links that failed or played lately (the past fades in days, see [`History`]);
+//! - continuity: the next episode prefers the release the last one played from;
+//! - small things: where the file was ripped from, formats this device decodes badly.
+//!
+//! `docs/autopick.md` explains the design, its limits and the evaluation that measures it.
 
 mod gather;
 mod traits;
 
-pub use gather::gather;
-pub use traits::{Traits, traits};
+pub use gather::{Timing, gather};
+pub use traits::{Cache, EpisodeFit, EpisodeTags, Release, Traits, traits};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
 use crate::types::{Stream, StreamSource};
-use traits::{has_marker, has_word, label, playable};
+use traits::{has_marker, has_word, is_torrent, label, playable};
 
 /// What picture the person prefers. Default: up to 1080p (fast to start, looks great).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -47,11 +58,28 @@ pub enum TorrentPolicy {
     Never,
 }
 
+/// The link the previous episode played from. The next episode prefers the same release:
+/// same language and picture, and often the same season pack, already partly downloaded.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Binge {
+    pub addon_url: String,
+    /// The addon's `behaviorHints.bingeGroup` for that link.
+    pub binge_group: Option<String>,
+    pub info_hash: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Prefs {
     pub quality: Quality,
     /// Lower-case markers that mean "in my language" (e.g. `dublado`, `pt-br`, `🇧🇷`).
     pub lang_markers: Vec<String>,
+    /// Markers of a dub in some other language (`rus`, `latino`, `🇮🇹`...): such a link is for
+    /// someone else, unless it also has [`keep_markers`](Self::keep_markers).
+    pub foreign_markers: Vec<String>,
+    /// Markers that the person's language or the original audio is in there too (their own
+    /// language, English, `multi`, `dual`).
+    pub keep_markers: Vec<String>,
     pub torrents: TorrentPolicy,
     /// Skip files known to be bigger than this many GB.
     pub max_size_gb: Option<f64>,
@@ -59,50 +87,147 @@ pub struct Prefs {
     pub hide_low_quality: bool,
     /// Lower-case words that rule a link out (e.g. `3d`, `hdr10+`).
     pub exclude_words: Vec<String>,
+    /// The episode wanted, `(season, episode)`: links naming other episodes are never tried.
+    pub episode: Option<(u32, u32)>,
+    pub binge: Option<Binge>,
+    /// A phone or tablet: AV1, Dolby Vision and 10-bit HEVC often decode badly there.
+    pub mobile: bool,
+}
+
+/// Language groups: the markers that say a link is in that language. Words match whole (see
+/// [`has_marker`]). No "DL": it is also the end of every "WEB-DL", and a German dual-language
+/// release says "German DL", which "german" already finds. `dual` and `multi` say the original
+/// audio comes along, so they never count against a link.
+const LANGUAGES: &[(&str, &[&str])] = &[
+    (
+        "pt",
+        &[
+            "dublado",
+            "dual",
+            "pt-br",
+            "ptbr",
+            "português",
+            "portugues",
+            "portuguese",
+            "🇧🇷",
+            // Torrentio shows every Portuguese release, Brazilian dubs included, with this flag.
+            "🇵🇹",
+            "nacional",
+        ],
+    ),
+    (
+        "es",
+        &[
+            "latino",
+            "castellano",
+            "español",
+            "espanol",
+            "spanish",
+            "🇪🇸",
+            "🇲🇽",
+            "dual",
+        ],
+    ),
+    (
+        "fr",
+        &[
+            "french",
+            "français",
+            "vff",
+            "vf",
+            "vostfr",
+            "truefrench",
+            "multi",
+            "🇫🇷",
+        ],
+    ),
+    ("de", &["german", "deutsch", "ger", "🇩🇪", "multi"]),
+    ("it", &["italian", "italiano", "ita", "🇮🇹", "multi"]),
+    ("en", &["english", "eng", "🇬🇧", "🇺🇸"]),
+];
+
+/// Dubs in languages Tutio has no group for: they only ever count against a link. No language
+/// that is usually a show's original (Japanese, Korean...): that audio is what people want.
+const OTHER_DUBS: &[&str] = &[
+    "rus",
+    "russian",
+    "🇷🇺",
+    "ukr",
+    "ukrainian",
+    "🇺🇦",
+    "polish",
+    "lektor",
+    "🇵🇱",
+    "hindi",
+    "🇮🇳",
+    "tamil",
+    "telugu",
+    "turkish",
+    "🇹🇷",
+    "hungarian",
+    "🇭🇺",
+    "czech",
+    "🇨🇿",
+];
+
+/// The language group of an app language or audio code (`pt-BR`, `pob`, `spa`, `fre`...).
+fn language_group(code: &str) -> Option<&'static str> {
+    Some(match code.trim().to_lowercase().as_str() {
+        "pt" | "pt-br" | "pt_br" | "pob" | "por" | "pt-pt" => "pt",
+        "es" | "es-419" | "es-mx" | "spa" | "esp" => "es",
+        "fr" | "fre" | "fra" => "fr",
+        "de" | "ger" | "deu" => "de",
+        "it" | "ita" => "it",
+        "en" | "eng" | "en-us" | "en-gb" => "en",
+        _ => return None,
+    })
+}
+
+/// The language group the person listens in: the first audio language they listed (Settings →
+/// Playback) that Tutio knows, else the app's language, else English.
+pub fn listening_language(app_language: &str, audio_langs: Option<&str>) -> &'static str {
+    audio_langs
+        .and_then(|langs| langs.split(',').find_map(language_group))
+        .or_else(|| language_group(app_language))
+        .unwrap_or("en")
 }
 
 impl Prefs {
-    /// Markers for an app language code (`pt-BR`, `es`…); English needs none. Words match
-    /// whole (see [`has_marker`]). No "DL": it is also the end of every "WEB-DL", and a German
-    /// dual-language release says "German DL", which "german" already finds.
+    /// Language markers for a language group or code (`pt-BR`, `es`, `en`...). English earns no
+    /// bonus (most links are in English and say nothing), but a dub in a third language still
+    /// counts against a link for everyone.
     pub fn for_language(quality: Quality, language: &str) -> Self {
-        let markers: &[&str] = match language {
-            "pt-BR" | "pt" => &[
-                "dublado",
-                "dual",
-                "pt-br",
-                "ptbr",
-                "português",
-                "portugues",
-                "portuguese",
-                "🇧🇷",
-                "nacional",
-            ],
-            "es" => &[
-                "latino",
-                "castellano",
-                "español",
-                "espanol",
-                "spanish",
-                "🇪🇸",
-                "🇲🇽",
-                "dual",
-            ],
-            "fr" => &[
-                "french",
-                "français",
-                "vff",
-                "vf",
-                "truefrench",
-                "multi",
-                "🇫🇷",
-            ],
-            "de" => &["german", "deutsch", "ger", "🇩🇪", "multi"],
-            _ => &[],
+        let own = language_group(language).unwrap_or("en");
+        let group = |g: &str| {
+            LANGUAGES
+                .iter()
+                .find(|(code, _)| *code == g)
+                .map(|(_, m)| *m)
+                .unwrap_or_default()
         };
+        let strings = |m: &[&str]| m.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let lang_markers = if own == "en" {
+            Vec::new()
+        } else {
+            strings(group(own))
+        };
+        let mut keep_markers = strings(group(own));
+        keep_markers.extend(strings(group("en")));
+        keep_markers.extend(["dual".to_string(), "multi".to_string()]);
+        let mut foreign_markers: Vec<String> = LANGUAGES
+            .iter()
+            .filter(|(code, _)| *code != own && *code != "en")
+            .flat_map(|(_, m)| m.iter())
+            .chain(OTHER_DUBS)
+            .filter(|m| !keep_markers.iter().any(|k| k == *m))
+            .map(|m| m.to_string())
+            .collect();
+        foreign_markers.dedup();
         Self {
             quality,
-            lang_markers: markers.iter().map(|s| s.to_string()).collect(),
+            lang_markers,
+            foreign_markers,
+            keep_markers,
             ..Self::default()
         }
     }
@@ -121,6 +246,72 @@ impl AddonStat {
     pub fn rate(&self) -> f64 {
         (self.ok + 1.0) / (self.ok + self.fail + 2.0)
     }
+}
+
+/// How one link played here lately (counts already faded with time).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct LinkStat {
+    pub ok: f64,
+    pub fail: f64,
+}
+
+/// What this device remembers, as the store hands it over (already faded with time).
+#[derive(Debug, Clone, Default)]
+pub struct History {
+    /// By [`addon_key`] (an addon's direct and torrent links apart), or by the bare addon URL
+    /// for history recorded before they were told apart.
+    pub addons: HashMap<String, AddonStat>,
+    /// By [`link_key`].
+    pub links: HashMap<String, LinkStat>,
+}
+
+impl History {
+    /// The addon's record for this kind of link, else its older record for all its links.
+    pub fn addon(&self, url: &str, torrent: bool) -> Option<&AddonStat> {
+        self.addons
+            .get(&addon_key(url, torrent))
+            .or_else(|| self.addons.get(url))
+    }
+}
+
+/// Key of an addon's record for one kind of link: a debrid addon's direct links can be
+/// instant while its torrents crawl, and one must not drag the other down.
+pub fn addon_key(addon_url: &str, torrent: bool) -> String {
+    format!("{addon_url}|{}", if torrent { "torrent" } else { "direct" })
+}
+
+/// Stable identity of a link, the same the player uses (`streamKey`): a web address (a debrid
+/// link that also names its torrent is the link), else the torrent and file.
+pub fn link_key(s: &Stream) -> String {
+    match s.source() {
+        StreamSource::Torrent {
+            info_hash,
+            file_idx,
+        } => hash_key(info_hash, file_idx),
+        StreamSource::Magnet(m) | StreamSource::Http(m) => m.to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// Key of a torrent's file, as [`link_key`] writes it.
+pub fn hash_key(info_hash: &str, file_idx: Option<u32>) -> String {
+    format!(
+        "{}:{}",
+        info_hash.to_lowercase(),
+        file_idx.unwrap_or(u32::MAX)
+    )
+}
+
+/// Season and episode from a series id like `tt0944947:2:5` (the last two parts), as the
+/// player reads it. Kitsu ids (`kitsu:12345:5`) number episodes without seasons: none.
+pub fn episode_of(id: &str) -> Option<(u32, u32)> {
+    let parts: Vec<&str> = id.split(':').collect();
+    if parts.len() < 3 || parts[0] == "kitsu" {
+        return None;
+    }
+    let season: u32 = parts[parts.len() - 2].parse().ok()?;
+    let episode: u32 = parts[parts.len() - 1].parse().ok()?;
+    (season <= 100).then_some((season, episode))
 }
 
 /// One addon's streams, with its place in the person's addon order.
@@ -144,6 +335,14 @@ pub struct Candidate {
     pub resolution: u32,
 }
 
+/// At most this many links of one addon are looked at: an addon that answers with thousands
+/// must not stall the choice (its own best come first anyway).
+const MAX_PER_ADDON: usize = 250;
+
+/// A score from which a link is worth playing at once: what the person asked for, from a link
+/// that should start. [`gather`] stops waiting for slow addons sooner once one is in.
+pub const GOOD_ENOUGH: f64 = 45.0;
+
 fn quality_points(q: Quality, res: u32) -> f64 {
     match (q, res) {
         (Quality::Best, 2160) => 40.0,
@@ -164,14 +363,34 @@ fn quality_points(q: Quality, res: u32) -> f64 {
     }
 }
 
-/// Score one stream. Higher is better; anything that can't play here is `None`.
-pub fn score(
-    s: &Stream,
-    index_in_addon: usize,
-    position: usize,
-    stat: Option<&AddonStat>,
-    prefs: &Prefs,
-) -> Option<f64> {
+/// Points for where the file was ripped from: a tie-breaker between links alike otherwise.
+fn release_points(r: Release) -> f64 {
+    match r {
+        Release::Remux | Release::BluRay | Release::WebDl => 3.0,
+        Release::WebRip => 1.0,
+        Release::Unknown => 0.0,
+        Release::Hdtv => -3.0,
+        Release::Dvd => -5.0,
+    }
+}
+
+/// Where a stream came from, and what this device remembers about it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Origin<'a> {
+    pub addon_url: &'a str,
+    /// Its place in the addon's own list.
+    pub index: usize,
+    /// The addon's place in the person's addon order.
+    pub position: usize,
+    /// The addon's record for this kind of link ([`History::addon`]).
+    pub stat: Option<&'a AddonStat>,
+    /// This very link's record.
+    pub link: Option<&'a LinkStat>,
+}
+
+/// Score one stream. Higher is better; anything that can't play here, or would play the wrong
+/// thing, is `None`.
+pub fn score(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<f64> {
     if !playable(s) {
         return None;
     }
@@ -196,6 +415,17 @@ pub fn score(
         return None;
     }
     let mut points = quality_points(prefs.quality, t.resolution);
+    if let Some((season, episode)) = prefs.episode {
+        match t.episodes.fit(season, episode) {
+            // It would play another episode, and count as a success.
+            EpisodeFit::Mismatch => return None,
+            EpisodeFit::OtherSeason => points -= 40.0,
+            // A pack with no file named: the engine has to guess which file is the episode.
+            EpisodeFit::Pack if s.file_idx.is_none() && t.torrent => points -= 6.0,
+            EpisodeFit::Match => points += 4.0,
+            EpisodeFit::Pack | EpisodeFit::Unknown => {}
+        }
+    }
     if t.low_quality {
         points -= 60.0;
     }
@@ -215,53 +445,109 @@ pub fn score(
             _ => {}
         }
     } else {
-        // Direct/debrid links start fast and seek instantly.
+        // Direct/debrid links start fast and seek instantly...
         points += 14.0;
+        // ...when the service has the file. Otherwise it plays a "downloading" clip, or
+        // nothing, for minutes.
+        match t.cache {
+            Cache::Cached => points += 10.0,
+            Cache::Uncached => points -= 45.0,
+            Cache::Unknown => {}
+        }
     }
-    if !prefs.lang_markers.is_empty() && prefs.lang_markers.iter().any(|m| has_marker(&text, m)) {
+    points += release_points(t.source);
+    // Two pictures side by side, on a flat screen.
+    if t.three_d {
+        points -= 35.0;
+    }
+    if prefs.mobile {
+        if t.av1 {
+            points -= 10.0;
+        }
+        if t.dolby_vision_only {
+            points -= 10.0;
+        }
+        if t.hevc_10bit {
+            points -= 4.0;
+        }
+    } else if t.dolby_vision_only {
+        points -= 4.0;
+    }
+    // A film's "1080p" in 300 MB, or "4K" in 1.5 GB, is a re-encode or a fake.
+    if prefs.episode.is_none()
+        && let Some(gb) = t.size_gb
+        && ((t.resolution >= 2160 && gb < 2.0) || (t.resolution == 1080 && gb < 0.5))
+    {
+        points -= 8.0;
+    }
+    let marked = |markers: &[String]| markers.iter().any(|m| has_marker(&text, m));
+    if !prefs.lang_markers.is_empty() && marked(&prefs.lang_markers) {
         points += 15.0;
+    } else if marked(&prefs.foreign_markers) && !marked(&prefs.keep_markers) {
+        // Dubbed into a third language: for someone else.
+        points -= 30.0;
     }
-    if let Some(st) = stat {
+    if let Some(st) = from.stat {
         points += (st.rate() - 0.5) * 40.0;
         if st.avg_ms > 0.0 {
             points += ((9000.0 - st.avg_ms) / 1000.0).clamp(-8.0, 8.0);
         }
     }
+    // This very link, lately: one that just failed is tried after the others.
+    if let Some(l) = from.link {
+        points += 8.0 * l.ok.min(1.0) - 25.0 * l.fail.min(2.0);
+    }
+    if let Some(b) = &prefs.binge {
+        let same_addon = !b.addon_url.is_empty() && b.addon_url == from.addon_url;
+        let same_group = s
+            .behavior_hints
+            .binge_group
+            .as_deref()
+            .is_some_and(|g| !g.is_empty() && Some(g) == b.binge_group.as_deref());
+        let same_hash = b
+            .info_hash
+            .as_deref()
+            .zip(s.info_hash.as_deref())
+            .is_some_and(|(a, b)| !a.is_empty() && a.eq_ignore_ascii_case(b));
+        points += if same_addon && same_group {
+            30.0
+        } else if same_hash {
+            25.0
+        } else if same_addon {
+            4.0
+        } else {
+            0.0
+        };
+    }
     // Addons usually sort their own best first; the person's addon order breaks ties.
-    points -= (index_in_addon as f64 * 0.4).min(6.0);
-    points -= position as f64 * 0.5;
+    points -= (from.index as f64 * 0.4).min(6.0);
+    points -= from.position as f64 * 0.5;
     Some(points)
 }
 
-fn identity(s: &Stream) -> String {
-    match s.source() {
-        StreamSource::Torrent {
-            info_hash,
-            file_idx,
-        } => format!(
-            "t:{}:{}",
-            info_hash.to_lowercase(),
-            file_idx.unwrap_or(u32::MAX)
-        ),
-        StreamSource::Magnet(m) => format!("m:{m}"),
-        StreamSource::Http(u) => format!("h:{u}"),
-        _ => String::new(),
-    }
+/// Whether a link is worth playing at once (see [`GOOD_ENOUGH`]): judged alone, without the
+/// device's history, which only reorders links that are good on paper.
+pub fn good_enough(s: &Stream, prefs: &Prefs) -> bool {
+    score(s, &Origin::default(), prefs).is_some_and(|p| p >= GOOD_ENOUGH)
 }
 
 /// Rank every playable stream best-first. Consecutive tries are spread across addons, so one
-/// addon that is down today can't burn every attempt.
-pub fn rank(found: &[Found], stats: &HashMap<String, AddonStat>, prefs: &Prefs) -> Vec<Candidate> {
-    let mut seen = HashSet::new();
+/// addon that is down today can't burn every attempt. A link several addons offer is tried
+/// once, under the addon where it scores best.
+pub fn rank(found: &[Found], history: &History, prefs: &Prefs) -> Vec<Candidate> {
     let mut pool: Vec<Candidate> = Vec::new();
     for f in found {
-        for (i, s) in f.streams.iter().enumerate() {
-            let Some(points) = score(s, i, f.position, stats.get(&f.addon_url), prefs) else {
+        for (i, s) in f.streams.iter().take(MAX_PER_ADDON).enumerate() {
+            let from = Origin {
+                addon_url: &f.addon_url,
+                index: i,
+                position: f.position,
+                stat: history.addon(&f.addon_url, is_torrent(s)),
+                link: history.links.get(&link_key(s)),
+            };
+            let Some(points) = score(s, &from, prefs) else {
                 continue;
             };
-            if !seen.insert(identity(s)) {
-                continue;
-            }
             pool.push(Candidate {
                 resolution: traits(s).resolution,
                 stream: s.clone(),
@@ -271,11 +557,14 @@ pub fn rank(found: &[Found], stats: &HashMap<String, AddonStat>, prefs: &Prefs) 
             });
         }
     }
+    // Stable: equal scores keep the addons' order.
     pool.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let mut seen = HashSet::new();
+    pool.retain(|c| seen.insert(link_key(&c.stream)));
     // "Avoid torrents": every direct link first, however low its score; torrents only after.
     if prefs.torrents == TorrentPolicy::Avoid {
         let (direct, torrents): (Vec<_>, Vec<_>) =
-            pool.into_iter().partition(|c| !traits(&c.stream).torrent);
+            pool.into_iter().partition(|c| !is_torrent(&c.stream));
         let mut out = spread(direct);
         out.extend(spread(torrents));
         return out;
@@ -283,24 +572,34 @@ pub fn rank(found: &[Found], stats: &HashMap<String, AddonStat>, prefs: &Prefs) 
     spread(pool)
 }
 
-/// Greedy re-order of a list sorted best first: each pick pays a small penalty per earlier
-/// pick from the same addon, so one addon's links don't fill every attempt.
-fn spread(mut pool: Vec<Candidate>) -> Vec<Candidate> {
-    let mut picked: HashMap<String, u32> = HashMap::new();
-    let mut out = Vec::with_capacity(pool.len());
-    while !pool.is_empty() {
-        let (best, _) = pool
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let n = picked.get(&c.addon_url).copied().unwrap_or(0) as f64;
-                (i, c.score - 10.0 * n)
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .expect("pool is not empty");
-        let c = pool.remove(best);
-        *picked.entry(c.addon_url.clone()).or_default() += 1;
-        out.push(c);
+/// Re-order a list sorted best first: each pick pays a small penalty per earlier pick from the
+/// same addon, so one addon's links don't fill every attempt. Every addon's own links stay in
+/// order, so only the head of each competes: linear in the links, not quadratic.
+fn spread(pool: Vec<Candidate>) -> Vec<Candidate> {
+    let total = pool.len();
+    let mut addons: Vec<(String, VecDeque<Candidate>)> = Vec::new();
+    for c in pool {
+        match addons.iter_mut().find(|(url, _)| *url == c.addon_url) {
+            Some((_, list)) => list.push_back(c),
+            None => addons.push((c.addon_url.clone(), VecDeque::from([c]))),
+        }
+    }
+    let mut picked = vec![0u32; addons.len()];
+    let mut out = Vec::with_capacity(total);
+    loop {
+        // Ties go to the addon whose head came first (the better-placed one).
+        let mut best: Option<(usize, f64)> = None;
+        for (i, (_, list)) in addons.iter().enumerate() {
+            if let Some(head) = list.front() {
+                let value = head.score - 10.0 * picked[i] as f64;
+                if best.is_none_or(|(_, b)| value > b) {
+                    best = Some((i, value));
+                }
+            }
+        }
+        let Some((i, _)) = best else { break };
+        picked[i] += 1;
+        out.extend(addons[i].1.pop_front());
     }
     out
 }
@@ -335,17 +634,17 @@ mod tests {
         let threed = http("Site\nMovie 1080p 3D SBS", "https://x/3d.mp4");
         let fine = http("Site\nMovie 1080p", "https://x/ok.mp4");
         let mut p = Prefs::default();
-        assert!(score(&big, 0, 0, None, &p).is_some());
+        assert!(score(&big, &Origin::default(), &p).is_some());
         p.max_size_gb = Some(20.0);
-        assert!(score(&big, 0, 0, None, &p).is_none());
+        assert!(score(&big, &Origin::default(), &p).is_none());
         p.max_size_gb = None;
         p.torrents = TorrentPolicy::Never;
-        assert!(score(&big, 0, 0, None, &p).is_none());
+        assert!(score(&big, &Origin::default(), &p).is_none());
         p.hide_low_quality = true;
-        assert!(score(&cam, 0, 0, None, &p).is_none());
+        assert!(score(&cam, &Origin::default(), &p).is_none());
         p.exclude_words = vec!["3d".into()];
-        assert!(score(&threed, 0, 0, None, &p).is_none());
-        assert!(score(&fine, 0, 0, None, &p).is_some());
+        assert!(score(&threed, &Origin::default(), &p).is_none());
+        assert!(score(&fine, &Origin::default(), &p).is_some());
         // Avoid keeps torrents as a last resort below any direct link.
         let small = torrent("Movie 1080p\n👤 900 💾 2 GB", "b");
         p = Prefs {
@@ -353,13 +652,13 @@ mod tests {
             ..Prefs::default()
         };
         let worst_http = http("Site\nMovie 480p", "https://x/sd.mp4");
-        assert!(score(&small, 0, 0, None, &p) < score(&worst_http, 0, 0, None, &p));
+        assert!(score(&small, &Origin::default(), &p) < score(&worst_http, &Origin::default(), &p));
         // Even a dubbed, well-seeded torrent the person's language bonus lifts.
         p.lang_markers = vec!["dublado".into()];
         let dubbed = torrent("Movie 1080p Dublado\n👤 500", "c");
         let ranked = rank(
             &[found("a", 0, vec![dubbed, worst_http.clone()])],
-            &HashMap::new(),
+            &History::default(),
             &p,
         );
         assert!(!traits(&ranked[0].stream).torrent);
@@ -377,7 +676,7 @@ mod tests {
                 torrent("Film 1080p 👤 50", "3"),
             ],
         )];
-        let ranked = rank(&list, &HashMap::new(), &prefs);
+        let ranked = rank(&list, &History::default(), &prefs);
         assert_eq!(ranked[0].stream.info_hash.as_deref(), Some("3"));
         assert_eq!(
             ranked.last().unwrap().stream.info_hash.as_deref(),
@@ -388,7 +687,7 @@ mod tests {
             quality: Quality::Best,
             ..Prefs::default()
         };
-        let ranked = rank(&list, &HashMap::new(), &best);
+        let ranked = rank(&list, &History::default(), &best);
         assert_eq!(ranked[0].stream.info_hash.as_deref(), Some("1"));
     }
 
@@ -403,7 +702,7 @@ mod tests {
                 serde_json::from_value(serde_json::json!({ "ytId": "x" })).unwrap(),
             ],
         )];
-        let ranked = rank(&list, &HashMap::new(), &Prefs::default());
+        let ranked = rank(&list, &History::default(), &Prefs::default());
         assert_eq!(ranked.len(), 2);
         assert_eq!(ranked[0].stream.info_hash.as_deref(), Some("alive"));
     }
@@ -415,7 +714,14 @@ mod tests {
             found("solid", 1, vec![http("1080p", "https://solid/1")]),
         ];
         let mut stats = HashMap::new();
-        assert_eq!(rank(&list, &stats, &Prefs::default())[0].addon_url, "flaky");
+        let history = |stats: &HashMap<String, AddonStat>| History {
+            addons: stats.clone(),
+            ..History::default()
+        };
+        assert_eq!(
+            rank(&list, &history(&stats), &Prefs::default())[0].addon_url,
+            "flaky"
+        );
         stats.insert(
             "flaky".into(),
             AddonStat {
@@ -432,7 +738,10 @@ mod tests {
                 avg_ms: 2500.0,
             },
         );
-        assert_eq!(rank(&list, &stats, &Prefs::default())[0].addon_url, "solid");
+        assert_eq!(
+            rank(&list, &history(&stats), &Prefs::default())[0].addon_url,
+            "solid"
+        );
     }
 
     #[test]
@@ -440,7 +749,7 @@ mod tests {
         let de = Prefs::for_language(Quality::Fhd, "de");
         let plain = Prefs::default();
         let bonus = |s: &Stream, p: &Prefs| {
-            score(s, 0, 0, None, p).unwrap() - score(s, 0, 0, None, &plain).unwrap()
+            score(s, &Origin::default(), p).unwrap() - score(s, &Origin::default(), &plain).unwrap()
         };
         // An English WEB-DL, or a title with "ger" inside a word, is not German.
         for label in [
@@ -471,7 +780,7 @@ mod tests {
                 http("720p", "https://x/ok.mp4"),
             ],
         )];
-        let ranked = rank(&list, &HashMap::new(), &Prefs::default());
+        let ranked = rank(&list, &History::default(), &Prefs::default());
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].stream.url.as_deref(), Some("https://x/ok.mp4"));
     }
@@ -491,7 +800,7 @@ mod tests {
             ),
             found("b", 1, vec![http("1080p Dublado", "https://b/1")]),
         ];
-        let ranked = rank(&list, &HashMap::new(), &prefs);
+        let ranked = rank(&list, &History::default(), &prefs);
         assert_eq!(ranked[0].addon_url, "b", "dubbed wins for a pt-BR user");
         let order: Vec<_> = ranked.iter().map(|c| c.addon_url.as_str()).collect();
         assert_eq!(order, ["b", "a", "a", "a"]);
@@ -500,6 +809,383 @@ mod tests {
             found("a", 0, vec![torrent("1080p", "ABC")]),
             found("b", 1, vec![torrent("1080p", "abc")]),
         ];
-        assert_eq!(rank(&dup, &HashMap::new(), &prefs).len(), 1);
+        assert_eq!(rank(&dup, &History::default(), &prefs).len(), 1);
+    }
+
+    fn named(name: &str, title: &str, url: &str) -> Stream {
+        serde_json::from_value(serde_json::json!({ "name": name, "title": title, "url": url }))
+            .unwrap()
+    }
+    fn hashes(ranked: &[Candidate]) -> Vec<String> {
+        ranked
+            .iter()
+            .map(|c| {
+                c.stream
+                    .info_hash
+                    .clone()
+                    .or(c.stream.url.clone())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// A realistic evening: a pt-BR viewer, a series episode, three addons answering with what
+    /// real addons send. The top three are what a person would pick by hand.
+    #[test]
+    fn a_realistic_mixed_list_puts_the_right_links_first() {
+        let mut prefs = Prefs::for_language(Quality::Fhd, "pt-BR");
+        prefs.episode = Some((2, 5));
+        let list = vec![
+            found(
+                "torrentio",
+                0,
+                vec![
+                    // Wrong episode: never.
+                    torrent("Show.S02E04.1080p.WEB-DL\n👤 900 💾 2 GB", "wrong"),
+                    torrent(
+                        "Show.S02.1080p.WEB-DL.DUAL\nShow.S02E05.mkv\n👤 120 💾 1.9 GB\nDual Audio / 🇵🇹",
+                        "pack-dual",
+                    ),
+                    torrent("Show.S02E05.2160p.WEB-DL\n👤 300 💾 9 GB", "uhd"),
+                    torrent("Show.S02E05.1080p.WEB-DL.RUS\n👤 2000 💾 2 GB\n🇷🇺", "rus"),
+                ],
+            ),
+            found(
+                "debrid",
+                1,
+                vec![
+                    named(
+                        "[RD+] Debrid\n1080p",
+                        "Show.S02E05.1080p.WEB-DL",
+                        "https://d/cached",
+                    ),
+                    named(
+                        "[RD download] Debrid\n1080p",
+                        "Show.S02E05.1080p.BluRay",
+                        "https://d/uncached",
+                    ),
+                ],
+            ),
+            found(
+                "other",
+                2,
+                vec![http("Other\n1080p Show S02E05 Dublado", "https://o/dub")],
+            ),
+        ];
+        let ranked = rank(&list, &History::default(), &prefs);
+        let order = hashes(&ranked);
+        assert!(!order.iter().any(|o| o == "wrong"), "{order:?}");
+        // The three that play the episode in the person's language or start at once: the
+        // dual-audio pack (healthy, and in Portuguese), the dubbed link, the cached copy.
+        let mut top: Vec<_> = order[..3].to_vec();
+        top.sort();
+        assert_eq!(
+            top,
+            ["https://d/cached", "https://o/dub", "pack-dual"],
+            "{order:?}"
+        );
+        // A Russian dub and an uncached debrid copy are last resorts.
+        let at = |h: &str| order.iter().position(|o| *o == h).unwrap();
+        assert!(at("rus") > at("uhd"), "{order:?}");
+        assert!(at("https://d/uncached") > at("uhd"), "{order:?}");
+        // Between two direct links alike, the one in the person's language.
+        assert!(at("https://o/dub") < at("https://d/cached"), "{order:?}");
+    }
+
+    #[test]
+    fn a_dub_in_a_third_language_loses_to_the_original() {
+        let en = Prefs::for_language(Quality::Fhd, "en");
+        let list = vec![found(
+            "a",
+            0,
+            vec![
+                torrent("Movie 1080p WEB-DL\n👤 900 💾 2 GB\n🇷🇺", "rus"),
+                torrent("Movie 1080p iTALiAN\n👤 900 💾 2 GB", "ita"),
+                torrent("Movie 720p WEB-DL\n👤 40 💾 1 GB", "orig"),
+                torrent("Movie 1080p\n👤 50 💾 2 GB\nMulti Audio / 🇬🇧 / 🇷🇺", "multi"),
+            ],
+        )];
+        let order = hashes(&rank(&list, &History::default(), &en)).join(",");
+        assert_eq!(order, "multi,orig,rus,ita");
+        // Spanish is no third language for a Spanish speaker.
+        let es = Prefs::for_language(Quality::Fhd, "es");
+        let list = vec![found(
+            "a",
+            0,
+            vec![
+                torrent("Movie 1080p\n👤 50\n🇲🇽 Latino", "latino"),
+                torrent("Movie 1080p\n👤 50\n🇷🇺", "rus"),
+            ],
+        )];
+        assert_eq!(hashes(&rank(&list, &History::default(), &es))[0], "latino");
+    }
+
+    #[test]
+    fn listening_language_follows_the_audio_preference() {
+        assert_eq!(listening_language("pt-BR", None), "pt");
+        assert_eq!(listening_language("pt-BR", Some("")), "pt");
+        assert_eq!(listening_language("en", Some("por,eng")), "pt");
+        assert_eq!(listening_language("pt-BR", Some("eng,por")), "en");
+        assert_eq!(listening_language("de", Some("jpn, ger")), "de");
+        assert_eq!(listening_language("xx", Some("jpn")), "en");
+        assert_eq!(listening_language("es", Some("pob")), "pt");
+    }
+
+    #[test]
+    fn uncached_debrid_links_go_last_but_stay() {
+        let list = vec![found(
+            "d",
+            0,
+            vec![
+                named("[RD download] D\n2160p", "Movie 2160p", "https://d/1"),
+                named("[RD+] D\n720p", "Movie 720p", "https://d/2"),
+                named("D\n1080p", "Movie 1080p", "https://d/3"),
+            ],
+        )];
+        let order = hashes(&rank(&list, &History::default(), &Prefs::default()));
+        assert_eq!(order, ["https://d/3", "https://d/2", "https://d/1"]);
+    }
+
+    #[test]
+    fn the_next_episode_prefers_the_release_that_just_played() {
+        let ep = |name: &str, group: &str, url: &str| -> Stream {
+            serde_json::from_value(serde_json::json!({
+                "name": name, "url": url, "behaviorHints": { "bingeGroup": group }
+            }))
+            .unwrap()
+        };
+        let list = vec![
+            found(
+                "a",
+                0,
+                vec![
+                    ep("A\n1080p", "a|1080p|web", "https://a/1"),
+                    ep("A\n1080p", "a|1080p|bluray", "https://a/2"),
+                ],
+            ),
+            found("b", 1, vec![http("B\n1080p", "https://b/1")]),
+        ];
+        let mut prefs = Prefs::default();
+        assert_eq!(rank(&list, &History::default(), &prefs)[0].addon_url, "a");
+        prefs.binge = Some(Binge {
+            addon_url: "a".into(),
+            binge_group: Some("a|1080p|bluray".into()),
+            info_hash: None,
+        });
+        let order = hashes(&rank(&list, &History::default(), &prefs));
+        assert_eq!(order[0], "https://a/2");
+        // The same season pack, from any addon.
+        let packs = vec![
+            found("a", 0, vec![torrent("Show S01 1080p\n👤 100", "p1")]),
+            found("b", 1, vec![torrent("Show S01 1080p\n👤 100", "PACK")]),
+        ];
+        prefs.binge = Some(Binge {
+            addon_url: "zzz".into(),
+            binge_group: None,
+            info_hash: Some("pack".into()),
+        });
+        assert_eq!(
+            hashes(&rank(&packs, &History::default(), &prefs))[0],
+            "PACK"
+        );
+    }
+
+    #[test]
+    fn a_link_that_just_failed_is_tried_after_its_siblings() {
+        let list = vec![found(
+            "a",
+            0,
+            vec![
+                torrent("Movie 1080p\n👤 500", "dead"),
+                torrent("Movie 1080p\n👤 400", "alive"),
+            ],
+        )];
+        let mut history = History::default();
+        assert_eq!(hashes(&rank(&list, &history, &Prefs::default()))[0], "dead");
+        history
+            .links
+            .insert(hash_key("dead", None), LinkStat { ok: 0.0, fail: 1.0 });
+        assert_eq!(
+            hashes(&rank(&list, &history, &Prefs::default()))[0],
+            "alive"
+        );
+    }
+
+    /// A debrid addon whose torrents crawl here keeps its instant direct links on top.
+    #[test]
+    fn torrent_history_does_not_drag_direct_links_down() {
+        let list = vec![
+            found(
+                "mixed",
+                0,
+                vec![http("1080p", "https://m/1"), torrent("1080p 👤 50", "t")],
+            ),
+            found("other", 1, vec![http("1080p", "https://o/1")]),
+        ];
+        let mut history = History::default();
+        history.addons.insert(
+            addon_key("mixed", true),
+            AddonStat {
+                ok: 0.0,
+                fail: 6.0,
+                avg_ms: 0.0,
+            },
+        );
+        let ranked = rank(&list, &history, &Prefs::default());
+        assert_eq!(hashes(&ranked)[0], "https://m/1");
+        assert_eq!(hashes(&ranked).last().map(String::as_str), Some("t"));
+        // Records from before the split still count, for both kinds.
+        let mut old = History::default();
+        old.addons.insert(
+            "mixed".into(),
+            AddonStat {
+                ok: 0.0,
+                fail: 6.0,
+                avg_ms: 0.0,
+            },
+        );
+        assert_eq!(
+            hashes(&rank(&list, &old, &Prefs::default()))[0],
+            "https://o/1"
+        );
+    }
+
+    /// A link two addons offer is kept under the addon where it scores best, not under
+    /// whichever answered first.
+    #[test]
+    fn duplicates_keep_their_best_copy() {
+        let list = vec![
+            found("flaky", 0, vec![torrent("1080p 👤 50", "ABC")]),
+            found("solid", 1, vec![torrent("1080p 👤 50", "abc")]),
+        ];
+        let mut history = History::default();
+        history.addons.insert(
+            "flaky".into(),
+            AddonStat {
+                ok: 0.0,
+                fail: 5.0,
+                avg_ms: 0.0,
+            },
+        );
+        let ranked = rank(&list, &history, &Prefs::default());
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].addon_url, "solid");
+    }
+
+    #[test]
+    fn this_device_decides_on_heavy_formats() {
+        let dv = http("Movie 2160p DV", "https://x/dv");
+        let hdr = http("Movie 2160p HDR10", "https://x/hdr");
+        let best = |mobile: bool| {
+            let prefs = Prefs {
+                quality: Quality::Best,
+                mobile,
+                ..Prefs::default()
+            };
+            let list = vec![found("a", 0, vec![dv.clone(), hdr.clone()])];
+            hashes(&rank(&list, &History::default(), &prefs))[0].to_string()
+        };
+        assert_eq!(best(true), "https://x/hdr");
+        assert_eq!(best(false), "https://x/hdr");
+        let p = Prefs {
+            mobile: true,
+            ..Prefs::default()
+        };
+        let o = Origin::default();
+        let av1 = score(&http("Movie 1080p AV1", "https://x/1"), &o, &p).unwrap();
+        let h264 = score(&http("Movie 1080p x264", "https://x/2"), &o, &p).unwrap();
+        assert!(av1 < h264);
+        // A stereoscopic file is a last resort everywhere.
+        let flat = score(&http("Movie 1080p", "https://x/3"), &o, &Prefs::default()).unwrap();
+        let sbs = score(
+            &http("Movie 1080p 3D HSBS", "https://x/4"),
+            &o,
+            &Prefs::default(),
+        );
+        assert!(sbs.unwrap() < flat - 30.0);
+    }
+
+    #[test]
+    fn good_enough_means_play_it_now() {
+        let p = Prefs::default();
+        assert!(good_enough(&http("1080p", "https://x/1"), &p));
+        assert!(good_enough(&torrent("1080p 👤 30", "a"), &p));
+        assert!(!good_enough(&http("720p", "https://x/2"), &p));
+        assert!(!good_enough(&http("1080p HDCAM", "https://x/3"), &p));
+        assert!(!good_enough(
+            &named("[RD download] D", "1080p", "https://x/4"),
+            &p
+        ));
+        assert!(!good_enough(&torrent("1080p 👤 0", "b"), &p));
+    }
+
+    /// An addon answering with thousands of links costs a bounded amount of work.
+    #[test]
+    fn a_flood_of_links_is_bounded() {
+        let streams: Vec<Stream> = (0..20_000)
+            .map(|i| torrent(&format!("Movie 1080p 👤 {i}"), &format!("{i:040x}")))
+            .collect();
+        let list: Vec<Found> = (0..8)
+            .map(|a| found(&format!("addon{a}"), a, streams.clone()))
+            .collect();
+        let started = std::time::Instant::now();
+        let ranked = rank(&list, &History::default(), &Prefs::default());
+        assert_eq!(ranked.len(), MAX_PER_ADDON, "same links in every addon");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// The linear spread gives the order the old quadratic one gave (scores without ties).
+    #[test]
+    fn spread_matches_the_greedy_definition() {
+        let mut seed = 7u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1u64 << 31) as f64
+        };
+        for _ in 0..50 {
+            let mut pool: Vec<Candidate> = (0..40)
+                .map(|i| Candidate {
+                    stream: http("x", &format!("https://x/{i}")),
+                    addon_url: format!("a{}", (next() * 5.0) as u32),
+                    addon_name: String::new(),
+                    score: next() * 100.0,
+                    resolution: 0,
+                })
+                .collect();
+            pool.sort_by(|a, b| b.score.total_cmp(&a.score));
+            let mut naive = pool.clone();
+            let mut picked: HashMap<String, u32> = HashMap::new();
+            let mut expected = Vec::new();
+            while !naive.is_empty() {
+                let (best, _) = naive
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        (
+                            i,
+                            c.score - 10.0 * picked.get(&c.addon_url).copied().unwrap_or(0) as f64,
+                        )
+                    })
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap();
+                let c = naive.remove(best);
+                *picked.entry(c.addon_url.clone()).or_default() += 1;
+                expected.push(c.stream.url.clone());
+            }
+            let got: Vec<_> = spread(pool).into_iter().map(|c| c.stream.url).collect();
+            assert_eq!(got, expected);
+        }
+    }
+
+    #[test]
+    fn episode_of_reads_series_ids_like_the_player() {
+        assert_eq!(episode_of("tt0944947:2:5"), Some((2, 5)));
+        assert_eq!(episode_of("tmdb:1399:1:10"), Some((1, 10)));
+        assert_eq!(episode_of("tt0944947"), None);
+        assert_eq!(episode_of("kitsu:12345:5"), None);
+        assert_eq!(episode_of("tt1:2024:5"), None, "a year is no season");
+        assert_eq!(episode_of("tt1:x:5"), None);
     }
 }

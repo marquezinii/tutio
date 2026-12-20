@@ -50,6 +50,8 @@ pub struct AppState {
     /// A player build holds `player` (see [`AppState::player_now`]).
     player_building: AtomicBool,
     cache_dir: PathBuf,
+    /// Automatic mode's links gathered lately (the next episode's, prefetched).
+    pub sources: crate::commands::sources::SourceCache,
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;
@@ -157,6 +159,8 @@ impl AppState {
         let store = Store::open(data_dir.join("tutio.db"))?;
         // Responses older than a month are never shown again; keep the file small.
         let _ = store.cache_prune(30 * 24 * 3600);
+        // Links nobody played for a month say nothing any more.
+        let _ = store.prune_link_stats(30 * 24 * 3600);
         let addons = store.addons()?;
         let profiles = store.profiles()?;
         let profile = store
@@ -194,6 +198,7 @@ impl AppState {
             tmdb_breaker: Default::default(),
             player_building: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
+            sources: Default::default(),
             new_player,
         };
 
@@ -499,6 +504,7 @@ impl AppState {
             tmdb_breaker: Default::default(),
             player_building: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
+            sources: Default::default(),
             new_player: Box::new(|_| anyhow::bail!("no player in tests")),
         }
     }

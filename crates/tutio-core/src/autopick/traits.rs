@@ -11,6 +11,85 @@ pub struct Traits {
     pub size_gb: Option<f64>,
     pub low_quality: bool,
     pub torrent: bool,
+    /// Whether a debrid service already has the file (plays at once) or would first have to
+    /// download it (usually never starts in time).
+    pub cache: Cache,
+    pub source: Release,
+    /// Episodes and seasons the label names (`S01E03`, `1x03`, `S01-S03`, `Season 2`).
+    pub episodes: EpisodeTags,
+    /// A stereoscopic release (two pictures side by side or stacked).
+    pub three_d: bool,
+    pub av1: bool,
+    /// Dolby Vision with no HDR10 layer to fall back on: wrong colours on most screens.
+    pub dolby_vision_only: bool,
+    /// HEVC in 10 bits: heavy for phones without a hardware decoder for it.
+    pub hevc_10bit: bool,
+}
+
+/// What the debrid add-on says about its copy of the file.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Cache {
+    #[default]
+    Unknown,
+    Cached,
+    Uncached,
+}
+
+/// Where the file was ripped from, best first. Only a tie-breaker: the resolution and the
+/// link's health matter far more.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Release {
+    Remux,
+    BluRay,
+    WebDl,
+    WebRip,
+    Hdtv,
+    Dvd,
+    #[default]
+    Unknown,
+}
+
+/// Episode tags found in a label: `(season, first episode, last episode)` for each `SxxEyy`
+/// (a range for `S01E01-E03`), and `(first season, last season)` for season-only tags.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct EpisodeTags {
+    pub episodes: Vec<(u32, u32, u32)>,
+    pub seasons: Vec<(u32, u32)>,
+}
+
+/// How a link's label fits the episode that was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EpisodeFit {
+    /// Names the wanted episode (alone, in a range, or as the file of a pack).
+    Match,
+    /// Names other episodes only: it would play the wrong one.
+    Mismatch,
+    /// A whole-season pack that holds the wanted season.
+    Pack,
+    /// A pack of other seasons only.
+    OtherSeason,
+    /// Says nothing about episodes.
+    Unknown,
+}
+
+impl EpisodeTags {
+    pub fn fit(&self, season: u32, episode: u32) -> EpisodeFit {
+        if self
+            .episodes
+            .iter()
+            .any(|&(s, a, b)| s == season && (a..=b).contains(&episode))
+        {
+            EpisodeFit::Match
+        } else if !self.episodes.is_empty() {
+            EpisodeFit::Mismatch
+        } else if self.seasons.iter().any(|&(a, b)| (a..=b).contains(&season)) {
+            EpisodeFit::Pack
+        } else if !self.seasons.is_empty() {
+            EpisodeFit::OtherSeason
+        } else {
+            EpisodeFit::Unknown
+        }
+    }
 }
 
 pub(super) fn label(s: &Stream) -> String {
@@ -61,6 +140,27 @@ fn parse_number(num: &str) -> Option<f64> {
     };
     let int: String = int.chars().filter(char::is_ascii_digit).collect();
     format!("{int}.{frac}").trim_end_matches('.').parse().ok()
+}
+
+/// A size written after `marker` ("💾 1.5 GB", "💾 700 MB", "💾 1,2 TB"), in GB. Addons write
+/// 1024-based units with either name (`GB`, `GiB`); a number with no unit is read as GB.
+fn size_after(text: &str, marker: &str) -> Option<f64> {
+    let n = number_after(text, marker)?;
+    let start = text.find(marker)? + marker.len();
+    let rest = text[start..].trim_start_matches([' ', ':', '\u{fe0f}']);
+    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ',');
+    let unit: String = rest
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect();
+    Some(match unit.as_str() {
+        "tb" | "tib" => n * 1024.0,
+        "mb" | "mib" => n / 1024.0,
+        "kb" | "kib" => n / (1024.0 * 1024.0),
+        "b" => n / (1024.0 * 1024.0 * 1024.0),
+        _ => n,
+    })
 }
 
 pub(super) fn has_word(text: &str, word: &str) -> bool {
@@ -142,24 +242,195 @@ pub fn traits(s: &Stream) -> Traits {
         .behavior_hints
         .video_size
         .map(|b| b as f64 / 1e9)
-        .or_else(|| {
-            let n = number_after(&text, "💾")?;
-            let unit_at = text.find("💾")?;
-            // By characters, not bytes: labels are full of multi-byte emoji.
-            let tail: String = text[unit_at..].chars().take(14).collect();
-            Some(if tail.contains("mb") { n / 1024.0 } else { n })
-        });
-    let torrent = matches!(
-        s.source(),
-        StreamSource::Torrent { .. } | StreamSource::Magnet(_)
-    );
+        .or_else(|| size_after(&text, "💾"));
+    let torrent = is_torrent(s);
+    let any = |words: &[&str]| words.iter().any(|w| has_word(&text, w));
+    let hdr = any(&["hdr", "hdr10", "hdr10plus"]);
     Traits {
         resolution,
         seeders,
         size_gb,
         low_quality,
         torrent,
+        cache: cache(s.name.as_deref().unwrap_or_default()),
+        source: release(&tags),
+        episodes: episode_tags(&text),
+        three_d: any(&["3d", "sbs", "hsbs", "half-sbs", "half-ou", "h-ou"]),
+        av1: any(&["av1"]),
+        dolby_vision_only: !hdr && any(&["dv", "dovi", "dolby vision", "dolbyvision"]),
+        hevc_10bit: any(&["x265", "h265", "h.265", "hevc"])
+            && any(&["10bit", "10-bit", "10 bit", "hi10", "hi10p"]),
     }
+}
+
+/// What a debrid addon says about its copy, in the link's name (the film's title is never
+/// there, so "Instant Family" can't read as cached). Formats, from each addon's source:
+/// - Torrentio, Jackettio: `[RD+] Torrentio` cached, `[RD download] Torrentio` not (codes RD,
+///   PM, AD, DL, ED, OC, TB, Putio, HW);
+/// - Comet: `[RD⚡]` cached, `[RD⬇️]` not;
+/// - MediaFusion: `RD ⚡️` cached, `RD ⏳` not; StremThru: `⚡️ [RD]` cached.
+///
+/// An uncached mark wins, as in AIOStreams (which reads all of them).
+fn cache(name: &str) -> Cache {
+    let name = name.to_lowercase();
+    let uncached = ["⏳", "⬇", "☁", " download]"]
+        .iter()
+        .any(|m| name.contains(m))
+        || has_word(&name, "uncached");
+    // `[RD+]`: a debrid service's code with a plus. Only known codes, so a `[HDR10+]` isn't one.
+    let plus = DEBRID_CODES
+        .iter()
+        .any(|code| name.contains(&format!("[{code}+]")));
+    if uncached {
+        Cache::Uncached
+    } else if plus || name.contains('⚡') || name.contains('🚀') || has_word(&name, "cached") {
+        Cache::Cached
+    } else {
+        Cache::Unknown
+    }
+}
+
+/// Debrid services' short codes, as Torrentio, Jackettio, Comet and MediaFusion write them.
+const DEBRID_CODES: &[&str] = &[
+    "rd", "pm", "ad", "dl", "ed", "oc", "tb", "trb", "putio", "hw", "pp", "pkp", "db", "dbr", "dr",
+];
+
+/// Whether the link is a torrent (played through the built-in engine).
+pub(super) fn is_torrent(s: &Stream) -> bool {
+    matches!(
+        s.source(),
+        StreamSource::Torrent { .. } | StreamSource::Magnet(_)
+    )
+}
+
+fn release(tags: &str) -> Release {
+    let any = |words: &[&str]| words.iter().any(|w| has_word(tags, w));
+    // "web-rip" holds the word "web": the rips are looked for first.
+    if any(&["remux", "bdremux"]) {
+        Release::Remux
+    } else if any(&["bluray", "blu-ray", "bdrip", "brrip", "uhdrip"]) {
+        Release::BluRay
+    } else if any(&["webrip", "web-rip", "webrip-dl"]) {
+        Release::WebRip
+    } else if any(&["web-dl", "webdl", "web"]) {
+        Release::WebDl
+    } else if any(&["hdtv", "pdtv", "hdtvrip", "tvrip"]) {
+        Release::Hdtv
+    } else if any(&["dvdrip", "dvd", "dvd5", "dvd9", "dvdscr"]) {
+        Release::Dvd
+    } else {
+        Release::Unknown
+    }
+}
+
+/// Episode and season tags: `s01e03`, `s01e01-e03`, `s01e01e02`, `1x03`, `s01`, `s01-s03`,
+/// `season 2` (and the same word in the app's other languages).
+fn episode_tags(text: &str) -> EpisodeTags {
+    let c: Vec<char> = text.chars().collect();
+    let mut tags = EpisodeTags::default();
+    // A number of 1..=`max` digits at `i`, and where it ends.
+    let number = |i: usize, max: usize| -> Option<(u32, usize)> {
+        let n = c
+            .get(i..)?
+            .iter()
+            .take_while(|ch| ch.is_ascii_digit())
+            .count();
+        if n == 0 || n > max {
+            return None;
+        }
+        Some((c[i..i + n].iter().collect::<String>().parse().ok()?, i + n))
+    };
+    let ends = |i: usize| c.get(i).is_none_or(|ch| !ch.is_alphanumeric());
+    let at = |i: usize, ch: char| c.get(i) == Some(&ch);
+    let mut i = 0;
+    while i < c.len() {
+        if i > 0 && c[i - 1].is_alphanumeric() {
+            i += 1;
+            continue;
+        }
+        if c[i] == 's'
+            && let Some((season, j)) = number(i + 1, 2)
+        {
+            if at(j, 'e')
+                && let Some((first, mut k)) = number(j + 1, 3)
+            {
+                // A range: s01e01-e03, s01e01-03, s01e01e02.
+                let mut last = first;
+                let mut r = k;
+                if at(r, '-') {
+                    r += 1;
+                }
+                if at(r, 'e') {
+                    r += 1;
+                }
+                if r > k
+                    && let Some((l, m)) = number(r, 3)
+                    && ends(m)
+                    && l >= first
+                {
+                    last = l;
+                    k = m;
+                }
+                if ends(k) {
+                    tags.episodes.push((season, first, last));
+                    i = k;
+                    continue;
+                }
+            } else {
+                // A season pack, maybe of several: s01-s03, s01-03.
+                let mut last = season;
+                let mut k = j;
+                if at(j, '-') {
+                    let r = if at(j + 1, 's') { j + 2 } else { j + 1 };
+                    if let Some((l, m)) = number(r, 2)
+                        && ends(m)
+                        && l >= season
+                    {
+                        last = l;
+                        k = m;
+                    }
+                }
+                if ends(k) {
+                    tags.seasons.push((season, last));
+                    i = k;
+                    continue;
+                }
+            }
+        }
+        // 1x03: two or three digits after the x, so "2x2" or a resolution isn't one.
+        if let Some((season, j)) = number(i, 2)
+            && at(j, 'x')
+            && let Some((episode, k)) = number(j + 1, 3)
+            && k - (j + 1) >= 2
+            && ends(k)
+        {
+            tags.episodes.push((season, episode, episode));
+            i = k;
+            continue;
+        }
+        i += 1;
+    }
+    for word in ["season", "temporada", "saison", "staffel"] {
+        for (at, _) in text.match_indices(word) {
+            if text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+            {
+                continue;
+            }
+            let rest = text[at + word.len()..].trim_start_matches([' ', '.', '_', '-']);
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            let after = rest[digits.len()..].chars().next();
+            if (1..=2).contains(&digits.len())
+                && !after.is_some_and(char::is_alphanumeric)
+                && let Ok(n) = digits.parse()
+            {
+                tags.seasons.push((n, n));
+            }
+        }
+    }
+    tags
 }
 
 #[cfg(test)]
@@ -241,5 +512,115 @@ mod tests {
         assert_eq!(t.seeders, Some(12));
         let t = traits(&torrent("💾 700 MB", "y"));
         assert!(t.size_gb.unwrap() < 1.0);
+    }
+
+    #[test]
+    fn reads_episode_tags() {
+        let tags = |label: &str| traits(&http(label, "https://x/1")).episodes;
+        assert_eq!(tags("Show.S01E03.1080p.WEB-DL").episodes, [(1, 3, 3)]);
+        assert_eq!(tags("Show S01E01-E03 720p").episodes, [(1, 1, 3)]);
+        assert_eq!(tags("Show.s01e01e02.mkv").episodes, [(1, 1, 2)]);
+        assert_eq!(tags("Show 1x03 HDTV").episodes, [(1, 3, 3)]);
+        assert_eq!(tags("Show S02 1080p").seasons, [(2, 2)]);
+        assert_eq!(tags("Show S01-S03 Complete").seasons, [(1, 3)]);
+        assert_eq!(tags("Show Season 4 Complete").seasons, [(4, 4)]);
+        assert_eq!(tags("Série Temporada 2 Dublado").seasons, [(2, 2)]);
+        // Nothing that only looks like one.
+        for label in [
+            "Movie 1920x1080 x264 DTS 5.1",
+            "S.W.A.T. 2017 1080p",
+            "Shorts 4K",
+            "Movie 2x2 Edition",
+            "Seasons Greetings 1080p",
+        ] {
+            assert_eq!(tags(label), EpisodeTags::default(), "{label}");
+        }
+    }
+
+    #[test]
+    fn episode_fit() {
+        let fit = |label: &str, s, e| traits(&http(label, "https://x/1")).episodes.fit(s, e);
+        assert_eq!(fit("Show.S04E01.1080p", 4, 1), EpisodeFit::Match);
+        assert_eq!(fit("Show.S04E01.1080p", 4, 2), EpisodeFit::Mismatch);
+        assert_eq!(fit("Show.S04E01.1080p", 3, 1), EpisodeFit::Mismatch);
+        assert_eq!(fit("Show S04E01-E08 1080p", 4, 5), EpisodeFit::Match);
+        assert_eq!(fit("Show S04 1080p", 4, 2), EpisodeFit::Pack);
+        assert_eq!(fit("Show S01-S05 1080p", 4, 2), EpisodeFit::Pack);
+        assert_eq!(fit("Show S03 1080p", 4, 2), EpisodeFit::OtherSeason);
+        assert_eq!(fit("Show 1080p", 4, 2), EpisodeFit::Unknown);
+        // A season pack whose file names the episode.
+        assert_eq!(
+            fit("Show.S04.1080p.WEB-DL\nShow.S04E02.mkv", 4, 2),
+            EpisodeFit::Match
+        );
+        assert_eq!(
+            fit("Show.S04.1080p.WEB-DL\nShow.S04E03.mkv", 4, 2),
+            EpisodeFit::Mismatch
+        );
+    }
+
+    /// The cache marks of each debrid addon, as their source code writes them.
+    #[test]
+    fn reads_debrid_cache_marks() {
+        let cache = |name: &str| traits(&http(name, "https://x/1")).cache;
+        for name in [
+            "[RD+] Torrentio\n1080p",
+            "[Putio+] Torrentio\n4k",
+            "[TB+] Torrentio\n720p",
+            "[RD⚡] Comet 1080p",
+            "MediaFusion 🧲 RD ⚡\u{fe0f} 1080p",
+            "⚡\u{fe0f} [RD]\nTorz\n1080p",
+            "[RD+] Jackettio 1080p",
+        ] {
+            assert_eq!(cache(name), Cache::Cached, "{name}");
+        }
+        for name in [
+            "[RD download] Torrentio\n1080p",
+            "[AD download] Torrentio\n720p",
+            "[RD⬇\u{fe0f}] Comet 1080p",
+            "MediaFusion 🧲 RD ⏳ 1080p",
+        ] {
+            assert_eq!(cache(name), Cache::Uncached, "{name}");
+        }
+        for name in ["[RD] Jackettio 1080p", "Torrentio\n1080p", "4K [HDR10+]"] {
+            assert_eq!(cache(name), Cache::Unknown, "{name}");
+        }
+        // The title is not the name: a film called "Instant Family" says nothing.
+        let film: Stream = serde_json::from_value(serde_json::json!({
+            "name": "Site\n1080p", "title": "Instant Family cached 2018", "url": "https://x/2"
+        }))
+        .unwrap();
+        assert_eq!(traits(&film).cache, Cache::Unknown);
+    }
+
+    #[test]
+    fn reads_sizes_in_any_unit() {
+        let size = |label: &str| traits(&torrent(label, "a")).size_gb.unwrap();
+        assert!((size("👤 3 💾 1.2 TB") - 1228.8).abs() < 1e-9);
+        assert!((size("👤 3 💾 700 MB") - 700.0 / 1024.0).abs() < 1e-9);
+        assert!((size("👤 3 💾 2 GiB") - 2.0).abs() < 1e-9);
+        assert!(size("👤 3 💾 512 kB") < 0.001);
+        assert!((size("💾 4.37 GB ⚙️ mbtorrent") - 4.37).abs() < 1e-9);
+    }
+
+    #[test]
+    fn reads_release_and_format() {
+        let t = |label: &str| traits(&http(label, "https://x/1"));
+        assert_eq!(t("Movie.2024.1080p.WEB-DL.x264").source, Release::WebDl);
+        assert_eq!(t("Movie.2024.1080p.WEB.h264-GRP").source, Release::WebDl);
+        assert_eq!(t("Movie 2024 1080p WEB-Rip").source, Release::WebRip);
+        assert_eq!(t("Movie 2160p BluRay REMUX").source, Release::Remux);
+        assert_eq!(t("Movie 1080p BDRip").source, Release::BluRay);
+        assert_eq!(t("Show S01E01 HDTV").source, Release::Hdtv);
+        assert_eq!(t("Movie 1080p").source, Release::Unknown);
+        assert!(t("Movie 2160p DV").dolby_vision_only);
+        assert!(!t("Movie 2160p DV HDR10").dolby_vision_only);
+        assert!(!t("Movie 2160p DVDRip").dolby_vision_only);
+        assert!(t("Movie 1080p AV1").av1);
+        assert!(t("Movie 1080p x265 10bit").hevc_10bit);
+        assert!(!t("Movie 1080p x265").hevc_10bit);
+        assert!(t("Movie 1080p 3D HSBS").three_d);
+        assert!(t("Movie 1080p Half-SBS").three_d);
+        assert!(!t("Movie 1080p").three_d);
     }
 }

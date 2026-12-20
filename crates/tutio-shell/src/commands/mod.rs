@@ -9,6 +9,7 @@ pub mod localize;
 pub mod playback;
 pub mod profiles;
 pub mod settings;
+pub mod sources;
 pub mod sync;
 pub mod update;
 use std::fmt::Display;

@@ -7,9 +7,8 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 use tutio_core::aggregate::{self, AddonResult, CatalogRef};
-use tutio_core::types::{Meta, MetaPreview, Stream, StreamSource};
+use tutio_core::types::{Meta, MetaPreview, Stream};
 
-use super::playback::prefs::player_prefs;
 use super::{CmdResult, err};
 use crate::state::Shared;
 // ---- browsing -----------------------------------------------------------------
@@ -135,129 +134,6 @@ pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -
     })
     .await
     .map_err(err)
-}
-
-/// Automatic mode: every addon's streams for `id`, ranked best-first for this person and
-/// device. Links in `exclude` (already tried) are left out.
-#[tauri::command]
-pub async fn auto_sources(
-    state: Shared<'_>,
-    kind: String,
-    id: String,
-    exclude: Option<Vec<String>>,
-) -> CmdResult<Vec<tutio_core::autopick::Candidate>> {
-    use tutio_core::autopick;
-    let addons = state.enabled_addons().await;
-    let found = autopick::gather(
-        &state.client,
-        &addons,
-        &kind,
-        &id,
-        Duration::from_millis(2500),
-        Duration::from_secs(12),
-    )
-    .await;
-    let pp = player_prefs(&state);
-    let (stats, language) = {
-        let st = state.store.lock().unwrap();
-        (
-            st.source_stats().unwrap_or_default(),
-            st.setting("language").ok().flatten().unwrap_or_default(),
-        )
-    };
-    let mut prefs = autopick::Prefs::for_language(pp.quality.unwrap_or_default(), &language);
-    prefs.torrents = pp.torrents.unwrap_or_default();
-    prefs.max_size_gb = pp.max_size_gb.filter(|g| *g > 0.0);
-    prefs.hide_low_quality = pp.hide_cam.unwrap_or(false);
-    prefs.exclude_words = pp
-        .exclude_words
-        .unwrap_or_default()
-        .split(',')
-        .map(|w| w.trim().to_lowercase())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let exclude = exclude.unwrap_or_default();
-    Ok(autopick::rank(&found, &stats, &prefs)
-        .into_iter()
-        .filter(|c| !tried(&c.stream, &exclude))
-        .take(12)
-        .collect())
-}
-
-/// Stable identity of a link, so the player can tell the backend which ones it already tried.
-fn stream_key(s: &Stream) -> String {
-    match s.source() {
-        StreamSource::Torrent {
-            info_hash,
-            file_idx,
-        } => hash_key(info_hash, file_idx),
-        StreamSource::Magnet(m) | StreamSource::Http(m) => m.to_owned(),
-        _ => String::new(),
-    }
-}
-
-fn hash_key(info_hash: &str, file_idx: Option<u32>) -> String {
-    format!(
-        "{}:{}",
-        info_hash.to_lowercase(),
-        file_idx.unwrap_or(u32::MAX)
-    )
-}
-
-/// Whether the player already tried this link. A debrid link carries both an address and a
-/// torrent hash: the player may name it by either, so both count.
-fn tried(s: &Stream, exclude: &[String]) -> bool {
-    let by_hash = s
-        .info_hash
-        .as_deref()
-        .filter(|h| !h.is_empty())
-        .map(|h| hash_key(h, s.file_idx));
-    let key = stream_key(s);
-    exclude
-        .iter()
-        .any(|e| (!key.is_empty() && *e == key) || by_hash.as_ref() == Some(e))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tried_debrid_link_is_known_by_its_address_or_its_hash() {
-        let s: Stream = serde_json::from_value(serde_json::json!({
-            "url": "https://debrid.example/f.mkv", "infoHash": "ABC", "fileIdx": 2
-        }))
-        .unwrap();
-        assert!(tried(&s, &["https://debrid.example/f.mkv".into()]));
-        assert!(tried(&s, &["abc:2".into()]));
-        assert!(!tried(&s, &["abc:3".into(), String::new()]));
-        let none: Stream = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert!(!tried(&none, &[String::new()]));
-    }
-}
-
-/// The player reports how each attempt went; this is what makes automatic mode learn.
-#[tauri::command]
-pub fn source_report(state: Shared<'_>, addon_url: String, ok: bool, ms: u64) -> CmdResult<()> {
-    if addon_url.is_empty() {
-        return Ok(());
-    }
-    state
-        .store
-        .lock()
-        .unwrap()
-        .record_source(&addon_url, ok, ms)
-        .map_err(err)
-}
-
-#[tauri::command]
-pub fn source_stats_clear(state: Shared<'_>) -> CmdResult<()> {
-    state
-        .store
-        .lock()
-        .unwrap()
-        .clear_source_stats()
-        .map_err(err)
 }
 
 /// Streams arrive on `on_result` addon by addon, so fast addons show up immediately.
