@@ -48,6 +48,10 @@ describe("player keys", () => {
     expect(playerKeyAction(key("n"), ctx)).toBeNull();
     expect(playerKeyAction(key("f"), ctx)).toEqual({ kind: "fullscreen" });
     expect(playerKeyAction(key("Escape"), { ...ctx, menuOpen: true })).toEqual({ kind: "closeMenu" });
+    // The rest of the player's shortcuts are off while a menu is open.
+    for (const k of ["3", " ", "m", "f", "k", "c", "ArrowUp"]) {
+      expect(playerKeyAction(key(k), { ...ctx, menuOpen: true })).toBeNull();
+    }
     expect(playerKeyAction(key("Escape"), { ...ctx, fullscreen: true })).toEqual({ kind: "fullscreen" });
     expect(playerKeyAction(key("Escape"), ctx)).toEqual({ kind: "back" });
   });

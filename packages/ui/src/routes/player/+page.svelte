@@ -294,7 +294,12 @@
     attemptLive = false;
     creditDue = null;
     if (current) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream));
-    if (time > 1 && !clip) resumeAt = time; // a link that died mid-film continues where it stopped
+    if (time > 1 && !clip) {
+      resumeAt = time; // a link that died mid-film continues where it stopped
+      // Saved now: the next link starts from zero until it plays, so leaving while it
+      // connects would keep only the last periodic save (up to 10 s earlier).
+      void saveProgress(true);
+    }
     // A play still connecting (a slow torrent the watchdog gave up on) must not come back:
     // it would play behind the error screen, or be credited after being blamed. A full stop
     // cancels it in the backend and lets its torrent go; `attempt` drops its late answer here.
