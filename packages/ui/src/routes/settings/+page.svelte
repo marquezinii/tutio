@@ -10,7 +10,7 @@
   import SyncSection from "$lib/components/SyncSection.svelte";
   import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
-  import { PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
+  import { MAX_PROFILES, PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
   import { page } from "$app/state";
   import { afterNavigate, goto } from "$app/navigation";
   import { isAndroid, isMobile } from "$lib/platform";
@@ -21,7 +21,6 @@
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
 
-  const MAX_PROFILES = 8;
   // mpv amplifies up to 130 %; Android's player stops at 100 %.
   const MAX_VOLUME = isAndroid ? 100 : 130;
 
@@ -182,8 +181,13 @@
       .catch(() => {});
     api.board().then((b) => (catalogs = b)).catch(() => {});
     refreshUpdates();
-    api.addonsAccess().then((a) => (access = a)).catch(() => {});
+    loadAccess();
   });
+
+  // Who may change what: reloaded when the profile in use changes here.
+  function loadAccess() {
+    api.addonsAccess().then((a) => (access = a)).catch(() => {});
+  }
 
   async function setSourceMode(mode: SourceMode) {
     prefs.sourceMode = mode;
@@ -203,6 +207,17 @@
     } catch (e) {
       flash(errorText(e));
     }
+  }
+
+  // What the backend allows (shell/commands/profiles.rs), so the page offers nothing it would
+  // refuse. Until `access` loads, everything is offered and the backend still decides.
+  function mayEdit(id: number) {
+    return !access || access.isOwner || id !== access.ownerId;
+  }
+  function mayDelete(id: number) {
+    if (!access) return true;
+    if (id === access.ownerId) return false;
+    return !access.locked || access.isOwner || id === session.active;
   }
 
   async function toggleAddonLock() {
@@ -440,9 +455,11 @@
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           {#if p.id !== session.active}
-            <button class="btn small" onclick={() => switchProfile(p.id).catch(() => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
+            <button class="btn small" onclick={() => switchProfile(p.id).then(loadAccess, () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
           {/if}
-          <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
+          {#if mayEdit(p.id)}
+            <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -486,7 +503,7 @@
               {editing === 0 ? t("settings.createProfile") : t("common.save")}
             </button>
             <button class="btn" onclick={() => (editing = null)}>{t("common.cancel")}</button>
-            {#if editingProfile && session.profiles.length > 1 && editingProfile.id !== access?.ownerId}
+            {#if editingProfile && session.profiles.length > 1 && mayDelete(editingProfile.id)}
               <button class="btn danger" class:armed onclick={() => removeProfile(editingProfile)}>
                 <Icon name="trash" size={16} />{armed ? t("settings.confirmDelete", { name: editingProfile.name }) : t("settings.deleteProfile")}
               </button>
@@ -500,7 +517,7 @@
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
 
-    {#if access && session.profiles.length > 1}
+    {#if access && (access.isOwner || session.profiles.length > 1)}
       <div class="family">
         <h3>{t("settings.familyAddons")}</h3>
         <p class="muted small">{t("settings.familyAddonsText", { owner: access.ownerName })}</p>

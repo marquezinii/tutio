@@ -43,6 +43,9 @@
   let welcome = $state<boolean | null>(null);
 
   async function checkWelcome() {
+    // A setting that can't be read counts as done: the welcome is never forced on someone who
+    // may have used the app for months. A real first launch still gets the home's own guide
+    // (no catalogs, nothing plays yet), so nobody is left without a way in.
     const [done, sync] = await Promise.all([
       api.setting("welcome_done").catch(() => "1"),
       api.syncStatus().catch(() => null),

@@ -232,7 +232,12 @@
         <button class="btn" onclick={() => { failed = false; loadMore(); }}>{t("common.retry")}</button>
       </div>
     {:else if done && items.length === 0}
-      <p class="muted end">{t("discover.empty")}</p>
+      <div class="end">
+        <p class="muted">{t("discover.empty")}</p>
+        {#if genre !== "" && !current?.genreRequired}
+          <button class="btn" onclick={() => pickGenre("")}>{t("discover.showAll")}</button>
+        {/if}
+      </div>
     {:else if done}
       <p class="muted small end">{tn("discover.end", items.length)}</p>
     {/if}

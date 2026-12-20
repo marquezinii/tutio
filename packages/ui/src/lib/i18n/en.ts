@@ -36,10 +36,11 @@ export const en = {
   "type.tv.one": "TV",
 
   // home
-  "home.welcome": "Welcome to Tutio",
+  "home.welcome": "No catalogs yet",
   "home.allHidden": "All rows are hidden.",
   "home.showRows": "Choose rows to show",
-  "home.welcomeText": "Install a catalog add-on to fill this screen with movies and series.",
+  "home.welcomeText":
+    "Tutio has no movies or series of its own: they come from your add-ons. Install one with catalogs to fill this screen.",
   "home.installAddon": "Install add-on",
   "home.importOther": "Import from Nuvio or Stremio",
   "home.continue": "Continue watching",
@@ -93,6 +94,7 @@ export const en = {
   "search.hint": "Type the name of a movie or series. Search asks every installed catalog add-on.",
   "search.none": "Nothing found for “{q}”. Check the spelling or try another name.",
   "search.failed": "Your add-ons couldn't be reached. Check your connection and try again.",
+  "search.noSearch": "None of your add-ons can search. Search uses the add-ons whose catalogs offer it.",
 
   // library
   "library.title": "Library",
@@ -102,11 +104,13 @@ export const en = {
   "library.emptyText": "Use “Library” on a movie or series page to keep it here for later.",
   "library.explore": "Explore titles",
   "library.noneInCategory": "Nothing in this category yet.",
+  "library.clearSearch": "Clear the search",
+  "library.showAll": "Show everything",
 
   // add-ons
   "addons.title": "Add-ons",
   "addons.lead":
-    "Tutio works with Stremio add-ons. Paste the URL of an add-on's manifest.json to install it. You are responsible for the add-ons you install. The order sets the priority: the first add-on with metadata is used on title pages.",
+    "Tutio has no movies or series of its own: catalogs, sources and subtitles all come from add-ons. It comes with Cinemeta (catalogs and details) and OpenSubtitles (subtitles); what plays comes only from add-ons you add. Paste the URL of an add-on's manifest.json to install it. You are responsible for the add-ons you install. The order sets the priority: the first add-on with metadata is used on title pages.",
   "addons.importLink": "Used another app? Import your add-ons.",
   "addons.install": "Install",
   "addons.installing": "Installing…",
@@ -341,7 +345,8 @@ export const en = {
   "sync.signOut": "Sign out",
   "sync.signOutHint": "Signing out removes this account's profiles, library and history from this device. They stay in your account.",
   "sync.confirmSignOut": "Sign out of this device",
-  "sync.signOutUnsent": "Some changes haven't reached your account yet (no connection?). Signing out now loses them.",
+  "sync.signOutUnsent":
+    "Some changes haven't reached your account yet (no connection?). If you sign out now, they stay only in a backup on this device, which “Restore backup” in Settings brings back.",
   "sync.signOutAnyway": "Sign out anyway",
   "sync.deleteAccount": "Delete account",
   "sync.confirmDelete": "Delete my account and cloud data",
@@ -416,10 +421,14 @@ export const en = {
   "settings.addonLockHint": "Other profiles can watch but not install, remove or reorder add-ons.",
   "settings.addonLockedBy": "Add-ons are managed by {owner}.",
   "addons.lockedBy": "These add-ons are managed by {owner}. You can use them, but only {owner} can change them.",
+  "addons.emptyLocked": "{owner} hasn't installed any add-ons yet.",
+  "addons.empty": "No add-ons yet. Tutio has no movies or series of its own: paste an add-on's address above, or bring yours from another app.",
   "addons.confirmRemove": "Press again to remove {name}",
   "err.addons_locked": "Only the main profile can change add-ons.",
   "err.owner_only": "Only the main profile can change this.",
   "err.main_profile": "The main profile can't be deleted: it holds the family's add-ons.",
+  "err.last_profile": "The last profile can't be deleted.",
+  "err.profile_name_empty": "Give the profile a name.",
   "err.sync_failed": "Sync couldn't finish. It will try again shortly.",
   "err.sync_full": "Your account has reached its storage limit, so some changes stay on this device only. Remove what you no longer need from your library or history.",
   "err.sync_server_full": "Sync is paused: the server is out of space for now. What you change stays on this device and goes up once there's room again.",
@@ -434,8 +443,10 @@ export const en = {
   "discover.year": "Year",
   "discover.all": "All",
   "discover.none": "Nothing to explore yet",
-  "discover.noneText": "Install an add-on with catalogs (Cinemeta comes with Tutio) to browse movies and series here.",
+  "discover.noneText":
+    "Tutio has no catalog of its own: install an add-on with catalogs to browse movies and series here.",
   "discover.empty": "No titles here. Try another genre or year.",
+  "discover.showAll": "Show every genre",
   "discover.end.one": "That's everything: {n} title.",
   "discover.end.other": "That's everything: {n} titles.",
   "player.upNext": "Up next",

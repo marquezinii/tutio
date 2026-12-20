@@ -34,12 +34,13 @@ export default {
   "type.channel.one": "Chaîne",
   "type.tv.one": "TV",
 
-  "home.welcome": "Bienvenue dans Tutio",
+  "home.welcome": "Pas encore de catalogue",
 
   "home.allHidden": "Toutes les rangées sont masquées.",
 
   "home.showRows": "Choisir les rangées",
-  "home.welcomeText": "Installez une extension de catalogue pour remplir cet écran de films et de séries.",
+  "home.welcomeText":
+    "Tutio n'a ni films ni séries à lui : ils viennent de vos extensions. Installez-en une avec des catalogues pour remplir cet écran.",
   "home.installAddon": "Installer une extension",
   "home.importOther": "Importer depuis Nuvio ou Stremio",
   "home.continue": "Reprendre",
@@ -91,6 +92,7 @@ export default {
   "search.hint": "Tapez le nom d'un film ou d'une série. La recherche interroge toutes vos extensions de catalogue.",
   "search.none": "Aucun résultat pour « {q} ». Vérifiez l'orthographe ou essayez un autre nom.",
   "search.failed": "Impossible de joindre vos extensions. Vérifiez votre connexion et réessayez.",
+  "search.noSearch": "Aucune de vos extensions ne permet de chercher. La recherche utilise les extensions dont les catalogues le proposent.",
 
   "library.title": "Bibliothèque",
   "library.all": "Tout",
@@ -99,10 +101,12 @@ export default {
   "library.emptyText": "Utilisez « Bibliothèque » sur la page d'un film ou d'une série pour le garder ici.",
   "library.explore": "Explorer les titres",
   "library.noneInCategory": "Rien dans cette catégorie pour l'instant.",
+  "library.clearSearch": "Effacer la recherche",
+  "library.showAll": "Tout afficher",
 
   "addons.title": "Extensions",
   "addons.lead":
-    "Tutio est compatible avec les extensions Stremio. Collez l'URL du manifest.json d'une extension pour l'installer. Vous êtes responsable des extensions que vous installez. L'ordre fixe la priorité : la première extension avec des métadonnées est utilisée sur la page du titre.",
+    "Tutio n'a ni films ni séries à lui : les catalogues, les sources et les sous-titres viennent tous des extensions. Il est livré avec Cinemeta (catalogues et fiches) et OpenSubtitles (sous-titres) ; ce qui se lit vient uniquement des extensions que vous ajoutez. Collez l'URL du manifest.json d'une extension pour l'installer. Vous êtes responsable des extensions que vous installez. L'ordre fixe la priorité : la première extension avec des métadonnées est utilisée sur la page du titre.",
   "addons.importLink": "Vous utilisiez une autre app ? Importez vos extensions.",
   "addons.install": "Installer",
   "addons.installing": "Installation…",
@@ -333,7 +337,8 @@ export default {
   "sync.signOut": "Se déconnecter",
   "sync.signOutHint": "En vous déconnectant, les profils, la bibliothèque et l'historique de ce compte quittent cet appareil. Ils restent dans votre compte.",
   "sync.confirmSignOut": "Se déconnecter de cet appareil",
-  "sync.signOutUnsent": "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). En vous déconnectant maintenant, elles seront perdues.",
+  "sync.signOutUnsent":
+    "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles ne resteront que dans une sauvegarde sur cet appareil, que « Restaurer une sauvegarde » dans les Réglages récupère.",
   "sync.signOutAnyway": "Se déconnecter quand même",
   "sync.deleteAccount": "Supprimer le compte",
   "sync.confirmDelete": "Supprimer mon compte et mes données en ligne",
@@ -407,10 +412,14 @@ export default {
   "settings.addonLockHint": "Les autres profils peuvent regarder, mais pas installer, retirer ni réordonner les extensions.",
   "settings.addonLockedBy": "Les extensions sont gérées par {owner}.",
   "addons.lockedBy": "Ces extensions sont gérées par {owner}. Vous pouvez les utiliser, mais seul {owner} peut les modifier.",
+  "addons.emptyLocked": "{owner} n'a encore installé aucune extension.",
+  "addons.empty": "Aucune extension pour l'instant. Tutio n'a ni films ni séries à lui : collez ci-dessus l'adresse d'une extension, ou apportez les vôtres depuis une autre app.",
   "addons.confirmRemove": "Appuyez encore pour retirer {name}",
   "err.addons_locked": "Seul le profil principal peut modifier les extensions.",
   "err.owner_only": "Seul le profil principal peut modifier ceci.",
   "err.main_profile": "Le profil principal ne peut pas être supprimé : il garde les extensions de la famille.",
+  "err.last_profile": "Le dernier profil ne peut pas être supprimé.",
+  "err.profile_name_empty": "Donnez un nom au profil.",
   "err.sync_failed": "La synchronisation n'a pas pu se terminer. Nouvel essai sous peu.",
   "err.sync_full": "Votre compte a atteint sa limite de stockage : certains changements restent uniquement sur cet appareil. Retirez de votre bibliothèque ou de votre historique ce dont vous n'avez plus besoin.",
   "err.sync_server_full": "La synchronisation est en pause : le serveur n'a plus de place pour l'instant. Ce que vous changez reste sur cet appareil et sera envoyé dès qu'il y aura de nouveau de la place.",
@@ -425,8 +434,10 @@ export default {
   "discover.year": "Année",
   "discover.all": "Tous",
   "discover.none": "Rien à explorer pour l'instant",
-  "discover.noneText": "Installez une extension avec des catalogues (Cinemeta est fourni avec Tutio) pour parcourir films et séries ici.",
+  "discover.noneText":
+    "Tutio n'a pas de catalogue à lui : installez une extension avec des catalogues pour parcourir films et séries ici.",
   "discover.empty": "Aucun titre ici. Essayez un autre genre ou une autre année.",
+  "discover.showAll": "Afficher tous les genres",
   "discover.end.one": "C'est tout : {n} titre.",
   "discover.end.other": "C'est tout : {n} titres.",
   "player.upNext": "À suivre",

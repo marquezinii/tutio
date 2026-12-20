@@ -30,7 +30,7 @@ impl Store {
     pub fn create_profile(&self, name: &str, color: &str, avatar: Option<&str>) -> Result<Profile> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(Error::Invalid("profile name is empty".into()));
+            return Err(Error::Invalid("profile_name_empty".into()));
         }
         if self.profiles()?.len() >= MAX_PROFILES {
             return Err(Error::Invalid("profile_limit".into()));
@@ -57,7 +57,7 @@ impl Store {
     ) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(Error::Invalid("profile name is empty".into()));
+            return Err(Error::Invalid("profile_name_empty".into()));
         }
         self.conn.execute(
             "UPDATE profiles SET name = ?2, color = ?3, avatar = ?4,
@@ -114,7 +114,7 @@ impl Store {
     pub fn delete_profile(&self, id: i64) -> Result<()> {
         let profiles = self.profiles()?;
         if profiles.len() <= 1 {
-            return Err(Error::Invalid("the last profile cannot be deleted".into()));
+            return Err(Error::Invalid("last_profile".into()));
         }
         if let Some(p) = profiles.iter().find(|p| p.id == id) {
             self.tombstone(0, "profile", &p.uid)?;

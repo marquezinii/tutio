@@ -288,3 +288,26 @@ test.describe("on a phone", () => {
     await expect(dots.getByRole("button").nth(2)).toHaveAttribute("aria-current", "true", { timeout: 15_000 });
   });
 });
+
+// Search that couldn't reach any add-on offers to try again, instead of a dead end.
+test("a search that fails offers to try again", async ({ page }) => {
+  await openHome(page, false, "search");
+  await page.getByRole("link", { name: "Search" }).first().click();
+  await page.getByRole("textbox", { name: "Search" }).fill("film");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Your add-ons couldn't be reached")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+// The page offers only what the backend allows: another profile can't edit the main one,
+// and the family lock's switch is the main profile's alone.
+test("settings offer another profile no edit of the main one", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Ana/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const row = (name: string) => page.locator("ul.profiles li").filter({ hasText: name });
+  await expect(row("Ana").getByRole("button", { name: "Edit" })).toBeVisible();
+  await expect(row("Felipe").getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await expect(page.getByText("Only I can change add-ons")).toHaveCount(0);
+});

@@ -34,12 +34,13 @@ export default {
   "type.channel.one": "Kanal",
   "type.tv.one": "TV",
 
-  "home.welcome": "Willkommen bei Tutio",
+  "home.welcome": "Noch keine Kataloge",
 
   "home.allHidden": "Alle Reihen sind ausgeblendet.",
 
   "home.showRows": "Reihen auswählen",
-  "home.welcomeText": "Installiere ein Katalog-Add-on, um diese Seite mit Filmen und Serien zu füllen.",
+  "home.welcomeText":
+    "Tutio hat keine eigenen Filme oder Serien: Sie kommen von deinen Add-ons. Installiere eins mit Katalogen, um diese Seite zu füllen.",
   "home.installAddon": "Add-on installieren",
   "home.importOther": "Aus Nuvio oder Stremio importieren",
   "home.continue": "Weiterschauen",
@@ -91,6 +92,7 @@ export default {
   "search.hint": "Gib den Namen eines Films oder einer Serie ein. Die Suche fragt alle installierten Katalog-Add-ons ab.",
   "search.none": "Keine Treffer für „{q}“. Prüfe die Schreibweise oder versuche einen anderen Namen.",
   "search.failed": "Deine Add-ons waren nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
+  "search.noSearch": "Keins deiner Add-ons kann suchen. Die Suche nutzt Add-ons, deren Kataloge sie anbieten.",
 
   "library.title": "Mediathek",
   "library.all": "Alle",
@@ -99,10 +101,12 @@ export default {
   "library.emptyText": "Nutze „Mediathek“ auf der Seite eines Films oder einer Serie, um ihn hier zu speichern.",
   "library.explore": "Titel entdecken",
   "library.noneInCategory": "In dieser Kategorie ist noch nichts.",
+  "library.clearSearch": "Suche löschen",
+  "library.showAll": "Alles zeigen",
 
   "addons.title": "Add-ons",
   "addons.lead":
-    "Tutio funktioniert mit Stremio-Add-ons. Füge die URL der manifest.json eines Add-ons ein, um es zu installieren. Du bist für die Add-ons verantwortlich, die du installierst. Die Reihenfolge bestimmt die Priorität: Das erste Add-on mit Metadaten wird auf der Titelseite verwendet.",
+    "Tutio hat keine eigenen Filme oder Serien: Kataloge, Quellen und Untertitel kommen alle von Add-ons. Dabei sind Cinemeta (Kataloge und Details) und OpenSubtitles (Untertitel); was abgespielt wird, kommt nur von Add-ons, die du hinzufügst. Füge die URL der manifest.json eines Add-ons ein, um es zu installieren. Du bist für die Add-ons verantwortlich, die du installierst. Die Reihenfolge bestimmt die Priorität: Das erste Add-on mit Metadaten wird auf der Titelseite verwendet.",
   "addons.importLink": "Vorher eine andere App genutzt? Importiere deine Add-ons.",
   "addons.install": "Installieren",
   "addons.installing": "Wird installiert…",
@@ -333,7 +337,8 @@ export default {
   "sync.signOut": "Abmelden",
   "sync.signOutHint": "Beim Abmelden werden die Profile, die Bibliothek und der Verlauf dieses Kontos von diesem Gerät entfernt. In deinem Konto bleiben sie erhalten.",
   "sync.confirmSignOut": "Auf diesem Gerät abmelden",
-  "sync.signOutUnsent": "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, gehen sie verloren.",
+  "sync.signOutUnsent":
+    "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, bleiben sie nur in einer Sicherung auf diesem Gerät, die „Backup wiederherstellen“ in den Einstellungen zurückholt.",
   "sync.signOutAnyway": "Trotzdem abmelden",
   "sync.deleteAccount": "Konto löschen",
   "sync.confirmDelete": "Mein Konto und die Cloud-Daten löschen",
@@ -407,10 +412,14 @@ export default {
   "settings.addonLockHint": "Andere Profile können schauen, aber keine Add-ons installieren, entfernen oder umsortieren.",
   "settings.addonLockedBy": "Die Add-ons verwaltet {owner}.",
   "addons.lockedBy": "Diese Add-ons verwaltet {owner}. Du kannst sie nutzen, aber nur {owner} kann sie ändern.",
+  "addons.emptyLocked": "{owner} hat noch keine Add-ons installiert.",
+  "addons.empty": "Noch keine Add-ons. Tutio hat keine eigenen Filme oder Serien: Füge oben die Adresse eines Add-ons ein oder hol deine aus einer anderen App.",
   "addons.confirmRemove": "Erneut drücken, um {name} zu entfernen",
   "err.addons_locked": "Nur das Hauptprofil kann Add-ons ändern.",
   "err.owner_only": "Nur das Hauptprofil kann das ändern.",
   "err.main_profile": "Das Hauptprofil kann nicht gelöscht werden: Es verwaltet die Add-ons der Familie.",
+  "err.last_profile": "Das letzte Profil kann nicht gelöscht werden.",
+  "err.profile_name_empty": "Gib dem Profil einen Namen.",
   "err.sync_failed": "Die Synchronisierung wurde nicht abgeschlossen. Sie versucht es gleich erneut.",
   "err.sync_full": "Dein Konto hat sein Speicherlimit erreicht, daher bleiben einige Änderungen nur auf diesem Gerät. Entferne aus Bibliothek oder Verlauf, was du nicht mehr brauchst.",
   "err.sync_server_full": "Die Synchronisierung pausiert: Auf dem Server ist gerade kein Platz mehr. Was du änderst, bleibt auf diesem Gerät und wird hochgeladen, sobald wieder Platz ist.",
@@ -425,8 +434,10 @@ export default {
   "discover.year": "Jahr",
   "discover.all": "Alle",
   "discover.none": "Noch nichts zu entdecken",
-  "discover.noneText": "Installiere ein Add-on mit Katalogen (Cinemeta ist bei Tutio dabei), um hier Filme und Serien zu durchstöbern.",
+  "discover.noneText":
+    "Tutio hat keinen eigenen Katalog: Installiere ein Add-on mit Katalogen, um hier Filme und Serien zu durchstöbern.",
   "discover.empty": "Hier gibt es keine Titel. Probier ein anderes Genre oder Jahr.",
+  "discover.showAll": "Alle Genres zeigen",
   "discover.end.one": "Das war alles: {n} Titel.",
   "discover.end.other": "Das war alles: {n} Titel.",
   "player.upNext": "Als Nächstes",

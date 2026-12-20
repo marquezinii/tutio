@@ -1,13 +1,12 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { goto } from "$app/navigation";
-  import { markChosen, session, switchProfile } from "$lib/session.svelte";
+  import { MAX_PROFILES, markChosen, session, switchProfile } from "$lib/session.svelte";
   import { isMobile } from "$lib/platform";
   import { modal } from "$lib/a11y";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
-  const MAX_PROFILES = 8;
   const size = isMobile ? 92 : 132;
 
   let failed = $state(false);

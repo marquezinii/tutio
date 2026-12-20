@@ -59,8 +59,9 @@
     if (!videoId) return;
     let stale = false;
     api.progress(videoId).then((p) => {
-      // Automatic mode can resume even without a saved link (e.g. started on another device).
-      if (!stale && p && (p.stream || sourcePrefs.mode === "auto") && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
+      // Without a saved link (started on another device: links never sync) automatic mode
+      // finds one; manual mode opens the list, and the link picked there starts at this point.
+      if (!stale && p && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
     }).catch(() => {});
     return () => {
       stale = true;
@@ -442,7 +443,7 @@
         <div class="actions">
           <div class="main-acts">
           {#if resumable}
-            <button class="btn primary" onclick={() => resumable && resume(resumable)}>
+            <button class="btn primary" onclick={() => resumable && !resume(resumable) && openManual()}>
               <Icon name="tplay" size={18} fill />
               {t("action.resume", { time: formatTime(resumable.positionSecs) })}
             </button>

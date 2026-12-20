@@ -11,6 +11,10 @@ export const session = $state<{ profiles: Profile[]; active: number; ready: bool
   chosen: typeof sessionStorage !== "undefined" && sessionStorage.getItem("tutio.profileChosen") === "1",
 });
 
+/** Profiles a device keeps: the backend's MAX_PROFILES (crates/tutio-core/src/store/mod.rs);
+ * scripts/i18n.test.mjs checks they and the texts agree. */
+export const MAX_PROFILES = 8;
+
 export const PROFILE_COLORS = ["#8CA0C8", "#8CB476", "#C88CB4", "#D4A65A", "#6FB7B7", "#C87B6B", "#9B8CD4", "#B4B4B4"];
 
 export function activeProfile(): Profile | undefined {

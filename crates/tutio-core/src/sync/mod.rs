@@ -119,7 +119,10 @@ fn pending_key(user: &str) -> String {
 
 impl Store {
     /// The main profile: the account's choice when this device has that profile, else the
-    /// first one (lowest position, then oldest), which is also what a new account records.
+    /// first one (lowest position, then uid). The tie-break is the same as `settle_owner`'s,
+    /// which a new account records: with `id` here (it differs between devices) two profiles
+    /// at the same position, as a restored backup can leave them, could swap the main profile
+    /// on the first sync.
     pub fn owner_profile_id(&self) -> Result<Option<i64>> {
         if let Some(uid) = self.setting(OWNER_KEY)?
             && let Some(id) = self.id_of(&uid)?
@@ -129,7 +132,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT id FROM profiles ORDER BY position, id LIMIT 1",
+                "SELECT id FROM profiles ORDER BY position, uid LIMIT 1",
                 [],
                 |r| r.get(0),
             )
@@ -569,6 +572,36 @@ mod tests {
             on_b,
             b.profiles().unwrap().iter().map(|p| p.id).min().unwrap()
         );
+    }
+
+    #[test]
+    fn the_main_profile_stays_when_the_account_first_records_it() {
+        // A restored backup can leave two profiles at the same position.
+        let s = Store::open_in_memory().unwrap();
+        let leo = s.create_profile("Leo", "#8CA0C8", None).unwrap().id;
+        for id in [DEFAULT_PROFILE, leo] {
+            s.restore_profile_look(
+                id,
+                &crate::store::ProfileData {
+                    position: Some(0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let before = s.owner_profile_id().unwrap().unwrap();
+        let first_uid = [DEFAULT_PROFILE, leo]
+            .map(|id| s.uid_for_test(id))
+            .into_iter()
+            .min()
+            .unwrap();
+        assert_eq!(
+            s.uid_for_test(before),
+            first_uid,
+            "ties go to the lower uid"
+        );
+        s.settle_owner().unwrap();
+        assert_eq!(s.owner_profile_id().unwrap(), Some(before));
     }
 
     #[test]

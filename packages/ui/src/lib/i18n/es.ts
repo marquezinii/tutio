@@ -34,12 +34,13 @@ export default {
   "type.channel.one": "Canal",
   "type.tv.one": "TV",
 
-  "home.welcome": "Te damos la bienvenida a Tutio",
+  "home.welcome": "Aún no hay catálogos",
 
   "home.allHidden": "Todas las filas están ocultas.",
 
   "home.showRows": "Elegir filas",
-  "home.welcomeText": "Instala un complemento de catálogo para llenar esta pantalla de películas y series.",
+  "home.welcomeText":
+    "Tutio no tiene películas ni series propias: vienen de tus complementos. Instala uno con catálogos para llenar esta pantalla.",
   "home.installAddon": "Instalar complemento",
   "home.importOther": "Importar desde Nuvio o Stremio",
   "home.continue": "Seguir viendo",
@@ -91,6 +92,7 @@ export default {
   "search.hint": "Escribe el nombre de una película o serie. La búsqueda consulta todos tus complementos de catálogo.",
   "search.none": "No hay resultados para «{q}». Revisa la ortografía o prueba otro nombre.",
   "search.failed": "No se pudo contactar con tus complementos. Revisa tu conexión e inténtalo de nuevo.",
+  "search.noSearch": "Ninguno de tus complementos permite buscar. La búsqueda usa los complementos cuyos catálogos lo ofrecen.",
 
   "library.title": "Biblioteca",
   "library.all": "Todo",
@@ -99,10 +101,12 @@ export default {
   "library.emptyText": "Usa «Biblioteca» en la página de una película o serie para guardarla aquí.",
   "library.explore": "Explorar títulos",
   "library.noneInCategory": "Todavía no hay nada en esta categoría.",
+  "library.clearSearch": "Borrar la búsqueda",
+  "library.showAll": "Mostrar todo",
 
   "addons.title": "Complementos",
   "addons.lead":
-    "Tutio es compatible con los complementos de Stremio. Pega la URL del manifest.json de un complemento para instalarlo. Eres responsable de los complementos que instalas. El orden define la prioridad: el primer complemento con metadatos se usa en la página del título.",
+    "Tutio no tiene películas ni series propias: los catálogos, las fuentes y los subtítulos vienen de los complementos. Trae Cinemeta (catálogos y detalles) y OpenSubtitles (subtítulos); lo que se reproduce viene solo de los complementos que añades tú. Pega la URL del manifest.json de un complemento para instalarlo. Eres responsable de los complementos que instalas. El orden define la prioridad: el primer complemento con metadatos se usa en la página del título.",
   "addons.importLink": "¿Usabas otra app? Importa tus complementos.",
   "addons.install": "Instalar",
   "addons.installing": "Instalando…",
@@ -333,7 +337,8 @@ export default {
   "sync.signOut": "Cerrar sesión",
   "sync.signOutHint": "Al cerrar sesión, los perfiles, la biblioteca y el historial de esta cuenta se quitan de este dispositivo. Siguen en tu cuenta.",
   "sync.confirmSignOut": "Cerrar sesión en este dispositivo",
-  "sync.signOutUnsent": "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, se pierden.",
+  "sync.signOutUnsent":
+    "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, quedan solo en una copia de seguridad en este dispositivo, que “Restaurar copia de seguridad” en Ajustes recupera.",
   "sync.signOutAnyway": "Cerrar sesión igualmente",
   "sync.deleteAccount": "Eliminar cuenta",
   "sync.confirmDelete": "Eliminar mi cuenta y los datos en la nube",
@@ -407,10 +412,14 @@ export default {
   "settings.addonLockHint": "Los demás perfiles pueden ver, pero no instalar, quitar ni reordenar complementos.",
   "settings.addonLockedBy": "Los complementos los gestiona {owner}.",
   "addons.lockedBy": "Estos complementos los gestiona {owner}. Puedes usarlos, pero solo {owner} puede cambiarlos.",
+  "addons.emptyLocked": "{owner} aún no ha instalado ningún complemento.",
+  "addons.empty": "Aún no hay complementos. Tutio no tiene películas ni series propias: pega arriba la dirección de un complemento o trae los tuyos de otra app.",
   "addons.confirmRemove": "Pulsa otra vez para quitar {name}",
   "err.addons_locked": "Solo el perfil principal puede cambiar los complementos.",
   "err.owner_only": "Solo el perfil principal puede cambiar esto.",
   "err.main_profile": "El perfil principal no se puede eliminar: guarda los complementos de la familia.",
+  "err.last_profile": "El último perfil no se puede eliminar.",
+  "err.profile_name_empty": "Ponle un nombre al perfil.",
   "err.sync_failed": "La sincronización no pudo terminar. Lo volverá a intentar en breve.",
   "err.sync_full": "Tu cuenta llegó a su límite de almacenamiento, así que algunos cambios quedan solo en este dispositivo. Quita de tu biblioteca o historial lo que ya no necesites.",
   "err.sync_server_full": "La sincronización está en pausa: el servidor se quedó sin espacio por ahora. Lo que cambies queda en este dispositivo y se sube cuando vuelva a haber espacio.",
@@ -425,8 +434,10 @@ export default {
   "discover.year": "Año",
   "discover.all": "Todos",
   "discover.none": "Nada que explorar todavía",
-  "discover.noneText": "Instala un complemento con catálogos (Cinemeta viene con Tutio) para ver películas y series aquí.",
+  "discover.noneText":
+    "Tutio no tiene catálogo propio: instala un complemento con catálogos para ver películas y series aquí.",
   "discover.empty": "No hay títulos aquí. Prueba otro género o año.",
+  "discover.showAll": "Mostrar todos los géneros",
   "discover.end.one": "Eso es todo: {n} título.",
   "discover.end.other": "Eso es todo: {n} títulos.",
   "player.upNext": "A continuación",

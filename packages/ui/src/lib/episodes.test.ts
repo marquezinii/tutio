@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FINISHED, hasSeasons, nextEpisode, resumeEpisode, seasonEpisodes, seasonList, seasonOf, seriesEpisodes, sortEpisodes, upcoming } from "./episodes";
+import { FINISHED, endOf, hasSeasons, nextEpisode, resumeEpisode, seasonEpisodes, seasonList, seasonOf, seriesEpisodes, sortEpisodes, upcoming } from "./episodes";
 import type { Video } from "./types";
 
 const ep = (season: number | null, episode: number | null): Video => ({ id: `tt1:${season}:${episode}`, season, episode });
@@ -85,5 +85,26 @@ describe("episodes", () => {
     expect(upcoming({ ...ep(1, 1), released: "2026-12-01T00:00:00.000Z" }, now)).toBe(false);
     expect(upcoming({ ...ep(1, 1), released: "not a date" }, now)).toBe(false);
     expect(upcoming(ep(1, 1), now)).toBe(false);
+  });
+});
+
+describe("endOf", () => {
+  it("a drop well before the credits is a failure", () => {
+    expect(endOf(1800, 3600)).toBe("cutShort");
+  });
+  it("the credits, or the last two minutes, are the real end", () => {
+    expect(endOf(3590, 3600)).toBe("finished");
+    expect(endOf(3500, 3600)).toBe("finished");
+  });
+  // 90-92% used to be neither: not a failure, not watched, nothing queued.
+  it("an end between 90% and the watched line still counts as the end", () => {
+    expect(endOf(0.91 * 3600, 3600)).toBe("finished");
+    expect(0.91).toBeLessThan(FINISHED);
+  });
+  it("a short video ending with under two minutes left is the end", () => {
+    expect(endOf(200, 300)).toBe("finished");
+  });
+  it("an unknown length is never a drop", () => {
+    expect(endOf(10, 0)).toBe("finished");
   });
 });

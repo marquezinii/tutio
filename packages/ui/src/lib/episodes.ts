@@ -3,6 +3,16 @@ import type { Video } from "./types";
 /** A video counts as watched past this share of its length (same as the backend's). */
 export const FINISHED = 0.92;
 
+/**
+ * How a video that stopped by itself ended. Well before the credits (under 90% with more than
+ * two minutes left) the link dropped: a failure, and the next source picks up there. Anything
+ * else is the real end and counts as watched to the end, whatever share the player last
+ * reported, so an end at 91% marks the episode seen and queues the next one like 99% does.
+ */
+export function endOf(time: number, duration: number): "cutShort" | "finished" {
+  return duration > 0 && time < duration * 0.9 && duration - time > 120 ? "cutShort" : "finished";
+}
+
 const main = (v: Video) => (v.season ?? 0) > 0;
 
 /** Watching order: seasons 1, 2…, then extras (season 0 or none), each by episode. */

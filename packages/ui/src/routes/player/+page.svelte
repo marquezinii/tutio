@@ -13,7 +13,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
   import { api, inTauri, listen } from "$lib/api";
-  import { FINISHED, nextEpisode } from "$lib/episodes";
+  import { FINISHED, endOf, nextEpisode } from "$lib/episodes";
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
   import { playerKeyAction } from "$lib/player/keys";
   import { sendToPlayer } from "$lib/playerSend";
@@ -564,11 +564,14 @@
     }
     // A link that drops mid-film often looks like an end: well before the credits, it is a
     // failure, and the next source picks up where this one stopped.
-    if (duration > 0 && time < duration * 0.9 && duration - time > 120) {
+    if (endOf(time, duration) === "cutShort") {
       failed(t("player.cutShort"));
       return;
     }
     ending = true;
+    // The real end: saved as the very end, so the episode counts as seen and the next one is
+    // queued even when the player last reported 91% (the credits were cut, say).
+    if (duration > 0 && time < duration) time = duration;
     const seq = ++endSeq;
     await saveProgress(true);
     const following = await nextVideo().catch(() => null);

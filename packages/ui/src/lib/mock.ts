@@ -100,7 +100,12 @@ const handlers: Handlers = {
     for (const a of await loadAddons()) if (a.transportUrl === transportUrl) a.enabled = enabled;
   },
   addons_reorder: () => {},
-  addons_editable: () => ({ editable: true, locked: false, isOwner: true, ownerName: "Principal", ownerId: 1 }),
+  // As the backend decides it: the first profile is the main one, the lock is the account's.
+  addons_editable: () => {
+    const isOwner = active === 1;
+    const locked = settings.get("account.addons_locked") === "1";
+    return { editable: isOwner || !locked, locked, isOwner, ownerName: profiles[0]?.name ?? "", ownerId: profiles[0]?.id ?? null };
+  },
   board: async () => board(await loadAddons()),
   discover_catalogs: async () =>
     (await loadAddons()).flatMap((a) =>

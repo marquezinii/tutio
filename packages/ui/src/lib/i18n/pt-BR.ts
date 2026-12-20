@@ -34,12 +34,13 @@ export default {
   "type.channel.one": "Canal",
   "type.tv.one": "TV",
 
-  "home.welcome": "Bem-vindo ao Tutio",
+  "home.welcome": "Nenhum catálogo ainda",
 
   "home.allHidden": "Todas as fileiras estão escondidas.",
 
   "home.showRows": "Escolher fileiras",
-  "home.welcomeText": "Instale um addon de catálogo para encher esta tela de filmes e séries.",
+  "home.welcomeText":
+    "O Tutio não tem filmes nem séries próprios: eles vêm dos seus addons. Instale um com catálogos para encher esta tela.",
   "home.installAddon": "Instalar addon",
   "home.importOther": "Importar do Nuvio ou Stremio",
   "home.continue": "Continuar assistindo",
@@ -91,6 +92,7 @@ export default {
   "search.hint": "Digite o nome de um filme ou série. A busca consulta todos os addons de catálogo instalados.",
   "search.none": "Nada encontrado para “{q}”. Confira a grafia ou tente outro nome.",
   "search.failed": "Não deu para falar com seus addons. Confira sua conexão e tente de novo.",
+  "search.noSearch": "Nenhum dos seus addons faz buscas. A busca usa os addons cujos catálogos oferecem isso.",
 
   "library.title": "Biblioteca",
   "library.all": "Tudo",
@@ -99,10 +101,12 @@ export default {
   "library.emptyText": "Use “Biblioteca” na página de um filme ou série para guardar aqui e achar depois.",
   "library.explore": "Explorar títulos",
   "library.noneInCategory": "Nada nesta categoria ainda.",
+  "library.clearSearch": "Limpar a busca",
+  "library.showAll": "Mostrar tudo",
 
   "addons.title": "Addons",
   "addons.lead":
-    "O Tutio é compatível com addons do Stremio. Cole a URL do manifest.json de um addon para instalá-lo. Você é responsável pelos addons que instala. A ordem define a prioridade: o primeiro addon com metadados é usado na página do título.",
+    "O Tutio não tem filmes nem séries próprios: catálogos, fontes e legendas vêm todos dos addons. Ele já vem com o Cinemeta (catálogos e detalhes) e o OpenSubtitles (legendas); o que toca vem só dos addons que você adiciona. Cole a URL do manifest.json de um addon para instalá-lo. Você é responsável pelos addons que instala. A ordem define a prioridade: o primeiro addon com metadados é usado na página do título.",
   "addons.importLink": "Usava outro app? Importe seus addons.",
   "addons.install": "Instalar",
   "addons.installing": "Instalando…",
@@ -333,7 +337,8 @@ export default {
   "sync.signOut": "Sair",
   "sync.signOutHint": "Ao sair, os perfis, a biblioteca e o histórico desta conta saem deste aparelho. Eles continuam na sua conta.",
   "sync.confirmSignOut": "Sair deste aparelho",
-  "sync.signOutUnsent": "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Saindo agora, elas se perdem.",
+  "sync.signOutUnsent":
+    "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas ficam só numa cópia de segurança neste aparelho, que “Restaurar backup” em Ajustes traz de volta.",
   "sync.signOutAnyway": "Sair mesmo assim",
   "sync.deleteAccount": "Excluir conta",
   "sync.confirmDelete": "Excluir minha conta e os dados na nuvem",
@@ -407,10 +412,14 @@ export default {
   "settings.addonLockHint": "Os outros perfis assistem, mas não instalam, removem nem reordenam addons.",
   "settings.addonLockedBy": "Os addons são gerenciados por {owner}.",
   "addons.lockedBy": "Estes addons são gerenciados por {owner}. Você pode usar, mas só {owner} pode mudar.",
+  "addons.emptyLocked": "{owner} ainda não instalou nenhum addon.",
+  "addons.empty": "Nenhum addon ainda. O Tutio não tem filmes nem séries próprios: cole o endereço de um addon acima ou traga os seus de outro app.",
   "addons.confirmRemove": "Toque de novo para remover {name}",
   "err.addons_locked": "Só o perfil principal pode mudar os addons.",
   "err.owner_only": "Só o perfil principal pode mudar isso.",
   "err.main_profile": "O perfil principal não pode ser excluído: ele guarda os addons da família.",
+  "err.last_profile": "O último perfil não pode ser excluído.",
+  "err.profile_name_empty": "Dê um nome ao perfil.",
   "err.sync_failed": "A sincronização não terminou. Ela tenta de novo daqui a pouco.",
   "err.sync_full": "Sua conta chegou ao limite de armazenamento, então algumas mudanças ficaram só neste aparelho. Tire da biblioteca ou do histórico o que você não precisa mais.",
   "err.sync_server_full": "A sincronização está em pausa: o servidor está sem espaço no momento. O que você mudar fica neste aparelho e sobe quando houver espaço de novo.",
@@ -425,8 +434,10 @@ export default {
   "discover.year": "Ano",
   "discover.all": "Todos",
   "discover.none": "Nada para explorar ainda",
-  "discover.noneText": "Instale um addon com catálogos (o Cinemeta já vem com o Tutio) para navegar por filmes e séries aqui.",
+  "discover.noneText":
+    "O Tutio não tem catálogo próprio: instale um addon com catálogos para navegar por filmes e séries aqui.",
   "discover.empty": "Nenhum título aqui. Tente outro gênero ou ano.",
+  "discover.showAll": "Mostrar todos os gêneros",
   "discover.end.one": "Isso é tudo: {n} título.",
   "discover.end.other": "Isso é tudo: {n} títulos.",
   "player.upNext": "A seguir",
