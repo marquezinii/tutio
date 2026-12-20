@@ -16,8 +16,27 @@ const get = async <T>(url: string): Promise<T> => {
 
 type RawCatalog = Manifest["catalogs"][number] & { extra?: { name: string; isRequired?: boolean; options?: string[] }[] };
 let addons: Promise<Addon[]> | null = null;
+// The add-on behind the stand-in links (`auto_sources`): a returning user (`?seed`) has one
+// that gives videos; a first launch (no seed, or `?seed&nosource`) has only Cinemeta.
+let withSources = false;
+const PREVIEW: Addon = {
+  transportUrl: "mock://preview",
+  enabled: true,
+  manifest: {
+    id: "mock.preview",
+    version: "1.0.0",
+    name: "Preview",
+    types: ["movie", "series"],
+    catalogs: [],
+    resources: ["stream"],
+    behaviorHints: { adult: false, p2p: false, configurable: false },
+  },
+};
 const loadAddons = () =>
-  (addons ??= get<Manifest>(CINEMETA).then((manifest) => [{ transportUrl: CINEMETA, manifest, enabled: true }]));
+  (addons ??= get<Manifest>(CINEMETA).then((manifest) => [
+    { transportUrl: CINEMETA, manifest, enabled: true },
+    ...(withSources ? [PREVIEW] : []),
+  ]));
 
 const library = new Map<string, LibraryItem>();
 const watched = new Set<string>();
@@ -308,7 +327,9 @@ export async function mockInvoke<K extends CommandName>(cmd: K, ...args: ArgsOf<
 
 /** Seeds a "continue watching" entry so that row can be reviewed in the browser. */
 export async function seedPreview() {
-  // Screens are reviewed as a returning user: no welcome screen.
+  // Screens are reviewed as a returning user: no welcome screen, and an add-on with videos.
+  // Set before any await: the first command must already see it.
+  withSources = typeof location === "undefined" || !location.search.includes("nosource");
   settings.set("welcome_done", "1");
   const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/series/top.json`);
   for (const m of r.metas.slice(0, 3)) {

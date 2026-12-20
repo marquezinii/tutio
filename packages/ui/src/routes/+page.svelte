@@ -16,6 +16,7 @@
   import PosterCard from "$lib/components/PosterCard.svelte";
   import Shelf from "$lib/components/Shelf.svelte";
   import { isMobile } from "$lib/platform";
+  import { nothingPlays } from "$lib/sources";
   import type { CatalogRef, DiscoverCatalog, LibraryItem, MetaPreview, Progress } from "$lib/types";
   import { ui } from "$lib/ui.svelte";
 
@@ -99,6 +100,10 @@
   // artwork (or they failed), so there's no hero and the rows start at the top.
   let featured = $state<MetaPreview[] | null>(null);
   let importHint = $state(false);
+  // None of the add-ons gives videos (a first launch brings only catalogs and subtitles): the
+  // rows fill with posters, but Watch would find nothing. Said up front, with the way out.
+  let noSources = $state(false);
+  let sourcesHintDismissed = $state(false);
   let pageY = $state(0);
 
   const newestFirst = (l: LibraryItem[]) => [...l].sort((a, b) => b.addedAt - a.addedAt).slice(0, 30);
@@ -112,14 +117,17 @@
   let boardFailed = $state(false);
   async function load() {
     const mine = ++loadSeq;
-    const [all, cw, home, discover, lib] = await Promise.all([
+    const [all, cw, home, discover, lib, installed] = await Promise.all([
       api.board().catch(() => null),
       api.continueWatching().catch(() => [] as Progress[]),
       api.homePrefs().catch(() => ({ hidden: [] as string[] })),
       api.discoverCatalogs().catch(() => [] as DiscoverCatalog[]),
       api.library().catch(() => [] as LibraryItem[]),
+      // Unknown (the list failed) is not "nothing plays": no hint then.
+      api.addons().catch(() => null),
     ]);
     if (mine !== loadSeq) return;
+    noSources = installed !== null && nothingPlays(installed);
     boardFailed = all === null;
     if (all === null) return;
     const hidden = new Set(home.hidden ?? []);
@@ -142,11 +150,13 @@
 
   // First run with Nuvio installed: offer to bring the data over, once.
   async function checkImportHint() {
-    const [dismissed, sources, cw] = await Promise.all([
+    const [dismissed, sources, cw, sourcesDismissed] = await Promise.all([
       api.setting("import_hint_dismissed"),
       api.importSources(),
       api.continueWatching(),
+      api.setting("sources_hint_dismissed").catch(() => null),
     ]);
+    sourcesHintDismissed = !!sourcesDismissed;
     importHint = !dismissed && !!sources.nuvio?.length && cw.length === 0;
   }
 
@@ -155,6 +165,12 @@
     // Not told on purpose: the hint is gone for now, and if the choice didn't save it simply
     // shows again next time, where it can be dismissed again.
     api.setSetting("import_hint_dismissed", "1").catch(() => {});
+  }
+
+  function dismissSourcesHint() {
+    sourcesHintDismissed = true;
+    // As with the import hint: if this doesn't save, the hint simply shows again next time.
+    api.setSetting("sources_hint_dismissed", "1").catch(() => {});
   }
 
   // A short message over the page (a one-tap action that didn't work).
@@ -225,7 +241,20 @@
     {#if catalogs !== null && catalogs.length === 0}
       <p class="muted all-hidden">{t("home.allHidden")} <a href="/settings#inicio">{t("home.showRows")}</a></p>
     {/if}
-    {#if importHint}
+    {#if noSources && !sourcesHintDismissed}
+      <!-- Import first: whoever sets Tutio up usually has add-ons in another app already. -->
+      <aside class="hint" aria-labelledby="no-sources-title">
+        <div>
+          <b id="no-sources-title">{t("home.noSources")}</b>
+          <span>{t("home.noSourcesText")}</span>
+        </div>
+        <div class="hint-actions">
+          <a class="btn primary" href="/import">{t("home.import")}</a>
+          <a class="btn" href="/addons">{t("nav.addons")}</a>
+        </div>
+        <button class="icon-btn" onclick={dismissSourcesHint} aria-label={t("common.dismiss")}><Icon name="close" size={18} /></button>
+      </aside>
+    {:else if importHint}
       <aside class="hint">
         <div>
           <b>{t("home.nuvioFound")}</b>
@@ -301,6 +330,11 @@
     flex: 1;
     display: flex;
     flex-direction: column;
+  }
+  .hint .hint-actions {
+    flex: none;
+    flex-direction: row;
+    gap: 8px;
   }
   .hint span {
     color: var(--slate-2);

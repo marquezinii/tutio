@@ -46,10 +46,12 @@ async function fixedCinemeta(page: Page, wide = false) {
 
 /** Opens the app with the mock's sample data, past "Who's watching?" when it shows. `fail`:
  * mock commands that fail (`library_add`, `setting_set:language`…). `touch`: the profile is
- * picked with a tap, so no mouse is left resting over the page (a phone has none). */
-async function openHome(page: Page, wide = false, fail = "", touch = false) {
+ * picked with a tap, so no mouse is left resting over the page (a phone has none). `extra`: more
+ * of the mock's query (`nosource`: no add-on gives videos, as on a first launch). */
+async function openHome(page: Page, wide = false, fail = "", touch = false, extra = "") {
   await fixedCinemeta(page, wide);
-  await page.goto(fail ? `/?seed&fail=${fail}` : "/?seed");
+  const query = ["seed", fail && `fail=${fail}`, extra].filter(Boolean).join("&");
+  await page.goto(`/?${query}`);
   const gate = page.getByRole("dialog", { name: "Who's watching?" });
   const card = page.locator("a.card").first();
   await expect(gate.or(card)).toBeVisible();
@@ -64,6 +66,23 @@ test("home shows rows of titles", async ({ page }) => {
   await openHome(page);
   expect(await page.locator("a.card").count()).toBeGreaterThan(3);
   await expect(page.getByText("Film 1").first()).toBeVisible();
+});
+
+// A first launch brings only catalogs and subtitles: the rows fill with posters, but nothing
+// would play. The home says so up front, with the two ways out.
+test("a home whose add-ons give no videos says so and points to import and add-ons", async ({ page }) => {
+  await openHome(page, false, "", false, "nosource");
+  const hint = page.getByRole("complementary", { name: "Nothing will play yet" });
+  await expect(hint).toBeVisible();
+  await expect(hint.getByRole("link", { name: "Import" })).toHaveAttribute("href", "/import");
+  await expect(hint.getByRole("link", { name: "Add-ons" })).toHaveAttribute("href", "/addons");
+  await hint.getByRole("button", { name: "Dismiss" }).click();
+  await expect(hint).toHaveCount(0);
+});
+
+test("a home with an add-on that gives videos shows no such hint", async ({ page }) => {
+  await openHome(page);
+  await expect(page.getByRole("complementary", { name: "Nothing will play yet" })).toHaveCount(0);
 });
 
 // Add-ons without wide artwork: the hero gives way to the rows instead of a placeholder that

@@ -13,7 +13,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
   import { api, inTauri, listen } from "$lib/api";
-  import { nextEpisode } from "$lib/episodes";
+  import { FINISHED, nextEpisode } from "$lib/episodes";
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
   import { playerKeyAction } from "$lib/player/keys";
   import { sendToPlayer } from "$lib/playerSend";
@@ -194,6 +194,8 @@
   // Why the last link failed: shown when it was the only one ("Finding the best source…"
   // must not end up as the error text).
   let lastFailure = "";
+  // The last search found no link at all: "another source" leads nowhere, the add-ons do.
+  let noLinks = $state(false);
 
   async function next() {
     if (!request || exiting) return;
@@ -210,11 +212,14 @@
     while (c && engineDown && isTorrent(c)) c = queue.shift();
     if (!c) {
       status = "error";
+      // Not one link to try: no add-on gives videos for this title (often none gives any).
+      noLinks = tried.length === 0;
       // Without the torrent engine, its reason says more than "none of n worked".
       message = tried.length > 1 && !engineDown ? t("player.noneWorked", { n: tried.length }) : tried.length ? lastFailure || message : t("player.noSources");
       return;
     }
     current = c;
+    noLinks = false;
     tried.push(streamKey(c.stream));
     const mine = ++attempt;
     // The previous link's tracks (and its last subtitle) mean nothing for this one.
@@ -520,13 +525,13 @@
    */
   let queued = false;
   async function queueNext(known?: Video | null) {
-    if (queued || !request?.video || duration <= 0 || time / duration < 0.92) return;
+    if (queued || !request?.video || duration <= 0 || time / duration < FINISHED) return;
     queued = true;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
     if (!next || !request) return;
     // Already started (watched ahead, then back to this one's ending): keep its place.
     const started = await api.progress(next.id).catch(() => null);
-    const finishedBefore = started && started.durationSecs > 0 && started.positionSecs / started.durationSecs >= 0.92;
+    const finishedBefore = started && started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
     if (started && started.positionSecs > 0 && !finishedBefore) return;
     await api
       .saveProgress({
@@ -736,13 +741,18 @@
   /** Leave for the title page (sources list), e.g. when every link failed. */
   async function otherSource() {
     if (!request) return;
+    const q = request.video ? `?video=${encodeURIComponent(request.videoId)}&pick=1` : "?pick=1";
+    await leaveFor(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}${q}`);
+  }
+
+  /** Leave for another page in place of this one (the player is not a page to come back to). */
+  async function leaveFor(to: string) {
     exiting = true;
     clearTimeout(watchdog);
     await saveProgress(true);
     await api.playerStop().catch(() => {});
     if (fullscreen) await setFull(false).catch(() => {});
-    const q = request.video ? `?video=${encodeURIComponent(request.videoId)}&pick=1` : "?pick=1";
-    goto(`/detail/${encodeURIComponent(request.meta.type)}/${encodeURIComponent(request.meta.id)}${q}`, { replaceState: true });
+    goto(to, { replaceState: true });
   }
 
   /** A change the player didn't take, told on the picture (longer than a volume tick's). */
@@ -957,7 +967,7 @@
           return;
         }
       }
-      const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < 0.92;
+      const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < FINISHED;
       resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
       if (request.video) nextVideo().then((v) => (following = v)).catch(() => {});
       // The title's length, to tell a debrid service's "downloading…" clip from it.
@@ -1050,7 +1060,9 @@
             {#if request && !fallback}
               <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
             {/if}
-            {#if request}
+            {#if request && noLinks}
+              <button class="btn primary" onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
+            {:else if request}
               <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
             {/if}
             <button class="btn" onclick={exit}>{t("common.back")}</button>

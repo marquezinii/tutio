@@ -46,6 +46,8 @@ export default {
   "home.nuvioFound": "Nuvio ist auf diesem Computer installiert",
   "home.nuvioFoundText": "Übernimm deine Add-ons, was du gerade schaust und was du schon gesehen hast, ohne Anmeldung.",
   "home.import": "Importieren",
+  "home.noSources": "Noch kann nichts abgespielt werden",
+  "home.noSourcesText": "Deine Add-ons zeigen bisher nur Kataloge und Untertitel. Zum Schauen übernimm die Add-ons, die du schon in einer anderen App nutzt, oder füge eins unter Add-ons hinzu.",
   "hero.label": "Highlights",
   "hero.carousel": "Karussell",
   "hero.slide": "Highlight {n}: {name}",

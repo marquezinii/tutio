@@ -46,6 +46,8 @@ export default {
   "home.nuvioFound": "Encontramos o Nuvio neste computador",
   "home.nuvioFoundText": "Traga seus addons, o que você está assistindo e o que já viu, sem login.",
   "home.import": "Importar",
+  "home.noSources": "Ainda não dá para assistir",
+  "home.noSourcesText": "Seus addons agora só mostram catálogos e legendas. Para assistir, traga os addons que você já usa em outro app ou adicione um em Addons.",
   "hero.label": "Destaques",
   "hero.carousel": "carrossel",
   "hero.slide": "Destaque {n}: {name}",
