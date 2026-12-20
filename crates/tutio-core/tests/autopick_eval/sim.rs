@@ -70,6 +70,9 @@ pub struct Session {
 }
 
 const LIMIT: u64 = 12_000;
+/// The add-on client gave up on every request after this long (its default timeout), for the
+/// old app and today's alike: an addon slower than that was never heard, whatever the window.
+const REQUEST_TIMEOUT: u64 = 8_000;
 const SWITCH_MS: u64 = 300;
 const BATCH: usize = 12;
 
@@ -79,7 +82,7 @@ fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) 
         .addons
         .iter()
         .enumerate()
-        .filter(|(_, a)| !a.links.is_empty())
+        .filter(|(_, a)| !a.links.is_empty() && a.answer_ms <= REQUEST_TIMEOUT)
         .map(|(i, a)| (i, a.answer_ms))
         .collect();
     let first = answered.iter().map(|(_, t)| *t).min();
@@ -108,10 +111,16 @@ fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) 
         .addons
         .iter()
         .enumerate()
-        .filter(|(_, a)| a.answer_ms <= deadline)
+        .filter(|(_, a)| a.answer_ms <= deadline.min(REQUEST_TIMEOUT))
         .map(|(i, _)| i)
         .collect();
-    let last = s.addons.iter().map(|a| a.answer_ms).max().unwrap_or(0);
+    // Everyone answered, or gave up, before the deadline.
+    let last = s
+        .addons
+        .iter()
+        .map(|a| a.answer_ms.min(REQUEST_TIMEOUT))
+        .max()
+        .unwrap_or(0);
     (deadline.min(last), heard)
 }
 
@@ -376,7 +385,7 @@ pub fn target_resolution(s: &Scenario) -> Option<u32> {
     let mut good: Vec<u32> = s
         .addons
         .iter()
-        .filter(|a| a.answer_ms <= LIMIT)
+        .filter(|a| a.answer_ms <= REQUEST_TIMEOUT)
         .flat_map(|a| a.links.iter())
         .filter(|l| {
             matches!(l.truth.outcome, Outcome::Plays(_)) && verdict(&l.truth) == Verdict::Good
@@ -405,7 +414,7 @@ pub fn target_resolution(s: &Scenario) -> Option<u32> {
 pub fn dub_available(s: &Scenario) -> bool {
     s.addons
         .iter()
-        .filter(|a| a.answer_ms <= LIMIT)
+        .filter(|a| a.answer_ms <= REQUEST_TIMEOUT)
         .flat_map(|a| a.links.iter())
         .any(|l| {
             l.truth.own_language

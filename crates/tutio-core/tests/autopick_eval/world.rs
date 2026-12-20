@@ -1064,7 +1064,9 @@ fn one(m: &Model, rng: &mut Rng, index: usize) -> Scenario {
                 binge = Some(Binge {
                     addon_url: url.clone(),
                     binge_group: l.stream.behavior_hints.binge_group.clone(),
-                    info_hash: l.stream.info_hash.clone(),
+                    // Only a season pack shares its torrent between episodes: a release of
+                    // single episodes has another hash every week.
+                    info_hash: l.stream.file_idx.and(l.stream.info_hash.clone()),
                 });
             }
         }
@@ -1074,15 +1076,25 @@ fn one(m: &Model, rng: &mut Rng, index: usize) -> Scenario {
             links,
         });
     }
-    // The release the last episode played from works, and fast: same addon, same group.
+    // The release the last episode played from: the person kept its audio. Tonight's file is
+    // another one, as healthy as any (its own seeders, its own place in the debrid cache);
+    // only a season pack's torrent is already known to the engine and starts faster.
     if let Some(b) = &binge {
         for a in addons.iter_mut().filter(|a| a.url == b.addon_url) {
             for l in a.links.iter_mut() {
                 if l.stream.behavior_hints.binge_group == b.binge_group && l.truth.right_episode {
+                    let same_pack = b.info_hash.is_some() && l.stream.info_hash == b.info_hash;
                     l.truth.outcome = match l.truth.outcome {
-                        Outcome::Plays(ms) => Outcome::Plays(ms / 2),
-                        _ if rng.chance(0.8) => Outcome::Plays(rng.range(1500, 4000)),
-                        other => other,
+                        Outcome::Plays(ms) if same_pack => Outcome::Plays(ms / 2),
+                        Outcome::Plays(ms) => Outcome::Plays(ms),
+                        other => {
+                            // The draws the corpus always made here, so every other evening
+                            // stays the one it was.
+                            if rng.chance(0.8) {
+                                rng.range(1500, 4000);
+                            }
+                            other
+                        }
                     };
                     l.truth.wanted_audio = true;
                 }
@@ -1301,12 +1313,16 @@ fn link(
             } else {
                 let p = (1.0 - 0.5 / (1.0 + true_seeders as f64).sqrt()) * h_torrent;
                 if rng.chance(p) {
-                    let ms =
-                        3000.0 + 40_000.0 / (1.0 + true_seeders as f64).sqrt() + size_gb * 300.0;
-                    if ms > 70_000.0 {
-                        Outcome::NoPeers(10_000)
+                    // The metadata from the swarm, then the first pieces of the file. The
+                    // player waits 40 s for the one and 35 s more for the other: a thin swarm
+                    // serving a huge file is given up before its picture would come.
+                    let swarm = (1.0 + true_seeders as f64).sqrt();
+                    let open = 2000.0 + 12_000.0 / swarm;
+                    let picture = 1000.0 + 28_000.0 / swarm + size_gb * 300.0;
+                    if picture > 35_000.0 {
+                        Outcome::Fails((open + 35_000.0) as u64)
                     } else {
-                        Outcome::Plays(ms as u64)
+                        Outcome::Plays((open + picture) as u64)
                     }
                 } else {
                     Outcome::Fails(rng.range(5000, 20_000))
