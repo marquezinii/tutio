@@ -4,6 +4,7 @@ const calendar = vi.fn();
 vi.mock("./api", () => ({ api: { calendar: () => calendar() } }));
 
 const { hasNewEpisode, noteCalendar, refreshNewEpisodes } = await import("./newEpisodes.svelte");
+const { session } = await import("./session.svelte");
 
 describe("new episode marks", () => {
   beforeEach(() => {
@@ -30,6 +31,15 @@ describe("new episode marks", () => {
     answer({ episodes: [], followed: 1, newEpisodes: ["tt3"] });
     await Promise.all([a, b]);
     expect(hasNewEpisode("tt3")).toBe(true);
+  });
+
+  // After a switch, the previous profile's marks don't show while the new answer is on its way.
+  it("another_profiles_marks_never_show", () => {
+    noteCalendar({ episodes: [], followed: 1, newEpisodes: ["tt1"] }, 1);
+    session.active = 2;
+    expect(hasNewEpisode("tt1")).toBe(false);
+    session.active = 1;
+    expect(hasNewEpisode("tt1")).toBe(true);
   });
 
   it("a_failed_ask_keeps_the_marks", async () => {
