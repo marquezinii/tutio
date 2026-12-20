@@ -29,6 +29,7 @@
     "allow-backup-import",
     "allow-board",
     "allow-cache-clear",
+    "allow-calendar",
     "allow-catalog",
     "allow-continue-watching",
     "allow-discover-catalogs",
