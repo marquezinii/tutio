@@ -600,4 +600,7 @@ export default {
   "player.delaySubsValue": "Subtítulos {value}",
   "player.delayAudioValue": "Audio {value}",
   "player.delayShortcutDo": "Adelantar o retrasar los subtítulos (0,1 s)",
+  // Player: Android picture-in-picture.
+  "player.pip": "Imagen en imagen",
+  "player.pipUnavailable": "Android no deja que Tutio abra una ventana pequeña. Puedes permitir imagen en imagen para Tutio en los ajustes de Android.",
 } satisfies Messages;

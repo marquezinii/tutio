@@ -1,6 +1,7 @@
 package app.tutio.android
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
@@ -23,5 +24,17 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     UpdateNotice.opened(applicationContext, intent)
+  }
+
+  // Picture-in-picture (PlayerPlugin.kt): Tauri passes neither of these on to plugins.
+  // Home, Recents or another app: a film playing goes on in a small window (Android 8 to 11).
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    PlayerPlugin.current?.userLeaving()
+  }
+
+  override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+    super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+    PlayerPlugin.current?.pipChanged(isInPictureInPictureMode)
   }
 }

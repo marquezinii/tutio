@@ -11,6 +11,16 @@ What lives here, and only here:
   (`cargo test -p tutio-android`).
 - `src-tauri/gen/android/app/src/main/java/app/tutio/android/PlayerPlugin.kt`: ExoPlayer,
   subtitles, fullscreen/rotation, brightness, system bar sizes.
+- Picture-in-picture (Android 8+, `PlayerPlugin.kt` "picture-in-picture", `PipRules` in
+  `Rules.kt`): leaving the app with a film playing enters it (Android 12+ by itself through
+  `setAutoEnterEnabled`, 8–11 from `MainActivity.onUserLeaveHint`), and the player bar has a
+  button. Entering pauses the activity, so `onPause` must tell PiP from leaving
+  (`isInPictureInPictureMode`): the film plays on and the ticker keeps running; closing the small
+  window is `onStop`, which pauses. The WebView is hidden in PiP (paused with the activity, it
+  would keep showing its last frame over the picture). Its play/pause is a `RemoteAction` that
+  goes through `setPlaying`, so audio focus and calls behave as with the page's button.
+- Subtitle delay: `SubtitleShift.kt` wraps Media3's text renderer and shifts the position it
+  renders at. There is no audio delay on Android.
 - `src-tauri/gen/android/app/build.gradle.kts`: Media3 and ffmpeg audio dependencies.
 - Launcher icons: `uv run scripts/android-icons.py .` redraws every `mipmap-*` from `assets/brand`.
 - `src-tauri/src/update.rs` + `updater.rs` + `UpdatePlugin.kt`: silent self-updates without a

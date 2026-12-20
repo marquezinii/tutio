@@ -29,6 +29,9 @@ pub(super) fn allowed_property(name: &str) -> bool {
             // Sync, in seconds (packages/ui/src/lib/player/delay.ts). Android has no audio delay.
             | "sub-delay"
             | "audio-delay"
+            // Android only: picture-in-picture and its button's names.
+            | "pip"
+            | "pip-labels"
     )
 }
 

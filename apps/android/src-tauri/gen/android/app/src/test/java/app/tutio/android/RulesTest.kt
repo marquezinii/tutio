@@ -72,6 +72,41 @@ class RulesTest {
   }
 
   @Test
+  fun picture_in_picture_needs_android_8_and_the_feature() {
+    assertFalse(PipRules.supported(24, true))
+    assertFalse(PipRules.supported(25, true))
+    assertTrue(PipRules.supported(26, true))
+    assertFalse(PipRules.supported(34, false))
+  }
+
+  @Test
+  fun leaving_enters_picture_in_picture_only_while_a_film_plays() {
+    assertTrue(PipRules.enterOnLeave(videoOpen = true, pictureShown = true, playing = true))
+    assertFalse(PipRules.enterOnLeave(videoOpen = true, pictureShown = true, playing = false))
+    // Still connecting: there is no picture to show yet.
+    assertFalse(PipRules.enterOnLeave(videoOpen = true, pictureShown = false, playing = true))
+    assertFalse(PipRules.enterOnLeave(videoOpen = false, pictureShown = true, playing = true))
+    // Android 12+ enters by itself; the app's own entry is for 8 to 11 only.
+    assertTrue(PipRules.enterFromLeaveHint(26))
+    assertTrue(PipRules.enterFromLeaveHint(30))
+    assertFalse(PipRules.enterFromLeaveHint(31))
+  }
+
+  @Test
+  fun the_window_takes_the_picture_shape_within_androids_limits() {
+    assertEquals(Pair(1778, 1000), PipRules.aspect(1920, 1080, 1f))
+    // Anamorphic DVD: 720×576 with wide pixels is 16:9.
+    assertEquals(Pair(1778, 1000), PipRules.aspect(720, 576, 64f / 45f))
+    // Scope (2.40:1) and a tall phone video are kept inside 2.39:1 and 1:2.39.
+    assertEquals(Pair(2380, 1000), PipRules.aspect(1920, 800, 1f))
+    assertEquals(Pair(420, 1000), PipRules.aspect(500, 2000, 1f))
+    // No size yet, or a nonsense pixel shape.
+    assertNull(PipRules.aspect(0, 0, 1f))
+    assertNull(PipRules.aspect(1920, 0, 1f))
+    assertEquals(Pair(1778, 1000), PipRules.aspect(1920, 1080, Float.NaN))
+  }
+
+  @Test
   fun a_hold_lasts_at_most_half_an_hour_and_the_later_end_counts() {
     assertEquals(5 * min, UpdateRules.left(5 * min))
     assertEquals(30 * min, UpdateRules.left(30 * min))

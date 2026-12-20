@@ -609,6 +609,9 @@ export const en = {
   "player.delaySubsValue": "Subtitles {value}",
   "player.delayAudioValue": "Audio {value}",
   "player.delayShortcutDo": "Subtitles earlier or later (0.1 s)",
+  // Player: Android picture-in-picture.
+  "player.pip": "Picture in picture",
+  "player.pipUnavailable": "Android isn't letting Tutio open a small window. You can allow picture-in-picture for Tutio in Android's settings.",
 } as const;
 
 export type MessageKey = keyof typeof en;

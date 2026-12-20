@@ -65,6 +65,13 @@ pub fn set(name: &str, value: &str) -> Option<Call> {
         // follows the swipe gesture (-1 = system setting).
         "fullscreen" => call("fullscreen", json!({ "on": yes(value) })),
         "brightness" => call("brightness", json!({ "value": value.parse::<f64>().ok()? })),
+        // Picture-in-picture: into the small window now (the player's button), and the names
+        // of its play/pause button in the app's language ("Play\nPause").
+        "pip" if yes(value) => call("pip", json!({})),
+        "pip-labels" => {
+            let (play, pause) = value.split_once('\n')?;
+            call("pipLabels", json!({ "play": play, "pause": pause }))
+        }
         // Subtitles later (positive) or earlier, in seconds: the plugin shifts its text
         // renderer. Before the `sub-` style arm below, which would swallow it. `audio-delay`
         // has no equivalent (Media3 keeps time by the audio) and falls through to `None`: the
@@ -164,6 +171,20 @@ mod tests {
         );
         assert_eq!(set("sub-delay", "soon"), None);
         assert_eq!(set("audio-delay", "0.2"), None);
+    }
+
+    #[test]
+    fn picture_in_picture_from_the_button_with_its_labels() {
+        assert_eq!(set("pip", "yes"), call("pip", json!({})));
+        assert_eq!(set("pip", "no"), None);
+        assert_eq!(
+            set("pip-labels", "Reproduzir\nPausar"),
+            call(
+                "pipLabels",
+                json!({ "play": "Reproduzir", "pause": "Pausar" })
+            )
+        );
+        assert_eq!(set("pip-labels", "one label"), None);
     }
 
     #[test]

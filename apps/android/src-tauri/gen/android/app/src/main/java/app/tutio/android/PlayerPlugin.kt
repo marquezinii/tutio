@@ -2,7 +2,16 @@ package app.tutio.android
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
+import android.util.Rational
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
@@ -21,6 +30,7 @@ import android.view.Gravity
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -74,6 +84,13 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     /** A video is open (even paused): a silent update must not close it under the person. */
     @Volatile
     var watching = false
+
+    /** The plugin, for MainActivity's callbacks that Tauri doesn't pass on to plugins
+     * (onUserLeaveHint, onPictureInPictureModeChanged). Main thread only. */
+    var current: PlayerPlugin? = null
+
+    /** The play/pause button of the picture-in-picture window (a broadcast to this app only). */
+    private const val PIP_TOGGLE = "app.tutio.android.PIP_TOGGLE"
   }
 
   private val main = Handler(Looper.getMainLooper())
@@ -96,7 +113,15 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private var muted = false
   // False while the app is in the background: nothing starts playing then (a source that
   // finishes connecting after the person switched apps must not start sound behind them).
+  // Also false in picture-in-picture (the activity is paused): background sync reads it.
   private var foreground = true
+  // In picture-in-picture: the film keeps playing in the small window, and its play/pause works.
+  private var inPip = false
+  /** The film may play: on screen, full or in the small window. */
+  private fun onScreen() = foreground || inPip
+  // The film onPause just paused for leaving the app. Should Android say only afterwards that
+  // the activity went into picture-in-picture, it plays on there.
+  private var pausedForLeaving = false
 
   // ---- audio focus: ours, not Media3's. Media3's refuses to play at all while a call (WhatsApp,
   // the phone line) holds the focus, and freezes the picture when one starts. ----
@@ -143,7 +168,10 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   }
   private val rebuild = Runnable { rebuildSource() }
 
-  override fun load(webView: WebView) = attach(webView)
+  override fun load(webView: WebView) {
+    current = this
+    attach(webView)
+  }
 
   // Tauri calls load() only for the first WebView. One made again with a recreated activity
   // reaches plugins only here: events and the video would otherwise go to the dead one.
@@ -274,11 +302,13 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     override fun onRenderedFirstFrame() {
       started = true
       event("playbackRestart")
+      updatePip()
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
       property("pause", !playWhenReady)
       keepScreenOn()
+      updatePip()
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -297,7 +327,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
         error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
       if (unrecognised && forcedMime == null && !loadedSent && url != null) {
         forcedMime = MimeTypes.APPLICATION_M3U8
-        prepare(player?.currentPosition ?: 0L, player?.playWhenReady ?: foreground)
+        prepare(player?.currentPosition ?: 0L, player?.playWhenReady ?: onScreen())
         return
       }
       endFile("error", "${error.errorCodeName}: ${error.message ?: ""}".trim())
@@ -316,6 +346,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       if (size.width > 0 && size.height > 0) {
         ratio?.setAspectRatio(size.width * size.pixelWidthHeightRatio / size.height)
       }
+      pipAspect = PipRules.aspect(size.width, size.height, size.pixelWidthHeightRatio)
+      updatePip()
     }
 
     override fun onCues(cueGroup: CueGroup) {
@@ -527,7 +559,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
         applyVolume()
         if (resumeOnGain) {
           resumeOnGain = false
-          if (foreground && url != null) player?.playWhenReady = true
+          if (onScreen() && url != null) player?.playWhenReady = true
         }
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -636,14 +668,14 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       if (!now) property("call-audio", false)
     }
     // After the call: playing without the focus, so ask for it (Android 7 retries here).
-    if (!now && focus == Focus.NONE && player?.playWhenReady == true && foreground) requestFocus()
+    if (!now && focus == Focus.NONE && player?.playWhenReady == true && onScreen()) requestFocus()
   }
 
   /** Every play/pause from the page. */
   private fun setPlaying(on: Boolean) {
     val p = player ?: return
     resumeOnGain = false
-    val go = on && foreground
+    val go = on && onScreen()
     if (go) readyToPlay()
     p.playWhenReady = go
   }
@@ -677,16 +709,19 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       showHost(true)
       watching = true
       resumeOnGain = false
-      if (foreground) readyToPlay()
+      if (onScreen()) readyToPlay()
       applyVolume()
-      prepare((start * 1000).toLong(), foreground)
+      prepare((start * 1000).toLong(), onScreen())
       // Said every time: opened in the background, the title stays paused, and setting
       // playWhenReady to the value it already had sends no event, so the page would show it
       // as playing.
-      property("pause", !foreground)
+      property("pause", !onScreen())
+      // A new page (the next episode) learns whether it opens in the small window.
+      property("pip", inPip)
       main.removeCallbacks(ticker)
       // In the background the ticker waits for onResume.
-      if (foreground) main.post(ticker)
+      if (onScreen()) main.post(ticker)
+      updatePip()
       invoke.resolve()
     } catch (e: Exception) {
       invoke.reject(e.message)
@@ -708,6 +743,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     abandonFocus()
     showHost(false)
     watching = false
+    pipAspect = null
+    updatePip()
     endFile("stop")
     invoke.resolve()
   }
@@ -918,8 +955,12 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     } else {
       ctl.show(WindowInsetsCompat.Type.systemBars())
     }
-    // The player screen opening: the page starts its brightness swipe from here.
-    if (on) property("brightness", currentBrightness())
+    // The player screen opening: the page starts its brightness swipe from here, and offers
+    // the small window where the phone has one.
+    if (on) {
+      property("brightness", currentBrightness())
+      property("pip-available", pipSupported())
+    }
     invoke.resolve()
   }
 
@@ -948,8 +989,25 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   // Leaving the app pauses the film; the page saves the position on the `pause` event.
   // The position ticker stops too: nothing moves while paused, and the page is hidden.
+  // Going into picture-in-picture pauses the activity too, but the film goes on there: playing,
+  // the ticker running (positions, calls), until the small window is closed (onStop).
   override fun onPause() {
     foreground = false
+    if (pipNow()) {
+      pipChanged(true)
+      return
+    }
+    resumeOnGain = false
+    pausedForLeaving = player?.playWhenReady == true
+    player?.let { if (it.playWhenReady) it.playWhenReady = false }
+    main.removeCallbacks(ticker)
+  }
+
+  // The small window was closed (or the app left some other way): pause as on leaving. Nothing
+  // to do when onPause already did.
+  override fun onStop() {
+    if (inPip) pipChanged(false)
+    pausedForLeaving = false
     resumeOnGain = false
     player?.let { if (it.playWhenReady) it.playWhenReady = false }
     main.removeCallbacks(ticker)
@@ -958,6 +1016,9 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   // Back in front: the film stays paused (the person presses play), as on leaving.
   override fun onResume() {
     foreground = true
+    pausedForLeaving = false
+    // Back to full screen from the small window (Android may say so only after this).
+    if (inPip && !pipNow()) pipChanged(false)
     // A call may have started or ended (or both) while away: rebuild the audio on the next play
     // if one is on.
     wasInCall = inCall()
@@ -974,7 +1035,129 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     invoke.resolve(o)
   }
 
+  // ---- picture-in-picture --------------------------------------------------------
+
+  // The film's shape (thousandths), for the small window; null until the size is known.
+  private var pipAspect: Pair<Int, Int>? = null
+  private var pipReceiver: BroadcastReceiver? = null
+  // The play/pause button's names, in the app's language (the page sends them).
+  private var pipNames = "Play" to "Pause"
+
+  private fun pipSupported() =
+    PipRules.supported(Build.VERSION.SDK_INT, activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE))
+
+  private fun pipNow() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode
+
+  /** Leaving now would put the film in the small window. */
+  private fun pipOnLeave() =
+    PipRules.enterOnLeave(url != null && watching, started, player?.playWhenReady == true)
+
+  /**
+   * Tells Android, ahead of time, the small window's shape and its play/pause button, and (12+)
+   * whether leaving the app enters it by itself. Called whenever one of those changes.
+   */
+  private fun updatePip() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !pipSupported()) return
+    try {
+      activity.setPictureInPictureParams(pipParams())
+    } catch (e: Exception) {
+      // A shape this phone won't take, or the activity going away: the defaults stay.
+      android.util.Log.w("Tutio", "picture-in-picture params refused", e)
+    }
+  }
+
+  @SuppressLint("NewApi") // callers check Android 8
+  private fun pipParams(): PictureInPictureParams {
+    val b = PictureInPictureParams.Builder()
+    pipAspect?.let { (num, den) -> b.setAspectRatio(Rational(num, den)) }
+    b.setActions(pipActions())
+    if (Build.VERSION.SDK_INT >= PipRules.AUTO_ENTER_SDK) b.setAutoEnterEnabled(pipOnLeave())
+    return b.build()
+  }
+
+  /** Play or pause, whichever the film isn't doing. Through setPlaying, like the page's button:
+   * the audio focus and a call in progress are handled the same way. */
+  @SuppressLint("NewApi")
+  private fun pipActions(): List<RemoteAction> {
+    ensurePipReceiver()
+    val playing = player?.playWhenReady == true
+    val intent = Intent(PIP_TOGGLE).setPackage(activity.packageName)
+    val pending = PendingIntent.getBroadcast(activity, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val label = if (playing) pipNames.second else pipNames.first
+    val icon = Icon.createWithResource(activity, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+    return listOf(RemoteAction(icon, label, label, pending))
+  }
+
+  private fun ensurePipReceiver() {
+    if (pipReceiver != null) return
+    val receiver = object : BroadcastReceiver() {
+      override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == PIP_TOGGLE) player?.let { setPlaying(!it.playWhenReady) }
+      }
+    }
+    // Not exported: only this app's own PendingIntent (the small window's button) reaches it.
+    ContextCompat.registerReceiver(activity.applicationContext, receiver, IntentFilter(PIP_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED)
+    pipReceiver = receiver
+  }
+
+  /** Into the small window now; false when Android won't (turned off for Tutio, an old phone). */
+  private fun enterPip(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !pipSupported()) return false
+    return try {
+      activity.enterPictureInPictureMode(pipParams())
+    } catch (e: Exception) {
+      android.util.Log.w("Tutio", "picture-in-picture refused", e)
+      false
+    }
+  }
+
+  /** From MainActivity.onUserLeaveHint (Home, Recents, a notification's app): Android 8 to 11
+   * enter here; 12+ entered already by itself (auto-enter). */
+  fun userLeaving() {
+    if (PipRules.enterFromLeaveHint(Build.VERSION.SDK_INT) && pipOnLeave()) enterPip()
+  }
+
+  /**
+   * In or out of the small window (MainActivity.onPictureInPictureModeChanged, or noticed in
+   * onPause/onResume/onStop, whichever comes first). The WebView is hidden there: its page is
+   * paused with the activity and would keep showing its last frame (the controls, a menu) over
+   * the tiny picture. The page hears it too, to close its menus and hide its controls.
+   */
+  fun pipChanged(on: Boolean) {
+    if (on == inPip) return
+    inPip = on
+    webView?.visibility = if (on) android.view.View.INVISIBLE else android.view.View.VISIBLE
+    property("pip", on)
+    if (on) {
+      if (pausedForLeaving) {
+        pausedForLeaving = false
+        setPlaying(true)
+      }
+      main.removeCallbacks(ticker)
+      if (player?.let { it.playbackState != Player.STATE_IDLE } == true) main.post(ticker)
+    }
+  }
+
+  /** The page's button in the player bar. */
+  @Command
+  fun pip(invoke: Invoke) {
+    if (!enterPip()) property("pip-refused", true)
+    invoke.resolve()
+  }
+
+  /** The small window's play/pause names, in the app's language. */
+  @Command
+  fun pipLabels(invoke: Invoke) {
+    val args = invoke.getArgs()
+    pipNames = args.optString("play", pipNames.first) to args.optString("pause", pipNames.second)
+    updatePip()
+    invoke.resolve()
+  }
+
   override fun onDestroy() {
+    if (current === this) current = null
+    pipReceiver?.let { runCatching { activity.applicationContext.unregisterReceiver(it) } }
+    pipReceiver = null
     main.removeCallbacks(ticker)
     watching = false
     abandonFocus()

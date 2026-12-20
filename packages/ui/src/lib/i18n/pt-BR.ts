@@ -600,4 +600,7 @@ export default {
   "player.delaySubsValue": "Legenda {value}",
   "player.delayAudioValue": "Áudio {value}",
   "player.delayShortcutDo": "Adiantar ou atrasar a legenda (0,1 s)",
+  // Player: Android picture-in-picture.
+  "player.pip": "Picture-in-picture",
+  "player.pipUnavailable": "O Android não está deixando o Tutio abrir a janelinha. Dá para liberar o picture-in-picture do Tutio nas configurações do Android.",
 } satisfies Messages;

@@ -1,7 +1,8 @@
 <script lang="ts" module>
   // The player engine keeps volume and mute from one title to the next, but only reports them
-  // when they change: the next page starts from what the last one saw.
-  const engine = { volume: 100, muted: false };
+  // when they change: the next page starts from what the last one saw. So with Android's
+  // picture-in-picture: the next episode may start in the small window.
+  const engine = { volume: 100, muted: false, pip: false, pipAvailable: false };
   const LIVE_TYPES = new Set(["tv", "channel"]);
 </script>
 
@@ -115,6 +116,10 @@
   let subDelay = $state(0);
   let audioDelay = $state(0);
   const audioDelayOffered = !isAndroid;
+  // Android: the film in a small window over other apps (PlayerPlugin.kt). Nothing of the page
+  // shows there (the app hides the WebView); its menus close and its controls rest.
+  let pip = $state(engine.pip);
+  let pipAvailable = $state(engine.pipAvailable);
   // The episode after this one (series only), for the "Next episode" button and Shift+N.
   let following = $state<Video | null>(null);
   // Last subtitle track that was on, so C can switch subtitles back on.
@@ -374,7 +379,7 @@
   // Subtitles step up above the control bar while it is on screen, and back down after.
   // On phones the bar (seek row + big buttons) takes a larger share of the screen.
   $effect(() => {
-    const up = showUi;
+    const up = showUi && !pip;
     if (inTauri) api.playerSet("sub-margin-y", up ? (isMobile ? 210 : 120) : 22).catch(() => {});
   });
 
@@ -516,6 +521,17 @@
             // Android, when the player screen opens: the screen's brightness, where the swipe
             // starts from (instead of jumping to the middle).
             if (typeof e.value === "number" && !drag) brightness = Math.min(1, Math.max(0.02, e.value));
+            break;
+          case "pip":
+            pip = engine.pip = e.value === true;
+            if (pip) menu = null;
+            else poke();
+            break;
+          case "pip-available":
+            pipAvailable = engine.pipAvailable = e.value === true;
+            break;
+          case "pip-refused":
+            flash("info", t("player.pipUnavailable"), 4000);
             break;
           case "call-audio":
             // Android: playing during a phone or WhatsApp call, through the call's speaker.
@@ -708,6 +724,12 @@
       else if (!sub && audioDelay === v) audioDelay = before;
     });
     if (say) flash(sub ? "subtitles" : "volume", t(sub ? "player.delaySubsValue" : "player.delayAudioValue", { value: formatDelay(v, locale()) }));
+  }
+
+  /** Android's picture-in-picture, from the bar's button (leaving the app enters it by itself). */
+  function enterPip() {
+    menu = null;
+    sendToPlayer(api.playerSet("pip", true), playerFailed);
   }
 
   /** C: subtitles off, or back on with the last track used (else the first one). */
@@ -987,6 +1009,8 @@
       }
     }, 2000);
 
+    // The small window's play/pause button, named in the app's language.
+    if (inTauri && isAndroid) api.playerSet("pip-labels", `${t("player.play")}\n${t("player.pause")}`).catch(() => {});
     (async () => {
       const [prefs, saved] = await Promise.all([
         loadPlayerPrefs(),
@@ -1079,6 +1103,7 @@
 <div
   class="player"
   class:mobile={isMobile}
+  class:pip
   class:hide-cursor={!showUi}
   onmousemove={isMobile ? undefined : poke}
   ondblclick={isMobile ? undefined : onDoubleClick}
@@ -1275,6 +1300,9 @@
             {/if}
           </div>
           <button class="ctl" onclick={otherSource} aria-label={t("player.otherSource")} data-tip={t("player.otherSource")}><Icon name="sources" /></button>
+          {#if isAndroid && pipAvailable}
+            <button class="ctl" onclick={enterPip} aria-label={t("player.pip")} data-tip={t("player.pip")}><Icon name="pip" /></button>
+          {/if}
           {#if !isMobile}
             <button
               class="ctl tip-end"
@@ -1870,6 +1898,13 @@
   }
   .player.mobile .menu.tracks {
     min-width: min(400px, calc(100vw - 32px));
+  }
+
+  /* Picture-in-picture: the film alone (the app hides the WebView too; this keeps the page from
+     coming back with controls or a menu up). */
+  .player.pip .ui,
+  .player.pip .hint {
+    display: none;
   }
 
   .hint {
