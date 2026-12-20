@@ -154,6 +154,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-SYNC-8 | **O que sincroniza:** perfis, add-ons (lista, ordem, ligado/desligado), biblioteca, progresso, marcas de visto e as configurações da conta (`account.*`: o perfil principal e a trava). **Nunca:** fontes, idioma, player, aparência, fileiras da home, legendas | `core/keys.rs` `ACCOUNT_PREFIX`; `core/sync/mod.rs` |
 | R-SYNC-9 | Um aparelho guarda os dados de uma conta só: entrar em outra pede sair antes | `shell/commands/sync.rs` `start_session` (`sync_other_account`) |
 | R-SYNC-10 | **Limites da nuvem por conta:** 8 perfis, 200 add-ons, 100 configurações e 20.000 itens em cada uma de biblioteca, progresso e marcas de visto (com um teto em bytes). Passou: as mudanças novas ficam só neste aparelho e a tela avisa (`err.sync_full`) | `supabase/migrations/20261219000000_byte_budget_signup_resends.sql`; `scripts/model.test.mjs` (perfis) |
+| R-SYNC-11 | Um add-on que a conta guarda com o endereço escrito de outro jeito (`…/manifest.json/`, por outro app) é o mesmo add-on: instala uma vez só. A linha da outra grafia só é aposentada **depois** que o add-on está instalado aqui, e ele sobe com a grafia do Tutio datado depois dela. Antes disso, não: a remoção chegaria aos outros aparelhos sem nada no lugar e eles perderiam o add-on | `core/sync/apply.rs` `retire_spelling`, `adopt_synced_addon`; `core/sync/mod.rs` `track_pending_addons` |
 
 ### Importação (R-IMP)
 

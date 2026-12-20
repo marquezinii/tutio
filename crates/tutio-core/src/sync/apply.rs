@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{
     ACCOUNT_PREFIX, AddonChanges, AddonRow, LibraryRow, ProfileRow, ProgressRow, SettingRow,
-    WatchedRow, misspelled_live, normalised_addons,
+    WatchedRow, misspelled_live, normal_spelling, normalised_addons,
 };
 use crate::error::Result;
 use crate::store::Store;
@@ -371,12 +371,38 @@ impl Store {
                 None => {}
             }
         }
-        for url in misspelled_live(rows) {
-            if self.stone_at(0, "addon", url)?.is_none() {
-                self.tombstone(0, "addon", url)?;
-            }
+        for spelt in misspelled_live(rows) {
+            self.retire_spelling(spelt, &normal_spelling(spelt))?;
         }
         Ok(changes)
+    }
+
+    /// Retire the row the account holds for an add-on under another spelling (`spelt`), if
+    /// the add-on is installed here under this app's (`url`). Not before: the deletion would
+    /// reach the other devices with nothing to take its place (the add-on's server may be
+    /// down for days), and they would drop the add-on. The add-on itself is sent again, dated
+    /// after the retirement: both spellings are one address once normalised, so read back
+    /// (pulls overlap) the retired row would otherwise remove it, here and everywhere.
+    fn retire_spelling(&self, spelt: &str, url: &str) -> Result<()> {
+        let installed: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM addons WHERE transport_url = ?1)",
+            [url],
+            |r| r.get(0),
+        )?;
+        if !installed {
+            return Ok(());
+        }
+        if self.stone_at(0, "addon", spelt)?.is_none() {
+            self.tombstone(0, "addon", spelt)?;
+        }
+        if let Some(retired_at) = self.stone_at(0, "addon", spelt)? {
+            self.conn.execute(
+                "UPDATE addons SET updated_at = ?2 + 1, dirty = 1
+                 WHERE transport_url = ?1 AND updated_at <= ?2",
+                params![url, retired_at],
+            )?;
+        }
+        Ok(())
     }
 
     /// Apply account settings from the cloud (newest wins). Ties follow the server, as for
@@ -400,13 +426,19 @@ impl Store {
         Ok(n)
     }
 
-    /// After installing an add-on that came from the cloud, adopt its synced flags.
+    /// After installing an add-on that came from the cloud, adopt its synced flags. A row
+    /// that came under another spelling is retired now that the add-on is here to take its
+    /// place (see `retire_spelling`).
     pub fn adopt_synced_addon(&self, row: &AddonRow) -> Result<()> {
+        let url = normal_spelling(&row.transport_url);
         self.conn.execute(
             "UPDATE addons SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0
              WHERE transport_url = ?1",
-            params![row.transport_url, row.position, row.enabled, row.updated_at],
+            params![url, row.position, row.enabled, row.updated_at],
         )?;
+        if url != row.transport_url {
+            self.retire_spelling(&row.transport_url, &url)?;
+        }
         Ok(())
     }
 }
@@ -461,28 +493,6 @@ mod tests {
             ])
             .unwrap();
         assert!(changes.install.is_empty());
-    }
-
-    /// A row synced under another spelling is retired on the server: removing the add-on
-    /// here (under the normal spelling) would otherwise leave it live there, and a new device
-    /// would install it again.
-    #[test]
-    fn an_addon_synced_under_another_spelling_is_retired() {
-        let s = Store::open_in_memory().unwrap();
-        s.apply_addons(&[AddonRow {
-            transport_url: "https://x.example/manifest.json/".into(),
-            position: 0,
-            enabled: true,
-            updated_at: 5,
-            deleted: false,
-        }])
-        .unwrap();
-        let out = s.outbox().unwrap();
-        assert!(
-            out.addons
-                .iter()
-                .any(|r| r.transport_url == "https://x.example/manifest.json/" && r.deleted)
-        );
     }
 
     #[test]
