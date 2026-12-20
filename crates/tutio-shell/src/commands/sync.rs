@@ -128,8 +128,9 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or_default(),
             );
+            // Same as after signing out: no payload, screens just load again.
             if report.pulled > 0 || installed > 0 || switched {
-                let _ = app.emit("sync-changed", report);
+                let _ = app.emit("sync-changed", ());
             }
             if let Some(e) = outcome.push_error {
                 tracing::warn!(error = %e, "sync push failed");

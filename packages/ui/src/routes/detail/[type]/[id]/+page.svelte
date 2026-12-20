@@ -4,7 +4,15 @@
   import { outcome } from "$lib/outcome";
   import { trailerList, type Trailer } from "$lib/trailer";
   import { HOLD_MS, localized, request } from "$lib/localize.svelte";
-  import { FINISHED, hasSeasons, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "$lib/episodes";
+  import {
+    FINISHED,
+    hasSeasons,
+    resumeEpisode,
+    seasonEpisodes,
+    seasonList,
+    seriesEpisodes,
+    sortEpisodes,
+  } from "$lib/episodes";
   import { calm, ui } from "$lib/ui.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -68,9 +76,7 @@
     };
   });
 
-  const seasons = $derived(
-    meta ? [...new Set(meta.videos.map((v) => v.season ?? 0))].sort((a, b) => (a || 999) - (b || 999)) : [],
-  );
+  const seasons = $derived(meta ? seasonList(meta.videos) : []);
   // In episode order: add-ons that list the newest first would make "Watch" start at the end.
   const episodes = $derived(meta ? seasonEpisodes(meta.videos, season) : []);
   // Some add-ons (anime) number no seasons: their videos are episodes, not extras or "S0".
