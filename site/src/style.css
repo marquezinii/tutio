@@ -31,8 +31,12 @@
   --max: 1240px;
   --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, Ubuntu, sans-serif;
   --display: "Outfit", var(--ui);
+  /* Motion: things arriving use --ease-out, things moving across the screen --ease-in-out. */
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   color-scheme: dark;
+  accent-color: var(--snow);
 }
 
 *,
@@ -44,6 +48,14 @@ html {
   background: var(--ink);
   -webkit-text-size-adjust: 100%;
   scroll-behavior: smooth;
+  scrollbar-color: var(--ink-3) var(--ink);
+}
+::selection {
+  background: rgba(245, 245, 245, 0.88);
+  color: var(--ink);
+}
+[hidden] {
+  display: none !important;
 }
 body {
   margin: 0;
@@ -59,6 +71,8 @@ img {
 }
 a {
   color: inherit;
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
 }
 :focus-visible {
   outline: 2px solid var(--snow);
@@ -98,7 +112,8 @@ h3 {
   background: rgba(13, 16, 25, 0.72);
   backdrop-filter: blur(18px) saturate(160%);
   border-bottom: 1px solid transparent;
-  transition: border-color 0.3s;
+  transition: border-color 0.3s ease;
+  view-transition-name: top;
 }
 .top.scrolled {
   border-color: var(--line);
@@ -132,8 +147,8 @@ h3 {
   color: var(--slate-2);
   text-decoration: none;
 }
-.top nav a:hover {
-  color: var(--snow);
+.top nav a {
+  transition: color 0.15s ease;
 }
 
 /* ---- buttons ---- */
@@ -143,7 +158,9 @@ h3 {
   gap: 10px;
   height: 52px;
   padding: 0 26px;
+  border: 0;
   border-radius: 999px;
+  cursor: pointer;
   background: rgba(245, 245, 245, 0.12);
   color: var(--snow);
   font: 650 16px/1 var(--ui);
@@ -153,9 +170,6 @@ h3 {
     background 0.15s,
     transform 0.15s var(--ease);
 }
-.btn:hover {
-  background: rgba(245, 245, 245, 0.2);
-}
 .btn:active {
   transform: scale(0.97);
   transition-duration: 60ms;
@@ -164,8 +178,30 @@ h3 {
   background: var(--snow);
   color: var(--ink);
 }
-.btn.primary:hover {
-  background: #fff;
+@media (hover: hover) and (pointer: fine) {
+  .top nav a:not(.btn):hover,
+  footer a:hover {
+    color: var(--snow);
+  }
+  .btn:hover {
+    background: rgba(245, 245, 245, 0.2);
+  }
+  .btn.primary:hover {
+    background: #fff;
+  }
+}
+/* An Android phone gets its own download first (the page's script sets data-os). */
+[data-os="android"] .cta .dl-droid,
+[data-os="android"] .platform.droid {
+  order: -1;
+}
+[data-os="android"] .btn.dl-droid {
+  background: var(--snow);
+  color: var(--ink);
+}
+[data-os="android"] .btn.dl-win {
+  background: rgba(245, 245, 245, 0.12);
+  color: var(--snow);
 }
 .btn.small {
   height: 40px;
@@ -201,9 +237,12 @@ h3 {
   gap: 12px;
 }
 .meta {
-  margin: 14px 0 0;
-  font-size: 14px;
+  margin: 16px 0 0;
+  font-size: 14.5px;
   color: var(--slate);
+}
+.meta a {
+  color: var(--slate-2);
 }
 
 /* The app window sits in the light of its own picture: a blurred copy of the
@@ -320,6 +359,352 @@ section {
   font-size: 15.5px;
 }
 
+/* ---- automatic mode, acted out ----
+   The one orchestrated moment on the page: add-ons answer (each row arrives when "its"
+   add-on does), the score puts them in order, the best one fails and the next one plays.
+   Rows sit on fixed 72px slots and move with transform only. */
+.autopick {
+  padding: clamp(110px, 13vw, 180px) 0 0;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  column-gap: clamp(32px, 5vw, 80px);
+  align-items: start;
+}
+.autopick h2 {
+  grid-column: 1 / -1;
+  max-width: 16ch;
+  font-size: clamp(40px, 5.2vw, 72px);
+  line-height: 1;
+  letter-spacing: -0.035em;
+}
+.autopick .copy {
+  display: contents;
+}
+.autopick .copy > p {
+  grid-column: 1 / -1;
+  max-width: 54ch;
+  margin: 22px 0 clamp(40px, 5vw, 64px);
+  color: var(--slate-2);
+  font-size: clamp(17px, 1.5vw, 19px);
+}
+.phases {
+  grid-column: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: phase;
+}
+.phases li {
+  position: relative;
+  padding: 18px 0 18px 48px;
+  border-top: 1px solid var(--line);
+  color: var(--slate-2);
+  counter-increment: phase;
+  transition: color 0.3s ease;
+}
+.phases li::before {
+  content: counter(phase);
+  position: absolute;
+  left: 0;
+  top: 16px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(245, 245, 245, 0.18);
+  font: 600 14px/1 var(--display);
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 0.3s ease,
+    color 0.3s ease,
+    box-shadow 0.3s ease;
+}
+.phases li.on {
+  color: var(--snow);
+}
+.phases li.on::before {
+  background: var(--snow);
+  color: var(--ink);
+  box-shadow: none;
+}
+.replay {
+  grid-column: 1;
+  justify-self: start;
+  margin-top: 22px;
+}
+.demo-fig {
+  grid-column: 2;
+  grid-row: 3 / span 2;
+  margin: 0;
+}
+.demo-fig figcaption {
+  margin-top: 16px;
+  font-size: 13.5px;
+  color: var(--slate);
+}
+.demo {
+  position: relative;
+  isolation: isolate;
+  padding: 22px 22px 24px;
+  border-radius: 22px;
+  background: var(--ink-2);
+  box-shadow:
+    0 0 0 1px rgba(245, 245, 245, 0.07),
+    0 40px 80px -36px rgba(0, 0, 0, 0.85);
+}
+/* When a source plays, the picture's light reaches the room: the same glow the screenshots have. */
+.demo::before {
+  content: "";
+  position: absolute;
+  inset: 8% 6% -4%;
+  z-index: -1;
+  background: var(--glow) center / cover;
+  filter: blur(56px) saturate(150%);
+  border-radius: 40px;
+  opacity: 0;
+  transition: opacity 1.4s var(--ease-out);
+}
+.demo.lit::before {
+  opacity: 0.5;
+}
+.demo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.demo-head b {
+  font: 600 17px/1.3 var(--display);
+}
+.demo-head span {
+  min-width: 34px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--ink-3);
+  font: 600 13.5px/1.3 var(--ui);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.demo-pref {
+  margin: 4px 0 18px;
+  font-size: 14px;
+  color: var(--slate);
+}
+.srcs {
+  position: relative;
+  height: calc(var(--rows) * 72px - 8px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.src {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 64px;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px 0 8px;
+  border-radius: 13px;
+  background: var(--ink-3);
+  transform: translateY(calc(var(--slot) * 72px));
+  transition:
+    transform 0.75s var(--ease-in-out),
+    opacity 0.4s var(--ease-out),
+    background-color 0.3s ease,
+    color 0.3s ease;
+}
+.armed:not(.ranked) .src {
+  transition:
+    transform 0.45s var(--ease-out),
+    opacity 0.45s var(--ease-out);
+}
+.armed .src:not(.in) {
+  opacity: 0;
+  transform: translateY(calc(var(--slot) * 72px + 12px));
+}
+.src .q {
+  display: grid;
+  place-items: center;
+  height: 44px;
+  border-radius: 9px;
+  background: rgba(245, 245, 245, 0.06);
+  font: 650 15px/1 var(--display);
+  letter-spacing: -0.01em;
+  transition: background-color 0.3s ease;
+}
+.src .what {
+  min-width: 0;
+}
+.src .what b,
+.src .what small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.src .what b {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.src .what small {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--slate);
+  transition: color 0.3s ease;
+}
+.src .what small span + span {
+  margin-left: 12px;
+}
+.ranked .src.cam .what b {
+  color: var(--slate);
+}
+.src .status {
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.src .status > span {
+  display: none;
+  align-items: center;
+  gap: 8px;
+}
+.src[data-state="trying"] .s-trying,
+.src[data-state="failed"] .s-failed,
+.src[data-state="playing"] .s-playing {
+  display: inline-flex;
+}
+.s-trying {
+  color: var(--slate-2);
+}
+.s-trying i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(245, 245, 245, 0.2);
+  border-top-color: var(--snow);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.s-failed {
+  color: var(--slate);
+}
+.src[data-state="failed"] {
+  opacity: 0.5;
+}
+.src[data-state="failed"] .what b {
+  text-decoration: line-through;
+  text-decoration-color: rgba(245, 245, 245, 0.45);
+}
+.src[data-state="playing"] {
+  background: var(--snow);
+  color: var(--ink);
+}
+.src[data-state="playing"] .q {
+  background: rgba(13, 16, 25, 0.08);
+}
+.src[data-state="playing"] .what small {
+  color: #4a5162;
+}
+.src[data-state="playing"] .status > span {
+  color: inherit;
+}
+.s-playing svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---- getting started ---- */
+.start {
+  padding: clamp(96px, 12vw, 160px) 0 0;
+}
+.steps {
+  list-style: none;
+  margin: 40px 0 0;
+  padding: 0;
+}
+.steps > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 16px 40px;
+  padding: 30px 0 34px;
+  border-top: 1px solid var(--line);
+}
+.steps h3 {
+  font-size: clamp(22px, 2.2vw, 28px);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.steps .n {
+  display: block;
+  margin-bottom: 14px;
+  font: 600 clamp(30px, 3vw, 40px)/1 var(--display);
+  letter-spacing: -0.03em;
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+}
+.steps .body > p {
+  margin: 0;
+  max-width: 58ch;
+  color: var(--slate-2);
+}
+.platforms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 16px;
+  margin-top: 24px;
+}
+.platform {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  padding: 22px;
+  border-radius: 18px;
+  background: var(--ink-2);
+}
+.pname {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.pname svg {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  color: var(--slate-2);
+}
+.pname b {
+  display: block;
+  font: 600 19px/1.2 var(--display);
+}
+.pname small {
+  display: block;
+  font-size: 14px;
+  color: var(--slate);
+}
+.platform .btn {
+  justify-self: start;
+}
+.platform p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--slate);
+}
+.next {
+  margin: 0;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+  color: var(--slate);
+}
+
 /* ---- privacy ---- */
 .privacy {
   margin-top: clamp(96px, 12vw, 160px);
@@ -364,19 +749,57 @@ section {
   display: none;
 }
 .faq summary::after {
-  content: "+";
+  content: "";
   flex: none;
-  color: var(--slate);
-  font: 400 24px/1 var(--ui);
-  transition: transform 0.25s var(--ease);
+  align-self: center;
+  width: 14px;
+  height: 14px;
+  background: var(--slate);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M7 1v12M1 7h12' stroke='black' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition:
+    transform 0.25s var(--ease-out),
+    background-color 0.15s ease;
 }
 .faq details[open] summary::after {
   transform: rotate(45deg);
+  background: var(--snow);
 }
-.faq details p {
-  margin: -6px 0 22px;
+.faq .answer {
+  padding: 0 0 22px;
+}
+.faq .answer p {
+  margin: 0;
   max-width: 62ch;
   color: var(--slate-2);
+}
+.faq .answer a {
+  color: var(--snow);
+}
+/* Answers open and close with their height where the browser can animate to "auto";
+   elsewhere they appear at once, as before. */
+@supports (interpolate-size: allow-keywords) {
+  @media (prefers-reduced-motion: no-preference) {
+    .faq {
+      interpolate-size: allow-keywords;
+    }
+    .faq details::details-content {
+      block-size: 0;
+      overflow-y: clip;
+      transition:
+        block-size 0.32s var(--ease-out),
+        content-visibility 0.32s allow-discrete;
+    }
+    .faq details[open]::details-content {
+      block-size: auto;
+    }
+    .faq .answer {
+      opacity: 0;
+      transition: opacity 0.24s ease;
+    }
+    .faq details[open] .answer {
+      opacity: 1;
+    }
+  }
 }
 
 /* ---- closing ---- */
@@ -417,9 +840,6 @@ footer a {
   color: var(--slate-2);
   text-decoration: none;
 }
-footer a:hover {
-  color: var(--snow);
-}
 
 /* ---- legal pages ---- */
 .legal {
@@ -454,26 +874,76 @@ footer a:hover {
   color: var(--snow);
 }
 
+.lost .updated + .updated {
+  margin-top: -24px;
+}
+
 @media (max-width: 860px) {
-  .top nav a:not(.btn) {
+  .top nav {
+    gap: 18px;
+  }
+  .top nav .section-link {
     display: none;
   }
   .feature,
   .feature:nth-child(even),
   .privacy,
-  .faq {
+  .faq,
+  .autopick,
+  .steps > li {
     grid-template-columns: 1fr;
   }
   .feature:nth-child(even) .copy {
     order: 0;
   }
+  .demo-fig {
+    grid-column: 1;
+    grid-row: auto;
+    margin-top: 32px;
+  }
 }
+@media (max-width: 480px) {
+  .demo {
+    padding: 18px 14px 18px;
+    border-radius: 18px;
+  }
+  .src {
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+    gap: 10px;
+    padding-right: 12px;
+  }
+  .src .status {
+    font-size: 12.5px;
+  }
+}
+
+/* Moving between pages (Portuguese and English, the policies) crossfades; the header stays put. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.22s;
+}
+
+/* Less motion means no movement, not no feedback: colours and fades stay, transforms go. */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  * {
-    transition-duration: 1ms !important;
+  .btn:active,
+  .faq details[open] summary::after {
+    transform: none;
+  }
+  .src {
+    transition:
+      background-color 0.3s ease,
+      color 0.3s ease;
+  }
+  .s-trying i {
+    animation: none;
   }
 }
 @media (prefers-reduced-transparency: reduce) {
