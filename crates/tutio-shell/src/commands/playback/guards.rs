@@ -26,6 +26,9 @@ pub(super) fn allowed_property(name: &str) -> bool {
             | "brightness"
             | "sub-margin-y"
             | "time-pos"
+            // Sync, in seconds (packages/ui/src/lib/player/delay.ts). Android has no audio delay.
+            | "sub-delay"
+            | "audio-delay"
     )
 }
 
@@ -52,6 +55,8 @@ mod tests {
         assert!(!allowed_command(&["seek", "NaN", "absolute"]));
         assert!(!allowed_command(&["seek", "10", "exact; run x"]));
         assert!(allowed_property("volume"));
+        assert!(allowed_property("sub-delay"));
+        assert!(allowed_property("audio-delay"));
         assert!(!allowed_property("scripts"));
         assert!(!allowed_property("input-ipc-server"));
     }

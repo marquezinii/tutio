@@ -65,6 +65,11 @@ pub fn set(name: &str, value: &str) -> Option<Call> {
         // follows the swipe gesture (-1 = system setting).
         "fullscreen" => call("fullscreen", json!({ "on": yes(value) })),
         "brightness" => call("brightness", json!({ "value": value.parse::<f64>().ok()? })),
+        // Subtitles later (positive) or earlier, in seconds: the plugin shifts its text
+        // renderer. Before the `sub-` style arm below, which would swallow it. `audio-delay`
+        // has no equivalent (Media3 keeps time by the audio) and falls through to `None`: the
+        // page doesn't offer it on Android.
+        "sub-delay" => call("subDelay", json!({ "seconds": value.parse::<f64>().ok()? })),
         "alang" => call("languages", json!({ "audio": value })),
         "slang" => call("languages", json!({ "subs": value })),
         _ if name.starts_with("sub-") => sub_style(name, value),
@@ -150,6 +155,16 @@ pub fn read(state: &Value, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtitle_delay_reaches_the_plugin_and_audio_delay_does_not() {
+        assert_eq!(
+            set("sub-delay", "-1.5"),
+            call("subDelay", json!({ "seconds": -1.5 }))
+        );
+        assert_eq!(set("sub-delay", "soon"), None);
+        assert_eq!(set("audio-delay", "0.2"), None);
+    }
 
     #[test]
     fn seek_absolute() {

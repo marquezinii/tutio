@@ -121,6 +121,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   // Subtitle look, merged from the page's partial updates (mpv property names translated in Rust).
   private val subStyle = JSONObject()
+  // Subtitle delay (the page's sync control): shifts the text renderer, see SubtitleShift.kt.
+  private val subShift = SubtitleShift()
 
   // A frame was drawn (or data is ready) for the current file. Until then the position is
   // only where playback was asked to start: reporting it would tell the page the picture
@@ -421,9 +423,11 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
     // Platform decoders first; the bundled ffmpeg only for audio the phone can't decode
     // (AC3/EAC3/DTS/TrueHD on most phones).
-    val renderers = DefaultRenderersFactory(activity)
-      .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-      .setEnableDecoderFallback(true)
+    val renderers = subShift.wrap(
+      DefaultRenderersFactory(activity)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        .setEnableDecoderFallback(true),
+    )
     val p = ExoPlayer.Builder(activity, renderers)
       .setAudioAttributes(
         AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
@@ -666,6 +670,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       started = false
       ended = false
       lastDuration = -1.0
+      // Each file has its own timing: a delay set for the last one means nothing here.
+      subShift.us = 0L
       main.removeCallbacks(rebuild)
       val start = args.optDouble("start", 0.0).let { if (it.isNaN()) 0.0 else it }
       showHost(true)
@@ -769,6 +775,13 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   @Command
   fun speed(invoke: Invoke) {
     player?.setPlaybackSpeed(invoke.getArgs().optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 4f))
+    invoke.resolve()
+  }
+
+  /** Subtitles later (positive seconds) or earlier. Lines inside the video too, not only files. */
+  @Command
+  fun subDelay(invoke: Invoke) {
+    subShift.us = MediaRules.delayUs(invoke.getArgs().optDouble("seconds", 0.0))
     invoke.resolve()
   }
 

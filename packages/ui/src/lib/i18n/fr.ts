@@ -589,4 +589,15 @@ export default {
   "settings.notSaved": "Impossible d’enregistrer ce changement. Réessayez dans un instant.",
   "settings.languageFailed": "Impossible de changer de langue. Réessayez dans un instant.",
   "player.changeFailed": "Le lecteur n’a pas pris en compte la commande. Réessayez.",
+  // Player: subtitle and audio delay (sync).
+  "player.delaySubs": "Synchro des sous-titres",
+  "player.delayAudio": "Synchro du son",
+  "player.delaySubsEarlier": "Afficher les sous-titres plus tôt",
+  "player.delaySubsLater": "Afficher les sous-titres plus tard",
+  "player.delayAudioEarlier": "Jouer le son plus tôt",
+  "player.delayAudioLater": "Jouer le son plus tard",
+  "player.delayReset": "Réinitialiser",
+  "player.delaySubsValue": "Sous-titres {value}",
+  "player.delayAudioValue": "Son {value}",
+  "player.delayShortcutDo": "Sous-titres plus tôt ou plus tard (0,1 s)",
 } satisfies Messages;

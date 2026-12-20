@@ -878,6 +878,7 @@
       <dt>M</dt><dd>{t("shortcut.muteDo")}</dd>
       <dt>C</dt><dd>{t("shortcut.subsDo")}</dd>
       <dt>&lt; / &gt;</dt><dd>{t("shortcut.speedDo")}</dd>
+      <dt>Z / X</dt><dd>{t("player.delayShortcutDo")}</dd>
       <dt>Shift + N</dt><dd>{t("shortcut.nextDo")}</dd>
       <dt>{t("shortcut.full")}</dt><dd>{t("shortcut.fullDo")}</dd>
       <dt>Esc</dt><dd>{t("shortcut.escDo")}</dd>

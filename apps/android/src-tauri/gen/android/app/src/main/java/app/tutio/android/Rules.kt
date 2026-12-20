@@ -42,6 +42,13 @@ internal object MediaRules {
     }
   }
 
+  /** The furthest the subtitle delay goes either way; the page stops at 30 s already. */
+  const val MAX_DELAY_SECONDS = 60.0
+
+  /** The page's subtitle delay in seconds as the text renderer's shift in µs; nonsense is 0. */
+  fun delayUs(seconds: Double): Long =
+    if (seconds.isFinite()) Math.round(seconds.coerceIn(-MAX_DELAY_SECONDS, MAX_DELAY_SECONDS) * 1_000_000) else 0L
+
   /** The page's comma-separated language list, in order, blanks dropped. */
   fun languageList(s: String): Array<String> =
     s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray()

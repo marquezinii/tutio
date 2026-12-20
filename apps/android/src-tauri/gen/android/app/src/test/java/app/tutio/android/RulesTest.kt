@@ -61,6 +61,17 @@ class RulesTest {
   private val min = 60 * 1000L
 
   @Test
+  fun the_subtitle_delay_becomes_microseconds_within_a_minute() {
+    assertEquals(300_000L, MediaRules.delayUs(0.3))
+    assertEquals(-1_200_000L, MediaRules.delayUs(-1.2))
+    assertEquals(0L, MediaRules.delayUs(0.0))
+    assertEquals(60_000_000L, MediaRules.delayUs(1e9))
+    assertEquals(-60_000_000L, MediaRules.delayUs(-1e9))
+    assertEquals(0L, MediaRules.delayUs(Double.NaN))
+    assertEquals(0L, MediaRules.delayUs(Double.POSITIVE_INFINITY))
+  }
+
+  @Test
   fun a_hold_lasts_at_most_half_an_hour_and_the_later_end_counts() {
     assertEquals(5 * min, UpdateRules.left(5 * min))
     assertEquals(30 * min, UpdateRules.left(30 * min))

@@ -43,13 +43,21 @@ describe("player keys", () => {
     expect(playerKeyAction(key("<"), ctx)).toEqual({ kind: "speed", by: -1 });
   });
 
+  it("z_and_x_shift_the_subtitles", () => {
+    expect(playerKeyAction(key("z"), ctx)).toEqual({ kind: "subDelay", by: -1 });
+    expect(playerKeyAction(key("X", { shiftKey: true }), ctx)).toEqual({ kind: "subDelay", by: 1 });
+    // A menu owns the keyboard (its own buttons change the delay there).
+    expect(playerKeyAction(key("x"), { ...ctx, menuOpen: true })).toBeNull();
+    expect(playerKeyAction(key("z", { ctrlKey: true }), ctx)).toBeNull();
+  });
+
   it("next_fullscreen_and_escape", () => {
     expect(playerKeyAction(key("N", { shiftKey: true }), ctx)).toEqual({ kind: "nextEpisode" });
     expect(playerKeyAction(key("n"), ctx)).toBeNull();
     expect(playerKeyAction(key("f"), ctx)).toEqual({ kind: "fullscreen" });
     expect(playerKeyAction(key("Escape"), { ...ctx, menuOpen: true })).toEqual({ kind: "closeMenu" });
     // The rest of the player's shortcuts are off while a menu is open.
-    for (const k of ["3", " ", "m", "f", "k", "c", "ArrowUp"]) {
+    for (const k of ["3", " ", "m", "f", "k", "c", "z", "ArrowUp"]) {
       expect(playerKeyAction(key(k), { ...ctx, menuOpen: true })).toBeNull();
     }
     expect(playerKeyAction(key("Escape"), { ...ctx, fullscreen: true })).toEqual({ kind: "fullscreen" });

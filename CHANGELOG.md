@@ -91,6 +91,9 @@ release is published; each GitHub release also lists every commit.
   hides your current episode.
 - A connection that drops mid-film tries another source from where it stopped instead of
   ending the title or skipping to the next episode.
+- Subtitles out of step with the picture? The audio and subtitles panel now shifts them earlier
+  or later in tenths of a second (Z and X on a keyboard), and on Windows the sound too. The
+  setting is for the file playing: another source starts back in sync.
 - Resuming a title can no longer leave a black screen with no other source tried.
 - The next episode starts where you left it if you had started it before.
 - Live channels no longer fill Continue watching; "Clear" now clears all of it.
