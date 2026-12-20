@@ -42,6 +42,11 @@ Data de início da rodada: _____ · Data das perguntas (início + 14 dias): ____
 
 Não precisa relatar cada tarefa. Só escreva se algo travar, demorar ou confundir.
 
+**Para o Felipe (não mandar):** o momento que decide se a pessoa fica é o **primeiro Assistir tocar
+na primeira sessão** ([jornada J-1](jornadas-regras-estados.md#j-1-primeira-abertura-do-configurador-até-o-primeiro-vídeo)).
+Na conversa do 14º dia, pergunte também: "Na primeira vez que você apertou Assistir, tocou? Se não,
+o que você fez?". Anote a resposta na coluna "O que quebrou". Nada disso é medido no app.
+
 ## 3. Perguntas (mandar no 14º dia)
 
 1. Você ainda está usando o Tutio? Se parou, quando e por quê?

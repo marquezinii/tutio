@@ -95,6 +95,12 @@ Phase 4 (`plans/2026-12-19-fase-4-produto-validacao.md`) validates demand before
 tasks 1-6 are done (approved 2026-12-19 with the defaults D-1..D-7); the maintainer's outside
 actions and the 2027-01-31 close-out (task 7) remain.
 
+How the product behaves (journeys J-, business rules R-<area>-, state machines E-, each pointing
+at the code that enforces it): `docs/product/jornadas-regras-estados.md`; update a rule there in
+the same commit that changes it. Vocabulary: `GLOSSARY.md` (one word per concept; "source", never
+"link" or "stream", for a way to play). Hard-to-reverse decisions: `docs/adr/`. That round's
+design: `docs/superpowers/specs/2026-12-20-jornadas-regras-estados-design.md`.
+
 ## Android
 
 - Toolchain is in `C:\Tools` (read its README's Android note). Run Gradle/Tauri/Java from
