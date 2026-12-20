@@ -62,7 +62,7 @@
   <p class="lead muted">{t("import.lead")}</p>
 
   <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
-  <div class="sources" role="group" aria-label={t("import.source")}>
+  <div class="origins" role="group" aria-label={t("import.source")}>
     <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
       <span class="src-name">Nuvio</span>
       <span class="src-note">
@@ -168,13 +168,13 @@
     max-width: 62ch;
     font-size: 15px;
   }
-  .sources {
+  .origins {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 12px;
     margin-bottom: 14px;
   }
-  .sources button {
+  .origins button {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -188,10 +188,10 @@
       background var(--t-fast),
       box-shadow var(--t-fast);
   }
-  .sources button:hover {
+  .origins button:hover {
     background: var(--ink-3);
   }
-  .sources button.active {
+  .origins button.active {
     background: var(--ink-3);
     box-shadow: inset 0 0 0 2px var(--snow);
   }
