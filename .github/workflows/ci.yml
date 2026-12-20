@@ -69,6 +69,7 @@ jobs:
               # The updater key, checked against its pin by verify-minisign.test.mjs, and what
               # keeps Windows updates silent (desktop-updater-config.test.mjs).
               - apps/desktop/src-tauri/tauri.conf.json
+              - apps/desktop/src-tauri/installer/**
               # What THIRD_PARTY_NOTICES.md is generated from.
               - THIRD_PARTY_NOTICES.md
               - Cargo.lock

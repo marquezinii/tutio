@@ -33,6 +33,14 @@ pub fn is_no_space(e: &anyhow::Error) -> bool {
         })
 }
 
+/// How the file came: in one go, or partly from what an earlier download left (a bad file is
+/// then more likely a damaged leftover, a power cut say, than a broken release).
+#[derive(Debug, PartialEq)]
+pub enum Fetched {
+    Whole,
+    Resumed,
+}
+
 /// Downloads `url` to `dest` (written as `<dest>.part`, renamed once whole), continuing a
 /// part left for the same `tag`. `room(total, still_to_come)` says whether the disk can take
 /// it; `progress` gets `(downloaded, total)`.
@@ -43,7 +51,7 @@ pub async fn fetch(
     tag: &str,
     room: impl Fn(u64, u64) -> bool,
     mut progress: impl FnMut(u64, Option<u64>),
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Fetched> {
     if let Some(dir) = dest.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
@@ -56,19 +64,21 @@ pub async fn fetch(
         tokio::fs::remove_file(&part).await.ok();
         tokio::fs::write(&tag_file, tag.trim()).await?;
     }
-    let result = fetch_part(client, url, &part, &room, &mut progress).await;
-    if let Err(e) = &result {
-        // A full disk needs the space more than the half download; anything else keeps it
-        // for the next look.
-        if is_no_space(e) {
-            tokio::fs::remove_file(&part).await.ok();
-            tokio::fs::remove_file(&tag_file).await.ok();
+    let fetched = match fetch_part(client, url, &part, &room, &mut progress).await {
+        Ok(fetched) => fetched,
+        Err(e) => {
+            // A full disk needs the space more than the half download; anything else keeps
+            // it for the next look.
+            if is_no_space(&e) {
+                tokio::fs::remove_file(&part).await.ok();
+                tokio::fs::remove_file(&tag_file).await.ok();
+            }
+            return Err(e);
         }
-        return result;
-    }
+    };
     tokio::fs::rename(&part, dest).await?;
     tokio::fs::remove_file(&tag_file).await.ok();
-    Ok(())
+    Ok(fetched)
 }
 
 async fn fetch_part(
@@ -77,17 +87,22 @@ async fn fetch_part(
     part: &Path,
     room: &impl Fn(u64, u64) -> bool,
     progress: &mut impl FnMut(u64, Option<u64>),
-) -> anyhow::Result<()> {
-    let have = tokio::fs::metadata(part)
+) -> anyhow::Result<Fetched> {
+    let mut have = tokio::fs::metadata(part)
         .await
         .map(|m| m.len())
         .unwrap_or(0);
-    let resp = request(client, url, have).await?;
+    let mut resp = request(client, url, have).await?;
     if have > 0 && resp.status() == StatusCode::RANGE_NOT_SATISFIABLE {
         // Nothing after what is there: Tutio stopped between the last byte and the rename.
-        // If it is not the whole file after all, the signature check says so.
-        progress(have, Some(have));
-        return Ok(());
+        // The signature check then says whether it is whole. Of another size than the file
+        // (`bytes */<size>`), it can't be: start over.
+        if unsatisfied_size(&resp) == Some(have) {
+            progress(have, Some(have));
+            return Ok(Fetched::Resumed);
+        }
+        have = 0;
+        resp = request(client, url, 0).await?;
     }
     let resp = resp.error_for_status()?;
     let resumed = have > 0 && resp.status() == StatusCode::PARTIAL_CONTENT;
@@ -136,7 +151,17 @@ async fn fetch_part(
     // On disk before it is renamed and staged: a power cut must not leave a short package
     // where a whole one is expected.
     file.sync_all().await?;
-    Ok(())
+    Ok(if resumed {
+        Fetched::Resumed
+    } else {
+        Fetched::Whole
+    })
+}
+
+/// A 416's `Content-Range: bytes */<size>`: how big the file really is.
+fn unsatisfied_size(resp: &reqwest::Response) -> Option<u64> {
+    let value = resp.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+    value.strip_prefix("bytes */")?.trim().parse().ok()
 }
 
 async fn request(
@@ -353,6 +378,85 @@ mod tests {
         )
         .await
         .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"0123");
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[tokio::test]
+    async fn a_leftover_of_another_size_starts_over() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header_exists("range"))
+            .respond_with(ResponseTemplate::new(416).insert_header("content-range", "bytes */4"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"0123".to_vec()))
+            .mount(&server)
+            .await;
+        let d = dir("bigger");
+        let dest = d.join("tutio-1.2.2026.pkg");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(dest.with_extension("part"), b"0123456").unwrap();
+        std::fs::write(dest.with_extension("part.sig"), "sig-a").unwrap();
+        let got = fetch(
+            &client(),
+            &server.uri(),
+            &dest,
+            "sig-a",
+            |_, _| true,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(got, Fetched::Whole);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"0123");
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[tokio::test]
+    async fn how_the_file_came_is_told() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("range", "bytes=2-"))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header("content-range", "bytes 2-3/4")
+                    .set_body_bytes(b"23".to_vec()),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"0123".to_vec()))
+            .mount(&server)
+            .await;
+        let d = dir("how");
+        let dest = d.join("tutio-1.2.2026.pkg");
+        let whole = fetch(
+            &client(),
+            &server.uri(),
+            &dest,
+            "sig-a",
+            |_, _| true,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(whole, Fetched::Whole);
+        std::fs::remove_file(&dest).unwrap();
+        std::fs::write(dest.with_extension("part"), b"01").unwrap();
+        std::fs::write(dest.with_extension("part.sig"), "sig-a").unwrap();
+        let resumed = fetch(
+            &client(),
+            &server.uri(),
+            &dest,
+            "sig-a",
+            |_, _| true,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(resumed, Fetched::Resumed);
         assert_eq!(std::fs::read(&dest).unwrap(), b"0123");
         std::fs::remove_dir_all(d).ok();
     }

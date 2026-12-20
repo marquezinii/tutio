@@ -201,7 +201,7 @@ export default {
   "settings.updateNeedsDevice": "Version {version} lässt sich auf diesem Telefon nicht installieren: Android meldet, dass sie nicht kompatibel ist.",
   "settings.updateDevice": "Die neue Version ist nicht für das Android dieses Telefons gemacht und wurde beiseitegelegt.",
   "settings.updateNoRoom": "Auf dem Telefon ist kein Platz für die neue Version. Gib etwa 100 MB frei, dann lädt Tutio sie erneut herunter.",
-  "settings.updateNoRoomDesktop": "Auf dem Laufwerk ist nicht genug Platz für die neue Version. Mach etwa 400 MB frei, dann lädt Tutio sie von selbst.",
+  "settings.updateNoRoomDesktop": "Auf dem Laufwerk ist nicht genug Platz für die neue Version. Mach etwa 250 MB frei, dann lädt Tutio sie von selbst.",
   "settings.updateDownloadFailed": "Die neue Version ließ sich nicht herunterladen. Tutio versucht es von selbst erneut.",
   "settings.updateBusy": "Tutio lädt das Update noch herunter. Versuche es gleich noch einmal.",
   "settings.updateInstall": "Jetzt installieren",

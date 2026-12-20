@@ -5,16 +5,20 @@
 ; lib\libmpv-2.dll open (a virus scan, a backup tool) left the new Tutio.exe beside the old
 ; library, and the update counted as done. Checked on 2026-12-19 with tauri-cli 2.13.
 ;
-; So, before anything is copied: wait (up to 30 s) until every file in lib\ can be written. If
-; one stays locked, stop the update there, with nothing changed: Tutio still starts as the old
-; version, sees the update didn't go through, and tries again the next time it closes.
-; Tutio.exe itself is left to the installer's own check, which closes a running Tutio.
+; So, before anything is copied:
+; 1. A Tutio still running from this folder is closed first, as the installer's own check does
+;    right after this hook (a Tutio that played a video holds lib\libmpv-2.dll itself).
+; 2. Then wait (up to 30 s) until every file in lib\ can be written. If one stays locked, stop
+;    the update there, with nothing changed: Tutio still starts as the old version, sees the
+;    update didn't go through, and tries again later. When the person asked for it ("Restart
+;    and update", `/R`), the old Tutio opens again instead of nothing.
 
 !include LogicLib.nsh
 
 !macro NSIS_HOOK_PREINSTALL
   ${If} $UpdateMode = 1
   ${AndIf} ${FileExists} "$INSTDIR\lib\*.*"
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
     Push $R0 ; find handle
     Push $R1 ; file name
     Push $R2 ; file handle
@@ -29,6 +33,8 @@
         ${If} $R1 != "."
         ${AndIf} $R1 != ".."
         ${AndIfNot} ${FileExists} "$INSTDIR\lib\$R1\*.*"
+          ; The installer overwrites read-only files anyway; only another program's lock counts.
+          SetFileAttributes "$INSTDIR\lib\$R1" NORMAL
           ClearErrors
           ; Opened for writing and closed at once: nothing is written.
           FileOpen $R2 "$INSTDIR\lib\$R1" a
@@ -48,6 +54,11 @@
       ${If} $R3 > 0
         IntOp $R4 $R4 + 1
         ${If} $R4 >= 60
+          ClearErrors
+          ${GetOptions} $CMDLINE "/R" $R1
+          ${IfNot} ${Errors}
+            nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+          ${EndIf}
           Pop $R4
           Pop $R3
           Pop $R2

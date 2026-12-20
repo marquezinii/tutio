@@ -201,7 +201,7 @@ export default {
   "settings.updateNeedsDevice": "A versão {version} não pode ser instalada neste aparelho: o Android diz que ela não é compatível.",
   "settings.updateDevice": "A versão nova não é feita para o Android deste aparelho, então foi deixada de lado.",
   "settings.updateNoRoom": "Falta espaço no aparelho para a versão nova. Libere uns 100 MB e o Tutio baixa de novo.",
-  "settings.updateNoRoomDesktop": "Não há espaço livre suficiente no disco para a versão nova. Libere uns 400 MB e o Tutio baixa ela sozinho.",
+  "settings.updateNoRoomDesktop": "Não há espaço livre suficiente no disco para a versão nova. Libere uns 250 MB e o Tutio baixa ela sozinho.",
   "settings.updateDownloadFailed": "Não deu para baixar a versão nova. O Tutio tenta de novo sozinho.",
   "settings.updateBusy": "O Tutio ainda está baixando a atualização. Tente de novo daqui a pouco.",
   "settings.updateInstall": "Instalar agora",

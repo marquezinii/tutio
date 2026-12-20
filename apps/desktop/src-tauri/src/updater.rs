@@ -53,9 +53,9 @@ const REJECTED_FILE: &str = "rejected.json";
 /// Downloads of one release that failed the signature check before Tutio stops fetching it by
 /// itself (40 MB at every retry otherwise).
 const MAX_BAD_DOWNLOADS: u32 = 2;
-/// Free space kept beyond the package: the installer's copy of it in %TEMP% and the installed
-/// files it replaces.
-const SPACE_MARGIN: u64 = 256 * 1024 * 1024;
+/// Free space kept on a disk beyond what the update puts there (the installer unpacks and
+/// replaces the installed files; Windows needs room too).
+const SPACE_MARGIN: u64 = 128 * 1024 * 1024;
 
 /// Quiet installs of one version that didn't go through before Tutio stops starting the
 /// installer by itself at every close (an antivirus or a locked file that keeps it failing).
@@ -277,11 +277,9 @@ impl DesktopUpdater {
             );
         }
         tokio::fs::create_dir_all(dir).await?;
-        let temp = std::env::temp_dir();
-        let cache = dir.to_path_buf();
-        let room = move |total: u64, left: u64| {
-            has_room(free_space(&cache), left, total) && has_room(free_space(&temp), left, total)
-        };
+        let cache = disk(dir);
+        let temp = disk(&std::env::temp_dir());
+        let room = move |total: u64, left: u64| has_room(&cache, &temp, left, total);
         let got = download::fetch(
             self.client(app)?,
             update.download_url.as_str(),
@@ -291,15 +289,20 @@ impl DesktopUpdater {
             progress,
         )
         .await;
-        if let Err(e) = got {
-            if download::is_no_space(&e) {
-                anyhow::bail!("update_space: {e:#}");
-            }
-            return Err(e.context("update_download"));
-        }
+        let fetched = match got {
+            Ok(fetched) => fetched,
+            Err(e) if download::is_no_space(&e) => anyhow::bail!("update_space: {e:#}"),
+            Err(e) => return Err(e.context("update_download")),
+        };
         let bytes = tokio::fs::read(file).await.context("update_download")?;
         if let Err(e) = update.verify(&bytes) {
             tokio::fs::remove_file(file).await.ok();
+            // Partly from a leftover: more likely damaged here (a power cut) than a broken
+            // release. Not counted against the release; the next look downloads it whole.
+            if fetched == download::Fetched::Resumed {
+                tracing::warn!(version = %update.version, error = %e, "resumed update package failed its signature check");
+                anyhow::bail!("update_download: resumed package failed its check: {e}");
+            }
             let count = rejected
                 .filter(|r| r.signature == update.signature)
                 .map_or(0, |r| r.count)
@@ -411,6 +414,15 @@ impl Updater for DesktopUpdater {
     /// "Restart and update" in Settings: save and let go of everything, then install and reopen.
     fn apply<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
+            // An installer started moments ago (Tutio closed and reopened at once) may still be
+            // at work: a second one on top of it would race it.
+            if let Some(package) = self.staged()
+                && read_attempt(app).is_some_and(|a| {
+                    a.version == package.update.version && started_recently(&a, now())
+                })
+            {
+                anyhow::bail!("update_installing");
+            }
             tutio_shell::wind_down(app).await;
             self.install(app, true)?;
             // Windows never gets here (the installer took over); elsewhere the new files are
@@ -423,10 +435,7 @@ impl Updater for DesktopUpdater {
         let Some(package) = self.staged() else {
             return;
         };
-        let attempt = updates_dir(app)
-            .ok()
-            .and_then(|dir| std::fs::read(dir.join(ATTEMPT_FILE)).ok())
-            .and_then(|b| serde_json::from_slice::<Attempt>(&b).ok());
+        let attempt = read_attempt(app);
         if !installs_on_exit(attempt.as_ref(), &package.update.version, now()) {
             tracing::info!(version = %package.update.version, "not installing the update by itself this time");
             return;
@@ -443,6 +452,12 @@ fn updates_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
     Ok(app.path().app_cache_dir()?.join("updates"))
 }
 
+/// The note of the last install started (synchronous: also read as the process ends).
+fn read_attempt(app: &AppHandle) -> Option<Attempt> {
+    let bytes = std::fs::read(updates_dir(app).ok()?.join(ATTEMPT_FILE)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// A video is open (playing or paused) or a torrent feeds it.
 async fn watching(app: &AppHandle) -> bool {
     let Some(state) = app.try_state::<tutio_shell::state::AppState>() else {
@@ -455,9 +470,14 @@ async fn watching(app: &AppHandle) -> bool {
     let Some(player) = player else {
         return false;
     };
+    // libmpv answers synchronously: on a blocking thread, so a busy player only delays this
+    // look, never one of the runtime's workers.
+    let asked = tokio::task::spawn_blocking(move || {
+        tauri::async_runtime::block_on(player.get("idle-active"))
+    });
     matches!(
-        tokio::time::timeout(Duration::from_secs(2), player.get("idle-active")).await,
-        Ok(Ok(Some(idle))) if idle == "no"
+        tokio::time::timeout(Duration::from_secs(2), asked).await,
+        Ok(Ok(Ok(Some(idle)))) if idle == "no"
     )
 }
 
@@ -509,7 +529,7 @@ fn last_install(attempt: &Attempt, current: &str, now: i64) -> LastInstall {
 }
 
 fn started_recently(attempt: &Attempt, now: i64) -> bool {
-    (0..INSTALL_GRACE_SECS).contains(&(now - attempt.at))
+    (0..INSTALL_GRACE_SECS).contains(&now.saturating_sub(attempt.at))
 }
 
 /// Whether a held feed answer from `since` still stands for a background look at `now`.
@@ -522,10 +542,53 @@ fn set_aside(rejected: Option<&Rejected>, signature: &str) -> bool {
     rejected.is_some_and(|r| r.signature == signature && r.count >= MAX_BAD_DOWNLOADS)
 }
 
-/// Whether a disk with `free` bytes (`None`: unknown) can take `left` more bytes of a
-/// `total`-byte package, and then the installer's copy of it and the install.
-fn has_room(free: Option<u64>, left: u64, total: u64) -> bool {
-    free.is_none_or(|free| free >= left.saturating_add(total).saturating_add(SPACE_MARGIN))
+/// A disk as far as room goes: which volume (`None`: unknown) and its free bytes.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Disk {
+    volume: Option<PathBuf>,
+    free: Option<u64>,
+}
+
+fn disk(path: &Path) -> Disk {
+    Disk {
+        volume: volume_of(path),
+        free: free_space(path),
+    }
+}
+
+/// Whether the update fits: `left` more bytes of a `total`-byte package in the cache, then the
+/// installer's copy of it in %TEMP% (usually the same disk), each with [`SPACE_MARGIN`] to
+/// spare. An unknown free space doesn't stop it.
+fn has_room(cache: &Disk, temp: &Disk, left: u64, total: u64) -> bool {
+    let fits = |disk: &Disk, needed: u64| {
+        disk.free
+            .is_none_or(|free| free >= needed.saturating_add(SPACE_MARGIN))
+    };
+    let same_disk = cache.volume.is_some() && cache.volume == temp.volume;
+    if same_disk {
+        fits(cache, left.saturating_add(total))
+    } else {
+        fits(cache, left) && fits(temp, total)
+    }
+}
+
+/// The volume (`c:\`, a mount point) holding `path`.
+#[cfg(windows)]
+fn volume_of(path: &Path) -> Option<PathBuf> {
+    use windows::Win32::Storage::FileSystem::GetVolumePathNameW;
+    use windows::core::HSTRING;
+    let mut buf = [0u16; 261];
+    // SAFETY: a valid, NUL-terminated path and a buffer whose length is passed with it.
+    unsafe { GetVolumePathNameW(&HSTRING::from(path.as_os_str()), &mut buf) }.ok()?;
+    let len = buf.iter().position(|&c| c == 0)?;
+    Some(PathBuf::from(
+        String::from_utf16_lossy(&buf[..len]).to_lowercase(),
+    ))
+}
+
+#[cfg(not(windows))]
+fn volume_of(_path: &Path) -> Option<PathBuf> {
+    None
 }
 
 /// Free bytes for this user on the disk holding `path`.
@@ -785,6 +848,9 @@ mod tests {
         );
         let tried = attempt("1.200.2026", 1, now - INSTALL_GRACE_SECS);
         assert_eq!(last_install(&tried, "1.100.2026", now), LastInstall::Failed);
+        // A damaged note can't overflow the arithmetic.
+        let tried = attempt("1.200.2026", 1, i64::MIN);
+        assert_eq!(last_install(&tried, "1.100.2026", now), LastInstall::Failed);
         // A clock put back doesn't make an old attempt look fresh.
         let tried = attempt("1.200.2026", 1, now + 3600);
         assert_eq!(last_install(&tried, "1.100.2026", now), LastInstall::Failed);
@@ -864,29 +930,43 @@ mod tests {
     #[test]
     fn room_counts_the_package_its_installer_copy_and_a_margin() {
         let mb = 1024 * 1024;
+        let on = |volume: &str, free: u64| Disk {
+            volume: Some(PathBuf::from(volume)),
+            free: Some(free),
+        };
+        let unknown = Disk::default();
         assert!(
-            has_room(None, 40 * mb, 40 * mb),
+            has_room(&unknown, &unknown, 40 * mb, 40 * mb),
             "unknown free space doesn't stop it"
         );
-        assert!(has_room(
-            Some(40 * mb + 40 * mb + SPACE_MARGIN),
-            40 * mb,
-            40 * mb
-        ));
-        assert!(!has_room(
-            Some(40 * mb + 40 * mb + SPACE_MARGIN - 1),
-            40 * mb,
-            40 * mb
-        ));
+        // One disk (the usual C:): the package and the installer's copy of it.
+        let c = |free| on("c:\\", free);
+        let enough = 80 * mb + SPACE_MARGIN;
+        assert!(has_room(&c(enough), &c(enough), 40 * mb, 40 * mb));
+        assert!(!has_room(&c(enough - 1), &c(enough - 1), 40 * mb, 40 * mb));
         // Most of it already downloaded: less is needed.
-        assert!(has_room(Some(mb + 40 * mb + SPACE_MARGIN), mb, 40 * mb));
-        assert!(has_room(Some(u64::MAX), u64::MAX, u64::MAX));
+        let less = 41 * mb + SPACE_MARGIN;
+        assert!(has_room(&c(less), &c(less), mb, 40 * mb));
+        // %TEMP% on another disk: each needs only its own share.
+        let d = |free| on("d:\\", free);
+        let share = 40 * mb + SPACE_MARGIN;
+        assert!(has_room(&c(share), &d(share), 40 * mb, 40 * mb));
+        assert!(!has_room(&c(share), &d(share - 1), 40 * mb, 40 * mb));
+        assert!(has_room(&c(u64::MAX), &c(u64::MAX), u64::MAX, u64::MAX));
     }
 
     #[cfg(windows)]
     #[test]
     fn windows_says_how_much_room_the_disk_has() {
         assert!(free_space(&std::env::temp_dir()).is_some_and(|free| free > 0));
+        let volume = volume_of(&std::env::temp_dir()).unwrap();
+        assert!(
+            volume.to_string_lossy().ends_with('\\'),
+            "{}",
+            volume.display()
+        );
+        let missing = std::env::temp_dir().join("tutio-no-such-file");
+        assert_eq!(volume_of(&missing), Some(volume));
         assert_eq!(free_space(Path::new(r"Q:\no\such\disk")), None);
     }
 

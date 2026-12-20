@@ -63,9 +63,17 @@ test("the_installer_hooks_stay_silent", () => {
     .filter(Boolean)
     .join("\n");
   // Instructions, at the start of a line (NSIS is one per line); strings may say anything.
-  for (const loud of [/MessageBox/i, /^\s*(nsExec::|Exec)/im, /ShellExecute/i, /RunAsUser/i, /^\s*(Delete|RMDir|File|Rename|CopyFiles|Write\w+)\s/im]) {
+  for (const loud of [/MessageBox/i, /^\s*(nsExec::|Exec)/im, /ShellExecute/i, /^\s*(Delete|RMDir|File|Rename|CopyFiles|Write\w+)\s/im]) {
     assert.doesNotMatch(code, loud, `hooks.nsh uses ${loud}`);
   }
+  // The one program it may start: the old Tutio again, when the person asked to restart (`/R`)
+  // and the update stopped.
+  const runs = code.match(/RunAsUser.*/g) ?? [];
+  assert.deepEqual(runs, ['RunAsUser "$INSTDIR\\${MAINBINARYNAME}.exe" ""']);
+  assert.match(code, /\$\{GetOptions\} \$CMDLINE "\/R" \$R1\n\$\{IfNot\} \$\{Errors\}\nnsis_tauri_utils::RunAsUser/);
+  // A running Tutio is closed (silently, as the installer's own check does) before waiting on
+  // files, or its own libmpv would make the update stop.
+  assert.ok(code.indexOf("CheckIfAppIsRunning") < code.indexOf("FindFirst"));
   // Only the hooks reviewed so far: the wait for locked files before an update copies anything.
   const macros = [...code.matchAll(/^!macro\s+(\w+)/gm)].map((m) => m[1]);
   assert.deepEqual(macros, ["NSIS_HOOK_PREINSTALL"]);

@@ -207,7 +207,7 @@ export const en = {
   "settings.updateNeedsDevice": "Version {version} can't install on this phone: Android says it isn't compatible.",
   "settings.updateDevice": "The new version isn't made for this phone's Android, so it was set aside.",
   "settings.updateNoRoom": "The phone is out of space for the new version. Free up about 100 MB and Tutio downloads it again.",
-  "settings.updateNoRoomDesktop": "There isn't enough free space on the disk for the new version. Free up about 400 MB and Tutio downloads it on its own.",
+  "settings.updateNoRoomDesktop": "There isn't enough free space on the disk for the new version. Free up about 250 MB and Tutio downloads it on its own.",
   "settings.updateDownloadFailed": "Couldn't download the new version. Tutio tries again on its own.",
   "settings.updateBusy": "Tutio is still downloading the update. Try again in a moment.",
   "settings.updateInstall": "Install now",
