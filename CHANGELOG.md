@@ -51,6 +51,9 @@ release is published; each GitHub release also lists every commit.
   offers "Restart and update" instead. Installing a newer version by hand no longer shows "the
   last update didn't install", and neither does reopening Tutio while an update is still
   installing.
+- Windows: an update download cut short (Wi-Fi gone, Tutio closed, the laptop asleep) picks up
+  where it stopped instead of starting over. A disk without room for it is told so in Settings
+  instead of failing over and over, and a broken release isn't downloaded again and again.
 
 ### Watching
 - Android: you can watch during a phone or WhatsApp call. A ringing call pauses the film (it

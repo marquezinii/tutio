@@ -311,7 +311,7 @@
     if (s.error?.includes("update_signature")) return t("settings.updateSignature");
     if (s.error?.includes("update_mismatch")) return t("settings.updateMismatch");
     if (s.error?.includes("update_device")) return t("settings.updateDevice");
-    if (s.error?.includes("update_space")) return t("settings.updateNoRoom");
+    if (s.error?.includes("update_space")) return t(isAndroid ? "settings.updateNoRoom" : "settings.updateNoRoomDesktop");
     if (s.error?.includes("update_download") || s.error?.includes("update_corrupt")) {
       return t("settings.updateDownloadFailed");
     }

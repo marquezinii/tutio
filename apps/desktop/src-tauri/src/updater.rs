@@ -5,30 +5,39 @@
 //! no window, shortcuts left as they are) and does not reopen the app; next time Tutio opens, it
 //! is the new version. `scripts/desktop-updater-config.test.mjs` keeps the config that way.
 //!
-//! The download waits while a video plays (it would compete with the stream) and on a metered
-//! connection (a phone's hotspot), unless the person pressed "Check for updates".
+//! The download waits while a video plays (it would compete with the stream), on a metered
+//! connection (a phone's hotspot) and when the disk has no room for it, unless the person
+//! pressed "Check for updates" (the disk still has to have room). A download cut short
+//! continues where it stopped (`download.rs`).
 //!
 //! What is kept in `<cache>/updates`:
-//! - `tutio-<version>.pkg`: the package, written whole (`.part` then renamed).
+//! - `tutio-<version>.pkg`: the package, checked against the release's signature (a half
+//!   download sits beside it as `.part`, with the signature it belongs to in `.part.sig`).
 //! - `release.json`: the feed entry it came from (signature included), so the next run can
 //!   install it on close even if it never reaches the feed (offline, closed within a minute).
 //! - `attempt.json`: written right before the installer starts; still there on the next run
 //!   with an older version means the install didn't go through. After [`MAX_ATTEMPTS`] of the
 //!   same version Tutio stops trying by itself (Settings offers "Restart and update").
+//! - `rejected.json`: a release whose package failed its signature check, and how often. After
+//!   [`MAX_BAD_DOWNLOADS`] it isn't downloaded again by itself: the release is broken (or not
+//!   ours), and the next one is awaited.
 //!
 //! The plugin writes each installer it runs to `%TEMP%\<app>-<version>-updater-*` and never
 //! removes it (the process exits right after starting it); the next launch sweeps them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tutio_shell::BoxFuture;
-use tutio_shell::update::{Progress, Staged, Updater};
+use tutio_shell::update::{Progress, RECHECK, Staged, Updater};
+
+use crate::download;
 
 /// Asking the feed is small: a dead connection should fail fast and retry later.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,6 +48,14 @@ const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 const RELEASE_FILE: &str = "release.json";
 const ATTEMPT_FILE: &str = "attempt.json";
+const REJECTED_FILE: &str = "rejected.json";
+
+/// Downloads of one release that failed the signature check before Tutio stops fetching it by
+/// itself (40 MB at every retry otherwise).
+const MAX_BAD_DOWNLOADS: u32 = 2;
+/// Free space kept beyond the package: the installer's copy of it in %TEMP% and the installed
+/// files it replaces.
+const SPACE_MARGIN: u64 = 256 * 1024 * 1024;
 
 /// Quiet installs of one version that didn't go through before Tutio stops starting the
 /// installer by itself at every close (an antivirus or a locked file that keeps it failing).
@@ -66,6 +83,21 @@ struct Attempt {
     at: i64,
 }
 
+/// A release whose package failed its signature check (see [`MAX_BAD_DOWNLOADS`]).
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+struct Rejected {
+    signature: String,
+    count: u32,
+}
+
+/// The feed's answer kept while its download waits, and since when (wall clock: a laptop's
+/// sleep counts, and a clock put back ends it).
+#[derive(Clone)]
+struct Held {
+    update: Update,
+    since: SystemTime,
+}
+
 /// What became of the install an earlier run started.
 #[derive(Debug, PartialEq)]
 enum LastInstall {
@@ -82,7 +114,8 @@ pub struct DesktopUpdater {
     /// The feed's answer while its download waits (a video, a metered connection): the looks
     /// every few minutes until it may go ahead don't ask the feed again (tutio.online counts
     /// feed requests as a rough number of installed copies).
-    held: Mutex<Option<(Update, Instant)>>,
+    held: Mutex<Option<Held>>,
+    client: OnceLock<reqwest::Client>,
 }
 
 impl DesktopUpdater {
@@ -159,15 +192,17 @@ impl DesktopUpdater {
         progress: Progress<'_>,
     ) -> anyhow::Result<Option<String>> {
         let dir = updates_dir(app)?;
+        let now = SystemTime::now();
         let held = self.held.lock().unwrap().take();
-        let held = held
-            .filter(|(_, since)| !manual && since.elapsed() < tutio_shell::update::RECHECK)
-            .map(|(update, _)| update);
+        let held = held.filter(|h| keeps_held_answer(h.since, now, manual));
+        // Since when the answer in hand has been held: kept from the first hold, so a hold
+        // that lasts days still asks the feed every few hours (a newer release may be out).
+        let since = held.as_ref().map_or(now, |h| h.since);
         let found = match held {
-            Some(update) => Some(update),
+            Some(h) => Some(h.update),
             None => self.ask_feed(app).await?,
         };
-        let Some(mut update) = found else {
+        let Some(update) = found else {
             // Up to date: whatever an earlier version left to install is spent.
             self.set_staged(None);
             tokio::fs::remove_dir_all(&dir).await.ok();
@@ -205,22 +240,11 @@ impl DesktopUpdater {
                 None
             };
             if let Some(why) = wait {
-                *self.held.lock().unwrap() = Some((update, Instant::now()));
+                *self.held.lock().unwrap() = Some(Held { update, since });
                 anyhow::bail!(why);
             }
-            update.timeout = None; // the check's limit; the download only has the read one
-            let mut downloaded = 0u64;
-            let bytes = update
-                .download(
-                    |chunk, total| {
-                        downloaded += chunk as u64;
-                        progress(downloaded, total);
-                    },
-                    || {},
-                )
-                .await
-                .context("update_download")?; // also fails on a bad signature
-            write_atomically(&dir, &file, &bytes).await?;
+            self.download(app, &dir, &file, &update, manual, progress)
+                .await?;
         }
         let release = serde_json::to_vec(&update.raw_json)?;
         write_atomically(&dir, &dir.join(RELEASE_FILE), &release).await?;
@@ -231,6 +255,96 @@ impl DesktopUpdater {
         }));
         remove_other_packages(&dir, &file).await;
         Ok(Some(version))
+    }
+
+    /// Downloads the package to `file` (continuing a download cut short) and checks it against
+    /// the release's signature. A release whose package keeps failing that check is set aside.
+    async fn download(
+        &self,
+        app: &AppHandle,
+        dir: &Path,
+        file: &Path,
+        update: &Update,
+        manual: bool,
+        progress: Progress<'_>,
+    ) -> anyhow::Result<()> {
+        let rejected_path = dir.join(REJECTED_FILE);
+        let rejected = read_json::<Rejected>(&rejected_path).await;
+        if !manual && set_aside(rejected.as_ref(), &update.signature) {
+            anyhow::bail!(
+                "update_mismatch: {} failed its signature check before",
+                update.version
+            );
+        }
+        tokio::fs::create_dir_all(dir).await?;
+        let temp = std::env::temp_dir();
+        let cache = dir.to_path_buf();
+        let room = move |total: u64, left: u64| {
+            has_room(free_space(&cache), left, total) && has_room(free_space(&temp), left, total)
+        };
+        let got = download::fetch(
+            self.client(app)?,
+            update.download_url.as_str(),
+            file,
+            &update.signature,
+            room,
+            progress,
+        )
+        .await;
+        if let Err(e) = got {
+            if download::is_no_space(&e) {
+                anyhow::bail!("update_space: {e:#}");
+            }
+            return Err(e.context("update_download"));
+        }
+        let bytes = tokio::fs::read(file).await.context("update_download")?;
+        if let Err(e) = update.verify(&bytes) {
+            tokio::fs::remove_file(file).await.ok();
+            let count = rejected
+                .filter(|r| r.signature == update.signature)
+                .map_or(0, |r| r.count)
+                .saturating_add(1);
+            let note = Rejected {
+                signature: update.signature.clone(),
+                count,
+            };
+            if let Ok(json) = serde_json::to_vec(&note) {
+                tokio::fs::write(&rejected_path, json).await.ok();
+            }
+            tracing::warn!(version = %update.version, count, error = %e, "update package failed its signature check");
+            anyhow::bail!("update_corrupt: {e}");
+        }
+        tokio::fs::remove_file(&rejected_path).await.ok();
+        Ok(())
+    }
+
+    /// The download's HTTP client: the system's proxy, and the same certificate rule as the
+    /// feed (`dangerousAcceptInvalidCerts` is only ever on in a local test build; the release
+    /// config is pinned off by `scripts/desktop-updater-config.test.mjs`).
+    fn client(&self, app: &AppHandle) -> anyhow::Result<&reqwest::Client> {
+        if let Some(client) = self.client.get() {
+            return Ok(client);
+        }
+        let insecure_test_feed = app
+            .config()
+            .plugins
+            .0
+            .get("updater")
+            .and_then(|u| u.get("dangerousAcceptInvalidCerts"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let client = reqwest::Client::builder()
+            .user_agent(format!(
+                "Tutio/{} (Windows updater)",
+                app.package_info().version
+            ))
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
+            .https_only(true)
+            .tls_danger_accept_invalid_certs(insecure_test_feed)
+            .build()
+            .context("update_download")?;
+        Ok(self.client.get_or_init(|| client))
     }
 
     /// Checks the package again (the file could have changed on disk since) and starts the
@@ -398,6 +512,46 @@ fn started_recently(attempt: &Attempt, now: i64) -> bool {
     (0..INSTALL_GRACE_SECS).contains(&(now - attempt.at))
 }
 
+/// Whether a held feed answer from `since` still stands for a background look at `now`.
+fn keeps_held_answer(since: SystemTime, now: SystemTime, manual: bool) -> bool {
+    !manual && now.duration_since(since).is_ok_and(|held| held < RECHECK)
+}
+
+/// The release with this signature failed its check too often to fetch it again by itself.
+fn set_aside(rejected: Option<&Rejected>, signature: &str) -> bool {
+    rejected.is_some_and(|r| r.signature == signature && r.count >= MAX_BAD_DOWNLOADS)
+}
+
+/// Whether a disk with `free` bytes (`None`: unknown) can take `left` more bytes of a
+/// `total`-byte package, and then the installer's copy of it and the install.
+fn has_room(free: Option<u64>, left: u64, total: u64) -> bool {
+    free.is_none_or(|free| free >= left.saturating_add(total).saturating_add(SPACE_MARGIN))
+}
+
+/// Free bytes for this user on the disk holding `path`.
+#[cfg(windows)]
+fn free_space(path: &Path) -> Option<u64> {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::core::HSTRING;
+    let mut free = 0u64;
+    // SAFETY: a valid, NUL-terminated path and a pointer to a local that outlives the call.
+    unsafe {
+        GetDiskFreeSpaceExW(
+            &HSTRING::from(path.as_os_str()),
+            Some(&mut free),
+            None,
+            None,
+        )
+    }
+    .ok()?;
+    Some(free)
+}
+
+#[cfg(not(windows))]
+fn free_space(_path: &Path) -> Option<u64> {
+    None
+}
+
 /// Quiet installs of `version` kept failing: it waits for the person's "Restart and update".
 fn gave_up(attempt: Option<&Attempt>, version: &str) -> bool {
     attempt.is_some_and(|a| a.version == version && a.count >= MAX_ATTEMPTS)
@@ -474,7 +628,7 @@ async fn remove_other_packages(dir: &Path, keep: &Path) {
         let path = entry.path();
         let note = path
             .file_name()
-            .is_some_and(|n| n == RELEASE_FILE || n == ATTEMPT_FILE);
+            .is_some_and(|n| n == RELEASE_FILE || n == ATTEMPT_FILE || n == REJECTED_FILE);
         if path != keep && !note {
             tokio::fs::remove_file(path).await.ok();
         }
@@ -663,6 +817,77 @@ mod tests {
         assert!(!gave_up(Some(&attempt(v, MAX_ATTEMPTS, 0)), newer));
         // No second installer on top of one that may still be running.
         assert!(!installs_on_exit(Some(&attempt(v, 1, now - 10)), v, now));
+    }
+
+    #[test]
+    fn a_held_feed_answer_expires_from_the_first_hold() {
+        let first = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert!(keeps_held_answer(
+            first,
+            first + Duration::from_secs(60),
+            false
+        ));
+        assert!(keeps_held_answer(
+            first,
+            first + RECHECK - Duration::from_secs(1),
+            false
+        ));
+        // Held for hours: the feed is asked again (a newer release may be out).
+        assert!(!keeps_held_answer(first, first + RECHECK, false));
+        // The person's own check always asks the feed.
+        assert!(!keeps_held_answer(
+            first,
+            first + Duration::from_secs(60),
+            true
+        ));
+        // A clock put back ends it.
+        assert!(!keeps_held_answer(
+            first,
+            first - Duration::from_secs(60),
+            false
+        ));
+    }
+
+    #[test]
+    fn a_release_that_keeps_failing_its_signature_is_set_aside() {
+        let bad = |count| Rejected {
+            signature: "sig-a".into(),
+            count,
+        };
+        assert!(!set_aside(None, "sig-a"));
+        assert!(!set_aside(Some(&bad(1)), "sig-a"));
+        assert!(set_aside(Some(&bad(MAX_BAD_DOWNLOADS)), "sig-a"));
+        // A rebuilt release (another signature) gets its own chances.
+        assert!(!set_aside(Some(&bad(MAX_BAD_DOWNLOADS)), "sig-b"));
+    }
+
+    #[test]
+    fn room_counts_the_package_its_installer_copy_and_a_margin() {
+        let mb = 1024 * 1024;
+        assert!(
+            has_room(None, 40 * mb, 40 * mb),
+            "unknown free space doesn't stop it"
+        );
+        assert!(has_room(
+            Some(40 * mb + 40 * mb + SPACE_MARGIN),
+            40 * mb,
+            40 * mb
+        ));
+        assert!(!has_room(
+            Some(40 * mb + 40 * mb + SPACE_MARGIN - 1),
+            40 * mb,
+            40 * mb
+        ));
+        // Most of it already downloaded: less is needed.
+        assert!(has_room(Some(mb + 40 * mb + SPACE_MARGIN), mb, 40 * mb));
+        assert!(has_room(Some(u64::MAX), u64::MAX, u64::MAX));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_says_how_much_room_the_disk_has() {
+        assert!(free_space(&std::env::temp_dir()).is_some_and(|free| free > 0));
+        assert_eq!(free_space(Path::new(r"Q:\no\such\disk")), None);
     }
 
     /// WinRT answers from a plain thread (no COM set up by hand); offline is an error, not a
