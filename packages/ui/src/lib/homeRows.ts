@@ -64,8 +64,11 @@ export function buildRows(
     if (visible("series", "top")) add(find("series", "top"), t("home.popularSeries"), { from: after });
     if (visible("movie", "imdbRating")) add(find("movie", "imdbRating"), t("home.topMovies"));
     if (visible("series", "imdbRating")) add(find("series", "imdbRating"), t("home.topSeries"));
-    if (show.showGenres) {
+    // The genre rows are the popular list by genre: hidden in Settings, it gives none either.
+    if (show.showGenres && visible("movie", "top")) {
       for (const g of MOVIE_GENRES) add(find("movie", "top"), genreLabel(g, locale()), { genre: g, note: typeLabel("movie") });
+    }
+    if (show.showGenres && visible("series", "top")) {
       for (const g of SERIES_GENRES) add(find("series", "top"), genreLabel(g, locale()), { genre: g, note: typeLabel("series") });
     }
   }

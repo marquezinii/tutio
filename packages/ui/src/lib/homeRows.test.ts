@@ -91,8 +91,9 @@ describe("home rows", () => {
     expect(titles(buildRows(board, discover, { ...PLAIN, showGenres: true }, "2026"))).toContain("Reality-TV");
   });
 
-  test("a_hidden_list_takes_its_own_rows_away_but_not_the_new_and_genre_rows", () => {
-    // Popular movies hidden in Settings: no Top 10 and no popular row for movies.
+  test("a_hidden_list_takes_every_row_made_from_it_away_genre_rows_included", () => {
+    // Popular movies hidden in Settings: no Top 10, no popular row and no genre rows for
+    // movies, which are that same list by genre. "New" comes from another list.
     const rows = buildRows(board.filter((c) => c !== movieTop), discover, ALL, "2026");
     expect(titles(rows)).toEqual([
       "New movies of 2026",
@@ -101,8 +102,6 @@ describe("home rows", () => {
       "Popular series",
       "Top rated movies",
       "Top rated series",
-      "Action",
-      "Comedy",
       "Crime",
       "Reality-TV",
     ]);
