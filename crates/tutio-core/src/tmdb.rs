@@ -431,12 +431,12 @@ impl Tmdb {
         let Some(media) = media(kind) else {
             return Ok(Trailers::default());
         };
-        // `language` filters the list (TMDB assumes en-US without it, which hid every
-        // Brazilian trailer); `include_video_language` adds English to it.
+        // A bare language means its home country to TMDB ("pt" is Portugal's videos only):
+        // the country goes along, then the language's other countries, then English.
         let (language, languages) = match lang {
             Some(l) => (
                 format!("{}-{}", l.language, l.region),
-                format!("{},en", l.language),
+                format!("{}-{},{},en", l.language, l.region, l.language),
             ),
             None => ("en-US".to_owned(), "en".to_owned()),
         };
@@ -687,7 +687,7 @@ mod tests {
             Mock::given(method("GET"))
                 .and(path("/tv/1396/videos"))
                 .and(query_param("language", "pt-BR"))
-                .and(query_param("include_video_language", "pt,en"))
+                .and(query_param("include_video_language", "pt-BR,pt,en"))
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "results": [
                     { "iso_639_1": "pt", "iso_3166_1": "BR", "key": "ptTrailer01", "site": "YouTube", "type": "Trailer" },
                     { "iso_639_1": "en", "iso_3166_1": "US", "key": "enTrailer01", "site": "YouTube", "type": "Trailer" },
@@ -784,8 +784,11 @@ mod tests {
             .expect("known to TMDB");
         // What TMDB sent, for when the pick comes out empty.
         for query in [
-            vec![("language", "pt-BR"), ("include_video_language", "pt,en")],
-            vec![("include_video_language", "pt,en,null")],
+            vec![
+                ("language", "pt-BR"),
+                ("include_video_language", "pt-BR,pt,en"),
+            ],
+            vec![("include_video_language", "pt-BR")],
         ] {
             let raw: Videos = tmdb
                 .get(&format!("/movie/{id}/videos"), &query)
