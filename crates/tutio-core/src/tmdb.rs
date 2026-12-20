@@ -431,14 +431,22 @@ impl Tmdb {
         let Some(media) = media(kind) else {
             return Ok(Trailers::default());
         };
-        let languages = match lang {
-            Some(l) => format!("{},en", l.language),
-            None => "en".to_owned(),
+        // `language` filters the list (TMDB assumes en-US without it, which hid every
+        // Brazilian trailer); `include_video_language` adds English to it.
+        let (language, languages) = match lang {
+            Some(l) => (
+                format!("{}-{}", l.language, l.region),
+                format!("{},en", l.language),
+            ),
+            None => ("en-US".to_owned(), "en".to_owned()),
         };
         let videos: Videos = self
             .get(
                 &format!("/{media}/{id}/videos"),
-                &[("include_video_language", languages.as_str())],
+                &[
+                    ("language", language.as_str()),
+                    ("include_video_language", languages.as_str()),
+                ],
             )
             .await?;
         Ok(pick_trailers(&videos.results, lang))
@@ -678,6 +686,7 @@ mod tests {
             let server = MockServer::start().await;
             Mock::given(method("GET"))
                 .and(path("/tv/1396/videos"))
+                .and(query_param("language", "pt-BR"))
                 .and(query_param("include_video_language", "pt,en"))
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "results": [
                     { "iso_639_1": "pt", "iso_3166_1": "BR", "key": "ptTrailer01", "site": "YouTube", "type": "Trailer" },
