@@ -68,6 +68,7 @@
         "headerImage": "installer/header.bmp",
         "sidebarImage": "installer/sidebar.bmp",
         "installerIcon": "../../../assets/app-icons/icon.ico",
+        "installerHooks": "installer/hooks.nsh",
         "languages": [
           "English",
           "PortugueseBR",

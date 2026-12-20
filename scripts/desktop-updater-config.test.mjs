@@ -35,8 +35,7 @@ test("nothing_in_the_installer_can_ask_during_a_silent_update", () => {
   assert.equal(nsis.minimumWebview2Version, undefined);
   // A language picker would show before anything else, even with `/S`.
   assert.equal(nsis.displayLanguageSelector, false);
-  // Custom NSIS hooks or a custom template run in silent installs too: review them first.
-  assert.equal(nsis.installerHooks, undefined);
+  // A custom template runs in silent installs too: review it first.
   assert.equal(nsis.template, undefined);
   // A fresh install that needs WebView2 fetches it quietly (updates skip it).
   assert.equal(windows.webviewInstallMode?.silent, true);
@@ -51,4 +50,24 @@ test("only_signed_updates_for_their_own_version_over_https", () => {
   assert.equal(updater.dangerousInsecureTransportProtocol, undefined);
   assert.equal(updater.dangerousAcceptInvalidCerts, undefined);
   assert.equal(updater.dangerousAcceptInvalidHostnames, undefined);
+});
+
+// installer/hooks.nsh runs inside every silent update: it may wait or stop the update, never
+// show anything or start a program. A changed hook needs the same review (and this list).
+test("the_installer_hooks_stay_silent", () => {
+  assert.equal(nsis.installerHooks, "installer/hooks.nsh");
+  const hooks = readFileSync(new URL("../apps/desktop/src-tauri/installer/hooks.nsh", import.meta.url), "utf8");
+  const code = hooks
+    .split("\n")
+    .map((line) => line.replace(/;.*$/, "").trim())
+    .filter(Boolean)
+    .join("\n");
+  // Instructions, at the start of a line (NSIS is one per line); strings may say anything.
+  for (const loud of [/MessageBox/i, /^\s*(nsExec::|Exec)/im, /ShellExecute/i, /RunAsUser/i, /^\s*(Delete|RMDir|File|Rename|CopyFiles|Write\w+)\s/im]) {
+    assert.doesNotMatch(code, loud, `hooks.nsh uses ${loud}`);
+  }
+  // Only the hooks reviewed so far: the wait for locked files before an update copies anything.
+  const macros = [...code.matchAll(/^!macro\s+(\w+)/gm)].map((m) => m[1]);
+  assert.deepEqual(macros, ["NSIS_HOOK_PREINSTALL"]);
+  assert.match(code, /\$\{If\} \$UpdateMode = 1/);
 });

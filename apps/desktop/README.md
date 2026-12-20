@@ -13,7 +13,9 @@ What lives here, and only here:
 - `src-tauri/src/download.rs`: the package's resumable download (HTTP Range), so a download cut
   short continues where it stopped.
 - `src-tauri/tauri.conf.json`: window, installer (NSIS), updater feed. Identifier `app.tutio.desktop`.
-- `src-tauri/installer/`: installer artwork (`scripts/installer-art.py`).
+- `src-tauri/installer/`: installer artwork (`scripts/installer-art.py`) and `hooks.nsh`: before a
+  silent update copies anything, it waits for files in `lib\` that another program holds open,
+  and stops the update unchanged if they stay locked (NSIS would skip them and report success).
 - `src-tauri/lib/`: libmpv-2.dll, downloaded by `scripts/fetch-libmpv.ps1`, not committed.
 
 Everything else (commands, state, sync) is in `crates/tutio-shell`.
@@ -60,3 +62,7 @@ What it showed (2026-12-19, debug builds, tauri-cli 2.13):
   Within the first seconds (the closing app still holds the single-instance lock), the click
   is passed to the closing app and nothing opens; the update still installs. This holds for
   any close, update or not.
+- A file in `lib\` held open by another program during a silent update: without
+  `installer/hooks.nsh`, NSIS skipped it and exited 0 (new `Tutio.exe`, old `libmpv-2.dll`).
+  With it: a lock of 8 s was waited out (exit 0, file replaced); a lock that stayed stopped the
+  update after 30 s with exit code 5 and nothing changed.

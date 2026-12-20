@@ -54,6 +54,9 @@ release is published; each GitHub release also lists every commit.
 - Windows: an update download cut short (Wi-Fi gone, Tutio closed, the laptop asleep) picks up
   where it stopped instead of starting over. A disk without room for it is told so in Settings
   instead of failing over and over, and a broken release isn't downloaded again and again.
+- Windows: an update no longer half-installs when another program (a virus scan, a backup)
+  holds one of Tutio's files open: it waits for the file, and if it stays in use, the update
+  stops before changing anything and is tried again the next time you close Tutio.
 
 ### Watching
 - Android: you can watch during a phone or WhatsApp call. A ringing call pauses the film (it
