@@ -122,6 +122,8 @@ const handlers: Handlers = {
   },
   localize: ({ items, locale }) => items.map((i) => MOCK_L10N[`${locale}|${i.kind}|${i.id}`] ?? {}),
   localize_available: () => true,
+  // No TMDB token in the preview: the add-on's own trailers.
+  trailers: () => null,
   open_link: ({ url }) => {
     window.open(url, "_blank", "noopener");
   },

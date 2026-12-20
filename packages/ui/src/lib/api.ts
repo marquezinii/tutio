@@ -210,6 +210,7 @@ export const api = {
   /** Official titles and art in `locale` for these titles (TMDB), in order; null = ask later. */
   localize: (items: LocalizeItem[], locale: string) => invoke("localize", { items, locale }),
   localizeAvailable: () => invoke("localize_available"),
+  trailers: (item: LocalizeItem, locale: string) => invoke("trailers", { item, locale }),
 
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),

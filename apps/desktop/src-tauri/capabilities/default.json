@@ -40,6 +40,7 @@
     "allow-library-remove",
     "allow-localize",
     "allow-localize-available",
+    "allow-trailers",
     "allow-meta",
     "allow-open-link",
     "allow-play",

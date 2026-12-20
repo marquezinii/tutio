@@ -58,6 +58,14 @@ export interface Localized {
   logo?: string | null;
 }
 
+/** A title's trailers from TMDB (YouTube video ids), best first. */
+export interface Trailers {
+  /** In the app's language (dubbed or subtitled). */
+  local: string[];
+  /** In English, for titles whose add-on sends none. */
+  other: string[];
+}
+
 /** One title to localize: its kind, id, and TMDB id when known. */
 export interface LocalizeItem {
   kind: string;

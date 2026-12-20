@@ -40,6 +40,21 @@ impl Localized {
     }
 }
 
+/// A title's trailers on YouTube (their video keys), best first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trailers {
+    /// In the app's language (dubbed or subtitled; English when the app speaks it).
+    pub local: Vec<String>,
+    /// In English, for an app in another language: what plays when the title has nothing in
+    /// that language and its add-on sent no trailer of its own.
+    pub other: Vec<String>,
+}
+
+/// Trailers kept per language: the first plays, the next ones stand in when YouTube refuses it
+/// (some can't be played outside YouTube).
+const MAX_TRAILERS: usize = 3;
+
 /// The app's language as TMDB tags it: `pt-BR` → `pt` in `BR` only; `es` → `es`, Spain first.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lang {
@@ -173,6 +188,28 @@ struct FoundItem {
     id: u64,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct Videos {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub results: Vec<VideoItem>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct VideoItem {
+    #[serde(default)]
+    pub iso_639_1: Option<String>,
+    #[serde(default)]
+    pub iso_3166_1: Option<String>,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub site: Option<String>,
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub official: bool,
+}
+
 fn clean(s: Option<&String>) -> Option<String> {
     s.map(|s| s.trim())
         .filter(|s| !s.is_empty())
@@ -222,6 +259,66 @@ pub fn pick(details: &Details, lang: &Lang) -> Localized {
         description: best_text(t, lang, |d| d.overview.as_ref()),
         poster: best_image(&details.images.posters, lang, POSTER),
         logo: best_image(&details.images.logos, lang, LOGO),
+    }
+}
+
+/// A YouTube video id as YouTube writes them (it goes into an address: nothing else passes).
+fn youtube_key(key: Option<&str>) -> Option<&str> {
+    key.filter(|k| {
+        (6..=20).contains(&k.len())
+            && k.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+
+/// Trailers in `lang` (`None`: the app speaks English), then English ones: YouTube only,
+/// trailers before teasers, the country's own and official ones first, otherwise TMDB's order.
+pub fn pick_trailers(list: &[VideoItem], lang: Option<&Lang>) -> Trailers {
+    let english = Lang {
+        language: "en".into(),
+        region: "US".into(),
+        strict: false,
+    };
+    let best = |lang: &Lang, skip: &[String]| -> Vec<String> {
+        let mut found: Vec<((u8, u8, bool), &str)> = list
+            .iter()
+            .filter(|v| {
+                v.site
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("youtube"))
+            })
+            .filter_map(|v| {
+                let fit = lang.fit(v.iso_639_1.as_deref(), v.iso_3166_1.as_deref())?;
+                let kind = match v.kind.as_deref()? {
+                    "Trailer" => 2,
+                    "Teaser" => 1,
+                    _ => return None,
+                };
+                let key = youtube_key(v.key.as_deref())?;
+                Some(((kind, fit, v.official), key))
+            })
+            .filter(|(_, key)| !skip.iter().any(|s| s == key))
+            .collect();
+        // Stable: equal ones keep TMDB's order.
+        found.sort_by_key(|f| std::cmp::Reverse(f.0));
+        let mut keys: Vec<String> = Vec::new();
+        for (_, key) in found {
+            if !keys.iter().any(|k| k == key) && keys.len() < MAX_TRAILERS {
+                keys.push(key.to_owned());
+            }
+        }
+        keys
+    };
+    match lang {
+        Some(lang) => {
+            let local = best(lang, &[]);
+            let other = best(&english, &local);
+            Trailers { local, other }
+        }
+        None => Trailers {
+            local: best(&english, &[]),
+            other: Vec::new(),
+        },
     }
 }
 
@@ -328,6 +425,24 @@ impl Tmdb {
             .await?;
         Ok(pick(&details, lang))
     }
+
+    /// The title's trailers in `lang` (`None`: English) and in English (one request).
+    pub async fn trailers(&self, kind: &str, id: u64, lang: Option<&Lang>) -> Result<Trailers> {
+        let Some(media) = media(kind) else {
+            return Ok(Trailers::default());
+        };
+        let languages = match lang {
+            Some(l) => format!("{},en", l.language),
+            None => "en".to_owned(),
+        };
+        let videos: Videos = self
+            .get(
+                &format!("/{media}/{id}/videos"),
+                &[("include_video_language", languages.as_str())],
+            )
+            .await?;
+        Ok(pick_trailers(&videos.results, lang))
+    }
 }
 
 #[cfg(test)]
@@ -366,6 +481,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(f.movie_results.first().map(|f| f.id), Some(771));
+    }
+
+    fn videos(v: serde_json::Value) -> Vec<VideoItem> {
+        serde_json::from_value::<Videos>(v).unwrap().results
+    }
+
+    /// Brazil's own trailers first (trailers before teasers, official first), Portugal's never;
+    /// English ones after, for when the add-on has none.
+    #[test]
+    fn trailers_in_the_apps_language_come_first() {
+        let list = videos(json!({ "results": [
+            { "iso_639_1": "en", "iso_3166_1": "US", "key": "enTrailer01", "site": "YouTube", "type": "Trailer", "official": true },
+            { "iso_639_1": "pt", "iso_3166_1": "BR", "key": "ptTeaser001", "site": "YouTube", "type": "Teaser", "official": true },
+            { "iso_639_1": "pt", "iso_3166_1": "PT", "key": "ptPortugal1", "site": "YouTube", "type": "Trailer", "official": true },
+            { "iso_639_1": "pt", "iso_3166_1": "BR", "key": "ptFanMade01", "site": "YouTube", "type": "Trailer", "official": false },
+            { "iso_639_1": "pt", "iso_3166_1": "BR", "key": "ptDublado01", "site": "YouTube", "type": "Trailer", "official": true },
+            { "iso_639_1": "pt", "iso_3166_1": "BR", "key": "ptClip00001", "site": "YouTube", "type": "Clip", "official": true },
+            { "iso_639_1": "pt", "iso_3166_1": "BR", "key": "vimeo123456", "site": "Vimeo", "type": "Trailer", "official": true },
+            { "iso_639_1": "pt", "iso_3166_1": "BR", "key": "bad key&x=1", "site": "YouTube", "type": "Trailer", "official": true },
+            "junk",
+        ]}));
+        let t = pick_trailers(&list, Some(&pt_br()));
+        assert_eq!(t.local, ["ptDublado01", "ptFanMade01", "ptTeaser001"]);
+        assert_eq!(t.other, ["enTrailer01"]);
+        // An app in English gets the English ones as its own.
+        let t = pick_trailers(&list, None);
+        assert_eq!(t.local, ["enTrailer01"]);
+        assert!(t.other.is_empty());
+        assert_eq!(pick_trailers(&[], Some(&pt_br())), Trailers::default());
     }
 
     #[test]
@@ -525,6 +669,31 @@ mod tests {
             assert_eq!(
                 l.poster.as_deref(),
                 Some("https://image.tmdb.org/t/p/w500/br.jpg")
+            );
+        }
+
+        /// Series ask TMDB's `tv` videos, in the app's language and English at once.
+        #[tokio::test]
+        async fn trailers_ask_for_both_languages_in_one_request() {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/tv/1396/videos"))
+                .and(query_param("include_video_language", "pt,en"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "results": [
+                    { "iso_639_1": "pt", "iso_3166_1": "BR", "key": "ptTrailer01", "site": "YouTube", "type": "Trailer" },
+                    { "iso_639_1": "en", "iso_3166_1": "US", "key": "enTrailer01", "site": "YouTube", "type": "Trailer" },
+                ]})))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let tmdb = client(&server, "eyJ.token").await;
+            let t = tmdb.trailers("series", 1396, Some(&pt_br())).await.unwrap();
+            assert_eq!(t.local, ["ptTrailer01"]);
+            assert_eq!(t.other, ["enTrailer01"]);
+            // Nothing for kinds TMDB doesn't have, without asking.
+            assert_eq!(
+                tmdb.trailers("channel", 1, None).await.unwrap(),
+                Trailers::default()
             );
         }
 

@@ -16,6 +16,7 @@ import type {
   LibraryItem,
   Localized,
   LocalizeItem,
+  Trailers,
   Meta,
   MetaPreview,
   PlaybackInfo,
@@ -123,6 +124,7 @@ export type Commands = {
   search: Cmd<{ query: string }, SearchRow[]>;
   localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
   localize_available: Cmd<None, boolean>;
+  trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;
   profiles_list: Cmd<None, { profiles: Profile[]; active: number }>;
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
@@ -200,6 +202,7 @@ const names: { [K in CommandName]: true } = {
   search: true,
   localize: true,
   localize_available: true,
+  trailers: true,
   profiles_list: true,
   profile_create: true,
   profile_update: true,

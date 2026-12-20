@@ -13,13 +13,15 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use serde::Deserialize;
 use tutio_core::Store;
-use tutio_core::tmdb::{self, Lang, Localized, Tmdb};
+use tutio_core::tmdb::{self, Lang, Localized, Tmdb, Trailers};
 
 use super::CmdResult;
 use crate::state::{AppState, Shared};
 
 /// Answers are kept a month (the cache's own limit): official titles and art rarely change.
 const MAX_AGE: i64 = 30 * 24 * 3600;
+/// Trailers are kept a week: new ones (a dubbed one, the final trailer) arrive around a premiere.
+const TRAILERS_MAX_AGE: i64 = 7 * 24 * 3600;
 /// Requests to TMDB at once, across every batch.
 pub const PARALLEL: usize = 6;
 /// Failures in a row after which TMDB rests (offline, the token revoked): every card would
@@ -202,19 +204,7 @@ async fn ask(
     if !state.tmdb_breaker.lock().unwrap().allows(Instant::now()) {
         return None;
     }
-    let known = known_id(&state.store.lock().unwrap(), item);
-    let id = match known {
-        Some(id) => id,
-        None => {
-            let found = tally(state, tmdb.find(&item.kind, &item.id).await)?;
-            let _ = state
-                .store
-                .lock()
-                .unwrap()
-                .cache_put(&id_key(item), &found.unwrap_or(0).to_string());
-            found
-        }
-    };
+    let id = resolve_id(state, tmdb, item).await?;
     // Unknown to TMDB: nothing to change.
     let Some(id) = id else {
         return Some(Localized::default());
@@ -231,6 +221,75 @@ async fn ask(
         let _ = state.store.lock().unwrap().cache_put(&key, &json);
     }
     Some(answer)
+}
+
+/// TMDB's id for an item: known here, or looked up (and remembered). `None`: TMDB couldn't be
+/// asked; `Some(None)`: TMDB doesn't know the title.
+async fn resolve_id(state: &AppState, tmdb: &Tmdb, item: &LocalizeItem) -> Option<Option<u64>> {
+    let known = known_id(&state.store.lock().unwrap(), item);
+    match known {
+        Some(id) => Some(id),
+        None => {
+            let found = tally(state, tmdb.find(&item.kind, &item.id).await)?;
+            let _ = state
+                .store
+                .lock()
+                .unwrap()
+                .cache_put(&id_key(item), &found.unwrap_or(0).to_string());
+            Some(found)
+        }
+    }
+}
+
+fn trailers_key(locale: &str, kind: &str, id: u64) -> Option<String> {
+    Some(format!("trailers|{locale}|{}|{id}", tmdb::media(kind)?))
+}
+
+/// A title's trailers from TMDB: in `locale`'s language (dubbed or subtitled) and in English.
+/// Asked once per title page (kept a week), whatever the localized-art setting says: a trailer
+/// in the app's language is worth having either way. `None` when TMDB can't be asked (no
+/// token, offline, resting): the page keeps the add-on's own trailers.
+#[tauri::command]
+pub async fn trailers(
+    state: Shared<'_>,
+    item: LocalizeItem,
+    locale: String,
+) -> CmdResult<Option<Trailers>> {
+    let Some(tmdb) = state.tmdb.clone() else {
+        return Ok(None);
+    };
+    if tmdb::media(&item.kind).is_none() {
+        return Ok(Some(Trailers::default()));
+    }
+    let state = &*state;
+    let _turn = state.tmdb_gate.acquire().await.ok();
+    if !state.tmdb_breaker.lock().unwrap().allows(Instant::now()) {
+        return Ok(None);
+    }
+    let Some(id) = resolve_id(state, &tmdb, &item).await else {
+        return Ok(None);
+    };
+    let Some(id) = id else {
+        return Ok(Some(Trailers::default()));
+    };
+    let Some(key) = trailers_key(&locale, &item.kind, id) else {
+        return Ok(Some(Trailers::default()));
+    };
+    let cached = state.store.lock().unwrap().cache_get(&key).ok().flatten();
+    if let Some((json, age)) = cached
+        && age <= TRAILERS_MAX_AGE
+        && let Ok(found) = serde_json::from_str(&json)
+    {
+        return Ok(Some(found));
+    }
+    let lang = Lang::from_locale(&locale);
+    let Some(found) = tally(state, tmdb.trailers(&item.kind, id, lang.as_ref()).await) else {
+        return Ok(None);
+    };
+    if let Ok(json) = serde_json::to_string(&found) {
+        let _ = state.store.lock().unwrap().cache_put(&key, &json);
+    }
+    Ok(Some(found))
 }
 
 #[cfg(test)]

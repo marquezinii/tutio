@@ -2,7 +2,8 @@
   import { errorText, errorTextOr, formatDate, locale, t } from "$lib/i18n/index.svelte";
   import { genreLabel } from "$lib/genres";
   import { outcome } from "$lib/outcome";
-  import { trailerLink } from "$lib/trailer";
+  import { trailerHref, trailerList, type Trailer } from "$lib/trailer";
+  import { isAndroid } from "$lib/platform";
   import { HOLD_MS, localized, request } from "$lib/localize.svelte";
   import { FINISHED, hasSeasons, resumeEpisode, seasonEpisodes, seriesEpisodes, sortEpisodes } from "$lib/episodes";
   import { calm } from "$lib/ui.svelte";
@@ -13,9 +14,10 @@
   import { TouchedMarks, landSeen, saveMarks } from "$lib/marks";
   import CatalogRow from "$lib/components/CatalogRow.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import TrailerPlayer from "$lib/components/TrailerPlayer.svelte";
   import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
   import { untrack } from "svelte";
-  import type { DiscoverCatalog, Meta, Progress, Stream, Video, WatchedItem } from "$lib/types";
+  import type { DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, WatchedItem } from "$lib/types";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -118,6 +120,8 @@
     loadingStreams = false;
     seasonPicked = false;
     earlier = [];
+    tmdbTrailers = null;
+    playingTrailers = null;
     const metaLoad = api
       .meta(t, i)
       .then((m) => {
@@ -144,6 +148,17 @@
         seen = landSeen(w, seen, touched.ids);
       })
       .catch(() => {});
+    // Trailers in the app's language (and English ones for titles whose add-on sends none).
+    metaLoad.then(() => {
+      const m = untrack(() => meta);
+      if (stale || !m || (m.type !== "movie" && m.type !== "series")) return;
+      api
+        .trailers({ kind: m.type, id: m.id, tmdbId: m.moviedbId ?? null }, locale())
+        .then((found) => {
+          if (!stale) tmdbTrailers = found;
+        })
+        .catch(() => {});
+    });
     // A series opens on the season where the person is, once both answers are in.
     Promise.all([metaLoad, seenLoad]).then(([free]) => {
       if (stale || !free || seasonPicked || !isSeries) return;
@@ -303,7 +318,10 @@
     }
   }
 
-  const trailer = $derived(trailerLink(meta?.trailerStreams));
+  let tmdbTrailers = $state<Trailers | null>(null);
+  const trailers = $derived(trailerList(tmdbTrailers, meta?.trailerStreams));
+  // The list as it was when the trailer opened: one arriving later doesn't swap what plays.
+  let playingTrailers = $state<Trailer[] | null>(null);
 
   // Name, logo and synopsis in the app's language when official ones exist (display only:
   // the library, progress and seen marks keep the add-on's name). The title waits a moment
@@ -322,9 +340,12 @@
   // A translated title without a logo in that language is written out, not drawn in English.
   const shownLogo = $derived(loc?.logo ?? (loc?.name ? null : meta?.logo));
   const shownDesc = $derived(loc?.description ?? meta?.description);
-  // Trailers open in YouTube (or the browser): the system app plays them best on every device.
+  // On a PC the trailer plays over the page; a phone hands it to YouTube's app, which plays it
+  // best there (full screen, rotation, its own controls).
   function openTrailer() {
-    if (trailer) api.openLink(trailer).catch(() => notify(t("detail.trailerFailed")));
+    if (!trailers.length) return;
+    if (isAndroid) api.openLink(trailerHref(trailers[0])).catch(() => notify(t("detail.trailerFailed")));
+    else playingTrailers = [...trailers];
   }
 
   // "More like this": the same kind of title in its first genre a catalog can filter by,
@@ -457,7 +478,7 @@
                 <span>{seen.has(meta.id) ? t("action.seen") : t("action.markSeen")}</span>
               </button>
             {/if}
-            {#if trailer}
+            {#if trailers.length}
               <button class="btn glass" onclick={openTrailer}>
                 <Icon name="film" size={18} />
                 <span>{t("detail.trailer")}</span>
@@ -594,6 +615,10 @@
       {/key}
     {/if}
   </article>
+{/if}
+
+{#if playingTrailers}
+  <TrailerPlayer trailers={playingTrailers} name={shownName} onclose={() => (playingTrailers = null)} />
 {/if}
 
 {#if toast}<div class="toast" role="status">{toast}</div>{/if}

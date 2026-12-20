@@ -34,7 +34,8 @@
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:",
         "connect-src": "ipc: http://ipc.localhost",
-        "media-src": "'self' https: blob:"
+        "media-src": "'self' https: blob:",
+        "frame-src": "https://www.youtube-nocookie.com"
       }
     }
   },

@@ -37,7 +37,8 @@ async function fixedCinemeta(page: Page, wide = false) {
     const meta = path.match(/\/meta\/(movie|series)\/([^/]+)\.json$/);
     if (meta) {
       const found = titles(meta[1]).find((m) => m.id === meta[2]) ?? titles(meta[1])[0];
-      return json({ meta: { ...found, videos: [] } });
+      // Two trailers: the trailer test has YouTube refuse the first.
+      return json({ meta: { ...found, videos: [], trailerStreams: [{ ytId: "firstTrail1" }, { ytId: "secondTrail" }] } });
     }
     return json({});
   });
@@ -92,6 +93,26 @@ test("a title opens and lists its sources", async ({ page }) => {
   // The mock has no streams: the list ends in its empty state, with a way to add add-ons.
   await expect(sources.getByRole("status")).toBeVisible();
   await expect(sources.getByRole("link", { name: /add-ons/i })).toBeVisible();
+});
+
+test("a trailer plays over the title's page, the next one when YouTube refuses one", async ({ page }) => {
+  await openHome(page);
+  // A stand-in for YouTube's player: it refuses the first trailer the way YouTube does when
+  // its owner switched embedding off.
+  await page.route("https://www.youtube-nocookie.com/embed/**", (route) => {
+    const refuse = route.request().url().includes("/embed/firstTrail1");
+    const say = refuse ? `parent.postMessage(JSON.stringify({ event: "onError", info: 150 }), "*");` : "";
+    return route.fulfill({ contentType: "text/html", body: `<p>player</p><script>addEventListener("message", () => { ${say} });</script>` });
+  });
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Trailer" }).click();
+  const box = page.getByRole("dialog", { name: /^Trailer: Film \d/ });
+  await expect(box).toBeVisible();
+  await expect(box.locator("iframe")).toHaveAttribute("src", /\/embed\/secondTrail\?/);
+  await expect(box.getByRole("button", { name: "Open on YouTube" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Trailer" })).toBeFocused();
 });
 
 test("the player plays, and its audio and subtitles menu works without pausing", async ({ page }) => {
