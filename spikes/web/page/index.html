@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- SPIKE, NOT PRODUCT CODE: runs tutio-core (wasm) in the page and in a worker. -->
+<meta charset="utf-8"><title>tutio-core wasm spike</title>
+<pre id="out">running…</pre>
+<script type="module">
+import init, * as core from "./pkg/tutio_core_wasm_spike.js";
+const out = document.getElementById("out");
+const results = (window.results = {});
+const log = (k, v) => { results[k] = v; out.textContent = JSON.stringify(results, null, 2); };
+async function run(name, f) {
+  const t0 = performance.now();
+  try { log(name, { ok: String(await f()).slice(0, 300), ms: Math.round(performance.now() - t0) }); }
+  catch (e) { log(name, { err: String(e?.message ?? e).slice(0, 300) }); }
+}
+const t0 = performance.now();
+await init();
+log("init_ms", Math.round(performance.now() - t0));
+const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
+await run("install_cinemeta", async () => JSON.parse(await core.install(CINEMETA)).name);
+await run("catalog_cinemeta_top", () => core.catalog(CINEMETA, "movie", "top"));
+const streams = [
+  { url: "https://cdn.example/Movie.2019.720p.WEB-DL.mp4", name: "Ex\n720p", title: "Movie 2019 720p WEB-DL" },
+  { url: "https://cdn.example/Movie.2019.1080p.BluRay.x264.mkv", name: "Ex\n1080p", title: "Movie 2019 1080p BluRay x264 DTS" },
+  { url: "https://cdn.example/Movie.2019.2160p.x265.10bit.mkv", name: "Ex\n4K", title: "Movie 2019 2160p x265 10bit HDR" },
+  { url: "https://cdn.example/Movie.2019.HDCAM.mp4", name: "Ex\nCAM", title: "Movie 2019 HDCAM" },
+];
+await run("rank", () => JSON.parse(core.rank(JSON.stringify(streams))).map((c) => `${c.resolution}p ${c.score.toFixed(1)}`).join(" | "));
+await run("store_memory_no_clock", () => core.store_memory(false));
+await run("store_memory_with_clock", () => core.store_memory(true));
+await run("instant_now", () => core.instant());
+await run("store_opfs_main_thread", () => core.store_opfs());
+const w = new Worker("./worker.js", { type: "module" });
+w.onmessage = (e) => log("worker", e.data);
+w.onerror = (e) => log("worker", { err: e.message });
+// Playback capability probes of this browser.
+const v = document.createElement("video");
+const types = {
+  mp4_h264_aac: 'video/mp4; codecs="avc1.640028, mp4a.40.2"', webm_vp9_opus: 'video/webm; codecs="vp9, opus"',
+  mp4_av1: 'video/mp4; codecs="av01.0.08M.08"', mp4_hevc: 'video/mp4; codecs="hvc1.1.6.L120.90"',
+  mp4_hevc_main10: 'video/mp4; codecs="hvc1.2.4.L120.90"', mkv: "video/x-matroska", mkv_h264: 'video/x-matroska; codecs="avc1.640028"',
+  mp4_ac3: 'audio/mp4; codecs="ac-3"', mp4_eac3: 'audio/mp4; codecs="ec-3"', mp4_dts: 'audio/mp4; codecs="dtsc"',
+  mp4_flac: 'audio/mp4; codecs="flac"', mp4_opus: 'audio/mp4; codecs="opus"', hls: "application/vnd.apple.mpegurl",
+};
+log("ua", navigator.userAgent);
+log("canPlayType", Object.fromEntries(Object.entries(types).map(([k, t]) => [k, v.canPlayType(t) || "no"])));
+log("mse_isTypeSupported", Object.fromEntries(Object.entries(types).map(([k, t]) => [k, !!globalThis.MediaSource?.isTypeSupported(t)])));
+const mc = {};
+for (const [k, t] of Object.entries(types)) {
+  if (!t.includes("codecs") ) continue;
+  const video = t.startsWith("video") ? { contentType: t, width: 1920, height: 1080, bitrate: 8e6, framerate: 24 } : undefined;
+  const audio = t.startsWith("audio") ? { contentType: t, channels: "6", bitrate: 640000, samplerate: 48000 } : undefined;
+  try { const r = await navigator.mediaCapabilities.decodingInfo({ type: "file", video, audio }); mc[k] = `${r.supported}/${r.smooth}/${r.powerEfficient}`; }
+  catch (e) { mc[k] = "throws: " + e.message; }
+}
+log("mediaCapabilities_file(supported/smooth/powerEfficient)", mc);
+</script>

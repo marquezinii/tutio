@@ -1,0 +1,112 @@
+diff --git a/crates/tutio-core/src/addon.rs b/crates/tutio-core/src/addon.rs
+index 6bf49dc..be71cb3 100644
+--- a/crates/tutio-core/src/addon.rs
++++ b/crates/tutio-core/src/addon.rs
+@@ -155,9 +155,14 @@ pub const MAX_ADDON_BODY: usize = 16 * 1024 * 1024;
+ 
+ impl AddonClient {
+     pub fn new(timeout: Duration) -> Self {
+-        let http = reqwest::Client::builder()
++        let builder = reqwest::Client::builder();
++        #[cfg(not(target_arch = "wasm32"))]
++        let builder = builder
+             .timeout(timeout)
+-            .connect_timeout(Duration::from_secs(5))
++            .connect_timeout(Duration::from_secs(5));
++        #[cfg(target_arch = "wasm32")]
++        let _ = timeout;
++        let http = builder
+             .user_agent(concat!("Tutio/", env!("CARGO_PKG_VERSION")))
+             .build()
+             .expect("static reqwest configuration is valid");
+@@ -198,7 +203,9 @@ impl AddonClient {
+         {
+             return Err(Error::TooLarge(url.to_owned()));
+         }
++        #[cfg(not(target_arch = "wasm32"))]
+         let mut bytes = Vec::new();
++        #[cfg(not(target_arch = "wasm32"))]
+         while let Some(chunk) = res
+             .chunk()
+             .await
+@@ -209,6 +216,8 @@ impl AddonClient {
+             }
+             bytes.extend_from_slice(&chunk);
+         }
++        #[cfg(target_arch = "wasm32")]
++        let bytes = res.bytes().await.map_err(|e| Error::http(url.to_owned(), e))?;
+         serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
+     }
+ 
+diff --git a/crates/tutio-core/src/autopick/gather.rs b/crates/tutio-core/src/autopick/gather.rs
+index 6edc2e1..6290016 100644
+--- a/crates/tutio-core/src/autopick/gather.rs
++++ b/crates/tutio-core/src/autopick/gather.rs
+@@ -3,7 +3,15 @@
+ use std::time::{Duration, Instant};
+ 
+ use futures::StreamExt;
+-use futures::future::{BoxFuture, FutureExt};
++use futures::future::FutureExt;
++#[cfg(not(target_arch = "wasm32"))]
++pub type BoxFuture<T> = futures::future::BoxFuture<'static, T>;
++#[cfg(target_arch = "wasm32")]
++pub type BoxFuture<T> = futures::future::LocalBoxFuture<'static, T>;
++#[cfg(not(target_arch = "wasm32"))]
++fn boxed<T, F: std::future::Future<Output = T> + Send + 'static>(f: F) -> BoxFuture<T> { f.boxed() }
++#[cfg(target_arch = "wasm32")]
++fn boxed<T, F: std::future::Future<Output = T> + 'static>(f: F) -> BoxFuture<T> { f.boxed_local() }
+ use futures::stream::FuturesUnordered;
+ 
+ use super::Found;
+@@ -54,7 +62,7 @@ pub struct Gathered {
+     /// The addons still asking when the wait ended, and one more try for those that failed:
+     /// their links, as they come (each request has its own time limit). Nobody waits on it: the
+     /// caller keeps them for the title's next batch or next try.
+-    pub late: Option<BoxFuture<'static, Vec<Found>>>,
++    pub late: Option<BoxFuture<Vec<Found>>>,
+ }
+ 
+ /// A failed addon is asked once more after this long (it may have been a passing hiccup).
+@@ -75,17 +83,17 @@ pub async fn gather(
+ ) -> Gathered {
+     let started = Instant::now();
+     // Each request owns what it needs, so the slow ones can outlive this call.
+-    let ask = |position: usize, addon: Addon, after: Duration| -> BoxFuture<'static, Answer> {
++    let ask = |position: usize, addon: Addon, after: Duration| -> BoxFuture<Answer> {
+         let (client, kind, id) = (client.clone(), kind.to_owned(), id.to_owned());
+-        async move {
++        let fut = async move {
+             if !after.is_zero() {
+                 tokio::time::sleep(after).await;
+             }
+             let t0 = Instant::now();
+             let r = client.streams(&addon, &kind, &id).await;
+             (position, addon, r, t0.elapsed())
+-        }
+-        .boxed()
++        };
++        boxed(fut)
+     };
+     let mut jobs = addons
+         .iter()
+@@ -127,7 +135,7 @@ pub async fn gather(
+         jobs.push(ask(position, addon, RETRY_AFTER));
+     }
+     let late = (!jobs.is_empty()).then(|| {
+-        async move {
++        let fut = async move {
+             let mut late = Vec::new();
+             while let Some((position, addon, result, elapsed)) = jobs.next().await {
+                 match result {
+@@ -140,8 +148,8 @@ pub async fn gather(
+             }
+             late.sort_by_key(|f| f.position);
+             late
+-        }
+-        .boxed()
++        };
++        boxed(fut)
+     });
+     Gathered { found, late }
+ }

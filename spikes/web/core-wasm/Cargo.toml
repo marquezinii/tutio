@@ -1,0 +1,21 @@
+# SPIKE, NOT PRODUCT CODE (2026-12-20). Throwaway probe: does tutio-core run in a browser?
+# Needs ../core-wasm32.patch applied to crates/tutio-core first. See ../README.md.
+[package]
+name = "tutio-core-wasm-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tutio-core = { path = "../../../crates/tutio-core" }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+serde_json = "1"
+sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }
+sqlite-wasm-rs = { version = "0.6", features = ["wasm-bindgen"] }
+
+# Not a member of the Tutio workspace.
+[workspace]
