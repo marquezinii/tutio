@@ -54,6 +54,10 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
 - Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n). Lint workflows
   with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
   (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.
+- Secrets: the repository is public. CI's `secrets` job runs gitleaks over the whole history
+  (`.gitleaks.toml` allows a few known look-alikes by exact value). Locally: `gitleaks git
+  --redact .` (in `C:\Tools`). A real secret that reached a commit is burned: rotate it first,
+  then decide with the maintainer about rewriting history.
 - A dependency added, removed or bumped (Cargo, the UI's pnpm deps, Android Gradle): regenerate
   `node scripts/third-party-notices.mjs` (CI fails on a stale `THIRD_PARTY_NOTICES.md`).
 - Disk: Cargo never deletes old build output (target/ once reached 166 GB).

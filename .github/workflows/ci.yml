@@ -153,6 +153,32 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
 
+  # The repository is public: no key, token or password may reach its history. gitleaks reads
+  # every commit of every branch on each run (a few seconds), not just the new ones, so a
+  # rule added later also checks the past. Known look-alikes are allowed in .gitleaks.toml.
+  # A finding is printed redacted: the value never reaches the log.
+  secrets:
+    name: Secrets in the history
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # gitleaks at a fixed version (the same as C:\Tools'), checked against its published
+      # SHA-256 before it runs.
+      - name: gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          file="gitleaks_${VERSION}_linux_x64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$file" "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/$file"
+          echo "$SHA256  $RUNNER_TEMP/$file" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact --log-opts="--all" .
+
   # The updater's signer (scripts/sign-minisign.mjs, used by release.yml's windows-sign) with
   # the real key, on pushes that touch the release tooling: a signer that can't open the key or
   # makes a signature installed apps would refuse is found here, not halfway through a release.
@@ -398,7 +424,7 @@ jobs:
   # parts nothing touched, are fine).
   result:
     name: CI result
-    needs: [changes, updater-signer, tooling, core, ui, desktop, android, android-sign]
+    needs: [changes, secrets, updater-signer, tooling, core, ui, desktop, android, android-sign]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
