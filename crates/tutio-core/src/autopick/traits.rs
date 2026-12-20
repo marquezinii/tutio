@@ -144,16 +144,28 @@ fn parse_number(num: &str) -> Option<f64> {
 
 /// A size written after `marker` ("💾 1.5 GB", "💾 700 MB", "💾 1,2 TB"), in GB. Addons write
 /// 1024-based units with either name (`GB`, `GiB`); a number with no unit is read as GB.
+/// In GB and TB a lone separator is the decimal one ("2.345 GB" from a formatter that prints
+/// bytes with three decimals): a thousand GB is written in TB.
 fn size_after(text: &str, marker: &str) -> Option<f64> {
-    let n = number_after(text, marker)?;
+    let mut n = number_after(text, marker)?;
     let start = text.find(marker)? + marker.len();
     let rest = text[start..].trim_start_matches([' ', ':', '\u{fe0f}']);
+    let digits: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+        .collect();
     let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ',');
     let unit: String = rest
         .trim_start()
         .chars()
         .take_while(char::is_ascii_alphabetic)
         .collect();
+    let digits = digits.trim_end_matches(['.', ',']);
+    if matches!(unit.as_str(), "gb" | "gib" | "tb" | "tib" | "")
+        && digits.matches(['.', ',']).count() == 1
+    {
+        n = digits.replace(',', ".").parse().unwrap_or(n);
+    }
     Some(match unit.as_str() {
         "tb" | "tib" => n * 1024.0,
         "mb" | "mib" => n / 1024.0,
@@ -535,6 +547,12 @@ mod tests {
         assert_eq!(t.size_gb, Some(1.0));
         let t = traits(&torrent("Movie 1080p\n💾 1.234,5 MB", "d"));
         assert!((t.size_gb.unwrap() - 1234.5 / 1024.0).abs() < 1e-9);
+        // Three decimals in GB are decimals, not thousands.
+        let t = traits(&torrent("Movie 1080p\n👤 1.234 💾 2.345 GB", "e"));
+        assert_eq!(t.seeders, Some(1234));
+        assert_eq!(t.size_gb, Some(2.345));
+        let t = traits(&torrent("Movie 1080p\n💾 1,250 TB", "f"));
+        assert_eq!(t.size_gb, Some(1.25 * 1024.0));
     }
 
     /// A cinema-recording word in the title (the film *Cam*, 2018) isn't the recording's tag

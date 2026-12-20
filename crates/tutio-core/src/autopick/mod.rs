@@ -315,10 +315,13 @@ pub fn hash_key(info_hash: &str, file_idx: Option<u32>) -> String {
 }
 
 /// Season and episode from a series id like `tt0944947:2:5` (the last two parts), as the
-/// player reads it. Kitsu ids (`kitsu:12345:5`) number episodes without seasons: none.
+/// player reads it. Only IMDb and TMDB ids number episodes by season: anime ids
+/// (`kitsu:12345:5`, `mal:20:5`) count episodes alone, and their small ids would read as a
+/// season, so any other scheme gives none.
 pub fn episode_of(id: &str) -> Option<(u32, u32)> {
     let parts: Vec<&str> = id.split(':').collect();
-    if parts.len() < 3 || parts[0] == "kitsu" {
+    let seasonal = parts[0].starts_with("tt") || parts[0] == "tmdb";
+    if parts.len() < 3 || !seasonal {
         return None;
     }
     let season: u32 = parts[parts.len() - 2].parse().ok()?;
@@ -600,11 +603,8 @@ pub fn rank(found: &[Found], history: &History, prefs: &Prefs) -> Vec<Candidate>
                 .map(move |(i, s)| (f, i, s))
         })
     };
-    // Links naming another episode go when one names this one: the labels read right.
-    let keep_mismatch = prefs.episode.is_some_and(|(season, episode)| {
-        !streams().any(|(_, _, s)| traits(s).episodes.fit(season, episode) == EpisodeFit::Match)
-    });
-    let scored: Vec<(&Found, &Stream, Parts)> = streams()
+    let fit = |s: &Stream| prefs.episode.map(|(se, ep)| traits(s).episodes.fit(se, ep));
+    let mut scored: Vec<(&Found, &Stream, Parts)> = streams()
         .filter_map(|(f, i, s)| {
             let from = Origin {
                 addon_url: &f.addon_url,
@@ -613,11 +613,19 @@ pub fn rank(found: &[Found], history: &History, prefs: &Prefs) -> Vec<Candidate>
                 stat: history.addon(&f.addon_url, is_torrent(s)),
                 source_stat: history.sources.get(&source_key(s)),
                 top_tier: None,
-                keep_mismatch,
+                keep_mismatch: true,
             };
             parts(s, &from, prefs).map(|p| (f, s, p))
         })
         .collect();
+    // Links naming another episode go when a link that can play names this one: the labels
+    // read right. One the filters drop (a torrent with torrents off) doesn't count.
+    if scored
+        .iter()
+        .any(|(_, s, _)| fit(s) == Some(EpisodeFit::Match))
+    {
+        scored.retain(|(_, s, _)| fit(s) != Some(EpisodeFit::Mismatch));
+    }
     // The best picture among links worth playing on their own (see `Origin::top_tier`).
     let top_tier = scored
         .iter()
@@ -1188,6 +1196,24 @@ mod tests {
             hashes(&rank(&list, &History::default(), &prefs)),
             ["pack", "e3"]
         );
+        // The only link naming it is a torrent with torrents off: it doesn't count, so the
+        // direct link read as another episode stays (absolute numbering read wrong).
+        let prefs = Prefs {
+            torrents: TorrentPolicy::Never,
+            ..prefs
+        };
+        let list = vec![found(
+            "a",
+            0,
+            vec![
+                torrent("Show S01E02 1080p\n👤 900", "e2"),
+                named("Direct", "Show S01E03 1080p", "https://cdn/e3"),
+            ],
+        )];
+        assert_eq!(
+            hashes(&rank(&list, &History::default(), &prefs)),
+            ["https://cdn/e3"]
+        );
     }
 
     #[test]
@@ -1385,6 +1411,8 @@ mod tests {
         assert_eq!(episode_of("tmdb:1399:1:10"), Some((1, 10)));
         assert_eq!(episode_of("tt0944947"), None);
         assert_eq!(episode_of("kitsu:12345:5"), None);
+        assert_eq!(episode_of("mal:20:5"), None, "an anime id is no season");
+        assert_eq!(episode_of("anilist:21:1050"), None);
         assert_eq!(episode_of("tt1:2024:5"), None, "a year is no season");
         assert_eq!(episode_of("tt1:x:5"), None);
     }
