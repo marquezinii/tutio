@@ -174,6 +174,14 @@ fn json_at(props: &HashMap<String, String>, key: &str) -> Option<Value> {
     props.get(key).and_then(|v| serde_json::from_str(v).ok())
 }
 
+/// The array under `field` of the JSON object stored at `key` (empty when either is missing).
+fn list_at(props: &HashMap<String, String>, key: &str, field: &str) -> Vec<Value> {
+    json_at(props, key)
+        .and_then(|v| v.get(field).and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+}
+
+/// The first of `keys` that holds a string, when that string isn't empty.
 fn s(v: &Value, keys: &[&str]) -> Option<String> {
     keys.iter()
         .find_map(|k| v.get(*k).and_then(Value::as_str))
@@ -183,6 +191,11 @@ fn s(v: &Value, keys: &[&str]) -> Option<String> {
 
 fn n(v: &Value, key: &str) -> Option<f64> {
     v.get(key).and_then(Value::as_f64)
+}
+
+/// A time kept in milliseconds at `key`, in Unix seconds (0 when missing).
+fn epoch_secs(v: &Value, key: &str) -> i64 {
+    n(v, key).map(|ms| (ms / 1000.0) as i64).unwrap_or(0)
 }
 
 /// Read every Nuvio profile found in `dir` (usually [`nuvio_data_dir`]).
@@ -199,10 +212,9 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
         )));
     }
 
+    let profiles = list_at(&profiles_props, "profiles", "profiles");
     // (index, name, color, uses primary addons)
-    let mut people: Vec<(i64, String, Option<String>, bool)> = json_at(&profiles_props, "profiles")
-        .and_then(|p| p.get("profiles").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+    let mut people: Vec<(i64, String, Option<String>, bool)> = profiles
         .iter()
         .filter_map(|p| {
             Some((
@@ -240,10 +252,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
             ..Default::default()
         };
 
-        let entries = json_at(&progress, &format!("watch_progress_{index}"))
-            .and_then(|v| v.get("entries").and_then(Value::as_array).cloned())
-            .unwrap_or_default();
-        for e in &entries {
+        for e in &list_at(&progress, &format!("watch_progress_{index}"), "entries") {
             let (Some(video_id), Some(meta_id)) = (s(e, &["videoId"]), s(e, &["parentMetaId"]))
             else {
                 continue;
@@ -251,9 +260,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
             let meta_type =
                 s(e, &["parentMetaType", "contentType"]).unwrap_or_else(|| "movie".into());
             let name = s(e, &["title"]).unwrap_or_else(|| meta_id.clone());
-            let updated = n(e, "lastUpdatedEpochMs")
-                .map(|ms| (ms / 1000.0) as i64)
-                .unwrap_or(0);
+            let updated = epoch_secs(e, "lastUpdatedEpochMs");
             let completed = e
                 .get("isCompleted")
                 .and_then(Value::as_bool)
@@ -286,27 +293,19 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
             }
         }
 
-        let marks = json_at(&watched, &format!("watched_{index}"))
-            .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
-            .unwrap_or_default();
-        for w in &marks {
+        for w in &list_at(&watched, &format!("watched_{index}"), "items") {
             let Some(id) = s(w, &["id"]) else { continue };
             let kind = s(w, &["type"]).unwrap_or_else(|| "movie".into());
             data.watched.push(SeenMark {
                 meta_id: meta_id_of(&id, &kind),
                 name: s(w, &["name"]).unwrap_or_else(|| id.clone()),
-                marked_at: n(w, "markedAtEpochMs")
-                    .map(|ms| (ms / 1000.0) as i64)
-                    .unwrap_or(0),
+                marked_at: epoch_secs(w, "markedAtEpochMs"),
                 item_id: id,
                 meta_type: kind,
             });
         }
 
-        let saved = json_at(&library, &format!("library_{index}"))
-            .and_then(|v| v.get("items").and_then(Value::as_array).cloned())
-            .unwrap_or_default();
-        for it in &saved {
+        for it in &list_at(&library, &format!("library_{index}"), "items") {
             let Some(id) = s(it, &["id", "metaId", "contentId"]) else {
                 continue;
             };
@@ -315,9 +314,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
                     .unwrap_or_else(|| "movie".into()),
                 name: s(it, &["name", "title"]).unwrap_or_else(|| id.clone()),
                 poster: s(it, &["poster", "posterUrl"]),
-                added_at: n(it, "addedAtEpochMs")
-                    .map(|ms| (ms / 1000.0) as i64)
-                    .unwrap_or(0),
+                added_at: epoch_secs(it, "addedAtEpochMs"),
                 meta_id: id,
             });
         }
@@ -549,6 +546,80 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         );
         // Ana shares the primary profile's addons.
         assert_eq!(got[1].addon_urls, ["https://a/manifest.json"]);
+    }
+
+    /// Nuvio's library file, read under the other names its fields have had. With no profiles
+    /// file everything belongs to one person called "Nuvio" (profile 1).
+    #[test]
+    fn reads_a_nuvio_library_without_a_profiles_file() {
+        let dir = std::env::temp_dir().join(format!("tutio-nuvio-lib-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = |name: &str, body: &str| {
+            std::fs::write(dir.join(format!("{name}.properties")), body).unwrap();
+        };
+        w(
+            "nuvio_addons",
+            r#"installed_addon_urls_1=["https\://a/manifest.json"]"#,
+        );
+        w(
+            "nuvio_library",
+            r#"library_1={"items"\:[{"id"\:"tt1","type"\:"series","name"\:"One","poster"\:"https\://p/1.jpg","addedAtEpochMs"\:1796437808876},{"metaId"\:"tt2","contentType"\:"movie","title"\:"Two","posterUrl"\:"https\://p/2.jpg"},{"contentId"\:"tt3"},{"name"\:"no id"}]}"#,
+        );
+        w(
+            "nuvio_watched",
+            r#"watched_1={"items"\:[{"id"\:"tt5\:1\:2","type"\:"series"},{"name"\:"no id"}]}"#,
+        );
+        let got = read_nuvio(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert_eq!(got.len(), 1);
+        let only = &got[0];
+        assert_eq!(only.data.name, "Nuvio");
+        assert_eq!(only.data.color, None);
+        assert_eq!(only.addon_urls, ["https://a/manifest.json"]);
+        let item = |id: &str, kind: &str, name: &str, poster: Option<&str>, added_at| LibraryItem {
+            meta_id: id.into(),
+            meta_type: kind.into(),
+            name: name.into(),
+            poster: poster.map(str::to_owned),
+            added_at,
+        };
+        assert_eq!(
+            only.data.library,
+            [
+                item(
+                    "tt1",
+                    "series",
+                    "One",
+                    Some("https://p/1.jpg"),
+                    1_796_437_808
+                ),
+                item("tt2", "movie", "Two", Some("https://p/2.jpg"), 0),
+                // Nothing but an id: a movie named by it.
+                item("tt3", "movie", "tt3", None, 0),
+            ]
+        );
+        assert_eq!(
+            only.data.watched,
+            [SeenMark {
+                item_id: "tt5:1:2".into(),
+                meta_id: "tt5".into(),
+                meta_type: "series".into(),
+                name: "tt5:1:2".into(),
+                marked_at: 0,
+            }]
+        );
+        assert!(only.data.progress.is_empty());
+    }
+
+    #[test]
+    fn a_folder_without_nuvio_files_is_refused() {
+        let dir = std::env::temp_dir().join(format!("tutio-nuvio-none-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let got = read_nuvio(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        let message = got.unwrap_err().to_string();
+        assert!(message.starts_with("no Nuvio data found in "), "{message}");
     }
 
     #[test]

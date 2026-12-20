@@ -5,9 +5,8 @@ use rusqlite::params;
 use super::{AddonEntry, Store};
 use crate::addon::Addon;
 use crate::error::Result;
-impl Store {
-    // ---- addons -------------------------------------------------------------
 
+impl Store {
     /// Every installed addon in user order, enabled or not.
     pub fn addons(&self) -> Result<Vec<Addon>> {
         let mut stmt = self

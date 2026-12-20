@@ -29,11 +29,16 @@ fn text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Ok(match serde_json::Value::deserialize(deserializer)? {
+    Ok(as_text(serde_json::Value::deserialize(deserializer)?))
+}
+
+/// A JSON value as text: a string that isn't blank, or a number.
+fn as_text(value: serde_json::Value) -> Option<String> {
+    match value {
         serde_json::Value::String(s) if !s.trim().is_empty() => Some(s),
         serde_json::Value::Number(n) => Some(n.to_string()),
         _ => None,
-    })
+    }
 }
 
 /// Text that must be there but may come as `null`.
@@ -149,11 +154,6 @@ fn text_list<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let as_text = |v: serde_json::Value| match v {
-        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s),
-        serde_json::Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    };
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::Array(items) => Some(items.into_iter().filter_map(as_text).collect()),
         serde_json::Value::Null => None,

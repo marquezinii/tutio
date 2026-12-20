@@ -6,7 +6,12 @@ use serde_json::Value;
 use super::{Cloud, Session};
 use crate::clock::{iso_from_secs, iso8601_secs};
 use crate::error::{Error, Result};
+
+/// Rows asked for in each page of a pull.
 const PAGE: usize = 1000;
+
+/// Rows sent in each upsert of a push.
+const PUSH_BATCH: usize = 500;
 
 /// Pulls re-read this many seconds before the saved cursor: a server transaction that began
 /// earlier can commit after a later one was already pulled. Re-reads are recognised as repeats.
@@ -96,7 +101,7 @@ impl Cloud {
             return Ok(());
         }
         let url = self.endpoint(&format!("rest/v1/{table}"));
-        for chunk in rows.chunks(500) {
+        for chunk in rows.chunks(PUSH_BATCH) {
             let res = http
                 .post(&url)
                 .header("apikey", &self.anon_key)
@@ -129,6 +134,7 @@ impl Cloud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     /// A PostgREST that answers at most 500 rows a page (`max_rows`), whatever the app asks.
     struct Capped(Vec<String>);
 

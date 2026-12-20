@@ -25,35 +25,26 @@ pub use wire::{
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-#[cfg(test)]
-use rusqlite::OptionalExtension;
-
 pub(crate) use crate::clock::now;
 use crate::error::{Error, Result};
 use crate::keys;
 use crate::store::Store;
+
 /// How long deletion markers are kept, here and on the server.
 const TOMBSTONE_DAYS: i64 = 180;
 
+#[cfg(test)]
 impl Store {
-    #[cfg(test)]
-    fn uid_of(&self, profile_id: i64) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT uid FROM profiles WHERE id = ?1",
-                [profile_id],
-                |r| r.get(0),
-            )
-            .optional()?)
-    }
-
-    #[cfg(test)]
+    /// The uid of a profile this device has.
     pub(crate) fn uid_for_test(&self, id: i64) -> String {
-        self.uid_of(id).unwrap().unwrap()
+        self.conn
+            .query_row("SELECT uid FROM profiles WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap()
     }
 }
 
+/// The synced tables, in the order a pull reads them and [`Store::apply_pull`] takes their
+/// cursors.
 const TABLES: [&str; 6] = [
     "profiles", "addons", "library", "progress", "watched", "settings",
 ];
@@ -162,6 +153,7 @@ impl Store {
         Ok(())
     }
 
+    /// Add-ons the account has that this device still has to install.
     pub fn pending_addons(&self, user: &str) -> Result<Vec<AddonRow>> {
         Ok(self
             .setting(&pending_key(user))?
@@ -348,8 +340,9 @@ pub async fn sync_once(
     // left, and the table stayed full for good.
     macro_rules! push {
         ($field:ident, $table:literal) => {
-            let (gone, live): (Vec<_>, Vec<_>) =
-                out.$field.iter().cloned().partition(|r| r.deleted);
+            let (gone, live): (Vec<_>, Vec<_>) = std::mem::take(&mut out.$field)
+                .into_iter()
+                .partition(|r| r.deleted);
             for rows in [gone, live] {
                 match cloud.push(http, session, $table, &rows).await {
                     Ok(()) => done.$field.extend(rows),
@@ -377,7 +370,7 @@ pub async fn sync_once(
     push!(watched, "watched");
     // Settings are never deleted, only changed.
     match cloud.push(http, session, "settings", &out.settings).await {
-        Ok(()) => done.settings = out.settings.clone(),
+        Ok(()) => done.settings = out.settings,
         Err(e) => {
             failure.get_or_insert(e);
         }
@@ -401,6 +394,8 @@ pub async fn sync_once(
 mod tests {
     use super::*;
     use crate::store::{Progress, SEEDED_PROFILE};
+
+    /// A position in an episode of "tt1", with a source that must never leave the device.
     pub(super) fn progress(video: &str, pos: f64, at: i64) -> Progress {
         Progress {
             video_id: video.into(),
