@@ -15,8 +15,8 @@ per-table trait would hide.
   be written twice, and the tests it would make possible already run on the real store in memory.
   Revisit when a target without SQLite (Tizen/webOS in a browser) is actually started.
 - **Rules in the Tauri commands**, as several older commands still do. They can't be tested
-  without a Tauri app, and two commands ended up with two answers to one rule (an episode's
-  season); they move to the core with the next change in their area.
+  without a Tauri app, and the same rule ends up written in more than one place (setting keys
+  were named in three crates); they move to the core with the next change in their area.
 
 ## Consequences
 

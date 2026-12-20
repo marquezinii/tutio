@@ -13,7 +13,7 @@ apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/andro
 (empty), `site` (tutio.online Worker), `supabase` (sync backend), `scripts`, `docs`.
 Boundaries (who may depend on whom, where rules and setting keys live, the test that keeps
 each): `docs/architecture.md`; `node --test scripts/architecture.test.mjs` fails when one breaks.
-Business rules go in `tutio-core` with a test, not in a Tauri command (ADR 0005); setting keys
+Business rules go in `tutio-core` with a test, not in a Tauri command (ADR 0004); setting keys
 are named only in `tutio_core::keys`.
 
 ## Branches and releases (docs/releasing.md)
@@ -55,6 +55,9 @@ are named only in `tutio_core::keys`.
   and `pnpm --filter @tutio/ui e2e` (Playwright smoke flows over the mock; browsers from
   `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version). Texts go through `t("…")` in all five languages:
   `node --test scripts/i18n.test.mjs` (same keys and placeholders everywhere).
+- Boundaries: a change to a `Cargo.toml`, a `tauri.conf.json`, `tutio-core/src/store`, `keys.rs`,
+  `clock.rs`, the ranking or the shell state files runs `node --test scripts/architecture.test.mjs`
+  (CI's tooling job runs it too).
 - Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n). Lint workflows
   with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
   (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.

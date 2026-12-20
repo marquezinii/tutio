@@ -3,7 +3,8 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 > **Estado (2026-12-20):** feito por mim no `dev`, na mesma sessão, a pedido do Felipe (rodada
-> inteira e push, sem PR). Commits: 1 `fba0817`, 2 `3cb14ed`, 3 `812957b`, 4 `6b628dc`,
+> inteira e push, sem PR). Commits: 1 `fba0817`, 2 `3cb14ed`, 3 `812957b` (revertido em `76d0529`: mudava a escolha
+> de arquivo do torrent; ver spec §4.2), 4 `6b628dc`,
 > 5 `8cc5784`, 6 `a880334`, 7 `a088fa0`, 8 o commit de documentação. Desvios do plano, pela
 > orientação do Felipe no meio da rodada (skills como referência, sem abstração nova sem
 > necessidade): a Tarefa 5 deixou motor e sessão no `lib.rs`; a Tarefa 7 não criou o mapa tipado de
@@ -24,8 +25,7 @@ GitHub Actions (filtros de caminho).
 
 ## Global Constraints
 
-- Nenhuma mudança de comportamento além da anotada na spec §4.2 (id Kitsu e temporada > 100 não
-  viram dica de arquivo do torrent).
+- Nenhuma mudança de comportamento.
 - O sync manda e aceita exatamente as mesmas linhas: SQL com o mesmo significado, chaves com o
   mesmo texto. `cargo test -p tutio-core` (inclui `tests/sync_offline.rs`) verde; o
   `live_sync -- --ignored` roda se o Docker subir o backend local, e o commit diz se rodou.
@@ -46,8 +46,8 @@ GitHub Actions (filtros de caminho).
   o teste existente de `forget_account` continua verde sem edição (Tarefa 1).
 - Um progresso exatamente em 92% conta como **Terminado** no SQL e no Rust → teste de fronteira
   em `progress.rs` (Tarefa 2).
-- Pacote de temporada com `kitsu:…` toca o maior vídeo, como antes → teste em `play.rs`
-  (Tarefa 3).
+- Pacote de temporada com `kitsu:ID:S:E` ou temporada por ano continua achando o episódio pelo
+  nome do arquivo → a Tarefa 3 quebrava isso e foi revertida.
 - Código só de Android que cita os módulos movidos → `cargo clippy -p tutio-android` e o grep da
   Tarefa 4.
 
@@ -100,7 +100,7 @@ GitHub Actions (filtros de caminho).
 - [ ] **Step 2:** trocar os literais; rodar `cargo test -p tutio-core`.
 - [ ] **Step 3:** commit `Core: the finished threshold is one constant`.
 
-### Task 3: um leitor de temporada e episódio
+### Task 3: um leitor de temporada e episódio (revertida)
 
 **Files:** Modify `crates/tutio-shell/src/commands/playback/play.rs:99,312-342`.
 
@@ -167,7 +167,7 @@ Modify `lib.rs` (fica com o motor e a sessão do librqbit, que dividem estado pr
 
 ### Task 8: documentação e decisões
 
-**Files:** Create `docs/architecture.md`, `docs/adr/0005-rules-live-in-the-core-the-shell-adapts.md`;
+**Files:** Create `docs/architecture.md`, `docs/adr/0004-rules-live-in-the-core-the-shell-adapts.md`;
 Modify `docs/adr/0003-…md` (opção considerada: log de eventos), `CONTRIBUTING.md`,
 `CONTRIBUTING.pt-BR.md`, `CLAUDE.md` ("Current plan" e mapa), a spec (✔ com commits).
 

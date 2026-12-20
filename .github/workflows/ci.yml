@@ -76,6 +76,20 @@ jobs:
               - pnpm-lock.yaml
               - packages/ui/package.json
               - apps/android/src-tauri/gen/android/app/build.gradle.kts
+              # The boundaries architecture.test.mjs checks (docs/architecture.md).
+              - crates/*/Cargo.toml
+              - apps/*/src-tauri/Cargo.toml
+              - apps/*/src-tauri/tauri.conf.json
+              - crates/tutio-core/src/store/**
+              - crates/tutio-core/src/keys.rs
+              - crates/tutio-core/src/clock.rs
+              - crates/tutio-core/src/autopick/mod.rs
+              - crates/tutio-core/src/autopick/traits.rs
+              - crates/tutio-shell/src/state.rs
+              - crates/tutio-shell/src/player.rs
+              - crates/tutio-shell/src/tmdb_gate.rs
+              - crates/tutio-shell/src/sources_cache.rs
+              - packages/ui/src/lib/commands.test.ts
             shared: &shared
               - Cargo.toml
               - rust-toolchain.toml

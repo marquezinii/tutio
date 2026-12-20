@@ -15,8 +15,8 @@ atravessa cada fronteira. A pergunta é: **o que faz uma mudança comum tocar ma
 deveria, e o que impede que isso piore sem ninguém perceber?**
 
 ### Metas
-- Cada regra de negócio tem um dono só. Hoje há regras com duas respostas (episódio de um id
-  Kitsu) e chaves de configuração definidas em três crates.
+- Cada regra de negócio tem um dono só. Hoje há uma regra com o mesmo número em sete lugares (o
+  limiar de Terminado) e chaves de configuração definidas em três crates.
 - As dependências entre partes formam um grafo sem ciclos, escrito num lugar só e conferido por
   teste, não por boa vontade.
 - Os arquivos grandes que ainda não têm costura (o motor de torrent, 1877 linhas num arquivo só)
@@ -26,7 +26,8 @@ deveria, e o que impede que isso piore sem ninguém perceber?**
 
 ### Não-objetivos
 - Mudar o que o app faz. Toda mudança de código desta fase é refatoração com os testes de hoje
-  passando; a única diferença visível está anotada (§4.2, id Kitsu).
+  passando e nenhuma diferença visível (uma tentativa que mudava a escolha de arquivo de torrent
+  foi revertida, §4.2).
 - Microsserviços, filas, event sourcing ou ferramenta de build de monorepo. A §5 explica por quê.
 - TV, Play Store, cofre do sistema: continuam como estão no roadmap.
 
@@ -54,6 +55,10 @@ deveria, e o que impede que isso piore sem ninguém perceber?**
    cruzado do Android (`--target aarch64-linux-android`) não roda nesta máquina (o `aws-lc-sys`
    não compila sem o ambiente do `tauri android build`); o código só de Android não foi tocado e
    o CI roda esse clippy.
+6. Uma revisão final achou três problemas, corrigidos antes do push: o ADR ganhou o número 0004
+   (era 0005, pulando um); o job `tooling` do CI, que roda o teste de limites, não rodava quando os
+   arquivos que ele guarda mudavam (agora roda, e um teste confere); e a troca do leitor de
+   episódio mudava comportamento (revertida, §4.2).
 
 Os diagramas usam só `flowchart` e `sequenceDiagram`, que o GitHub desenha. Não havia `mmdc` em
 `C:\Tools` para validá-los localmente; a sintaxe foi mantida no subconjunto mais simples.
@@ -157,15 +162,16 @@ Formato: **severidade** · onde · achado → correção · esforço (P/M/G).
   `import`. A chave `update.feed` fica no app Android, único que a lê. `live_sync` rodou contra o
   backend local (§2) · P
 
-### 4.2 Regras com duas respostas
+### 4.2 Uma regra, um lugar
 
-- **média** ✔ `812957b` · `tutio-shell/src/commands/playback/play.rs:312-318` vs
-  `tutio-core/src/autopick/mod.rs:319-327` · Dois leitores de temporada/episódio. O do shell lê
-  `kitsu:1376:12` como temporada 1376 e manda isso ao motor de torrent para escolher o arquivo do
-  pacote; o do núcleo sabe que ids Kitsu não têm temporada. Na prática a dica errada não casa com
-  nenhum nome e o motor cai no maior vídeo, o mesmo que sem dica, mas é a mesma regra escrita
-  duas vezes → o shell usa `autopick::episode_of`. Diferença: temporadas acima de 100 deixam de
-  virar dica de arquivo (o núcleo já as recusa para o player) · P
+- **registrado (feito e revertido: `812957b`, `76d0529`)** ·
+  `tutio-shell/src/commands/playback/play.rs:312-318` vs `tutio-core/src/autopick/mod.rs:319-327` ·
+  Dois leitores de temporada/episódio, que parecem a mesma regra e não são. O do núcleo responde
+  "qual é a estrutura de temporadas desta série" (ids Kitsu sem temporada, temporada até 100). O do
+  shell responde "que padrão procurar no nome dos arquivos de um pacote de torrent": pega as duas
+  últimas partes do id, e com isso acha `S01E05` para `kitsu:44:1:5` e temporadas por ano. Trocar
+  um pelo outro tirou a dica nesses casos (mudança de comportamento), e a troca foi revertida. Fica
+  como está; um nome mais claro para o do shell, quando ele for mexido · P
 - **baixa** ✔ `3cb14ed` · `progress.rs:44,65,67,131,197,205` e `model.rs:55` · O limiar de **Terminado**
   (0,92) está como literal em seis SQL e uma função → uma constante `FINISHED_AT`, ligada ao SQL
   como parâmetro · P
@@ -257,7 +263,7 @@ sem). Também chamam helpers uns dos outros (`backup → addons`, `sync → back
   de data e ordem de paginação). Fica para depois (§7): o sync é o ponto mais sensível do app e a
   mudança pede uma rodada do `live_sync` com o backend local.
 - **baixa (registrado)** · `sync` escreve SQL direto em `impl Store` espalhado por quatro arquivos;
-  `Store` é um tipo concreto sem trait. Está certo para hoje (ADR 0005): o sync precisa de
+  `Store` é um tipo concreto sem trait. Está certo para hoje (ADR 0004): o sync precisa de
   transações que atravessam tabelas, e um trait só repetiria os métodos.
 
 ## 5. O que cada lente concluiu
@@ -267,7 +273,7 @@ fala com um contrato (`commands.ts`), cada app pluga player e atualizador por tr
 `Updater`, `Platform`), e o núcleo não conhece Tauri. Onde a regra ainda não respeita as camadas
 é dentro do shell (§4.3, §4.4). Não vale criar trait para o `Store` nem "casos de uso" que só
 repassam: há um banco só (SQLite), e os testes do núcleo já rodam com o banco em memória, sem
-Docker. Decisão registrada no ADR 0005.
+Docker. Decisão registrada no ADR 0004.
 
 **DDD.** Os contextos são os do `GLOSSARY.md`: Família (perfis, conta, trava), Add-ons e o que dão
 (catálogos, títulos, fontes, legendas), Reprodução (modo automático, troca de fonte, histórico das
@@ -326,5 +332,5 @@ o CI já tem (`rust-cache`, store do pnpm) e mais uma lista de caminhos para man
   sem IO nem relógio, o que o deixa pronto para wasm.
 - O teste de limites é um script Node, não um teste Rust: precisa ler `Cargo.toml`,
   `tauri.conf.json` e fontes de vários crates, e já há um runner (`node --test`) no CI.
-- Um ADR novo (0005, "regras no núcleo, o shell é adaptador, sem trait de repositório"); a
+- Um ADR novo (0004, "regras no núcleo, o shell é adaptador, sem trait de repositório"); a
   decisão sobre eventos vai para o ADR 0003, que já trata do sync.

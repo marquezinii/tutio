@@ -55,7 +55,7 @@ flowchart TB
 
 | Rule | Checked by |
 |---|---|
-| Crates depend only along the arrows above; no Tauri in core, stream or player | `scripts/architecture.test.mjs` `crates_depend_only_along_allowed_edges` |
+| Crates depend only along the arrows above; no Tauri in core, stream or player | `scripts/architecture.test.mjs` `crates_depend_only_along_allowed_edges` (CI's tooling job runs it whenever a file it reads changes: `tooling_filter_covers_what_these_checks_read`) |
 | Inside the core, `store` never uses `sync` or `import`; `keys` and `clock` use nothing; `autopick` ranking uses only `types` (no network, no database, no clock) | `core_modules_without_cycles` |
 | In the shell, the state (`state.rs`, `player.rs`, `tmdb_gate.rs`, `sources_cache.rs`) never uses a command module; commands use the state | `app_state_does_not_use_commands` |
 | Both apps build the same interface under the same content security policy | `both_apps_share_build_and_csp` |
@@ -65,7 +65,7 @@ flowchart TB
 ## Where rules live
 
 - **A business rule lives in `tutio-core`**, with a unit test on an in-memory database. The shell
-  reads arguments, calls the core and maps the answer (decision: [ADR 0005](adr/0005-rules-live-in-the-core-the-shell-adapts.md)).
+  reads arguments, calls the core and maps the answer (decision: [ADR 0004](adr/0004-rules-live-in-the-core-the-shell-adapts.md)).
   Older commands still hold some rules (subtitle ranking, profile merging on import, the player's
   property mapping); they move to the core with the next change in their area. The list is in
   the spec, section 4.4.
@@ -97,7 +97,7 @@ flowchart TB
   running cost; the sync's row state already gives checkpoints (a cursor per table), idempotent
   apply and compare-and-set on `dirty`. Why not an event log: [ADR 0003](adr/0003-local-first-sync-row-level-last-writer-wins.md).
 - **A repository trait over the store, use-case classes.** One database, tests that already run
-  on it in memory: [ADR 0005](adr/0005-rules-live-in-the-core-the-shell-adapts.md).
+  on it in memory: [ADR 0004](adr/0004-rules-live-in-the-core-the-shell-adapts.md).
 - **Turborepo or Nx.** pnpm workspaces, the Cargo workspace and CI's path filters cover two apps,
   one interface and four crates. The apps reach the interface through `tauri.conf.json`
   (`beforeBuildCommand`, `frontendDist`), not a `package.json` dependency.

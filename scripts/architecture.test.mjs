@@ -27,6 +27,50 @@ function deps(path) {
 }
 
 const internal = (path) => deps(path).filter((d) => d.startsWith("tutio-"));
+
+// What these tests read: CI's tooling job must run when any of it changes.
+const CARGO = [
+  "crates/tutio-core/Cargo.toml",
+  "crates/tutio-stream/Cargo.toml",
+  "crates/tutio-player/Cargo.toml",
+  "crates/tutio-shell/Cargo.toml",
+  "apps/desktop/src-tauri/Cargo.toml",
+  "apps/android/src-tauri/Cargo.toml",
+];
+const CORE_LEAVES = ["crates/tutio-core/src/keys.rs", "crates/tutio-core/src/clock.rs"];
+const RANKING = ["crates/tutio-core/src/autopick/mod.rs", "crates/tutio-core/src/autopick/traits.rs"];
+const SHELL_STATE = [
+  "crates/tutio-shell/src/state.rs",
+  "crates/tutio-shell/src/player.rs",
+  "crates/tutio-shell/src/tmdb_gate.rs",
+  "crates/tutio-shell/src/sources_cache.rs",
+];
+const APP_CONFIGS = ["apps/desktop/src-tauri/tauri.conf.json", "apps/android/src-tauri/tauri.conf.json"];
+const UI_COMMANDS_TEST = "packages/ui/src/lib/commands.test.ts";
+
+/** The globs of one of CI's path filters (`name:` under `filters: |`). */
+function ciFilter(name) {
+  const lines = read(".github/workflows/ci.yml").split(/\r?\n/);
+  const start = lines.findIndex((l) => l.startsWith("            ") && l.trim() === `${name}:`);
+  assert.ok(start >= 0, `no ${name} filter in ci.yml`);
+  const globs = [];
+  for (const l of lines.slice(start + 1)) {
+    if (/^\s+#/.test(l)) continue;
+    const m = l.match(/^\s+- (.+)$/);
+    if (!m) break;
+    globs.push(m[1].trim());
+  }
+  return globs;
+}
+
+/** Whether a paths-filter glob matches `path` (`**` any folders, `*` one name). */
+function matches(glob, path) {
+  const re = glob
+    .split("**")
+    .map((part) => part.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*"))
+    .join(".*");
+  return new RegExp(`^${re}$`).test(path);
+}
 const tauri = (path) => deps(path).filter((d) => d.startsWith("tauri"));
 
 test("crates_depend_only_along_allowed_edges", () => {
@@ -56,11 +100,11 @@ test("core_modules_without_cycles", () => {
     assert.doesNotMatch(code(file), /crate::(sync|import)\b/, `${file} reaches into sync or import`);
   }
   // Setting keys and the clock are leaves: everyone may use them, they use nobody.
-  for (const file of ["crates/tutio-core/src/keys.rs", "crates/tutio-core/src/clock.rs"]) {
+  for (const file of CORE_LEAVES) {
     assert.doesNotMatch(code(file), /\b(crate|super)::/, `${file} depends on another module`);
   }
   // Automatic mode's ranking stays pure (no network, no database): only the protocol's types.
-  for (const file of ["crates/tutio-core/src/autopick/mod.rs", "crates/tutio-core/src/autopick/traits.rs"]) {
+  for (const file of RANKING) {
     for (const m of code(file).matchAll(/crate::([a-z_]+)/g)) {
       assert.ok(["types", "autopick"].includes(m[1]), `${file} uses crate::${m[1]}`);
     }
@@ -69,19 +113,13 @@ test("core_modules_without_cycles", () => {
 
 test("app_state_does_not_use_commands", () => {
   // Commands use the state; the state (and what it holds) never uses a command module.
-  for (const file of [
-    "crates/tutio-shell/src/state.rs",
-    "crates/tutio-shell/src/player.rs",
-    "crates/tutio-shell/src/tmdb_gate.rs",
-    "crates/tutio-shell/src/sources_cache.rs",
-  ]) {
+  for (const file of SHELL_STATE) {
     assert.doesNotMatch(code(file), /\bcommands::/, `${file} reaches into commands`);
   }
 });
 
 test("both_apps_share_build_and_csp", () => {
-  const desktop = JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json"));
-  const android = JSON.parse(read("apps/android/src-tauri/tauri.conf.json"));
+  const [desktop, android] = APP_CONFIGS.map((path) => JSON.parse(read(path)));
   // The same interface, built the same way, under the same content security policy.
   assert.deepEqual(android.build, desktop.build);
   assert.deepEqual(android.app.security, desktop.app.security);
@@ -89,20 +127,27 @@ test("both_apps_share_build_and_csp", () => {
 
 test("ui_filter_covers_command_lists", () => {
   // packages/ui/src/lib/commands.test.ts reads these files: CI's ui job must run when they change.
-  const lines = read(".github/workflows/ci.yml").split(/\r?\n/);
-  const start = lines.findIndex((l) => l.startsWith("            ") && l.trim() === "ui:");
-  assert.ok(start >= 0, "no ui filter in ci.yml");
-  const globs = [];
-  for (const l of lines.slice(start + 1)) {
-    const m = l.match(/^\s+- (.+)$/);
-    if (!m) break;
-    globs.push(m[1].trim());
-  }
-  const covers = (path) => globs.some((g) => (g.endsWith("/**") ? path.startsWith(g.slice(0, -2)) : g === path));
-  const read_by_test = [...read("packages/ui/src/lib/commands.test.ts").matchAll(/"(?:\.\.\/)+([^"?]+)\?raw"/g)].map(
-    (m) => m[1],
-  );
+  const globs = ciFilter("ui");
+  const read_by_test = [...read(UI_COMMANDS_TEST).matchAll(/"(?:\.\.\/)+([^"?]+)\?raw"/g)].map((m) => m[1]);
   assert.ok(read_by_test.length >= 3, "commands.test.ts reads the Rust command lists");
-  const missing = read_by_test.filter((p) => !covers(p));
+  const missing = read_by_test.filter((p) => !globs.some((g) => matches(g, p)));
   assert.deepEqual(missing, [], `ui filter misses ${missing.join(", ")}`);
+});
+
+test("tooling_filter_covers_what_these_checks_read", () => {
+  // These tests run in CI's tooling job: it must run when a file they guard changes, not only
+  // when this script does.
+  const globs = ciFilter("tooling");
+  const read_here = [
+    ...CARGO,
+    ...CORE_LEAVES,
+    ...RANKING,
+    ...SHELL_STATE,
+    ...APP_CONFIGS,
+    ...rustFiles("crates/tutio-core/src/store"),
+    UI_COMMANDS_TEST,
+    ".github/workflows/ci.yml",
+  ];
+  const missing = read_here.filter((p) => !globs.some((g) => matches(g, p)));
+  assert.deepEqual(missing, [], `tooling filter misses ${missing.join(", ")}`);
 });
