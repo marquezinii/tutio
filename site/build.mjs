@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HELP } from "./src/help.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
@@ -58,6 +59,17 @@ const INLINE_SCRIPT = `
       if (entries.some((e) => e.isIntersecting)) { io.disconnect(); run(); }
     }, { threshold: 0.45 }).observe(demo);
     replay.addEventListener("click", run);
+  }
+  const toc = [...document.querySelectorAll(".toc a")];
+  if (toc.length && "IntersectionObserver" in window) {
+    const spy = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        toc.forEach((a) => a.toggleAttribute("aria-current", a.hash === "#" + e.target.id));
+        toc.find((a) => a.hasAttribute("aria-current"))?.setAttribute("aria-current", "location");
+      }
+    }, { rootMargin: "-15% 0px -75% 0px" });
+    document.querySelectorAll(".help-body section").forEach((s) => spy.observe(s));
   }
 `;
 const SCRIPT_HASH = `sha256-${createHash("sha256").update(INLINE_SCRIPT).digest("base64")}`;
@@ -144,6 +156,7 @@ const L = {
         p: "Um app nativo pequeno, sem navegador embutido: abre rápido no PC e não pesa no celular. Com uma conta grátis, a sua biblioteca e o ponto de cada episódio vão junto para os seus outros aparelhos. Sem conta, tudo funciona igual e fica só neste aqui.",
         img: "rows",
         alt: "Fileiras de filmes lançados no ano e filmes populares",
+        phone: "O Tutio num celular Android, com a fileira Continuar assistindo",
       },
       {
         h: "Explore sem fim.",
@@ -163,10 +176,17 @@ const L = {
     ],
     privacyTitle: "Seus dados são seus.",
     privacy: [
-      "Sem anúncios, sem rastreamento e sem venda de dados. O Tutio não sabe o que você assiste.",
-      "A conta é opcional. Com ela, viajam só os perfis, a biblioteca, o progresso, as marcas de visto, os endereços dos add-ons e quem é o perfil principal. As fontes dos vídeos nunca saem do seu aparelho.",
+      "Sem anúncios, sem rastreamento e sem venda de dados. O Tutio não sabe o que você assiste. A conta é opcional.",
       'Quer sair? Apagar a conta em Ajustes apaga tudo na hora. <a href="/privacidade">Leia a política de privacidade</a>.',
     ],
+    travels: {
+      h: "Com a conta, viajam",
+      items: ["os perfis", "a biblioteca", "o progresso e as marcas de visto", "os endereços dos add‑ons", "o perfil principal e a trava dos add‑ons"],
+    },
+    stays: {
+      h: "Nunca vão para a conta",
+      items: ["as fontes dos vídeos", "suas buscas", "idioma, player e aparência", "o histórico das fontes"],
+    },
     faqTitle: "Perguntas frequentes",
     faq: [
       ["O Tutio é de graça?", "Sim. É grátis, de código aberto (licença GPL-3.0) e sem anúncios nem assinatura."],
@@ -196,7 +216,9 @@ const L = {
       ["Como peço ajuda ou aviso de um erro?", `No app, em Ajustes › Sobre, toque em "Relatar por e-mail". Ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>, ou abra uma issue no <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
     closing: "Pronto para a próxima sessão?",
-    footer: { privacy: "Privacidade", terms: "Termos", contact: "Contato", source: "Código-fonte", tagline: "Feito no Brasil, com código aberto." },
+    footer: { help: "Ajuda", privacy: "Privacidade", terms: "Termos", contact: "Contato", source: "Código-fonte", tagline: "Feito no Brasil, com código aberto." },
+    faqMore: 'Mais respostas, passo a passo, na <a href="/ajuda">página de ajuda</a>.',
+    helpPath: "/ajuda",
     privacyPath: "/privacidade",
     termsPath: "/termos",
   },
@@ -276,6 +298,7 @@ const L = {
         p: "A small native app with no bundled browser: quick to open on the PC and easy on the phone. With a free account, your library and the spot in every episode follow you to your other devices. Without one, everything works the same and stays on this one.",
         img: "rows",
         alt: "Rows of this year's films and popular films",
+        phone: "Tutio on an Android phone, with the Continue watching row",
       },
       {
         h: "Explore without end.",
@@ -295,10 +318,17 @@ const L = {
     ],
     privacyTitle: "Your data stays yours.",
     privacy: [
-      "No ads, no tracking and no data sales. Tutio doesn't know what you watch.",
-      "The account is optional. With one, only profiles, the library, progress, seen marks, add-on addresses and which profile is the main one travel. Video sources never leave your device.",
+      "No ads, no tracking and no data sales. Tutio doesn't know what you watch. The account is optional.",
       'Want out? Deleting the account in Settings erases everything at once. <a href="/en/privacy">Read the privacy policy</a>.',
     ],
+    travels: {
+      h: "With an account, these travel",
+      items: ["profiles", "the library", "progress and seen marks", "add‑on addresses", "the main profile and the add‑on lock"],
+    },
+    stays: {
+      h: "These never go to the account",
+      items: ["video sources", "your searches", "language, player and appearance", "the source history"],
+    },
     faqTitle: "Questions",
     faq: [
       ["Is Tutio free?", "Yes. It's free, open source (GPL-3.0) and has no ads or subscription."],
@@ -328,7 +358,9 @@ const L = {
       ["How do I get help or report a bug?", `In the app, go to Settings › About and tap "Report by email". Or write to <a href="mailto:${CONTACT}">${CONTACT}</a>, or open an issue on <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
     closing: "Ready for movie night?",
-    footer: { privacy: "Privacy", terms: "Terms", contact: "Contact", source: "Source code", tagline: "Made in Brazil, in the open." },
+    footer: { help: "Help", privacy: "Privacy", terms: "Terms", contact: "Contact", source: "Source code", tagline: "Made in Brazil, in the open." },
+    faqMore: 'More answers, step by step, on the <a href="/en/help">help page</a>.',
+    helpPath: "/en/help",
     privacyPath: "/en/privacy",
     termsPath: "/en/terms",
   },
@@ -522,6 +554,7 @@ ${body}
   <div class="wrap">
     <span>© 2026 Tutio. ${t.footer.tagline}</span>
     <nav aria-label="${lang === "en" ? "Footer" : "Rodapé"}">
+      <a href="${t.helpPath}">${t.footer.help}</a>
       <a href="${t.privacyPath}">${t.footer.privacy}</a>
       <a href="${t.termsPath}">${t.footer.terms}</a>
       <a href="mailto:${CONTACT}">${t.footer.contact}</a>
@@ -538,9 +571,14 @@ ${body}
 `;
 }
 
-function shot(name, alt, eager = false) {
-  return `<figure class="shot" style="--glow:url(/img/${name}-800.webp)">
-  <img src="/img/${name}.webp" srcset="/img/${name}-800.webp 800w, /img/${name}.webp 1600w" sizes="(max-width: 860px) 100vw, 1240px" width="1600" height="1000" alt="${esc(alt)}"${eager ? ' fetchpriority="high"' : ' loading="lazy" decoding="async"'}>
+/** A screenshot in the light of its own picture; `phone` adds the phone layout over its corner. */
+function shot(name, alt, eager = false, phone = null) {
+  const lazy = ' loading="lazy" decoding="async"';
+  return `<figure class="shot${phone ? " with-phone" : ""}" style="--glow:url(/img/${name}-800.webp)">
+  <img src="/img/${name}.webp" srcset="/img/${name}-800.webp 800w, /img/${name}.webp 1600w" sizes="(max-width: 860px) 100vw, 1240px" width="1600" height="1000" alt="${esc(alt)}"${eager ? ' fetchpriority="high"' : lazy}>${
+    phone ? `
+  <img class="phone" src="/img/phone-home.webp" width="780" height="1688" alt="${esc(phone)}"${lazy}>` : ""
+  }
 </figure>`;
 }
 
@@ -661,7 +699,7 @@ ${t.features
   .map(
     (f) => `  <article class="feature">
     <div class="copy"><h2>${f.h}</h2><p>${f.p}</p></div>
-    ${shot(f.img, f.alt)}
+    ${shot(f.img, f.alt, false, f.phone)}
   </article>`,
   )
   .join("\n")}
@@ -675,12 +713,19 @@ ${t.details.map(([b, s]) => `    <li><b>${b}</b><span>${s}</span></li>`).join("\
 ${start(t)}
 <section class="wrap privacy">
   <h2 class="section-title">${t.privacyTitle}</h2>
-  <div>${t.privacy.map((p) => `<p>${p}</p>`).join("")}</div>
+  <div>
+    <p>${t.privacy[0]}</p>
+    <div class="ledger">
+${[t.travels, t.stays].map((g) => `      <div><h3>${g.h}</h3><ul>${g.items.map((i) => `<li>${i}</li>`).join("")}</ul></div>`).join("\n")}
+    </div>
+    <p>${t.privacy[1]}</p>
+  </div>
 </section>
 <section id="perguntas" class="wrap faq">
   <h2 class="section-title">${t.faqTitle}</h2>
   <div>
 ${t.faq.map(([q, a]) => `    <details><summary>${q}</summary><div class="answer"><p>${a}</p></div></details>`).join("\n")}
+    <p class="faq-more">${t.faqMore}</p>
   </div>
 </section>
 <section class="closing">
@@ -703,6 +748,35 @@ function legal(lang, kind) {
   return page(lang, { path, title: `${doc.title} | Tutio`, description: doc.title, body, alternate });
 }
 
+/** The help page: a table of contents beside the article, each section linkable. */
+function help(lang) {
+  const t = L[lang];
+  const h = HELP[lang];
+  const other = lang === "en" ? L["pt-BR"] : L.en;
+  const fill = (s) => s.replaceAll("{contact}", CONTACT).replaceAll("{github}", GITHUB);
+  const body = `<article class="help">
+  <div class="wrap">
+    <div class="help-head">
+      <h1>${h.title}</h1>
+      <p>${h.lead}</p>
+    </div>
+    <div class="help-grid">
+      <nav class="toc" aria-labelledby="toc-title">
+        <h2 id="toc-title">${h.toc}</h2>
+        <ol>
+${h.sections.map((s) => `          <li><a href="#${s.id}">${s.h}</a></li>`).join("\n")}
+        </ol>
+      </nav>
+      <div class="help-body">
+${h.sections.map((s) => `        <section id="${s.id}"><h2>${s.h}</h2>${fill(s.body)}\n        </section>`).join("\n")}
+        <p class="help-more">${fill(h.more)}</p>
+      </div>
+    </div>
+  </div>
+</article>`;
+  return page(lang, { path: t.helpPath, title: `${h.title} | Tutio`, description: h.description, body, alternate: other.helpPath });
+}
+
 function write(rel, html) {
   const file = join(dist, rel);
   mkdirSync(dirname(file), { recursive: true });
@@ -723,6 +797,8 @@ write("privacidade.html", legal("pt-BR", "privacy"));
 write("termos.html", legal("pt-BR", "terms"));
 write("en/privacy.html", legal("en", "privacy"));
 write("en/terms.html", legal("en", "terms"));
+write("ajuda.html", help("pt-BR"));
+write("en/help.html", help("en"));
 write(
   "404.html",
   page("pt-BR", {
@@ -736,7 +812,7 @@ write(
   "sitemap.xml",
   `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${["/", "/en/", "/privacidade", "/termos", "/en/privacy", "/en/terms"].map((p) => `  <url><loc>${SITE}${p}</loc></url>`).join("\n")}
+${["/", "/en/", "/ajuda", "/en/help", "/privacidade", "/termos", "/en/privacy", "/en/terms"].map((p) => `  <url><loc>${SITE}${p}</loc></url>`).join("\n")}
 </urlset>
 `,
 );
