@@ -16,7 +16,11 @@
      `20261220010000_kids_profiles.sql` and `20261220020000_custom_lists.sql`, in that order.
      Apps already installed keep working (they never read the new columns or tables).
   2. `pnpm supabase functions deploy tutio-signup`: answers the account page's CORS
-     preflight (`https://app.tutio.online`).
+     preflight (`https://app.tutio.online`). Check it afterwards (the local stack's gateway
+     answers preflights itself, so only production shows the function's own answer):
+     `curl -i -X OPTIONS https://ehrwblyhccstarumjtar.supabase.co/functions/v1/tutio-signup -H
+     "Origin: https://app.tutio.online" -H "Access-Control-Request-Method: POST"` must name
+     that origin in `Access-Control-Allow-Origin`.
   3. In a shell with `RESEND_API_KEY` exported: `pnpm supabase config push`, which adds the
      `magic_link` email (`supabase/templates/magic_link.html`) used by "Get a code by email
      instead". Check its diff before confirming: it pushes the whole auth config.
