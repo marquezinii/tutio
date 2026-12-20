@@ -272,9 +272,11 @@ pub fn traits(s: &Stream) -> Traits {
         .or_else(|| number_after(&text, "seeders"))
         .or_else(|| number_after(&text, "seeds"))
         .map(|n| n as u32);
+    // Zero is how some add-ons say "unknown": the label may still name the size.
     let size_gb = s
         .behavior_hints
         .video_size
+        .filter(|&bytes| bytes > 0)
         .map(|b| b as f64 / 1e9)
         .or_else(|| size_after(&text, "💾"));
     let torrent = is_torrent(s);
@@ -711,6 +713,24 @@ mod tests {
         assert!((size("👤 3 💾 2 GiB") - 2.0).abs() < 1e-9);
         assert!(size("👤 3 💾 512 kB") < 0.001);
         assert!((size("💾 4.37 GB ⚙️ mbtorrent") - 4.37).abs() < 1e-9);
+    }
+
+    /// Some add-ons send `videoSize: 0` for a size they don't know. That is no size: the one
+    /// in the label still counts, and a film isn't taken for a "1080p in 300 MB" fake.
+    #[test]
+    fn a_video_size_of_zero_is_no_size() {
+        let sized = |label: &str, bytes: u64| -> Option<f64> {
+            let s: Stream = serde_json::from_value(serde_json::json!({
+                "name": "Torrent", "title": label, "infoHash": "a",
+                "behaviorHints": { "videoSize": bytes }
+            }))
+            .unwrap();
+            traits(&s).size_gb
+        };
+        assert_eq!(sized("Movie 1080p 💾 4.37 GB", 0), Some(4.37));
+        assert_eq!(sized("Movie 1080p", 0), None);
+        // A real size still wins over the label.
+        assert_eq!(sized("Movie 1080p 💾 4.37 GB", 2_000_000_000), Some(2.0));
     }
 
     #[test]
