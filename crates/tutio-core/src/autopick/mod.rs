@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{Stream, StreamSource};
-use traits::{has_marker, has_word, is_torrent, label, playable};
+use traits::{german_dual, has_marker, has_word, is_torrent, label, playable};
 
 /// What picture the person prefers. Default: up to 1080p (fast to start, looks great).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -74,6 +74,10 @@ pub struct Prefs {
     pub quality: Quality,
     /// Lower-case markers that mean "in my language" (e.g. `dublado`, `pt-br`, `🇧🇷`).
     pub lang_markers: Vec<String>,
+    /// Markers that only may mean it (`dual`, `multi`: two languages, which ones unsaid): they
+    /// count a little, and not at all next to another language's marker ("Dual Audio 🇬🇧 /
+    /// 🇵🇹" is no Spanish dub).
+    pub weak_markers: Vec<String>,
     /// Markers of a dub in some other language (`rus`, `latino`, `🇮🇹`...): such a link is for
     /// someone else, unless it also has [`keep_markers`](Self::keep_markers).
     pub foreign_markers: Vec<String>,
@@ -146,6 +150,10 @@ const LANGUAGES: &[(&str, &[&str])] = &[
     ("en", &["english", "eng", "🇬🇧", "🇺🇸"]),
 ];
 
+/// Markers that say two languages are in there, or subtitles in one, without saying the audio
+/// is that one.
+const WEAK_MARKERS: &[&str] = &["dual", "multi", "vostfr"];
+
 /// Dubs in languages Tutio has no group for: they only ever count against a link. No language
 /// that is usually a show's original (Japanese, Korean...): that audio is what people want.
 const OTHER_DUBS: &[&str] = &[
@@ -206,16 +214,17 @@ impl Prefs {
                 .unwrap_or_default()
         };
         let strings = |m: &[&str]| m.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let lang_markers = if own == "en" {
-            Vec::new()
+        let (weak_markers, lang_markers): (Vec<String>, Vec<String>) = if own == "en" {
+            Default::default()
         } else {
             strings(group(own))
+                .into_iter()
+                .partition(|m| WEAK_MARKERS.contains(&m.as_str()))
         };
         let mut keep_markers = strings(group(own));
         keep_markers.extend(strings(group("en")));
-        // German releases say "German DL" (dual language) when the original comes along.
-        keep_markers
-            .extend(["dual", "multi", "german.dl", "german dl", "german-dl"].map(String::from));
+        // (German releases say "German DL" when the original comes along: see `german_dual`.)
+        keep_markers.extend(["dual", "multi"].map(String::from));
         let mut foreign_markers: Vec<String> = LANGUAGES
             .iter()
             .filter(|(code, _)| *code != own && *code != "en")
@@ -228,6 +237,7 @@ impl Prefs {
         Self {
             quality,
             lang_markers,
+            weak_markers,
             foreign_markers,
             keep_markers,
             ..Self::default()
@@ -388,11 +398,41 @@ pub struct Origin<'a> {
     pub stat: Option<&'a AddonStat>,
     /// This very link's record.
     pub link: Option<&'a LinkStat>,
+    /// The best picture ([`quality_points`]) among links worth playing on their own: the
+    /// previous episode's release gets its bonus only at that picture, so continuity wins
+    /// among links alike and never costs a step of the picture asked for. `None`: at any.
+    pub top_tier: Option<f64>,
+    /// No link names the very episode wanted: links naming another one are kept (last) in case
+    /// the labels were read wrong, instead of leaving nothing to play.
+    pub keep_mismatch: bool,
+}
+
+/// One link's score in parts, so [`rank`] can look at the whole list before it adds the
+/// previous episode's bonus.
+#[derive(Debug, Clone, Copy)]
+struct Parts {
+    /// Everything but that bonus.
+    base: f64,
+    binge: f64,
+    /// Its picture's points ([`quality_points`]).
+    tier: f64,
+    resolution: u32,
+}
+
+impl Parts {
+    fn total(&self, top_tier: Option<f64>) -> f64 {
+        let at_top = top_tier.is_none_or(|top| self.tier >= top);
+        self.base + if at_top { self.binge } else { 0.0 }
+    }
 }
 
 /// Score one stream. Higher is better; anything that can't play here, or would play the wrong
 /// thing, is `None`.
 pub fn score(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<f64> {
+    parts(s, from, prefs).map(|p| p.total(from.top_tier))
+}
+
+fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     if !playable(s) {
         return None;
     }
@@ -416,10 +456,12 @@ pub fn score(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<f64> {
     {
         return None;
     }
-    let mut points = quality_points(prefs.quality, t.resolution);
+    let tier = quality_points(prefs.quality, t.resolution);
+    let mut points = tier;
     if let Some((season, episode)) = prefs.episode {
         match t.episodes.fit(season, episode) {
             // It would play another episode, and count as a success.
+            EpisodeFit::Mismatch if from.keep_mismatch => points -= 80.0,
             EpisodeFit::Mismatch => return None,
             EpisodeFit::OtherSeason => points -= 40.0,
             // A pack with no file named: the engine has to guess which file is the episode.
@@ -483,9 +525,12 @@ pub fn score(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<f64> {
         points -= 8.0;
     }
     let marked = |markers: &[String]| markers.iter().any(|m| has_marker(&text, m));
-    if !prefs.lang_markers.is_empty() && marked(&prefs.lang_markers) {
+    let foreign = marked(&prefs.foreign_markers);
+    if marked(&prefs.lang_markers) {
         points += 15.0;
-    } else if marked(&prefs.foreign_markers) && !marked(&prefs.keep_markers) {
+    } else if !foreign && marked(&prefs.weak_markers) {
+        points += 6.0;
+    } else if foreign && !marked(&prefs.keep_markers) && !german_dual(&text) {
         // Dubbed into a third language: for someone else.
         points -= 30.0;
     }
@@ -499,6 +544,7 @@ pub fn score(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<f64> {
     if let Some(l) = from.link {
         points += 8.0 * l.ok.min(1.0) - 25.0 * l.fail.min(2.0);
     }
+    let mut binge = 0.0;
     if let Some(b) = &prefs.binge {
         let same_addon = !b.addon_url.is_empty() && b.addon_url == from.addon_url;
         let same_group = s
@@ -511,10 +557,10 @@ pub fn score(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<f64> {
             .as_deref()
             .zip(s.info_hash.as_deref())
             .is_some_and(|(a, b)| !a.is_empty() && a.eq_ignore_ascii_case(b));
-        // Enough to win among links alike (same picture, both healthy), never enough to drop
-        // a step of the picture the person asked for: the last episode may have played in
-        // 720p only because nothing better was there that evening.
-        points += if same_addon && same_group {
+        // Enough to win among links alike (same picture, both healthy); given only at the
+        // best picture worth playing tonight (see `Origin::top_tier`): the last episode may
+        // have played in 720p only because nothing better was there that evening.
+        binge = if same_addon && same_group {
             12.0
         } else if same_hash {
             10.0
@@ -527,7 +573,12 @@ pub fn score(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<f64> {
     // Addons usually sort their own best first; the person's addon order breaks ties.
     points -= (from.index as f64 * 0.4).min(6.0);
     points -= from.position as f64 * 0.5;
-    Some(points)
+    Some(Parts {
+        base: points,
+        binge,
+        tier,
+        resolution: t.resolution,
+    })
 }
 
 /// Whether a link is worth playing at once (see [`GOOD_ENOUGH`]): judged alone, without the
@@ -540,28 +591,49 @@ pub fn good_enough(s: &Stream, prefs: &Prefs) -> bool {
 /// addon that is down today can't burn every attempt. A link several addons offer is tried
 /// once, under the addon where it scores best.
 pub fn rank(found: &[Found], history: &History, prefs: &Prefs) -> Vec<Candidate> {
-    let mut pool: Vec<Candidate> = Vec::new();
-    for f in found {
-        for (i, s) in f.streams.iter().take(MAX_PER_ADDON).enumerate() {
+    let streams = || {
+        found.iter().flat_map(|f| {
+            f.streams
+                .iter()
+                .take(MAX_PER_ADDON)
+                .enumerate()
+                .map(move |(i, s)| (f, i, s))
+        })
+    };
+    // Links naming another episode go when one names this one: the labels read right.
+    let keep_mismatch = prefs.episode.is_some_and(|(season, episode)| {
+        !streams().any(|(_, _, s)| traits(s).episodes.fit(season, episode) == EpisodeFit::Match)
+    });
+    let scored: Vec<(&Found, &Stream, Parts)> = streams()
+        .filter_map(|(f, i, s)| {
             let from = Origin {
                 addon_url: &f.addon_url,
                 index: i,
                 position: f.position,
                 stat: history.addon(&f.addon_url, is_torrent(s)),
                 link: history.links.get(&link_key(s)),
+                top_tier: None,
+                keep_mismatch,
             };
-            let Some(points) = score(s, &from, prefs) else {
-                continue;
-            };
-            pool.push(Candidate {
-                resolution: traits(s).resolution,
-                stream: s.clone(),
-                addon_url: f.addon_url.clone(),
-                addon_name: f.addon_name.clone(),
-                score: points,
-            });
-        }
-    }
+            parts(s, &from, prefs).map(|p| (f, s, p))
+        })
+        .collect();
+    // The best picture among links worth playing on their own (see `Origin::top_tier`).
+    let top_tier = scored
+        .iter()
+        .filter(|(_, _, p)| p.base >= GOOD_ENOUGH)
+        .map(|(_, _, p)| p.tier)
+        .max_by(f64::total_cmp);
+    let mut pool: Vec<Candidate> = scored
+        .into_iter()
+        .map(|(f, s, p)| Candidate {
+            resolution: p.resolution,
+            stream: s.clone(),
+            addon_url: f.addon_url.clone(),
+            addon_name: f.addon_name.clone(),
+            score: p.total(top_tier),
+        })
+        .collect();
     // Stable: equal scores keep the addons' order.
     pool.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut seen = HashSet::new();
@@ -930,6 +1002,32 @@ mod tests {
             ],
         )];
         assert_eq!(hashes(&rank(&list, &History::default(), &es))[0], "latino");
+        // With a codec in between, "German DL" is still the original along.
+        let dts = score(&torrent("Movie 1080p German.DTS.DL\n👤 50", "d"), &o, &en).unwrap();
+        assert_eq!(dts, plain);
+    }
+
+    #[test]
+    fn two_languages_unsaid_count_a_little() {
+        let o = Origin::default();
+        let es = Prefs::for_language(Quality::Fhd, "es");
+        let plain = score(&torrent("Movie 1080p\n👤 50", "p"), &o, &es).unwrap();
+        let dual = score(&torrent("Movie 1080p Dual Audio\n👤 50", "d"), &o, &es).unwrap();
+        assert_eq!(dual, plain + 6.0);
+        // Dual, but the flags say English and Portuguese: no Spanish dub.
+        let pt = "Movie 1080p Dual Audio\n👤 50\n🇬🇧 / 🇵🇹";
+        assert_eq!(score(&torrent(pt, "pt"), &o, &es).unwrap(), plain);
+        let latino = score(&torrent("Movie 1080p Dual Latino\n👤 50", "l"), &o, &es).unwrap();
+        assert_eq!(latino, plain + 15.0);
+        // A French MULTi is French and the original: nothing for a German speaker either way.
+        let de = Prefs::for_language(Quality::Fhd, "de");
+        let plain = score(&torrent("Movie 1080p\n👤 50", "p"), &o, &de).unwrap();
+        let fr = score(&torrent("Movie.MULTi.FRENCH.1080p\n👤 50", "f"), &o, &de).unwrap();
+        assert_eq!(fr, plain);
+        let multi = score(&torrent("Movie.MULTi.1080p\n👤 50", "m"), &o, &de).unwrap();
+        assert_eq!(multi, plain + 6.0);
+        let german = score(&torrent("Movie.MULTi.GERMAN.1080p\n👤 50", "g"), &o, &de).unwrap();
+        assert_eq!(german, plain + 15.0);
     }
 
     #[test]
@@ -999,6 +1097,96 @@ mod tests {
         assert_eq!(
             hashes(&rank(&packs, &History::default(), &prefs))[0],
             "PACK"
+        );
+    }
+
+    #[test]
+    fn the_release_that_just_played_never_costs_a_step_of_picture() {
+        let ep = |name: &str, group: &str, url: &str| -> Stream {
+            serde_json::from_value(serde_json::json!({
+                "name": name, "url": url, "behaviorHints": { "bingeGroup": group }
+            }))
+            .unwrap()
+        };
+        let mut prefs = Prefs {
+            quality: Quality::Best,
+            binge: Some(Binge {
+                addon_url: "a".into(),
+                binge_group: Some("a|1080p".into()),
+                info_hash: None,
+            }),
+            ..Prefs::default()
+        };
+        // Last week only 1080p was there; tonight a 4K is too: the person asked for the best.
+        let list = vec![
+            found("a", 0, vec![ep("A\n1080p", "a|1080p", "https://a/1")]),
+            found("b", 1, vec![http("B\n4k 2160p", "https://b/4k")]),
+        ];
+        assert_eq!(
+            hashes(&rank(&list, &History::default(), &prefs))[0],
+            "https://b/4k"
+        );
+        // A 4K nobody seeds is no reason to give up the release: it isn't worth playing.
+        let list = vec![
+            found("a", 0, vec![ep("A\n1080p", "a|1080p", "https://a/1")]),
+            found(
+                "b",
+                1,
+                vec![
+                    http("B\n1080p", "https://b/1080"),
+                    torrent("Movie 2160p\n👤 0 💾 20 GB", "dead4k"),
+                ],
+            ),
+        ];
+        assert_eq!(
+            hashes(&rank(&list, &History::default(), &prefs))[0],
+            "https://a/1"
+        );
+        // Under Full HD, a 720p of the same release loses to a 1080p elsewhere.
+        prefs.quality = Quality::Fhd;
+        prefs.binge.as_mut().unwrap().binge_group = Some("a|720p".into());
+        let list = vec![
+            found("a", 0, vec![ep("[RD+] A\n720p", "a|720p", "https://a/720")]),
+            found("b", 1, vec![http("B\n1080p", "https://b/1080")]),
+        ];
+        assert_eq!(
+            hashes(&rank(&list, &History::default(), &prefs))[0],
+            "https://b/1080"
+        );
+    }
+
+    #[test]
+    fn another_episode_goes_only_when_this_one_is_named() {
+        let prefs = Prefs {
+            episode: Some((1, 2)),
+            ..Prefs::default()
+        };
+        let list = vec![found(
+            "a",
+            0,
+            vec![
+                torrent("Show S01E03 1080p\n👤 900", "e3"),
+                torrent("Show S01E02 720p\n👤 50", "e2"),
+                torrent("Show S01 Complete\n👤 50", "pack"),
+            ],
+        )];
+        assert_eq!(
+            hashes(&rank(&list, &History::default(), &prefs)),
+            ["e2", "pack"]
+        );
+        // None names it: what reads as another episode stays, last, in case it was read
+        // wrong (an add-on was asked for this one and sent it).
+        let list = vec![found(
+            "a",
+            0,
+            vec![
+                torrent("Show S01E03 1080p\n👤 900", "e3"),
+                torrent("Show S01 Complete\n👤 50", "pack"),
+            ],
+        )];
+        assert_eq!(
+            hashes(&rank(&list, &History::default(), &prefs)),
+            ["pack", "e3"]
         );
     }
 

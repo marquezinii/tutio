@@ -181,6 +181,21 @@ pub(super) fn has_marker(text: &str, marker: &str) -> bool {
     }
 }
 
+/// A German release with the original audio along: "German DL", also with the audio codec in
+/// between ("German.DTS.DL", "GERMAN.EAC3.DL"). The "DL" of a "WEB-DL", or of DebridLink's
+/// "[DL+]", is no such thing.
+pub(super) fn german_dual(text: &str) -> bool {
+    text.lines().any(|line| {
+        let words: Vec<&str> = line
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        words.iter().position(|w| *w == "german").is_some_and(|g| {
+            (g + 1..words.len()).any(|i| words[i] == "dl" && words[i - 1] != "web")
+        })
+    })
+}
+
 /// Whether Tutio can play this link at all: a torrent, or a web address (an add-on's
 /// `file:` path, `ytdl:` id or relative path is refused by the player).
 pub(super) fn playable(s: &Stream) -> bool {
@@ -354,22 +369,32 @@ fn episode_tags(text: &str) -> EpisodeTags {
             if at(j, 'e')
                 && let Some((first, mut k)) = number(j + 1, 3)
             {
-                // A range: s01e01-e03, s01e01-03, s01e01e02.
+                // A run of episodes, up to its last: s01e01-e03, s01e01-03, s01e01e02e03,
+                // s01e01-e02-e03, s01e01-s01e03.
                 let mut last = first;
-                let mut r = k;
-                if at(r, '-') {
-                    r += 1;
-                }
-                if at(r, 'e') {
-                    r += 1;
-                }
-                if r > k
-                    && let Some((l, m)) = number(r, 3)
-                    && ends(m)
-                    && l >= first
-                {
-                    last = l;
-                    k = m;
+                loop {
+                    let mut r = k;
+                    if at(r, '-') {
+                        r += 1;
+                    }
+                    if at(r, 's')
+                        && let Some((again, m)) = number(r + 1, 2)
+                        && again == season
+                        && at(m, 'e')
+                    {
+                        r = m;
+                    }
+                    if at(r, 'e') {
+                        r += 1;
+                    }
+                    // The next number must end there or carry the run on ("e02e03").
+                    match number(r, 3) {
+                        Some((l, m)) if r > k && l > last && (ends(m) || at(m, 'e')) => {
+                            last = l;
+                            k = m;
+                        }
+                        _ => break,
+                    }
                 }
                 if ends(k) {
                     tags.episodes.push((season, first, last));
@@ -410,24 +435,48 @@ fn episode_tags(text: &str) -> EpisodeTags {
         }
         i += 1;
     }
-    for word in ["season", "temporada", "saison", "staffel"] {
+    // "Season 2", "Temporada 2", and whole runs: "Seasons 1-3", "Temporadas 1 a 3",
+    // "Staffel 1 bis 3".
+    let number_at = |rest: &str| -> Option<(u32, usize)> {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        let after = rest[digits.len()..].chars().next();
+        ((1..=2).contains(&digits.len()) && !after.is_some_and(char::is_alphanumeric))
+            .then(|| Some((digits.parse().ok()?, digits.len())))
+            .flatten()
+    };
+    for word in [
+        "seasons",
+        "season",
+        "temporadas",
+        "temporada",
+        "saisons",
+        "saison",
+        "staffeln",
+        "staffel",
+    ] {
         for (at, _) in text.match_indices(word) {
-            if text[..at]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric)
+            let around = (
+                text[..at].chars().next_back(),
+                text[at + word.len()..].chars().next(),
+            );
+            if around.0.is_some_and(char::is_alphanumeric)
+                || around.1.is_some_and(char::is_alphabetic)
             {
                 continue;
             }
             let rest = text[at + word.len()..].trim_start_matches([' ', '.', '_', '-']);
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            let after = rest[digits.len()..].chars().next();
-            if (1..=2).contains(&digits.len())
-                && !after.is_some_and(char::is_alphanumeric)
-                && let Ok(n) = digits.parse()
-            {
-                tags.seasons.push((n, n));
-            }
+            let Some((first, len)) = number_at(rest) else {
+                continue;
+            };
+            let more = rest[len..].trim_start_matches([' ', '.', '_']);
+            let last = ["-", "–", "to ", "a ", "al ", "à ", "bis "]
+                .iter()
+                .find_map(|joint| more.strip_prefix(joint))
+                .and_then(|r| number_at(r.trim_start_matches([' ', '.', '_'])))
+                .map(|(n, _)| n)
+                .filter(|n| *n >= first)
+                .unwrap_or(first);
+            tags.seasons.push((first, last));
         }
     }
     tags
@@ -525,6 +574,20 @@ mod tests {
         assert_eq!(tags("Show S01-S03 Complete").seasons, [(1, 3)]);
         assert_eq!(tags("Show Season 4 Complete").seasons, [(4, 4)]);
         assert_eq!(tags("Série Temporada 2 Dublado").seasons, [(2, 2)]);
+        // Runs of episodes, up to their last.
+        assert_eq!(tags("Show.S01E01-E02-E03.1080p").episodes, [(1, 1, 3)]);
+        assert_eq!(tags("Show S01E01-02-03 720p").episodes, [(1, 1, 3)]);
+        assert_eq!(tags("Show.S01E01E02E03.mkv").episodes, [(1, 1, 3)]);
+        assert_eq!(tags("Show S01E01-S01E03 1080p").episodes, [(1, 1, 3)]);
+        assert_eq!(tags("Show.S01E05-720p").episodes, [(1, 5, 5)]);
+        assert_eq!(tags("Show.S01E05-1080p").episodes, [(1, 5, 5)]);
+        // Runs of seasons, in any language.
+        assert_eq!(tags("Show Season 1-3 Complete").seasons, [(1, 3)]);
+        assert_eq!(tags("Show Seasons 1 - 3 1080p").seasons, [(1, 3)]);
+        assert_eq!(tags("Série Temporadas 1 a 5 Dublado").seasons, [(1, 5)]);
+        assert_eq!(tags("Série Saisons 2 à 4").seasons, [(2, 4)]);
+        assert_eq!(tags("Serie Staffel 1 bis 3 German").seasons, [(1, 3)]);
+        assert_eq!(tags("Show Season 2 A Story").seasons, [(2, 2)]);
         // Nothing that only looks like one.
         for label in [
             "Movie 1920x1080 x264 DTS 5.1",
@@ -534,6 +597,27 @@ mod tests {
             "Seasons Greetings 1080p",
         ] {
             assert_eq!(tags(label), EpisodeTags::default(), "{label}");
+        }
+    }
+
+    #[test]
+    fn german_dual_language_releases() {
+        let dual = |label: &str| german_dual(&label.to_lowercase());
+        for label in [
+            "Movie.2023.German.DL.1080p.BluRay.x264",
+            "Movie.2023.German.DTS.DL.1080p.BluRay",
+            "Movie.2023.GERMAN.AC3.DL.2160p.WEB.h265",
+            "Movie 2023 German EAC3 DL 1080p",
+        ] {
+            assert!(dual(label), "{label}");
+        }
+        for label in [
+            "Movie.2023.German.1080p.WEB-DL.h264",
+            "[DL+] Torrentio\nMovie.2023.German.1080p",
+            "Movie.2023.1080p.WEB-DL\nGerman",
+            "Movie.2023.DL.German.1080p",
+        ] {
+            assert!(!dual(label), "{label}");
         }
     }
 
