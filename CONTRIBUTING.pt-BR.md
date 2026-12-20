@@ -36,6 +36,9 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
 - Um comando que só um app tem (o atualizador do Windows, as barras do Android) mora naquele
   app e é registrado pelo `tutio_shell::Platform`.
 
+Quem pode depender de quem, onde mora cada tipo de regra e os testes que guardam esses limites:
+[docs/architecture.md](docs/architecture.md) (em inglês).
+
 Antes de mudar como algo se comporta, leia a regra em
 [docs/product/jornadas-regras-estados.md](docs/product/jornadas-regras-estados.md) (jornadas,
 regras de negócio e estados) e use as palavras do [GLOSSARY.md](GLOSSARY.md).

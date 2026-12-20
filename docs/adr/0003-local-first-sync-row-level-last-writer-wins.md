@@ -19,6 +19,13 @@ They sit behind the account's row-level security.
 - **Last-writer-wins per field**, as the first desktop design planned. Dropped in the code: every
   synced row is small and changes as a whole (a position, a mark, a profile's look), so per-field
   clocks add cost without changing an outcome a person would notice.
+- **An event log** (event sourcing: every change appended, rows projected from the log, read
+  models such as "Continue watching" rebuilt from it). Considered in the architecture round of
+  2026-12-20 and dropped: nobody needs history or replay, the log would grow without end on a
+  free 500 MB database, and devices on different app versions would have to agree on every
+  event's shape. What the row model already gives covers the useful parts: a cursor per table
+  (checkpoint), an apply that writes nothing when nothing changed (idempotent), and `dirty`
+  cleared only when the row didn't change during the push (compare-and-set).
 - **Server as the source of truth** (Stremio's account model). Simpler conflicts, but the app
   stops being useful offline and the server becomes a running cost and a single point of failure.
 

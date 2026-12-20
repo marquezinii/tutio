@@ -1,0 +1,109 @@
+# Architecture: the parts and their boundaries
+
+The map for people and agents changing Tutio. Each rule below has a test that enforces it, so
+it stays true without anyone having to remember it. Product rules (what the app does) live in
+[product/jornadas-regras-estados.md](product/jornadas-regras-estados.md); the words in
+[GLOSSARY.md](../GLOSSARY.md); the reasons behind hard-to-reverse choices in [adr/](adr/). The
+round that drew this map: [superpowers/specs/2026-12-20-arquitetura-limites-design.md](superpowers/specs/2026-12-20-arquitetura-limites-design.md).
+
+## The parts
+
+One app process per device; the only servers are Supabase (optional sync) and the Worker behind
+tutio.online (site and update feeds). The real boundaries are processes and IPC:
+
+```mermaid
+flowchart LR
+    subgraph device["Device (one app process)"]
+        ui["WebView<br/>packages/ui (Svelte)"]
+        shell["tutio-shell<br/>Tauri commands, app state"]
+        core["tutio-core<br/>add-ons, library, sync, SQLite"]
+        stream["tutio-stream<br/>librqbit + HTTP on 127.0.0.1"]
+        player["tutio-player (libmpv, Windows)<br/>or the Kotlin Media3 plugin (Android)"]
+        ui -- "invoke / events" --> shell
+        shell --> core
+        shell --> stream
+        shell -- "Player trait" --> player
+        player -- "HTTP Range + token" --> stream
+    end
+    core -- "HTTPS, Stremio protocol" --> addons["Third-party add-ons"]
+    core -- "HTTPS" --> tmdb["TMDB"]
+    core -- "HTTPS, GoTrue + PostgREST" --> supa["Supabase: Postgres, RLS, triggers,<br/>tutio-signup function"]
+    shell -- "HTTPS, signed feed" --> site["tutio.online and GitHub Releases"]
+    stream -- "BitTorrent" --> peers["Peers"]
+```
+
+| Part | Owns | Must not |
+|---|---|---|
+| `packages/ui` | Screens, texts (five languages), the order things are shown in | Call the network or the disk: everything goes through `$lib/api` |
+| `crates/tutio-shell` | The commands the UI calls, the app state, background sync, update schedule | Hold a business rule a test can't reach (see "Where rules live") |
+| `crates/tutio-core` | Add-on protocol, ranking (automatic mode), library, progress, seen marks, profiles, sync, import, backup, the SQLite schema and every setting key | Know Tauri, a player, or another `tutio-*` crate |
+| `crates/tutio-stream` | Torrents: the librqbit session, safe file names, file choice, the local HTTP server | Know the core or the shell |
+| `crates/tutio-player` | The libmpv binding (Windows) | Know anything above it |
+| `apps/desktop`, `apps/android` | What only one platform has: its player, its updater, its own commands | Reach the core except through the shell |
+| `supabase/` | The sync server's tables, limits, row-level security and triggers | Trust the client: limits and the newest-row rule are enforced again there |
+
+## Dependency rules (and the test that keeps each)
+
+```mermaid
+flowchart TB
+    desktop["apps/desktop"] --> shell["tutio-shell"]
+    desktop --> player["tutio-player"]
+    android["apps/android"] --> shell
+    shell --> core["tutio-core"]
+    shell --> stream["tutio-stream"]
+```
+
+| Rule | Checked by |
+|---|---|
+| Crates depend only along the arrows above; no Tauri in core, stream or player | `scripts/architecture.test.mjs` `crates_depend_only_along_allowed_edges` |
+| Inside the core, `store` never uses `sync` or `import`; `keys` and `clock` use nothing; `autopick` ranking uses only `types` (no network, no database, no clock) | `core_modules_without_cycles` |
+| In the shell, the state (`state.rs`, `player.rs`, `tmdb_gate.rs`, `sources_cache.rs`) never uses a command module; commands use the state | `app_state_does_not_use_commands` |
+| Both apps build the same interface under the same content security policy | `both_apps_share_build_and_csp` |
+| Command names match between the UI and every `generate_handler!` | `packages/ui/src/lib/commands.test.ts`, run by CI's `ui` job also when those Rust files change (`ui_filter_covers_command_lists`) |
+| Every command the UI calls has a mock, so `pnpm ui:dev` works without Rust | `packages/ui/src/lib/mock.ts` is typed by the command map |
+
+## Where rules live
+
+- **A business rule lives in `tutio-core`**, with a unit test on an in-memory database. The shell
+  reads arguments, calls the core and maps the answer (decision: [ADR 0005](adr/0005-rules-live-in-the-core-the-shell-adapts.md)).
+  Older commands still hold some rules (subtitle ranking, profile merging on import, the player's
+  property mapping); they move to the core with the next change in their area. The list is in
+  the spec, section 4.4.
+- **Setting keys** are named once, in `tutio_core::keys`, with the three kinds the app knows:
+  account keys (`account.*`, they sync), device secrets (`sync.*`, the active profile: never in
+  backups, gone with the account) and device preferences. An app may keep a key of its own when
+  nothing else reads it (Android's `update.feed`).
+- **The clock** is `tutio_core::clock`: dates of local changes and the sync server's timestamps.
+- **The finished threshold** (92%) is `tutio_core::store::FINISHED_AT` on the Rust side and
+  `FINISHED` in `packages/ui/src/lib/episodes.ts` on the interface side.
+- **Sync** ships row state with a `dirty` flag and deletion markers, newest row wins (ADR 0003).
+  "Continue watching" is a query over progress and seen marks, not a stored table. The sync
+  server repeats the limits and the newest-row rule in its triggers (`supabase/migrations`), so a
+  change to either side changes both.
+
+## Contracts across boundaries
+
+| Boundary | Contract | Kept by |
+|---|---|---|
+| UI → shell | `packages/ui/src/lib/commands.ts` (names, arguments, answers); events `player`, `sync-changed`, `addons-changed` carry nothing the screens read except `player` | `commands.test.ts`, `pnpm check` |
+| shell → app | `tutio_shell::Platform`, the `Player` trait (mpv's vocabulary), `update::Updater` | the compiler |
+| core → add-ons | Stremio's protocol, normalized in `addon.rs` and `types.rs` (16 MiB cap, timeouts) | `tutio-core` tests with `wiremock` |
+| core → sync server | `sync/wire.rs` rows ↔ `supabase/migrations` | `tests/sync_offline.rs`; `tests/live_sync.rs` against `pnpm supabase start` |
+| app → update feed | Signed feeds (minisign on Windows, APK certificate and SHA-256 on Android) | `scripts/release-scripts.test.mjs`, `scripts/verify-minisign.test.mjs`, `docs/releasing.md` |
+
+## What is deliberately not here
+
+- **Services, queues, event sourcing, CQRS.** One process per device, a free-tier backend and no
+  running cost; the sync's row state already gives checkpoints (a cursor per table), idempotent
+  apply and compare-and-set on `dirty`. Why not an event log: [ADR 0003](adr/0003-local-first-sync-row-level-last-writer-wins.md).
+- **A repository trait over the store, use-case classes.** One database, tests that already run
+  on it in memory: [ADR 0005](adr/0005-rules-live-in-the-core-the-shell-adapts.md).
+- **Turborepo or Nx.** pnpm workspaces, the Cargo workspace and CI's path filters cover two apps,
+  one interface and four crates. The apps reach the interface through `tauri.conf.json`
+  (`beforeBuildCommand`, `frontendDist`), not a `package.json` dependency.
+
+## Known debts (planned, not forgotten)
+
+From the spec's section 7: one descriptor per synced table instead of eight lists; the resumable
+download shared by both updaters; `AppState` split by job (playback, sync, TMDB); one language
+table; one reader of `generate_handler!`.

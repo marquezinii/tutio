@@ -1,6 +1,8 @@
 # Tutio: arquitetura e limites do sistema
 
-Data: 2026-12-20 · Status: em execução por mim no `dev` (o Felipe pediu a rodada inteira) ·
+Data: 2026-12-20 · Status: feito por mim no `dev` (o Felipe pediu a rodada inteira; no meio dela,
+pediu que as skills fossem só referência: nada de camada, serviço ou padrão novo sem necessidade
+concreta, mudanças pequenas, comportamento preservado e testado) ·
 Plano: [`docs/superpowers/plans/2026-12-20-fase-5-arquitetura-limites.md`](../plans/2026-12-20-fase-5-arquitetura-limites.md) ·
 Mapa vivo (em inglês, para quem programa): [`docs/architecture.md`](../../architecture.md)
 
@@ -45,6 +47,13 @@ deveria, e o que impede que isso piore sem ninguém perceber?**
    Mermaid. O que cada lente concluiu está na §5.
 3. Achados de severidade média ou alta foram conferidos de novo no código antes de entrar aqui.
 4. Verificação de base em `ffc70d7`: `cargo clippy --workspace --all-targets -- -D warnings` ok.
+5. Cada tarefa fechou com `cargo fmt --check`, clippy do workspace com `-D warnings`, os testes
+   do crate tocado e, na UI, `pnpm check` (0 erros) e `pnpm test:ui` (206). No fim, a bateria
+   inteira do `CLAUDE.md` (372 testes Rust, 206 de UI, 20 fluxos e2e, 107 de scripts) e o
+   `live_sync -- --ignored` contra `pnpm supabase start` (10 de 10). O clippy
+   cruzado do Android (`--target aarch64-linux-android`) não roda nesta máquina (o `aws-lc-sys`
+   não compila sem o ambiente do `tauri android build`); o código só de Android não foi tocado e
+   o CI roda esse clippy.
 
 Os diagramas usam só `flowchart` e `sequenceDiagram`, que o GitHub desenha. Não havia `mmdc` em
 `C:\Tools` para validá-los localmente; a sintaxe foi mantida no subconjunto mais simples.
@@ -135,7 +144,7 @@ Formato: **severidade** · onde · achado → correção · esforço (P/M/G).
 
 ### 4.1 Dono de cada chave de configuração
 
-- **média** · `tutio-core/src/store/settings.rs:21`, `store/mod.rs:29-31`, `sync/wire.rs:109-112`,
+- **média** ✔ `fba0817` · `tutio-core/src/store/settings.rs:21`, `store/mod.rs:29-31`, `sync/wire.rs:109-112`,
   `sync/outbox.rs:320`, `sync/account.rs:25,61-62`, `tutio-shell/src/state.rs:60`,
   `commands/playback/subtitles.rs:22-24` · As chaves da tabela `settings` têm três donos. `store`
   importa `ACCOUNT_PREFIX` de `sync` (ciclo `store ↔ sync`); `is_device_secret` sabe que `sync.`
@@ -143,33 +152,36 @@ Formato: **severidade** · onde · achado → correção · esforço (P/M/G).
   `subs.choice.%` e `active_profile`, chaves que só o shell define; `ADDONS_LOCKED` mora no shell.
   Uma chave renomeada num lugar deixa de ser apagada, sincronizada ou protegida no outro, sem
   erro de compilação → módulo `tutio_core::keys` dono de todas as chaves e prefixos; `store`,
-  `sync` e o shell importam de lá; o SQL recebe o prefixo como parâmetro · P
+  `sync` e o shell importam de lá; o SQL recebe o prefixo como parâmetro. No mesmo commit,
+  `tutio_core::clock` junta o `now()` repetido e os formatos de data, e o `sync` deixa de usar o
+  `import`. A chave `update.feed` fica no app Android, único que a lê. `live_sync` rodou contra o
+  backend local (§2) · P
 
 ### 4.2 Regras com duas respostas
 
-- **média** · `tutio-shell/src/commands/playback/play.rs:312-318` vs
+- **média** ✔ `812957b` · `tutio-shell/src/commands/playback/play.rs:312-318` vs
   `tutio-core/src/autopick/mod.rs:319-327` · Dois leitores de temporada/episódio. O do shell lê
   `kitsu:1376:12` como temporada 1376 e manda isso ao motor de torrent para escolher o arquivo do
   pacote; o do núcleo sabe que ids Kitsu não têm temporada. Na prática a dica errada não casa com
   nenhum nome e o motor cai no maior vídeo, o mesmo que sem dica, mas é a mesma regra escrita
   duas vezes → o shell usa `autopick::episode_of`. Diferença: temporadas acima de 100 deixam de
   virar dica de arquivo (o núcleo já as recusa para o player) · P
-- **baixa** · `progress.rs:44,65,67,131,197,205` e `model.rs:55` · O limiar de **Terminado**
+- **baixa** ✔ `3cb14ed` · `progress.rs:44,65,67,131,197,205` e `model.rs:55` · O limiar de **Terminado**
   (0,92) está como literal em seis SQL e uma função → uma constante `FINISHED_AT`, ligada ao SQL
   como parâmetro · P
-- **baixa** · `routes/detail/[type]/[id]/+page.svelte:71-73` · Lista de temporadas refeita com
+- **baixa** ✔ `a088fa0` · `routes/detail/[type]/[id]/+page.svelte:71-73` · Lista de temporadas refeita com
   sentinela 999, enquanto `lib/episodes.ts:seasonList` usa `MAX_SAFE_INTEGER` (uma série com
   temporada 1000+ ou negativa ficava em outra ordem no detalhe e no player) → usar `seasonList` · P
-- **baixa** · `commands/sync.rs:131` e `:411` · O evento `sync-changed` sai com um relatório num
-  lugar e vazio no outro; nenhuma tela lê o conteúdo → sempre vazio, e os nomes de evento ganham
-  um mapa tipado ao lado do de comandos · P
+- **baixa** ✔ `a088fa0` · `commands/sync.rs:131` e `:411` · O evento `sync-changed` sai com um
+  relatório num lugar e vazio no outro; nenhuma tela lê o conteúdo → sempre vazio. Um mapa tipado
+  de eventos chegou a ser planejado e saiu: sem conteúdo para tipar, seria abstração sem uso · P
 - **registrado para depois** · três tabelas de idioma (`subtitles.rs:base_lang`,
   `autopick::language_group`, `prefs.rs:default_langs`) e a regra de senha `< 8` escrita duas vezes
   em `commands/sync.rs:225,326` (ver §7).
 
 ### 4.3 Direção das dependências dentro do shell
 
-- **média** · `tutio-shell/src/state.rs:49,54,197` · `AppState`, que todos os comandos usam,
+- **média** ✔ `6b628dc` · `tutio-shell/src/state.rs:49,54,197` · `AppState`, que todos os comandos usam,
   importa tipos de dentro de `commands` (`localize::Breaker`, `localize::PARALLEL`,
   `sources::SourceCache`). A camada de baixo conhece a de cima: mexer num comando pode quebrar o
   estado do app → `Breaker` e `PARALLEL` vão para um módulo `tmdb_gate` do shell; `SourceCache`
@@ -197,16 +209,17 @@ sem). Também chamam helpers uns dos outros (`backup → addons`, `sync → back
 
 ### 4.5 Motor de torrent num arquivo só
 
-- **média** · `crates/tutio-stream/src/lib.rs` (1877 linhas, 22 testes) · Fonte (magnet),
-  ciclo do motor, sessão do librqbit, armazenamento seguro, escolha de arquivo e servidor HTTP
-  no mesmo arquivo. Quem conserta a escolha de arquivo de um pacote lê o servidor de Range junto →
-  módulos `source`, `engine`, `session`, `storage`, `select`, `server`, cada um com seus testes; a
-  API pública (`StreamEngine`, `TorrentSource`, `FileHint`, `OpenedStream`, `clear_cache`) não
-  muda · M
+- **média** ✔ `8cc5784` · `crates/tutio-stream/src/lib.rs` (1877 linhas, 22 testes) · Fonte
+  (magnet), ciclo do motor, sessão do librqbit, armazenamento seguro, escolha de arquivo e servidor
+  HTTP no mesmo arquivo. Quem conserta a escolha de arquivo de um pacote lê o servidor de Range
+  junto → módulos `source`, `storage`, `select` e `server`, cada um com seus testes; o motor e a
+  sessão ficam no `lib.rs` (dividem estado privado, e separá-los pediria abrir esse estado). A API
+  pública (`StreamEngine`, `TorrentSource`, `FileHint`, `OpenedStream`, `clear_cache`) não muda;
+  conferido que só os `use` mudaram, nenhum corpo · M
 
 ### 4.6 Limites conferidos por teste
 
-- **média** · Nada impede que `tutio-core` ganhe uma dependência de Tauri, que `tutio-stream`
+- **média** ✔ `a880334` · Nada impede que `tutio-core` ganhe uma dependência de Tauri, que `tutio-stream`
   passe a depender do núcleo, ou que o shell dependa do player do Windows. Os dois
   `tauri.conf.json` repetem o bloco `build` e a CSP de sete diretivas, e nada confere que ficam
   iguais → `scripts/architecture.test.mjs` (roda com `node --test "scripts/*.test.mjs"`, já no CI):
@@ -215,7 +228,7 @@ sem). Também chamam helpers uns dos outros (`backup → addons`, `sync → back
 
 ### 4.7 Monorepo e CI
 
-- **média** · `.github/workflows/ci.yml:90-96` · O filtro `ui` não inclui os arquivos Rust que o
+- **média** ✔ `a880334` · `.github/workflows/ci.yml:90-96` · O filtro `ui` não inclui os arquivos Rust que o
   `commands.test.ts` lê (`generate_handler!` do shell e dos apps). Um comando novo só no Rust pula
   a conferência de nomes até chegar na `main` → incluir `crates/tutio-shell/src/lib.rs` e
   `apps/*/src-tauri/src/lib.rs` no filtro `ui` · P

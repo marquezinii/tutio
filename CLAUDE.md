@@ -11,6 +11,10 @@ Short version: `packages/ui` (the one interface), `crates/tutio-core` (add-ons, 
 sync), `crates/tutio-stream` (torrents), `crates/tutio-shell` (Tauri commands shared by the
 apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/android`, `apps/tv`
 (empty), `site` (tutio.online Worker), `supabase` (sync backend), `scripts`, `docs`.
+Boundaries (who may depend on whom, where rules and setting keys live, the test that keeps
+each): `docs/architecture.md`; `node --test scripts/architecture.test.mjs` fails when one breaks.
+Business rules go in `tutio-core` with a test, not in a Tauri command (ADR 0005); setting keys
+are named only in `tutio_core::keys`.
 
 ## Branches and releases (docs/releasing.md)
 
@@ -100,6 +104,13 @@ at the code that enforces it): `docs/product/jornadas-regras-estados.md`; update
 the same commit that changes it. Vocabulary: `GLOSSARY.md` (one word per concept; new UI text and docs say
 "source" for a way to play; old code comments saying "link" stay as they are). Hard-to-reverse decisions: `docs/adr/`. That round's
 design: `docs/superpowers/specs/2026-12-20-jornadas-regras-estados-design.md`.
+
+Architecture and boundaries (phase 5, done 2026-12-20):
+`docs/superpowers/specs/2026-12-20-arquitetura-limites-design.md` and
+`plans/2026-12-20-fase-5-arquitetura-limites.md`. What it left for later, with the reason for
+each (sync table descriptor, shared updater download, splitting `AppState`, rules still in
+commands), is in the spec's section 7. The skills it used are lenses, not requirements: no
+services, CQRS, event sourcing, new layers or build tools without a concrete, shown need.
 
 ## Android
 

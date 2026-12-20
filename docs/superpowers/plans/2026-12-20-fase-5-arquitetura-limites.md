@@ -2,8 +2,12 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Estado (2026-12-20):** executado por mim no `dev`, na mesma sessão, a pedido do Felipe
-> (rodada inteira e push, sem PR). Cada tarefa é um commit.
+> **Estado (2026-12-20):** feito por mim no `dev`, na mesma sessão, a pedido do Felipe (rodada
+> inteira e push, sem PR). Commits: 1 `fba0817`, 2 `3cb14ed`, 3 `812957b`, 4 `6b628dc`,
+> 5 `8cc5784`, 6 `a880334`, 7 `a088fa0`, 8 o commit de documentação. Desvios do plano, pela
+> orientação do Felipe no meio da rodada (skills como referência, sem abstração nova sem
+> necessidade): a Tarefa 5 deixou motor e sessão no `lib.rs`; a Tarefa 7 não criou o mapa tipado de
+> eventos. `UPDATE_FEED` ficou no app Android. `live_sync` rodou (10/10) contra o backend local.
 
 **Goal:** Um dono por regra e por chave de configuração, grafo de dependências sem ciclos e
 conferido por teste, e o motor de torrent em módulos, sem mudar o que o app faz.
@@ -59,13 +63,12 @@ GitHub Actions (filtros de caminho).
 - Modify (shell): `state.rs:60,134-176`, `commands/addons.rs:180`, `commands/backup.rs:335-339`,
   `commands/playback/subtitles.rs:22-24`, `commands/playback/prefs.rs:76,110`, e os demais
   `setting("…")` do shell
-- Modify (Android): `apps/android/src-tauri/src/updater.rs` (`update.feed`)
 
 **Interfaces:**
 - Produces: `pub mod keys` com `ACCOUNT_PREFIX = "account."`, `OWNER = "account.owner"`,
   `ADDONS_LOCKED = "account.addons_locked"`, `ACTIVE_PROFILE = "active_profile"`,
   `SYNC_PREFIX = "sync."`, `SYNC_SESSION`, `SYNC_URL`, `SYNC_KEY`, `SUBS_CHOICE_PREFIX =
-  "subs.choice."`, `PLAYER`, `LANGUAGE`, `UPDATE_FEED`; `fn cursor(user, table) -> String`,
+  "subs.choice."`, `PLAYER`, `LANGUAGE`; `fn cursor(user, table) -> String`,
   `fn joined(user) -> String`, `fn pending_addons(user) -> String`, `fn subs_choice(profile: i64)
   -> String`, `fn is_account(key) -> bool`, `fn is_device_secret(key) -> bool`.
   `sync::{ACCOUNT_PREFIX, OWNER_KEY}` e `store::is_device_secret` continuam exportados (reexport)
@@ -123,8 +126,8 @@ GitHub Actions (filtros de caminho).
 
 ### Task 5: `tutio-stream` em módulos
 
-**Files:** Create `crates/tutio-stream/src/{source,engine,session,storage,select,server}.rs`;
-Modify `lib.rs` (só documentação, `mod`, `pub use` e as constantes compartilhadas).
+**Files:** Create `crates/tutio-stream/src/{source,storage,select,server}.rs`;
+Modify `lib.rs` (fica com o motor e a sessão do librqbit, que dividem estado privado).
 
 **Interfaces:** API pública inalterada: `StreamEngine`, `TorrentSource`, `FileHint`,
 `OpenedStream`, `clear_cache`. Itens internos usados entre módulos viram `pub(crate)`.
@@ -153,16 +156,14 @@ Modify `lib.rs` (só documentação, `mod`, `pub use` e as constantes compartilh
 ### Task 7: UI, um dono para temporadas e eventos tipados
 
 **Files:** Modify `packages/ui/src/routes/detail/[type]/[id]/+page.svelte:71-73`,
-`packages/ui/src/lib/commands.ts`, `packages/ui/src/lib/api.ts:48`,
 `crates/tutio-shell/src/commands/sync.rs:131`.
 
-**Interfaces:** Produces `type AppEvents = { "sync-changed": null; "addons-changed": null;
-… }` em `commands.ts`; `api.listen` aceita só nomes de `AppEvents`.
+**Interfaces:** nenhuma nova (o mapa tipado de eventos saiu do plano: nenhuma tela lê o conteúdo).
 
 - [ ] **Step 1:** detalhe usa `seasonList(meta.videos)`.
-- [ ] **Step 2:** `sync-changed` sai sem conteúdo nos dois pontos; `listen` tipado pelo mapa.
+- [ ] **Step 2:** `sync-changed` sai sem conteúdo nos dois pontos.
 - [ ] **Step 3:** `pnpm check` 0 erros, `pnpm test:ui`, clippy; commit
-  `UI: one season order; events typed like commands`.
+  `UI: one season order; sync-changed has one shape`.
 
 ### Task 8: documentação e decisões
 
