@@ -48,6 +48,9 @@
 <div class="page">
   <div class="head">
     <h1 class="page-title">{t("library.title")}</h1>
+    <!-- The followed series' next episodes: a page of the library, so the navigation keeps
+         five destinations. -->
+    <a class="btn small" href="/library/calendar"><Icon name="calendar" size={16} />{t("calendar.title")}</a>
     {#if items && items.length}
       {#if kinds.length > 1}
         <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->

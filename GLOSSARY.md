@@ -199,6 +199,16 @@ _Avoid_: up next, autoplay
 The **Titles** a **Profile** chose to keep for later; **Home** shows it as "Your library".
 _Avoid_: my list, list, watchlist, favorites, saved
 
+**Followed series** (série acompanhada):
+A series in a **Profile**'s **Library** or with **Progress** saved: the ones the **Calendar**
+lists.
+_Avoid_: subscription, favorite, tracked show
+
+**Calendar** (calendário):
+The page of the **Library** that lists the **Followed series**' **Episodes** of the last week and
+the next month, day by day.
+_Avoid_: schedule, agenda, upcoming
+
 ## Moving data
 
 **Sync** (sincronização):

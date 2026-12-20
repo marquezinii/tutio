@@ -589,4 +589,18 @@ export default {
   "settings.notSaved": "Impossible d’enregistrer ce changement. Réessayez dans un instant.",
   "settings.languageFailed": "Impossible de changer de langue. Réessayez dans un instant.",
   "player.changeFailed": "Le lecteur n’a pas pris en compte la commande. Réessayez.",
+
+  // calendar of the followed series' episodes (routes/library/calendar)
+  "calendar.title": "Calendrier",
+  "calendar.lead": "Les nouveaux épisodes et ceux à venir des séries de votre bibliothèque et de Continuer à regarder.",
+  "calendar.upcoming": "À venir",
+  "calendar.recent": "Tout juste sortis",
+  "calendar.today": "Aujourd’hui",
+  "calendar.tomorrow": "Demain",
+  "calendar.yesterday": "Hier",
+  "calendar.emptyTitle": "Aucune série à suivre pour l’instant",
+  "calendar.emptyText": "Ajoutez une série à votre bibliothèque, ou commencez-en une, et ses prochains épisodes s’afficheront ici.",
+  "calendar.nothingTitle": "Rien de nouveau ce mois-ci",
+  "calendar.nothingText": "Aucune de vos séries n’a d’épisode de la semaine dernière ni annoncé pour les 30 prochains jours.",
+  "calendar.failed": "Impossible de charger le calendrier.",
 } satisfies Messages;

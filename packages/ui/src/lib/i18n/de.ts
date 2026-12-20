@@ -589,4 +589,18 @@ export default {
   "settings.notSaved": "Die Änderung konnte nicht gespeichert werden. Versuche es gleich noch einmal.",
   "settings.languageFailed": "Die Sprache konnte nicht geändert werden. Versuche es gleich noch einmal.",
   "player.changeFailed": "Der Player hat das nicht übernommen. Versuche es noch einmal.",
+
+  // calendar of the followed series' episodes (routes/library/calendar)
+  "calendar.title": "Kalender",
+  "calendar.lead": "Neue und kommende Folgen der Serien aus deiner Bibliothek und aus Weiterschauen.",
+  "calendar.upcoming": "Demnächst",
+  "calendar.recent": "Gerade erschienen",
+  "calendar.today": "Heute",
+  "calendar.tomorrow": "Morgen",
+  "calendar.yesterday": "Gestern",
+  "calendar.emptyTitle": "Noch keine Serien zum Verfolgen",
+  "calendar.emptyText": "Speichere eine Serie in deiner Bibliothek oder fang eine an, dann erscheinen ihre nächsten Folgen hier.",
+  "calendar.nothingTitle": "Diesen Monat nichts Neues",
+  "calendar.nothingText": "Keine deiner Serien hat eine Folge aus der letzten Woche oder eine angekündigte in den nächsten 30 Tagen.",
+  "calendar.failed": "Der Kalender konnte nicht geladen werden.",
 } satisfies Messages;

@@ -177,6 +177,19 @@ test("a title's library button adds it once the library has answered", async ({ 
   await expect(saved).toHaveAttribute("aria-pressed", "true");
 });
 
+// The followed series' episodes by day, a page of the library; an episode opens its title.
+test("the calendar lists the followed series' episodes by day", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await page.getByRole("link", { name: "Calendar" }).click();
+  await expect(page.getByRole("heading", { name: "Calendar", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Coming up" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Just out" })).toBeVisible();
+  await page.getByRole("link", { name: /Show 1 S1 E5/ }).click();
+  await expect(page).toHaveURL(/\/detail\/series\/tt2000\?video=tt2000%3A1%3A5$/);
+  await expect(page.getByRole("heading", { name: "Show 1" }).first()).toBeVisible();
+});
+
 test("settings change the subtitle size", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();

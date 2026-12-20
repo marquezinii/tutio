@@ -598,6 +598,20 @@ export const en = {
   "settings.notSaved": "Couldn't save that change. Try again in a moment.",
   "settings.languageFailed": "Couldn't change the language. Try again in a moment.",
   "player.changeFailed": "The player didn't take that. Try again.",
+
+  // calendar of the followed series' episodes (routes/library/calendar)
+  "calendar.title": "Calendar",
+  "calendar.lead": "New and upcoming episodes of the series in your library and in Continue watching.",
+  "calendar.upcoming": "Coming up",
+  "calendar.recent": "Just out",
+  "calendar.today": "Today",
+  "calendar.tomorrow": "Tomorrow",
+  "calendar.yesterday": "Yesterday",
+  "calendar.emptyTitle": "No series to follow yet",
+  "calendar.emptyText": "Save a series to your library, or start watching one, and its next episodes show up here.",
+  "calendar.nothingTitle": "Nothing new this month",
+  "calendar.nothingText": "None of your series has an episode from the last week or announced for the next 30 days.",
+  "calendar.failed": "Couldn't load the calendar.",
 } as const;
 
 export type MessageKey = keyof typeof en;

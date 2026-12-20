@@ -4,6 +4,7 @@ pub mod addons;
 pub mod app;
 pub mod backup;
 pub mod browse;
+pub mod calendar;
 pub mod library;
 pub mod localize;
 pub mod playback;

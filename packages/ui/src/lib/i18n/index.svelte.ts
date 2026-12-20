@@ -107,7 +107,11 @@ export function timeAgo(seconds: number, now = Date.now() / 1000): string {
  * `Intl` date in the current language. Add-ons send release days as midnight UTC, which
  * west of Greenwich is still the evening before: those are shown as the day they name.
  */
+/** A date with no time of its own (`2026-12-20`, or midnight UTC): its day is the same everywhere. */
+export function isDayOnly(iso: string): boolean {
+  return /T00:00(:00(\.0+)?)?(Z|[+-]00:?00)$/.test(iso) || /^\d{4}-\d{2}-\d{2}$/.test(iso);
+}
+
 export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions) {
-  const dayOnly = /T00:00(:00(\.0+)?)?(Z|[+-]00:?00)$/.test(iso) || /^\d{4}-\d{2}-\d{2}$/.test(iso);
-  return new Date(iso).toLocaleDateString(state.locale, dayOnly ? { ...opts, timeZone: "UTC" } : opts);
+  return new Date(iso).toLocaleDateString(state.locale, isDayOnly(iso) ? { ...opts, timeZone: "UTC" } : opts);
 }

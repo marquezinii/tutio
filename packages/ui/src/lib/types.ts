@@ -83,6 +83,31 @@ export interface Video {
   overview?: string | null;
 }
 
+/** One episode on the calendar of the followed series (crates/tutio-core/src/episodes.rs). */
+export interface CalendarEpisode {
+  metaId: string;
+  metaType: string;
+  /** The series' name and poster. */
+  name: string;
+  poster?: string | null;
+  videoId: string;
+  season?: number | null;
+  episode?: number | null;
+  title?: string | null;
+  /** As the add-on wrote it. */
+  released: string;
+  /** Unix seconds. */
+  releasedAt: number;
+  seen: boolean;
+}
+
+/** The last week's and the next month's episodes of the series the profile follows. */
+export interface Calendar {
+  episodes: CalendarEpisode[];
+  /** How many followed series were read: 0 means there is nothing to follow yet. */
+  followed: number;
+}
+
 export interface Meta extends MetaPreview {
   runtime?: string | null;
   cast: string[];

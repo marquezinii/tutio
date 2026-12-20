@@ -8,6 +8,7 @@ import type {
   AddonResult,
   AddonsAccess,
   Binge,
+  Calendar,
   Candidate,
   CatalogRef,
   DiscoverCatalog,
@@ -123,6 +124,7 @@ export type Commands = {
   >;
   source_stats_clear: Cmd<None, void>;
   streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
+  calendar: Cmd<None, Calendar>;
   search: Cmd<{ query: string }, SearchRow[]>;
   localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
   localize_available: Cmd<None, boolean>;
@@ -201,6 +203,7 @@ const names: { [K in CommandName]: true } = {
   source_report: true,
   source_stats_clear: true,
   streams: true,
+  calendar: true,
   search: true,
   localize: true,
   localize_available: true,

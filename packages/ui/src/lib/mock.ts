@@ -4,7 +4,19 @@
 import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { mockCommand, mockPlay, mockSet, mockStop } from "./mockPlayer";
 export { mockListen } from "./mockPlayer";
-import type { Addon, CatalogRef, ImportReport, LibraryItem, Localized, Manifest, MetaPreview, Profile, Progress, SyncInfo } from "./types";
+import type {
+  Addon,
+  CalendarEpisode,
+  CatalogRef,
+  ImportReport,
+  LibraryItem,
+  Localized,
+  Manifest,
+  MetaPreview,
+  Profile,
+  Progress,
+  SyncInfo,
+} from "./types";
 
 const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
 const base = (u: string) => u.replace(/\/manifest\.json$/, "");
@@ -166,6 +178,10 @@ const handlers: Handlers = {
       }))
       .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`))),
   prefetch_sources: () => 0,
+  calendar: () => {
+    const followed = mockFollowed();
+    return { episodes: followed.flatMap(mockEpisodes), followed: followed.length };
+  },
   source_report: () => {},
   source_stats_clear: () => {},
   streams: () => 0,
@@ -287,6 +303,33 @@ const handlers: Handlers = {
   },
   device_insets: () => ({ top: 0, bottom: 0 }),
 };
+
+/** The series the profile follows, as the backend reads them: its library's and Continue watching's. */
+function mockFollowed() {
+  const found = new Map<string, { metaId: string; metaType: string; name: string; poster?: string | null }>();
+  for (const i of library.values()) if (i.metaType === "series") found.set(i.metaId, i);
+  for (const p of progress.values()) if (p.metaType === "series" && !found.has(p.metaId)) found.set(p.metaId, p);
+  return [...found.values()];
+}
+
+/** Stand-in episodes around today (the preview reads no real air dates): each followed series
+ * has one that just came out and two coming up. */
+function mockEpisodes(s: { metaId: string; metaType: string; name: string; poster?: string | null }, i: number): CalendarEpisode[] {
+  const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+  return [-(i + 1), i * 2 + 1, i * 3 + 8].map((d, n) => ({
+    metaId: s.metaId,
+    metaType: s.metaType,
+    name: s.name,
+    poster: s.poster ?? null,
+    videoId: `${s.metaId}:1:${n + 4}`,
+    season: 1,
+    episode: n + 4,
+    title: `Chapter ${n + 4}`,
+    released: day(d),
+    releasedAt: Math.floor(Date.parse(day(d)) / 1000),
+    seen: watched.has(`${s.metaId}:1:${n + 4}`),
+  }));
+}
 
 function mockUpdate(): RetOf<"update_status"> {
   const flag = new URLSearchParams(location.search).get("update");

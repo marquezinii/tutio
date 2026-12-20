@@ -41,6 +41,8 @@ Becos sem saída conhecidos e o que cada um mostra:
 | Fileiras todas escondidas | "Todas as fileiras estão escondidas." | Escolher fileiras (Ajustes) |
 | Biblioteca vazia | "Sua biblioteca está vazia" | Explorar títulos |
 | Biblioteca: categoria ou busca sem nada | "Nada nesta categoria ainda." / "Nada encontrado…" | Mostrar tudo / Limpar a busca |
+| Calendário sem séries para acompanhar | "Nenhuma série para acompanhar ainda" | Explorar títulos |
+| Calendário sem episódios no período | "Nada novo este mês" | Nenhuma: é a resposta |
 | Explorar sem catálogos | "Nada para explorar ainda" | Instalar addon |
 | Explorar: gênero sem títulos | "Nenhum título aqui…" | Mostrar todos os gêneros |
 | Busca sem resultado | "Nada encontrado para “…”. Confira a grafia…" | Nenhuma: a grafia é a saída |
@@ -139,6 +141,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-LIB-5 | Terminar um episódio põe o **próximo** na fila de Continuar, na posição 0 (se ele não tiver sido começado). Especiais (temporada 0) nunca são "o próximo" | `ui/routes/player/+page.svelte` `queueNext`; `ui/lib/episodes.ts` `nextEpisode` |
 | R-LIB-6 | Assistir de novo um episódio já visto o traz de volta para Continuar, em todos os aparelhos | `core/store/progress.rs` `save_progress` |
 | R-LIB-7 | Posições de vídeos terminados **e** marcados como vistos são apagadas (aqui e na nuvem) para o progresso não crescer para sempre, menos a mais recente de cada título (é ela que segura Continuar no episódio certo). Acontece a cada sync; sem conta, as posições ficam | `core/store/progress.rs` `prune_finished_progress`; `core/sync/mod.rs` |
+| R-LIB-8 | **Calendário** (Biblioteca › Calendário): os episódios das séries que o perfil **acompanha** (as da biblioteca e as com posição salva, como as de Continuar assistindo; só séries, as 60 mexidas por último) saídos nos últimos **7 dias** e anunciados para os próximos **30**, por dia: primeiro os que vêm (hoje no topo), depois os que acabaram de sair. Extras (temporada 0) nunca entram. As datas são as do add-on de metadados; uma data sem hora (a de estreia) cai no mesmo dia em qualquer fuso, como na página do título. A página de cada série é relida no máximo a cada **12 h** (3 pedidos por vez, a mesma cópia que a página do título usa); sem resposta, fica a cópia guardada. Tocar num episódio abre a série nele | `core/episodes.rs` `calendar`, `MAX_FOLLOWED`; `core/store/followed.rs` `followed_series`; `shell/commands/calendar.rs`; `ui/lib/calendar.ts` `groupByDay`; `ui/routes/library/calendar/+page.svelte` |
 
 ### Conta e sync (R-SYNC)
 
