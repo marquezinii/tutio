@@ -146,6 +146,14 @@ export interface LibraryItem {
   addedAt: number;
 }
 
+/** One of the profile's own lists (R-LIB-8), with how many titles it holds. */
+export interface CustomList {
+  uid: string;
+  name: string;
+  position: number;
+  items: number;
+}
+
 export interface PlaybackInfo {
   url: string;
   infoHash?: string | null;

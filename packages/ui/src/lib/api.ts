@@ -217,6 +217,16 @@ export const api = {
       poster: m.poster ?? null,
     }),
   removeFromLibrary: (metaId: string) => invoke("library_remove", { metaId }),
+  /** The profile's own lists (R-LIB-8). */
+  lists: () => invoke("lists_list"),
+  createList: (name: string) => invoke("list_create", { name }),
+  renameList: (uid: string, name: string) => invoke("list_rename", { uid, name }),
+  deleteList: (uid: string) => invoke("list_delete", { uid }),
+  listItems: (uid: string) => invoke("list_items", { uid }),
+  listsWith: (metaId: string) => invoke("lists_with", { metaId }),
+  addToList: (uid: string, m: MetaPreview) =>
+    invoke("list_add", { uid, metaId: m.id, metaType: m.type, name: m.name, poster: m.poster ?? null }),
+  removeFromList: (uid: string, metaId: string) => invoke("list_remove", { uid, metaId }),
 
   play: (stream: Stream, resumeAt?: number, kind?: string, videoId?: string) =>
     invoke("play", { request: { stream, resumeAt: resumeAt ?? null, kind: kind ?? null, videoId: videoId ?? null } }),

@@ -20,8 +20,9 @@ pub const PROFILE_COLOR: &str = "#8CA0C8";
 /// the same profile everywhere, ties included.
 pub(crate) const PROFILE_ORDER: &str = "position, uid";
 
-/// The tables holding one profile's own data: its library, progress and seen marks.
-pub(crate) const PER_PROFILE_TABLES: [&str; 3] = ["library", "progress", "watched"];
+/// The tables holding one profile's own data: its library, progress, seen marks and lists.
+pub(crate) const PER_PROFILE_TABLES: [&str; 5] =
+    ["library", "progress", "watched", "lists", "list_items"];
 
 /// A profile name as stored: trimmed, not empty, at most [`MAX_PROFILE_NAME`] characters.
 pub fn profile_name(raw: &str) -> Result<String> {

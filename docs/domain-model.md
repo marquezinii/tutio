@@ -40,6 +40,8 @@ Without an account, the device is the household: the same entities, nothing leav
 | Add-on | Its address, normalized to `…/manifest.json` (`addon::normalize_transport_url`) | Another address with the same `manifest.id` is the same add-on reconfigured: it replaces the old copy (R-ADD-8). A row the account holds under another spelling of the address (`…/manifest.json/`, written by another app) is the same add-on: once it is installed here, that row is retired and the add-on sent under this app's spelling, dated after it (R-SYNC-11) |
 | Title, episode, movie | The add-on's id, opaque (ADR 0006) | A series' episode is `<title id>:<season>:<episode>` for most add-ons; reading the numbers is a guess per format, never stored |
 | Library entry | (profile, title id) | |
+| List | (profile, list uid): random, 1 to 64 of `A-Z a-z 0-9 _ -` (`is_list_uid`) | Made on any device, so never matched by name in sync; backups match by name |
+| List entry | (profile, list uid, title id) | Its deletion marker's key is `<list uid>\|<title id>` (`item_key`) |
 | Progress | (profile, video id) | The title id rides along to group by title |
 | Seen mark | (profile, video id), where a movie's or a whole series' video id is the title id | |
 | Account setting | Its key (`account.*`) | |
@@ -60,6 +62,8 @@ client could break. `core` = `crates/tutio-core/src`.
 | A kids profile sees only titles rated for children, in the language's country and in the US when both rated them; unknown ratings are hidden; it can't change the language or the TMDB switch | R-PROF-10 | `core/kids.rs` `for_children`, applied by `shell/kids.rs` `kids_allowed` (catalogs, search, title pages, sources, Continue watching, library); `core/store/household.rs` `may_set_setting`, called by `shell/commands/settings.rs` `setting_set` | The interface hides what it can't do (`ui/lib/session.svelte.ts` `isKids`) |
 | A kids profile changes no add-ons, profiles, account or device data; the main profile is never one | R-PROF-10 | `core/store/household.rs` `is_kids`, `may_manage_device`, `may_change_addons`, `may_edit_profile`, `check_profile_delete` | `shell/state.rs` `check_manage_device` |
 | Leaving a kids profile asks the main profile's PIN when the profile chosen has none | R-PROF-10 | `core/store/household.rs` `pin_guard`, called by `shell/commands/profiles.rs` `profile_switch` | The interface says "ask a grown-up" (`ui/lib/pin.svelte.ts`) |
+| A profile keeps at most 25 lists and 2500 titles in them together; a list's name is 1 to 40 characters | R-LIB-8 | `core/store/lists.rs` `create_list`, `add_to_list`, `list_name` | The server's caps (`20261220020000_custom_lists.sql`, 8 times as many per account; `scripts/model.test.mjs`) |
+| A deleted list takes its titles, on every device | R-LIB-8 | `core/store/lists.rs` `delete_list`; `core/sync/apply.rs` `apply_lists` | The server's `tutio_list_cascade`, `tutio_list_gone` |
 | A PIN or kids mark is written only by the account's web page; no device sends it | R-PROF-9, R-PROF-10 | `core/sync/wire.rs` (`ProfileRow.pin` and `.kids` are never serialized); `core/sync/apply.rs` `adopt_profile_lock` | The server's `pin` format check (`20261220000000_profile_pin.sql`); row security keeps both to the account (`20261220010000_kids_profiles.sql`) |
 | Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
 | A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |
@@ -85,6 +89,8 @@ the concept doesn't exist in that layer.
 | Add-on | `Addon`, `AddonRow` | `addons` (`transport_url`) | `addons` | `addons[]` (`transportUrl`, `enabled`) |
 | Title id, kind | `meta_id`, `meta_type` (stored), `kind` (commands), `type` (protocol) | `meta_id`, `meta_type` | `meta_id`, `meta_type` | `metaId`, `metaType` |
 | Library entry | `LibraryItem` | `library` | `library` | `profiles[].library` |
+| List | `CustomList`, `ListRow`, `ListData` | `lists` (`uid`), tombstone kind `list` | `lists` | `profiles[].lists` (`name`, `items`) |
+| List entry | `LibraryItem` (as a list's title), `ListItemRow` | `list_items` (`list_uid`, `meta_id`), tombstone kind `list_item` | `list_items` | `profiles[].lists[].items` |
 | Progress | `Progress` | `progress` (`video_id`) | `progress` | `profiles[].progress` |
 | Seen mark | `SeenMark`, `mark_seen`, `seen_marks_for` | `watched` (`item_id`, `marked_at`) | `watched` | `profiles[].watched` (`itemId`, `markedAt`) |
 | Source (last played) | `Progress.stream` | `progress.stream` | — (never) | `stream`, always empty |

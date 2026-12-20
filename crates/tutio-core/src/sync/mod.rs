@@ -18,8 +18,8 @@ mod wire;
 
 pub use auth::SignUp;
 pub use wire::{
-    ACCOUNT_PREFIX, AddonChanges, AddonRow, Cloud, LibraryRow, Outbox, ProfileRow, ProgressRow,
-    Session, SettingRow, SyncReport, WatchedRow,
+    ACCOUNT_PREFIX, AddonChanges, AddonRow, Cloud, LibraryRow, ListItemRow, ListRow, Outbox,
+    ProfileRow, ProgressRow, Session, SettingRow, SyncReport, WatchedRow,
 };
 
 use std::collections::HashSet;
@@ -45,9 +45,25 @@ impl Store {
 
 /// The synced tables, in the order a pull reads them and [`Store::apply_pull`] takes their
 /// cursors.
-const TABLES: [&str; 6] = [
-    "profiles", "addons", "library", "progress", "watched", "settings",
+const TABLES: [&str; 8] = [
+    "profiles",
+    "addons",
+    "library",
+    "progress",
+    "watched",
+    "settings",
+    "lists",
+    "list_items",
 ];
+
+/// Tables a server from before them doesn't have (20261220020000): answered 404 there, read
+/// as empty and left unsent (their rows wait on this device) instead of failing the sync.
+const NEWER_TABLES: [&str; 2] = ["lists", "list_items"];
+
+/// Whether `e` is a server answering that `table` doesn't exist (PostgREST says 404).
+fn missing_table(table: &str, e: &Error) -> bool {
+    NEWER_TABLES.contains(&table) && matches!(e, Error::Status(_, 404))
+}
 
 /// Add-on rows under the address this app stores them by (`…/manifest.json`, see
 /// `addon::normalize_transport_url`): other apps may write `…/manifest.json/` or leave the
@@ -116,7 +132,7 @@ impl Store {
         &self,
         user_id: &str,
         rows: &Outbox,
-        cursors: &[Option<String>; 6],
+        cursors: &[Option<String>; 8],
         first_sync: bool,
     ) -> Result<usize> {
         let mut pulled = 0;
@@ -142,6 +158,8 @@ impl Store {
         pulled += self.apply_progress(&rows.progress)?;
         pulled += self.apply_watched(&rows.watched)?;
         pulled += self.apply_settings(&rows.settings)?;
+        pulled += self.apply_lists(&rows.lists)?;
+        pulled += self.apply_list_items(&rows.list_items)?;
         self.settle_main_profile()?;
         for (table, c) in TABLES.iter().zip(cursors) {
             if let Some(c) = c {
@@ -330,6 +348,34 @@ pub async fn sync_once(
     let (settings, c6) = cloud
         .pull::<SettingRow>(http, session, "settings", "key", &cursor("settings"))
         .await?;
+    // Lists before their titles, so a title's list is known when it lands.
+    let mut newer_missing = false;
+    let (lists, c7) = match cloud
+        .pull::<ListRow>(http, session, "lists", "profile_uid,uid", &cursor("lists"))
+        .await
+    {
+        Err(e) if missing_table("lists", &e) => {
+            newer_missing = true;
+            (Vec::new(), None)
+        }
+        other => other?,
+    };
+    let (list_items, c8) = match cloud
+        .pull::<ListItemRow>(
+            http,
+            session,
+            "list_items",
+            "profile_uid,list_uid,meta_id",
+            &cursor("list_items"),
+        )
+        .await
+    {
+        Err(e) if missing_table("list_items", &e) => {
+            newer_missing = true;
+            (Vec::new(), None)
+        }
+        other => other?,
+    };
     {
         let pulled = Outbox {
             profiles,
@@ -338,8 +384,10 @@ pub async fn sync_once(
             progress,
             watched,
             settings,
+            lists,
+            list_items,
         };
-        let cursors = [c1, c2, c3, c4, c5, c6];
+        let cursors = [c1, c2, c3, c4, c5, c6, c7, c8];
         report.pulled +=
             store
                 .lock()
@@ -384,11 +432,20 @@ pub async fn sync_once(
         out.library.retain(|r| known.contains(&r.profile_uid));
         out.progress.retain(|r| known.contains(&r.profile_uid));
         out.watched.retain(|r| known.contains(&r.profile_uid));
+        out.lists.retain(|r| known.contains(&r.profile_uid));
+        out.list_items.retain(|r| known.contains(&r.profile_uid));
+    }
+    if newer_missing {
+        // A server without the lists tables: the lists wait here (still marked changed).
+        out.lists.clear();
+        out.list_items.clear();
     }
     push!(addons, "addons");
     push!(library, "library");
     push!(progress, "progress");
     push!(watched, "watched");
+    push!(lists, "lists");
+    push!(list_items, "list_items");
     // Settings are never deleted, only changed.
     match cloud.push(http, session, "settings", &out.settings).await {
         Ok(()) => done.settings = out.settings,
@@ -847,5 +904,164 @@ mod tests {
         let left = store.lock().unwrap().outbox().unwrap().library;
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].meta_id, "tt2");
+    }
+
+    /// A server from before the lists tables answers 404 for them: the sync still lands
+    /// everything else, and the lists wait here, still marked changed, for a server that has
+    /// them.
+    #[tokio::test]
+    async fn a_server_without_lists_still_syncs_the_rest() {
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
+        let server = MockServer::start().await;
+        let missing = |req: &Request| {
+            let p = req.url.path();
+            p.ends_with("/lists") || p.ends_with("/list_items")
+        };
+        Mock::given(method("GET"))
+            .respond_with(move |req: &Request| {
+                if missing(req) {
+                    return ResponseTemplate::new(404).set_body_string(
+                        r#"{"code":"PGRST205","message":"Could not find the table"}"#,
+                    );
+                }
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
+            })
+            .mount(&server)
+            .await;
+        let posted: std::sync::Arc<Mutex<Vec<String>>> = Default::default();
+        let log = posted.clone();
+        Mock::given(method("POST"))
+            .respond_with(move |req: &Request| {
+                if missing(req) {
+                    return ResponseTemplate::new(404);
+                }
+                log.lock().unwrap().push(req.url.path().to_owned());
+                ResponseTemplate::new(201)
+            })
+            .mount(&server)
+            .await;
+        let cloud = Cloud {
+            url: server.uri(),
+            anon_key: "anon".into(),
+        };
+        let session = Session {
+            access_token: "t".into(),
+            refresh_token: "r".into(),
+            expires_at: i64::MAX / 2,
+            user_id: "u".into(),
+            email: String::new(),
+        };
+        let st = Store::open_in_memory().unwrap();
+        let list = st.create_list(SEEDED_PROFILE, "Weekend").unwrap();
+        st.add_to_list(
+            SEEDED_PROFILE,
+            &list.uid,
+            &crate::store::LibraryItem {
+                meta_id: "tt1".into(),
+                meta_type: "movie".into(),
+                name: "One".into(),
+                poster: None,
+                added_at: 0,
+            },
+        )
+        .unwrap();
+        st.add_to_library(SEEDED_PROFILE, "tt2", "movie", "Two", None)
+            .unwrap();
+        let store = Mutex::new(st);
+        let done = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+            .await
+            .unwrap();
+        assert!(done.push_error.is_none(), "{:?}", done.push_error);
+        assert!(
+            posted
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p.ends_with("/library"))
+        );
+        let left = store.lock().unwrap().outbox().unwrap();
+        assert_eq!((left.lists.len(), left.list_items.len()), (1, 1));
+        assert!(left.library.is_empty());
+    }
+
+    /// Lists, their titles and their deletions travel from one device to another.
+    #[test]
+    fn lists_travel_between_devices() {
+        let item = |id: &str| crate::store::LibraryItem {
+            meta_id: id.into(),
+            meta_type: "movie".into(),
+            name: id.into(),
+            poster: None,
+            added_at: 0,
+        };
+        let a = Store::open_in_memory().unwrap();
+        let b = Store::open_in_memory().unwrap();
+        // Both devices share the account's profile.
+        let uid = a.uid_for_test(SEEDED_PROFILE);
+        b.conn
+            .execute("UPDATE profiles SET uid = ?1", [&uid])
+            .unwrap();
+        let weekend = a.create_list(SEEDED_PROFILE, "Weekend").unwrap();
+        let other = a.create_list(SEEDED_PROFILE, "Other").unwrap();
+        a.add_to_list(SEEDED_PROFILE, &weekend.uid, &item("tt1"))
+            .unwrap();
+        a.add_to_list(SEEDED_PROFILE, &weekend.uid, &item("tt2"))
+            .unwrap();
+        a.add_to_list(SEEDED_PROFILE, &other.uid, &item("tt3"))
+            .unwrap();
+        let out = a.outbox().unwrap();
+        assert_eq!((out.lists.len(), out.list_items.len()), (2, 3));
+        a.mark_pushed(&out).unwrap();
+        b.apply_lists(&out.lists).unwrap();
+        b.apply_list_items(&out.list_items).unwrap();
+        assert_eq!(b.lists(SEEDED_PROFILE).unwrap().len(), 2);
+        assert_eq!(b.list_items(SEEDED_PROFILE, &weekend.uid).unwrap().len(), 2);
+        assert!(
+            b.outbox().unwrap().lists.is_empty(),
+            "what arrived isn't sent back"
+        );
+
+        // A removes a title and deletes a list; B follows.
+        a.remove_from_list(SEEDED_PROFILE, &weekend.uid, "tt2")
+            .unwrap();
+        a.delete_list(SEEDED_PROFILE, &other.uid).unwrap();
+        let out = a.outbox().unwrap();
+        assert!(out.lists.iter().all(|r| r.deleted && r.uid == other.uid));
+        assert!(out.list_items.iter().all(|r| r.deleted));
+        assert_eq!(out.list_items.len(), 2);
+        b.apply_lists(&out.lists).unwrap();
+        b.apply_list_items(&out.list_items).unwrap();
+        assert_eq!(b.lists(SEEDED_PROFILE).unwrap().len(), 1);
+        assert_eq!(b.list_items(SEEDED_PROFILE, &weekend.uid).unwrap().len(), 1);
+        assert!(b.list_items(SEEDED_PROFILE, &other.uid).unwrap().is_empty());
+        // A late title of the deleted list (another device added it meanwhile) stays out.
+        let late = ListItemRow {
+            profile_uid: uid.clone(),
+            list_uid: other.uid.clone(),
+            meta_id: "tt9".into(),
+            meta_type: "movie".into(),
+            name: "Late".into(),
+            poster: None,
+            added_at: 1,
+            updated_at: crate::clock::now() + 100,
+            deleted: false,
+        };
+        assert_eq!(b.apply_list_items(&[late]).unwrap(), 0);
+        // A list deleted elsewhere takes its titles here.
+        let gone = ListRow {
+            profile_uid: uid,
+            uid: weekend.uid.clone(),
+            name: String::new(),
+            position: 0,
+            updated_at: crate::clock::now() + 100,
+            deleted: true,
+        };
+        b.apply_lists(&[gone]).unwrap();
+        assert!(b.lists(SEEDED_PROFILE).unwrap().is_empty());
+        assert!(
+            b.list_items(SEEDED_PROFILE, &weekend.uid)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { locale, t } from "$lib/i18n/index.svelte";
+  import { errorTextOr, locale, t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
   import { typeRank } from "$lib/catalogs";
   import Icon from "$lib/components/Icon.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import { typeLabel } from "$lib/playback.svelte";
-  import type { LibraryItem } from "$lib/types";
+  import type { CustomList, LibraryItem } from "$lib/types";
 
   type Sort = "recent" | "oldest" | "name";
   const SORT_KEY = "tutio.librarySort";
@@ -19,12 +19,83 @@
       ? (localStorage.getItem(SORT_KEY) as Sort)
       : "recent",
   );
-  $effect(() => {
+  // The library, or one of the profile's own lists (R-LIB-8): `source` is that list's uid.
+  let lists = $state<CustomList[]>([]);
+  let source = $state<string | null>(null);
+  const current = $derived(lists.find((l) => l.uid === source) ?? null);
+  let naming = $state<"new" | "rename" | null>(null);
+  let draft = $state("");
+  let armed = $state(false);
+  let note = $state<string | null>(null);
+
+  function loadLists() {
     api
-      .library()
-      .then((l) => (items = l))
-      .catch(() => (items = []));
+      .lists()
+      .then((l) => {
+        lists = l;
+        // Deleted meanwhile (here or on another device): back to the library.
+        if (source && !l.some((x) => x.uid === source)) source = null;
+      })
+      .catch(() => {});
+  }
+  $effect(loadLists);
+  $effect(() => {
+    const from = source;
+    items = null;
+    (from ? api.listItems(from) : api.library())
+      .then((l) => {
+        if (source === from) items = l;
+      })
+      .catch(() => {
+        if (source === from) items = [];
+      });
   });
+
+  function pick(uid: string | null) {
+    source = uid;
+    filter = "all";
+    query = "";
+    naming = null;
+    armed = false;
+  }
+
+  function flash(text: string) {
+    note = text;
+    setTimeout(() => (note = null), 3000);
+  }
+
+  async function saveName(e: SubmitEvent) {
+    e.preventDefault();
+    if (!draft.trim()) return;
+    try {
+      if (naming === "new") {
+        const made = await api.createList(draft);
+        lists = [...lists, made];
+        pick(made.uid);
+      } else if (current) {
+        await api.renameList(current.uid, draft);
+        loadLists();
+      }
+      naming = null;
+    } catch (err) {
+      flash(errorTextOr(err, "lists.saveFailed"));
+    }
+  }
+
+  async function removeList() {
+    if (!current) return;
+    if (!armed) {
+      armed = true;
+      return;
+    }
+    try {
+      await api.deleteList(current.uid);
+      lists = lists.filter((l) => l.uid !== current.uid);
+      pick(null);
+    } catch (err) {
+      flash(errorTextOr(err, "lists.saveFailed"));
+    }
+  }
 
   // One chip per kind actually in the library (add-ons bring anime, channels…), movies first.
   const kinds = $derived([...new Set((items ?? []).map((i) => i.metaType))].sort((a, b) => typeRank(a) - typeRank(b)));
@@ -45,8 +116,32 @@
 </script>
 
 <div class="page">
+  <!-- The library first, then the profile's own lists, and a new one. -->
+  <div class="sources" role="group" aria-label={t("lists.chooser")}>
+    <button aria-pressed={source === null} class:active={source === null} onclick={() => pick(null)}>{t("library.title")}</button>
+    {#each lists as l (l.uid)}
+      <button aria-pressed={source === l.uid} class:active={source === l.uid} onclick={() => pick(l.uid)}>{l.name}</button>
+    {/each}
+    <button class="new" onclick={() => ((naming = "new"), (draft = ""))}><Icon name="plus" size={16} />{t("lists.new")}</button>
+  </div>
+  {#if naming}
+    <form class="naming" onsubmit={saveName}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="field" bind:value={draft} maxlength="40" placeholder={t("lists.namePlaceholder")} aria-label={t("lists.namePlaceholder")} autofocus />
+      <button class="btn primary small" type="submit" disabled={!draft.trim()}>{naming === "new" ? t("lists.create") : t("common.save")}</button>
+      <button class="btn small" type="button" onclick={() => (naming = null)}>{t("common.cancel")}</button>
+    </form>
+  {/if}
   <div class="head">
-    <h1 class="page-title">{t("library.title")}</h1>
+    <h1 class="page-title">{current ? current.name : t("library.title")}</h1>
+    {#if current}
+      <div class="list-acts">
+        <button class="btn small" onclick={() => ((naming = "rename"), (draft = current.name))}>{t("lists.rename")}</button>
+        <button class="btn small danger" class:armed onclick={removeList}>
+          <Icon name="trash" size={16} />{armed ? t("lists.confirmDelete", { name: current.name }) : t("lists.delete")}
+        </button>
+      </div>
+    {/if}
     {#if items && items.length}
       {#if kinds.length > 1}
         <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
@@ -82,7 +177,13 @@
     {/if}
   </div>
 
-  {#if items && items.length === 0}
+  {#if items && items.length === 0 && current}
+    <div class="empty">
+      <h2>{t("lists.emptyTitle")}</h2>
+      <p class="muted">{t("lists.emptyText")}</p>
+      <a class="btn primary" href="/">{t("library.explore")}</a>
+    </div>
+  {:else if items && items.length === 0}
     <div class="empty">
       <h2>{t("library.emptyTitle")}</h2>
       <p class="muted">{t("library.emptyText")}</p>
@@ -104,8 +205,44 @@
     {/if}
   {/if}
 </div>
+{#if note}<div class="toast" role="status">{note}</div>{/if}
 
 <style>
+  .sources {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+  .sources button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: var(--ink-2);
+    border: 1px solid var(--line);
+    color: var(--slate-2);
+    font-weight: 600;
+  }
+  .sources button.active {
+    background: var(--snow);
+    color: var(--ink);
+  }
+  .naming {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+    max-width: 480px;
+  }
+  .naming .field {
+    flex: 1;
+    min-width: 0;
+  }
+  .list-acts {
+    display: flex;
+    gap: 8px;
+  }
   .head {
     display: flex;
     flex-wrap: wrap;

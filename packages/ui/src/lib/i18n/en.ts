@@ -622,6 +622,24 @@ export const en = {
   "kids.blocked.resting": "Age ratings can't be checked right now. Try again in a few minutes.",
   "err.kids_profile": "A kids profile can't do that.",
   "err.kids_blocked": "This title isn't available on a kids profile.",
+  // Each profile's own lists (R-LIB-8).
+  "lists.button": "Lists",
+  "lists.chooser": "Library and lists",
+  "lists.pickerTitle": "Save to a list",
+  "lists.none": "No lists yet. Make one to sort titles your way.",
+  "lists.new": "New list",
+  "lists.namePlaceholder": "List name",
+  "lists.create": "Create",
+  "lists.rename": "Rename",
+  "lists.delete": "Delete list",
+  "lists.confirmDelete": "Delete “{name}”?",
+  "lists.emptyTitle": "This list is empty",
+  "lists.emptyText": "Use “Lists” on a movie or series page to add titles here.",
+  "lists.saveFailed": "Couldn't update the list. Try again in a moment.",
+  "err.list_limit": "A profile can keep up to 25 lists.",
+  "err.list_full": "Your lists are full: a profile keeps up to 2500 titles in them.",
+  "err.list_name_empty": "Give the list a name.",
+  "err.list_not_found": "That list was deleted, maybe on another device.",
 } as const;
 
 export type MessageKey = keyof typeof en;

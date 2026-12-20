@@ -37,6 +37,7 @@ const READ_HERE = [
   "crates/tutio-core/src/store/model.rs",
   "crates/tutio-core/src/store/mod.rs",
   "crates/tutio-core/src/store/household.rs",
+  "crates/tutio-core/src/store/lists.rs",
   "crates/tutio-core/src/autopick/mod.rs",
   ...MIGRATIONS,
 ];
@@ -57,6 +58,19 @@ test("a profile name fits the server's column", () => {
   const core = one("crates/tutio-core/src/store/household.rs", /pub const MAX_PROFILE_NAME: usize = (\d+);/);
   const server = latest(/name\s+text not null check \(char_length\(name\) between 1 and (\d+)\)/g);
   assert.equal(server, core, "the server's profile name limit differs from MAX_PROFILE_NAME");
+});
+
+test("the server keeps as many lists and list titles as the core allows every profile", () => {
+  const profiles = Number(one("crates/tutio-core/src/store/mod.rs", /pub const MAX_PROFILES: usize = (\d+);/));
+  const lists = Number(one("crates/tutio-core/src/store/lists.rs", /pub const MAX_LISTS: usize = (\d+);/));
+  const items = Number(one("crates/tutio-core/src/store/lists.rs", /pub const MAX_LIST_ITEMS: usize = (\d+);/));
+  const name = Number(one("crates/tutio-core/src/store/lists.rs", /pub const MAX_LIST_NAME: usize = (\d+);/));
+  const serverLists = latest(/create trigger lists_cap after insert on public\.lists\s+referencing[^;]*?tutio_row_cap_batch\((\d+),/g);
+  const serverItems = latest(/create trigger list_items_cap after insert on public\.list_items\s+referencing[^;]*?tutio_row_cap_batch\((\d+),/g);
+  const serverName = latest(/create table public\.lists \([^;]*?name\s+text not null check \(char_length\(name\) <= (\d+)\)/g);
+  assert.equal(Number(serverLists), lists * profiles, "lists: server cap != MAX_LISTS x MAX_PROFILES");
+  assert.equal(Number(serverItems), items * profiles, "list titles: server cap != MAX_LIST_ITEMS x MAX_PROFILES");
+  assert.ok(Number(serverName) >= name, "a list name may not fit the server's column");
 });
 
 test("a torrent without a file index gets the same key in the interface and the core", () => {

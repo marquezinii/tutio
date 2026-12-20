@@ -11,6 +11,7 @@ import type {
   Candidate,
   CatalogPage,
   CatalogRef,
+  CustomList,
   DiscoverCatalog,
   ImportPreview,
   ImportReport,
@@ -146,6 +147,14 @@ export type Commands = {
   library_list: Cmd<None, LibraryItem[]>;
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
   library_remove: Cmd<{ metaId: string }, void>;
+  lists_list: Cmd<None, CustomList[]>;
+  list_create: Cmd<{ name: string }, CustomList>;
+  list_rename: Cmd<{ uid: string; name: string }, void>;
+  list_delete: Cmd<{ uid: string }, void>;
+  list_items: Cmd<{ uid: string }, LibraryItem[]>;
+  lists_with: Cmd<{ metaId: string }, string[]>;
+  list_add: Cmd<{ uid: string; metaId: string; metaType: string; name: string; poster: string | null }, void>;
+  list_remove: Cmd<{ uid: string; metaId: string }, void>;
   watched_for: Cmd<{ metaId: string }, string[]>;
   watched_set: Cmd<{ items: SeenMark[]; seen: boolean }, void>;
   setting_get: Cmd<{ key: string }, string | null>;
@@ -226,6 +235,14 @@ const names: { [K in CommandName]: true } = {
   library_list: true,
   library_add: true,
   library_remove: true,
+  lists_list: true,
+  list_create: true,
+  list_rename: true,
+  list_delete: true,
+  list_items: true,
+  lists_with: true,
+  list_add: true,
+  list_remove: true,
   watched_for: true,
   watched_set: true,
   setting_get: true,

@@ -210,7 +210,12 @@ _Avoid_: up next, autoplay
 
 **Library** (biblioteca):
 The **Titles** a **Profile** chose to keep for later; **Home** shows it as "Your library".
-_Avoid_: my list, list, watchlist, favorites, saved
+_Avoid_: my list, watchlist, favorites, saved
+
+**List** (lista):
+A named set of **Titles** a **Profile** makes itself ("Weekend films"), besides the
+**Library**; synced like it. Found in the Library page and filled from a title's page.
+_Avoid_: collection, playlist, folder, custom list (in the interface)
 
 ## Moving data
 

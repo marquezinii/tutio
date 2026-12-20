@@ -82,6 +82,31 @@ pub struct LibraryRow {
     pub deleted: bool,
 }
 
+/// One of a profile's own lists (`store/lists.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ListRow {
+    pub profile_uid: String,
+    pub uid: String,
+    pub name: String,
+    pub position: i64,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
+/// A title in one of a profile's lists.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ListItemRow {
+    pub profile_uid: String,
+    pub list_uid: String,
+    pub meta_id: String,
+    pub meta_type: String,
+    pub name: String,
+    pub poster: Option<String>,
+    pub added_at: i64,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProgressRow {
     pub profile_uid: String,
@@ -135,6 +160,8 @@ pub struct Outbox {
     pub watched: Vec<WatchedRow>,
     pub addons: Vec<AddonRow>,
     pub settings: Vec<SettingRow>,
+    pub lists: Vec<ListRow>,
+    pub list_items: Vec<ListItemRow>,
 }
 
 impl Outbox {
@@ -145,6 +172,8 @@ impl Outbox {
             + self.watched.len()
             + self.addons.len()
             + self.settings.len()
+            + self.lists.len()
+            + self.list_items.len()
     }
 
     pub fn is_empty(&self) -> bool {

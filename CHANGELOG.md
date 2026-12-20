@@ -103,6 +103,9 @@ release is published; each GitHub release also lists every commit.
 - A profile can have a PIN, set on your account's page at tutio.online (Settings › Profiles
   has the link). Choosing that profile then asks for it, and five wrong tries in a row pause
   it for a moment. It keeps the kids out of your profile on a shared TV; it isn't a password.
+- Lists of your own: make up to 25 per profile ("Weekend films", "For the kids") from the
+  Lists button on a title's page, and find them in the Library. They sync like the library
+  and travel in backups.
 - Kids profiles, also set on your account's page: they show only titles rated for children
   where you live (by TMDB's age ratings; a title without one stays hidden), can't change
   add-ons, profiles or the account, and leaving one asks the main profile's PIN.

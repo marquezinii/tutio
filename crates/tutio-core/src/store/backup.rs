@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, ProfileData, Progress, SeenMark,
-    Store, now, sane_date,
+    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, ListData, MergeCounts, ProfileData, Progress,
+    SeenMark, Store, now, sane_date,
 };
 use crate::error::Result;
 
@@ -58,6 +58,36 @@ impl Store {
             self.mark_seen(profile, &w)?;
             counts.watched += 1;
         }
+        // Lists join one of the same name, else a new one (while the profile has room).
+        for list in &data.lists {
+            let Ok(name) = crate::store::list_name(&list.name) else {
+                continue;
+            };
+            let found = self
+                .lists(profile)?
+                .into_iter()
+                .find(|l| crate::store::same_profile_name(&l.name, &name));
+            let uid = match found {
+                Some(l) => l.uid,
+                None => match self.create_list(profile, &name) {
+                    Ok(l) => l.uid,
+                    Err(crate::error::Error::Invalid(_)) => continue,
+                    Err(e) => return Err(e),
+                },
+            };
+            for item in &list.items {
+                let item = LibraryItem {
+                    added_at: sane_date(item.added_at),
+                    ..item.clone()
+                };
+                match self.add_to_list(profile, &uid, &item) {
+                    Ok(()) => counts.lists += 1,
+                    // Full: the rest of the file's titles wait for room.
+                    Err(crate::error::Error::Invalid(_)) => break,
+                    Err(e) => return Err(e),
+                }
+            }
+        }
         Ok(counts)
     }
 
@@ -75,6 +105,16 @@ impl Store {
                 library: self.library(p.id)?,
                 progress: self.all_progress(p.id)?,
                 watched: self.all_seen_marks(p.id)?,
+                lists: self
+                    .lists(p.id)?
+                    .into_iter()
+                    .map(|l| {
+                        Ok(ListData {
+                            items: self.list_items(p.id, &l.uid)?,
+                            name: l.name,
+                        })
+                    })
+                    .collect::<Result<_>>()?,
             });
         }
         let mut settings = BTreeMap::new();
@@ -279,6 +319,36 @@ mod tests {
 
     /// A backup carries no PIN (R-SET-3): PINs belong to the account and its web page, and a
     /// file people pass around would hand anyone the hash, which gives the PIN away in seconds.
+    #[test]
+    fn lists_travel_in_a_backup_and_merge_by_name() {
+        let s = Store::open_in_memory().unwrap();
+        let list = s.create_list(P, "Weekend").unwrap();
+        let item = LibraryItem {
+            meta_id: "tt1".into(),
+            meta_type: "movie".into(),
+            name: "One".into(),
+            poster: None,
+            added_at: 5,
+        };
+        s.add_to_list(P, &list.uid, &item).unwrap();
+        let backup = s.export().unwrap();
+        assert_eq!(backup.profiles[0].lists[0].name, "Weekend");
+        assert_eq!(
+            backup.profiles[0].lists[0].items,
+            std::slice::from_ref(&item)
+        );
+        // Restored on another device, twice: one list, one title.
+        let other = Store::open_in_memory().unwrap();
+        for _ in 0..2 {
+            other.merge_profile_data(P, &backup.profiles[0]).unwrap();
+        }
+        let lists = other.lists(P).unwrap();
+        assert_eq!((lists.len(), lists[0].items), (1, 1));
+        // A file from before lists reads as none.
+        let old: ProfileData = serde_json::from_str(r#"{"name":"Ana"}"#).unwrap();
+        assert!(old.lists.is_empty());
+    }
+
     #[test]
     fn a_backup_carries_no_pin_nor_kids_mark() {
         let s = Store::open_in_memory().unwrap();

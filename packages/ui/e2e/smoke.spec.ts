@@ -350,3 +350,20 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   // The language decides which country rates its titles: not the kid's to change.
   await expect(page.getByRole("combobox", { name: "Language", exact: true })).toBeDisabled();
 });
+
+// A profile's own lists: made from a title's page, then found in the library.
+test("a title goes into a new list and the library shows it", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  const title = (await page.locator("h1").first().textContent())?.trim() ?? "";
+  await page.getByRole("button", { name: "Lists", exact: true }).click();
+  await expect(page.getByText("No lists yet")).toBeVisible();
+  await page.getByRole("textbox", { name: "New list" }).fill("Weekend");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("checkbox", { name: "Weekend" })).toBeChecked();
+  await page.getByRole("link", { name: "Library" }).first().click();
+  await page.getByRole("group", { name: "Library and lists" }).getByRole("button", { name: "Weekend" }).click();
+  await expect(page.getByRole("heading", { name: "Weekend", level: 1 })).toBeVisible();
+  await expect(page.locator(".poster-grid a.card")).toHaveCount(1);
+  if (title) await expect(page.locator(".poster-grid")).toContainText(title);
+});

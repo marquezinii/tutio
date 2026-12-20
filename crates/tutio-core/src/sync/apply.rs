@@ -4,8 +4,8 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::{
-    ACCOUNT_PREFIX, AddonChanges, AddonRow, LibraryRow, ProfileRow, ProgressRow, SettingRow,
-    WatchedRow, misspelled_live, normal_spelling, normalised_addons,
+    ACCOUNT_PREFIX, AddonChanges, AddonRow, LibraryRow, ListItemRow, ListRow, ProfileRow,
+    ProgressRow, SettingRow, WatchedRow, misspelled_live, normal_spelling, normalised_addons,
 };
 use crate::error::Result;
 use crate::store::Store;
@@ -293,6 +293,134 @@ impl Store {
                         r.background,
                         r.position_secs,
                         r.duration_secs,
+                        r.updated_at
+                    ])?;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Apply pulled lists, like [`Self::apply_library`]. A list deleted elsewhere takes its
+    /// titles here too (the server marks them deleted as well, so they need no marker of
+    /// their own). Uids this app couldn't name a list with are skipped.
+    pub fn apply_lists(&self, rows: &[ListRow]) -> Result<usize> {
+        let mut n = 0;
+        for r in rows {
+            if !crate::store::is_list_uid(&r.uid) {
+                continue;
+            }
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            let local: Option<(i64, bool)> = self
+                .conn
+                .prepare_cached(
+                    "SELECT updated_at, dirty FROM lists WHERE profile_id = ?1 AND uid = ?2",
+                )?
+                .query_row(params![pid, r.uid], |q| Ok((q.get(0)?, q.get(1)?)))
+                .optional()?;
+            let stone = self.stone_at(pid, "list", &r.uid)?;
+            if r.deleted {
+                self.remember_deletion(pid, "list", &r.uid, r.updated_at, stone)?;
+            }
+            if !Self::is_news(local, stone, r.updated_at, r.deleted) {
+                continue;
+            }
+            if r.deleted {
+                self.conn
+                    .prepare_cached(
+                        "DELETE FROM list_items WHERE profile_id = ?1 AND list_uid = ?2",
+                    )?
+                    .execute(params![pid, r.uid])?;
+                n += self
+                    .conn
+                    .prepare_cached("DELETE FROM lists WHERE profile_id = ?1 AND uid = ?2")?
+                    .execute(params![pid, r.uid])?;
+            } else {
+                let name = crate::store::list_name(&r.name).unwrap_or_else(|_| "-".into());
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "INSERT INTO lists (profile_id, uid, name, position, updated_at, dirty)
+                         VALUES (?1, ?2, ?3, ?4, ?5, 0)
+                         ON CONFLICT(profile_id, uid) DO UPDATE SET
+                           name = excluded.name, position = excluded.position,
+                           updated_at = excluded.updated_at, dirty = 0
+                         WHERE NOT (lists.name IS excluded.name
+                           AND lists.position IS excluded.position
+                           AND lists.updated_at IS excluded.updated_at AND lists.dirty = 0)",
+                    )?
+                    .execute(params![pid, r.uid, name, r.position, r.updated_at])?;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Apply pulled list titles, like [`Self::apply_library`]. Titles of a list this device
+    /// deleted are not taken back.
+    pub fn apply_list_items(&self, rows: &[ListItemRow]) -> Result<usize> {
+        let mut n = 0;
+        for r in rows {
+            if !crate::store::is_list_uid(&r.list_uid) {
+                continue;
+            }
+            let Some(pid) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            let key = crate::store::item_key(&r.list_uid, &r.meta_id);
+            let local: Option<(i64, bool)> = self
+                .conn
+                .prepare_cached(
+                    "SELECT updated_at, dirty FROM list_items
+                     WHERE profile_id = ?1 AND list_uid = ?2 AND meta_id = ?3",
+                )?
+                .query_row(params![pid, r.list_uid, r.meta_id], |q| {
+                    Ok((q.get(0)?, q.get(1)?))
+                })
+                .optional()?;
+            let stone = self.stone_at(pid, "list_item", &key)?;
+            if r.deleted {
+                self.remember_deletion(pid, "list_item", &key, r.updated_at, stone)?;
+            }
+            if !Self::is_news(local, stone, r.updated_at, r.deleted) {
+                continue;
+            }
+            if r.deleted {
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "DELETE FROM list_items WHERE profile_id = ?1 AND list_uid = ?2 AND meta_id = ?3",
+                    )?
+                    .execute(params![pid, r.list_uid, r.meta_id])?;
+            } else {
+                if self.stone_at(pid, "list", &r.list_uid)?.is_some() {
+                    continue;
+                }
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "INSERT INTO list_items (profile_id, list_uid, meta_id, meta_type, name,
+                                                 poster, added_at, updated_at, dirty)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+                         ON CONFLICT(profile_id, list_uid, meta_id) DO UPDATE SET
+                           meta_type = excluded.meta_type, name = excluded.name,
+                           poster = excluded.poster, added_at = excluded.added_at,
+                           updated_at = excluded.updated_at, dirty = 0
+                         WHERE NOT (list_items.meta_type IS excluded.meta_type
+                           AND list_items.name IS excluded.name
+                           AND list_items.poster IS excluded.poster
+                           AND list_items.added_at IS excluded.added_at
+                           AND list_items.updated_at IS excluded.updated_at
+                           AND list_items.dirty = 0)",
+                    )?
+                    .execute(params![
+                        pid,
+                        r.list_uid,
+                        r.meta_id,
+                        r.meta_type,
+                        r.name,
+                        r.poster,
+                        r.added_at,
                         r.updated_at
                     ])?;
             }

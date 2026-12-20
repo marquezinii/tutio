@@ -39,6 +39,7 @@ const loadAddons = () =>
   ]));
 
 const library = new Map<string, LibraryItem>();
+let lists: { uid: string; name: string; position: number; items: Map<string, LibraryItem> }[] = [];
 const watched = new Set<string>();
 const settings = new Map<string, string>();
 let profiles: Profile[] = [
@@ -240,6 +241,35 @@ const handlers: Handlers = {
   },
   library_remove: ({ metaId }) => {
     library.delete(metaId);
+  },
+  // The backend's list rules, short (crates/tutio-core/src/store/lists.rs).
+  lists_list: () => lists.map((l) => ({ uid: l.uid, name: l.name, position: l.position, items: l.items.size })),
+  list_create: ({ name }) => {
+    const clean = name.trim().slice(0, 40);
+    if (!clean) throw new Error("list_name_empty");
+    if (lists.length >= 25) throw new Error("list_limit");
+    const l = { uid: `l${Date.now()}${lists.length}`, name: clean, position: lists.length, items: new Map<string, LibraryItem>() };
+    lists.push(l);
+    return { uid: l.uid, name: l.name, position: l.position, items: 0 };
+  },
+  list_rename: ({ uid, name }) => {
+    const l = lists.find((x) => x.uid === uid);
+    if (!l) throw new Error("list_not_found");
+    if (!name.trim()) throw new Error("list_name_empty");
+    l.name = name.trim().slice(0, 40);
+  },
+  list_delete: ({ uid }) => {
+    lists = lists.filter((x) => x.uid !== uid);
+  },
+  list_items: ({ uid }) => [...(lists.find((x) => x.uid === uid)?.items.values() ?? [])].reverse(),
+  lists_with: ({ metaId }) => lists.filter((l) => l.items.has(metaId)).map((l) => l.uid),
+  list_add: ({ uid, metaId, metaType, name, poster }) => {
+    const l = lists.find((x) => x.uid === uid);
+    if (!l) throw new Error("list_not_found");
+    l.items.set(metaId, { metaId, metaType, name, poster, addedAt: Date.now() });
+  },
+  list_remove: ({ uid, metaId }) => {
+    lists.find((x) => x.uid === uid)?.items.delete(metaId);
   },
   watched_for: ({ metaId }) => [...watched].filter((w) => w === metaId || w.startsWith(`${metaId}:`)),
   watched_set: ({ items, seen }) => {
