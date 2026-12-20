@@ -7,9 +7,8 @@ use super::{
     Store, now, sane_date,
 };
 use crate::error::Result;
-impl Store {
-    // ---- import / export ----------------------------------------------------
 
+impl Store {
     /// Merge someone's data into `profile`. Existing positions only move forward in time:
     /// an imported progress row wins only when it is newer than the local one.
     pub fn merge_profile_data(&self, profile: i64, data: &ProfileData) -> Result<MergeCounts> {
@@ -62,13 +61,16 @@ impl Store {
         Ok(counts)
     }
 
+    /// Everything on this device a backup carries: the profiles with their data, the add-ons
+    /// and the settings that mean something on another device. Sources never go in
+    /// (`all_progress` leaves them out), nor the sign-in.
     pub fn export(&self) -> Result<Backup> {
         let mut profiles = Vec::new();
         for p in self.profiles()? {
             profiles.push(ProfileData {
-                name: p.name.clone(),
-                color: Some(p.color.clone()),
-                avatar: p.avatar.clone(),
+                name: p.name,
+                color: Some(p.color),
+                avatar: p.avatar,
                 position: Some(p.position),
                 library: self.library(p.id)?,
                 progress: self.all_progress(p.id)?,

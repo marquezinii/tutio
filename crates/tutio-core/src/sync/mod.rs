@@ -25,35 +25,26 @@ pub use wire::{
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-#[cfg(test)]
-use rusqlite::OptionalExtension;
-
 pub(crate) use crate::clock::now;
 use crate::error::{Error, Result};
 use crate::keys;
 use crate::store::Store;
+
 /// How long deletion markers are kept, here and on the server.
 const TOMBSTONE_DAYS: i64 = 180;
 
+#[cfg(test)]
 impl Store {
-    #[cfg(test)]
-    fn uid_of(&self, profile_id: i64) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT uid FROM profiles WHERE id = ?1",
-                [profile_id],
-                |r| r.get(0),
-            )
-            .optional()?)
-    }
-
-    #[cfg(test)]
+    /// The uid of a profile this device has.
     pub(crate) fn uid_for_test(&self, id: i64) -> String {
-        self.uid_of(id).unwrap().unwrap()
+        self.conn
+            .query_row("SELECT uid FROM profiles WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap()
     }
 }
 
+/// The synced tables, in the order a pull reads them and [`Store::apply_pull`] takes their
+/// cursors.
 const TABLES: [&str; 6] = [
     "profiles", "addons", "library", "progress", "watched", "settings",
 ];
@@ -85,8 +76,22 @@ fn normal_spelling(url: &str) -> String {
     crate::addon::normalize_transport_url(url).unwrap_or_else(|_| url.to_owned())
 }
 
-/// Live rows synced under another spelling than this app's: retired on the server, or
-/// removing the add-on here would leave them live there for new devices to install again.
+/// The pulled row that `row` (one of `normalised_addons(pulled)`) was, under the spelling
+/// the account holds it by.
+fn as_synced(pulled: &[AddonRow], row: &AddonRow) -> AddonRow {
+    pulled
+        .iter()
+        .find(|p| {
+            (p.updated_at, p.deleted) == (row.updated_at, row.deleted)
+                && normal_spelling(&p.transport_url) == row.transport_url
+        })
+        .unwrap_or(row)
+        .clone()
+}
+
+/// Live rows synced under another spelling than this app's: retired on the server once the
+/// add-on is installed here (`Store::retire_spelling`), or removing the add-on here would
+/// leave them live there for new devices to install again.
 fn misspelled_live(rows: &[AddonRow]) -> impl Iterator<Item = &str> {
     rows.iter()
         .filter(|r| !r.deleted && normal_spelling(&r.transport_url) != r.transport_url)
@@ -129,9 +134,10 @@ impl Store {
         } else if first_sync {
             self.merge_same_name_profiles(&rows.profiles)?;
         }
-        let addons = normalised_addons(&rows.addons);
-        let changes = self.apply_addons(&addons)?;
-        self.track_pending_addons(user_id, &addons, &changes.install)?;
+        // As the account holds them: a row under another spelling is retired once its add-on
+        // is installed here, which only its own address can tell.
+        let changes = self.apply_addons(&rows.addons)?;
+        self.track_pending_addons(user_id, &rows.addons, &changes.install)?;
         pulled += self.apply_library(&rows.library)?;
         pulled += self.apply_progress(&rows.progress)?;
         pulled += self.apply_watched(&rows.watched)?;
@@ -162,6 +168,7 @@ impl Store {
         Ok(())
     }
 
+    /// Add-ons the account has that this device still has to install.
     pub fn pending_addons(&self, user: &str) -> Result<Vec<AddonRow>> {
         Ok(self
             .setting(&pending_key(user))?
@@ -216,13 +223,16 @@ impl Store {
 
     /// An add-on from the cloud was installed here (or can't be: it was removed meanwhile).
     pub fn drop_pending_addon(&self, user: &str, url: &str) -> Result<()> {
+        let url = normal_spelling(url);
         let mut rows = self.pending_addons(user)?;
-        rows.retain(|r| r.transport_url != url);
+        rows.retain(|r| normal_spelling(&r.transport_url) != url);
         self.set_pending_addons(user, &rows)
     }
 
     /// Fold a pull's add-on rows into the pending list: new installs join it, rows deleted
-    /// or already installed here leave it. Rows come oldest first, so the last one wins.
+    /// or already installed here leave it. The newest row of an address decides (see
+    /// `normalised_addons`), and it waits under the spelling the account holds it by, so that
+    /// spelling can be retired once the add-on is here (`adopt_synced_addon`).
     fn track_pending_addons(
         &self,
         user: &str,
@@ -230,10 +240,10 @@ impl Store {
         install: &[String],
     ) -> Result<()> {
         let mut rows = self.pending_addons(user)?;
-        for r in pulled {
-            rows.retain(|p| p.transport_url != r.transport_url);
+        for r in &normalised_addons(pulled) {
+            rows.retain(|p| normal_spelling(&p.transport_url) != r.transport_url);
             if !r.deleted && install.contains(&r.transport_url) {
-                rows.push(r.clone());
+                rows.push(as_synced(pulled, r));
             }
         }
         let installed: Vec<String> = {
@@ -241,7 +251,7 @@ impl Store {
             stmt.query_map([], |q| q.get(0))?
                 .collect::<rusqlite::Result<_>>()?
         };
-        rows.retain(|r| !installed.contains(&r.transport_url));
+        rows.retain(|r| !installed.contains(&normal_spelling(&r.transport_url)));
         self.set_pending_addons(user, &rows)
     }
 }
@@ -351,8 +361,9 @@ pub async fn sync_once(
     // left, and the table stayed full for good.
     macro_rules! push {
         ($field:ident, $table:literal) => {
-            let (gone, live): (Vec<_>, Vec<_>) =
-                out.$field.iter().cloned().partition(|r| r.deleted);
+            let (gone, live): (Vec<_>, Vec<_>) = std::mem::take(&mut out.$field)
+                .into_iter()
+                .partition(|r| r.deleted);
             for rows in [gone, live] {
                 match cloud.push(http, session, $table, &rows).await {
                     Ok(()) => done.$field.extend(rows),
@@ -380,7 +391,7 @@ pub async fn sync_once(
     push!(watched, "watched");
     // Settings are never deleted, only changed.
     match cloud.push(http, session, "settings", &out.settings).await {
-        Ok(()) => done.settings = out.settings.clone(),
+        Ok(()) => done.settings = out.settings,
         Err(e) => {
             failure.get_or_insert(e);
         }
@@ -404,6 +415,8 @@ pub async fn sync_once(
 mod tests {
     use super::*;
     use crate::store::{Progress, SEEDED_PROFILE};
+
+    /// A position in an episode of "tt1", with a source that must never leave the device.
     pub(super) fn progress(video: &str, pos: f64, at: i64) -> Progress {
         Progress {
             video_id: video.into(),
@@ -509,6 +522,177 @@ mod tests {
         st.drop_pending_addon("u", &left[0].transport_url).unwrap();
         assert!(st.pending_addons("u").unwrap().is_empty());
         assert!(st.setting("sync.pending_addons.u").unwrap().is_none());
+    }
+
+    const SPELT: &str = "https://x.example/manifest.json/";
+    const NORMAL: &str = "https://x.example/manifest.json";
+
+    /// A pull bringing the add-on as another app spells its address.
+    fn pull_of(rows: Vec<AddonRow>) -> Outbox {
+        Outbox {
+            addons: rows,
+            ..Default::default()
+        }
+    }
+
+    fn addon_row(url: &str, at: i64, deleted: bool) -> AddonRow {
+        AddonRow {
+            transport_url: url.into(),
+            position: 0,
+            enabled: true,
+            updated_at: at,
+            deleted,
+        }
+    }
+
+    /// What the shell does with an add-on waiting to be installed, once its manifest is here.
+    fn install_pending(st: &Store) {
+        for row in st.pending_addons("u").unwrap() {
+            let addon: crate::Addon = serde_json::from_value(serde_json::json!({
+                "transportUrl": normal_spelling(&row.transport_url),
+                "manifest": { "id": "x", "version": "1.0.0", "name": "X", "resources": [], "types": [] }
+            }))
+            .unwrap();
+            st.upsert_addon(&addon).unwrap();
+            st.adopt_synced_addon(&row).unwrap();
+            st.drop_pending_addon("u", &row.transport_url).unwrap();
+        }
+    }
+
+    fn installed(st: &Store) -> Vec<String> {
+        let urls = st.addons().unwrap().into_iter().map(|a| a.transport_url);
+        urls.filter(|u| u.contains("x.example")).collect()
+    }
+
+    /// The account holds an add-on under another spelling (`…/manifest.json/`, written by
+    /// another app). Its row is retired only once the add-on is installed here: sent before
+    /// (the add-on's server may be down for days), the deletion would reach the other devices
+    /// with nothing to put in its place, and they would drop the add-on.
+    #[test]
+    fn a_row_under_another_spelling_is_not_retired_before_its_addon_is_installed() {
+        let st = Store::open_in_memory().unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        st.apply_pull(
+            "u",
+            &pull_of(vec![addon_row(SPELT, 5, false)]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(st.pending_addons("u").unwrap().len(), 1);
+        assert!(st.outbox().unwrap().addons.is_empty());
+    }
+
+    /// Once installed, the add-on goes to the account under this app's spelling and the other
+    /// row is retired, the add-on dated after the retirement: both normalise to one address,
+    /// so read back (pulls overlap) the retired row would otherwise remove the add-on.
+    #[test]
+    fn an_installed_addon_replaces_the_row_under_another_spelling_and_survives_the_echo() {
+        let st = Store::open_in_memory().unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        st.apply_pull(
+            "u",
+            &pull_of(vec![addon_row(SPELT, 5, false)]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        install_pending(&st);
+        assert_eq!(installed(&st), [NORMAL]);
+
+        let out = st.outbox().unwrap();
+        let sent: Vec<(&str, bool)> = out
+            .addons
+            .iter()
+            .map(|r| (r.transport_url.as_str(), r.deleted))
+            .collect();
+        assert_eq!(sent, [(NORMAL, false), (SPELT, true)]);
+        assert!(out.addons[0].updated_at > out.addons[1].updated_at);
+
+        // The account answers with what was sent.
+        st.mark_pushed(&out).unwrap();
+        st.apply_pull(
+            "u",
+            &pull_of(out.addons.clone()),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        // And the retired row alone, as a pull that missed the other would bring it.
+        st.apply_pull(
+            "u",
+            &pull_of(vec![out.addons[1].clone()]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(installed(&st), [NORMAL]);
+        assert!(st.outbox().unwrap().addons.is_empty());
+        assert!(st.pending_addons("u").unwrap().is_empty());
+    }
+
+    /// The same when the add-on was already here: the row under the other spelling is retired
+    /// at once, and the add-on outlives it.
+    #[test]
+    fn a_row_under_another_spelling_of_an_installed_addon_is_retired_at_once() {
+        let st = Store::open_in_memory().unwrap();
+        st.apply_pull(
+            "u",
+            &pull_of(vec![addon_row(NORMAL, 5, false)]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        install_pending(&st);
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+
+        st.apply_pull(
+            "u",
+            &pull_of(vec![addon_row(SPELT, 7, false)]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        let out = st.outbox().unwrap();
+        let sent: Vec<(&str, bool)> = out
+            .addons
+            .iter()
+            .map(|r| (r.transport_url.as_str(), r.deleted))
+            .collect();
+        assert_eq!(sent, [(NORMAL, false), (SPELT, true)]);
+        assert!(out.addons[0].updated_at > out.addons[1].updated_at);
+        st.mark_pushed(&out).unwrap();
+        st.apply_pull(
+            "u",
+            &pull_of(vec![out.addons[1].clone()]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(installed(&st), [NORMAL]);
+    }
+
+    /// A removal on another device takes the add-on out of the waiting list under whatever
+    /// spelling either row has.
+    #[test]
+    fn a_removal_clears_a_pending_addon_across_spellings() {
+        let st = Store::open_in_memory().unwrap();
+        st.apply_pull(
+            "u",
+            &pull_of(vec![addon_row(SPELT, 5, false)]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(st.pending_addons("u").unwrap().len(), 1);
+        st.apply_pull(
+            "u",
+            &pull_of(vec![addon_row(NORMAL, 6, true)]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        assert!(st.pending_addons("u").unwrap().is_empty());
     }
 
     #[test]

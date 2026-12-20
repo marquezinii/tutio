@@ -40,7 +40,9 @@ play ─► gather (every addon at once) ─► rank ─► player tries links i
   `crates/tutio-shell/src/sources_cache.rs`: the gathering cache.
 - `crates/tutio-core/src/store/cache.rs`: the history (`source_stats` per add-on and kind of source,
   `link_stats` per source, both faded with time).
-- `packages/ui/src/routes/player/+page.svelte`: the attempts, timeouts and reports.
+- `packages/ui/src/routes/player/+page.svelte`: the attempts, timeouts and reports;
+  `packages/ui/src/lib/player/attempt.ts`: when a source that showed its picture can be credited
+  to its add-on (`pastClip`, `isPlaylist`).
 
 ## What the 2026-12-19 round changed
 

@@ -5,13 +5,12 @@ use rusqlite::{OptionalExtension, params};
 use super::{
     MAX_PROFILES, PER_PROFILE_TABLES, PROFILE_ORDER, Profile, ProfileData, Store, now, profile_name,
 };
+use crate::error::{Error, Result};
 
 /// The highest place in the profile list a backup can restore (places are only an order).
-pub const MAX_POSITION: i64 = 1000;
-use crate::error::{Error, Result};
-impl Store {
-    // ---- profiles -----------------------------------------------------------
+const MAX_POSITION: i64 = 1000;
 
+impl Store {
     pub fn profiles(&self) -> Result<Vec<Profile>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id, uid, name, color, position, avatar, pin IS NOT NULL FROM profiles
@@ -31,6 +30,8 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Add a profile at the end of the list. Refused with a code the interface translates:
+    /// `profile_name_empty`, or `profile_limit` at [`MAX_PROFILES`] (R-PROF-1).
     pub fn create_profile(&self, name: &str, color: &str, avatar: Option<&str>) -> Result<Profile> {
         let name = profile_name(name)?;
         if self.profiles()?.len() >= MAX_PROFILES {
@@ -141,6 +142,13 @@ impl Store {
         if let Some(p) = profiles.iter().find(|p| p.id == id) {
             self.tombstone(0, "profile", &p.uid)?;
         }
+        self.erase_profile(id)
+    }
+
+    /// Remove a profile's row and everything kept under it (library, progress, seen marks and
+    /// their deletion markers). Checks no rule and records no deletion: the caller did both, is
+    /// applying a deletion the account already has, or merged the profile into another one.
+    pub(crate) fn erase_profile(&self, id: i64) -> Result<()> {
         for table in PER_PROFILE_TABLES.iter().chain(&["tombstones"]) {
             self.conn
                 .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;
@@ -209,6 +217,43 @@ mod tests {
                     .all(|p| (0..=MAX_POSITION + MAX_PROFILES as i64).contains(&p.position))
             );
         }
+    }
+
+    /// Deleting a profile takes its library, positions, seen marks and deletion markers with
+    /// it, and leaves one marker for the profile itself (kept under profile 0, like add-ons').
+    #[test]
+    fn deleting_a_profile_leaves_only_its_own_deletion_marker() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", "#000", None).unwrap();
+        s.add_to_library(kid.id, "tt1", "movie", "One", None)
+            .unwrap();
+        s.add_to_library(kid.id, "tt2", "movie", "Two", None)
+            .unwrap();
+        s.remove_from_library(kid.id, "tt2").unwrap();
+        // Finished: it gets a seen mark too.
+        s.save_progress(kid.id, &crate::store::tests::progress("tt3", "tt3", 95.0))
+            .unwrap();
+        s.delete_profile(kid.id).unwrap();
+        for table in ["library", "progress", "watched", "tombstones"] {
+            let left: i64 = s
+                .conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE profile_id = ?1"),
+                    [kid.id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(left, 0, "{table}");
+        }
+        let markers: Vec<(i64, String, String)> = s
+            .conn
+            .prepare("SELECT profile_id, kind, item_key FROM tombstones")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(markers, [(0, "profile".to_string(), kid.uid)]);
     }
 
     #[test]

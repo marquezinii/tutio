@@ -19,6 +19,28 @@ use tutio_core::Store;
 use tutio_core::store::{Progress, SeenMark};
 use tutio_core::sync::{Cloud, Session, SignUp, sync_once};
 
+/// The backend under test, or `None` (after saying so) when the run isn't set up for one.
+fn live() -> Option<Cloud> {
+    match (
+        std::env::var("TUTIO_LIVE_URL"),
+        std::env::var("TUTIO_LIVE_KEY"),
+    ) {
+        (Ok(url), Ok(key)) => Some(Cloud { url, anon_key: key }),
+        _ => {
+            eprintln!("TUTIO_LIVE_URL / TUTIO_LIVE_KEY not set: skipping");
+            None
+        }
+    }
+}
+
+/// Something no other run used, for throwaway addresses.
+fn nonce() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
 fn mail_url() -> String {
     std::env::var("TUTIO_LIVE_MAIL").unwrap_or_else(|_| "http://127.0.0.1:54324".into())
 }
@@ -122,19 +144,9 @@ async fn new_account(
 #[tokio::test]
 #[ignore = "talks to a live backend"]
 async fn signing_up_never_tells_whether_an_address_is_taken() {
-    let (Ok(url), Ok(key)) = (
-        std::env::var("TUTIO_LIVE_URL"),
-        std::env::var("TUTIO_LIVE_KEY"),
-    ) else {
-        eprintln!("TUTIO_LIVE_URL / TUTIO_LIVE_KEY not set: skipping");
-        return;
-    };
-    let cloud = Cloud { url, anon_key: key };
+    let Some(cloud) = live() else { return };
     let http = reqwest::Client::new();
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nonce = nonce();
     let email = format!("tutio-taken-{nonce:x}@example.com");
     let password = format!("pw-{nonce:x}-Live");
     // Two new addresses below: one turn for the whole test.
@@ -267,19 +279,9 @@ async fn signing_up_never_tells_whether_an_address_is_taken() {
 #[tokio::test]
 #[ignore = "talks to a live backend"]
 async fn account_and_sync_round_trip() {
-    let (Ok(url), Ok(key)) = (
-        std::env::var("TUTIO_LIVE_URL"),
-        std::env::var("TUTIO_LIVE_KEY"),
-    ) else {
-        eprintln!("TUTIO_LIVE_URL / TUTIO_LIVE_KEY not set: skipping");
-        return;
-    };
-    let cloud = Cloud { url, anon_key: key };
+    let Some(cloud) = live() else { return };
     let http = reqwest::Client::new();
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nonce = nonce();
     let email = format!("tutio-live-{nonce:x}@example.com");
     let password = format!("pw-{nonce:x}-Live");
 
@@ -355,19 +357,9 @@ async fn account_and_sync_round_trip() {
 #[tokio::test]
 #[ignore = "talks to a live backend"]
 async fn paging_misses_nothing_while_another_device_writes() {
-    let (Ok(url), Ok(key)) = (
-        std::env::var("TUTIO_LIVE_URL"),
-        std::env::var("TUTIO_LIVE_KEY"),
-    ) else {
-        eprintln!("TUTIO_LIVE_URL / TUTIO_LIVE_KEY not set: skipping");
-        return;
-    };
-    let cloud = Cloud { url, anon_key: key };
+    let Some(cloud) = live() else { return };
     let http = reqwest::Client::new();
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nonce = nonce();
     let email = format!("tutio-paging-{nonce:x}@example.com");
     let password = format!("pw-{nonce:x}-Live");
     const ROWS: usize = 3_000;
@@ -442,24 +434,31 @@ async fn paging_misses_nothing_while_another_device_writes() {
     result
 }
 
-fn live() -> Option<Cloud> {
-    match (
-        std::env::var("TUTIO_LIVE_URL"),
-        std::env::var("TUTIO_LIVE_KEY"),
-    ) {
-        (Ok(url), Ok(key)) => Some(Cloud { url, anon_key: key }),
-        _ => {
-            eprintln!("TUTIO_LIVE_URL / TUTIO_LIVE_KEY not set: skipping");
-            None
-        }
-    }
+/// One upsert of `rows` into `table`, the way the app pushes a batch.
+async fn upsert(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    table: &str,
+    rows: &[Value],
+) -> reqwest::Response {
+    http.post(format!("{}/rest/v1/{table}", cloud.url))
+        .header("apikey", &cloud.anon_key)
+        .bearer_auth(&session.access_token)
+        .header("Prefer", "resolution=merge-duplicates,return=minimal")
+        .json(rows)
+        .send()
+        .await
+        .expect("push")
 }
 
-fn nonce() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos()
+/// `Ok` when the server took the rows, what it answered when it refused them.
+async fn taken(res: reqwest::Response) -> Result<(), String> {
+    if res.status().is_success() {
+        Ok(())
+    } else {
+        Err(res.text().await.unwrap_or_default())
+    }
 }
 
 /// Rows of `table` the server still holds as live for one profile of this account.
@@ -585,21 +584,9 @@ async fn push_library(
         })
         .collect();
     let t = Instant::now();
-    let res = http
-        .post(format!("{}/rest/v1/library", cloud.url))
-        .header("apikey", &cloud.anon_key)
-        .bearer_auth(&session.access_token)
-        .header("Prefer", "resolution=merge-duplicates,return=minimal")
-        .json(&rows)
-        .send()
-        .await
-        .expect("push");
+    let res = upsert(http, cloud, session, "library", &rows).await;
     let took = t.elapsed();
-    if res.status().is_success() {
-        Ok(took)
-    } else {
-        Err(res.text().await.unwrap_or_default())
-    }
+    taken(res).await.map(|()| took)
 }
 
 /// The row limit is checked once per pushed batch: checked per row, every row of a 500-row
@@ -738,20 +725,7 @@ async fn push_profiles(
             })
         })
         .collect();
-    let res = http
-        .post(format!("{}/rest/v1/profiles", cloud.url))
-        .header("apikey", &cloud.anon_key)
-        .bearer_auth(&session.access_token)
-        .header("Prefer", "resolution=merge-duplicates,return=minimal")
-        .json(&rows)
-        .send()
-        .await
-        .expect("push");
-    if res.status().is_success() {
-        Ok(())
-    } else {
-        Err(res.text().await.unwrap_or_default())
-    }
+    taken(upsert(http, cloud, session, "profiles", &rows).await).await
 }
 
 async fn live_profiles(http: &reqwest::Client, cloud: &Cloud, session: &Session) -> usize {
@@ -859,20 +833,7 @@ async fn push_padded_library(
             })
         })
         .collect();
-    let res = http
-        .post(format!("{}/rest/v1/library", cloud.url))
-        .header("apikey", &cloud.anon_key)
-        .bearer_auth(&session.access_token)
-        .header("Prefer", "resolution=merge-duplicates,return=minimal")
-        .json(&rows)
-        .send()
-        .await
-        .expect("push");
-    if res.status().is_success() {
-        Ok(())
-    } else {
-        Err(res.text().await.unwrap_or_default())
-    }
+    taken(upsert(http, cloud, session, "library", &rows).await).await
 }
 
 /// One account can't take a big share of the database: rows count by size too (8 MB of
@@ -914,15 +875,7 @@ async fn an_account_has_a_byte_budget_and_deletions_keep_only_their_key() {
             })
             .collect();
         for chunk in deleted.chunks(500) {
-            let res = http
-                .post(format!("{}/rest/v1/library", cloud.url))
-                .header("apikey", &cloud.anon_key)
-                .bearer_auth(&session.access_token)
-                .header("Prefer", "resolution=merge-duplicates,return=minimal")
-                .json(chunk)
-                .send()
-                .await
-                .expect("push");
+            let res = upsert(&http, &cloud, &session, "library", chunk).await;
             assert!(res.status().is_success(), "deleting at the limit");
         }
         let marker: Vec<Value> = http
@@ -992,6 +945,145 @@ async fn a_burst_of_sign_ups_cannot_outrun_the_throttle() {
         .filter(|ok| *ok)
         .count();
     assert_eq!(allowed, 3, "3 new addresses an hour per connection");
+}
+
+/// The account's add-on rows as the server holds them: (address, deleted), by address.
+async fn addon_rows(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+) -> Vec<(String, bool)> {
+    let rows: Vec<Value> = http
+        .get(format!(
+            "{}/rest/v1/addons?select=transport_url,deleted&order=transport_url",
+            cloud.url
+        ))
+        .header("apikey", &cloud.anon_key)
+        .bearer_auth(&session.access_token)
+        .send()
+        .await
+        .expect("rest")
+        .json()
+        .await
+        .expect("rest json");
+    rows.iter()
+        .map(|r| {
+            (
+                r["transport_url"].as_str().unwrap().to_owned(),
+                r["deleted"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// One sync, then what the app does with the add-ons it leaves to install (the manifest is
+/// made up here: no add-on server is asked).
+async fn sync_and_install(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    store: &Mutex<Store>,
+) {
+    let outcome = sync_once(http, cloud, session, store).await.expect("sync");
+    assert!(outcome.push_error.is_none(), "{:?}", outcome.push_error);
+    let st = store.lock().unwrap();
+    for row in &outcome.install {
+        let addon: tutio_core::Addon = serde_json::from_value(serde_json::json!({
+            "transportUrl": tutio_core::addon::normalize_transport_url(&row.transport_url).unwrap(),
+            "manifest": { "id": "live.x", "version": "1.0.0", "name": "X", "resources": [], "types": [] }
+        }))
+        .unwrap();
+        st.upsert_addon(&addon).unwrap();
+        st.adopt_synced_addon(row).unwrap();
+        st.drop_pending_addon(&session.user_id, &row.transport_url)
+            .unwrap();
+    }
+}
+
+fn installed(store: &Mutex<Store>, url: &str) -> bool {
+    let addons = store.lock().unwrap().addons().unwrap();
+    addons.iter().any(|a| a.transport_url == url)
+}
+
+/// Another app wrote an add-on under its own spelling of the address (`…/manifest.json/`).
+/// A device installs it under this app's spelling, then retires the other row and sends its
+/// own, dated after it. The retired row comes back in the next pulls (they overlap): it must
+/// not take the add-on away, here or on a device that joins later.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn an_addon_under_another_spelling_ends_as_one_live_row_everywhere() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-spelling-{n:x}@example.com");
+    let password = format!("pw-{n:x}-Live");
+    let session = new_account(&cloud, &http, &email, &password).await;
+    let spelt = format!("https://addon-{n:x}.example/manifest.json/");
+    let normal = spelt.trim_end_matches('/').to_owned();
+
+    let result = async {
+        taken(
+            upsert(
+                &http,
+                &cloud,
+                &session,
+                "addons",
+                &[serde_json::json!({
+                    "transport_url": spelt, "position": 0, "enabled": true,
+                    "updated_at": 5, "deleted": false
+                })],
+            )
+            .await,
+        )
+        .await
+        .expect("the other app's row");
+
+        // Device A installs it, and its next sync sends the add-on and retires the old row.
+        let a = Mutex::new(Store::open_in_memory().unwrap());
+        sync_and_install(&http, &cloud, &session, &a).await;
+        assert!(installed(&a, &normal));
+        assert_eq!(
+            addon_rows(&http, &cloud, &session).await,
+            [(spelt.clone(), false)],
+            "nothing is retired before the add-on is installed"
+        );
+        sync_and_install(&http, &cloud, &session, &a).await;
+        assert_eq!(
+            addon_rows(&http, &cloud, &session).await,
+            [(normal.clone(), false), (spelt.clone(), true)]
+        );
+
+        // The rows it sent come back in its next pulls: the add-on stays.
+        for _ in 0..2 {
+            sync_and_install(&http, &cloud, &session, &a).await;
+            assert!(installed(&a, &normal));
+        }
+
+        // A device that joins now installs it once, and changes nothing on the server.
+        let b = Mutex::new(Store::open_in_memory().unwrap());
+        let session_b = cloud
+            .sign_in(&http, &email, &password)
+            .await
+            .expect("sign in");
+        sync_and_install(&http, &cloud, &session_b, &b).await;
+        sync_and_install(&http, &cloud, &session_b, &b).await;
+        assert!(installed(&b, &normal));
+        assert_eq!(
+            b.lock().unwrap().addons().unwrap().len(),
+            a.lock().unwrap().addons().unwrap().len()
+        );
+        assert_eq!(
+            addon_rows(&http, &cloud, &session).await,
+            [(normal.clone(), false), (spelt.clone(), true)]
+        );
+    }
+    .await;
+
+    cloud
+        .delete_account(&http, &session)
+        .await
+        .expect("delete account");
+    result
 }
 
 /// What the account's web page does to a profile: changes only the columns given (`pin`,

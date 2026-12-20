@@ -37,7 +37,7 @@ Without an account, the device is the household: the same entities, nothing leav
 | Entity | Identified by | Notes |
 |---|---|---|
 | Profile | `uid` everywhere it travels (sync, the main profile setting); a local `id` on each device | The local id differs between devices: it may key only what never leaves the device (the active profile, `subs.choice.<id>`). Backups carry neither: they match profiles by name (`same_profile_name`) |
-| Add-on | Its address, normalized to `…/manifest.json` (`addon::normalize_transport_url`) | Another address with the same `manifest.id` is the same add-on reconfigured: it replaces the old copy (R-ADD-8) |
+| Add-on | Its address, normalized to `…/manifest.json` (`addon::normalize_transport_url`) | Another address with the same `manifest.id` is the same add-on reconfigured: it replaces the old copy (R-ADD-8). A row the account holds under another spelling of the address (`…/manifest.json/`, written by another app) is the same add-on: once it is installed here, that row is retired and the add-on sent under this app's spelling, dated after it (R-SYNC-11) |
 | Title, episode, movie | The add-on's id, opaque (ADR 0006) | A series' episode is `<title id>:<season>:<episode>` for most add-ons; reading the numbers is a guess per format, never stored |
 | Library entry | (profile, title id) | |
 | Progress | (profile, video id) | The title id rides along to group by title |

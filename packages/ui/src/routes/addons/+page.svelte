@@ -1,6 +1,7 @@
 <script lang="ts">
   import { errorText, t } from "$lib/i18n/index.svelte";
   import { api } from "$lib/api";
+  import { CINEMETA } from "$lib/catalogs";
   import Icon from "$lib/components/Icon.svelte";
   import type { Addon, AddonsAccess } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
@@ -63,7 +64,7 @@
 
   // Free add-ons with no pirated content: catalogs, subtitles, public-domain films.
   const RECOMMENDED: { url: string; name: string; text: MessageKey }[] = [
-    { url: "https://v3-cinemeta.strem.io/manifest.json", name: "Cinemeta", text: "addons.recCinemeta" },
+    { url: CINEMETA, name: "Cinemeta", text: "addons.recCinemeta" },
     { url: "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", name: "Streaming Catalogs", text: "addons.recStreaming" },
     { url: "https://opensubtitles-v3.strem.io/manifest.json", name: "OpenSubtitles", text: "addons.recSubtitles" },
     { url: "https://caching.stremio.net/publicdomainmovies.now.sh/manifest.json", name: "Public Domain Movies", text: "addons.recPublicDomain" },

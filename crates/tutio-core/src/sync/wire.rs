@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::now;
+pub use crate::keys::ACCOUNT_PREFIX;
+
 /// Where the sync backend lives (the project URL and its public "anon"/publishable key).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -25,11 +27,14 @@ pub struct Session {
 }
 
 impl Session {
+    /// True from two minutes before the access token expires.
     pub fn needs_refresh(&self) -> bool {
         self.expires_at - now() < 120
     }
 }
 
+/// What one sync moved: pulled rows that changed something here (add-on rows aren't counted)
+/// and rows sent to the account.
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncReport {
@@ -37,8 +42,8 @@ pub struct SyncReport {
     pub pushed: usize,
 }
 
-/// What the desktop shell must do with add-ons after a pull (installing needs the network
-/// and the add-on client, which live outside the store).
+/// What the shell must do with add-ons after a pull (installing needs the network and the
+/// add-on client, which live outside the store).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AddonChanges {
     pub install: Vec<String>,
@@ -110,8 +115,6 @@ pub struct AddonRow {
     pub deleted: bool,
 }
 
-pub use crate::keys::ACCOUNT_PREFIX;
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SettingRow {
     pub key: String,
@@ -119,7 +122,8 @@ pub struct SettingRow {
     pub updated_at: i64,
 }
 
-/// Everything waiting to be pushed.
+/// One list of rows per synced table: everything waiting to be pushed, or what one pull
+/// brought.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Outbox {
     pub profiles: Vec<ProfileRow>,

@@ -5,7 +5,6 @@ use tutio_core::{Addon, Store};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
-// ---- addons -----------------------------------------------------------------
 
 #[tauri::command]
 pub async fn addons_list(state: Shared<'_>) -> CmdResult<Vec<Addon>> {
@@ -64,54 +63,6 @@ pub(crate) fn retire_older_copies(st: &mut Store, addon: &Addon) -> tutio_core::
         st.reorder_addons(&order)?;
     }
     Ok(true)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn addon(id: &str, url: &str) -> Addon {
-        Addon {
-            transport_url: url.into(),
-            manifest: serde_json::from_value(serde_json::json!({"id": id, "name": id})).unwrap(),
-            enabled: true,
-        }
-    }
-
-    #[test]
-    fn a_reconfigured_addon_replaces_the_old_address_in_place() {
-        let mut st = Store::open_in_memory().unwrap();
-        for a in [
-            addon("cinemeta", "https://c/manifest.json"),
-            addon("torrentio", "https://t/old/manifest.json"),
-            addon("subs", "https://s/manifest.json"),
-        ] {
-            st.upsert_addon(&a).unwrap();
-        }
-        let new = addon("torrentio", "https://t/new/manifest.json");
-        st.upsert_addon(&new).unwrap();
-        assert!(retire_older_copies(&mut st, &new).unwrap());
-        let urls: Vec<_> = st
-            .addons()
-            .unwrap()
-            .into_iter()
-            .map(|a| a.transport_url)
-            .collect();
-        assert_eq!(
-            urls,
-            [
-                "https://c/manifest.json",
-                "https://t/new/manifest.json",
-                "https://s/manifest.json"
-            ]
-        );
-        assert!(st.addon_was_removed("https://t/old/manifest.json").unwrap());
-        // Nothing else shares the id: nothing changes.
-        let other = addon("other", "https://o/manifest.json");
-        st.upsert_addon(&other).unwrap();
-        assert!(!retire_older_copies(&mut st, &other).unwrap());
-        assert_eq!(st.addons().unwrap().len(), 4);
-    }
 }
 
 #[tauri::command]
@@ -189,5 +140,53 @@ pub fn addons_editable(state: Shared<'_>) -> AddonsAccess {
         is_main: st.is_main_profile(active).unwrap_or(true),
         main_name,
         main_id,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addon(id: &str, url: &str) -> Addon {
+        Addon {
+            transport_url: url.into(),
+            manifest: serde_json::from_value(serde_json::json!({"id": id, "name": id})).unwrap(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn a_reconfigured_addon_replaces_the_old_address_in_place() {
+        let mut st = Store::open_in_memory().unwrap();
+        for a in [
+            addon("cinemeta", "https://c/manifest.json"),
+            addon("torrentio", "https://t/old/manifest.json"),
+            addon("subs", "https://s/manifest.json"),
+        ] {
+            st.upsert_addon(&a).unwrap();
+        }
+        let new = addon("torrentio", "https://t/new/manifest.json");
+        st.upsert_addon(&new).unwrap();
+        assert!(retire_older_copies(&mut st, &new).unwrap());
+        let urls: Vec<_> = st
+            .addons()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.transport_url)
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "https://c/manifest.json",
+                "https://t/new/manifest.json",
+                "https://s/manifest.json"
+            ]
+        );
+        assert!(st.addon_was_removed("https://t/old/manifest.json").unwrap());
+        // Nothing else shares the id: nothing changes.
+        let other = addon("other", "https://o/manifest.json");
+        st.upsert_addon(&other).unwrap();
+        assert!(!retire_older_copies(&mut st, &other).unwrap());
+        assert_eq!(st.addons().unwrap().len(), 4);
     }
 }

@@ -1,5 +1,7 @@
 //! Starting and stopping a title (torrent or web link) and the player controls the page uses.
 
+use std::sync::atomic::Ordering;
+
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tutio_core::types::{Stream, StreamSource};
@@ -12,6 +14,7 @@ use super::subtitles::{addon_subtitles, wait_until_loaded};
 use crate::commands::sync::spawn_sync;
 use crate::commands::{CmdResult, err};
 use crate::state::Shared;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayRequest {
@@ -32,13 +35,37 @@ pub struct PlaybackInfo {
     file_name: Option<String>,
 }
 
-async fn release_torrent(state: &Shared<'_>) {
-    let previous = state.active_torrent.lock().unwrap().take();
-    if let (Some(hash), Some(engine)) = (previous, state.running_engine())
+/// Opens a torrent on the engine (started on the first one) and answers what `play` needs of
+/// it: the address it plays from, its hash and the file's name. Each open is matched by one
+/// [`close_torrent`].
+async fn open_torrent(
+    state: &Shared<'_>,
+    source: &TorrentSource,
+    hint: &FileHint,
+) -> CmdResult<(String, Option<String>, Option<String>)> {
+    let opened = state
+        .engine()
+        .await
+        .map_err(engine_unavailable)?
+        .open(source, hint)
+        .await
+        .map_err(err)?;
+    Ok((opened.url, Some(opened.info_hash), Some(opened.file_name)))
+}
+
+/// Lets go of one open of the torrent `hash`, if there is one; the engine deletes a torrent
+/// nobody holds.
+async fn close_torrent(state: &Shared<'_>, hash: Option<String>) {
+    if let (Some(hash), Some(engine)) = (hash, state.running_engine())
         && let Err(e) = engine.close(&hash).await
     {
         tracing::warn!(error = %e, "closing torrent failed");
     }
+}
+
+async fn release_torrent(state: &Shared<'_>) {
+    let previous = state.active_torrent.lock().unwrap().take();
+    close_torrent(state, previous).await;
 }
 
 /// The add-on's request headers for this stream (`behaviorHints.proxyHeaders.request`).
@@ -85,7 +112,6 @@ pub async fn play(
     state: Shared<'_>,
     request: PlayRequest,
 ) -> CmdResult<PlaybackInfo> {
-    use std::sync::atomic::Ordering;
     // First: without a player (libmpv missing or quarantined) no link can play, and a torrent
     // would be opened for nothing.
     let player = state.player(&app).map_err(player_unavailable)?;
@@ -113,25 +139,11 @@ pub async fn play(
                 file_idx,
                 sources: stream.sources.clone(),
             };
-            let opened = state
-                .engine()
-                .await
-                .map_err(engine_unavailable)?
-                .open(&source, &hint)
-                .await
-                .map_err(err)?;
-            (opened.url, Some(opened.info_hash), Some(opened.file_name))
+            open_torrent(&state, &source, &hint).await?
         }
         StreamSource::Magnet(magnet) => {
             let source = TorrentSource::Magnet(magnet.to_owned());
-            let opened = state
-                .engine()
-                .await
-                .map_err(engine_unavailable)?
-                .open(&source, &hint)
-                .await
-                .map_err(err)?;
-            (opened.url, Some(opened.info_hash), Some(opened.file_name))
+            open_torrent(&state, &source, &hint).await?
         }
         StreamSource::YouTube(_) => return Err("youtube_unsupported".into()),
         StreamSource::External(url) => return Err(format!("external link: {url}")),
@@ -148,12 +160,7 @@ pub async fn play(
             (std::mem::replace(&mut *active, info_hash.clone()), false)
         }
     };
-    // Each open is matched by one close; the engine deletes a torrent nobody holds.
-    if let (Some(hash), Some(engine)) = (to_close, state.running_engine())
-        && let Err(e) = engine.close(&hash).await
-    {
-        tracing::warn!(error = %e, "closing torrent failed");
-    }
+    close_torrent(&state, to_close).await;
     if cancelled {
         return Err("cancelled".into());
     }
@@ -202,10 +209,9 @@ pub async fn play(
             headers: headers_for_sub(&url, &s.url, &video_headers),
         })
         .collect();
-    let addon_query = request.kind.clone().zip(request.video_id.clone());
+    let addon_query = request.kind.zip(request.video_id);
     if !stream_subs.is_empty() || addon_query.is_some() {
         let handle = app.clone();
-        let name = name.clone();
         let loaded_url = url.clone();
         tauri::async_runtime::spawn(async move {
             let state = handle.state::<crate::state::AppState>();
@@ -285,9 +291,7 @@ pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
     // The torrent is let go even if the player refuses to stop.
     let stopped = {
         let _turn = state.play_lock.lock().unwrap();
-        state
-            .play_gen
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        state.play_gen.fetch_add(1, Ordering::SeqCst);
         let player = state.player.lock().unwrap().clone();
         player.map(|p| p.command(&["stop"]))
     };
@@ -318,7 +322,7 @@ fn season_episode(video_id: &str) -> Option<(u32, u32)> {
 }
 
 #[cfg(test)]
-mod torrent_tests {
+mod tests {
     use super::{header_fields, season_episode};
 
     #[test]

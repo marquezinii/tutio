@@ -5,6 +5,7 @@ use serde::Deserialize;
 use super::subtitles::{SubsChoice, base_lang, dubbed_hint, sub_langs_for, subs_choice};
 use crate::state::Shared;
 use tutio_core::keys;
+
 /// Player preferences saved by the settings screen (JSON under the `player` key).
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -71,12 +72,7 @@ fn parse_player_prefs(json: &str) -> PlayerPrefs {
 
 pub(crate) fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
     state
-        .store
-        .lock()
-        .unwrap()
         .setting(keys::PLAYER)
-        .ok()
-        .flatten()
         .map(|v| parse_player_prefs(&v))
         .unwrap_or_default()
 }
@@ -104,25 +100,19 @@ pub(super) fn apply_player_prefs(
     file_name: Option<&str>,
 ) {
     let prefs = player_prefs(state);
-    let language = state
-        .store
-        .lock()
-        .unwrap()
-        .setting(keys::LANGUAGE)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let language = state.setting(keys::LANGUAGE).unwrap_or_default();
     let set = |k: &str, v: &str| {
         if let Err(e) = player.set_property(k, v) {
             tracing::warn!(property = k, error = %e, "could not apply player preference");
         }
     };
-    let default_langs = default_langs(&language);
-    let audio = prefs.audio_langs.clone().filter(|s| !s.trim().is_empty());
-    set(
-        "alang",
-        audio.as_deref().map(str::trim).unwrap_or(default_langs),
-    );
+    let audio = prefs
+        .audio_langs
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_langs(&language));
+    set("alang", audio);
     let choice = subs_choice(state);
     set("slang", &sub_langs_for(&prefs, &choice, &language));
     // Explicit "auto" undoes a previous title's "subtitles off". The profile's own last choice

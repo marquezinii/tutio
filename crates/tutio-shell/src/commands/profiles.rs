@@ -8,7 +8,6 @@ use super::{CmdResult, err};
 use std::time::Instant;
 
 use crate::state::{AppState, Shared};
-// ---- profiles ---------------------------------------------------------------
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -130,16 +130,8 @@ pub fn tmdb_token() -> Option<String> {
 /// set but incomplete or unsafe leaves sync unavailable: it never falls back to the official
 /// server, which would take a password typed for another one.
 pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
-    let url = store
-        .setting(keys::SYNC_URL)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    let key = store
-        .setting(keys::SYNC_KEY)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let saved = |key| store.setting(key).ok().flatten().unwrap_or_default();
+    let (url, key) = (saved(keys::SYNC_URL), saved(keys::SYNC_KEY));
     let (url, key) = if url.trim().is_empty() {
         // CI always defines these; they are empty until the official backend exists.
         (
@@ -209,67 +201,81 @@ impl AppState {
             pin_guard: Default::default(),
             new_player,
         };
+        state.offer_default_addons(app);
+        Ok(state)
+    }
 
-        // The same starting set as Stremio: catalog/metadata and subtitles. Each is offered
-        // until it installs once (an offline first launch tries again next time), and never
-        // again after that: removing one sticks, and removing them all doesn't bring them back.
-        let defaults: Vec<&'static str> = {
-            let st = state.store.lock().unwrap();
-            let installed = |url: &str| {
-                state
-                    .addons
-                    .try_read()
-                    .is_ok_and(|a| a.iter().any(|a| a.transport_url == url))
-            };
-            [CINEMETA_URL, OPENSUBTITLES_URL]
-                .into_iter()
-                .filter(|url| {
-                    let key = default_marker(url);
-                    if st.setting(&key).ok().flatten().is_some() {
-                        return false;
-                    }
-                    // Already here, or removed by the person: settled.
-                    if installed(url) || st.addon_was_removed(url).unwrap_or(false) {
-                        let _ = st.set_setting(&key, "1");
-                        return false;
-                    }
-                    true
-                })
-                .collect()
+    /// The default add-ons this device hasn't settled yet. The same starting set as Stremio:
+    /// catalog/metadata and subtitles. Each is offered until it installs once (an offline first
+    /// launch tries again next time), and never again after that: removing one sticks, and
+    /// removing them all doesn't bring them back. One already installed, or removed by the
+    /// person, is marked as settled here.
+    fn pending_default_addons(&self) -> Vec<&'static str> {
+        let st = self.store.lock().unwrap();
+        let installed = |url: &str| {
+            self.addons
+                .try_read()
+                .is_ok_and(|a| a.iter().any(|a| a.transport_url == url))
         };
-        if !defaults.is_empty() {
-            let handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                // This runs before setup hands the state to Tauri (`manage` comes after `init`
-                // returns); `state()` would panic, and with panic=abort close the app.
-                let state = loop {
-                    if let Some(state) = handle.try_state::<AppState>() {
-                        break state;
+        [CINEMETA_URL, OPENSUBTITLES_URL]
+            .into_iter()
+            .filter(|url| {
+                let key = default_marker(url);
+                if st.setting(&key).ok().flatten().is_some() {
+                    return false;
+                }
+                // Already here, or removed by the person: settled.
+                if installed(url) || st.addon_was_removed(url).unwrap_or(false) {
+                    let _ = st.set_setting(&key, "1");
+                    return false;
+                }
+                true
+            })
+            .collect()
+    }
+
+    /// Installs the default add-ons still pending, in the background. Called by `init`.
+    fn offer_default_addons(&self, app: &AppHandle) {
+        let defaults = self.pending_default_addons();
+        if defaults.is_empty() {
+            return;
+        }
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            // This runs before setup hands the state to Tauri (`manage` comes after `init`
+            // returns); `state()` would panic, and with panic=abort close the app.
+            let state = loop {
+                if let Some(state) = handle.try_state::<AppState>() {
+                    break state;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            };
+            for url in defaults {
+                match state.install_addon(url).await {
+                    Ok(_) => {
+                        let st = state.store.lock().unwrap();
+                        let _ = st.mark_default_addon(url);
+                        // Marked only once it worked, so an offline first launch tries again.
+                        let _ = st.set_setting(&default_marker(url), "1");
+                        drop(st);
+                        let _ = handle.emit("addons-changed", ());
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                };
-                for url in defaults {
-                    match state.install_addon(url).await {
-                        Ok(_) => {
-                            let st = state.store.lock().unwrap();
-                            let _ = st.mark_default_addon(url);
-                            // Marked only once it worked, so an offline first launch tries again.
-                            let _ = st.set_setting(&default_marker(url), "1");
-                            drop(st);
-                            let _ = handle.emit("addons-changed", ());
-                        }
-                        Err(e) => {
-                            tracing::warn!(error = %e, url, "could not install default addon")
-                        }
+                    Err(e) => {
+                        tracing::warn!(error = %e, url, "could not install default addon")
                     }
                 }
-            });
-        }
-        Ok(state)
+            }
+        });
     }
 
     pub fn profile(&self) -> i64 {
         *self.profile.lock().unwrap()
+    }
+
+    /// A setting as saved, for the commands that read one and carry on without it: one that
+    /// can't be read counts as unset.
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.store.lock().unwrap().setting(key).ok().flatten()
     }
 
     /// After a sync the active profile may be gone (merged into the account's copy, or deleted
@@ -364,7 +370,6 @@ impl AppState {
         Ok(engine)
     }
 
-    /// The torrent engine if one is running (nothing to close or report otherwise).
     /// What a crash or a killed app left in the torrent cache: cleared while no engine runs
     /// (holding the start lock, so a first play waits for it).
     pub async fn clear_stale_cache(&self) {
@@ -377,6 +382,7 @@ impl AppState {
         }
     }
 
+    /// The torrent engine if one is running (nothing to close or report otherwise).
     pub fn running_engine(&self) -> Option<Arc<StreamEngine>> {
         self.engine.lock().unwrap().clone()
     }
@@ -729,6 +735,77 @@ mod tests {
         ] {
             assert_eq!(url_of(bad), Err("sync_server_insecure"), "{bad}");
         }
+    }
+
+    /// A self-hosted server saved in Settings is the one used, trimmed and normalized; one that
+    /// is incomplete or unsafe leaves sync unavailable instead of falling back to the official
+    /// server (which would take a password typed for another one).
+    #[test]
+    fn a_saved_custom_server_is_used_or_nothing_is() {
+        use tutio_core::keys::{SYNC_KEY, SYNC_URL};
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(SYNC_URL, " https://x.example/ ").unwrap();
+        store.set_setting(SYNC_KEY, " key ").unwrap();
+        assert_eq!(
+            super::cloud_config(&store),
+            Some(tutio_core::sync::Cloud {
+                url: "https://x.example".into(),
+                anon_key: "key".into(),
+            })
+        );
+        store.set_setting(SYNC_KEY, "").unwrap();
+        assert_eq!(super::cloud_config(&store), None, "no key");
+        store.set_setting(SYNC_KEY, "key").unwrap();
+        store
+            .set_setting(SYNC_URL, "http://sync.example.com")
+            .unwrap();
+        assert_eq!(super::cloud_config(&store), None, "plain http, not local");
+    }
+
+    /// The default add-ons are offered until each is settled: one already here, or removed by
+    /// the person, is never offered again (and is marked so); asking marks nothing else, so an
+    /// offline first launch tries again.
+    #[test]
+    fn default_addons_are_offered_until_settled() {
+        use tutio_core::keys::{DEFAULTS_CINEMETA, DEFAULTS_OPENSUBTITLES};
+        use tutio_core::{Addon, CINEMETA_URL, OPENSUBTITLES_URL};
+        let addon = |url: &str| Addon {
+            transport_url: url.into(),
+            manifest: serde_json::from_value(serde_json::json!({"id": url, "name": url})).unwrap(),
+            enabled: true,
+        };
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let both = [CINEMETA_URL, OPENSUBTITLES_URL];
+        assert_eq!(state.pending_default_addons(), both);
+        assert_eq!(state.pending_default_addons(), both, "nothing was marked");
+        {
+            let st = state.store.lock().unwrap();
+            st.upsert_addon(&addon(OPENSUBTITLES_URL)).unwrap();
+            st.remove_addon(OPENSUBTITLES_URL).unwrap();
+        }
+        assert_eq!(state.pending_default_addons(), [CINEMETA_URL]);
+        assert_eq!(state.setting(DEFAULTS_OPENSUBTITLES).as_deref(), Some("1"));
+        state.addons.try_write().unwrap().push(addon(CINEMETA_URL));
+        assert!(state.pending_default_addons().is_empty());
+        assert_eq!(state.setting(DEFAULTS_CINEMETA).as_deref(), Some("1"));
+        // Settled for good: removing them all doesn't bring them back.
+        state.addons.try_write().unwrap().clear();
+        assert!(state.pending_default_addons().is_empty());
+    }
+
+    /// A setting as the commands read it: unset until saved.
+    #[test]
+    fn a_setting_reads_as_saved() {
+        use tutio_core::keys::LANGUAGE;
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        assert_eq!(state.setting(LANGUAGE), None);
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(LANGUAGE, "pt-BR")
+            .unwrap();
+        assert_eq!(state.setting(LANGUAGE).as_deref(), Some("pt-BR"));
     }
 
     #[test]

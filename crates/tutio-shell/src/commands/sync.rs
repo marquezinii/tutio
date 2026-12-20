@@ -7,7 +7,6 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::{CmdResult, err};
 use crate::state::Shared;
 use tutio_core::keys;
-// ---- cloud sync -----------------------------------------------------------------
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,12 +36,7 @@ pub fn sync_status(state: Shared<'_>) -> SyncInfo {
         .as_ref()
         .map(|s| s.email.clone());
     let custom_set = state
-        .store
-        .lock()
-        .unwrap()
         .setting(keys::SYNC_URL)
-        .ok()
-        .flatten()
         .is_some_and(|u| !u.trim().is_empty());
     // The address actually in use: a self-hosted one that isn't valid leaves sync unavailable
     // (see `cloud_config`), so nothing is shown as if it were.
@@ -55,6 +49,19 @@ pub fn sync_status(state: Shared<'_>) -> SyncInfo {
         custom_url,
         needs_sign_in: status.needs_sign_in,
     }
+}
+
+/// The sync server in use, or `sync_unavailable` when this build has none and Settings names
+/// none that is valid.
+fn configured_cloud(
+    state: &crate::state::AppState,
+) -> Result<tutio_core::sync::Cloud, &'static str> {
+    state
+        .cloud
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("sync_unavailable")
 }
 
 fn save_session(state: &crate::state::AppState, session: Option<&tutio_core::sync::Session>) {
@@ -74,12 +81,7 @@ fn save_session(state: &crate::state::AppState, session: Option<&tutio_core::syn
 pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncReport> {
     let state = app.state::<crate::state::AppState>();
     let _guard = state.sync_lock.lock().await;
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("sync_unavailable"))?;
+    let cloud = configured_cloud(&state).map_err(anyhow::Error::msg)?;
     let mut session = state
         .sync_session
         .lock()
@@ -227,12 +229,7 @@ pub async fn sync_sign_up(
     if password.chars().count() < 8 {
         return Err("sync_weak_password".into());
     }
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let started = cloud
         .sign_up(
@@ -263,12 +260,7 @@ pub async fn sync_confirm_sign_up(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let session = cloud
         .confirm_sign_up(&http, email.trim(), &code, &password)
@@ -285,12 +277,7 @@ pub async fn sync_sign_in(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let session = cloud
         .sign_in(&http, email.trim(), &password)
@@ -302,12 +289,7 @@ pub async fn sync_sign_in(
 /// "Forgot password": email a one-time code to the address.
 #[tauri::command]
 pub async fn sync_request_reset(state: Shared<'_>, email: String) -> CmdResult<()> {
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     cloud
         .request_password_reset(&http, email.trim())
@@ -328,12 +310,7 @@ pub async fn sync_reset_password(
     if password.chars().count() < 8 {
         return Err("sync_weak_password".into());
     }
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let session = cloud
         .reset_password(&http, email.trim(), &code, &password)
@@ -390,7 +367,7 @@ pub async fn sync_sign_out(
     let cloud = state.cloud.lock().unwrap().clone();
     let session = state.sync_session.lock().unwrap().clone();
     if let (Some(c), Some(s)) = (cloud, session) {
-        c.sign_out(&state.client.http().clone(), &s).await;
+        c.sign_out(state.client.http(), &s).await;
     }
     save_session(&state, None);
     *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
@@ -429,12 +406,7 @@ pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
         return Err("main_only".into());
     }
     let _guard = state.sync_lock.lock().await;
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    let cloud = configured_cloud(&state)?;
     let session = state
         .sync_session
         .lock()

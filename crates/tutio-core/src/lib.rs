@@ -1,6 +1,6 @@
-//! Tutio core: Stremio-compatible addon protocol, multi-addon aggregation and
-//! local-first storage. No UI, no platform code — usable from the desktop shell,
-//! tests, or a future mobile/TV client.
+//! Tutio core: the Stremio add-on protocol, multi-add-on aggregation, automatic source choice,
+//! local-first storage and sync. No UI, no platform code: the desktop and Android apps reach it
+//! through `tutio-shell`, and it runs as it is in tests.
 
 pub mod addon;
 pub mod aggregate;

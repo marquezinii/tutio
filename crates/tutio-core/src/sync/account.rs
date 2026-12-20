@@ -7,6 +7,7 @@ use super::ProfileRow;
 use crate::error::Result;
 use crate::keys;
 use crate::store::Store;
+
 impl Store {
     /// Mark everything as changed so a freshly signed-in device uploads its whole state.
     pub fn mark_all_dirty(&self) -> Result<()> {
@@ -75,7 +76,7 @@ impl Store {
         tx.execute(
             "INSERT INTO profiles (id, name, color, position, created_at, updated_at)
              VALUES (?1, ?2, ?3, 0, strftime('%s','now'), strftime('%s','now'))",
-            rusqlite::params![
+            params![
                 crate::store::SEEDED_PROFILE,
                 default_name,
                 crate::store::PROFILE_COLOR
@@ -135,17 +136,13 @@ impl Store {
                     ),
                     params![tid, src],
                 )?;
-                self.conn
-                    .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [src])?;
             }
             self.conn.execute(
                 "UPDATE OR IGNORE tombstones SET profile_id = ?1 WHERE profile_id = ?2",
                 params![tid, src],
             )?;
-            self.conn
-                .execute("DELETE FROM tombstones WHERE profile_id = ?1", [src])?;
-            self.conn
-                .execute("DELETE FROM profiles WHERE id = ?1", [src])?;
+            // What didn't move, because the target already had it, goes with the local profile.
+            self.erase_profile(src)?;
         }
         Ok(())
     }
@@ -169,6 +166,7 @@ mod tests {
     use super::*;
     use crate::store::SEEDED_PROFILE;
     use crate::sync::tests::progress;
+
     #[test]
     fn signing_out_forgets_the_account_but_keeps_stock_addons() {
         let s = Store::open_in_memory().unwrap();

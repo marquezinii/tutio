@@ -7,6 +7,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::Store;
 use crate::error::Result;
+
 const MIGRATIONS: &[&str] = &[
     r#"
     CREATE TABLE addons (
@@ -252,33 +253,38 @@ fn back_up_before(conn: &Connection, db: &Path, version: i64) {
     let partial = PathBuf::from(partial);
     // VACUUM INTO refuses to write over a file.
     let _ = std::fs::remove_file(&partial);
-    let copied = conn
-        .execute("VACUUM INTO ?1", [partial.to_string_lossy()])
-        .map_err(|e| e.to_string());
-    if let Err(e) = copied {
+    if let Err(e) = conn.execute("VACUUM INTO ?1", [partial.to_string_lossy()]) {
         tracing::warn!(error = %e, "could not copy the database before migrating it");
         let _ = std::fs::remove_file(&partial);
         return;
     }
     // Older copies go once the new one is complete.
-    if let (Some(dir), Some(stem)) = (db.parent(), db.file_name()) {
-        let stem = stem.to_string_lossy().into_owned();
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let old_copy = name
-                    .strip_prefix(&format!("{stem}.v"))
-                    .and_then(|rest| rest.strip_suffix(".bak"))
-                    .is_some_and(|v| v.parse::<i64>().is_ok());
-                if old_copy {
-                    let _ = std::fs::remove_file(entry.path());
-                }
-            }
-        }
-    }
+    remove_copies(db);
     if let Err(e) = std::fs::rename(&partial, &target) {
         tracing::warn!(error = %e, "could not keep the copy of the database");
         let _ = std::fs::remove_file(&partial);
+    }
+}
+
+/// Delete every copy of `db` taken before a migration (`<db>.v<number>.bak`, see
+/// [`backup_path`]). Best effort: a copy that can't be removed stays.
+fn remove_copies(db: &Path) {
+    let (Some(dir), Some(file)) = (db.parent(), db.file_name()) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!("{}.v", file.to_string_lossy());
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_copy = name
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(".bak"))
+            .is_some_and(|version| version.parse::<i64>().is_ok());
+        if is_copy {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -475,6 +481,30 @@ mod tests {
         // A new database has nothing to copy.
         Store::open(dir.join("new.db")).unwrap();
         assert!(!dir.join("new.db.v0.bak").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Only this database's own copies (`<name>.v<number>.bak`) make way for the new one.
+    #[test]
+    fn files_that_are_not_this_databases_copies_are_left_alone() {
+        let dir = temp_dir("bystanders");
+        let path = dir.join("t.db");
+        at_version(&Connection::open(&path).unwrap(), 10);
+        let bystanders = ["t.db.vold.bak", "t.db.v3.bak.tmp", "other.db.v3.bak"];
+        for name in bystanders {
+            std::fs::write(dir.join(name), b"not ours").unwrap();
+        }
+        std::fs::write(dir.join("t.db.v10.bak"), b"an earlier try").unwrap();
+        Store::open(&path).unwrap();
+        for name in bystanders {
+            assert!(dir.join(name).exists(), "{name}");
+        }
+        let copy = std::fs::read(dir.join("t.db.v10.bak")).unwrap();
+        assert!(
+            copy.starts_with(b"SQLite format 3"),
+            "the earlier try was replaced"
+        );
+        assert!(!dir.join("t.db.v10.bak.tmp").exists());
         std::fs::remove_dir_all(dir).ok();
     }
 
