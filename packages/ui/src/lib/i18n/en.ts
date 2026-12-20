@@ -142,6 +142,9 @@ export const en = {
   "profile.default": "Me",
   "action.resume": "Resume {time}",
   "player.fullscreen": "Full screen",
+  "player.exitFullscreen": "Exit full screen",
+  "player.audioSubs": "Audio & subtitles",
+  "player.unmute": "Unmute",
   "player.peersStats": "{peers} peers · {speed}",
 
   // settings
@@ -389,7 +392,6 @@ export const en = {
   "player.noneWorked": "None of the {n} sources tried would play right now.",
   "player.noSources": "No add-on has a source for this title.",
   "player.tryAuto": "Find one automatically",
-  "player.sources": "Sources",
   "player.source": "Source in use",
   "detail.autoText": "Tutio picks the best source for you and switches by itself if one fails.",
   "detail.pickManually": "Pick a source myself",

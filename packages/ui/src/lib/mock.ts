@@ -2,6 +2,8 @@
 // (`pnpm dev` without Tauri). It talks to Cinemeta directly so screens can be designed
 // and reviewed with real artwork. Never bundled in production builds.
 import type { ArgsOf, CommandName, RetOf } from "./commands";
+import { mockCommand, mockPlay, mockSet, mockStop } from "./mockPlayer";
+export { mockListen } from "./mockPlayer";
 import type { Addon, CatalogRef, ImportReport, LibraryItem, Localized, Manifest, MetaPreview, Profile, Progress, SyncInfo } from "./types";
 
 const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
@@ -125,7 +127,11 @@ const handlers: Handlers = {
   },
   app_ready: () => {},
   start_error: () => null,
-  auto_sources: () => [],
+  // One silent "link", played by the stand-in player (`mockPlayer.ts`).
+  auto_sources: ({ exclude }) =>
+    (exclude ?? []).length
+      ? []
+      : [{ stream: { url: "https://example.invalid/preview.mkv", name: "Preview\n1080p", sources: [], subtitles: [], behaviorHints: { notWebReady: false } }, addonUrl: "mock://preview", addonName: "Preview", score: 1, resolution: 1080 }],
   prefetch_sources: () => 0,
   source_report: () => {},
   source_stats_clear: () => {},
@@ -194,10 +200,10 @@ const handlers: Handlers = {
   backup_export: desktopOnly("backup_export"),
   backup_import: desktopOnly("backup_import"),
   subs_remember: () => {},
-  play: desktopOnly("play"),
-  player_command: desktopOnly("player_command"),
-  player_set: desktopOnly("player_set"),
-  player_stop: () => {},
+  play: ({ request }) => mockPlay(request.resumeAt),
+  player_command: ({ args }) => mockCommand(args),
+  player_set: ({ name, value }) => mockSet(name, value),
+  player_stop: () => mockStop(),
   torrent_stats: () => null,
   sync_status: () => ({
     available: true,

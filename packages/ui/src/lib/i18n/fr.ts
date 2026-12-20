@@ -137,6 +137,9 @@ export default {
   "profile.default": "Moi",
   "action.resume": "Reprendre à {time}",
   "player.fullscreen": "Plein écran",
+  "player.exitFullscreen": "Quitter le plein écran",
+  "player.audioSubs": "Audio et sous-titres",
+  "player.unmute": "Réactiver le son",
   "player.peersStats": "{peers} pairs · {speed}",
 
   "settings.title": "Réglages",
@@ -380,7 +383,6 @@ export default {
   "player.noneWorked": "Aucune des {n} sources essayées ne fonctionne pour l'instant.",
   "player.noSources": "Aucun module n'a de source pour ce titre.",
   "player.tryAuto": "En trouver une automatiquement",
-  "player.sources": "Sources",
   "player.source": "Source utilisée",
   "detail.autoText": "Tutio choisit la meilleure source pour vous et change tout seul si l'une échoue.",
   "detail.pickManually": "Choisir la source moi-même",

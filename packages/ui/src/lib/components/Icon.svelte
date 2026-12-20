@@ -20,6 +20,7 @@
     volume: "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11",
     mute: "M4 9v6h4l5 4V5L8 9zM16 9l5 6M21 9l-5 6",
     fullscreen: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+    shrink: "M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5",
     subtitles: "M3 6h18v12H3zM7 12h4M13 12h4M7 15h7",
     forward: "M13 6l6 6-6 6M5 6l6 6-6 6",
     rewind: "M11 6l-6 6 6 6M19 6l-6 6 6 6",

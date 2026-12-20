@@ -137,6 +137,9 @@ export default {
   "profile.default": "Eu",
   "action.resume": "Continuar de {time}",
   "player.fullscreen": "Tela cheia",
+  "player.exitFullscreen": "Sair da tela cheia",
+  "player.audioSubs": "Áudio e legendas",
+  "player.unmute": "Ativar som",
   "player.peersStats": "{peers} peers · {speed}",
 
   "settings.title": "Ajustes",
@@ -380,7 +383,6 @@ export default {
   "player.noneWorked": "Nenhuma das {n} fontes testadas funcionou agora.",
   "player.noSources": "Nenhum addon tem uma fonte para este título.",
   "player.tryAuto": "Encontrar uma automaticamente",
-  "player.sources": "Fontes",
   "player.source": "Fonte em uso",
   "detail.autoText": "O Tutio escolhe a melhor fonte para você e troca sozinho se uma falhar.",
   "detail.pickManually": "Escolher a fonte eu mesmo",

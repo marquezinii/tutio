@@ -137,6 +137,9 @@ export default {
   "profile.default": "Ich",
   "action.resume": "Ab {time} weiterschauen",
   "player.fullscreen": "Vollbild",
+  "player.exitFullscreen": "Vollbild beenden",
+  "player.audioSubs": "Audio und Untertitel",
+  "player.unmute": "Ton an",
   "player.peersStats": "{peers} Peers · {speed}",
 
   "settings.title": "Einstellungen",
@@ -380,7 +383,6 @@ export default {
   "player.noneWorked": "Keine der {n} getesteten Quellen funktioniert gerade.",
   "player.noSources": "Kein Add-on hat eine Quelle für diesen Titel.",
   "player.tryAuto": "Automatisch eine finden",
-  "player.sources": "Quellen",
   "player.source": "Verwendete Quelle",
   "detail.autoText": "Tutio wählt die beste Quelle für dich und wechselt von selbst, wenn eine ausfällt.",
   "detail.pickManually": "Quelle selbst wählen",

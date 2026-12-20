@@ -35,10 +35,16 @@
   }
 
   const request = playback.request;
-  const win = getCurrentWindow();
+  // No window outside the app (the browser preview): full screen is the page's own then.
+  const win = inTauri ? getCurrentWindow() : null;
   // Android: the player plugin turns the screen landscape and hides the system bars.
-  const setFull = (on: boolean) => (isAndroid ? api.playerSet("fullscreen", on) : win.setFullscreen(on));
-  const isFull = () => (isAndroid ? Promise.resolve(fullscreen) : win.isFullscreen());
+  const setFull = async (on: boolean) => {
+    if (isAndroid) return api.playerSet("fullscreen", on);
+    if (win) return win.setFullscreen(on);
+    if (on) await document.documentElement.requestFullscreen();
+    else if (document.fullscreenElement) await document.exitFullscreen();
+  };
+  const isFull = () => (isAndroid ? Promise.resolve(fullscreen) : win ? win.isFullscreen() : Promise.resolve(!!document.fullscreenElement));
 
   let status = $state<"opening" | "buffering" | "playing" | "error">("opening");
   let message = $state(t("player.preparing"));
@@ -52,7 +58,8 @@
   let tracks = $state<Track[]>([]);
   let showUi = $state(true);
   // "episodes": the series' seasons and episodes, to go back one or skip ahead.
-  type Menu = "audio" | "sub" | "speed" | "episodes";
+  // "tracks": audio and subtitles side by side, in one panel.
+  type Menu = "tracks" | "speed" | "episodes";
   let menu = $state<Menu | null>(null);
   // The button that opened the menu: Esc gives it focus back.
   let menuOpener: HTMLElement | null = null;
@@ -65,8 +72,34 @@
     menuOpener?.focus();
   }
   function onMenuKey(e: KeyboardEvent) {
+    const menuEl = e.currentTarget as HTMLElement;
+    // Audio | Subtitles: Left/Right go to the other column (its choice, else its first item).
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const groups = [...menuEl.querySelectorAll<HTMLElement>('[role="group"]')];
+      const at = groups.findIndex((g) => g.contains(document.activeElement));
+      const to = groups[at + (e.key === "ArrowLeft" ? -1 : 1)];
+      e.preventDefault();
+      e.stopPropagation();
+      (to?.querySelector<HTMLElement>('[aria-checked="true"]') ?? to?.querySelector<HTMLElement>("button"))?.focus();
+      return;
+    }
     // Arrows move within the menu instead of seeking or changing the volume.
-    if (menuKey(e, e.currentTarget as HTMLElement, closeMenu)) e.stopPropagation();
+    if (menuKey(e, menuEl, closeMenu)) e.stopPropagation();
+  }
+  // A click outside an open menu only closes it: it doesn't also pause the film.
+  let swallowClick = false;
+  function onPointerDown(e: PointerEvent) {
+    swallowClick = false;
+    if (!menu || (e.target as Element | null)?.closest?.(".menu-wrap")) return;
+    menu = null;
+    swallowClick = true;
+  }
+  function onSurfaceClick() {
+    if (swallowClick) {
+      swallowClick = false;
+      return;
+    }
+    if (!isMobile && status !== "error") togglePause();
   }
   // The player engine keeps its speed between files, so every title sets it: 1×, or the
   // previous episode's speed when "next episode" carried it over. Only this page changes it,
@@ -130,13 +163,14 @@
 
   const audioTracks = $derived(tracks.filter((tr) => tr.type === "audio"));
   const subTracks = $derived(tracks.filter((tr) => tr.type === "sub"));
-  const title = $derived(
-    request
-      ? request.video
-        ? `${request.meta.name} · ${t("episode.short", { s: request.video.season ?? 0, e: request.video.episode ?? 0 })}`
-        : request.meta.name
+  // Series: the show on top, the episode under it ("S1 E2", then its title when known).
+  const episodeCode = $derived(
+    request?.video && (request.video.season != null || request.video.episode != null)
+      ? t("episode.short", { s: request.video.season ?? 0, e: request.video.episode ?? 0 })
       : "",
   );
+  const episodeTitle = $derived(request?.video?.title ?? "");
+  const subsOn = $derived(subTracks.some((tr) => tr.selected));
   const sourceLabel = $derived.by(() => {
     if (!current) return "";
     // Resumed links carry no addon name: fall back to the link's own label ("Addon\n720p").
@@ -369,6 +403,9 @@
   // The window stays opaque until mpv has drawn a frame, so nothing behind the app shows
   // through while a stream is still connecting.
   let videoVisible = $state(false);
+  // The playback controls appear with the first picture: before it (and on the error screen)
+  // there is nothing to pause, seek or switch yet.
+  const controls = $derived(videoVisible && status !== "error");
   function showVideo() {
     pictureArrived();
     if (status !== "error") status = "playing";
@@ -645,7 +682,7 @@
 
   /** Double click on the picture: full screen. Not on a control (two quick +10 s clicks). */
   function onDoubleClick(e: MouseEvent) {
-    if ((e.target as Element | null)?.closest?.("button, input, [role=slider], .menu, .up-next, .bottom, .top")) return;
+    if ((e.target as Element | null)?.closest?.("button, input, [role=slider], .menu, .up-next, .bottom, .top, .notice")) return;
     toggleFullscreen();
   }
 
@@ -774,6 +811,11 @@
     const was = drag;
     drag = null;
     if (!was || was.moved || status === "error") return;
+    // The tap that closed a menu does nothing else.
+    if (swallowClick) {
+      swallowClick = false;
+      return;
+    }
     const now = Date.now();
     if (now - lastTap < 280) {
       clearTimeout(tapTimer);
@@ -858,7 +900,7 @@
     }
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
-    const unclose = inTauri && !isAndroid ? win.onCloseRequested(async () => saveProgress(true)) : Promise.resolve(() => {});
+    const unclose = win && !isAndroid ? win.onCloseRequested(async () => saveProgress(true)) : Promise.resolve(() => {});
     // Android's Back button, like Esc: an open menu closes first, the "up next" card goes away
     // (the film stays), and only then is the player left. While this listens, the app no
     // longer goes back by itself, so it must be removed when the page goes.
@@ -954,7 +996,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onpointerdowncapture={onPointerDown} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
@@ -965,143 +1007,224 @@
   ondblclick={isMobile ? undefined : onDoubleClick}
   onwheel={isMobile ? undefined : onWheel}
 >
+  <!-- Until the first picture, the title's artwork stands in for the video (never over it). -->
+  {#if !videoVisible && request?.meta.background}
+    <div class="backdrop" style:background-image="url({JSON.stringify(request.meta.background)})" aria-hidden="true"></div>
+  {/if}
   {#if isMobile}
     <!-- Gesture surface under the controls: taps, double taps and vertical drags. -->
     <div class="gestures" onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (drag = null)}></div>
   {/if}
-  {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={22} /><span>{hint.text}</span></div>{/if}
+  {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={20} /><span>{hint.text}</span></div>{/if}
   <div class="ui" class:visible={showUi || status !== "playing" || upNext}>
     {#if !fullscreen && !isMobile}<TitleBar bare />{/if}
 
     <div class="top">
-      <button class="round" onclick={exit} aria-label={t("common.back")}><Icon name="back" /></button>
-      <div class="title">{title}</div>
-      {#if sourceLabel && status !== "error"}<div class="source muted" title={t("player.source")}>{sourceLabel}</div>{/if}
-      {#if peers}<div class="peers muted">{peers}</div>{/if}
+      <button class="ctl" onclick={exit} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
+      {#if request}
+        <div class="heading">
+          <h1 class="show">{request.meta.name}</h1>
+          {#if episodeCode || episodeTitle}
+            <p class="episode">
+              {#if episodeCode}<span class="code">{episodeCode}</span>{/if}
+              {#if episodeTitle}<span class="ep-title">{episodeTitle}</span>{/if}
+            </p>
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="center" onclick={() => !isMobile && status !== "error" && togglePause()}>
-      {#if status === "opening" || status === "buffering"}
-        <div class="spinner" aria-label={message}></div>
-        <p>{message}</p>
-      {:else if status === "error"}
-        <p class="err">{message}</p>
-        <div class="err-actions">
-          <button class="btn" onclick={exit}>{t("common.back")}</button>
-          {#if request && !fallback}
-            <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
-          {/if}
+    <div class="center" onclick={onSurfaceClick}>
+      {#if status === "error"}
+        <div class="notice" role="alert">
+          <span class="notice-icon"><Icon name="info" size={26} /></span>
+          <p>{message}</p>
+          <div class="err-actions">
+            {#if request && !fallback}
+              <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
+            {/if}
+            {#if request}
+              <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
+            {/if}
+            <button class="btn" onclick={exit}>{t("common.back")}</button>
+          </div>
+        </div>
+      {:else if !videoVisible}
+        <div class="notice">
+          <span class="spinner" aria-hidden="true"></span>
+          <p role="status">{message}</p>
+          {#if peers}<p class="stats">{peers}</p>{/if}
           {#if request}
-            <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
+            <button class="link" onclick={otherSource}>{t("player.otherSource")}</button>
           {/if}
+        </div>
+      {:else if status === "buffering"}
+        <span class="spinner" role="status" aria-label={message}></span>
+      {:else if isMobile && controls && !menu}
+        <!-- Phone: the main controls sit in the middle, under the thumb. -->
+        <div class="transport">
+          <button class="ctl big" onclick={() => seek(-step)} aria-label={t("player.rewindN", { n: step })}><Icon name="rewind" size={26} /></button>
+          <button class="ctl huge" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")}>
+            <Icon name={paused ? "play" : "pause"} size={34} fill />
+          </button>
+          <button class="ctl big" onclick={() => seek(step)} aria-label={t("player.forwardN", { n: step })}><Icon name="forward" size={26} /></button>
         </div>
       {/if}
     </div>
 
     {#if upNext}
       <div class="up-next" role="dialog" aria-label={t("player.upNext")}>
-        <small>{t("player.upNextIn", { n: upNext.secs })}</small>
-        <b>{t("detail.watchEpisode", { s: upNext.video.season ?? 0, e: upNext.video.episode ?? 0 })}{upNext.video.title ? ` · ${upNext.video.title}` : ""}</b>
-        <div class="up-actions">
-          <button class="btn primary small" onclick={() => upNext && playNext(upNext.video)}><Icon name="play" size={16} fill />{t("player.playNow")}</button>
-          <button class="btn small" onclick={cancelUpNext}>{t("common.cancel")}</button>
+        {#if upNext.video.thumbnail}<img class="up-thumb" src={upNext.video.thumbnail} alt="" />{/if}
+        <div class="up-text">
+          <small>{t("player.upNextIn", { n: upNext.secs })}</small>
+          <b>
+            <span class="code">{t("episode.short", { s: upNext.video.season ?? 0, e: upNext.video.episode ?? 0 })}</span>
+            {#if upNext.video.title}{upNext.video.title}{/if}
+          </b>
+          <div class="up-actions">
+            <button class="btn primary small countdown" style:--left={upNext.secs / 8} onclick={() => upNext && playNext(upNext.video)}>
+              <Icon name="play" size={16} fill />{t("player.playNow")}
+            </button>
+            <button class="btn small" onclick={cancelUpNext}>{t("common.cancel")}</button>
+          </div>
         </div>
       </div>
     {/if}
 
-    <div class="bottom">
-      <Seekbar {time} {duration} {buffered} onseek={(s) => command("seek", s, "absolute")} />
-      <div class="bar">
-        <button onclick={() => seek(-step)} aria-label={t("player.rewindN", { n: step })} title={t("player.rewindN", { n: step })}><Icon name="rewind" /></button>
-        <button class="play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")}>
-          <Icon name={paused ? "play" : "pause"} size={26} fill />
-        </button>
-        <button onclick={() => seek(step)} aria-label={t("player.forwardN", { n: step })} title={t("player.forwardN", { n: step })}><Icon name="forward" /></button>
-        {#if following}
-          <button onclick={skipToNext} aria-label={t("player.nextEpisode")} title={t("detail.watchEpisode", { s: following.season ?? 0, e: following.episode ?? 0 })}>
-            <Icon name="next" /><span class="lbl">{t("player.nextEpisode")}</span>
-          </button>
-        {/if}
-        {#if !isMobile}
-        <div class="vol">
-          <button onclick={() => command("cycle", "mute")} aria-label={t("player.mute")}>
-            <Icon name={muted || volume === 0 ? "mute" : "volume"} />
-          </button>
-          <input type="range" min="0" max="130" value={volume} oninput={setVolume} aria-label={t("player.volume")} />
-        </div>
-        {/if}
-        <div class="spacer"></div>
-        {#if request?.video}
-          <div class="menu-wrap">
-            <button onclick={(e) => toggleMenu("episodes", e)} aria-label={t("detail.episodes")} title={t("detail.episodes")} aria-haspopup="dialog" aria-expanded={menu === "episodes"}>
-              <Icon name="episodes" /><span class="lbl">{t("detail.episodes")}</span>
+    {#if controls}
+      <div class="bottom">
+        <Seekbar {time} {duration} {buffered} onseek={(s) => command("seek", s, "absolute")} />
+        <div class="bar">
+          {#if !isMobile}
+            <button class="ctl play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")} data-tip={paused ? t("player.play") : t("player.pause")}>
+              <Icon name={paused ? "play" : "pause"} size={26} fill />
             </button>
-            {#if menu === "episodes"}
-              <EpisodesPanel type={request.meta.type} metaId={request.meta.id} current={request.videoId} onpick={pickEpisode} onclose={closeMenu} />
+            <button class="ctl" onclick={() => seek(-step)} aria-label={t("player.rewindN", { n: step })} data-tip={t("player.rewindN", { n: step })}><Icon name="rewind" /></button>
+            <button class="ctl" onclick={() => seek(step)} aria-label={t("player.forwardN", { n: step })} data-tip={t("player.forwardN", { n: step })}><Icon name="forward" /></button>
+            <div class="vol">
+              <button
+                class="ctl"
+                onclick={() => command("cycle", "mute")}
+                aria-label={muted ? t("player.unmute") : t("player.mute")}
+                aria-pressed={muted}
+                data-tip={muted ? t("player.unmute") : t("player.mute")}
+              >
+                <Icon name={muted || volume === 0 ? "mute" : "volume"} />
+              </button>
+              <input
+                type="range"
+                min="0"
+                max="130"
+                value={volume}
+                style:--fill="{(Math.min(volume, 130) / 130) * 100}%"
+                oninput={setVolume}
+                aria-label={t("player.volume")}
+                aria-valuetext="{volume}%"
+              />
+            </div>
+          {/if}
+          {#if sourceLabel || peers}
+            <p class="source" title={t("player.source")}>
+              {#if sourceLabel}<span>{sourceLabel}</span>{/if}
+              {#if peers}<span>{peers}</span>{/if}
+            </p>
+          {/if}
+          <div class="spacer"></div>
+          {#if following && !upNext}
+            <button class="pill" onclick={skipToNext} aria-label={t("player.nextEpisode")} title={t("detail.watchEpisode", { s: following.season ?? 0, e: following.episode ?? 0 })}>
+              <Icon name="next" size={18} /><span>{t("player.nextEpisode")}</span>
+            </button>
+          {/if}
+          {#if request?.video}
+            <div class="menu-wrap">
+              <button class="ctl" onclick={(e) => toggleMenu("episodes", e)} aria-label={t("detail.episodes")} data-tip={t("detail.episodes")} aria-haspopup="dialog" aria-expanded={menu === "episodes"}>
+                <Icon name="episodes" />
+              </button>
+              {#if menu === "episodes"}
+                <EpisodesPanel type={request.meta.type} metaId={request.meta.id} current={request.videoId} onpick={pickEpisode} onclose={closeMenu} />
+              {/if}
+            </div>
+          {/if}
+          <div class="menu-wrap">
+            <button class="ctl" class:on={subsOn} onclick={(e) => toggleMenu("tracks", e)} aria-label={t("player.audioSubs")} data-tip={t("player.audioSubs")} aria-haspopup="menu" aria-expanded={menu === "tracks"}>
+              <Icon name="subtitles" />
+            </button>
+            {#if menu === "tracks"}
+              <div class="menu tracks" role="menu" aria-label={t("player.audioSubs")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>
+                <div class="col" role="group" aria-labelledby="menu-audio">
+                  <p class="col-head" id="menu-audio" role="none">{t("player.audio")}</p>
+                  {#each audioTracks as tr (tr.id)}
+                    <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("aid", tr.id)}>
+                      <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
+                    </button>
+                  {:else}
+                    <p class="empty" role="none">{t("player.noTracks")}</p>
+                  {/each}
+                </div>
+                <div class="col" role="group" aria-labelledby="menu-subs">
+                  <p class="col-head" id="menu-subs" role="none">{t("player.subtitles")}</p>
+                  <button role="menuitemradio" aria-checked={!subsOn} onclick={() => selectTrack("sid", "no")}>
+                    <span class="tick"><Icon name="check" size={16} /></span>{t("player.subsOff")}
+                  </button>
+                  {#each subTracks as tr (tr.id)}
+                    <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("sid", tr.id)}>
+                      <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
+                    </button>
+                  {/each}
+                </div>
+              </div>
             {/if}
           </div>
-        {/if}
-        <button onclick={otherSource} aria-label={t("player.otherSource")} title={t("player.otherSource")}>
-          <Icon name="sources" /><span class="lbl">{t("player.sources")}</span>
-        </button>
-        <div class="menu-wrap">
-          <button onclick={(e) => toggleMenu("speed", e)} aria-label={t("player.speed")} aria-haspopup="menu" aria-expanded={menu === "speed"}>
-            <Icon name="speed" /><span class="lbl">{speed === 1 ? t("player.speed") : `${speed}×`}</span>
-          </button>
-          {#if menu === "speed"}
-            <div class="menu narrow" role="menu" tabindex="-1" onkeydown={onMenuKey} use:focusIn>
-              {#each SPEEDS as s (s)}
-                <button role="menuitemradio" aria-checked={Math.abs(speed - s) < 0.01} class:sel={Math.abs(speed - s) < 0.01} onclick={() => setSpeed(s)}>
-                  {s === 1 ? t("player.speedNormal") : `${s}×`}
-                </button>
-              {/each}
-            </div>
+          <div class="menu-wrap">
+            <button class="ctl" class:wide={speed !== 1} onclick={(e) => toggleMenu("speed", e)} aria-label={t("player.speed")} data-tip={t("player.speed")} aria-haspopup="menu" aria-expanded={menu === "speed"}>
+              {#if speed === 1}<Icon name="speed" />{:else}<span class="rate">{speed}×</span>{/if}
+            </button>
+            {#if menu === "speed"}
+              <div class="menu narrow" role="menu" aria-label={t("player.speed")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>
+                {#each SPEEDS as s (s)}
+                  <button role="menuitemradio" aria-checked={Math.abs(speed - s) < 0.01} onclick={() => setSpeed(s)}>
+                    <span class="tick"><Icon name="check" size={16} /></span>{s === 1 ? t("player.speedNormal") : `${s}×`}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+          <button class="ctl" onclick={otherSource} aria-label={t("player.otherSource")} data-tip={t("player.otherSource")}><Icon name="sources" /></button>
+          {#if !isMobile}
+            <button
+              class="ctl tip-end"
+              onclick={toggleFullscreen}
+              aria-label={fullscreen ? t("player.exitFullscreen") : t("player.fullscreen")}
+              data-tip={fullscreen ? t("player.exitFullscreen") : t("player.fullscreen")}
+            >
+              <Icon name={fullscreen ? "shrink" : "fullscreen"} />
+            </button>
           {/if}
         </div>
-        <div class="menu-wrap">
-          <button onclick={(e) => toggleMenu("audio", e)} aria-label={t("player.audio")} aria-haspopup="menu" aria-expanded={menu === "audio"}>
-            <Icon name="volume" /><span class="lbl">{t("player.audio")}</span>
-          </button>
-          {#if menu === "audio"}
-            <div class="menu" role="menu" tabindex="-1" onkeydown={onMenuKey} use:focusIn>
-              {#each audioTracks as tr (tr.id)}
-                <button role="menuitemradio" aria-checked={tr.selected} class:sel={tr.selected} onclick={() => selectTrack("aid", tr.id)}>
-                  {trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
-                </button>
-              {:else}<p class="muted">{t("player.noTracks")}</p>{/each}
-            </div>
-          {/if}
-        </div>
-        <div class="menu-wrap">
-          <button onclick={(e) => toggleMenu("sub", e)} aria-label={t("player.subtitles")} aria-haspopup="menu" aria-expanded={menu === "sub"}>
-            <Icon name="subtitles" /><span class="lbl">{t("player.subtitles")}</span>
-          </button>
-          {#if menu === "sub"}
-            <div class="menu" role="menu" tabindex="-1" onkeydown={onMenuKey} use:focusIn>
-              <button role="menuitemradio" aria-checked={!subTracks.some((tr) => tr.selected)} class:sel={!subTracks.some((tr) => tr.selected)} onclick={() => selectTrack("sid", "no")}>{t("player.subsOff")}</button>
-              {#each subTracks as tr (tr.id)}
-                <button role="menuitemradio" aria-checked={tr.selected} class:sel={tr.selected} onclick={() => selectTrack("sid", tr.id)}>
-                  {trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
-                </button>
-              {/each}
-            </div>
-          {/if}
-        </div>
-        {#if !isMobile}<button onclick={toggleFullscreen} aria-label={t("player.fullscreen")}><Icon name="fullscreen" /></button>{/if}
       </div>
-    </div>
+    {/if}
   </div>
 </div>
 
 <style>
+  /* Everything sits on the film: glyphs without boxes, one quiet glass for what pops up, and
+     two scrims that only darken where text is. The chrome stays monochrome (see app.css). */
   .player {
     position: fixed;
     inset: 0;
     background: transparent;
+    --glass: rgba(16, 19, 28, 0.82);
   }
   .hide-cursor {
     cursor: none;
+  }
+  .backdrop {
+    position: absolute;
+    inset: -24px;
+    background: center / cover no-repeat;
+    filter: blur(14px) brightness(0.38) saturate(1.1);
+    transform: scale(1.04);
   }
   .ui {
     position: absolute;
@@ -1109,57 +1232,233 @@
     display: flex;
     flex-direction: column;
     opacity: 0;
-    transition: opacity var(--t-med);
+    transition: opacity var(--t-med) var(--ease-out);
   }
   .ui.visible {
     opacity: 1;
   }
+
+  /* ---- top: back, and what is playing --------------------------------------------- */
   .top {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: calc(var(--topbar-h) + 4px) 28px 0;
+    gap: 10px;
+    min-width: 0;
+    padding: calc(var(--topbar-h) + 2px) 24px 36px;
+    background: linear-gradient(rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.28) 60%, transparent);
   }
-  .round {
-    width: 42px;
-    height: 42px;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    background: rgba(13, 16, 25, 0.55);
-    backdrop-filter: blur(10px);
+  .heading {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
   }
-  .title {
-    font-family: var(--font-display);
+  .show {
     font-size: 20px;
-    font-weight: 650;
-    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
-  }
-  .source {
-    font-size: 12px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.1);
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .peers {
-    margin-left: auto;
-    font-size: 12px;
+  .episode {
+    display: flex;
+    gap: 8px;
+    margin: 0;
+    min-width: 0;
+    font-size: 13.5px;
+    color: var(--slate-2);
+    white-space: nowrap;
   }
+  .code {
+    flex: 0 0 auto;
+    color: var(--snow);
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .ep-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ---- buttons ----------------------------------------------------------------------- */
+  /* A glyph, and a soft disc behind it on hover: no outline boxes on the picture. */
+  .ctl {
+    position: relative;
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 50%;
+    color: rgba(245, 245, 245, 0.88);
+    transition:
+      background var(--t-fast),
+      color var(--t-fast),
+      transform var(--t-fast) var(--ease-out);
+  }
+  .ctl:hover,
+  .ctl[aria-expanded="true"] {
+    color: var(--snow);
+    background: rgba(245, 245, 245, 0.12);
+  }
+  .ctl:active {
+    transform: scale(0.92);
+    transition-duration: 60ms;
+  }
+  .ctl:focus-visible,
+  .pill:focus-visible {
+    border-radius: 999px;
+    outline-offset: 2px;
+  }
+  .ctl.play {
+    width: 48px;
+    height: 48px;
+    color: var(--snow);
+  }
+  /* Subtitles on: a small bar under the glyph says so without a label. */
+  .ctl.on::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 7px;
+    width: 14px;
+    height: 2px;
+    margin-left: -7px;
+    border-radius: 2px;
+    background: var(--snow);
+  }
+  .ctl.wide {
+    width: auto;
+    min-width: 44px;
+    padding: 0 10px;
+    border-radius: 999px;
+  }
+  .rate {
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .pill {
+    flex: 0 0 auto;
+    height: 38px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 16px 0 12px;
+    margin-right: 6px;
+    border-radius: 999px;
+    background: rgba(245, 245, 245, 0.14);
+    font-size: 13.5px;
+    font-weight: 650;
+    white-space: nowrap;
+    transition: background var(--t-fast);
+  }
+  .pill:hover {
+    background: rgba(245, 245, 245, 0.24);
+  }
+
+  /* Labels appear on hover or keyboard focus, above the glyph (never while its menu is open). */
+  [data-tip]::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    padding: 5px 10px;
+    border-radius: var(--radius-s);
+    background: var(--glass);
+    color: var(--snow);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translate(-50%, 4px);
+    transition:
+      opacity var(--t-fast),
+      transform var(--t-fast) var(--ease-out);
+    pointer-events: none;
+  }
+  [data-tip].tip-end::after {
+    left: auto;
+    right: 0;
+    transform: translateY(4px);
+  }
+  [data-tip]:hover::after,
+  [data-tip]:focus-visible::after {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition-delay: 350ms;
+  }
+  [data-tip].tip-end:hover::after,
+  [data-tip].tip-end:focus-visible::after {
+    transform: none;
+  }
+  [data-tip][aria-expanded="true"]::after {
+    display: none;
+  }
+
+  /* ---- middle: loading, errors, the phone's transport ----------------------------------- */
   .center {
     flex: 1;
+    display: grid;
+    place-items: center;
+    padding: 0 24px;
+  }
+  .notice {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     gap: 14px;
-    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+    max-width: 520px;
+    text-align: center;
+    text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+  }
+  .notice p {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+  .notice .stats {
+    margin-top: -8px;
+    font-size: 13px;
+    color: var(--slate-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .notice-icon {
+    width: 52px;
+    height: 52px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: rgba(240, 122, 122, 0.16);
+    color: var(--danger);
+  }
+  .err-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 6px;
+  }
+  .link {
+    padding: 6px 10px;
+    border-radius: var(--radius-s);
+    color: var(--slate-2);
+    font-size: 13.5px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: rgba(170, 176, 189, 0.5);
+  }
+  .link:hover {
+    color: var(--snow);
   }
   .spinner {
-    width: 54px;
-    height: 54px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
-    border: 4px solid rgba(255, 255, 255, 0.2);
+    border: 3px solid rgba(255, 255, 255, 0.18);
     border-top-color: var(--snow);
     animation: spin 0.9s linear infinite;
   }
@@ -1168,103 +1467,155 @@
       transform: rotate(360deg);
     }
   }
+  .transport {
+    display: flex;
+    align-items: center;
+    gap: 36px;
+  }
+  .ctl.big,
+  .ctl.huge {
+    background: rgba(13, 16, 25, 0.42);
+    color: var(--snow);
+  }
+  .ctl.big {
+    width: 56px;
+    height: 56px;
+  }
+  .ctl.huge {
+    width: 72px;
+    height: 72px;
+  }
+
+  /* ---- up next ----------------------------------------------------------------------- */
   .up-next {
     position: absolute;
-    right: 40px;
-    bottom: 132px;
+    right: 24px;
+    bottom: 128px;
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-width: 380px;
-    padding: 18px 20px;
-    border-radius: var(--radius-l, 16px);
-    background: rgba(13, 16, 25, 0.88);
+    gap: 14px;
+    max-width: 440px;
+    padding: 12px;
+    border-radius: var(--radius-m);
+    background: var(--glass);
     backdrop-filter: blur(16px);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
     pointer-events: auto;
   }
-  .up-next small {
-    color: var(--slate-2);
+  .up-thumb {
+    width: 136px;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: var(--radius-s);
+    background: var(--ink-3);
   }
-  .up-next b {
-    font-size: 17px;
+  .up-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 2px 4px 0 0;
+  }
+  .up-text small {
+    color: var(--slate-2);
+    font-size: 12.5px;
+  }
+  .up-text b {
+    display: flex;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .up-actions {
     display: flex;
     gap: 8px;
-    margin-top: 8px;
+    margin-top: auto;
+    padding-top: 8px;
   }
-  .err-actions {
-    display: flex;
-    gap: 10px;
+  /* "Play now" empties as the countdown runs out. */
+  .countdown {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
   }
-  .err {
-    color: var(--danger);
-    max-width: 560px;
-    text-align: center;
+  .countdown::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: rgba(13, 16, 25, 0.2);
+    transform-origin: left;
+    transform: scaleX(calc(1 - var(--left, 1)));
+    transition: transform 1s linear;
   }
+
+  /* ---- bottom: timeline and controls ------------------------------------------------------ */
   .bottom {
-    padding: 40px 28px 22px;
-    background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+    padding: 64px 24px 16px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.5) 45%, rgba(0, 0, 0, 0.82));
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-top: 6px;
+  }
+  .vol {
+    display: flex;
+    align-items: center;
+  }
+  /* The slider opens out of the speaker on hover or focus, so it isn't always in the way. */
+  .vol input {
+    width: 0;
+    opacity: 0;
+    margin: 0;
+    transition:
+      width var(--t-med) var(--ease-out),
+      opacity var(--t-fast),
+      margin var(--t-med) var(--ease-out);
+  }
+  .vol:hover input,
+  .vol:focus-within input {
+    width: 92px;
+    opacity: 1;
+    margin: 0 10px 0 4px;
   }
   input[type="range"] {
     appearance: none;
     height: 4px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.25);
-    accent-color: var(--snow);
+    background: linear-gradient(to right, var(--snow) var(--fill, 0%), rgba(255, 255, 255, 0.25) var(--fill, 0%));
     cursor: pointer;
   }
   input[type="range"]::-webkit-slider-thumb {
     appearance: none;
-    width: 14px;
-    height: 14px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
     background: var(--snow);
   }
-  .bar {
+  input[type="range"]:focus-visible {
+    outline-offset: 6px;
+    border-radius: 4px;
+  }
+  .source {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 12px;
-  }
-  .bar button {
-    height: 42px;
-    min-width: 42px;
-    padding: 0 10px;
-    border-radius: 999px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    transition: background var(--t-fast);
-  }
-  .bar button:hover {
-    background: rgba(255, 255, 255, 0.12);
-  }
-  .bar .play {
-    width: 52px;
-    height: 52px;
-    background: var(--snow);
-    color: var(--ink);
-  }
-  .bar .play:hover {
-    background: #fff;
-  }
-  .vol {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .vol input {
-    width: 96px;
-  }
-  .lbl {
-    font-size: 13px;
-    font-weight: 600;
+    gap: 12px;
+    min-width: 0;
+    margin: 0 0 0 10px;
+    font-size: 12.5px;
+    color: var(--slate-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .spacer {
     flex: 1;
   }
+
+  /* ---- menus ----------------------------------------------------------------------- */
   .menu-wrap {
     position: relative;
   }
@@ -1272,33 +1623,82 @@
     position: absolute;
     right: 0;
     bottom: 52px;
-    min-width: 220px;
-    max-height: 320px;
+    z-index: 2;
+    min-width: 200px;
+    max-height: min(340px, calc(100vh - var(--topbar-h) - 160px));
     overflow-y: auto;
     padding: 6px;
     border-radius: var(--radius-m);
-    background: rgba(20, 24, 36, 0.92);
+    background: var(--glass);
     backdrop-filter: blur(16px);
     box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+    scrollbar-width: thin;
   }
   .menu.narrow {
-    min-width: 120px;
+    min-width: 140px;
+  }
+  .menu.tracks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(180px, 1fr));
+    gap: 6px;
+    min-width: 400px;
+  }
+  .col {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .col + .col {
+    padding-left: 6px;
+    border-left: 1px solid var(--line);
+  }
+  .col-head {
+    margin: 0;
+    padding: 8px 10px 6px;
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--slate-2);
   }
   .menu button {
     width: 100%;
-    justify-content: flex-start;
+    min-height: 38px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px 6px 8px;
     border-radius: var(--radius-s);
+    color: var(--slate-2);
+    font-size: 13.5px;
+    text-align: left;
+    transition:
+      background var(--t-fast),
+      color var(--t-fast);
+  }
+  .menu button:hover {
+    background: rgba(245, 245, 245, 0.08);
+    color: var(--snow);
+  }
+  .menu button[aria-checked="true"] {
+    color: var(--snow);
+    font-weight: 650;
+  }
+  .tick {
+    flex: 0 0 16px;
+    display: grid;
+    opacity: 0;
+  }
+  [aria-checked="true"] > .tick {
+    opacity: 1;
+  }
+  .menu .empty {
+    margin: 0;
+    padding: 8px 10px;
+    color: var(--slate);
     font-size: 13px;
   }
-  .menu button.sel {
-    background: rgba(255, 255, 255, 0.14);
-    font-weight: 700;
-  }
-  .menu p {
-    padding: 8px 12px;
-    margin: 0;
-  }
-  /* Phone: touch layer below the controls; the controls themselves stay tappable. */
+
+  /* ---- phone ------------------------------------------------------------------------- */
+  /* Touch layer below the controls; the controls themselves stay tappable. */
   .gestures {
     position: absolute;
     inset: 0;
@@ -1310,22 +1710,36 @@
   .player.mobile .ui.visible .top,
   .player.mobile .ui.visible .bottom,
   .player.mobile .ui.visible .up-next,
-  .player.mobile .ui .err-actions {
+  .player.mobile .ui.visible .transport,
+  .player.mobile .ui .notice {
     pointer-events: auto;
   }
   .player.mobile .top {
-    padding: max(14px, var(--safe-top)) max(18px, var(--safe-left)) 0;
+    padding: max(12px, var(--safe-top)) max(14px, var(--safe-right)) 28px max(14px, var(--safe-left));
   }
   .player.mobile .bottom {
-    padding: 28px max(18px, var(--safe-right)) max(14px, var(--safe-bottom));
+    padding: 28px max(14px, var(--safe-right)) max(10px, var(--safe-bottom)) max(14px, var(--safe-left));
   }
-  .player.mobile .lbl {
+  .player.mobile .show {
+    font-size: 17px;
+  }
+  .player.mobile .up-next {
+    right: max(14px, var(--safe-right));
+    bottom: calc(110px + var(--safe-bottom));
+  }
+  .player.mobile .up-thumb {
     display: none;
   }
-  .player.mobile .bar button {
-    min-width: 44px;
-    min-height: 44px;
+  .player.mobile [data-tip]::after {
+    display: none;
   }
+  .player.mobile .menu {
+    max-height: calc(100vh - 110px - var(--safe-top));
+  }
+  .player.mobile .menu.tracks {
+    min-width: min(400px, calc(100vw - 32px));
+  }
+
   .hint {
     position: absolute;
     top: 50%;
@@ -1334,11 +1748,12 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 16px;
+    padding: 9px 16px;
     border-radius: 999px;
-    background: rgba(13, 16, 25, 0.72);
+    background: var(--glass);
     backdrop-filter: blur(12px);
     font-weight: 650;
+    font-variant-numeric: tabular-nums;
     transform: translate(-50%, -50%);
     pointer-events: none;
   }

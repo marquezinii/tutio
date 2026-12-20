@@ -94,6 +94,27 @@ test("a title opens and lists its sources", async ({ page }) => {
   await expect(sources.getByRole("link", { name: /add-ons/i })).toBeVisible();
 });
 
+test("the player plays, and its audio and subtitles menu works without pausing", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  // The mock's stand-in player starts on its own: the controls come with the first picture.
+  const pause = page.getByRole("button", { name: "Pause" });
+  await expect(pause).toBeVisible();
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  const menu = page.getByRole("menu", { name: "Audio & subtitles" });
+  await menu.getByRole("group", { name: "Subtitles" }).getByRole("menuitemradio", { name: "Spanish" }).click();
+  await expect(menu).toBeHidden();
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  await expect(menu.getByRole("menuitemradio", { name: "Spanish" })).toHaveAttribute("aria-checked", "true");
+  // A click on the picture closes the menu, and only that: the film keeps playing.
+  await page.mouse.click(400, 300);
+  await expect(menu).toBeHidden();
+  await expect(pause).toBeVisible();
+  await page.mouse.click(400, 300);
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+});
+
 test("a title's library button adds it once the library has answered", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();

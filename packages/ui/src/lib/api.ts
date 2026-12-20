@@ -44,8 +44,9 @@ function invoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ?
   return tauriInvoke<RetOf<K>>(cmd, args[0] as never);
 }
 
-/** Subscribes to a backend event; a no-op outside the desktop app. */
+/** Subscribes to a backend event; outside the desktop app only the mock's player talks. */
 export function listen<T>(event: string, cb: EventCallback<T>): Promise<() => void> {
+  if (mock) return mock.then((m) => m.mockListen(event, cb as EventCallback<unknown>));
   if (!inTauri) return Promise.resolve(() => {});
   if (isAndroid && event === "player") {
     // Android's player plugin calls the page directly (no event bus round trip per tick).

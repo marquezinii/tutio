@@ -137,6 +137,9 @@ export default {
   "profile.default": "Yo",
   "action.resume": "Seguir desde {time}",
   "player.fullscreen": "Pantalla completa",
+  "player.exitFullscreen": "Salir de pantalla completa",
+  "player.audioSubs": "Audio y subtítulos",
+  "player.unmute": "Activar sonido",
   "player.peersStats": "{peers} pares · {speed}",
 
   "settings.title": "Ajustes",
@@ -380,7 +383,6 @@ export default {
   "player.noneWorked": "Ninguna de las {n} fuentes probadas funcionó ahora.",
   "player.noSources": "Ningún complemento tiene una fuente para este título.",
   "player.tryAuto": "Buscar una automáticamente",
-  "player.sources": "Fuentes",
   "player.source": "Fuente en uso",
   "detail.autoText": "Tutio elige la mejor fuente por ti y cambia solo si una falla.",
   "detail.pickManually": "Elegir la fuente yo mismo",
