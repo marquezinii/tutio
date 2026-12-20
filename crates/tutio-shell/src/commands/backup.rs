@@ -212,6 +212,7 @@ pub async fn import_nuvio(
     state: Shared<'_>,
     separate: bool,
 ) -> CmdResult<ImportReport> {
+    state.check_manage_device()?;
     let dir = import::nuvio_data_dir().ok_or("nuvio_not_found")?;
     let imported = import::read_nuvio(&dir).map_err(err)?;
     let report = apply_import(&state, imported, separate)
@@ -229,6 +230,7 @@ pub async fn import_stremio(
     password: Option<String>,
     auth_key: Option<String>,
 ) -> CmdResult<ImportReport> {
+    state.check_manage_device()?;
     let http = state.client.http().clone();
     let key = match (auth_key.filter(|k| !k.trim().is_empty()), email, password) {
         (Some(key), _, _) => key.trim().to_owned(),
@@ -336,6 +338,7 @@ pub async fn backup_import(
     state: Shared<'_>,
     json: String,
 ) -> CmdResult<ImportReport> {
+    state.check_manage_device()?;
     let backup: Backup = serde_json::from_str(&json).map_err(|e| format!("backup_invalid: {e}"))?;
     if backup.format != BACKUP_FORMAT {
         return Err("backup_wrong_format".into());

@@ -335,6 +335,8 @@ pub async fn sync_sign_out(
     default_name: Option<String>,
     force: Option<bool>,
 ) -> CmdResult<()> {
+    // Signing out leaves a fresh, unlimited profile: not a kids profile's way out.
+    state.check_manage_device()?;
     if state.sync_session.lock().unwrap().is_none() {
         return Ok(());
     }
@@ -442,6 +444,7 @@ pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
 /// or the local network), since passwords are sent to it.
 #[tauri::command]
 pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<SyncInfo> {
+    state.check_manage_device()?;
     let (url, key) = crate::state::custom_server(&url, &key)?.unwrap_or_default();
     {
         // Not while a sign-in is saving its session (see start_session).

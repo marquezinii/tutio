@@ -168,6 +168,24 @@ export interface Profile {
   position: number;
   /** Choosing it asks its PIN (set on the account's web page). */
   locked?: boolean;
+  /** A kids profile (set on the account's web page): titles rated for children only, and no
+   * add-ons, profiles or account to manage. Never the main profile. */
+  kids?: boolean;
+}
+
+/** A page of a catalog for Discover: the titles shown, and how many the add-on sent (paging
+ * counts those, also the ones hidden from a kids profile). */
+export interface CatalogPage {
+  items: MetaPreview[];
+  sent: number;
+}
+
+/** The profile in use is a kids profile; `blocked` says why it can be shown nothing (the
+ * backend's `kids.rs`): no TMDB in this build, "Titles and posters in your language" off, or
+ * TMDB resting after failures. */
+export interface KidsStatus {
+  kids: boolean;
+  blocked: "no_tmdb" | "off" | "resting" | null;
 }
 
 export interface SeenMark {

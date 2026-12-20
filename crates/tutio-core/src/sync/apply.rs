@@ -134,8 +134,8 @@ impl Store {
                     self.conn
                         .prepare_cached(
                             "INSERT INTO profiles (uid, name, color, avatar, position,
-                                                   created_at, updated_at, dirty, in_cloud, pin)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1, ?7)",
+                                                   created_at, updated_at, dirty, in_cloud, pin, kids)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0, 1, ?7, ?8)",
                         )?
                         .execute(params![
                             r.uid,
@@ -144,7 +144,8 @@ impl Store {
                             r.avatar,
                             r.position,
                             r.updated_at,
-                            Self::readable_pin(r)
+                            Self::readable_pin(r),
+                            r.kids
                         ])?;
                     n += 1;
                 }
@@ -161,12 +162,15 @@ impl Store {
         r.pin.as_deref().filter(|p| !p.is_empty())
     }
 
-    /// Take the account's PIN for local profile `id`. Changes nothing else.
+    /// Take the account's PIN and kids mark for local profile `id`. Changes nothing else.
     fn adopt_profile_lock(&self, id: i64, r: &ProfileRow) -> Result<usize> {
         Ok(self
             .conn
-            .prepare_cached("UPDATE profiles SET pin = ?2 WHERE id = ?1 AND pin IS NOT ?2")?
-            .execute(params![id, Self::readable_pin(r)])?)
+            .prepare_cached(
+                "UPDATE profiles SET pin = ?2, kids = ?3
+                 WHERE id = ?1 AND NOT (pin IS ?2 AND kids = ?3)",
+            )?
+            .execute(params![id, Self::readable_pin(r), r.kids])?)
     }
 
     /// Apply pulled library rows and return how many changed here. Rows of a profile this
@@ -730,6 +734,7 @@ mod tests {
             updated_at: t,
             deleted: true,
             pin: None,
+            kids: false,
         };
         // Deleted, with nothing to replace it: it stays and goes back newer than the deletion.
         st.apply_profiles(std::slice::from_ref(&gone)).unwrap();
@@ -747,6 +752,7 @@ mod tests {
             updated_at: t + 1,
             deleted: false,
             pin: None,
+            kids: false,
         };
         let gone = ProfileRow {
             updated_at: t + 2,
@@ -781,6 +787,7 @@ mod tests {
             updated_at: now() + 100,
             deleted: true,
             pin: None,
+            kids: false,
         };
         assert_eq!(st.apply_profiles(&[gone]).unwrap(), 1);
         assert_eq!(st.profiles().unwrap().len(), 1);
@@ -906,6 +913,7 @@ mod tests {
             name: "Old name".into(),
             updated_at: mine.updated_at - 5,
             pin: Some(hash.clone()),
+            kids: true,
             ..mine.clone()
         };
         st.apply_profiles(std::slice::from_ref(&from_account))
@@ -913,18 +921,27 @@ mod tests {
         let p = &st.profiles().unwrap()[0];
         assert_eq!(p.name, "Renamed", "the newer rename stays");
         assert!(p.locked);
+        let kids: bool = st
+            .conn
+            .query_row(
+                "SELECT kids FROM profiles WHERE id = ?1",
+                [SEEDED_PROFILE],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(kids, "the kids mark lands the same way");
         assert_eq!(st.profile_pin(SEEDED_PROFILE).unwrap(), Some(hash));
         let out = st.outbox().unwrap();
         assert_eq!(out.profiles, [mine], "still only the rename to send");
+        let sent = serde_json::to_string(&out.profiles).unwrap();
         assert!(
-            !serde_json::to_string(&out.profiles)
-                .unwrap()
-                .contains("pin"),
-            "the PIN never goes up"
+            !sent.contains("pin") && !sent.contains("kids"),
+            "the PIN and the kids mark never go up"
         );
         // Removed on the web page: gone here too.
         st.apply_profiles(&[ProfileRow {
             pin: None,
+            kids: false,
             ..from_account
         }])
         .unwrap();
@@ -945,6 +962,7 @@ mod tests {
             updated_at: 10,
             deleted: false,
             pin: Some("pbkdf2-sha256$1000$AQEBAQEBAQEBAQEBAQEBAQ==$x".into()),
+            kids: false,
         }])
         .unwrap();
         let kid = st.profiles().unwrap().into_iter().find(|p| p.uid == "kid");

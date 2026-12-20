@@ -120,6 +120,26 @@ describe("a locked profile", () => {
     expect(switchProfileApi).toHaveBeenLastCalledWith(2, "1234");
   });
 
+  it("leaving_a_kids_profile_asks_a_grown_ups_pin", async () => {
+    session.active = 1;
+    session.profiles = [{ ...profile(1, null), kids: true }, profile(2, null), { ...profile(3, null), locked: true }];
+    switchProfileApi.mockRejectedValueOnce(new Error("pin_required")).mockResolvedValueOnce(undefined);
+    const done = switchProfile(2);
+    await tick();
+    expect(pinPrompt.profile?.id).toBe(2);
+    expect(pinPrompt.grownUp).toBe(true);
+    answerPin("1234");
+    expect(await done).toBe(true);
+    // A locked profile asks its own PIN, from anywhere.
+    session.active = 1;
+    switchProfileApi.mockResolvedValueOnce(undefined);
+    const own = switchProfile(3);
+    await tick();
+    expect(pinPrompt.grownUp).toBe(false);
+    answerPin("1111");
+    expect(await own).toBe(true);
+  });
+
   it("giving_up_keeps_the_current_profile", async () => {
     session.active = 1;
     session.profiles = [profile(1, null), { ...profile(2, null), locked: true }];

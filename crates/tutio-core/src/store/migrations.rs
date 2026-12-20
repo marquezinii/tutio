@@ -234,6 +234,11 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE profiles ADD COLUMN pin TEXT;
 "#,
+    // v16: kids profiles (`kids.rs`), marked on the account's web page like the PIN: comes only
+    // from the account (sync), never written or sent by this device.
+    r#"
+    ALTER TABLE profiles ADD COLUMN kids INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).

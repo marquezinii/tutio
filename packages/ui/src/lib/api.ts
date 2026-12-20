@@ -86,6 +86,7 @@ export const api = {
     invoke("profile_update", { id, name, color, avatar }),
   deleteProfile: (id: number) => invoke("profile_delete", { id }),
   switchProfile: (id: number, pin: string | null = null) => invoke("profile_switch", { id, pin }),
+  kidsStatus: () => invoke("kids_status"),
 
   watchedFor: (metaId: string) => invoke("watched_for", { metaId }),
   setWatched: (items: SeenMark[], seen: boolean) => invoke("watched_set", { items, seen }),
@@ -164,6 +165,9 @@ export const api = {
         genre: genre || null,
       }),
     ),
+  /** One page of a catalog for Discover (not cached here: each page is asked once). */
+  catalogPage: (c: CatalogRef, skip = 0, genre?: string) =>
+    invoke("catalog_page", { transportUrl: c.transportUrl, kind: c.type, id: c.id, skip, genre: genre || null }),
   /** Forget cached catalogs and title pages (memory and disk). */
   clearCache: () => {
     cacheClear();

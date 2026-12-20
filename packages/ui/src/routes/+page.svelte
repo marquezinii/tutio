@@ -17,8 +17,9 @@
   import Shelf from "$lib/components/Shelf.svelte";
   import { isMobile } from "$lib/platform";
   import { nothingPlays } from "$lib/sources";
-  import type { CatalogRef, DiscoverCatalog, LibraryItem, MetaPreview, Progress } from "$lib/types";
+  import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "$lib/types";
   import { ui } from "$lib/ui.svelte";
+  import { isKids } from "$lib/session.svelte";
 
   let catalogs = $state<CatalogRef[] | null>(null);
   // Rows the add-ons offer before the person hid some: none at all means "install one".
@@ -42,6 +43,9 @@
   let noSources = $state(false);
   let sourcesHintDismissed = $state(false);
   let pageY = $state(0);
+  // A kids profile that can be shown nothing (no TMDB, the switch off, TMDB resting): said why.
+  let kidsBlocked = $state<KidsStatus["blocked"]>(null);
+  const kids = $derived(isKids());
 
   const newestFirst = (l: LibraryItem[]) => [...l].sort((a, b) => b.addedAt - a.addedAt).slice(0, 30);
   function refreshSaved() {
@@ -63,6 +67,8 @@
       // Unknown (the list failed) is not "nothing plays": no hint then.
       api.addons().catch(() => null),
     ]);
+    if (mine !== loadSeq) return;
+    kidsBlocked = isKids() ? await api.kidsStatus().then((s) => s.blocked, () => null) : null;
     if (mine !== loadSeq) return;
     noSources = installed !== null && nothingPlays(installed);
     boardFailed = all === null;
@@ -156,10 +162,12 @@
     <img src="/brand/mark-dark-bg.png" alt="" width="80" height="80" />
     <h1>{t("home.welcome")}</h1>
     <p class="muted">{t("home.welcomeText")}</p>
-    <div class="welcome-actions">
-      <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
-      <a class="btn" href="/import">{t("home.importOther")}</a>
-    </div>
+    {#if !kids}
+      <div class="welcome-actions">
+        <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
+        <a class="btn" href="/import">{t("home.importOther")}</a>
+      </div>
+    {/if}
   </div>
 {:else}
   {#if isMobile}
@@ -178,7 +186,16 @@
     {#if catalogs !== null && catalogs.length === 0}
       <p class="muted all-hidden">{t("home.allHidden")} <a href="/settings#inicio">{t("home.showRows")}</a></p>
     {/if}
-    {#if noSources && !sourcesHintDismissed}
+    {#if kidsBlocked}
+      <aside class="hint" role="status">
+        <div>
+          <b>{t("kids.blockedTitle")}</b>
+          <span>{t(`kids.blocked.${kidsBlocked}`)}</span>
+        </div>
+      </aside>
+    {:else if kids}
+      <!-- A kids profile isn't the one to set the app up: no import or add-on hints. -->
+    {:else if noSources && !sourcesHintDismissed}
       <!-- Import first: whoever sets Tutio up usually has add-ons in another app already. -->
       <aside class="hint" aria-labelledby="no-sources-title">
         <div>

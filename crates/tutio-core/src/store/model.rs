@@ -24,6 +24,10 @@ pub struct Profile {
     /// never leaves the core.
     #[serde(default)]
     pub locked: bool,
+    /// A kids profile (set on the account's web page): sees only titles rated for children,
+    /// and can't manage add-ons, other profiles or the account. Never true for the main profile.
+    #[serde(default)]
+    pub kids: bool,
 }
 
 /// A title a profile keeps for later.

@@ -83,6 +83,7 @@ pub async fn auto_sources(
     exclude: Option<Vec<String>>,
     binge: Option<Binge>,
 ) -> CmdResult<Vec<autopick::Candidate>> {
+    state.check_kids_title(&kind, &id).await?;
     let prefs = prefs_for(&state, &id, binge);
     let found = found_for(&state, &kind, &id, &prefs, Timing::default()).await;
     let history = {
@@ -104,6 +105,7 @@ pub async fn auto_sources(
 /// starts as soon as it is asked for. Returns how many addons answered with links.
 #[tauri::command]
 pub async fn prefetch_sources(state: Shared<'_>, kind: String, id: String) -> CmdResult<usize> {
+    state.check_kids_title(&kind, &id).await?;
     let prefs = prefs_for(&state, &id, None);
     // Nobody waits on it: every addon gets until the limit.
     let found = found_for(&state, &kind, &id, &prefs, Timing::patient()).await;

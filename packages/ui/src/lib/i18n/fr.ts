@@ -602,4 +602,14 @@ export default {
   // The account's web page (tutio.online/account): PINs and kids profiles are set there
   "account.manageText": "Le code PIN d'un profil et les profils enfants se règlent sur la page de votre compte.",
   "account.manageLink": "Gérer sur tutio.online",
+  // Kids profile (R-PROF-10): set on the account's page; the app filters and limits.
+  "kids.badge": "Enfants",
+  "kids.note": "Ceci est un profil enfant : il ne montre que les titres classés pour les enfants et ne peut modifier ni les modules, ni les profils, ni le compte.",
+  "kids.exitTitle": "Demande à un adulte de saisir le code PIN",
+  "kids.blockedTitle": "Rien à afficher sur ce profil enfant",
+  "kids.blocked.no_tmdb": "Cette version de Tutio ne peut pas vérifier les classifications par âge : un profil enfant n'affiche donc aucun titre.",
+  "kids.blocked.off": "Les classifications par âge viennent de TMDB : activez « Titres et affiches dans votre langue » dans Réglages › Langue.",
+  "kids.blocked.resting": "Impossible de vérifier les classifications par âge pour l'instant. Réessayez dans quelques minutes.",
+  "err.kids_profile": "Un profil enfant ne peut pas faire ça.",
+  "err.kids_blocked": "Ce titre n'est pas disponible sur un profil enfant.",
 } satisfies Messages;

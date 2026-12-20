@@ -30,10 +30,13 @@ pub fn profile_create(
     color: String,
     avatar: Option<String>,
 ) -> CmdResult<Profile> {
-    state
-        .store
-        .lock()
-        .unwrap()
+    let active = state.profile();
+    let store = state.store.lock().unwrap();
+    // Any profile adds people (R-PROF-7), except a kids profile (R-PROF-10).
+    if !store.may_manage_device(active).map_err(err)? {
+        return Err("kids_profile".into());
+    }
+    store
         .create_profile(&name, &color, avatar.as_deref())
         .map_err(err)
 }
@@ -74,6 +77,13 @@ pub fn profile_delete(state: Shared<'_>, id: i64) -> CmdResult<()> {
     Ok(())
 }
 
+/// Whether the profile in use is a kids profile, and why it sees nothing when it can't be
+/// filtered (R-PROF-10).
+#[tauri::command]
+pub fn kids_status(state: Shared<'_>) -> crate::kids::KidsStatus {
+    state.kids_status()
+}
+
 #[tauri::command]
 pub fn profile_switch(state: Shared<'_>, id: i64, pin: Option<String>) -> CmdResult<()> {
     switch_to(&state, id, pin.as_deref())
@@ -85,21 +95,27 @@ pub fn profile_switch(state: Shared<'_>, id: i64, pin: Option<String>) -> CmdRes
 /// end a pause.
 fn switch_to(state: &AppState, id: i64, pin: Option<&str>) -> CmdResult<()> {
     let _turn = state.pin_turn.lock().unwrap();
-    let (stored, mut tries) = {
+    let (guard, stored, mut tries) = {
         let store = state.store.lock().unwrap();
         if !store.profiles().map_err(err)?.iter().any(|p| p.id == id) {
             return Err("profile not found".into());
         }
-        (
-            store.profile_pin(id).map_err(err)?,
-            store.pin_tries(id).map_err(err)?,
-        )
+        // Whose PIN: the profile's own, or the main profile's when leaving a kids profile.
+        let guard = store.pin_guard(state.profile(), id).map_err(err)?;
+        match guard {
+            Some(g) => (
+                g,
+                store.profile_pin(g).map_err(err)?,
+                store.pin_tries(g).map_err(err)?,
+            ),
+            None => (id, None, Default::default()),
+        }
     };
     // Checked without the store: the hash takes a moment, and the app keeps using the store.
     let unlocked = tries.unlock_now(stored.as_deref(), pin);
     let store = state.store.lock().unwrap();
     if stored.is_some() {
-        store.set_pin_tries(id, &tries).map_err(err)?;
+        store.set_pin_tries(guard, &tries).map_err(err)?;
     }
     unlocked.map_err(|r| r.to_string())?;
     store
@@ -161,5 +177,38 @@ mod tests {
             state.store.lock().unwrap().pin_tries(main).unwrap().until > 0,
             "kept in the store, for the next launch"
         );
+    }
+
+    /// Leaving a kids profile for an open one takes the main profile's PIN (R-PROF-10).
+    #[test]
+    fn leaving_a_kids_profile_takes_the_main_profiles_pin() {
+        let store = Store::open_in_memory().unwrap();
+        let kid = store.create_profile("Kid", "#fff", None).unwrap().id;
+        let open = store.create_profile("Open", "#fff", None).unwrap().id;
+        store.set_account_kids(kid, true).unwrap();
+        let state = AppState::for_tests(store);
+        let main = state.profile();
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_account_pin(main, Some(&hash_pin("1234", &[9; 16], 1_000)))
+            .unwrap();
+        switch_to(&state, kid, None).unwrap();
+        assert_eq!(switch_to(&state, open, None), Err("pin_required".into()));
+        assert_eq!(
+            switch_to(&state, open, Some("0000")),
+            Err("pin_wrong".into())
+        );
+        assert_eq!(
+            state.store.lock().unwrap().pin_tries(main).unwrap().wrong,
+            1,
+            "counted against the PIN that was asked"
+        );
+        switch_to(&state, open, Some("1234")).unwrap();
+        assert_eq!(state.profile(), open);
+        // A kids profile can't add a way out either.
+        switch_to(&state, kid, None).unwrap();
+        assert!(!state.store.lock().unwrap().may_manage_device(kid).unwrap());
     }
 }

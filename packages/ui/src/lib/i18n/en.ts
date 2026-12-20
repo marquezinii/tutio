@@ -611,6 +611,16 @@ export const en = {
   // The account's web page (tutio.online/account): PINs and kids profiles are set there
   "account.manageText": "A profile's PIN and kids profiles are set on your account's page.",
   "account.manageLink": "Manage on tutio.online",
+  // Kids profile (R-PROF-10): set on the account's page; the app filters and limits.
+  "kids.badge": "Kids",
+  "kids.note": "This is a kids profile: it shows only titles rated for children, and can't change add-ons, profiles or the account.",
+  "kids.exitTitle": "Ask a grown-up to enter the PIN",
+  "kids.blockedTitle": "Nothing to show on this kids profile",
+  "kids.blocked.no_tmdb": "This version of Tutio can't check age ratings, so a kids profile shows no titles.",
+  "kids.blocked.off": "Age ratings come from TMDB: turn on “Titles and posters in your language” in Settings › Language.",
+  "kids.blocked.resting": "Age ratings can't be checked right now. Try again in a few minutes.",
+  "err.kids_profile": "A kids profile can't do that.",
+  "err.kids_blocked": "This title isn't available on a kids profile.",
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -304,6 +304,18 @@ impl AppState {
         st.is_main_profile(active).unwrap_or(true)
     }
 
+    /// Importing, restoring a backup, signing out and pointing sync elsewhere are not for a
+    /// kids profile (`Store::may_manage_device`, R-PROF-10).
+    pub fn check_manage_device(&self) -> Result<(), String> {
+        let active = *self.profile.lock().unwrap();
+        let may = self.store.lock().unwrap().may_manage_device(active);
+        if may.unwrap_or(true) {
+            Ok(())
+        } else {
+            Err("kids_profile".into())
+        }
+    }
+
     /// Add-ons are shared by every profile. With the family lock on, the other profiles use
     /// them as they are (grandparents can't break the setup by accident): `Store::may_change_addons`.
     pub fn check_family_lock(&self) -> Result<(), String> {

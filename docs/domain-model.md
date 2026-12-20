@@ -57,7 +57,10 @@ client could break. `core` = `crates/tutio-core/src`.
 | There is always a main profile, and no command on this device deletes it | R-PROF-3 | `household.rs` `main_profile_id` (the account's choice, else the first in `position, uid`); `profiles.rs` `delete_profile` | A deletion pulled by sync is applied anyway, and `settle_main_profile` makes the first profile the main one |
 | The list's first profile is the main one when the account names none | R-PROF-3 | `PROFILE_ORDER` (`position, uid`), shared by the list and the main profile | — |
 | A profile with a PIN is chosen only with it; five wrong PINs in a row pause that profile | R-PROF-9 | `core/store/pin.rs` `PinTries::unlock` (the count is kept on the device under `keys::pin_tries`), called by `shell/commands/profiles.rs` `profile_switch` | The interface asks (`ui/lib/session.svelte.ts` `switchProfile`) |
-| A PIN is written only by the account's web page; no device sends it | R-PROF-9 | `core/sync/wire.rs` (`ProfileRow.pin` is never serialized); `core/sync/apply.rs` `adopt_profile_lock` | The server's `pin` format check (`20261220000000_profile_pin.sql`); row security keeps it to the account |
+| A kids profile sees only titles rated for children; unknown ratings are hidden | R-PROF-10 | `core/kids.rs` `for_children`, applied by `shell/kids.rs` `kids_allowed` (catalogs, search, title pages, sources, Continue watching, library) | The interface hides what it can't do (`ui/lib/session.svelte.ts` `isKids`) |
+| A kids profile changes no add-ons, profiles, account or device data; the main profile is never one | R-PROF-10 | `core/store/household.rs` `is_kids`, `may_manage_device`, `may_change_addons`, `may_edit_profile`, `check_profile_delete` | `shell/state.rs` `check_manage_device` |
+| Leaving a kids profile asks the main profile's PIN when the profile chosen has none | R-PROF-10 | `core/store/household.rs` `pin_guard`, called by `shell/commands/profiles.rs` `profile_switch` | The interface says "ask a grown-up" (`ui/lib/pin.svelte.ts`) |
+| A PIN or kids mark is written only by the account's web page; no device sends it | R-PROF-9, R-PROF-10 | `core/sync/wire.rs` (`ProfileRow.pin` and `.kids` are never serialized); `core/sync/apply.rs` `adopt_profile_lock` | The server's `pin` format check (`20261220000000_profile_pin.sql`); row security keeps both to the account (`20261220010000_kids_profiles.sql`) |
 | Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
 | A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |
 | The newest row wins, as a whole | R-SYNC-3 | `core/sync/apply.rs`; `core/store/mod.rs` `stamp` | The server's triggers |
@@ -75,6 +78,7 @@ the concept doesn't exist in that layer.
 |---|---|---|---|---|
 | Profile | `Profile` | `profiles` | `profiles` | `profiles[]` (no uid) |
 | PIN | `Profile.locked` (never the hash), `profile_pin`, `PinTries` | `profiles.pin` (the hash); wrong tries in setting `pin_tries.<local id>` | `profiles.pin` | — (never) |
+| Kids profile | `Profile.kids`, `is_kids`, `KidsStatus`, `isKids` | `profiles.kids` (0/1); ratings cached as `cache` rows `ratings|movie|<tmdb id>`, `ratings|tv|<tmdb id>` | `profiles.kids` | — (never) |
 | Main profile | `keys::MAIN_PROFILE`, `main_profile_id`, `isMain` | setting `account.owner` | `settings` row `account.owner` | — (not carried) |
 | Family lock | `keys::FAMILY_LOCK`, `family_locked` | setting `account.addons_locked` | `settings` row `account.addons_locked` | `settings` |
 | Seeded profile | `SEEDED_PROFILE` | `profiles` row with local id 1 | — | — |

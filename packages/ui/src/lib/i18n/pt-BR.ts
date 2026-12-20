@@ -602,4 +602,14 @@ export default {
   // The account's web page (tutio.online/account): PINs and kids profiles are set there
   "account.manageText": "O PIN de um perfil e os perfis infantis são definidos na página da sua conta.",
   "account.manageLink": "Gerenciar em tutio.online",
+  // Kids profile (R-PROF-10): set on the account's page; the app filters and limits.
+  "kids.badge": "Infantil",
+  "kids.note": "Este é um perfil infantil: mostra só títulos com classificação para crianças e não muda complementos, perfis nem a conta.",
+  "kids.exitTitle": "Peça a um adulto para digitar o PIN",
+  "kids.blockedTitle": "Nada para mostrar neste perfil infantil",
+  "kids.blocked.no_tmdb": "Esta versão do Tutio não consegue conferir a classificação indicativa, então um perfil infantil não mostra títulos.",
+  "kids.blocked.off": "A classificação indicativa vem do TMDB: ligue “Títulos e capas no seu idioma” em Ajustes › Idioma.",
+  "kids.blocked.resting": "Não dá para conferir a classificação indicativa agora. Tente de novo em alguns minutos.",
+  "err.kids_profile": "Um perfil infantil não pode fazer isso.",
+  "err.kids_blocked": "Este título não está disponível no perfil infantil.",
 } satisfies Messages;

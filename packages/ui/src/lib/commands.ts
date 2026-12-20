@@ -9,22 +9,24 @@ import type {
   AddonsAccess,
   Binge,
   Candidate,
+  CatalogPage,
   CatalogRef,
   DiscoverCatalog,
   ImportPreview,
   ImportReport,
+  KidsStatus,
   LibraryItem,
-  Localized,
   LocalizeItem,
-  Trailers,
+  Localized,
   Meta,
   MetaPreview,
   PlaybackInfo,
   Profile,
   Progress,
+  SeenMark,
   Stream,
   SyncInfo,
-  SeenMark,
+  Trailers,
 } from "./types";
 
 /** A command that takes no arguments. */
@@ -111,6 +113,10 @@ export type Commands = {
     { transportUrl: string; kind: string; id: string; skip: number | null; genre: string | null },
     MetaPreview[]
   >;
+  catalog_page: Cmd<
+    { transportUrl: string; kind: string; id: string; skip: number | null; genre: string | null },
+    CatalogPage
+  >;
   meta: Cmd<{ kind: string; id: string }, Meta>;
   open_link: Cmd<{ url: string }, void>;
   app_ready: Cmd<{ stage: string }, void>;
@@ -132,6 +138,7 @@ export type Commands = {
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
   profile_delete: Cmd<{ id: number }, void>;
   profile_switch: Cmd<{ id: number; pin: string | null }, void>;
+  kids_status: Cmd<None, KidsStatus>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
   progress_save: Cmd<{ progress: Progress }, void>;
@@ -192,6 +199,7 @@ const names: { [K in CommandName]: true } = {
   discover_catalogs: true,
   cache_clear: true,
   catalog: true,
+  catalog_page: true,
   meta: true,
   open_link: true,
   app_ready: true,
@@ -210,6 +218,7 @@ const names: { [K in CommandName]: true } = {
   profile_update: true,
   profile_delete: true,
   profile_switch: true,
+  kids_status: true,
   continue_watching: true,
   progress_get: true,
   progress_save: true,

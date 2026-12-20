@@ -128,6 +128,7 @@ impl Store {
                         updated_at: r.get(5)?,
                         deleted: false,
                         pin: None,
+                        kids: false,
                     },
                     r.get(6)?,
                 ))
@@ -273,6 +274,7 @@ impl Store {
                     updated_at: at,
                     deleted: true,
                     pin: None,
+                    kids: false,
                 }),
                 ("addon", _) => out.addons.push(AddonRow {
                     transport_url: key,

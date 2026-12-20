@@ -5,7 +5,7 @@
   import { goto } from "$app/navigation";
   import { inTauri } from "$lib/api";
   import { isMobile } from "$lib/platform";
-  import { activeProfile, askWhoIsWatching, session, switchProfile } from "$lib/session.svelte";
+  import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "$lib/session.svelte";
   import { menuKey } from "$lib/a11y";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
@@ -19,12 +19,13 @@
   // Outside the desktop shell (browser preview) the window controls do nothing.
   const win = inTauri ? getCurrentWindow() : null;
 
-  const nav = [
+  // A kids profile has no add-ons to manage (R-PROF-10).
+  const nav = $derived([
     { href: "/", label: () => t("nav.home") },
     { href: "/discover", label: () => t("nav.discover") },
     { href: "/library", label: () => t("nav.library") },
-    { href: "/addons", label: () => t("nav.addons") },
-  ];
+    ...(isKids() ? [] : [{ href: "/addons", label: () => t("nav.addons") }]),
+  ]);
   let menuOpen = $state(false);
   let meButton = $state<HTMLButtonElement>();
   let menuEl = $state<HTMLDivElement>();

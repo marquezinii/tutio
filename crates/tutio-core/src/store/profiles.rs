@@ -13,7 +13,7 @@ const MAX_POSITION: i64 = 1000;
 impl Store {
     pub fn profiles(&self) -> Result<Vec<Profile>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, uid, name, color, position, avatar, pin IS NOT NULL FROM profiles
+            "SELECT id, uid, name, color, position, avatar, pin IS NOT NULL, kids FROM profiles
              ORDER BY {PROFILE_ORDER}"
         ))?;
         let rows = stmt.query_map([], |r| {
@@ -25,9 +25,20 @@ impl Store {
                 position: r.get(4)?,
                 avatar: r.get(5)?,
                 locked: r.get(6)?,
+                kids: r.get::<_, i64>(7)? != 0,
             })
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut list: Vec<Profile> = rows.collect::<Result<_, _>>()?;
+        // The main profile speaks for the household: a kids mark on it is not followed, or
+        // nobody could manage the household from the app (R-PROF-10).
+        if list.iter().any(|p| p.kids)
+            && let Some(main) = self.main_profile_id()?
+        {
+            for p in list.iter_mut().filter(|p| p.id == main) {
+                p.kids = false;
+            }
+        }
+        Ok(list)
     }
 
     /// Add a profile at the end of the list. Refused with a code the interface translates:
@@ -116,6 +127,16 @@ impl Store {
             .query_row("SELECT pin FROM profiles WHERE id = ?1", [id], |r| r.get(0))
             .optional()?
             .flatten())
+    }
+
+    /// Records whether the account marks profile `id` as a kids profile, like
+    /// [`Store::set_account_pin`]: the account's alone, never a change of this device's.
+    pub fn set_account_kids(&self, id: i64, kids: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET kids = ?2 WHERE id = ?1",
+            params![id, kids],
+        )?;
+        Ok(())
     }
 
     /// Records the PIN hash the account holds for profile `id` (`None`: no PIN), without dating

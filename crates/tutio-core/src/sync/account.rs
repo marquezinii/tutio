@@ -293,6 +293,7 @@ mod tests {
             updated_at: 10,
             deleted: false,
             pin: None,
+            kids: false,
         }];
         s.apply_profiles(&remote).unwrap();
         s.merge_same_name_profiles(&remote).unwrap();

@@ -1130,11 +1130,11 @@ async fn server_profile(
     rows.into_iter().next().expect("profile on the server")
 }
 
-/// The PIN (docs/domain-model.md's vector) set on the web page reaches every device and
-/// survives their edits, this version's and an older one's (which knows no such column).
+/// The PIN (docs/domain-model.md's vector) and the kids mark set on the web page reach every
+/// device and survive their edits, this version's and an older one's (which knows neither column).
 #[tokio::test]
 #[ignore = "talks to a live backend"]
-async fn a_pin_set_on_the_web_page_reaches_devices_and_survives_their_edits() {
+async fn a_pin_and_kids_mark_set_on_the_web_page_reach_devices_and_survive_their_edits() {
     const VECTOR: &str = "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw==$hp5sg1DFvrCsw5n7qsO2DSIEM4lrJqZHc00NjxWG4fo=";
     let Some(cloud) = live() else { return };
     let http = reqwest::Client::new();
@@ -1163,7 +1163,7 @@ async fn a_pin_set_on_the_web_page_reaches_devices_and_survives_their_edits() {
             &cloud,
             &session,
             &kid.uid,
-            serde_json::json!({ "pin": VECTOR }),
+            serde_json::json!({ "pin": VECTOR, "kids": true }),
         )
         .await;
         assert!(status < 300, "{status} {body}");
@@ -1178,13 +1178,14 @@ async fn a_pin_set_on_the_web_page_reaches_devices_and_survives_their_edits() {
         let row = server_profile(&http, &cloud, &session, &kid.uid).await;
         assert_eq!(row["name"], "Kiddo");
         assert_eq!(row["pin"], VECTOR, "the device's push left the PIN alone");
+        assert_eq!(row["kids"], true, "and the kids mark");
         assert!(
             a.lock()
                 .unwrap()
                 .profiles()
                 .unwrap()
                 .iter()
-                .any(|p| p.uid == kid.uid && p.locked)
+                .any(|p| p.uid == kid.uid && p.locked && p.kids)
         );
         let pin = a.lock().unwrap().profile_pin(kid.id).unwrap().unwrap();
         assert!(tutio_core::store::verify_pin(&pin, "1234"));
@@ -1206,8 +1207,12 @@ async fn a_pin_set_on_the_web_page_reaches_devices_and_survives_their_edits() {
         assert!(res.status().is_success());
         let row = server_profile(&http, &cloud, &session, &kid.uid).await;
         assert_eq!(
-            (row["name"].as_str(), row["pin"].as_str()),
-            (Some("Old app"), Some(VECTOR))
+            (
+                row["name"].as_str(),
+                row["pin"].as_str(),
+                row["kids"].as_bool()
+            ),
+            (Some("Old app"), Some(VECTOR), Some(true))
         );
 
         // A new device gets the profile locked.
@@ -1221,7 +1226,7 @@ async fn a_pin_set_on_the_web_page_reaches_devices_and_survives_their_edits() {
                 .profiles()
                 .unwrap()
                 .iter()
-                .any(|p| p.uid == kid.uid && p.locked)
+                .any(|p| p.uid == kid.uid && p.locked && p.kids)
         );
 
         // Removed on the web page: unlocked everywhere.
@@ -1230,7 +1235,7 @@ async fn a_pin_set_on_the_web_page_reaches_devices_and_survives_their_edits() {
             &cloud,
             &session,
             &kid.uid,
-            serde_json::json!({ "pin": null }),
+            serde_json::json!({ "pin": null, "kids": false }),
         )
         .await;
         sync_once(&http, &cloud, &session, &b)
@@ -1242,7 +1247,7 @@ async fn a_pin_set_on_the_web_page_reaches_devices_and_survives_their_edits() {
                 .profiles()
                 .unwrap()
                 .iter()
-                .all(|p| !p.locked)
+                .all(|p| !p.locked && !p.kids)
         );
     }
     .await;

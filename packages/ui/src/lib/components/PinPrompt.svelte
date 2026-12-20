@@ -42,7 +42,7 @@
     <div class="pin" role="dialog" aria-modal="true" aria-labelledby="pin-title" use:modal={{ onEscape: () => answerPin(null) }}>
     <form onsubmit={submit}>
       <Avatar name={profile.name} color={profile.color} avatar={profile.avatar} size={72} />
-      <h2 id="pin-title">{t("pin.title", { name: profile.name })}</h2>
+      <h2 id="pin-title">{pinPrompt.grownUp ? t("kids.exitTitle") : t("pin.title", { name: profile.name })}</h2>
       <!-- svelte-ignore a11y_autofocus -->
       <input
         class="field"

@@ -61,6 +61,13 @@ set on the **Account**'s web page, never in the app. A convenience lock for a sh
 not security.
 _Avoid_: password, passcode, lock code
 
+**Kids profile** (perfil infantil):
+A **Profile** marked on the **Account**'s web page that sees only titles rated for children (by
+TMDB's age ratings for the app language's country) and can't change **Add-ons**, other
+profiles, the account or the device's data. Leaving it asks the **Main profile**'s **PIN** when
+it has one. Never the main profile. Not security either.
+_Avoid_: child profile, kid mode, parental control
+
 **Avatar** (avatar):
 The portrait that stands for a **Profile**: one of the project's own illustrations, or the first
 letter of the name on the profile's colour.

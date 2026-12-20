@@ -77,6 +77,11 @@ pub fn pin_tries(profile: i64) -> String {
     format!("{PIN_TRIES_PREFIX}{profile}")
 }
 
+/// The interface's look-and-feel preferences (JSON, written by the interface). The core reads
+/// one field: `localizedArt`, the "Titles and posters in your language" switch a kids profile
+/// needs (`kids::tmdb_switch_on`).
+pub const UI: &str = "ui";
+
 /// The player's preferences (JSON).
 pub const PLAYER: &str = "player";
 
@@ -130,6 +135,7 @@ mod tests {
         assert_eq!(subs_choice(3), "subs.choice.3");
         assert_eq!(pin_tries(3), "pin_tries.3");
         assert_eq!(PLAYER, "player");
+        assert_eq!(UI, "ui");
         assert_eq!(LANGUAGE, "language");
         assert_eq!(WELCOME_DONE, "welcome_done");
         assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");

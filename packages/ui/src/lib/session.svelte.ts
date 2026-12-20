@@ -1,5 +1,6 @@
 import { api } from "./api";
 import { profileAvatar } from "./avatars";
+import { cacheClear } from "./cache";
 import { pinAnswer, type PinAnswer } from "./pin";
 import { askPin, closePin } from "./pin.svelte";
 import type { Profile } from "./types";
@@ -23,12 +24,21 @@ export function activeProfile(): Profile | undefined {
   return session.profiles.find((p) => p.id === session.active);
 }
 
+/** The profile in use is a kids profile: the interface leaves out what it can't do (the
+ * backend refuses it anyway). */
+export function isKids(): boolean {
+  return !!activeProfile()?.kids;
+}
+
 export async function loadProfiles() {
   try {
     const { profiles, active } = await api.profiles();
+    const wasKids = isKids();
     // Nobody is left with a bare letter: a profile without an avatar of its own gets one.
     session.profiles = profiles.map((p) => ({ ...p, avatar: profileAvatar(p.avatar, p.uid || String(p.id)) }));
     session.active = active;
+    // Catalogs kept in memory were filtered (or not) for a kids profile: not reused across.
+    if (wasKids !== isKids()) cacheClear();
     // A lone profile is already "chosen": adding a second one mid-session must not throw
     // the person out to "who's watching?". The question comes back on the next launch.
     if (profiles.length <= 1) markChosen();
@@ -48,10 +58,12 @@ export async function loadProfiles() {
 export async function switchProfile(id: number): Promise<boolean> {
   const profile = session.profiles.find((p) => p.id === id);
   let note: PinAnswer | null = profile?.locked ? { kind: "required" } : null;
+  // Leaving a kids profile for an open one asks the main profile's PIN, when it has one.
+  const grownUp = !profile?.locked && isKids() && !profile?.kids;
   let pin: string | null = null;
   for (;;) {
     if (note && profile) {
-      pin = await askPin(profile, note);
+      pin = await askPin(profile, note, grownUp);
       if (pin === null) return false;
     }
     try {
@@ -69,6 +81,7 @@ export async function switchProfile(id: number): Promise<boolean> {
     }
   }
   closePin();
+  if (isKids() || profile?.kids) cacheClear();
   session.active = id;
   markChosen();
   return true;

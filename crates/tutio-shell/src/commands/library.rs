@@ -4,16 +4,31 @@ use tutio_core::store::{LibraryItem, Progress, SeenMark};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
+use crate::tmdb_gate::TitleRef;
 
+/// A title of the profile's history, as the kids filter asks about it.
+fn title_ref(kind: &str, id: &str) -> TitleRef {
+    TitleRef {
+        kind: kind.to_owned(),
+        id: id.to_owned(),
+        tmdb_id: None,
+    }
+}
+
+/// A kids profile sees only what is rated for children here too (R-PROF-10): history from
+/// before the profile was marked.
 #[tauri::command]
-pub fn continue_watching(state: Shared<'_>) -> CmdResult<Vec<Progress>> {
+pub async fn continue_watching(state: Shared<'_>) -> CmdResult<Vec<Progress>> {
     let p = state.profile();
-    state
+    let list = state
         .store
         .lock()
         .unwrap()
         .continue_watching(p, tutio_core::Store::CONTINUE_WATCHING_CARDS)
-        .map_err(err)
+        .map_err(err)?;
+    Ok(state
+        .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+        .await)
 }
 
 #[tauri::command]
@@ -56,9 +71,12 @@ pub fn progress_remove(state: Shared<'_>, meta_id: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn library_list(state: Shared<'_>) -> CmdResult<Vec<LibraryItem>> {
+pub async fn library_list(state: Shared<'_>) -> CmdResult<Vec<LibraryItem>> {
     let p = state.profile();
-    state.store.lock().unwrap().library(p).map_err(err)
+    let list = state.store.lock().unwrap().library(p).map_err(err)?;
+    Ok(state
+        .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+        .await)
 }
 
 #[tauri::command]

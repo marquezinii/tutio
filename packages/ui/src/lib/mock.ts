@@ -47,11 +47,17 @@ let profiles: Profile[] = [
   // Locked: its PIN is 1234 (set on the account's web page in the real app).
   { id: 3, uid: "c", name: "Clarissa", color: "#D4A65A", avatar: "a29", position: 2, locked: true },
   { id: 4, uid: "d", name: "Nilson", color: "#6FB7B7", avatar: null, position: 3 },
+  // A kids profile (marked on the account's web page in the real app).
+  { id: 5, uid: "e", name: "Bia", color: "#9B8CD4", avatar: null, position: 4, kids: true },
 ];
 let active = 1;
 let wrongPins = 0;
 let pinPausedUntil = 0;
 const progress = new Map<string, Progress>();
+
+const isKids = () => !!profiles.find((p) => p.id === active)?.kids;
+/** The mock's stand-in for TMDB's ratings: a kids profile sees animation and family titles. */
+const forKids = (m: MetaPreview) => !isKids() || (m.genres ?? []).some((g) => g === "Animation" || g === "Family");
 
 function board(list: Addon[]): CatalogRef[] {
   return list.flatMap((a) =>
@@ -130,7 +136,13 @@ const handlers: Handlers = {
     const parts = [genre ? `genre=${encodeURIComponent(genre)}` : "", skip ? `skip=${skip}` : ""].filter(Boolean);
     const extra = parts.length ? `/${parts.join("&")}` : "";
     const r = await get<{ metas: MetaPreview[] }>(`${base(transportUrl)}/catalog/${kind}/${id}${extra}.json`);
-    return r.metas.map(normalize);
+    return r.metas.map(normalize).filter(forKids);
+  },
+  catalog_page: async ({ transportUrl, kind, id, skip, genre }) => {
+    const parts = [genre ? `genre=${encodeURIComponent(genre)}` : "", skip ? `skip=${skip}` : ""].filter(Boolean);
+    const extra = parts.length ? `/${parts.join("&")}` : "";
+    const r = await get<{ metas: MetaPreview[] }>(`${base(transportUrl)}/catalog/${kind}/${id}${extra}.json`);
+    return { items: r.metas.map(normalize).filter(forKids), sent: r.metas.length };
   },
   meta: async ({ kind, id }) => {
     const r = await get<{ meta: MetaPreview & { videos?: unknown[] } }>(`${base(CINEMETA)}/meta/${kind}/${encodeURIComponent(id)}.json`);
@@ -179,13 +191,14 @@ const handlers: Handlers = {
         const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top/search=${q}.json`).catch(() => ({ metas: [] }));
         return {
           catalog: { transportUrl: CINEMETA, addonName: "Cinemeta", type, id: "top", name: "Busca" },
-          result: { addonId: "cinemeta", addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize) },
+          result: { addonId: "cinemeta", addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize).filter(forKids) },
         };
       }),
     );
   },
   profiles_list: () => ({ profiles, active }),
   profile_create: ({ name, color, avatar }) => {
+    if (isKids()) throw new Error("kids_profile");
     const p = { id: Date.now(), uid: String(Date.now()), name, color, avatar, position: profiles.length };
     profiles = [...profiles, p];
     return p;
@@ -197,6 +210,7 @@ const handlers: Handlers = {
     profiles = profiles.filter((p) => p.id !== id);
   },
   // The backend's PIN rule, short: 1234 opens the locked profile, five wrong ones pause it.
+  kids_status: () => ({ kids: isKids(), blocked: null }),
   profile_switch: ({ id, pin }) => {
     if (profiles.find((p) => p.id === id)?.locked) {
       if (Date.now() < pinPausedUntil) throw new Error(`pin_wait:${Math.ceil((pinPausedUntil - Date.now()) / 1000)}`);

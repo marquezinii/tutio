@@ -12,7 +12,7 @@
   import SyncSection from "$lib/components/SyncSection.svelte";
   import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
-  import { MAX_PROFILES, PROFILE_COLORS, loadProfiles, session, switchProfile } from "$lib/session.svelte";
+  import { MAX_PROFILES, PROFILE_COLORS, isKids, loadProfiles, session, switchProfile } from "$lib/session.svelte";
   import { page } from "$app/state";
   import { afterNavigate, goto } from "$app/navigation";
   import { isAndroid, isMobile } from "$lib/platform";
@@ -45,9 +45,11 @@
   let access = $state<AddonsAccess | null>(null);
   let activeSection = $state("perfis");
 
-  const SECTIONS: [string, MessageKey][] = [
+  // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
+  const kids = $derived(isKids());
+  const SECTIONS: [string, MessageKey][] = $derived([
     ["perfis", "settings.profiles"],
-    ["conta", "settings.account"],
+    ...(kids ? [] : [["conta", "settings.account"] as [string, MessageKey]]),
     ["fontes", "settings.sources"],
     ["reproducao", "settings.playback"],
     ["legendas", "settings.subtitles"],
@@ -55,11 +57,11 @@
     ["inicio", "settings.home"],
     ["idioma", "settings.language"],
     ["atualizacoes", "settings.updates"],
-    ["dados", "settings.data"],
+    ...(kids ? [] : [["dados", "settings.data"] as [string, MessageKey]]),
     // Keyboard shortcuts only mean something where there is a keyboard.
     ...(isAndroid ? [] : [["atalhos", "settings.shortcuts"] as [string, MessageKey]]),
     ["sobre", "settings.aboutTitle"],
-  ];
+  ]);
 
   // Highlight the section being read in the side menu.
   $effect(() => {
@@ -198,6 +200,7 @@
   // What the core allows (tutio-core store/household.rs), so the page offers nothing it would
   // refuse. Until `access` loads, everything is offered and the backend still decides.
   function mayEdit(id: number) {
+    if (kids) return false;
     return !access || access.isMain || id !== access.mainId;
   }
   function mayDelete(id: number) {
@@ -386,7 +389,7 @@
   </nav>
 
   <div class="sections">
-  {#if isMobile}
+  {#if isMobile && !kids}
     <!-- Phones have no top bar link to Add-ons: it starts here. -->
     <section id="complementos">
       <header>
@@ -402,6 +405,7 @@
       <p>{t("settings.profilesText", { max: MAX_PROFILES })}</p>
     </header>
     <AccountManageNote />
+    {#if kids}<p class="small kidsnote">{t("kids.note")}</p>{/if}
     <ul class="profiles">
       {#each session.profiles as p (p.id)}
         <li class:current={p.id === session.active}>
@@ -467,13 +471,15 @@
           </div>
         </div>
       </div>
+    {:else if kids}
+      <!-- Nothing to add or change from a kids profile. -->
     {:else if session.profiles.length < MAX_PROFILES}
       <button class="btn" onclick={() => edit(null)}><Icon name="plus" size={18} />{t("settings.addProfile")}</button>
     {:else}
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
 
-    {#if access && (access.isMain || session.profiles.length > 1)}
+    {#if access && !kids && (access.isMain || session.profiles.length > 1)}
       <div class="family">
         <h3>{t("settings.familyAddons")}</h3>
         <p class="muted small">{t("settings.familyAddonsText", { main: access.mainName })}</p>
@@ -490,7 +496,9 @@
     {/if}
   </section>
 
-  <div id="conta" class="anchor"><SyncSection mayDeleteAccount={!access || access.isMain} /></div>
+  {#if !kids}
+    <div id="conta" class="anchor"><SyncSection mayDeleteAccount={!access || access.isMain} /></div>
+  {/if}
 
   <section id="fontes">
     <header>
@@ -763,6 +771,7 @@
     {/if}
   </section>
 
+  {#if !kids}
   <section id="dados">
     <header>
       <h2>{t("settings.data")}</h2>
@@ -797,6 +806,7 @@
       <button class="btn small danger" class:armed={clearArmed} onclick={clearContinue}>{clearArmed ? t("settings.confirmClear") : t("common.clear")}</button>
     </div>
   </section>
+  {/if}
 
   {#if !isAndroid}
   <section id="atalhos">
@@ -1027,6 +1037,10 @@
   }
   .top {
     margin-top: 16px;
+  }
+  .kidsnote {
+    margin: 0 0 12px;
+    color: var(--muted, #a0a0a0);
   }
   .family {
     margin-top: 22px;

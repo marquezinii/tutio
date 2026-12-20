@@ -65,6 +65,9 @@ pub struct ProfileRow {
     /// the columns it is sent, so no device (this version or an older one) can wipe it.
     #[serde(default, skip_serializing)]
     pub pin: Option<String>,
+    /// A kids profile, marked on the account's web page: read, never sent, like `pin`.
+    #[serde(default, skip_serializing)]
+    pub kids: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -191,6 +194,7 @@ mod tests {
             updated_at: 1,
             deleted: false,
             pin: None,
+            kids: false,
         };
         assert_eq!(
             serde_json::to_value(&profile).unwrap(),
@@ -320,6 +324,10 @@ mod tests {
         let locked = row(r#","pin":"pbkdf2-sha256$1$a$b""#);
         assert_eq!(locked.pin.as_deref(), Some("pbkdf2-sha256$1$a$b"));
         assert!(serde_json::to_value(&locked).unwrap().get("pin").is_none());
+        assert!(!locked.kids);
+        let kid = row(r#","kids":true"#);
+        assert!(kid.kids);
+        assert!(serde_json::to_value(&kid).unwrap().get("kids").is_none());
     }
 
     /// The saved sign-in and the backend address are kept in camelCase on the device: a

@@ -602,4 +602,14 @@ export default {
   // The account's web page (tutio.online/account): PINs and kids profiles are set there
   "account.manageText": "Die PIN eines Profils und Kinderprofile legst du auf der Seite deines Kontos fest.",
   "account.manageLink": "Auf tutio.online verwalten",
+  // Kids profile (R-PROF-10): set on the account's page; the app filters and limits.
+  "kids.badge": "Kinder",
+  "kids.note": "Das ist ein Kinderprofil: Es zeigt nur Titel mit Kinderfreigabe und kann weder Add-ons noch Profile oder das Konto ändern.",
+  "kids.exitTitle": "Bitte einen Erwachsenen, die PIN einzugeben",
+  "kids.blockedTitle": "In diesem Kinderprofil gibt es nichts zu zeigen",
+  "kids.blocked.no_tmdb": "Diese Tutio-Version kann keine Altersfreigaben prüfen, deshalb zeigt ein Kinderprofil keine Titel.",
+  "kids.blocked.off": "Altersfreigaben kommen von TMDB: Schalte „Titel und Cover in deiner Sprache“ unter Einstellungen › Sprache ein.",
+  "kids.blocked.resting": "Altersfreigaben können gerade nicht geprüft werden. Versuche es in ein paar Minuten erneut.",
+  "err.kids_profile": "Ein Kinderprofil kann das nicht.",
+  "err.kids_blocked": "Dieser Titel ist in einem Kinderprofil nicht verfügbar.",
 } satisfies Messages;

@@ -9,6 +9,7 @@ pub mod clock;
 pub mod error;
 pub mod import;
 pub mod keys;
+pub mod kids;
 pub mod store;
 pub mod sync;
 pub mod tmdb;

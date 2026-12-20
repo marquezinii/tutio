@@ -280,13 +280,15 @@ mod tests {
     /// A backup carries no PIN (R-SET-3): PINs belong to the account and its web page, and a
     /// file people pass around would hand anyone the hash, which gives the PIN away in seconds.
     #[test]
-    fn a_backup_carries_no_pin() {
+    fn a_backup_carries_no_pin_nor_kids_mark() {
         let s = Store::open_in_memory().unwrap();
         let hash = crate::store::hash_pin("1234", &[5; 16], 1_000);
+        let kid = s.create_profile("Kid", "#fff", None).unwrap().id;
         s.set_account_pin(P, Some(&hash)).unwrap();
+        s.set_account_kids(kid, true).unwrap();
         let json = serde_json::to_string(&s.export().unwrap()).unwrap();
         assert!(
-            !json.contains("pbkdf2") && !json.contains("\"pin\""),
+            !json.contains("pbkdf2") && !json.contains("\"pin\"") && !json.contains("kids"),
             "{json}"
         );
     }

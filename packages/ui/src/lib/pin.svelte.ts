@@ -4,19 +4,22 @@
 import type { PinAnswer } from "./pin";
 import type { Profile } from "./types";
 
-/** The profile asked for, and what the last try said (`required` on the first ask). */
-export const pinPrompt = $state<{ profile: Profile | null; note: PinAnswer | null; at: number }>({
+/** The profile asked for, and what the last try said (`required` on the first ask).
+ * `grownUp`: leaving a kids profile, the PIN asked is the main profile's (R-PROF-10). */
+export const pinPrompt = $state<{ profile: Profile | null; note: PinAnswer | null; at: number; grownUp: boolean }>({
   profile: null,
   note: null,
   at: 0,
+  grownUp: false,
 });
 
 let settle: ((pin: string | null) => void) | null = null;
 
 /** Opens the question for `profile`; resolves with the PIN typed, or null when cancelled. */
-export function askPin(profile: Profile, note: PinAnswer): Promise<string | null> {
+export function askPin(profile: Profile, note: PinAnswer, grownUp = false): Promise<string | null> {
   settle?.(null);
   pinPrompt.profile = profile;
+  pinPrompt.grownUp = grownUp;
   pinPrompt.note = note;
   pinPrompt.at = Date.now();
   return new Promise((resolve) => (settle = resolve));

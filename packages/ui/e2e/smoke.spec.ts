@@ -334,3 +334,17 @@ test("a locked profile opens only with its PIN", async ({ page }) => {
   await expect(prompt).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Who's watching?" })).toHaveCount(0);
 });
+
+// A kids profile (marked on the account's page) keeps to watching: no add-ons in the menu,
+// nothing to add or change in Settings, and it is said why.
+test("a kids profile has nothing to manage", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Bia/ }).click();
+  await expect(page.getByRole("dialog", { name: "Who's watching?" })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Add-ons" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByText("This is a kids profile")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add profile" })).toHaveCount(0);
+  await expect(page.locator("ul.profiles").getByRole("button", { name: "Edit" })).toHaveCount(0);
+});
