@@ -24,12 +24,16 @@ No app, a seção de conta ganha "Gerenciar conta em tutio.online". Onde antes h
 add-ons ou "Excluir conta", aparece uma linha curta com esse link. A trava continua sendo
 **respeitada** pelo app, só não é mais editada nele.
 
-## 2. Endereços
+## 2. Endereços (ADR 0007)
 
-- `https://tutio.online/conta` (pt-BR) e `https://tutio.online/en/account` (en), páginas estáticas
-  geradas por `site/build.mjs` como as outras.
-- `https://tutio.online/account` é a rota que o app abre. O Worker redireciona (302) para uma das
-  duas conforme `Accept-Language`, sem guardar nada.
+- A página fica em `https://app.tutio.online/account`, um host separado do site público
+  (`tutio.online`). Lá também vai morar o Tutio no navegador, quando existir. O host é outra
+  origem: a sessão não fica ao alcance de nenhum script do site, e a página não entra nos
+  buscadores (`X-Robots-Tag: noindex` e um `robots.txt` próprio).
+- O app abre `https://tutio.online/account`. O Worker do site responde com 302 para
+  `app.tutio.online/account`, mantendo o idioma (de `Accept-Language`). `/conta` e `/en/account`
+  fazem o mesmo. Assim o endereço real pode mudar sem lançar app novo.
+- Custo: o mesmo plano grátis da Cloudflare, mais um registro DNS e uma rota.
 
 ## 3. Como a página funciona
 
@@ -40,9 +44,8 @@ add-ons ou "Excluir conta", aparece uma linha curta com esse link. A trava conti
   Não há cadastro pelo site: as contas continuam sendo criadas pelo app, com os mesmos limites.
 - **Sessão:** em `sessionStorage`. Fechar a aba encerra a sessão, e ela nunca vai para
   `localStorage` nem para cookie. O token é renovado como no app. "Sair" chama o logout do Supabase.
-- **CSP:** `connect-src` passa a incluir o host do Supabase só nessas páginas (cabeçalho por
-  rota no `_headers`). Nessas páginas não entra o beacon do Cloudflare Web Analytics.
-  `frame-ancestors 'none'` continua valendo.
+- **CSP:** o host do app tem a sua, estrita: `connect-src` só com o Supabase (e, depois, o que a
+  reprodução no navegador pedir), sem beacon de analytics, com `frame-ancestors 'none'`.
 - **Escritas:** vão para as mesmas tabelas que o sync usa, pelo PostgREST e protegidas pelo RLS
   que já existe. Cada escrita segue **exatamente** as regras de versão de linha do sync
   (`wire.rs`, `apply.rs`: `updated_at`, `synced_at`, tombstones), para que o app receba a
@@ -80,11 +83,13 @@ add-ons ou "Excluir conta", aparece uma linha curta com esse link. A trava conti
 ## 6. Ordem
 
 1. Lote B termina (schema, formato do hash, regras de merge).
-2. Página "Minha conta" + rota `/account` + cabeçalhos (só no repositório).
+2. Página "Minha conta" no host `app.tutio.online`, redirecionamentos no Worker do site,
+   cabeçalhos (só no repositório).
 3. App: link "Gerenciar conta em tutio.online"; saem do app a trava de add-ons, "Excluir conta" e
    o editor de PIN e de perfil infantil (que o lote B já não cria).
 4. Textos do site (privacidade, ajuda, FAQ) e `docs/product/jornadas-regras-estados.md`.
 5. **Deploy manual com o OK do Felipe**, nesta ordem: migrações e configuração do Supabase, depois
-   o site (`node site/build.mjs` e `pnpm wrangler deploy`), e por último o merge que publica o app.
+   o host do app (registro DNS e rota novos, com o OK do Felipe) e o site (`node site/build.mjs` e
+   `pnpm wrangler deploy`), e por último o merge que publica o app.
    O app novo não pode chegar antes do site, senão o link "Gerenciar conta" cai numa página que
    não existe.

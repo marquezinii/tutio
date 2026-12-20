@@ -32,6 +32,13 @@ A 16 entrou no meio da rodada: PIN, perfil infantil, trava de add-ons, senha e e
 são gerenciados só no site; o app só os aplica. Desenho:
 [`specs/2026-12-20-conta-no-site-design.md`](../specs/2026-12-20-conta-no-site-design.md).
 
+Também entraram: **Tutio no navegador** (estudo de viabilidade primeiro; torrent não roda no
+navegador, só fontes HTTP em formatos que ele toca) e a decisão de domínios
+([ADR 0007](../../adr/0007-the-site-and-the-app-live-on-separate-hosts.md)): `tutio.online` é o
+site público, feito para buscadores e respostas de IA; `app.tutio.online` é a conta e o app web,
+fora dos índices. O lote D também gera um `llms.txt` no site, com o resumo do produto para os
+mecanismos de resposta.
+
 Pontos de atrito entre ramos: os cinco arquivos de `i18n` (cada ramo põe suas chaves num bloco
 com prefixo próprio), `keys.rs` e `CHANGELOG.md`. Só o lote B mexe em schema: as migrações locais
 e as do Supabase são só de acréscimo, e dois ramos acrescentando ao mesmo tempo colidiriam.
