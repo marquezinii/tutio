@@ -663,7 +663,7 @@ export default {
   "player.skipAniSkip": "Repères AniSkip (anime)",
   "player.skipAniSkipHint": "Propose « Passer le générique » dans les anime avec les repères partagés par la communauté AniSkip. Pour les trouver, Tutio indique à AniSkip quel anime et quel épisode sont en cours.",
   "settings.discord": "Afficher sur Discord ce que je regarde",
-  "settings.discordHint": "Pendant la lecture, le Discord de cet ordinateur affiche « Regarde » avec le titre, l'épisode et le temps regardé, pour les personnes qui voient votre activité Discord. Cela ne va qu'à Discord et disparaît en pause ou quand vous quittez le lecteur. Sur cet ordinateur seulement.",
+  "settings.discordHint": "Pendant la lecture, le Discord de cet ordinateur affiche « Regarde » avec le titre, son affiche, l'épisode et le temps regardé, pour les personnes qui voient votre activité Discord. Cela ne va qu'à Discord et disparaît en pause ou quand vous quittez le lecteur. Sur cet ordinateur seulement.",
   // PIN of a locked profile (asked when choosing it; set on the account's web page)
   "pin.title": "Saisissez le code PIN de {name}",
   "pin.label": "Code PIN",

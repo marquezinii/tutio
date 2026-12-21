@@ -672,7 +672,7 @@ export const en = {
   "player.skipAniSkip": "Skip times from AniSkip (anime)",
   "player.skipAniSkipHint": "Offers \"Skip intro\" in anime with times shared by AniSkip's community. To find them, Tutio tells AniSkip which anime and episode is playing.",
   "settings.discord": "Show what I'm watching on Discord",
-  "settings.discordHint": "While a title plays, the Discord app on this computer shows \"Watching\" with its name, the episode and the time watched, to the people who can see your Discord activity. It goes to Discord only, and stops on pause or when you leave the player. This computer only.",
+  "settings.discordHint": "While a title plays, the Discord app on this computer shows \"Watching\" with its name, poster, the episode and the time watched, to the people who can see your Discord activity. It goes to Discord only, and stops on pause or when you leave the player. This computer only.",
   // PIN of a locked profile (asked when choosing it; set on the account's web page)
   "pin.title": "Enter {name}'s PIN",
   "pin.label": "PIN",
