@@ -154,6 +154,15 @@ if (channel) {
 }
 
 /** Sends one command to the worker once it has the database. */
+/**
+ * A call for the worker. The arguments travel as JSON text, which the core reads as it is:
+ * screens often hold them in `$state`, whose proxies a `postMessage` can't copy (it throws
+ * `DataCloneError`, and the call would never reach the worker).
+ */
+export function callMessage(id: number, cmd: string, args: unknown) {
+  return { type: "call" as const, id, cmd, args: JSON.stringify(args ?? {}) };
+}
+
 async function send(cmd: string, args: unknown): Promise<unknown> {
   started();
   await opened;
@@ -162,7 +171,7 @@ async function send(cmd: string, args: unknown): Promise<unknown> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    w.postMessage({ type: "call", id, cmd, args: args ?? {} });
+    w.postMessage(callMessage(id, cmd, args));
   });
 }
 

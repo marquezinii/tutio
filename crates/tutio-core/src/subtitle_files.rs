@@ -15,6 +15,10 @@ use crate::types::Subtitle;
 pub const MAX_SUBTITLE: usize = 8 * 1024 * 1024;
 /// How long a subtitle add-on gets to answer: the video plays meanwhile.
 const ADDON_WAIT: Duration = Duration::from_secs(10);
+/// How long one subtitle file gets, from asking to the last byte. In a browser a request's own
+/// limit stops at the answer's headers, and a body that stalls would hold the subtitles back
+/// for good.
+pub const DOWNLOAD_WAIT: Duration = Duration::from_secs(20);
 
 /// Every subtitle add-on's subtitles for the video `video_id` of this `kind`, each under the
 /// name of the add-on it came from (shown in the player's menu). `file_name` helps add-ons that
@@ -48,6 +52,17 @@ pub async fn from_addons(
 /// with an error, or sends too much: the subtitle is left out and the film plays on. The
 /// address is not logged (some carry an add-on's key).
 pub async fn download(
+    client: &AddonClient,
+    url: &str,
+    headers: &[(String, String)],
+) -> Option<Vec<u8>> {
+    rt::timeout(DOWNLOAD_WAIT, download_whole(client, url, headers))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn download_whole(
     client: &AddonClient,
     url: &str,
     headers: &[(String, String)],
@@ -90,11 +105,20 @@ async fn read_capped(mut res: reqwest::Response) -> Option<Vec<u8>> {
     Some(body)
 }
 
-/// A browser's fetch reads the body whole (no pieces there); the length was checked before.
+/// A browser's fetch has no `chunk`: the same, over its byte stream.
 #[cfg(target_arch = "wasm32")]
 async fn read_capped(res: reqwest::Response) -> Option<Vec<u8>> {
-    let body = res.bytes().await.ok()?;
-    (body.len() <= MAX_SUBTITLE).then(|| body.to_vec())
+    use futures::StreamExt;
+    let mut body = Vec::new();
+    let mut pieces = res.bytes_stream();
+    while let Some(chunk) = pieces.next().await {
+        let chunk = chunk.ok()?;
+        if body.len() + chunk.len() > MAX_SUBTITLE {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
 }
 
 /// The format, as a file extension the players recognise: from the text itself when it says

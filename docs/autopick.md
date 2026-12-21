@@ -261,8 +261,8 @@ picture first while being the worse one);
 racing two sources cuts more but loses six and opens half again as many.
 
 Browser evenings (Tutio in the browser, 2026-12-21): the batch keeps only sources
-`autopick::browser_playable` passes (no torrents, no `http://` outside this computer, no header
-proxies, no codec the browser lacks), measured on the same corpus:
+`autopick::browser_playable` passes (no torrents, only https to a named host on the internet,
+no header proxies, no codec the browser lacks), measured on the same corpus:
 
 | browser | evenings with a source it plays | with one that plays well | sources it plays |
 |---|---|---|---|

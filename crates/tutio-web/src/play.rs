@@ -21,6 +21,9 @@ use crate::{Web, arg, err};
 
 /// Subtitle downloads at once: up to 24 arrive together, and a slow server only holds its own.
 const PARALLEL: usize = 4;
+/// How long the subtitles may take in all, once the add-ons answered: the ones not here by then
+/// are left out, so a few slow servers never keep the rest from the player.
+const SUBTITLES_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// One subtitle for the `<video>`: its WebVTT text, the name in the player's menu and whether it
 /// goes on as the title starts.
@@ -31,6 +34,12 @@ pub(crate) struct WebSubtitle {
     pub(crate) title: String,
     pub(crate) select: bool,
     pub(crate) vtt: String,
+}
+
+/// Whether the worker may download this subtitle: `autopick::browser_url_allowed`, the same
+/// rule as for sources. The native tests' mock server lives on loopback, so there it may too.
+fn fetchable(url: &str) -> bool {
+    autopick::browser_url_allowed(url) || (cfg!(test) && url.starts_with("http://127.0.0.1:"))
 }
 
 impl Web {
@@ -189,7 +198,7 @@ impl Web {
         ));
         let mut list: Vec<(String, Subtitle, bool)> = own
             .into_iter()
-            .filter(|s| tutio_core::types::is_web_url(&s.url))
+            .filter(|s| fetchable(&s.url))
             .map(|s| (s.lang.clone(), s, false))
             .collect();
         if let (Some(kind), Some(video_id)) = (kind, video_id) {
@@ -202,6 +211,9 @@ impl Web {
             )
             .await;
             let mut ranked = subtitles::rank_addon_subtitles(answers, &wanted);
+            // Only what a page may fetch (`autopick::browser_url_allowed`): an add-on's address
+            // never reaches this computer or the home network from here.
+            ranked.retain(|s| fetchable(&s.subtitle.url));
             // A `<video>` has no subtitle of its own on: one may go on unless the person said
             // no, or the audio is already in their language (`subtitles::switch_one_on`).
             let audio = subtitles::audio_lang(None, file_name.as_deref(), &language);
@@ -214,9 +226,11 @@ impl Web {
             );
         }
         let client = &self.client;
+        let deadline = tutio_core::rt::Instant::now() + SUBTITLES_WAIT;
         let converted: Vec<Option<String>> = futures::stream::iter(list.iter())
             .map(|(_, s, _)| async move {
-                let body = subtitle_files::download(client, &s.url, &[]).await?;
+                let fetch = subtitle_files::download(client, &s.url, &[]);
+                let body = tutio_core::rt::timeout_at(deadline, fetch).await.ok()??;
                 subtitle_files::to_webvtt(&body, subtitle_files::format_of(&s.url, &body))
             })
             .buffered(PARALLEL)

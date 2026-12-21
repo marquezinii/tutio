@@ -490,6 +490,20 @@ fn transitions() {
     }
 }
 
+/// The model's web links have bare host names (`https://rd/1`), which a browser takes for the
+/// home network: here they get a domain, as real ones have.
+fn on_the_internet(s: &tutio_core::types::Stream) -> tutio_core::types::Stream {
+    let mut s = s.clone();
+    if let Some(url) = s.url.as_mut()
+        && let Some(rest) = url.strip_prefix("https://")
+        && let Some((host, path)) = rest.split_once('/')
+        && !host.contains('.')
+    {
+        *url = format!("https://{host}.example/{path}");
+    }
+    s
+}
+
 /// Browser evenings (Tutio in the browser, `tutio_core::autopick::browser_playable`): how often
 /// an evening still has a source a browser plays, and one that plays well, when the batch keeps
 /// only those. A browser has no torrent engine, so the share follows how many evenings the
@@ -521,7 +535,7 @@ fn browser_evenings() {
             let links: Vec<_> = s.addons.iter().flat_map(|a| &a.links).collect();
             let ok: Vec<_> = links
                 .iter()
-                .filter(|l| browser_playable(&l.stream, caps).is_ok())
+                .filter(|l| browser_playable(&on_the_internet(&l.stream), caps).is_ok())
                 .collect();
             all += links.len();
             playable += ok.len();

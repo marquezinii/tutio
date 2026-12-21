@@ -61,7 +61,7 @@ pub fn browser_playable(stream: &Stream, caps: &BrowserCaps) -> Result<(), Unpla
     if hints.not_web_ready || wants_headers {
         return Err(Unplayable::NeedsApp);
     }
-    if !secure_address(url) {
+    if !browser_url_allowed(url) {
         return Err(Unplayable::Insecure);
     }
     let text = label(stream);
@@ -92,21 +92,22 @@ pub fn browser_playable(stream: &Stream, caps: &BrowserCaps) -> Result<(), Unpla
     Ok(())
 }
 
-/// https to a named host, or anything on this machine (a local add-on while developing).
-fn secure_address(url: &str) -> bool {
+/// Whether a page may fetch `url` for an add-on (a source, a subtitle): https to a named host
+/// on the internet. Never this computer or the home network: the address comes from an
+/// add-on, and a page that asks loopback or a bare IP for it would let any add-on poke at the
+/// person's own devices (the app's CSP refuses those too, `site/app/build.mjs`).
+pub fn browser_url_allowed(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url.trim()) else {
         return false;
     };
-    let host = match u.host() {
-        Some(url::Host::Domain(d)) => d.to_ascii_lowercase(),
-        Some(url::Host::Ipv4(ip)) => return ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => return ip.is_loopback(),
-        None => return false,
+    let Some(url::Host::Domain(host)) = u.host() else {
+        return false;
     };
-    if host == "localhost" || host.ends_with(".localhost") {
-        return true;
-    }
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
     u.scheme() == "https"
+        && host != "localhost"
+        && !host.ends_with(".localhost")
+        && host.contains('.')
 }
 
 #[cfg(test)]
@@ -175,6 +176,12 @@ mod tests {
             "https://203.0.113.5/a.mp4",
             "https://[2001:db8::1]/a.mp4",
             "http://192.168.1.10:8080/a.mp4",
+            // Nothing on this computer either: the address is an add-on's.
+            "http://127.0.0.1:11470/a.mp4",
+            "http://localhost:8080/a.mp4",
+            "https://localhost/a.mp4",
+            "https://app.localhost/a.mp4",
+            "https://nas/a.mp4",
         ] {
             let s = stream(json!({"url": url}));
             assert_eq!(
@@ -183,13 +190,7 @@ mod tests {
                 "{url}"
             );
         }
-        for url in [
-            "http://127.0.0.1:11470/a.mp4",
-            "http://localhost:8080/a.mp4",
-        ] {
-            let s = stream(json!({"url": url}));
-            assert_eq!(browser_playable(&s, &caps), Ok(()), "{url}");
-        }
+        assert!(browser_url_allowed("https://cdn.example.com/a.mp4"));
     }
 
     #[test]

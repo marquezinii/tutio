@@ -28,3 +28,20 @@ describe("the web version", () => {
     expect(listed("WORKER_COMMANDS").filter((c) => typed.has(c))).toEqual([]);
   });
 });
+
+describe("calls to the worker", () => {
+  it("carry their arguments as JSON text, so $state proxies never stop a postMessage", async () => {
+    const { callMessage } = await import("./web.svelte");
+    // A Proxy stands for what `$state` hands out; structured clone (postMessage) refuses one.
+    const subtitles = new Proxy([{ url: "https://subs.example.org/a.srt", lang: "por" }], {});
+    expect(() => structuredClone({ subtitles })).toThrow();
+    const msg = callMessage(7, "web_subtitles", { kind: "movie", streamSubtitles: subtitles });
+    expect(() => structuredClone(msg)).not.toThrow();
+    expect(msg).toMatchObject({ type: "call", id: 7, cmd: "web_subtitles" });
+    expect(JSON.parse(msg.args)).toEqual({
+      kind: "movie",
+      streamSubtitles: [{ url: "https://subs.example.org/a.srt", lang: "por" }],
+    });
+    expect(callMessage(8, "addons_list", undefined).args).toBe("{}");
+  });
+});

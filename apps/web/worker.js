@@ -2,7 +2,7 @@
 // one place a page can open the database in the browser's private storage (OPFS). The page
 // (packages/ui/src/lib/web.ts) talks to it with messages:
 //   page → worker  {type: "start", take}            open the database (take: wait for another tab to let go)
-//                  {type: "call", id, cmd, args}    run one command
+//                  {type: "call", id, cmd, args}    run one command (args: JSON text)
 //   worker → page  {type: "ready"} | {type: "busy"} | {type: "failed", error}
 //                  {type: "result", id, ok, value | error}
 //                  {type: "event", name, payload}    sync-changed, addons-changed, streams (payload: JSON text)
@@ -51,7 +51,8 @@ self.onmessage = async ({ data }) => {
   if (data.type === "start") return begin(Boolean(data.take));
   if (data.type !== "call") return;
   try {
-    const value = await call(data.cmd, JSON.stringify(data.args ?? {}));
+    // The page sends the arguments as JSON text already (`callMessage` in web.svelte.ts).
+    const value = await call(data.cmd, data.args ?? "{}");
     postMessage({ type: "result", id: data.id, ok: true, value });
   } catch (e) {
     postMessage({ type: "result", id: data.id, ok: false, error: String(e?.message ?? e) });

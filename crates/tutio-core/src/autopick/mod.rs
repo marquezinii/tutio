@@ -22,7 +22,7 @@ mod browser;
 mod gather;
 mod traits;
 
-pub use browser::{BrowserCaps, Unplayable, browser_playable};
+pub use browser::{BrowserCaps, Unplayable, browser_playable, browser_url_allowed};
 pub use gather::{Gathered, Timing, gather};
 pub use traits::{Cache, EpisodeFit, EpisodeTags, Release, Traits, traits};
 

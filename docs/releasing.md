@@ -23,9 +23,9 @@
   To rebuild the account page: from `site/`, `TUTIO_SUPABASE_URL=https://ehrwblyhccstarumjtar.supabase.co
   TUTIO_SUPABASE_KEY=<publishable key> node app/build.mjs`, then `pnpm wrangler deploy --config
   app/wrangler.jsonc`; the site: `node site/build.mjs`, then `pnpm wrangler deploy` in `site/`.
-- **Tutio in the browser (phase 1 done 2026-12-21) is built but not live, by design:** it takes
-  the root of `app.tutio.online`, which waits until phase 2 plays (design doc, section 5). To
-  put it live then, with the production server and TMDB token in the environment (the same
+- **Tutio in the browser (phases 1 to 3 done 2026-12-21; it plays) is built but not live:** it
+  takes the root of `app.tutio.online`, and that waits only for the maintainer's OK (design doc,
+  section 5). To put it live, with the production server and TMDB token in the environment (the same
   variables as the app builds, plus `CC_`/`AR_wasm32_unknown_unknown` and `WASM_BINDGEN`, see
   `apps/web/build.mjs`): `node apps/web/build.mjs`, then `node site/app/build.mjs --web`, set
   `"not_found_handling": "single-page-application"` in `site/app/wrangler.jsonc` (the

@@ -520,3 +520,18 @@ async fn skip_segments_without_chapters_is_empty() {
     .unwrap();
     assert_eq!(parts, json!([]));
 }
+
+/// Outside the tests, a subtitle on this computer or the home network is never downloaded:
+/// its address is an add-on's.
+#[test]
+fn subtitles_from_loopback_are_never_fetched_for_real() {
+    assert!(!tutio_core::autopick::browser_url_allowed(
+        "http://127.0.0.1:7171/subs/pt.srt"
+    ));
+    assert!(!tutio_core::autopick::browser_url_allowed(
+        "https://192.168.0.2/subs/pt.srt"
+    ));
+    assert!(tutio_core::autopick::browser_url_allowed(
+        "https://subs.example.org/pt.srt"
+    ));
+}

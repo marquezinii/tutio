@@ -70,7 +70,9 @@ app.tutio.online (estático, Cloudflare)
 Fica em `tutio-core` (ADR 0004), com testes: `browser_playable(stream, caps)`.
 - `caps` são dados que a UI mede uma vez, com `canPlayType` e MediaCapabilities, e passa ao core.
 - Rejeita torrent e magnet, `notWebReady`, `proxyHeaders`, `http://` fora de loopback e hosts que
-  são um IP.
+  são um IP. **Como ficou:** loopback também fica de fora (e a CSP não o aceita): o endereço vem
+  de um add-on, e aceitar este computador deixaria qualquer add-on mandar a página bater nos
+  serviços locais da pessoa. As legendas seguem a mesma regra (`autopick::browser_url_allowed`).
 - Lê o contêiner do caminho da URL ou de `behaviorHints.filename`, e os codecs do rótulo da fonte
   ("x265/HEVC", "AV1", "10bit", "DTS", "TrueHD", "AC3/EAC3/DD+/Atmos"), reusando `traits.rs`.
 - Tira o que `caps` diz que este navegador não decodifica. Se ainda assim o `<video>` falhar
@@ -154,10 +156,16 @@ noites de navegador (`docs/autopick.md`). **Conferido no navegador** (o build de
 add-on de teste local servindo um MP4 e um HLS públicos e uma legenda SRT): a lista manual só
 mostra o que toca (torrent e HEVC/DTS ficam de fora), MP4 e HLS tocam, a legenda convertida
 aparece com itálico, pausa, avanço, volume e mudo respondem, o modo automático retoma de onde
-parou com a fonte que funcionou antes, e o filme entra em "Continuar assistindo". **Não
-conferido:** tela cheia (o painel de testes não deixa; o código é o que a página já usava fora do
-app), Firefox, Safari, Android; o sync do progresso contra o servidor (o Docker estava parado; o
-caminho é o mesmo da fase 1, que foi conferido). **O que um `<video>` não faz:** trocar a faixa de
+parou com a fonte que funcionou antes, e o filme entra em "Continuar assistindo". Depois, sob a
+CSP de produção (`wrangler dev` com `site/app/build.mjs --web`) e contra o Supabase local: MP4,
+HLS nativo e hls.js tocam, as 24 legendas do OpenSubtitles chegam como faixas `blob:`, nenhuma
+violação de CSP; a fonte `http://127.0.0.1` e os torrents ficam fora da lista; o progresso sobe
+ao servidor com a data de agora, e o fim de verdade de um vídeo marca o título como visto lá
+(R-PLAY-5). Essa rodada achou um erro: a fonte escolhida na lista manual chega como proxy do
+`$state`, que o `postMessage` não copia, e as legendas nunca saíam da página; agora os
+argumentos vão ao worker como texto JSON (`callMessage`, com teste). **Não conferido:** tela
+cheia (o painel de testes não deixa; o código é o que a página já usava fora do app), Firefox,
+Safari, Android. **O que um `<video>` não faz:** trocar a faixa de
 áudio (o Chrome não expõe `audioTracks`), atraso de áudio, posição da legenda e brilho; o player
 simplesmente não aplica esses ajustes.
 
