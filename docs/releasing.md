@@ -28,11 +28,12 @@
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
   AS checks FROM tutio_feeds WHERE timestamp > NOW() - INTERVAL '1' DAY GROUP BY platform` in the
   Analytics Engine SQL API. Delete this item once the baseline is in the phase 4 results doc.
-- **Discord "Watching" needs its app** (until then Windows builds don't offer the switch): in
-  the Discord Developer Portal create an application named "Tutio", upload Tutio's icon under
-  Rich Presence › Art Assets with the key `tutio`, and add its Application ID as the repository
-  secret `TUTIO_DISCORD_APP_ID` (release.yml's Windows build reads it). The ID is public; no
-  client secret is needed. To try a build locally: `TUTIO_DISCORD_APP_ID=<id> pnpm dev`.
+- **Discord "Watching": done 2026-12-21.** The "Tutio" application (id 1584452622654509121,
+  public) has Tutio's icon and the Rich Presence art asset `tutio` (checked through
+  `discord.com/api/v10/oauth2/applications/<id>/assets`); the id is the repository secret
+  `TUTIO_DISCORD_APP_ID`, which release.yml's Windows build reads. No client secret is needed.
+  To try a build locally: `TUTIO_DISCORD_APP_ID=<id> pnpm dev`. Delete this item after the
+  first release that offers the switch.
 - **Trakt and SIMKL: what is left.** Done 2026-12-21: both apps exist (Trakt as Development),
   their client ids are the repository secrets `TUTIO_TRAKT_CLIENT_ID` and
   `TUTIO_SIMKL_CLIENT_ID`, and both were checked against the real APIs (each hands out a device
