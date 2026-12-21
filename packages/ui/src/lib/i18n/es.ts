@@ -677,6 +677,7 @@ export default {
   "services.leftOut": "Trajimos tu historial más reciente; {n} elementos más antiguos se quedaron en {service}.",
   "services.disconnect": "Desconectar",
   "services.disconnectHint": "Olvida la conexión en este dispositivo. No se borra nada en {service}.",
+  "services.traktNotice": "Tutio usa Trakt, pero no está respaldado ni certificado por Trakt.",
   "services.reconnect": "Conectar de nuevo",
   "services.needsReconnect": "{service} ya no acepta esta conexión. Conecta de nuevo para seguir enviando.",
   "services.codeIntro": "En otro dispositivo o en el navegador, abre {url} y escribe este código:",

@@ -686,6 +686,7 @@ export const en = {
   "services.leftOut": "Imported your most recent history; {n} older items stayed on {service}.",
   "services.disconnect": "Disconnect",
   "services.disconnectHint": "Forgets the connection on this device. Nothing is deleted on {service}.",
+  "services.traktNotice": "Tutio uses Trakt but is not endorsed or certified by Trakt.",
   "services.reconnect": "Connect again",
   "services.needsReconnect": "{service} no longer accepts this connection. Connect again to keep sending.",
   "services.codeIntro": "On another device or in your browser, open {url} and type this code:",

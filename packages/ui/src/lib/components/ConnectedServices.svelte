@@ -177,6 +177,9 @@
         </li>
       {/each}
     </ul>
+    {#if services.some((s) => s.service === "trakt")}
+      <p class="note">{t("services.traktNotice")}</p>
+    {/if}
   </section>
 {/if}
 

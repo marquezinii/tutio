@@ -677,6 +677,7 @@ export default {
   "services.leftOut": "Votre historique le plus récent a été importé ; {n} éléments plus anciens sont restés sur {service}.",
   "services.disconnect": "Déconnecter",
   "services.disconnectHint": "Oublie la connexion sur cet appareil. Rien n'est supprimé sur {service}.",
+  "services.traktNotice": "Tutio utilise Trakt mais n'est ni approuvé ni certifié par Trakt.",
   "services.reconnect": "Reconnecter",
   "services.needsReconnect": "{service} n'accepte plus cette connexion. Reconnectez-vous pour continuer l'envoi.",
   "services.codeIntro": "Sur un autre appareil ou dans votre navigateur, ouvrez {url} et saisissez ce code :",

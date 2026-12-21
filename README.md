@@ -83,6 +83,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 | **Continue watching** | One click resumes at the exact second, even after closing the app mid-film |
 | **Cloud sync (optional, free)** | Profiles, library, progress, seen marks and add-ons across devices. Private, delta-based, works offline first. The first screen offers *Sign in*, *Create account* or *Continue without an account* |
 | **Family add-ons** | Add-ons belong to the account; a lock on your account's page (tutio.online/account) leaves them to the main profile |
+| **Connected services** | Per profile and optional: scrobble what you watch to [Trakt](https://trakt.tv) or [SIMKL](https://simkl.com) and bring in your history from them (see [Connected services](#connected-services)) |
 | **Import** | One click from **Nuvio** (reads its local data, no login) and **Stremio** (account add-ons and library) |
 | **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, next episode by itself, keyboard shortcuts |
 | **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, volume levelling, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
@@ -139,7 +140,10 @@ open movies from the Blender Foundation (CC-BY).
   key, for instance): with sync on, that key is stored in your cloud account, which only your
   account can read. On the device, the add-on list and the sign-in session are kept in Tutio's local database
   without extra encryption; moving them to the system's keychain is planned.
-- Delete your cloud account from Settings at any moment; it erases everything stored for it.
+- Delete your cloud account on your account's page (tutio.online/account) at any moment; it
+  erases everything stored for it.
+- Trakt and SIMKL get nothing until a profile connects them; then the app talks to them
+  directly (never through tutio.online), and the connection stays on that device only.
 - The app has no analytics, no ads and no third-party trackers. The update check is counted
   per day and platform, nothing else (no IP, no device). Names, posters and trailers in your
   language come from TMDB, which gets the title's code and the language (and, like any
@@ -216,6 +220,16 @@ Then in Tutio open Settings → Account and sync → "Use my own server" and pas
 publishable key. `cargo test -p tutio-core --test live_sync -- --ignored` with
 `TUTIO_LIVE_URL` / `TUTIO_LIVE_KEY` set checks the whole flow with a throwaway account.
 </details>
+
+## Connected services
+
+Settings › Connected services links a profile to Trakt or SIMKL with a short code typed on
+their site. From then on the player tells them what that profile watches (title, episode,
+progress) and the app brings in what was watched there. Nothing is sent before a profile
+connects, never from a kids profile, and disconnecting ends the session on the service.
+
+**Tutio uses Trakt but is not endorsed or certified by Trakt.** Tutio is not affiliated with
+SIMKL either.
 
 ## Contributing
 
