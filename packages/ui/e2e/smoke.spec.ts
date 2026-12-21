@@ -94,12 +94,20 @@ test("home shows rows of titles", async ({ page }) => {
 test("home builds rows below the fold only when they come near", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 300 });
   await openHome(page);
-  // The mock's last row starts well below this short viewport and its 300px prefetch margin.
+  // The mock's last row starts well below this short viewport and its 300px margin.
   await expect(page.getByRole("heading", { name: "Top 10 series" })).toHaveCount(0);
   const before = await page.locator(".shelf").count();
+  const heights = () =>
+    page.locator(".rows > .slot").evaluateAll((slots) => slots.map((s) => s.getBoundingClientRect().height));
+  const empty = await heights();
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect(page.getByRole("heading", { name: "Top 10 series" })).toBeVisible();
   expect(await page.locator(".shelf").count()).toBeGreaterThan(before);
+  // The empty slot was as tall as the row in it now: the page doesn't jump as rows fill in.
+  const slot = page.locator(".rows > .slot").filter({ has: page.getByRole("heading", { name: "Top 10 series" }) });
+  await expect(slot.locator("a.card").first()).toBeVisible();
+  const i = await slot.evaluate((s) => [...s.parentElement!.querySelectorAll(":scope > .slot")].indexOf(s));
+  expect(Math.abs((await heights())[i] - empty[i])).toBeLessThan(2);
 });
 
 // The mock's followed series each got an episode yesterday that nobody has seen: their

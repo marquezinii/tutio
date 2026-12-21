@@ -37,8 +37,9 @@
   // Raw: the add-on's answer is only ever replaced whole, never changed in place.
   let items = $state.raw<MetaPreview[] | null>(null);
   let error = $state<string | null>(null);
-  // Do not create the shelf's header, arrows, observers and nine skeletons until it is near.
-  // The slot keeps its height so the rows below do not shift while they wait.
+  // The shelf (header, arrows, observers, nine placeholders) is built only once the row comes
+  // near the screen: a home has dozens of rows, most never scrolled to. Until then an empty slot
+  // keeps the row's place.
   let mounted = $state(false);
   let sentinel: HTMLElement;
 
@@ -55,8 +56,8 @@
       .catch((e) => (error = String(e)));
   }
 
-  // Only mount and fetch shortly before the row scrolls into view. A wider margin (600px)
-  // built the next shelf too, keeping its cards and localizers in memory on the home screen.
+  // Built and fetched shortly before the row scrolls into view. A wider margin (it was 600px)
+  // also built the row after the next one, whose cards then stayed in memory unseen.
   $effect(() => {
     const io = new IntersectionObserver(
       (entries) => {
@@ -72,35 +73,36 @@
   });
 </script>
 
-<div class="slot" class:mounted bind:this={sentinel}>
-  {#if mounted}
-    {#if !(items && items.length === 0)}
-      <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined}>
-        {#if items}
-          {#each items as meta, i (`${meta.id}:${i}`)}
-            {#if ranked}<RankCard {meta} rank={i + 1} />{:else}<PosterCard {meta} />{/if}
-          {/each}
-        {:else if error}
-          <p class="muted err">{t("row.failed", { addon: catalog.addonName })}</p>
-        {:else}
-          {#each Array(9) as _, i (i)}
-            <div class="ph" class:ranked>
-              <div class="skeleton"></div>
-              <span></span>
-            </div>
-          {/each}
-        {/if}
-      </Shelf>
-    {/if}
+<div class="slot" class:mounted class:ranked bind:this={sentinel}>
+  {#if mounted && !(items && items.length === 0)}
+    <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined}>
+      {#if items}
+        {#each items as meta, i (`${meta.id}:${i}`)}
+          {#if ranked}<RankCard {meta} rank={i + 1} />{:else}<PosterCard {meta} />{/if}
+        {/each}
+      {:else if error}
+        <p class="muted err">{t("row.failed", { addon: catalog.addonName })}</p>
+      {:else}
+        {#each Array(9) as _, i (i)}
+          <div class="ph" class:ranked>
+            <div class="skeleton"></div>
+            <span></span>
+          </div>
+        {/each}
+      {/if}
+    </Shelf>
   {/if}
 </div>
 
 <style>
-  .slot {
-    min-height: 340px;
+  /* As tall as the row that will fill it (header, poster and its name, and the shelf's margin;
+     see Shelf, PosterCard and RankCard), so the page keeps its length when it does. */
+  .slot:not(.mounted) {
+    height: calc(var(--poster-w) * 1.5 + 89px);
+    margin-bottom: 40px;
   }
-  .slot.mounted {
-    min-height: 0;
+  .slot.ranked:not(.mounted) {
+    height: calc(var(--poster-w) * 1.5 + 59px);
   }
   .ph {
     width: var(--poster-w);
