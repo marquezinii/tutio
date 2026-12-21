@@ -3,6 +3,7 @@
 
 mod discord;
 mod download;
+mod minimized;
 mod player;
 mod updater;
 
@@ -20,7 +21,8 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        .plugin(tauri_plugin_updater::Builder::new().build());
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(minimized::on_window_event);
     tutio_shell::run(
         builder,
         tauri::generate_context!(),
