@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tutio_core::import::{self, ImportPreview, ImportedProfile};
+use tutio_core::import::{self, ImportPreview, ImportedProfile, MergedPerson};
 use tutio_core::keys;
-use tutio_core::store::{BACKUP_FORMAT, Backup, MergeCounts};
+use tutio_core::store::Backup;
 
 use super::{CmdResult, err};
 use crate::BoxFuture;
@@ -30,111 +30,9 @@ pub fn import_origins() -> ImportOrigins {
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportReport {
-    profiles: Vec<ProfileReport>,
+    profiles: Vec<MergedPerson>,
     addons_added: usize,
     addons_failed: Vec<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileReport {
-    name: String,
-    #[serde(flatten)]
-    counts: MergeCounts,
-}
-
-/// Lands each imported person's history: with `separate`, in the profile of the same name
-/// (created when missing), else in the active profile (`active`). Returns what landed where and
-/// the add-on addresses they used, without repeats.
-fn merge_people(
-    store: &tutio_core::Store,
-    active: i64,
-    imported: &[ImportedProfile],
-    separate: bool,
-) -> anyhow::Result<(Vec<ProfileReport>, Vec<String>)> {
-    let mut reports = Vec::new();
-    let mut urls: Vec<String> = Vec::new();
-    let mut adopted = false;
-    // The main profile before the restore. A fresh install has nothing to guard: the backup's
-    // order (its main profile first) is restored as it was.
-    let main = if store.is_pristine()? {
-        None
-    } else {
-        store.main_profile_id()?
-    };
-    for person in imported {
-        // `own`: the person's own profile, which also takes their avatar and place in the
-        // list (a backup has them); not the active one standing in for them.
-        // A person without a name (a damaged or hand-edited file) can't have a profile of
-        // their own: their history goes to the active profile, as when profiles are full.
-        let (target, own) = if separate && !person.data.name.trim().is_empty() {
-            let color = person
-                .data
-                .color
-                .as_deref()
-                .unwrap_or(tutio_core::store::PROFILE_COLOR);
-            match store
-                .profiles()?
-                .into_iter()
-                .find(|p| tutio_core::store::same_profile_name(&p.name, &person.data.name))
-            {
-                Some(p) => (p.id, true),
-                // A fresh install (one profile, nothing watched, listed or saved): adopt the
-                // first imported person as the main profile. A profile with a history of
-                // its own keeps its name, and the person gets a profile of their own. Only
-                // once: the adopted person may have no history either, and the next one
-                // would rename them away.
-                None if !adopted && store.is_pristine()? => {
-                    adopted = true;
-                    let avatar = person.data.avatar.clone().or_else(|| {
-                        store
-                            .profiles()
-                            .ok()?
-                            .into_iter()
-                            .find(|p| p.id == active)
-                            .and_then(|p| p.avatar)
-                    });
-                    store.update_profile(active, &person.data.name, color, avatar.as_deref())?;
-                    (active, true)
-                }
-                None => match store.create_profile(
-                    &person.data.name,
-                    color,
-                    person.data.avatar.as_deref(),
-                ) {
-                    Ok(p) => (p.id, true),
-                    // Over the profile limit: merge the rest into the active profile.
-                    Err(tutio_core::Error::Invalid(why)) if why == "profile_limit" => {
-                        (active, false)
-                    }
-                    Err(e) => return Err(e.into()),
-                },
-            }
-        } else {
-            (active, false)
-        };
-        if own {
-            store.restore_profile_look(target, &person.data)?;
-        }
-        let counts = store.merge_profile_data(target, &person.data)?;
-        reports.push(ProfileReport {
-            name: person.data.name.clone(),
-            counts,
-        });
-        for u in &person.addon_urls {
-            if !urls.contains(u) {
-                urls.push(u.clone());
-            }
-        }
-    }
-    // Restored places in the list never hand over the main profile (with none recorded, the
-    // first one is it): the family lock and the "can't delete" guard stay where they were.
-    if let Some(main) = main
-        && store.main_profile_id()? != Some(main)
-    {
-        store.keep_first(main)?;
-    }
-    Ok((reports, urls))
 }
 
 /// Merge imported profiles. With `separate`, each one lands in a Tutio profile of the
@@ -147,7 +45,7 @@ async fn apply_import(
     let mut report = ImportReport::default();
     let mut urls = {
         let store = state.store.lock().unwrap();
-        let (reports, urls) = merge_people(&store, state.profile(), &imported, separate)?;
+        let (reports, urls) = import::merge_people(&store, state.profile(), &imported, separate)?;
         report.profiles = reports;
         urls
     };
@@ -179,7 +77,7 @@ async fn apply_import(
                 st.upsert_addon(&addon)?;
                 // The same add-on under another address (a reconfigured key): the imported one
                 // takes its place, as in Stremio, instead of every list showing it twice.
-                super::addons::retire_older_copies(&mut st, &addon)?;
+                st.retire_older_copies(&addon)?;
                 drop(st);
                 report.addons_added += 1;
             }
@@ -190,20 +88,12 @@ async fn apply_import(
                     e => e.to_string(),
                 };
                 tracing::warn!(url = %tutio_core::error::redact(url), %error, "imported addon could not be installed");
-                report.addons_failed.push(addon_label(url));
+                report.addons_failed.push(import::addon_label(url));
             }
         }
     }
     state.reload_addons().await?;
     Ok(report)
-}
-
-/// Host name only: addon URLs often embed personal tokens that must not be shown.
-fn addon_label(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned))
-        .unwrap_or_else(|| "addon".into())
 }
 
 #[tauri::command]
@@ -324,14 +214,6 @@ fn prune_safety_copies(dir: &Path, kind: &str, keep: usize) {
     }
 }
 
-/// Whether a backup's setting is restored here: only what travels in backups
-/// (`keys::travels_in_backup`: never this device's sign-in, choices keyed by another device's
-/// profile ids, the main profile or the family lock), and account-wide ones only by the main
-/// profile.
-fn restorable_setting(key: &str, main: bool) -> bool {
-    keys::travels_in_backup(key) && (main || !keys::is_account(key))
-}
-
 /// Restore a backup produced by [`backup_export`] (merged, nothing is deleted).
 #[tauri::command]
 pub async fn backup_import(
@@ -340,36 +222,20 @@ pub async fn backup_import(
     json: String,
 ) -> CmdResult<ImportReport> {
     state.check_manage_device()?;
-    let backup: Backup = serde_json::from_str(&json).map_err(|e| format!("backup_invalid: {e}"))?;
-    if backup.format != BACKUP_FORMAT {
-        return Err("backup_wrong_format".into());
-    }
+    let backup = import::read_backup(&json).map_err(err)?;
     {
         // Account-wide choices are the main profile's to restore, as when set by hand (the main
         // profile itself and the family lock never come from a backup).
         let main = state.is_main_profile();
         let store = state.store.lock().unwrap();
         for (k, v) in &backup.settings {
-            if restorable_setting(k, main) {
+            if keys::restored_from_backup(k, main) {
                 store.set_setting(k, v).map_err(err)?;
             }
         }
     }
     // Every add-on, switched-off ones too: they get their switch and order back below.
-    let urls: Vec<String> = backup
-        .addons
-        .iter()
-        .map(|a| a.transport_url.clone())
-        .collect();
-    let people = backup
-        .profiles
-        .into_iter()
-        .enumerate()
-        .map(|(i, data)| ImportedProfile {
-            data,
-            addon_urls: if i == 0 { urls.clone() } else { Vec::new() },
-        })
-        .collect();
+    let people = import::backup_people(backup.profiles, &backup.addons);
     let report = apply_import(&state, people, true).await.map_err(err)?;
     if state.check_family_lock().is_ok() {
         state
@@ -387,130 +253,7 @@ pub async fn backup_import(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn person(name: &str, listed: &[&str]) -> ImportedProfile {
-        ImportedProfile {
-            data: tutio_core::store::ProfileData {
-                name: name.into(),
-                library: listed
-                    .iter()
-                    .map(|id| tutio_core::store::LibraryItem {
-                        meta_id: (*id).into(),
-                        meta_type: "movie".into(),
-                        name: (*id).into(),
-                        poster: None,
-                        added_at: 1,
-                    })
-                    .collect(),
-                ..Default::default()
-            },
-            addon_urls: vec![],
-        }
-    }
-
-    /// Restoring a family on a fresh install: the first person takes the device's empty
-    /// profile, every other one gets their own. A first person with no history once left the
-    /// device "fresh", so the second renamed that same profile and the first one was lost.
-    #[test]
-    fn restoring_on_a_fresh_install_keeps_every_person() {
-        let store = tutio_core::Store::open_in_memory().unwrap();
-        let active = store.profiles().unwrap()[0].id;
-        let people = [
-            person("Ana", &[]),
-            person("Bia", &["tt1"]),
-            person("Caio", &[]),
-        ];
-        let (reports, _) = merge_people(&store, active, &people, true).unwrap();
-        assert_eq!(reports.len(), 3);
-        let profiles = store.profiles().unwrap();
-        let mut names: Vec<_> = profiles.iter().map(|p| p.name.as_str()).collect();
-        names.sort_unstable();
-        assert_eq!(names, ["Ana", "Bia", "Caio"]);
-        let ana = profiles.iter().find(|p| p.name == "Ana").unwrap();
-        assert_eq!(ana.id, active, "the first person took the device's profile");
-        let bia = profiles.iter().find(|p| p.name == "Bia").unwrap();
-        assert_eq!(store.library(bia.id).unwrap().len(), 1);
-    }
-
-    /// A restore never changes which profile is the main one. With no main profile recorded
-    /// (a device that never signed in), the main one is the first in the list; restored places
-    /// in the list once moved it, and with it the family lock and the "can't delete" guard: a
-    /// child's profile could make itself the main one by importing a backup.
-    #[test]
-    fn a_restore_never_changes_the_main_profile() {
-        let store = tutio_core::Store::open_in_memory().unwrap();
-        let ana = store.profiles().unwrap()[0].id;
-        store
-            .add_to_library(ana, "tt0", "movie", "Mine", None)
-            .unwrap();
-        let bia = store.create_profile("Bia", "#8CA0C8", None).unwrap().id;
-        assert_eq!(store.main_profile_id().unwrap(), Some(ana));
-        let mut first = person("Bia", &["tt1"]);
-        first.data.position = Some(0);
-        let mut later = person(&store.profiles().unwrap()[0].name, &[]);
-        later.data.position = Some(5);
-        merge_people(&store, bia, &[first, later], true).unwrap();
-        assert_eq!(store.main_profile_id().unwrap(), Some(ana));
-        // Bia keeps her history and the rest of the restored order.
-        assert_eq!(store.library(bia).unwrap().len(), 1);
-    }
-
-    /// On a fresh install the backup's order comes back as it was, its main profile first.
-    #[test]
-    fn a_fresh_install_takes_the_backups_order() {
-        let store = tutio_core::Store::open_in_memory().unwrap();
-        let active = store.profiles().unwrap()[0].id;
-        let mut bia = person("Bia", &["tt1"]);
-        bia.data.position = Some(1);
-        let mut ana = person("Ana", &["tt2"]);
-        ana.data.position = Some(0);
-        merge_people(&store, active, &[bia, ana], true).unwrap();
-        let main = store.main_profile_id().unwrap().unwrap();
-        let profiles = store.profiles().unwrap();
-        let main = profiles.iter().find(|p| p.id == main).unwrap();
-        assert_eq!(main.name, "Ana");
-    }
-
-    /// Past the profile limit, or without a name, a person lands in the active profile; any
-    /// other failure to create their profile (the database) is an error, not a silent merge.
-    #[test]
-    fn only_the_profile_limit_merges_into_the_active_profile() {
-        let store = tutio_core::Store::open_in_memory().unwrap();
-        let active = store.profiles().unwrap()[0].id;
-        store
-            .add_to_library(active, "tt0", "movie", "Mine", None)
-            .unwrap();
-        let people: Vec<_> = (0..8).map(|i| person(&format!("p{i}"), &["tt9"])).collect();
-        let (reports, _) = merge_people(&store, active, &people, true).unwrap();
-        assert_eq!(reports.len(), 8);
-        assert_eq!(
-            store.profiles().unwrap().len(),
-            tutio_core::store::MAX_PROFILES
-        );
-        assert!(
-            store
-                .library(active)
-                .unwrap()
-                .iter()
-                .any(|i| i.meta_id == "tt9")
-        );
-        // A person without a name lands in the active profile too, and the rest still lands.
-        let store = tutio_core::Store::open_in_memory().unwrap();
-        store
-            .add_to_library(active, "tt0", "movie", "Mine", None)
-            .unwrap();
-        let people = [person("   ", &["tt5"]), person("Dani", &["tt6"])];
-        let (reports, _) = merge_people(&store, active, &people, true).unwrap();
-        assert_eq!(reports.len(), 2);
-        assert!(
-            store
-                .library(active)
-                .unwrap()
-                .iter()
-                .any(|i| i.meta_id == "tt5")
-        );
-        assert_eq!(store.profiles().unwrap().len(), 2);
-    }
+    use tutio_core::store::BACKUP_FORMAT;
 
     #[test]
     fn only_the_newest_safety_copies_stay() {
@@ -548,41 +291,5 @@ mod tests {
         .unwrap();
         assert_eq!(back.exported_at, 400);
         std::fs::remove_dir_all(dir).ok();
-    }
-
-    /// What a restored backup may set on this device.
-    #[test]
-    fn a_backup_restores_only_what_belongs_to_whoever_restores_it() {
-        for key in ["player", "home", "ui.lang", "update.feed"] {
-            assert!(restorable_setting(key, false), "{key}");
-            assert!(restorable_setting(key, true), "{key}");
-        }
-        // The family lock is the account page's alone: no backup turns it back (R-ADD-4).
-        assert!(!restorable_setting("account.addons_locked", false));
-        assert!(!restorable_setting("account.addons_locked", true));
-        // Never this device's sign-in, its active profile, choices keyed by another device's
-        // profile ids, or the main profile: it names a uid the file doesn't carry, and once
-        // handed the main profile to whoever came first in the list.
-        for key in [
-            "sync.session",
-            "sync.cloud",
-            "active_profile",
-            "subs.choice.3",
-            "account.owner",
-        ] {
-            assert!(!restorable_setting(key, true), "{key}");
-            assert!(!restorable_setting(key, false), "{key}");
-        }
-    }
-
-    /// Imports name add-ons by host only: their addresses often carry personal tokens.
-    #[test]
-    fn addons_are_named_by_host_only() {
-        assert_eq!(
-            addon_label("https://addon.example/debrid=KEY/manifest.json"),
-            "addon.example"
-        );
-        assert_eq!(addon_label("http://127.0.0.1:7000/x"), "127.0.0.1");
-        assert_eq!(addon_label("not a url"), "addon");
     }
 }

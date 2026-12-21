@@ -138,6 +138,13 @@ pub fn travels_in_backup(key: &str) -> bool {
         && key != DISCORD_PRESENCE
 }
 
+/// Whether a backup's setting is restored here: only what travels in backups
+/// ([`travels_in_backup`]), and account-wide ones only when the main profile (`main`)
+/// restores it, as when set by hand.
+pub fn restored_from_backup(key: &str, main: bool) -> bool {
+    travels_in_backup(key) && (main || !is_account(key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +213,31 @@ mod tests {
             DISCORD_PRESENCE,
         ] {
             assert!(!travels_in_backup(key), "{key}");
+        }
+    }
+
+    /// What a restored backup may set on this device.
+    #[test]
+    fn a_backup_restores_only_what_belongs_to_whoever_restores_it() {
+        for key in ["player", "home", "ui.lang", "update.feed"] {
+            assert!(restored_from_backup(key, false), "{key}");
+            assert!(restored_from_backup(key, true), "{key}");
+        }
+        // The family lock is the account page's alone: no backup turns it back (R-ADD-4).
+        assert!(!restored_from_backup("account.addons_locked", false));
+        assert!(!restored_from_backup("account.addons_locked", true));
+        // Never this device's sign-in, its active profile, choices keyed by another device's
+        // profile ids, or the main profile: it names a uid the file doesn't carry, and once
+        // handed the main profile to whoever came first in the list.
+        for key in [
+            "sync.session",
+            "sync.cloud",
+            "active_profile",
+            "subs.choice.3",
+            "account.owner",
+        ] {
+            assert!(!restored_from_backup(key, true), "{key}");
+            assert!(!restored_from_backup(key, false), "{key}");
         }
     }
 }

@@ -279,6 +279,66 @@ jobs:
           cargo test -p tutio-core --lib tmdb::tests::live_ -- --ignored --nocapture | tee tmdb.log
           grep -q "test result: ok. 2 passed" tmdb.log
 
+  # The core also builds for browsers, for the web version
+  # (docs/superpowers/specs/2026-12-20-tutio-no-navegador-design.md): it must build and lint for
+  # wasm32, and tests/wasm.rs runs the clock, the timers and the database in a JavaScript engine
+  # (Node), where std's clocks trap and tokio has no reactor. SQLite is C, built here with the
+  # runner's clang.
+  core-wasm:
+    name: Core crate (wasm32)
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Rust (the version in rust-toolchain.toml) for wasm32
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only pushes to the repository's branches save (see "Caches" at the top).
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      # The image names its LLVM tools by version (llvm-ar-18): take whichever it has.
+      - name: C compiler for wasm32
+        run: |
+          ar="$(command -v llvm-ar || find /usr/bin -name 'llvm-ar-*' | sort -V | tail -1)"
+          clang --version
+          echo "archiver: $ar"
+          test -x "$ar"
+          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
+          echo "AR_wasm32_unknown_unknown=$ar" >> "$GITHUB_ENV"
+      # The library only: its tests need a tokio runtime and a mock server, native-only.
+      - run: cargo clippy -p tutio-core --target wasm32-unknown-unknown -- -D warnings
+      # The test runner must be the wasm-bindgen version Cargo.lock has; built once per version.
+      - id: wbg
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: wbg-cache
+        with:
+          path: ~/.wasm-bindgen-cli
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wbg.outputs.version }}
+      - if: steps.wbg-cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.wbg.outputs.version }}
+        run: cargo install wasm-bindgen-cli --version "$VERSION" --locked --root ~/.wasm-bindgen-cli
+      - if: steps.wbg-cache.outputs.cache-hit != 'true' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.wasm-bindgen-cli
+          key: ${{ steps.wbg-cache.outputs.cache-primary-key }}
+      - name: tests/wasm.rs in Node
+        run: |
+          export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="$HOME/.wasm-bindgen-cli/bin/wasm-bindgen-test-runner"
+          cargo test -p tutio-core --target wasm32-unknown-unknown --test wasm
+
   ui:
     name: Interface (packages/ui)
     needs: changes
@@ -452,7 +512,7 @@ jobs:
   # parts nothing touched, are fine).
   result:
     name: CI result
-    needs: [changes, secrets, updater-signer, tooling, core, ui, desktop, android, android-sign]
+    needs: [changes, secrets, updater-signer, tooling, core, core-wasm, ui, desktop, android, android-sign]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

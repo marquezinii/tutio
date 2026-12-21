@@ -448,7 +448,7 @@ impl SkipTimes {
 
     /// The status and body of a GET, read under [`MAX_BODY`].
     async fn get(&self, url: &str) -> Result<(u16, Vec<u8>)> {
-        let mut res = self
+        let res = self
             .client
             .http()
             .get(url)
@@ -457,17 +457,7 @@ impl SkipTimes {
             .await
             .map_err(|e| Error::http(url.to_owned(), e))?;
         let status = res.status().as_u16();
-        let mut body = Vec::new();
-        while let Some(chunk) = res
-            .chunk()
-            .await
-            .map_err(|e| Error::http(url.to_owned(), e))?
-        {
-            if body.len() + chunk.len() > MAX_BODY {
-                return Err(Error::TooLarge(url.to_owned()));
-            }
-            body.extend_from_slice(&chunk);
-        }
+        let body = crate::addon::read_capped(res, url, MAX_BODY).await?;
         Ok((status, body))
     }
 

@@ -61,6 +61,7 @@ flowchart TB
 | Crates depend only along the arrows above; no Tauri in core, stream or player | `scripts/architecture.test.mjs` `crates_depend_only_along_allowed_edges` (CI's tooling job runs it whenever a file it reads changes: `tooling_filter_covers_what_these_checks_read`) |
 | Inside the core, `store` never uses `sync` or `import`; `keys` and `clock` use nothing; `autopick` ranking uses only `types` (no network, no database, no clock) | `core_modules_without_cycles` |
 | In the shell, the state (`state.rs`, `player.rs`, `tmdb_gate.rs`, `sources_cache.rs`) never uses a command module; commands use the state | `app_state_does_not_use_commands` |
+| The core builds for browsers (`wasm32-unknown-unknown`); outside unit tests it takes its clocks and timers from `rt` and `clock`, never from `std::time::Instant`, `SystemTime` or tokio (they compile for wasm and trap there) | CI's `core-wasm` job (clippy for wasm32, `tests/wasm.rs` in Node); `crates/tutio-core/tests/no_native_only_time.rs` |
 | Both apps build the same interface under the same content security policy | `both_apps_share_build_and_csp` |
 | Command names match between the UI and every `generate_handler!` | `packages/ui/src/lib/commands.test.ts`, run by CI's `ui` job also when those Rust files change (`ui_filter_covers_command_lists`) |
 | Every command the UI calls has a mock, so `pnpm ui:dev` works without Rust | `packages/ui/src/lib/mock.ts` is typed by the command map |
@@ -70,10 +71,17 @@ flowchart TB
 - **A business rule lives in `tutio-core`**, with a unit test on an in-memory database. The shell
   reads arguments, calls the core and maps the answer (decision: [ADR 0004](adr/0004-rules-live-in-the-core-the-shell-adapts.md)).
   Who may do what in a household (the main profile, the family lock, managing the account) is
-  `tutio-core` `store/household.rs`. Older commands still hold some rules (subtitle ranking,
-  profile merging on import, a reconfigured add-on replacing its old copy, the player's property
-  mapping); they move to the core with the next change in their area. The list is in the
-  architecture spec, section 4.4.
+  `tutio-core` `store/household.rs` (including which settings the page may save,
+  `page_setting_refusal`); subtitles are `subtitles.rs`; merging imported people and reading a
+  backup are `import.rs`; a reconfigured add-on replacing its old copy is
+  `Store::retire_older_copies`. What still lives in commands: the player's property mapping
+  (mpv vocabulary, allowed to stay in the shell), the sync cycle and sign-out (`run_sync`,
+  `sync_sign_out`: they wait for a change tested against the live backend), the TMDB breaker
+  and cache keys in `localize`/`people` (the breaker's counters are app state, which waits for
+  `AppState` to be split), and turning the player preferences into automatic mode's `Prefs`
+  (`sources.rs` `prefs_for`: next to `autopick`, which waits for the branches that change it).
+  The guards on what reaches the system and the player (`app.rs` `link_allowed`,
+  `playback/guards.rs`) stay in the shell: they protect Tauri and mpv, not a product rule.
 - **Setting keys** are named once, in `tutio_core::keys`, with the three kinds the app knows:
   account keys (`account.*`, they sync), device secrets (`sync.*`, the active profile: never in
   backups, gone with the account) and device preferences; `keys::travels_in_backup` says which
@@ -82,6 +90,14 @@ flowchart TB
   `skip.aniskip` (named in `keys` too: the core's `skip` reads it), and an app may keep one when
   nothing else reads it (Android's `update.feed`).
 - **The clock** is `tutio_core::clock`: dates of local changes and the sync server's timestamps.
+  The monotonic clock, sleeps and time limits are `tutio_core::rt` (tokio on native, the
+  browser's timers on wasm), which is also where a boxed future drops `Send` on wasm.
+- **What differs in a browser** (the web version,
+  [superpowers/specs/2026-12-20-tutio-no-navegador-design.md](superpowers/specs/2026-12-20-tutio-no-navegador-design.md)):
+  `rt`, `addon::read_capped` (the 16 MiB cap over fetch's body stream), `AddonClient::new`
+  (per-request limits, no User-Agent), `Store::open` (no WAL, no copy before a migration) and the
+  Nuvio import (refused: a browser can't read another app's files). Everything else is the same
+  code on every target.
 - **The finished threshold** (92%) is `tutio_core::store::FINISHED_AT` on the Rust side and
   `FINISHED` in `packages/ui/src/lib/episodes.ts` on the interface side; `scripts/model.test.mjs`
   keeps them, the profile cap and the profile name limit equal across the interface, the core

@@ -147,6 +147,35 @@ impl Store {
         })
     }
 
+    /// Why the interface may not save setting `key` as `value` while `active` is in use, as the
+    /// code it shows; `None` when it may. `not_allowed`: the device's secrets (the session, the
+    /// sync server, the active profile) have their own commands with their own rules.
+    /// `account_page`: the family lock is set on the account's page only (R-ADD-4).
+    /// `main_only`: account-wide choices (synced to the whole family) are the main profile's.
+    /// `kids_profile`: what a kids profile may not change ([`Self::may_set_setting`]).
+    pub fn page_setting_refusal(
+        &self,
+        active: i64,
+        key: &str,
+        value: &str,
+    ) -> Result<Option<&'static str>> {
+        if keys::is_device_secret(key) {
+            return Ok(Some("not_allowed"));
+        }
+        if keys::set_on_account_page(key) {
+            return Ok(Some("account_page"));
+        }
+        // As everywhere the main profile is asked about: a database that can't say counts as
+        // the main profile (the lock and the kids mark still apply).
+        if keys::is_account(key) && !self.is_main_profile(active).unwrap_or(true) {
+            return Ok(Some("main_only"));
+        }
+        if !self.may_set_setting(active, key, value)? {
+            return Ok(Some("kids_profile"));
+        }
+        Ok(None)
+    }
+
     /// Whether `active` may change what this device holds beyond its own viewing: create
     /// profiles, import, restore a backup, sign out or point sync elsewhere. Not a kids
     /// profile (R-PROF-10): each of those would leave it a way out of its limits.
@@ -413,6 +442,40 @@ mod tests {
         assert_eq!(
             s.profiles().unwrap()[0].id,
             s.main_profile_id().unwrap().unwrap()
+        );
+    }
+
+    /// What the interface may save, and the code it shows when it may not.
+    #[test]
+    fn the_page_saves_only_what_its_profile_may() {
+        let s = Store::open_in_memory().unwrap();
+        // The device's secrets have their own commands, for everyone.
+        for key in ["sync.session", "sync.url", "sync.key", "active_profile"] {
+            assert_eq!(
+                s.page_setting_refusal(P, key, "x").unwrap(),
+                Some("not_allowed"),
+                "{key}"
+            );
+        }
+        assert_eq!(s.page_setting_refusal(P, "player", "{}").unwrap(), None);
+        assert_eq!(
+            s.page_setting_refusal(P, keys::FAMILY_LOCK, "1").unwrap(),
+            Some("account_page")
+        );
+        // With no main profile recorded the first one is it; another profile may not change
+        // what the whole family shares.
+        let bia = s.create_profile("Bia", PROFILE_COLOR, None).unwrap().id;
+        assert_eq!(s.page_setting_refusal(P, "account.x", "1").unwrap(), None);
+        assert_eq!(
+            s.page_setting_refusal(bia, "account.x", "1").unwrap(),
+            Some("main_only")
+        );
+        assert_eq!(s.page_setting_refusal(bia, "player", "{}").unwrap(), None);
+        s.set_setting(keys::LANGUAGE, "pt-BR").unwrap();
+        s.set_account_kids(bia, true).unwrap();
+        assert_eq!(
+            s.page_setting_refusal(bia, keys::LANGUAGE, "en").unwrap(),
+            Some("kids_profile")
         );
     }
 }

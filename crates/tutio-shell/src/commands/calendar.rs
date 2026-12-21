@@ -14,19 +14,6 @@ use crate::tmdb_gate::TitleRef;
 
 /// Add-on requests at once: the calendar must never crowd out the page's own.
 const PARALLEL: usize = 3;
-/// A cached title page younger than this is used as it is: at most one request per series
-/// every twelve hours, whichever screen asks.
-const FRESH_SECS: i64 = 12 * 3600;
-/// After an ask (answered or not), the same series isn't asked again for this long: an add-on
-/// that is asleep, or a device offline, isn't asked again on every visit to Home.
-const RETRY_SECS: i64 = 3600;
-
-/// Whether to ask the add-ons for a series' title page: none cached or older than
-/// [`FRESH_SECS`], and the last ask (if any) older than [`RETRY_SECS`]. Ages in seconds.
-fn should_ask(page_age: Option<i64>, last_ask_age: Option<i64>) -> bool {
-    page_age.is_none_or(|age| age > FRESH_SECS) && last_ask_age.is_none_or(|age| age > RETRY_SECS)
-}
-
 #[tauri::command]
 pub async fn calendar(state: Shared<'_>) -> CmdResult<Calendar> {
     let profile = state.profile();
@@ -60,8 +47,8 @@ pub async fn calendar(state: Shared<'_>) -> CmdResult<Calendar> {
 }
 
 /// A series' title page: the cached one while fresh, else asked again (and cached for the
-/// title page too), at most once an hour; an old copy when the add-ons can't answer now or
-/// were asked a moment ago; `None` without either.
+/// title page too), at most once an hour (`episodes::should_ask_title_page`); an old copy
+/// when the add-ons can't answer now or were asked a moment ago; `None` without either.
 async fn title_page(state: &AppState, addons: &[Addon], series: &FollowedSeries) -> Option<Meta> {
     let key = meta_key(&series.meta_type, &series.meta_id, addons);
     let asked_key = format!("metaasked|{key}");
@@ -72,7 +59,7 @@ async fn title_page(state: &AppState, addons: &[Addon], series: &FollowedSeries)
     };
     let cached =
         cached.and_then(|(json, age)| Some((serde_json::from_str::<Meta>(&json).ok()?, age)));
-    if !should_ask(
+    if !episodes::should_ask_title_page(
         cached.as_ref().map(|(_, age)| *age),
         asked.map(|(_, age)| age),
     ) {
@@ -87,23 +74,5 @@ async fn title_page(state: &AppState, addons: &[Addon], series: &FollowedSeries)
             Some(meta)
         }
         Err(_) => cached.map(|(meta, _)| meta),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A fresh page is used as it is; an old or missing one is asked for, but not again within
-    /// the hour after an ask, answered or not (an add-on asleep isn't asked on every visit).
-    #[test]
-    fn a_series_is_asked_for_at_most_once_an_hour() {
-        assert!(!should_ask(Some(60), None));
-        assert!(!should_ask(Some(FRESH_SECS), Some(10 * RETRY_SECS)));
-        assert!(should_ask(Some(FRESH_SECS + 1), None));
-        assert!(should_ask(None, None));
-        assert!(should_ask(None, Some(RETRY_SECS + 1)));
-        assert!(!should_ask(None, Some(60)), "asked a minute ago and failed");
-        assert!(!should_ask(Some(FRESH_SECS + 1), Some(RETRY_SECS)));
     }
 }
