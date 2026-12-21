@@ -131,7 +131,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | R-ADD-5 | Remover pede um segundo toque (a URL costuma ter chave pessoal, difícil de achar de novo) | `ui/routes/addons/+page.svelte` `remove` |
 | R-ADD-6 | Quando **nenhum add-on ligado** declara o recurso `stream`, a home avisa "Ainda não dá para assistir" com Importar e Addons. Some sozinho quando um chega; pode ser dispensado | `ui/lib/sources.ts` `nothingPlays`; `ui/routes/+page.svelte` |
 | R-ADD-7 | As sugestões de um toque em Addons são só de conteúdo livre: Cinemeta, Streaming Catalogs (listas), OpenSubtitles, Public Domain Movies (o único de fontes, só domínio público). Nenhum texto do projeto cita add-on cujas fontes não sejam de domínio público (o código que lê o formato das etiquetas deles é a exceção: ADR 0001) | `ui/routes/addons/+page.svelte` `RECOMMENDED` |
-| R-ADD-8 | **Add-on reconfigurado**: um add-on com o mesmo `manifest.id` num endereço novo (outra chave pessoal, outras opções) toma o lugar da cópia antiga, na mesma posição, como no Stremio. Vale ao instalar, ao importar e ao restaurar um backup: é o mesmo add-on, não um a mais | `shell/commands/addons.rs` `retire_older_copies`; `shell/commands/backup.rs` `apply_import` |
+| R-ADD-8 | **Add-on reconfigurado**: um add-on com o mesmo `manifest.id` num endereço novo (outra chave pessoal, outras opções) toma o lugar da cópia antiga, na mesma posição, como no Stremio. Vale ao instalar, ao importar e ao restaurar um backup: é o mesmo add-on, não um a mais | `core/store/addons.rs` `retire_older_copies`; `shell/commands/backup.rs` `apply_import` |
 | R-ADD-9 | Instalar de novo um add-on que estava desligado o liga | `shell/state.rs` `install_addon` |
 
 ### Reprodução e modo automático (R-PLAY)

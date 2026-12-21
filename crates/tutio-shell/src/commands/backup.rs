@@ -179,7 +179,7 @@ async fn apply_import(
                 st.upsert_addon(&addon)?;
                 // The same add-on under another address (a reconfigured key): the imported one
                 // takes its place, as in Stremio, instead of every list showing it twice.
-                super::addons::retire_older_copies(&mut st, &addon)?;
+                st.retire_older_copies(&addon)?;
                 drop(st);
                 report.addons_added += 1;
             }

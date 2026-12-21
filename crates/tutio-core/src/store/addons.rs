@@ -138,6 +138,55 @@ impl Store {
         }
         Ok(())
     }
+
+    /// Configuring an add-on (a new debrid key, other options) gives it a new address with the
+    /// same manifest id. As in Stremio, the new address replaces the old one and takes its
+    /// place in the list; kept side by side, every stream list, search and row would come
+    /// twice, and the old key would keep failing. Call right after `addon` was stored. Returns
+    /// whether an older copy was removed (the removal is synced like one done by hand).
+    pub fn retire_older_copies(&mut self, addon: &Addon) -> Result<bool> {
+        if addon.manifest.id.is_empty() {
+            return Ok(false);
+        }
+        let installed = self.addons()?;
+        let older: Vec<&str> = installed
+            .iter()
+            .filter(|a| {
+                a.manifest.id == addon.manifest.id && a.transport_url != addon.transport_url
+            })
+            .map(|a| a.transport_url.as_str())
+            .collect();
+        let Some(first) = older.first() else {
+            return Ok(false);
+        };
+        // The new address goes where the first older copy was; the others leave the list.
+        let order: Vec<String> = installed
+            .iter()
+            .map(|a| a.transport_url.as_str())
+            .filter(|u| *u != addon.transport_url)
+            .filter_map(|u| {
+                if u == *first {
+                    Some(addon.transport_url.clone())
+                } else if older.contains(&u) {
+                    None
+                } else {
+                    Some(u.to_owned())
+                }
+            })
+            .collect();
+        for url in &older {
+            self.remove_addon(url)?;
+        }
+        let now: Vec<String> = self
+            .addons()?
+            .into_iter()
+            .map(|a| a.transport_url)
+            .collect();
+        if now != order {
+            self.reorder_addons(&order)?;
+        }
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -256,5 +305,40 @@ mod tests {
             })
             .unwrap();
         assert_eq!(dirty, 0, "nothing to send to the account");
+    }
+
+    #[test]
+    fn a_reconfigured_addon_replaces_the_old_address_in_place() {
+        let mut st = Store::open_in_memory().unwrap();
+        for a in [
+            addon("https://c/manifest.json", "cinemeta"),
+            addon("https://t/old/manifest.json", "torrentio"),
+            addon("https://s/manifest.json", "subs"),
+        ] {
+            st.upsert_addon(&a).unwrap();
+        }
+        let new = addon("https://t/new/manifest.json", "torrentio");
+        st.upsert_addon(&new).unwrap();
+        assert!(st.retire_older_copies(&new).unwrap());
+        let urls: Vec<_> = st
+            .addons()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.transport_url)
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "https://c/manifest.json",
+                "https://t/new/manifest.json",
+                "https://s/manifest.json"
+            ]
+        );
+        assert!(st.addon_was_removed("https://t/old/manifest.json").unwrap());
+        // Nothing else shares the id: nothing changes.
+        let other = addon("https://o/manifest.json", "other");
+        st.upsert_addon(&other).unwrap();
+        assert!(!st.retire_older_copies(&other).unwrap());
+        assert_eq!(st.addons().unwrap().len(), 4);
     }
 }
