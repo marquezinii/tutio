@@ -35,6 +35,13 @@
   with the same variables as the app builds plus `CC_`/`AR_wasm32_unknown_unknown` and
   `WASM_BINDGEN` (see `apps/web/build.mjs`). To try a build against the local stack:
   `node apps/web/serve.mjs` (http://localhost:4174).
+- **The 2026-12-21 interface round is not deployed yet.** Two deploys, each with the maintainer's
+  OK, in this order: the web app with the account page (CI's `app-tutio-online` artifact, as in
+  the item above; also check that `/manifest.webmanifest` and `/icons/icon-192.png` answer), then
+  the site (`node site/build.mjs`, then `pnpm wrangler deploy` in `site/`), which now sends
+  people to `app.tutio.online`. Before announcing it: the privacy policy says that host only has
+  the account page, and it doesn't mention what Tutio keeps in the browser (the maintainer's
+  text to change); Safari and iPhone were never tried on a real device.
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()

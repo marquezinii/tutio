@@ -43,6 +43,9 @@ on your phone and tap **`Tutio_<version>_arm64.apk`**. Tutio isn't on the Play S
 Android asks you to allow installs from your browser the first time. Updates download over Wi‑Fi
 and install while Tutio is in the background (Android 12+, once you allow it in Settings → Updates).
 
+**In the browser**, with nothing to install: [app.tutio.online](https://app.tutio.online/). It plays direct
+links in the formats the browser understands; torrents and some formats (HEVC, DTS) need the app.
+
 ## Why Tutio
 
 **It just plays.** People install several add-ons; some have the title, some don't, some are

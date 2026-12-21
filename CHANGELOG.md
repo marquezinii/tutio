@@ -60,6 +60,15 @@ release is published; each GitHub release also lists every commit.
   holds one of Tutio's files open: it waits for the file, and if it stays in use, the update
   stops before changing anything and is tried again the next time you close Tutio.
 
+### In the browser
+- **Tutio in the browser, at app.tutio.online.** The same Tutio with nothing to install: your
+  profiles, add-ons, library and where you stopped arrive when you sign in. It plays direct links
+  in the formats the browser understands; torrents and some formats (HEVC, DTS) play in the app.
+- On a phone, or in a narrow window, it uses the phone layout, with the bar at the bottom. The
+  player has full screen and picture-in-picture, and Settings shows only what works there.
+- It opens with Tutio's mark while the program downloads, says so when that takes too long, and
+  can be added to the home screen.
+
 ### Watching
 - A title's page has a Trailer button: the trailer plays right there, inside Tutio, on Windows
   and Android (Back closes it). It comes dubbed or subtitled in your language when TMDB has one,
@@ -145,6 +154,11 @@ release is published; each GitHub release also lists every commit.
   episode when two were watched in the same second.
 
 ### Look and feel
+- Explore separates its three choices: films or series, the catalog, and the genre, whose row
+  scrolls with arrows on the PC. Posters fill the width of the window.
+- Library starts with its name and your lists, the calendar puts each day beside its episodes,
+  and the Add-ons page says what the address field takes and what the order means.
+- Settings on a phone has a strip of sections at the top to jump between them.
 - A series you follow (in your library or in Continue watching) shows "New episode" on its
   card when an episode came out since you last watched it and you haven't seen it yet. Only
   inside the app: no notifications.
@@ -204,7 +218,7 @@ release is published; each GitHub release also lists every commit.
   add-on lock on or off, change the password, see how much of the account is in use and
   delete the account. The app shows and enforces all of it; Settings no longer has the lock
   switch or "Delete account", only a "Manage on tutio.online" link. Without an account there's
-  no lock, PIN or kids profile.
+  no lock, PIN or kids profile. It shows each profile's portrait, and opens Tutio in the browser.
 - Signing in can take a code by email instead of the password, so a family member's device
   joins without anyone typing the password there; signed in, Settings › Account and sync
   shows how to add such a device (nothing secret on screen).
