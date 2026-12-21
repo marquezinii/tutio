@@ -217,6 +217,12 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::update::update_apply,
             commands::update::update_hold,
             commands::update::update_notice,
+            commands::trackers::trackers_status,
+            commands::trackers::tracker_connect,
+            commands::trackers::tracker_poll,
+            commands::trackers::tracker_cancel,
+            commands::trackers::tracker_import,
+            commands::trackers::tracker_disconnect,
             commands::library::progress_get,
             commands::library::progress_save,
             commands::library::library_list,
@@ -268,6 +274,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             });
             spawn_sync_loop(app.handle().clone(), in_foreground);
             spawn_update_loop(app.handle().clone(), in_foreground);
+            spawn_trackers_loop(app.handle().clone(), in_foreground);
             Ok(())
         })
         .invoke_handler(move |invoke| {
@@ -385,6 +392,47 @@ fn spawn_sync_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<'s
                 let _ = commands::sync::run_sync(&app).await;
             }
             tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        }
+    });
+}
+
+/// How often the connected services' history is looked at (R-TRK-4). Cheap: each look first
+/// asks the service whether anything changed.
+const TRACKERS_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+
+/// Trakt and SIMKL in the background: shortly after launch, then every few hours while on
+/// screen, every connection on this device sends what waits in its queue and brings in what
+/// changed on the service.
+fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        // By the wall clock, looked at every minute, as the update loop does.
+        let mut next = std::time::SystemTime::now();
+        loop {
+            let due = next <= std::time::SystemTime::now();
+            if !due || QUITTING.load(Ordering::SeqCst) || !on_screen(&app, in_foreground).await {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                continue;
+            }
+            next = std::time::SystemTime::now() + TRACKERS_EVERY;
+            let state = app.state::<state::AppState>();
+            let accounts = state.store.lock().unwrap().tracker_accounts();
+            for (profile, account) in accounts.unwrap_or_default() {
+                let Some(service) = tutio_core::trackers::Service::parse(&account.service) else {
+                    continue;
+                };
+                if account.needs_reconnect || !state.trackers.available(service) {
+                    continue;
+                }
+                let _ = state.trackers.flush(&state.store, profile, service).await;
+                if let Err(e) = state
+                    .trackers
+                    .import(&state.store, profile, service, false)
+                    .await
+                {
+                    tracing::debug!(service = service.as_str(), error = %e, "import failed");
+                }
+            }
         }
     });
 }
