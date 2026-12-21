@@ -128,7 +128,9 @@ impl Store {
     /// Whether `active` may save setting `key` as `value`. A kids profile may not change what
     /// decides its titles (R-PROF-10): the app language (whose country rates them; the very
     /// first one, before any is saved, is still written) nor "Titles and posters in your
-    /// language", without which nothing is rated. Its other preferences stay its own.
+    /// language", without which nothing is rated. Nor switch on Discord's "Watching": a kids
+    /// profile connects nothing (the integrations design, 2026-12-20). Its other preferences
+    /// stay its own.
     pub fn may_set_setting(&self, active: i64, key: &str, value: &str) -> Result<bool> {
         if !self.is_kids(active)? {
             return Ok(true);
@@ -140,6 +142,7 @@ impl Store {
                 crate::kids::tmdb_switch_on(saved.as_deref())
                     == crate::kids::tmdb_switch_on(Some(value))
             }
+            keys::DISCORD_PRESENCE => !crate::presence::switched_on(Some(value)),
             _ => true,
         })
     }
@@ -347,6 +350,10 @@ mod tests {
             .unwrap()
         );
         assert!(s.may_set_setting(kid, "player", "{}").unwrap());
+        // Discord's "Watching": off is fine, on is not.
+        assert!(!s.may_set_setting(kid, keys::DISCORD_PRESENCE, "1").unwrap());
+        assert!(s.may_set_setting(kid, keys::DISCORD_PRESENCE, "0").unwrap());
+        assert!(s.may_set_setting(P, keys::DISCORD_PRESENCE, "1").unwrap());
     }
 
     /// Leaving a kids profile takes the main profile's PIN when the profile chosen has none of

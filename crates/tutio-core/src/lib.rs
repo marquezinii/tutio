@@ -11,6 +11,7 @@ pub mod error;
 pub mod import;
 pub mod keys;
 pub mod kids;
+pub mod presence;
 pub mod skip;
 pub mod store;
 pub mod sync;
