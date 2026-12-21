@@ -12,7 +12,11 @@ export function languageName(code: string | undefined | null, locale: string): s
   const raw = code.trim();
   // "und" (undetermined) and friends say nothing: let the title or "Track N" speak.
   if (!raw || ["und", "unk", "mul", "zxx", "root"].includes(raw.toLowerCase())) return null;
-  const tag = ALIASES[raw.toLowerCase()] ?? raw;
+  // "ms-ind", "zh-yue": a macrolanguage and the language itself, as Android's player writes
+  // some of them. Intl refuses that form, so name the language (the second part).
+  const extlang = /^[a-z]{2,3}-([a-z]{3})$/i.exec(raw)?.[1];
+  const key = (extlang ?? raw).toLowerCase();
+  const tag = ALIASES[key] ?? extlang ?? raw;
   try {
     const name = new Intl.DisplayNames([locale], { type: "language" }).of(tag);
     if (name && name.toLowerCase() !== tag.toLowerCase()) return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);

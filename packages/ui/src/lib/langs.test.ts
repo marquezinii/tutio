@@ -11,6 +11,12 @@ describe("languageName", () => {
     expect(languageName("pt-BR", "en")).toBe("Brazilian Portuguese");
   });
 
+  it("a_macrolanguage_with_its_language_is_named_by_the_language", () => {
+    expect(languageName("ms-ind", "en")).toBe("Indonesian");
+    expect(languageName("zh-yue", "en")).toBe("Cantonese");
+    expect(languageName("ms-ind", "pt-BR")).toBe("Indonésio");
+  });
+
   it("codes_that_say_nothing_give_no_name", () => {
     for (const code of [undefined, null, "", "  ", "und", "UND", "unk", "mul", "zxx", "root"]) {
       expect(languageName(code, "en"), String(code)).toBeNull();

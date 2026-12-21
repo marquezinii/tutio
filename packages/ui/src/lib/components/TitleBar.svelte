@@ -169,6 +169,11 @@
   </div>
   {/if}
 </header>
+{#if isMobile && !bare}
+  <!-- While the bar is tucked away, the phone's status bar keeps a backing so scrolled content
+       doesn't run under its clock and icons. -->
+  <div class="statusfill" aria-hidden="true"></div>
+{/if}
 
 <style>
   .bar {
@@ -358,6 +363,19 @@
   }
   :global(html.bar-hidden) .bar.mobile:not(.bare) {
     transform: translateY(-100%);
+  }
+  .statusfill {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 50;
+    height: var(--safe-top);
+    background: rgba(13, 16, 25, 0.92);
+    opacity: 0;
+    transition: opacity var(--t-med) var(--ease-out);
+    pointer-events: none;
+  }
+  :global(html.bar-hidden) .statusfill {
+    opacity: 1;
   }
   .bar.mobile {
     height: var(--topbar-h);
