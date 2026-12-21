@@ -9,50 +9,20 @@
 
 ## Pending
 
-- **Do not merge `dev` into `main` yet (2026-12-20 feature round).** A merge releases, and this
-  round's apps link to `tutio.online/account` for PINs, kids profiles, the family lock, the
-  password and deleting the account. Merge only after, in order: the Supabase steps below, the
-  account page on `app.tutio.online` and the site's `/account` redirect are live (spec
-  `docs/superpowers/specs/2026-12-20-conta-no-site-design.md`). Pushing `dev` is safe: the
-  new app reads the hosted schema without the new columns (`select=*`, defaults) and never
-  sends `pin`/`kids`; lists stay on the device until their table exists.
-- **Supabase for profile PINs, kids profiles, lists and sign-in codes** (from the
-  `worktree-agent-a75e88422137603cd` round; nothing deployed yet). With the maintainer's OK,
-  before the app release that uses them and before the account page that writes `pin`/`kids`:
-  1. `pnpm supabase db push`: applies `20261220000000_profile_pin.sql`,
-     `20261220010000_kids_profiles.sql` and `20261220020000_custom_lists.sql`, in that order.
-     Apps already installed keep working (they never read the new columns or tables).
-  2. `pnpm supabase functions deploy tutio-signup`: answers the account page's CORS
-     preflight (`https://app.tutio.online`). Check it afterwards (the local stack's gateway
-     answers preflights itself, so only production shows the function's own answer):
-     `curl -i -X OPTIONS https://ehrwblyhccstarumjtar.supabase.co/functions/v1/tutio-signup -H
-     "Origin: https://app.tutio.online" -H "Access-Control-Request-Method: POST"` must name
-     that origin in `Access-Control-Allow-Origin`.
-  3. In a shell with `RESEND_API_KEY` exported: `pnpm supabase config push`, which adds the
-     `magic_link` email (`supabase/templates/magic_link.html`) used by "Get a code by email
-     instead". Check its diff before confirming: it pushes the whole auth config.
-  Then the account page (app.tutio.online, next item), then the merge that publishes the apps.
-- **The account page and the site's redirect** (`site/app`, `site/worker.js`; nothing deployed
-  yet). With the maintainer's OK, after the Supabase steps above and before the merge:
-  1. **App host first.** In a shell with the sync server the apps embed (the same values as
-     the `TUTIO_SUPABASE_URL` and `TUTIO_SUPABASE_KEY` secrets; the key is the publishable
-     one): `TUTIO_SUPABASE_URL=https://ehrwblyhccstarumjtar.supabase.co
-     TUTIO_SUPABASE_KEY=<publishable key> node site/app/build.mjs`, then
-     `pnpm wrangler deploy --config app/wrangler.jsonc` (the script runs in `site/`). It
-     creates the Worker `tutio-app`; its `custom_domain` route makes the DNS record and the
-     certificate for `app.tutio.online` by itself, so check first that the zone has no other
-     record for `app` (Cloudflare refuses the custom domain over an existing one).
-     Check: `curl -sI https://app.tutio.online/account` shows `X-Robots-Tag: noindex` and a
-     `Content-Security-Policy` whose `connect-src` names the Supabase origin;
-     `curl -s https://app.tutio.online/robots.txt` disallows all; signing in with a real
-     account works and the browser console shows no CSP error.
-  2. **Then the site:** `node site/build.mjs`, then `pnpm wrangler deploy`. Check:
-     `curl -sI https://tutio.online/account -H "Accept-Language: en"` answers 302 to
-     `https://app.tutio.online/account?lang=en`, `/conta` to `?lang=pt-BR`, and
-     `https://tutio.online/llms.txt` is there. The site goes after the app host: its menu and
-     help link to `/conta`, which must land on a live page.
-  3. Only then merge `dev` into `main` (the apps' "Manage on tutio.online" opens
-     `https://tutio.online/account`).
+- **The 2026-12-20 round is deployed (2026-12-20); `dev` may go to `main` when a release is
+  wanted.** Done, in order: `supabase db push` (production at `20261220020000`: profile PINs,
+  kids profiles, lists), `functions deploy tutio-signup` (its preflight names
+  `https://app.tutio.online`), `config push` (the sign-in code email's subject in five
+  languages; no diff left), the account page `tutio-app` on `app.tutio.online` (version
+  `669d051d`; noindex, CSP with the Supabase origin, robots disallow-all) and the site (version
+  `b3177e91`; `/account`, `/conta`, `/en/account` answer 302 to the account page, `llms.txt`
+  live). Still unchecked: signing in on the account page with a real account. Cloudflare's
+  Web Analytics injects its beacon into `app.tutio.online` too; the page's CSP blocks it (no
+  analytics there, by design), which leaves one console error. Excluding the host in the
+  dashboard's Web Analytics rules would silence it.
+  To rebuild the account page: from `site/`, `TUTIO_SUPABASE_URL=https://ehrwblyhccstarumjtar.supabase.co
+  TUTIO_SUPABASE_KEY=<publishable key> node app/build.mjs`, then `pnpm wrangler deploy --config
+  app/wrangler.jsonc`; the site: `node site/build.mjs`, then `pnpm wrangler deploy` in `site/`.
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
@@ -74,8 +44,8 @@ against the pinned key. The first real release through `windows-sign` is still t
 that job; a dry run beforehand (`gh workflow run release.yml --ref main -f desktop=true -f
 android=true -f dry-run=true`) costs nothing.
 
-Supabase production is at migration `20261219040000` with the `tutio-signup` function of
-2026-12-19: the first item above is waiting.
+Supabase production is at migration `20261220020000` with the `tutio-signup` function of
+2026-12-20.
 - **Decide on Android developer verification before its 2027 global rollout.** Since
   2026-09-30 Google enforces it only for installs from a few partner stores; sideloaded APKs
   like Tutio's aren't affected yet. Once it reaches all sources, installing *or updating* an

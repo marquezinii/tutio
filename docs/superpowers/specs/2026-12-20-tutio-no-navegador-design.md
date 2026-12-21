@@ -96,8 +96,10 @@ Fica em `tutio-core` (ADR 0004), com testes: `browser_playable(stream, caps)`.
   isso.
 - **`tutio-signup`:** a função não responde ao preflight (405) e não manda CORS. O lote B corrige;
   vai ao ar no deploy do Supabase.
-- **Chave do TMDB:** os apps já a embutem. Confirmar nos termos do TMDB se uma chave num bundle
-  web público é aceita (**a verificar**). Se não for, as chamadas ao TMDB passam pelo Worker.
+- **Chave do TMDB:** os apps já a embutem. **Decidido (2026-12-20, mantenedor):** a versão web
+  leva a mesma chave no bundle, sem passar pelo Worker. Ela é só de leitura, como a dos apps,
+  que já qualquer um extrai de um APK. Se o TMDB algum dia pedir outra coisa, as chamadas passam
+  pelo Worker sem mudar a interface.
 
 ## 5. Fases
 
