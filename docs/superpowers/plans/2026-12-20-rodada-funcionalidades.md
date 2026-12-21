@@ -32,7 +32,7 @@ A 16 entrou no meio da rodada: PIN, perfil infantil, trava de add-ons, senha e e
 são gerenciados só no site; o app só os aplica. Desenho:
 [`specs/2026-12-20-conta-no-site-design.md`](../specs/2026-12-20-conta-no-site-design.md).
 
-Também entraram: **Tutio no navegador** (estudo feito no ramo `spike/web`; desenho em
+Também entraram: **Tutio no navegador** (estudo no commit `f6b3f86`, só no histórico; desenho em
 [`specs/2026-12-20-tutio-no-navegador-design.md`](../specs/2026-12-20-tutio-no-navegador-design.md),
 com as fases começando depois de juntar os ramos desta rodada) e a decisão de domínios
 ([ADR 0007](../../adr/0007-the-site-and-the-app-live-on-separate-hosts.md)): `tutio.online` é o
