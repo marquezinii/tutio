@@ -76,8 +76,12 @@ flowchart TB
   backup are `import.rs`; a reconfigured add-on replacing its old copy is
   `Store::retire_older_copies`. What still lives in commands: the player's property mapping
   (mpv vocabulary, allowed to stay in the shell), the sync cycle and sign-out (`run_sync`,
-  `sync_sign_out`: they wait for a change tested against the live backend), and the TMDB
-  breaker and cache keys in `localize`/`people`.
+  `sync_sign_out`: they wait for a change tested against the live backend), the TMDB breaker
+  and cache keys in `localize`/`people` (the breaker's counters are app state, which waits for
+  `AppState` to be split), and turning the player preferences into automatic mode's `Prefs`
+  (`sources.rs` `prefs_for`: next to `autopick`, which waits for the branches that change it).
+  The guards on what reaches the system and the player (`app.rs` `link_allowed`,
+  `playback/guards.rs`) stay in the shell: they protect Tauri and mpv, not a product rule.
 - **Setting keys** are named once, in `tutio_core::keys`, with the three kinds the app knows:
   account keys (`account.*`, they sync), device secrets (`sync.*`, the active profile: never in
   backups, gone with the account) and device preferences; `keys::travels_in_backup` says which
