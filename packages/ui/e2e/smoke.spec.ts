@@ -295,6 +295,27 @@ test("settings switch Discord's \"Watching\" on and keep it", async ({ page }) =
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toBeChecked();
 });
 
+test("settings connect Trakt with a code, show who is connected, and disconnect", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const services = page.locator("section#servicos");
+  await expect(services.getByRole("heading", { name: "Connected services" })).toBeVisible();
+  const trakt = services.locator("li", { hasText: "Trakt" });
+  await trakt.getByRole("button", { name: "Connect" }).click();
+  // The code to type on Trakt's site, big, with the address and a button to open it.
+  await expect(trakt.getByText("5055CC52")).toBeVisible();
+  await expect(trakt.getByText("https://trakt.tv/activate")).toBeVisible();
+  await expect(trakt.getByRole("button", { name: "Open Trakt" })).toBeVisible();
+  // The mock approves on its second poll.
+  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
+  await expect(trakt.getByText("5055CC52")).toHaveCount(0);
+  await trakt.getByRole("button", { name: "Import now" }).click();
+  await expect(trakt.getByText("Brought in: 12 watched, 2 in progress.")).toBeVisible();
+  await trakt.getByRole("button", { name: "Disconnect" }).click();
+  await expect(trakt.getByRole("button", { name: "Connect" })).toBeVisible();
+  await expect(trakt.getByText("Not connected")).toBeVisible();
+});
+
 /** Errors the page didn't handle (an unhandled rejection included) while `run` ran. */
 async function pageErrors(page: Page, run: () => Promise<void>) {
   const errors: string[] = [];
@@ -561,6 +582,8 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.getByRole("combobox", { name: "Language", exact: true })).toBeDisabled();
   // Nothing goes to Discord from a kids profile.
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toHaveCount(0);
+  // Nor to Trakt or SIMKL.
+  await expect(page.getByRole("heading", { name: "Connected services" })).toHaveCount(0);
 });
 
 // A profile's own lists: made from a title's page, then found in the library.

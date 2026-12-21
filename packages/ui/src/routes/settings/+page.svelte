@@ -10,6 +10,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import ProfileEditor from "$lib/components/ProfileEditor.svelte";
   import SyncSection from "$lib/components/SyncSection.svelte";
+  import ConnectedServices from "$lib/components/ConnectedServices.svelte";
   import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "$lib/i18n/index.svelte";
   import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
   import { MAX_PROFILES, isKids, session, switchProfile } from "$lib/session.svelte";
@@ -53,9 +54,12 @@
 
   // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
   const kids = $derived(isKids());
+  let servicesShown = $state(false);
   const SECTIONS: [string, MessageKey][] = $derived([
     ["perfis", "settings.profiles"],
     ...(kids ? [] : [["conta", "settings.account"] as [string, MessageKey]]),
+    // Trakt and SIMKL: only when this build can reach one and the profile may connect (R-TRK-6).
+    ...(servicesShown ? [["servicos", "services.title"] as [string, MessageKey]] : []),
     ["fontes", "settings.sources"],
     ["reproducao", "settings.playback"],
     ["legendas", "settings.subtitles"],
@@ -449,6 +453,7 @@
   {#if !kids}
     <div id="conta" class="anchor"><SyncSection bind:hasAccount={signedIn} /></div>
   {/if}
+  <ConnectedServices bind:shown={servicesShown} />
 
   <section id="fontes">
     <header>
