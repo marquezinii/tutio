@@ -35,13 +35,14 @@
   with the same variables as the app builds plus `CC_`/`AR_wasm32_unknown_unknown` and
   `WASM_BINDGEN` (see `apps/web/build.mjs`). To try a build against the local stack:
   `node apps/web/serve.mjs` (http://localhost:4174).
-- **The 2026-12-21 interface round is not deployed yet.** Two deploys, each with the maintainer's
-  OK, in this order: the web app with the account page (CI's `app-tutio-online` artifact, as in
-  the item above; also check that `/manifest.webmanifest` and `/icons/icon-192.png` answer), then
-  the site (`node site/build.mjs`, then `pnpm wrangler deploy` in `site/`), which now sends
-  people to `app.tutio.online`. Before announcing it: the privacy policy says that host only has
-  the account page, and it doesn't mention what Tutio keeps in the browser (the maintainer's
-  text to change); Safari and iPhone were never tried on a real device.
+- **The 2026-12-21 interface round is deployed (2026-12-21, with the maintainer's OK).** The web
+  app with the account page is version `43f38a32` (CI's artifact of `a5d9c5a`, with the fix for
+  jumps that sent the film back to the start; the one before was `0bcf0946`) and the site is
+  `04822124` (before: `2f0f846b`), which now sends people to `app.tutio.online`. Checked live: one
+  CSP per address, the manifest and icons, the downloads and feeds, and a jump mid-film in Brave.
+  Left for the maintainer: the privacy policy still says that host only has the account page, and
+  doesn't mention what Tutio keeps in the browser; Safari and iPhone were never tried on a real
+  device.
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
