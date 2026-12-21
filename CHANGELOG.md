@@ -137,6 +137,12 @@ release is published; each GitHub release also lists every commit.
   episode when two were watched in the same second.
 
 ### Look and feel
+- Tutio uses much less processor while it sits open. The home page no longer animates the
+  loading shimmer of posters and rows you haven't reached (there could be hundreds), and the
+  featured title's progress bar stops while you scroll past it: on a test PC the idle home went
+  from about a third or more of a core to around a tenth. On Windows, a minimized Tutio now
+  stops drawing altogether (from up to three quarters of a core to almost nothing), and while a
+  video plays the controls update a few times a second instead of on every frame.
 - A series you follow (in your library or in Continue watching) shows "New episode" on its
   card when an episode came out since you last watched it and you haven't seen it yet. Only
   inside the app: no notifications.
