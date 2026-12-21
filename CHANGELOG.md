@@ -113,6 +113,13 @@ release is published; each GitHub release also lists every commit.
   title, the episode and the time watched), through the Discord app on the same computer.
   Off until you switch it on, for that computer only, never from a kids profile, and gone when
   you pause or leave the player.
+- Settings › Connected services: connect a profile to Trakt or SIMKL with a short code typed on
+  their site. What the profile watches goes there (when it starts, pauses and stops, and what
+  you mark as seen), and what you watched there comes back: seen episodes and films join
+  yours, and where you stopped shows in Continue watching. Nothing is sent until you connect;
+  unmarking here never deletes anything there; a service being down never gets in the way of
+  playing (what didn't go is sent later). Per profile and per device, never from a kids
+  profile. Builds offer it once the Trakt and SIMKL apps are registered.
 
 ### Your data
 - A profile can have a PIN, set on your account's page at tutio.online (Settings › Profiles

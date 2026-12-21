@@ -257,6 +257,9 @@ jobs:
           TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
           # Discord's "Watching" (the app's public ID). Empty: the switch isn't offered.
           TUTIO_DISCORD_APP_ID: ${{ secrets.TUTIO_DISCORD_APP_ID }}
+          # Trakt and SIMKL (their apps' public client ids). Empty: that service isn't offered.
+          TUTIO_TRAKT_CLIENT_ID: ${{ secrets.TUTIO_TRAKT_CLIENT_ID }}
+          TUTIO_SIMKL_CLIENT_ID: ${{ secrets.TUTIO_SIMKL_CLIENT_ID }}
         run: pnpm --filter @tutio/desktop exec tauri build --ci --no-sign
       - name: Size
         env:
@@ -347,6 +350,8 @@ jobs:
           supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
           supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
           tmdb-token: ${{ secrets.TUTIO_TMDB_TOKEN }}
+          trakt-client-id: ${{ secrets.TUTIO_TRAKT_CLIENT_ID }}
+          simkl-client-id: ${{ secrets.TUTIO_SIMKL_CLIENT_ID }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-apk-unsigned

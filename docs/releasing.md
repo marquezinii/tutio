@@ -33,6 +33,23 @@
   Rich Presence › Art Assets with the key `tutio`, and add its Application ID as the repository
   secret `TUTIO_DISCORD_APP_ID` (release.yml's Windows build reads it). The ID is public; no
   client secret is needed. To try a build locally: `TUTIO_DISCORD_APP_ID=<id> pnpm dev`.
+- **Trakt and SIMKL need their apps** (until then no build offers Settings › Connected
+  services; the code is tested against fake servers only). In order:
+  1. Trakt: create an API app at trakt.tv › Settings › Your API Apps, named "Tutio", redirect
+     URI `urn:ietf:wg:oauth:2.0:oob`. Add its **Client ID** as the repository secret
+     `TUTIO_TRAKT_CLIENT_ID` and as `TRAKT_CLIENT_ID` in `site/wrangler.jsonc` (`vars`, public),
+     and its **Client Secret** to the site's Worker: `pnpm wrangler secret put
+     TRAKT_CLIENT_SECRET` in `site/` (never in a file or a CI secret).
+  2. SIMKL: create an app at simkl.com/settings/developer, named "Tutio" (redirect
+     `urn:ietf:wg:oauth:2.0:oob`; the PIN flow uses only the client id). Add its **Client ID**
+     as the repository secret `TUTIO_SIMKL_CLIENT_ID`. Its secret is not needed anywhere.
+  3. Deploy the site (`node site/build.mjs`, then `pnpm wrangler deploy` in `site/`): it brings
+     `POST /api/trakt/token` and the privacy pages naming Trakt and SIMKL. Check: `curl -X POST
+     https://tutio.online/api/trakt/token -H 'Content-Type: application/json' -d '{"code":"x"}'`
+     answers Trakt's 404 (unknown code), not 503 (`trakt_unavailable`: the id or secret is
+     missing).
+  4. The next release builds carry both ids. To try locally first: `TUTIO_TRAKT_CLIENT_ID=<id>
+     TUTIO_SIMKL_CLIENT_ID=<id> pnpm dev` (Trakt's exchange goes through the deployed site).
 - **GitHub repository description**: still says "for Windows"; the product spec's promise covers
   Windows and Android (spec requirement P-1).
 
@@ -203,6 +220,7 @@ directly or through one of `.github/actions`.
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`). Only `release.yml`'s `windows-sign` job sees them |
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key. Only the `android-sign` jobs (CI and Release) see them |
 | `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
+| `TUTIO_TRAKT_CLIENT_ID`, `TUTIO_SIMKL_CLIENT_ID` | The Trakt and SIMKL apps' public client ids, baked into both apps (Settings › Connected services). Without one, that service isn't offered. Trakt's client secret is not a repository secret: it lives only in the site's Worker (`TRAKT_CLIENT_SECRET`) |
 | `TUTIO_TMDB_TOKEN` | TMDB "API Read Access Token" (themoviedb.org › Settings › API) baked into the apps: official titles, synopses, posters and logos in the app's language. Without it the apps show the add-ons' data. Locally, set the same variable before `pnpm dev` / a build, or at run time, to try it |
 
 The keys themselves live outside the repository (the maintainer keeps them backed up). Losing

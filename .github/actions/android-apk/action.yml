@@ -18,6 +18,12 @@ inputs:
   tmdb-token:
     description: TMDB API token for titles and art in the app's language (secret TUTIO_TMDB_TOKEN). Empty = add-on data only.
     default: ""
+  trakt-client-id:
+    description: Trakt app's public client id (secret TUTIO_TRAKT_CLIENT_ID). Empty = Trakt isn't offered.
+    default: ""
+  simkl-client-id:
+    description: SIMKL app's public client id (secret TUTIO_SIMKL_CLIENT_ID). Empty = SIMKL isn't offered.
+    default: ""
 outputs:
   apk:
     description: Path of the built (unsigned) APK, renamed Tutio_<version>_arm64.apk.
@@ -90,6 +96,8 @@ runs:
         TUTIO_SUPABASE_URL: ${{ inputs.supabase-url }}
         TUTIO_SUPABASE_KEY: ${{ inputs.supabase-key }}
         TUTIO_TMDB_TOKEN: ${{ inputs.tmdb-token }}
+        TUTIO_TRAKT_CLIENT_ID: ${{ inputs.trakt-client-id }}
+        TUTIO_SIMKL_CLIENT_ID: ${{ inputs.simkl-client-id }}
       run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
     - id: out
       shell: bash

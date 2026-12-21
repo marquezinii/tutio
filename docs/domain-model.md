@@ -45,6 +45,7 @@ Without an account, the device is the household: the same entities, nothing leav
 | Progress | (profile, video id) | The title id rides along to group by title |
 | Seen mark | (profile, video id), where a movie's or a whole series' video id is the title id | |
 | Account setting | Its key (`account.*`) | |
+| Connected service | (profile, service: `trakt` or `simkl`), this device only (C-1) | Its seen marks waiting to be sent are keyed (profile, service, video id). A video goes out or comes in only with an IMDb or TMDB id (`trackers::Target`, C-5) |
 | Source record | Add-on address and kind (`autopick::addon_key`), and each source's own key (`autopick::source_key`) | Never leaves the device |
 
 ## Invariants and who enforces them
@@ -70,6 +71,9 @@ client could break. `core` = `crates/tutio-core/src`.
 | The newest row wins, as a whole | R-SYNC-3 | `core/sync/apply.rs`; `core/store/mod.rs` `stamp` | The server's triggers |
 | Sources never leave the device | R-PLAY-6 | `core/sync/outbox.rs` and `sync/wire.rs` (no source column on the wire); `core/store/progress.rs` `all_progress` (backups write it empty) | — |
 | A backup carries no sign-in, no local profile ids, no main profile | R-SET-3 | `core/keys.rs` `travels_in_backup` (export and restore) | — |
+| A connected service's tokens never leave the device: not synced, not in a backup, never returned to the interface, gone with the profile and with the account | R-TRK-1 | `core/store/trackers.rs` (own tables, not `settings`; `TrackerAccount` has no `Debug`); `core/store/profiles.rs` `erase_profile`; `core/sync/account.rs` `forget_account` | `tokens_stay_out_of_backups_and_sync`, `connections_go_with_their_profile_and_with_the_account` |
+| A service's history joins a profile's (union); a mark removed here after the date there stays removed; a position follows the newer side; nothing is ever deleted on the service | R-TRK-3, R-TRK-4 | `core/store/trackers.rs` `import_seen_mark`, `import_progress` | — |
+| A kids profile connects no service and sends nothing | R-TRK-6 | `core/store/household.rs` `may_connect_services`, asked by `core/trackers/mod.rs` on connecting, each send and each import | The interface hides the section (the backend lists no service) |
 | Continue watching shows at most 20 cards | R-LIB-4 | `Store::CONTINUE_WATCHING_CARDS` | — |
 | Rows the server would refuse are fitted, not lost | — | `core/sync/outbox.rs` `fit_for_cloud` | The server's column checks |
 
@@ -96,6 +100,8 @@ the concept doesn't exist in that layer.
 | Source (last played) | `Progress.stream` | `progress.stream` | — (never) | `stream`, always empty |
 | Source history | `autopick::History`, `SourceStat`, `record_source_attempt`, `record_addon_attempt` | `source_stats` (per add-on and kind), `link_stats` (per source) | — (never) | — |
 | Deletion marker | `Store::tombstone` | `tombstones` (`kind`: `profile`, `addon`, `library`, `progress`, `watched`) | the row itself with `deleted = true` | — |
+| Connected service | `trackers::Service`, `TrackerAccount`, `TrackerInfo` (interface) | `tracker_accounts` (`profile_id`, `service`) | — (never) | — (never) |
+| Seen mark waiting for a service | `QueuedMark`, `queue_tracker_mark` | `tracker_queue` (`profile_id`, `service`, `item_id`) | — (never) | — (never) |
 | Device setting | `keys::*` without a prefix | `settings` | — | `settings` |
 | Device secret | `keys::is_device_secret` (`sync.*`, `active_profile`) | `settings` | — | — (never) |
 
