@@ -26,4 +26,4 @@ rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs
 
 [target.'cfg(windows)'.dependencies]
 # A native message box when the app can't start (already in the tree through tauri).
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging"] }
