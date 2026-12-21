@@ -11,10 +11,14 @@
   let attempt = $state(0);
   const loc = $derived(localized(meta));
   let gaveUp = $state(false);
+  // The loading shimmer only once the card is near the screen: a row's cards past its edge
+  // wait there for a scroll, and an endless animation each kept the page drawing frames.
+  let seen = $state(false);
   const hold = $derived(loc === undefined && !gaveUp);
   const sources = $derived([...(loc?.poster ? [loc.poster] : []), ...artCandidates(meta.poster, meta.id)]);
   const name = $derived(loc?.name ?? meta.name);
   function shown() {
+    seen = true;
     request(meta);
     setTimeout(() => (gaveUp = true), HOLD_MS);
   }
@@ -27,7 +31,7 @@
 
 <a class="card rank" class:wide={rank >= 10} href={link} title={name} aria-label={t("home.rank", { n: rank, name })} use:onVisible={shown}>
   <span class="n" aria-hidden="true">{rank}</span>
-  <div class="art" class:skeleton={!loaded && !failed && sources.length > 0}>
+  <div class="art" class:skeleton={seen && !loaded && !failed && sources.length > 0}>
     {#if hold}
       <!-- Waiting for the title in the app's language. -->
     {:else if sources.length && !failed}

@@ -161,6 +161,13 @@ release is published; each GitHub release also lists every commit.
 - Library starts with its name and your lists, the calendar puts each day beside its episodes,
   and the Add-ons page says what the address field takes and what the order means.
 - Settings on a phone has a strip of sections at the top to jump between them.
+- Tutio uses much less processor and memory while it sits open. The home page builds each row
+  only when you come near it and no longer animates posters you haven't reached, and the
+  featured title's progress bar stops while you scroll past it: on a test PC the idle home went
+  from about a third or more of a processor core to around a tenth, and from about 210 MB of
+  memory to about 145 MB. On Windows, a minimized Tutio now stops drawing altogether (from up to
+  three quarters of a core to almost nothing), and while a video plays the controls update a few
+  times a second instead of on every frame.
 - A series you follow (in your library or in Continue watching) shows "New episode" on its
   card when an episode came out since you last watched it and you haven't seen it yet. Only
   inside the app: no notifications.

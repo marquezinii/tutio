@@ -14,10 +14,14 @@
   // fallback. The art waits a moment for the answer so it doesn't switch under the eyes.
   const loc = $derived(localized(meta));
   let gaveUp = $state(false);
+  // The loading shimmer only once the card is near the screen: a row's cards past its edge
+  // wait there for a scroll, and an endless animation each kept the page drawing frames.
+  let seen = $state(false);
   const hold = $derived(loc === undefined && !gaveUp);
   const sources = $derived([...(loc?.poster ? [loc.poster] : []), ...artCandidates(meta.poster, meta.id)]);
   const name = $derived(loc?.name ?? meta.name);
   function shown() {
+    seen = true;
     request(meta);
     setTimeout(() => (gaveUp = true), HOLD_MS);
   }
@@ -31,7 +35,7 @@
 </script>
 
 <a class="card" class:landscape href={link} title={name} use:onVisible={shown}>
-  <div class="art" class:skeleton={!loaded && !failed && sources.length > 0}>
+  <div class="art" class:skeleton={seen && !loaded && !failed && sources.length > 0}>
     {#if hold}
       <!-- Waiting for the title in the app's language (a few milliseconds when known). -->
     {:else if sources.length && !failed}

@@ -1,6 +1,7 @@
 /**
  * Whether the home hero holds its slide: while the mouse is over it, while keyboard focus is
- * in it (someone reading or about to press), or while the window is hidden. Each reason is
+ * in it (someone reading or about to press), while the window is hidden, or while the hero is
+ * scrolled out of sight (its progress bar would keep the page drawing frames nobody sees). Each reason is
  * kept apart, so one ending doesn't resume the rotation while another still holds it.
  *
  * Touch never pauses it: a tap sends pointer events of type "touch" and focuses the button it
@@ -11,9 +12,10 @@ export class HeroPause {
   #hover = $state(false);
   #keyFocus = $state(false);
   #hidden = $state(false);
+  #offscreen = $state(false);
 
   get paused(): boolean {
-    return this.#hover || this.#keyFocus || this.#hidden;
+    return this.#hover || this.#keyFocus || this.#hidden || this.#offscreen;
   }
 
   pointerEnter(pointerType: string) {
@@ -37,5 +39,10 @@ export class HeroPause {
 
   visibility(hidden: boolean) {
     this.#hidden = hidden;
+  }
+
+  /** The hero left the screen (`true`) or came back into it. */
+  inView(visible: boolean) {
+    this.#offscreen = !visible;
   }
 }

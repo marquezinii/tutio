@@ -436,6 +436,28 @@ test("keyboard focus in the hero holds its slide", async ({ page }) => {
   await expect(page.locator(".hero .dots")).toHaveClass(/paused/);
 });
 
+// An endless animation keeps the page drawing frames, and the app's CPU up, while nothing
+// changes: the shimmer of a card past the row's edge, or of a row not fetched yet, waited there
+// for good (hundreds of them on a real home), and the hero's progress bar went on out of sight.
+test("an idle home draws nothing endlessly, and the hero holds once scrolled past", async ({ page }) => {
+  await openHome(page, { wide: true });
+  await page.mouse.move(640, 715); // off the hero
+  const endless = () =>
+    page.evaluate(
+      () =>
+        document
+          .getAnimations()
+          .filter((a) => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length,
+    );
+  await expect.poll(endless, { timeout: 10_000 }).toBe(0);
+  const dots = page.locator(".hero .dots");
+  await expect(dots).not.toHaveClass(/paused/);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(dots).toHaveClass(/paused/);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(dots).not.toHaveClass(/paused/);
+});
+
 test.describe("on a phone", () => {
   const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
   test.use(phone);
