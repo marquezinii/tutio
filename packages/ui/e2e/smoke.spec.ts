@@ -281,6 +281,20 @@ test("settings change the subtitle size", async ({ page }) => {
   await expect(page.getByLabel("Subtitle size")).toHaveValue("1.5");
 });
 
+// Off by default, switched on and kept (the browser preview stands in for the desktop app).
+test("settings switch Discord's \"Watching\" on and keep it", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const discord = page.getByRole("checkbox", { name: "Show what I'm watching on Discord" });
+  await expect(discord).not.toBeChecked();
+  // The box itself is drawn by its label (a switch): the click goes there.
+  await page.locator("label.switch", { has: discord }).click();
+  await expect(discord).toBeChecked();
+  await page.getByRole("link", { name: "Home" }).first().click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toBeChecked();
+});
+
 /** Errors the page didn't handle (an unhandled rejection included) while `run` ran. */
 async function pageErrors(page: Page, run: () => Promise<void>) {
   const errors: string[] = [];
@@ -545,6 +559,8 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.locator("ul.profiles").getByRole("button", { name: "Edit" })).toHaveCount(0);
   // The language decides which country rates its titles: not the kid's to change.
   await expect(page.getByRole("combobox", { name: "Language", exact: true })).toBeDisabled();
+  // Nothing goes to Discord from a kids profile.
+  await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toHaveCount(0);
 });
 
 // A profile's own lists: made from a title's page, then found in the library.

@@ -255,6 +255,8 @@ jobs:
           TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
           # Titles and art in the app's language (TMDB). Empty: the add-ons' data only.
           TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
+          # Discord's "Watching" (the app's public ID). Empty: the switch isn't offered.
+          TUTIO_DISCORD_APP_ID: ${{ secrets.TUTIO_DISCORD_APP_ID }}
         run: pnpm --filter @tutio/desktop exec tauri build --ci --no-sign
       - name: Size
         env:

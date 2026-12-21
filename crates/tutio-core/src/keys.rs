@@ -102,6 +102,11 @@ pub const DEFAULTS_OPENSUBTITLES: &str = "defaults.opensubtitles";
 /// unset. A preference of this device, written by Settings › Playback.
 pub const ANISKIP: &str = "skip.aniskip";
 
+/// Discord's "Watching" on this computer (`presence`): `"1"` is on; off when unset. A
+/// preference of this device, written by Settings › Playback on the desktop. It stays out of
+/// backups: a restore on another computer must not switch it on by itself (C-8).
+pub const DISCORD_PRESENCE: &str = "discord.presence";
+
 /// Whether `key` belongs to the account (and syncs).
 pub fn is_account(key: &str) -> bool {
     key.starts_with(ACCOUNT_PREFIX)
@@ -123,12 +128,14 @@ pub fn is_device_secret(key: &str) -> bool {
 /// sign-in, not choices keyed by its local profile ids (`subs.choice.<id>` would name other
 /// people elsewhere), and not the main profile: it names a profile uid, and backups carry no
 /// uids, so restoring it would point at nobody and hand the main profile to the first one. Nor
-/// what only the account's page sets: an old backup would turn the family lock back.
+/// what only the account's page sets: an old backup would turn the family lock back. Nor
+/// Discord's switch: nothing goes out to another service unless asked for on that device.
 pub fn travels_in_backup(key: &str) -> bool {
     !is_device_secret(key)
         && !key.starts_with(SUBS_CHOICE_PREFIX)
         && key != MAIN_PROFILE
         && !set_on_account_page(key)
+        && key != DISCORD_PRESENCE
 }
 
 /// Whether a backup's setting is restored here: only what travels in backups
@@ -164,6 +171,7 @@ mod tests {
         assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");
         assert_eq!(DEFAULTS_OPENSUBTITLES, "defaults.opensubtitles");
         assert_eq!(ANISKIP, "skip.aniskip");
+        assert_eq!(DISCORD_PRESENCE, "discord.presence");
         assert!(cursor("u", "x").starts_with(CURSOR_PREFIX));
         assert!(joined("u").starts_with(JOINED_PREFIX));
         assert!(pending_addons("u").starts_with(PENDING_ADDONS_PREFIX));
@@ -202,6 +210,7 @@ mod tests {
             MAIN_PROFILE,
             FAMILY_LOCK,
             &subs_choice(2),
+            DISCORD_PRESENCE,
         ] {
             assert!(!travels_in_backup(key), "{key}");
         }

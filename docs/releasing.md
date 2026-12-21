@@ -28,6 +28,11 @@
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
   AS checks FROM tutio_feeds WHERE timestamp > NOW() - INTERVAL '1' DAY GROUP BY platform` in the
   Analytics Engine SQL API. Delete this item once the baseline is in the phase 4 results doc.
+- **Discord "Watching" needs its app** (until then Windows builds don't offer the switch): in
+  the Discord Developer Portal create an application named "Tutio", upload Tutio's icon under
+  Rich Presence › Art Assets with the key `tutio`, and add its Application ID as the repository
+  secret `TUTIO_DISCORD_APP_ID` (release.yml's Windows build reads it). The ID is public; no
+  client secret is needed. To try a build locally: `TUTIO_DISCORD_APP_ID=<id> pnpm dev`.
 - **GitHub repository description**: still says "for Windows"; the product spec's promise covers
   Windows and Android (spec requirement P-1).
 

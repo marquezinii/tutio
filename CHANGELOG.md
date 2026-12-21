@@ -109,6 +109,10 @@ release is published; each GitHub release also lists every commit.
   PT-BR" releases keep their subtitles on.
 - Android: the Back button closes an open player menu or the "Up next" card before leaving the
   film; live channels that fall behind jump back to live.
+- Windows: Settings › Playback can show what you're watching on Discord ("Watching" with the
+  title, the episode and the time watched), through the Discord app on the same computer.
+  Off until you switch it on, for that computer only, never from a kids profile, and gone when
+  you pause or leave the player.
 
 ### Your data
 - A profile can have a PIN, set on your account's page at tutio.online (Settings › Profiles

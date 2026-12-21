@@ -19,6 +19,8 @@ use tauri::ipc::Invoke;
 use tauri::{AppHandle, Manager, Wry};
 
 pub use player::{BoxFuture, NewPlayer, Player, SharedPlayer};
+/// Discord's "Watching" rules, for the desktop app (which reaches the core only through here).
+pub use tutio_core::presence;
 
 /// Process start, for the startup-time measurement reported by `app_ready`.
 pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();

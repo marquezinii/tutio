@@ -13,6 +13,7 @@ pub mod error;
 pub mod import;
 pub mod keys;
 pub mod kids;
+pub mod presence;
 pub mod rt;
 pub mod skip;
 pub mod store;

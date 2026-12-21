@@ -442,6 +442,30 @@
     if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 0, green: 0, blue: 0, alpha: 0 }).catch(() => {});
   }
 
+  // Discord's "Watching" on the desktop (Settings › Playback, off unless switched on): what
+  // plays and from where in it. Nothing while paused, after the end or once the player is
+  // left. The backend decides whether anything goes out (the switch, never a kids profile) and
+  // passes on only what changed (tutio_core::presence).
+  let toldAt = 0;
+  function tellDiscord(leaving = false) {
+    if (isAndroid || !request) return;
+    toldAt = Date.now();
+    const playing = !leaving && !exiting && !ending && gotPicture && (status === "playing" || status === "buffering");
+    const now = playing
+      ? {
+          title: request.meta.name,
+          season: request.video?.season ?? null,
+          episode: request.video?.episode ?? null,
+          episodeTitle: request.video?.title ?? null,
+          poster: request.meta.poster ?? null,
+          positionSecs: time,
+          durationSecs: duration > 0 && !LIVE_TYPES.has(request.meta.type) ? duration : null,
+          paused,
+        }
+      : null;
+    api.discordPresence(now).catch(() => {});
+  }
+
   function hideVideo() {
     videoVisible = false;
     document.documentElement.classList.remove("playing");
@@ -457,6 +481,8 @@
         break;
       case "playbackRestart":
         showVideo();
+        // Also after a seek: Discord's elapsed time starts from the new place.
+        tellDiscord();
         break;
       case "endFile":
         if (e.reason === "error") {
@@ -482,6 +508,8 @@
             }
             saveProgress();
             prefetchNext();
+            // Now and then, so a long stall doesn't leave Discord's clock ahead.
+            if (Date.now() - toldAt > 15_000) tellDiscord();
             break;
           case "duration":
             if (typeof e.value === "number") {
@@ -503,6 +531,7 @@
             break;
           case "pause":
             paused = !!e.value;
+            tellDiscord();
             if (paused) {
               showUi = true;
               saveProgress(true);
@@ -588,6 +617,7 @@
       return;
     }
     ending = true;
+    tellDiscord();
     // The real end: saved as the very end, so the episode counts as seen and the next one is
     // queued even when the player last reported 91% (the credits were cut, say).
     if (duration > 0 && time < duration) time = duration;
@@ -1075,6 +1105,7 @@
         if (fullscreen) setFull(false).catch(() => {});
       }
       exiting = true;
+      tellDiscord(true);
       clearTimeout(watchdog);
       hideVideo();
       clearInterval(statsTimer);
