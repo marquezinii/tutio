@@ -6,10 +6,9 @@ use serde_json::{Value, json};
 
 use super::{
     Answer, DeviceCode, Id, Outcome, Poll, Remote, RemotePlayback, RemoteWatch, Scrobble, Target,
-    Tokens, date, fraction, send, title,
+    Tokens, date, fraction, send, title, tokens,
 };
 use crate::AddonClient;
-use crate::clock::now;
 use crate::error::{Error, Result};
 
 pub const TRAKT_API: &str = "https://api.trakt.tv";
@@ -289,21 +288,6 @@ impl Trakt {
 
 /// Trakt's answer with the tokens. It dates them itself (`created_at`); the local clock stands
 /// in when it doesn't.
-fn tokens(answer: &Answer, url: &str) -> Result<Tokens> {
-    let v: Value = answer.json(url)?;
-    let access_token = v["access_token"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| bad(url))?
-        .to_owned();
-    let created = v["created_at"].as_i64().unwrap_or_else(now);
-    Ok(Tokens {
-        access_token,
-        refresh_token: v["refresh_token"].as_str().map(str::to_owned),
-        expires_at: v["expires_in"].as_i64().map(|s| created.saturating_add(s)),
-    })
-}
-
 fn unavailable() -> Error {
     Error::Invalid("tracker_unavailable".into())
 }

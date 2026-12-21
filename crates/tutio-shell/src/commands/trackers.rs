@@ -165,17 +165,17 @@ pub async fn tracker_import(state: Shared<'_>, service: String) -> CmdResult<Imp
         .map_err(err)
 }
 
-/// Forget the connection on this device. Nothing is deleted on the service.
+/// Forget the connection on this device (`Trackers::disconnect`). Nothing is deleted on the
+/// service.
 #[tauri::command]
-pub fn tracker_disconnect(state: Shared<'_>, service: String) -> CmdResult<()> {
+pub async fn tracker_disconnect(state: Shared<'_>, service: String) -> CmdResult<()> {
     let service = self::service(&service)?;
     let profile = state.profile();
     state.connecting.lock().unwrap().remove(&(profile, service));
     state
-        .store
-        .lock()
-        .unwrap()
-        .disconnect_tracker(profile, service.as_str())
+        .trackers
+        .disconnect(&state.store, profile, service)
+        .await
         .map_err(err)
 }
 

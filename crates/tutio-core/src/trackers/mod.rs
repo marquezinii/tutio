@@ -564,12 +564,12 @@ pub enum Connecting {
 pub struct Trackers {
     pub trakt: Option<Trakt>,
     pub simkl: Option<Simkl>,
-    /// Held while a token is refreshed: Trakt hands out a new refresh token each time, and two
-    /// refreshes at once would leave one of them with a used-up one.
+    /// Held while a token is refreshed: Trakt hands out a new refresh token each time, and on
+    /// SIMKL each refresh ends the access token before it; two at once would undo each other.
     refreshing: futures::lock::Mutex<()>,
 }
 
-/// Seconds before Trakt's access token runs out from which it is renewed.
+/// Seconds before an access token runs out from which it is renewed.
 const RENEW_BEFORE: i64 = 24 * 3600;
 /// Seen marks sent in one request.
 const MARKS_PER_REQUEST: usize = 100;
@@ -703,26 +703,30 @@ impl Trackers {
         let due = account
             .expires_at
             .is_some_and(|at| now() >= at - RENEW_BEFORE);
-        if service == Service::Trakt && due {
-            return self.renew(store, profile, &account.access_token).await;
+        if due {
+            return self
+                .renew(store, profile, service, &account.access_token)
+                .await;
         }
         Ok(Some(account.access_token))
     }
 
-    /// Renew Trakt's token (`stale` is the one that stopped working). A refusal leaves the
-    /// connection waiting to be made again (C-7); a failure to reach Trakt keeps the old token.
+    /// Renew `service`'s token (`stale` is the one that stopped working). A refusal leaves the
+    /// connection waiting to be made again (C-7); a failure to reach the service keeps the old
+    /// token.
     async fn renew(
         &self,
         store: &Mutex<Store>,
         profile: i64,
+        service: Service,
         stale: &str,
     ) -> Result<Option<String>> {
-        let Some(trakt) = &self.trakt else {
+        if !self.available(service) {
             return Ok(None);
-        };
+        }
         let _turn = self.refreshing.lock().await;
         // Another call may have renewed it while this one waited.
-        let account = lock(store)?.tracker_account(profile, Service::Trakt.as_str())?;
+        let account = lock(store)?.tracker_account(profile, service.as_str())?;
         let Some(account) = account.filter(|a| !a.needs_reconnect) else {
             return Ok(None);
         };
@@ -734,14 +738,19 @@ impl Trackers {
             return Ok(Some(account.access_token));
         }
         let Some(refresh) = account.refresh_token else {
-            lock(store)?.tracker_needs_reconnect(profile, Service::Trakt.as_str())?;
+            lock(store)?.tracker_needs_reconnect(profile, service.as_str())?;
             return Ok(None);
         };
-        match trakt.refresh(&refresh).await? {
+        let renewed = match (service, &self.trakt, &self.simkl) {
+            (Service::Trakt, Some(trakt), _) => trakt.refresh(&refresh).await?,
+            (Service::Simkl, _, Some(simkl)) => simkl.refresh(&refresh).await?,
+            _ => return Ok(None),
+        };
+        match renewed {
             Some(tokens) => {
                 lock(store)?.renew_tracker_tokens(
                     profile,
-                    Service::Trakt.as_str(),
+                    service.as_str(),
                     &tokens.access_token,
                     tokens.refresh_token.as_deref(),
                     tokens.expires_at,
@@ -749,13 +758,13 @@ impl Trackers {
                 Ok(Some(tokens.access_token))
             }
             None => {
-                lock(store)?.tracker_needs_reconnect(profile, Service::Trakt.as_str())?;
+                lock(store)?.tracker_needs_reconnect(profile, service.as_str())?;
                 Ok(None)
             }
         }
     }
 
-    /// Run `op` with a token; a token refused once is renewed (Trakt) and tried again, and
+    /// Run `op` with a token; a token refused once is renewed and tried again, and
     /// refused for good marks the connection for reconnecting. `None`: no token to try.
     async fn with_token<F, Fut>(
         &self,
@@ -775,9 +784,7 @@ impl Trackers {
         if outcome != Outcome::Unauthorized {
             return Ok(Some(outcome));
         }
-        if service == Service::Trakt
-            && let Some(fresh) = self.renew(store, profile, &token).await?
-        {
+        if let Some(fresh) = self.renew(store, profile, service, &token).await? {
             let again = op(fresh).await?;
             if again != Outcome::Unauthorized {
                 return Ok(Some(again));
@@ -785,6 +792,29 @@ impl Trackers {
         }
         lock(store)?.tracker_needs_reconnect(profile, service.as_str())?;
         Ok(Some(Outcome::Unauthorized))
+    }
+
+    /// Forget `profile`'s connection to `service` on this device, with what waited to be sent.
+    /// SIMKL is also asked to end the grant (best effort: nothing on the service is deleted,
+    /// and the local forget never waits on it working). Trakt's revoke needs the app's secret,
+    /// so its token just runs out.
+    pub async fn disconnect(
+        &self,
+        store: &Mutex<Store>,
+        profile: i64,
+        service: Service,
+    ) -> Result<()> {
+        let account = {
+            let s = lock(store)?;
+            let account = s.tracker_account(profile, service.as_str())?;
+            s.disconnect_tracker(profile, service.as_str())?;
+            account
+        };
+        if let (Service::Simkl, Some(simkl), Some(account)) = (service, &self.simkl, account) {
+            let token = account.refresh_token.unwrap_or(account.access_token);
+            let _ = simkl.revoke(&token).await;
+        }
+        Ok(())
     }
 
     /// The services `profile` is connected to on this device.
@@ -964,12 +994,8 @@ impl Trackers {
             .and_then(|a| a.imported_at.and(a.activity));
         let mut activity = self.activity(service, &token).await;
         if let Err(Error::Status(_, 401)) = activity {
-            if service != Service::Trakt {
-                lock(store)?.tracker_needs_reconnect(profile, service.as_str())?;
-                return Err(Error::Invalid("tracker_reconnect".into()));
-            }
             token = self
-                .renew(store, profile, &token)
+                .renew(store, profile, service, &token)
                 .await?
                 .ok_or_else(|| Error::Invalid("tracker_reconnect".into()))?;
             activity = self.activity(service, &token).await;
@@ -1038,6 +1064,38 @@ fn lock(store: &Mutex<Store>) -> Result<std::sync::MutexGuard<'_, Store>> {
 }
 
 /// A date from a service, in Unix seconds.
+/// The tokens in an OAuth answer (Trakt's and SIMKL's look alike). Trakt dates them; SIMKL
+/// doesn't, so they count from now.
+fn tokens(answer: &Answer, url: &str) -> Result<Tokens> {
+    let v: Value = answer.json(url)?;
+    let access_token = v["access_token"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "{} answered without a token",
+                crate::error::redact(url)
+            ))
+        })?
+        .to_owned();
+    let created = v["created_at"].as_i64().unwrap_or_else(now);
+    Ok(Tokens {
+        access_token,
+        refresh_token: v["refresh_token"].as_str().map(str::to_owned),
+        expires_at: v["expires_in"].as_i64().map(|s| created.saturating_add(s)),
+    })
+}
+
+/// The `error` an OAuth answer names (`authorization_pending`, `slow_down`...), if any.
+fn error_code(answer: &Answer, url: &str) -> Option<String> {
+    answer
+        .json::<Value>(url)
+        .ok()?
+        .get("error")?
+        .as_str()
+        .map(str::to_owned)
+}
+
 fn date(v: &Value) -> Option<i64> {
     v.as_str().and_then(iso8601_secs)
 }

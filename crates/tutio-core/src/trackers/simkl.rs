@@ -1,17 +1,22 @@
-//! SIMKL (simkl.com). The PIN flow needs only the public client id (C-3); its tokens don't
-//! expire. Every request names the app: `client_id`, `app-name` and `app-version` in the query.
+//! SIMKL (simkl.com), AUTH V2. The device flow (RFC 8628) needs only the public client id
+//! (C-3): no secret, no redirect. Access tokens last 7 days and are renewed with a refresh
+//! token that lasts 180 days from its last use. Every API request names the app: `client_id`,
+//! `app-name` and `app-version` in the query.
 
 use serde_json::Value;
 
 use super::{
     Answer, DeviceCode, Id, Outcome, Poll, Remote, RemotePlayback, RemoteWatch, Scrobble, Target,
-    Tokens, date, fraction, send, title,
+    Tokens, date, error_code, fraction, send, title, tokens,
 };
 use crate::AddonClient;
 use crate::error::{Error, Result};
 
 pub const SIMKL_API: &str = "https://api.simkl.com";
 const APP_NAME: &str = "tutio";
+/// Read and write: scrobbles and history need `media:write` (a missing scope means read-only).
+const SCOPE: &str = "media:read media:write";
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 /// SIMKL's API for one app (its client id, public).
 #[derive(Clone)]
@@ -83,58 +88,114 @@ impl Simkl {
         send(req.json(body), &url).await
     }
 
+    /// A form POST to SIMKL's AUTH V2 endpoints (`/oauth2/*` take no JSON).
+    fn form(&self, path: &str, fields: &[(&str, &str)]) -> (reqwest::RequestBuilder, String) {
+        let url = format!("{}{path}", self.api);
+        let body = fields
+            .iter()
+            .map(|(k, v)| format!("{k}={}", encode(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        let req = self
+            .client
+            .http()
+            .post(&url)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(body);
+        (req, url)
+    }
+
+    /// A new device code (RFC 8628), asking to read and write: without `media:write` the
+    /// token could not scrobble.
     pub async fn device_code(&self) -> Result<DeviceCode> {
-        let (answer, url) = self.get("/oauth/pin", None).await?;
+        let (req, url) = self.form(
+            "/oauth2/device",
+            &[("client_id", &self.client_id), ("scope", SCOPE)],
+        );
+        let answer = send(req, &url).await?;
         if !answer.ok() {
             return Err(Error::Status(url, answer.status));
         }
         let v: Value = answer.json(&url)?;
-        let user_code = v["user_code"]
-            .as_str()
-            .filter(|c| !c.is_empty())
-            .ok_or_else(|| bad(&url))?
-            .to_owned();
-        let verification_url = v["verification_uri"]
-            .as_str()
-            .or(v["verification_url"].as_str())
-            .unwrap_or("https://simkl.com/pin")
-            .to_owned();
+        let text = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .filter(|c| !c.is_empty())
+                .map(str::to_owned)
+        };
         Ok(DeviceCode {
-            // SIMKL is polled with the code the person types.
-            device_code: user_code.clone(),
-            user_code,
-            verification_url,
+            device_code: text("device_code").ok_or_else(|| bad(&url))?,
+            user_code: text("user_code").ok_or_else(|| bad(&url))?,
+            verification_url: text("verification_uri")
+                .unwrap_or_else(|| "https://simkl.com/pin".into()),
             interval: v["interval"].as_u64().unwrap_or(5).max(1),
             expires_in: v["expires_in"].as_u64().unwrap_or(900),
         })
     }
 
-    /// One poll of the PIN flow. An answer carrying a new code means the one asked about is
-    /// gone (used or expired): SIMKL starts a new one instead of saying so.
-    pub async fn poll(&self, user_code: &str) -> Result<Poll> {
-        let path = format!(
-            "/oauth/pin/{}",
-            percent_encoding::utf8_percent_encode(user_code, percent_encoding::NON_ALPHANUMERIC)
+    /// One poll of the device flow. SIMKL never says no: a person who declines leaves the code
+    /// pending until it runs out.
+    pub async fn poll(&self, device_code: &str) -> Result<Poll> {
+        let (req, url) = self.form(
+            "/oauth2/token",
+            &[
+                ("grant_type", DEVICE_GRANT),
+                ("client_id", &self.client_id),
+                ("device_code", device_code),
+            ],
         );
-        let (answer, url) = self.get(&path, None).await?;
+        let answer = send(req, &url).await?;
+        if answer.ok() {
+            return Ok(Poll::Done(tokens(&answer, &url)?));
+        }
+        Ok(
+            match (answer.status, error_code(&answer, &url).as_deref()) {
+                (_, Some("authorization_pending")) => Poll::Pending,
+                (429, _) | (_, Some("slow_down")) => Poll::SlowDown,
+                (_, Some("expired_token" | "invalid_grant")) => Poll::Expired,
+                (_, Some("access_denied")) => Poll::Denied,
+                (s, _) => return Err(Error::Status(url, s)),
+            },
+        )
+    }
+
+    /// A new access token for `refresh_token`. SIMKL's refresh token doesn't change: when the
+    /// answer leaves it out, the one held is kept. `None`: refused (revoked, or unused for 180
+    /// days), only connecting again helps.
+    pub async fn refresh(&self, refresh_token: &str) -> Result<Option<Tokens>> {
+        let (req, url) = self.form(
+            "/oauth2/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", &self.client_id),
+                ("refresh_token", refresh_token),
+            ],
+        );
+        let answer = send(req, &url).await?;
         match answer.status {
-            200 => {}
-            429 => return Ok(Poll::SlowDown),
-            404 | 410 => return Ok(Poll::Expired),
-            s => return Err(Error::Status(url, s)),
+            200 => {
+                let mut tokens = tokens(&answer, &url)?;
+                tokens
+                    .refresh_token
+                    .get_or_insert_with(|| refresh_token.to_owned());
+                Ok(Some(tokens))
+            }
+            400 | 401 | 403 => Ok(None),
+            s => Err(Error::Status(url, s)),
         }
-        let v: Value = answer.json(&url)?;
-        if v.get("device_code").is_some() {
-            return Ok(Poll::Expired);
-        }
-        match (v["result"].as_str(), v["access_token"].as_str()) {
-            (Some("OK"), Some(token)) if !token.is_empty() => Ok(Poll::Done(Tokens {
-                access_token: token.to_owned(),
-                refresh_token: None,
-                expires_at: None,
-            })),
-            _ => Ok(Poll::Pending),
-        }
+    }
+
+    /// End the grant `token` belongs to (either half ends both). SIMKL answers 200 whatever
+    /// happened, so there is nothing to check.
+    pub async fn revoke(&self, token: &str) -> Result<()> {
+        let (req, url) = self.form(
+            "/oauth2/revoke",
+            &[("client_id", &self.client_id), ("token", token)],
+        );
+        send(req, &url).await.map(|_| ())
     }
 
     /// The person's name on SIMKL.
@@ -273,6 +334,10 @@ impl Simkl {
         }
         Ok(remote)
     }
+}
+
+fn encode(v: &str) -> percent_encoding::PercentEncode<'_> {
+    percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC)
 }
 
 fn bad(url: &str) -> Error {

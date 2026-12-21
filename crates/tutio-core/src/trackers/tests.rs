@@ -3,7 +3,9 @@
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
-use wiremock::matchers::{body_json, header, method, path, query_param};
+use wiremock::matchers::{
+    body_json, body_string, body_string_contains, header, method, path, query_param,
+};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
@@ -11,6 +13,8 @@ use crate::AddonClient;
 use crate::store::SEEDED_PROFILE as P;
 
 const CLIENT: &str = "fake-client-id";
+/// `CLIENT` in a form body.
+const CLIENT_FORM: &str = "fake%2Dclient%2Did";
 
 fn imdb(id: &str) -> Id {
     Id::Imdb(id.into())
@@ -683,55 +687,65 @@ async fn importing_without_a_connection_says_so() {
     assert!(matches!(err, Err(Error::Invalid(c)) if c == "tracker_not_connected"));
 }
 
-/// C-3: SIMKL's PIN flow, polled with the code the person types; a poll that comes back with a
-/// new code means the old one is gone.
+/// C-3: SIMKL's AUTH V2 device flow, form-encoded and asking to write; SIMKL's own error codes
+/// say what to do next.
 #[tokio::test]
-async fn simkl_connects_with_a_pin() {
+async fn simkl_connects_with_the_device_flow() {
     let f = fake().await;
-    Mock::given(method("GET"))
-        .and(path("/oauth/pin"))
-        .and(query_param("client_id", CLIENT))
-        .and(query_param("app-name", "tutio"))
+    Mock::given(method("POST"))
+        .and(path("/oauth2/device"))
+        .and(header("content-type", "application/x-www-form-urlencoded"))
+        .and(body_string(format!(
+            "client_id={CLIENT_FORM}&scope=media%3Aread%20media%3Awrite"
+        )))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "result": "OK", "device_code": "DEVICE_CODE", "user_code": "ABCDE",
-            "verification_uri": "https://simkl.com/pin", "expires_in": 900, "interval": 5
+            "device_code": "fake-device", "user_code": "BDWP-HQPK",
+            "verification_uri": "https://simkl.com/pin",
+            "verification_uri_complete": "https://simkl.com/pin?user_code=BDWP-HQPK",
+            "expires_in": 900, "interval": 5
         })))
         .mount(&f.server)
         .await;
     let code = f.trackers.device_code(Service::Simkl).await.unwrap();
-    assert_eq!(code.user_code, "ABCDE");
-    assert_eq!(code.device_code, "ABCDE");
+    assert_eq!(code.user_code, "BDWP-HQPK");
+    assert_eq!(code.device_code, "fake-device");
     assert_eq!(code.verification_url, "https://simkl.com/pin");
+    assert_eq!((code.interval, code.expires_in), (5, 900));
 
-    let pending = Mock::given(method("GET"))
-        .and(path("/oauth/pin/ABCDE"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"result": "KO", "message": "Authorization pending"})),
-        )
+    for (status, error, expected) in [
+        (400, "authorization_pending", Connecting::Pending),
+        (400, "slow_down", Connecting::SlowDown),
+        (400, "expired_token", Connecting::Expired),
+    ] {
+        let answer = Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({"error": error})))
+            .mount_as_scoped(&f.server)
+            .await;
+        let poll = f.trackers.poll(&f.store, P, Service::Simkl, "fake-device");
+        assert_eq!(poll.await.unwrap(), expected, "{error}");
+        drop(answer);
+    }
+    // A client id SIMKL doesn't know (or an AUTH V1 one) is an error, not a wait.
+    let refused = Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error": "invalid_client"})))
         .mount_as_scoped(&f.server)
         .await;
-    let poll = f.trackers.poll(&f.store, P, Service::Simkl, "ABCDE");
-    assert_eq!(poll.await.unwrap(), Connecting::Pending);
-    drop(pending);
+    let poll = f.trackers.poll(&f.store, P, Service::Simkl, "fake-device");
+    assert!(poll.await.is_err());
+    drop(refused);
 
-    let gone = Mock::given(method("GET"))
-        .and(path("/oauth/pin/ABCDE"))
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .and(body_string_contains(
+            "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant%2Dtype%3Adevice%5Fcode",
+        ))
+        .and(body_string_contains("device_code=fake%2Ddevice"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "result": "OK", "device_code": "DEVICE_CODE", "user_code": "ZZZZZ"
+            "access_token": "fake-simkl", "token_type": "Bearer", "expires_in": 604_800,
+            "refresh_token": "fake-simkl-refresh", "scope": "media:read media:write"
         })))
-        .mount_as_scoped(&f.server)
-        .await;
-    let poll = f.trackers.poll(&f.store, P, Service::Simkl, "ABCDE");
-    assert_eq!(poll.await.unwrap(), Connecting::Expired);
-    drop(gone);
-
-    Mock::given(method("GET"))
-        .and(path("/oauth/pin/ABCDE"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"result": "OK", "access_token": "fake-simkl"})),
-        )
         .mount(&f.server)
         .await;
     Mock::given(method("POST"))
@@ -740,13 +754,21 @@ async fn simkl_connects_with_a_pin() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"user": {"name": "bia"}})))
         .mount(&f.server)
         .await;
-    let poll = f.trackers.poll(&f.store, P, Service::Simkl, "ABCDE");
+    let before = now();
+    let poll = f.trackers.poll(&f.store, P, Service::Simkl, "fake-device");
     assert_eq!(poll.await.unwrap(), Connecting::Connected);
     let a = f.account(Service::Simkl);
     assert_eq!(
-        (a.access_token.as_str(), a.username.as_deref(), a.expires_at),
-        ("fake-simkl", Some("bia"), None)
+        (
+            a.access_token.as_str(),
+            a.refresh_token.as_deref(),
+            a.username.as_deref()
+        ),
+        ("fake-simkl", Some("fake-simkl-refresh"), Some("bia"))
     );
+    // SIMKL doesn't date its tokens: 7 days from now.
+    let at = a.expires_at.unwrap();
+    assert!((before + 604_800..=now() + 604_800).contains(&at));
 }
 
 #[tokio::test]
@@ -838,19 +860,108 @@ async fn simkl_history_and_positions_come_in() {
     assert!(s.seen_marks_for(P, "tt2").unwrap().is_empty());
 }
 
-/// SIMKL's tokens don't expire: one it refuses asks for a new connection at once.
+/// SIMKL's access token is renewed straight with SIMKL (no secret); its refresh token doesn't
+/// change and is kept when the answer leaves it out. One it won't renew asks to reconnect.
 #[tokio::test]
-async fn a_refused_simkl_token_asks_to_reconnect() {
+async fn simkl_tokens_are_renewed_and_a_dead_one_asks_to_reconnect() {
     let f = fake().await;
-    f.connect(Service::Simkl, None);
+    f.connect(Service::Simkl, Some(now() + 3600));
+    let renew = Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .and(body_string(format!(
+            "grant_type=refresh%5Ftoken&client_id={CLIENT_FORM}&refresh_token=fake%2Drefresh"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "fake-s2", "token_type": "Bearer", "expires_in": 604_800
+        })))
+        .expect(1)
+        .mount_as_scoped(&f.server)
+        .await;
     Mock::given(method("GET"))
         .and(path("/sync/activities"))
+        .and(header("authorization", "Bearer fake-s2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"all": "same"})))
+        .mount(&f.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sync/all-items"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&f.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sync/playback"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&f.server)
+        .await;
+    f.trackers
+        .import(&f.store, P, Service::Simkl, true)
+        .await
+        .unwrap();
+    drop(renew);
+    let a = f.account(Service::Simkl);
+    assert_eq!(a.access_token, "fake-s2");
+    assert_eq!(a.refresh_token.as_deref(), Some("fake-refresh"));
+
+    // The person revoked the app on SIMKL: the token is refused, and so is its renewal.
+    f.store
+        .lock()
+        .unwrap()
+        .renew_tracker_tokens(P, "simkl", "fake-s3", None, Some(now() + 604_800))
+        .unwrap();
+    Mock::given(method("GET"))
+        .and(path("/sync/activities"))
+        .and(header("authorization", "Bearer fake-s3"))
         .respond_with(ResponseTemplate::new(401))
+        .mount(&f.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/oauth2/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
         .mount(&f.server)
         .await;
     let err = f.trackers.import(&f.store, P, Service::Simkl, true).await;
     assert!(matches!(err, Err(Error::Invalid(c)) if c == "tracker_reconnect"));
     assert!(f.account(Service::Simkl).needs_reconnect);
+}
+
+/// Disconnecting forgets the connection here at once and asks SIMKL to end the grant; SIMKL
+/// being unreachable doesn't stop the forget.
+#[tokio::test]
+async fn disconnecting_simkl_revokes_its_grant() {
+    let f = fake().await;
+    f.connect(Service::Simkl, None);
+    Mock::given(method("POST"))
+        .and(path("/oauth2/revoke"))
+        .and(body_string(format!(
+            "client_id={CLIENT_FORM}&token=fake%2Drefresh"
+        )))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&f.server)
+        .await;
+    f.trackers
+        .disconnect(&f.store, P, Service::Simkl)
+        .await
+        .unwrap();
+    let gone = f.store.lock().unwrap().tracker_account(P, "simkl").unwrap();
+    assert!(gone.is_none());
+
+    // Trakt's revoke needs the secret: nothing is sent, the connection is still forgotten.
+    f.connect(Service::Trakt, None);
+    let before = f.server.received_requests().await.unwrap().len();
+    f.trackers
+        .disconnect(&f.store, P, Service::Trakt)
+        .await
+        .unwrap();
+    assert_eq!(f.server.received_requests().await.unwrap().len(), before);
+    assert!(
+        f.store
+            .lock()
+            .unwrap()
+            .tracker_account(P, "trakt")
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// Trakt splits long lists in pages: every page is read.

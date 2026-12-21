@@ -36,13 +36,20 @@
 - **Trakt and SIMKL need their apps** (until then no build offers Settings › Connected
   services; the code is tested against fake servers only). In order:
   1. Trakt: create an API app at trakt.tv › Settings › Your API Apps, named "Tutio", redirect
-     URI `urn:ietf:wg:oauth:2.0:oob`. Add its **Client ID** as the repository secret
-     `TUTIO_TRAKT_CLIENT_ID` and as `TRAKT_CLIENT_ID` in `site/wrangler.jsonc` (`vars`, public),
-     and its **Client Secret** to the site's Worker: `pnpm wrangler secret put
-     TRAKT_CLIENT_SECRET` in `site/` (never in a file or a CI secret).
-  2. SIMKL: create an app at simkl.com/settings/developer, named "Tutio" (redirect
-     `urn:ietf:wg:oauth:2.0:oob`; the PIN flow uses only the client id). Add its **Client ID**
-     as the repository secret `TUTIO_SIMKL_CLIENT_ID`. Its secret is not needed anywhere.
+     URI `urn:ietf:wg:oauth:2.0:oob`, allowed origin `https://app.tutio.online` (the browser
+     version). Add its **Client ID** as the repository secret `TUTIO_TRAKT_CLIENT_ID` and as
+     `TRAKT_CLIENT_ID` in `site/wrangler.jsonc` (`vars`, public), and its **Client Secret** to
+     the site's Worker: `pnpm wrangler secret put TRAKT_CLIENT_SECRET` in `site/` (never in a
+     file or a CI secret). Trakt starts every app as **Development** (only its owner and up to
+     16 added people can connect) and approves **Production** as a separate app, with its own
+     client id and secret: before the first public release with Trakt, ask for Production on
+     the app's page and swap both values (secret, var and Worker secret) for the Production
+     ones. Released builds keep the id they were built with.
+  2. SIMKL: create an **AUTH V2** app at simkl.com/settings/developer, type "Mobile, desktop &
+     browser apps" (fixed at creation; it allows the device flow the apps use and the browser
+     redirect the web version will), named "Tutio", homepage `https://tutio.online`, redirect
+     URL `https://app.tutio.online/simkl/callback` (reserved for the web version). It issues no
+     secret. Add its **Client ID** as the repository secret `TUTIO_SIMKL_CLIENT_ID`.
   3. Deploy the site (`node site/build.mjs`, then `pnpm wrangler deploy` in `site/`): it brings
      `POST /api/trakt/token` and the privacy pages naming Trakt and SIMKL. Check: `curl -X POST
      https://tutio.online/api/trakt/token -H 'Content-Type: application/json' -d '{"code":"x"}'`
