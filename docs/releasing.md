@@ -43,7 +43,11 @@
   Production as a separate app with its own client id: ask for it on the app's page
   (app.trakt.tv › Settings › Your API Apps › Tutio › Production access), then replace
   `TUTIO_TRAKT_CLIENT_ID` with the Production id. Released builds keep the id they were built
-  with. For a new app or a rotation:
+  with. Mind Trakt's clean-up: an app registration with no use for 30 days in a row, or used only
+  for testing in its first 30 days, is deleted. The notice Trakt's policy requires ("Tutio uses
+  Trakt but is not endorsed or certified by Trakt") is in Settings › Connected services, the
+  README's Connected services section and the privacy pages; it also goes in any store
+  description that names Trakt. For a new app or a rotation:
   1. Trakt: create an API app at app.trakt.tv › Settings › Your API Apps, named "Tutio",
      redirect URI `urn:ietf:wg:oauth:2.0:oob` (unused by the device flow), allowed origin
      `https://app.tutio.online` (the browser version). Its **Client ID** is the repository
