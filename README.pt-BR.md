@@ -51,7 +51,8 @@ pode escolher na mão quando quiser.
 
 **Configure uma vez para a família toda.** Uma pessoa instala os addons; todos os perfis e todos
 os aparelhos conectados àquela conta recebem automaticamente. Os avós só escolhem o perfil e
-apertam Assistir. O perfil principal pode travar os addons para ninguém bagunçar sem querer.
+apertam Assistir. A trava dos addons, ligada na página da sua conta em tutio.online, evita que alguém
+bagunce sem querer.
 
 <p align="center">
   <img src="docs/screenshots/profiles.png" alt="Quem está assistindo? com perfis da família" width="640" />
@@ -80,7 +81,7 @@ menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória n
 | **Perfis** | Até 8, cada um com biblioteca, progresso e marcações próprios; 42 avatares ilustrados prontos, pessoas de todos os jeitos |
 | **Continuar assistindo** | Um clique retoma no segundo exato, mesmo se o app foi fechado no meio do filme |
 | **Sincronização (opcional, grátis)** | Perfis, biblioteca, progresso, marcas de visto e addons entre aparelhos. Privada, por diferenças, funciona offline primeiro. A primeira tela oferece *Entrar*, *Criar conta* ou *Continuar sem conta* |
-| **Addons da família** | Os addons são da conta; o perfil principal pode travá-los |
+| **Addons da família** | Os addons são da conta; uma trava na página da conta (tutio.online/conta) os deixa com o perfil principal |
 | **Importar** | Um clique a partir do **Nuvio** (lê os dados locais, sem login) e do **Stremio** (addons e biblioteca da conta) |
 | **Player** | mpv por dentro: todos os codecs, 4K/HDR com decodificação por hardware, faixas de áudio e legenda, próximo episódio sozinho, atalhos de teclado |
 | **Configurações** | Idioma, tamanho, cor, estilo e posição da legenda com prévia ao vivo; volume inicial, equalização de volume, tempo do pulo, tela cheia; filtros de fonte (tamanho máximo, torrents, palavras a evitar, sem gravações de cinema); tamanho das capas e animações |
@@ -181,7 +182,7 @@ crates/tutio-core     protocolo de addons, agregação, ranking de fontes, banco
 crates/tutio-stream   motor de torrent + servidor HTTP local (librqbit)
 crates/tutio-player   ligação com a libmpv (carregada em tempo de execução)
 supabase/             sincronização opcional: esquema com RLS, função de cadastro
-site/                 tutio.online (Cloudflare Worker)
+site/                 tutio.online (Cloudflare Worker); site/app: a página da conta em app.tutio.online
 assets/               marca e ícones do app
 scripts/              ajudantes de lançamento (versão, libmpv, arte do instalador)
 ```

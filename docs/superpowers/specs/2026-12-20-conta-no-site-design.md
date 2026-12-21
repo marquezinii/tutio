@@ -93,3 +93,58 @@ add-ons ou "Excluir conta", aparece uma linha curta com esse link. A trava conti
    `pnpm wrangler deploy`), e por último o merge que publica o app.
    O app novo não pode chegar antes do site, senão o link "Gerenciar conta" cai numa página que
    não existe.
+
+## 7. Implementação (2026-12-20, branch `lot-d-account`)
+
+- **Hospedagem:** um segundo Worker, só de arquivos estáticos, dentro de `site/`:
+  `site/app/` (`wrangler.jsonc` com nome `tutio-app`, domínio próprio `app.tutio.online`, sem
+  `workers.dev` nem URLs de preview, sem logs de invocação). Ficar em `site/` evita filtros de CI
+  novos. Sem script de Worker: o `_headers` vale para toda resposta. A CSP é a estrita do item 3
+  (`default-src 'self'; script-src 'self'; connect-src 'self' <Supabase>; img-src 'self' data:;
+  style-src 'self'; font-src 'self'; object-src 'none'; form-action 'self'; frame-ancestors
+  'none'; base-uri 'self'`), com `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy:
+  no-referrer` e um `robots.txt` que proíbe tudo. `/` leva a `/account` (`_redirects`).
+- **Endereço e chave do Supabase:** os mesmos do app, das mesmas variáveis
+  (`TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY`), lidos por `site/app/build.mjs` na hora do build
+  e escritos em duas `<meta>` da página e na CSP. Nada disso fica no repositório; sem as
+  variáveis o build para. Deploy: `docs/releasing.md` (Pending).
+- **Idioma:** `?lang=pt-BR|en`, que o redirecionamento do site sempre põe (do caminho: `/conta`
+  é português, `/en/account` inglês; de `/account`, o primeiro dos dois no `Accept-Language`,
+  com os pesos `q`; senão português). Sem `?lang`, a página usa `navigator.languages`. O 302 vai
+  com `Cache-Control: no-store` e `Vary: Accept-Language`; as seis formas (com e sem barra no
+  fim) estão em `run_worker_first`.
+- **Código:** `site/app/src/account.mjs` (a lógica, sem DOM: recebe `fetch`, `sessionStorage`,
+  relógio e WebCrypto), `ui.mjs` (as telas, só com `createElement`/`textContent`),
+  `strings.mjs` (pt-BR e en), `account.html` e `account.css`. Nenhuma dependência nova.
+- **Sessão:** `sessionStorage` (`tutio.account`), renovada como no app (dois minutos antes de
+  vencer). `authAt` só muda quando a pessoa digita a senha ou um código; PIN, infantil, trava e
+  exclusão pedem a senha de novo (ou um código por e-mail) se ele tem mais de 5 minutos. "Sair"
+  usa `logout?scope=local`, para não tirar os aparelhos da família da conta.
+- **Escritas:** PIN e infantil são `PATCH /rest/v1/profiles?uid=eq.<uid>&deleted=eq.false` só
+  com a coluna, `updated_at` intacto, `return=representation` (zero linhas = perfil apagado,
+  erro). A trava é a linha `account.addons_locked` de `settings`, enviada como um aparelho a
+  envia (upsert), com `updated_at = max(agora, o do servidor + 1)`: os aparelhos só aceitam uma
+  configuração mais nova que a sua, e o servidor descarta uma mais velha em silêncio. Depois a
+  página relê a linha e tenta uma vez mais se um aparelho escreveu no meio. Infantil nunca no
+  perfil principal (`account.owner` se for um perfil vivo, senão o primeiro por `position, uid`).
+  Trocar a senha entra de novo com a senha atual e faz `PUT /auth/v1/user` com essa sessão.
+  Excluir pede o e-mail da conta digitado e chama `rpc/delete_my_account`.
+- **Espaço usado:** contagem de linhas vivas de biblioteca, progresso, marcas de visto e títulos
+  em listas (`HEAD` com `Prefer: count=exact`) contra o limite de cada uma (R-SYNC-10).
+- **A trava passou a ser só da página** (como o PIN e a marca infantil): o app a lê e aplica, mas
+  não a grava (`setting_set` recusa, `account_page`), não a envia (fica fora do outbox mesmo
+  depois de `mark_all_dirty`), e o backup não a leva nem a restaura
+  (`keys::set_on_account_page`). Sem conta não há trava: um aparelho sem sessão ignora a que uma
+  versão antiga deixou nos ajustes, para ninguém ficar preso a uma trava que não pode mais
+  desligar.
+- **App:** sai o comando `sync_delete_account` (e sua permissão); `Cloud::delete_account` fica,
+  usado pelos testes ao vivo. A seção da conta mostra "Gerenciar em tutio.online"; a de perfis
+  mostra o estado da trava em vez do interruptor.
+- **`llms.txt`** no site público, citado no `robots.txt`; o menu e o rodapé ganharam "Minha
+  conta" / "My account" (ADR 0007).
+- **Testes:** `scripts/account-page.test.mjs` (servidor falso: entrar, código, renovar,
+  reconfirmar, o vetor do PIN por WebCrypto, o formato de cada escrita, exclusão, o build e os
+  cabeçalhos; e que o JS não usa `innerHTML` e o HTML não tem script ou estilo inline),
+  `scripts/site-worker.test.mjs` (redirecionamentos) e, ao vivo, `live_sync.rs`
+  `the_account_page_writes_reach_devices_and_survive_old_pushes`, que roda o próprio
+  `account.mjs` com Node (`scripts/account-page-live.mjs`) contra o stack local.

@@ -182,8 +182,17 @@ release is published; each GitHub release also lists every commit.
 - Posters and backgrounds served over plain http show again.
 - tutio.online counts how many times a day the installed apps check for updates, per platform
   (Windows or Android) and nothing else: no address, device or account.
+- The account page lives on its own address (app.tutio.online), away from the public site: its
+  session stays in the open tab only, it has no visit statistics or cookies, a PIN is hashed in
+  the browser before it leaves, and search engines are asked not to list it.
 
 ### Settings
+- **My account, on the web, as on Netflix.** At tutio.online/account you sign in with your
+  password or an emailed code and set each profile's PIN, mark kids profiles, turn the family
+  add-on lock on or off, change the password, see how much of the account is in use and
+  delete the account. The app shows and enforces all of it; Settings no longer has the lock
+  switch or "Delete account", only a "Manage on tutio.online" link. Without an account there's
+  no lock, PIN or kids profile.
 - Signing in can take a code by email instead of the password, so a family member's device
   joins without anyone typing the password there; signed in, Settings › Account and sync
   shows how to add such a device (nothing secret on screen).

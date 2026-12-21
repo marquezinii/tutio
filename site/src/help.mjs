@@ -60,18 +60,19 @@ export const HELP = {
         body: `
 <p>Cada casa tem até oito perfis, e cada perfil tem a sua biblioteca, o seu progresso e as suas marcas de visto. Com mais de um perfil, o Tutio pergunta <b>Quem está assistindo?</b> uma vez a cada abertura.</p>
 <p>Os add-ons são da conta, não do perfil: os mesmos, na mesma ordem, para todos os perfis e aparelhos. Uma pessoa instala, todo mundo usa.</p>
-<p>Para ninguém bagunçar, o perfil principal pode ligar <b>Addons para a família toda</b> em Ajustes. Com isso, só ele instala, remove, liga ou reordena add-ons; os outros usam e veem quem os gerencia. Qualquer perfil continua podendo criar um perfil novo. O perfil principal não pode ser apagado.</p>`,
+<p>Para ninguém bagunçar, ligue a <b>trava dos add-ons</b> em <a href="/conta">Minha conta</a>, no site. Com ela, só o perfil principal instala, remove, liga ou reordena add-ons; os outros usam e veem quem os gerencia. Qualquer perfil continua podendo criar um perfil novo. O perfil principal não pode ser apagado.</p>
+<p>Também em <a href="/conta">Minha conta</a> você põe um <b>PIN</b> de 4 a 6 números num perfil (o app pede antes de abri-lo) e marca um perfil como <b>infantil</b> (só títulos para crianças, sem mexer em add-ons nem em outros perfis). Os aparelhos recebem a mudança na próxima sincronização. Tudo isso precisa de conta: sem ela, não há trava, PIN nem perfil infantil.</p>`,
       },
       {
         id: "conta",
         h: "Conta e sincronização",
         body: `
 <p>A conta é opcional e grátis. Crie em Ajustes › <b>Conta e sincronização</b>. Em cada aparelho, instale o Tutio e entre na mesma conta: perfis, add-ons, biblioteca e o ponto de cada vídeo chegam sozinhos, e um episódio pausado no PC continua no celular no segundo exato.</p>
-<p>Viajam com a conta só os perfis, a biblioteca, o progresso, as marcas de visto, os endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada. As fontes dos vídeos, as preferências de idioma, player e aparência e o histórico das fontes ficam no aparelho.</p>
+<p>Viajam com a conta só os perfis (com o PIN de cada um, guardado só como hash, e se é infantil), a biblioteca, as listas, o progresso, as marcas de visto, os endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada. As fontes dos vídeos, as preferências de idioma, player e aparência e o histórico das fontes ficam no aparelho.</p>
 <ul>
 <li><b>Esqueceu a senha?</b> Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.</li>
 <li><b>Sair da conta</b> tira deste aparelho o que é da conta; a conta continua guardando tudo.</li>
-<li><b>Apagar a conta</b>, em Ajustes › Conta e sincronização, apaga tudo na nuvem na hora. Só o perfil principal pode. O que está no aparelho fica.</li>
+<li><b>Trocar a senha</b> e <b>excluir a conta</b> ficam em <a href="/conta">Minha conta</a>, no site, como na Netflix. Excluir apaga tudo na nuvem na hora; o que está nos aparelhos fica, e eles voltam a funcionar sem conta.</li>
 <li><b>Sem conta</b>, use <b>Exportar backup</b> e <b>Restaurar backup</b> em Ajustes › Seus dados. Restaurar soma ao que já existe.</li>
 </ul>`,
       },
@@ -160,18 +161,19 @@ export const HELP = {
         body: `
 <p>Each home has up to eight profiles, and each profile has its own library, progress and seen marks. With more than one profile, Tutio asks <b>Who's watching?</b> once each time it opens.</p>
 <p>Add-ons belong to the account, not the profile: the same ones, in the same order, for every profile and device. One person installs, everyone uses.</p>
-<p>So nobody breaks the setup, the main profile can turn on <b>Add-ons for the whole family</b> in Settings. Then only it installs, removes, turns on or reorders add-ons; the others use them and see who manages them. Any profile can still create a new profile. The main profile can't be deleted.</p>`,
+<p>So nobody breaks the setup, turn on the <b>add-on lock</b> in <a href="/en/account">My account</a>, on the website. Then only the main profile installs, removes, turns on or reorders add-ons; the others use them and see who manages them. Any profile can still create a new profile. The main profile can't be deleted.</p>
+<p>Also in <a href="/en/account">My account</a> you give a profile a <b>PIN</b> of 4 to 6 digits (the app asks for it before opening the profile) and make a profile a <b>kids</b> profile (children's titles only, no changing add-ons or other profiles). Devices get the change on their next sync. All of this needs an account: without one there's no lock, PIN or kids profile.</p>`,
       },
       {
         id: "account",
         h: "Account and sync",
         body: `
 <p>The account is optional and free. Create one in Settings › <b>Account and sync</b>. On each device, install Tutio and sign in to the same account: profiles, add-ons, library and the spot in every video arrive on their own, and an episode paused on the PC picks up on the phone at the exact second.</p>
-<p>Only profiles, the library, progress, seen marks, add-on addresses, which profile is the main one and whether the add-on lock is on travel with the account. Video sources, language, player and appearance preferences and the source history stay on the device.</p>
+<p>Only profiles (with each one's PIN, kept only as a hash, and whether it's a kids profile), the library, lists, progress, seen marks, add-on addresses, which profile is the main one and whether the add-on lock is on travel with the account. Video sources, language, player and appearance preferences and the source history stay on the device.</p>
 <ul>
 <li><b>Forgot your password?</b> On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.</li>
 <li><b>Signing out</b> removes the account's data from this device; the account keeps all of it.</li>
-<li><b>Deleting the account</b>, in Settings › Account and sync, erases everything in the cloud at once. Only the main profile can. What's on the device stays.</li>
+<li><b>Changing the password</b> and <b>deleting the account</b> are in <a href="/en/account">My account</a>, on the website, as on Netflix. Deleting erases everything in the cloud at once; what's on your devices stays, and they go back to working without an account.</li>
 <li><b>Without an account</b>, use <b>Export backup</b> and <b>Restore backup</b> in Settings › Your data. Restoring adds to what's there.</li>
 </ul>`,
       },
