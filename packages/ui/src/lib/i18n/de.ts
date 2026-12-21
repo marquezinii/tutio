@@ -611,6 +611,8 @@ export default {
   // Player: Android picture-in-picture.
   "player.pip": "Bild-im-Bild",
   "player.pipUnavailable": "Android lässt Tutio kein kleines Fenster öffnen. Du kannst Bild-im-Bild für Tutio in den Android-Einstellungen erlauben.",
+  "player.pipUnavailableWeb": "Der Browser hat das kleine Fenster nicht geöffnet.",
+  "player.seekRefused": "Diese Quelle läuft nur von Anfang an, ohne Springen. Wähle zum Vorspulen eine andere Quelle.",
 
   // first-launch guide (onboarding)
   "onboarding.dialog": "Tutio einrichten",

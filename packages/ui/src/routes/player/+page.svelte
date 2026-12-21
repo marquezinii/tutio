@@ -496,7 +496,7 @@
     if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
   }
 
-  const FILE_PROPS = ["time-pos", "duration", "demuxer-cache-time", "paused-for-cache", "eof-reached", "track-list", "chapter-list"];
+  const FILE_PROPS = ["time-pos", "seek-refused", "duration", "demuxer-cache-time", "paused-for-cache", "eof-reached", "track-list", "chapter-list"];
   function onEvent(e: PlayerEvent) {
     const aboutFile = e.type !== "property" || FILE_PROPS.includes(e.name);
     if (aboutFile && !attemptLive) return;
@@ -584,7 +584,13 @@
             pipAvailable = engine.pipAvailable = e.value === true;
             break;
           case "pip-refused":
-            flash("info", t("player.pipUnavailable"), 4000);
+            flash("info", t(inWeb ? "player.pipUnavailableWeb" : "player.pipUnavailable"), 4000);
+            break;
+          case "seek-refused":
+            // The browser: this source only plays from its start. Resuming, automatic mode finds
+            // one that takes the saved place; mid-film the jump is dropped, never the film.
+            if (fallback && !gotPicture) failed(t("player.seekRefused"));
+            else flash("info", t("player.seekRefused"), 4000);
             break;
           case "call-audio":
             // Android: playing during a phone or WhatsApp call, through the call's speaker.

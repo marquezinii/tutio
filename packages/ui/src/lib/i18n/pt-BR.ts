@@ -611,6 +611,8 @@ export default {
   // Player: Android picture-in-picture.
   "player.pip": "Picture-in-picture",
   "player.pipUnavailable": "O Android não está deixando o Tutio abrir a janelinha. Dá para liberar o picture-in-picture do Tutio nas configurações do Android.",
+  "player.pipUnavailableWeb": "O navegador não deixou abrir a janelinha.",
+  "player.seekRefused": "Esta fonte só toca do começo, sem pular. Para avançar, escolha outra fonte.",
 
   // first-launch guide (onboarding)
   "onboarding.dialog": "Configurar o Tutio",

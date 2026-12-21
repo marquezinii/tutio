@@ -611,6 +611,8 @@ export default {
   // Player: Android picture-in-picture.
   "player.pip": "Imagen en imagen",
   "player.pipUnavailable": "Android no deja que Tutio abra una ventana pequeña. Puedes permitir imagen en imagen para Tutio en los ajustes de Android.",
+  "player.pipUnavailableWeb": "El navegador no dejó abrir la ventana pequeña.",
+  "player.seekRefused": "Esta fuente solo se reproduce desde el principio, sin saltos. Para avanzar, elige otra fuente.",
 
   // first-launch guide (onboarding)
   "onboarding.dialog": "Configurar Tutio",

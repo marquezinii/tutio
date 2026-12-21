@@ -620,6 +620,8 @@ export const en = {
   // Player: Android picture-in-picture.
   "player.pip": "Picture in picture",
   "player.pipUnavailable": "Android isn't letting Tutio open a small window. You can allow picture-in-picture for Tutio in Android's settings.",
+  "player.pipUnavailableWeb": "The browser didn't let the small window open.",
+  "player.seekRefused": "This source only plays from the start, with no skipping. To jump ahead, choose another source.",
 
   // first-launch guide (onboarding)
   "onboarding.dialog": "Set up Tutio",

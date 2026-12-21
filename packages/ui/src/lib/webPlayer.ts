@@ -39,6 +39,8 @@ const cueTimes = new WeakMap<VTTCue, [number, number]>();
 let startingVolumeSet = false;
 let atEnd = false;
 let shownPicture = false;
+/** Where this title was asked to start (0: its beginning). */
+let startAt = 0;
 
 /** Whether this browser plays HLS: natively, or with Media Source Extensions (hls.js). */
 export function hlsPlayable(): boolean {
@@ -84,6 +86,9 @@ function element(): HTMLVideoElement {
     prop("volume", Math.round(v.volume * 100));
     prop("mute", v.muted);
     prop("pip-available", !!document.pictureInPictureEnabled);
+    // Asked to start in the middle of a file whose server only sends it whole: it would start
+    // over. The page decides (the next source, in automatic mode).
+    if (startAt && !canJump(v)) prop("seek-refused", true);
   });
   v.addEventListener("durationchange", () => mine() && Number.isFinite(v.duration) && prop("duration", v.duration));
   v.addEventListener("timeupdate", () => {
@@ -114,7 +119,11 @@ function element(): HTMLVideoElement {
     prop("eof-reached", true);
   });
   v.addEventListener("seeking", () => {
-    if (mine() && atEnd && v.currentTime < v.duration - 0.5) {
+    if (!mine()) return;
+    // The place asked for, at once (as mpv does): if the source breaks on the jump, the next
+    // one starts there and not where the film was before.
+    prop("time-pos", v.currentTime);
+    if (atEnd && v.currentTime < v.duration - 0.5) {
       atEnd = false;
       prop("eof-reached", false);
     }
@@ -128,6 +137,13 @@ function element(): HTMLVideoElement {
   document.body.prepend(v);
   video = v;
   return v;
+}
+
+/** Whether the source can be entered anywhere. A server that ignores byte ranges leaves nothing
+ * seekable but the start, and Chromium answers a jump by going back to 0. */
+function canJump(v: HTMLVideoElement): boolean {
+  if (hls || !Number.isFinite(v.duration)) return true;
+  return v.seekable.length > 0 && v.seekable.end(v.seekable.length - 1) > 0;
 }
 
 function bufferedEnd(v: HTMLVideoElement): number {
@@ -221,6 +237,7 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
   unload(v);
   const mine = ++generation;
   v.dataset.generation = String(mine);
+  startAt = resumeAt ?? 0;
   const p = await prefs();
   styleCues(p);
   // The starting volume applies once per session, like the apps; after that the one set in the
@@ -311,6 +328,7 @@ export function webCommand(args: string[]) {
     if (v.paused) start(v, generation);
     else v.pause();
   } else if (cmd === "cycle" && a === "mute") v.muted = !v.muted;
+  else if (cmd === "seek" && v.readyState > 0 && !canJump(v)) prop("seek-refused", true);
   else if (cmd === "seek") v.currentTime = seekTarget(v.currentTime, Number.isFinite(v.duration) ? v.duration : 0, Number(a), how);
 }
 

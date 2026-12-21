@@ -66,6 +66,8 @@ release is published; each GitHub release also lists every commit.
   in the formats the browser understands; torrents and some formats (HEVC, DTS) play in the app.
 - On a phone, or in a narrow window, it uses the phone layout, with the bar at the bottom. The
   player has full screen and picture-in-picture, and Settings shows only what works there.
+- Skipping ahead no longer sends the film back to the start: if a source breaks on the jump, the
+  next one starts where you went; one that can't skip says so and keeps playing.
 - It opens with Tutio's mark while the program downloads, says so when that takes too long, and
   can be added to the home screen.
 
