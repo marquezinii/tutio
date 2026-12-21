@@ -1,16 +1,16 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { modal } from "$lib/a11y";
+  import { modal } from "#lib/a11y.ts";
   import { goto } from "$app/navigation";
-  import { AWAY_MS, api, inWeb, listen } from "$lib/api";
-  import { errorText, t } from "$lib/i18n/index.svelte";
-  import { mayDeleteProfile, mayEditProfile } from "$lib/household";
-  import { closeOnboarding, onboarding } from "$lib/onboarding.svelte";
-  import { neighbour, position, settle, setupSteps, type SetupFacts, type Step, type StepId } from "$lib/onboardingSteps";
-  import { restoreBackup } from "$lib/restore";
-  import { MAX_PROFILES, askWhoIsWatching, loadProfiles, session } from "$lib/session.svelte";
-  import { nothingPlays } from "$lib/sources";
-  import type { AddonsAccess, CatalogRef, MetaPreview, Profile } from "$lib/types";
+  import { AWAY_MS, api, inWeb, listen } from "#lib/api.ts";
+  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
+  import { closeOnboarding, onboarding } from "#lib/onboarding.svelte.ts";
+  import { neighbour, position, settle, setupSteps, type SetupFacts, type Step, type StepId } from "#lib/onboardingSteps.ts";
+  import { restoreBackup } from "#lib/restore.ts";
+  import { MAX_PROFILES, askWhoIsWatching, loadProfiles, session } from "#lib/session.svelte.ts";
+  import { nothingPlays } from "#lib/sources.ts";
+  import type { AddonsAccess, CatalogRef, MetaPreview, Profile } from "#lib/types.ts";
   import AccountForm from "./AccountForm.svelte";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";

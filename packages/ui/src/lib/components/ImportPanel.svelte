@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { api } from "$lib/api";
-  import { errorText, t, tn } from "$lib/i18n/index.svelte";
+  import { api } from "#lib/api.ts";
+  import { errorText, t, tn } from "#lib/i18n/index.svelte.ts";
   import Icon from "./Icon.svelte";
-  import { loadProfiles } from "$lib/session.svelte";
-  import type { ImportPreview, ImportReport } from "$lib/types";
+  import { loadProfiles } from "#lib/session.svelte.ts";
+  import type { ImportPreview, ImportReport } from "#lib/types.ts";
 
   /**
    * Bringing data over from Nuvio or Stremio (J-4): the Import page, and step 1 of the

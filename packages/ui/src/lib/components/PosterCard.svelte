@@ -1,10 +1,10 @@
 <script lang="ts">
-  import type { MetaPreview } from "$lib/types";
+  import type { MetaPreview } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
-  import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
-  import { HOLD_MS, localized, onVisible, request } from "$lib/localize.svelte";
-  import { hasNewEpisode } from "$lib/newEpisodes.svelte";
-  import { t } from "$lib/i18n/index.svelte";
+  import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
+  import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
+  import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
+  import { t } from "#lib/i18n/index.svelte.ts";
 
   let { meta, href }: { meta: MetaPreview; href?: string } = $props();
   let loaded = $state(false);

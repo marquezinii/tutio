@@ -1,34 +1,34 @@
 <script lang="ts">
-  import AccountManageNote from "$lib/components/AccountManageNote.svelte";
-  import { switchLanguage } from "$lib/language";
+  import AccountManageNote from "#lib/components/AccountManageNote.svelte";
+  import { switchLanguage } from "#lib/language.ts";
   import { getVersion } from "@tauri-apps/api/app";
-  import { AWAY_MS, api, inTauri, inWeb } from "$lib/api";
-  import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
-  import { catalogName, rowKey } from "$lib/catalogs";
-  import { loadHiddenRows, toggleHomeRow } from "$lib/homePrefs";
-  import Avatar from "$lib/components/Avatar.svelte";
-  import Icon from "$lib/components/Icon.svelte";
-  import ProfileEditor from "$lib/components/ProfileEditor.svelte";
-  import SyncSection from "$lib/components/SyncSection.svelte";
-  import ConnectedServices from "$lib/components/ConnectedServices.svelte";
-  import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "$lib/i18n/index.svelte";
-  import { sourcePrefs, typeLabel } from "$lib/playback.svelte";
-  import { MAX_PROFILES, isKids, session, switchProfile } from "$lib/session.svelte";
-  import { openOnboarding } from "$lib/onboarding.svelte";
-  import { restoreBackup } from "$lib/restore";
-  import { mayDeleteProfile, mayEditProfile } from "$lib/household";
+  import { AWAY_MS, api, inTauri, inWeb } from "#lib/api.ts";
+  import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
+  import { catalogName, rowKey } from "#lib/catalogs.ts";
+  import { loadHiddenRows, toggleHomeRow } from "#lib/homePrefs.ts";
+  import Avatar from "#lib/components/Avatar.svelte";
+  import Icon from "#lib/components/Icon.svelte";
+  import ProfileEditor from "#lib/components/ProfileEditor.svelte";
+  import SyncSection from "#lib/components/SyncSection.svelte";
+  import ConnectedServices from "#lib/components/ConnectedServices.svelte";
+  import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
+  import { sourcePrefs, typeLabel } from "#lib/playback.svelte.ts";
+  import { MAX_PROFILES, isKids, session, switchProfile } from "#lib/session.svelte.ts";
+  import { openOnboarding } from "#lib/onboarding.svelte.ts";
+  import { restoreBackup } from "#lib/restore.ts";
+  import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
   import { page } from "$app/state";
   import { afterNavigate, goto } from "$app/navigation";
-  import { isAndroid } from "$lib/platform";
-  import { layout, touchPlayer } from "$lib/layout.svelte";
-  import { applyNow, checkNow, refreshUpdates, updates } from "$lib/updater.svelte";
-  import { calm, saveUi, ui, type PosterSize, type UiPrefs } from "$lib/ui.svelte";
-  import { canLocalize } from "$lib/localize.svelte";
-  import { feedbackMailto, osLabel } from "$lib/feedback";
-  import { LANG_CHOICES, isKnownLang, langValue, withFallback } from "$lib/langChoices";
-  import { describeUpdate } from "$lib/updateLine";
-  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "$lib/types";
-  import type { MessageKey } from "$lib/i18n/en";
+  import { isAndroid } from "#lib/platform.ts";
+  import { layout, touchPlayer } from "#lib/layout.svelte.ts";
+  import { applyNow, checkNow, refreshUpdates, updates } from "#lib/updater.svelte.ts";
+  import { calm, saveUi, ui, type PosterSize, type UiPrefs } from "#lib/ui.svelte.ts";
+  import { canLocalize } from "#lib/localize.svelte.ts";
+  import { feedbackMailto, osLabel } from "#lib/feedback.ts";
+  import { LANG_CHOICES, isKnownLang, langValue, withFallback } from "#lib/langChoices.ts";
+  import { describeUpdate } from "#lib/updateLine.ts";
+  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
+  import type { MessageKey } from "#lib/i18n/en.ts";
 
   // mpv amplifies up to 130 %; Android's player stops at 100 %.
   const MAX_VOLUME = isAndroid || inWeb ? 100 : 130;
@@ -161,9 +161,7 @@
   });
   afterNavigate(() => {
     if (!page.url.searchParams.has("new")) return;
-    // A tick later: SvelteKit's own focus reset after a link to #perfis puts back the address
-    // it navigated to, on a timer queued just before this callback.
-    setTimeout(() => goto(page.url.pathname + page.url.hash, { replaceState: true, keepFocus: true, noScroll: true }).catch(() => {}));
+    goto(page.url.pathname + page.url.hash, { replace: true, reset: false }).catch(() => {});
   });
 
   $effect(() => {

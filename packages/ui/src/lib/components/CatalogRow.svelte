@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import { api } from "$lib/api";
-  import { typeLabel } from "$lib/playback.svelte";
-  import type { CatalogRef, MetaPreview } from "$lib/types";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import { api } from "#lib/api.ts";
+  import { typeLabel } from "#lib/playback.svelte.ts";
+  import type { CatalogRef, MetaPreview } from "#lib/types.ts";
   import PosterCard from "./PosterCard.svelte";
   import RankCard from "./RankCard.svelte";
-  import { request } from "$lib/localize.svelte";
+  import { request } from "#lib/localize.svelte.ts";
   import Shelf from "./Shelf.svelte";
 
   // `genre` filters the catalog (e.g. Cinemeta "New" for this year); `title` overrides its name.

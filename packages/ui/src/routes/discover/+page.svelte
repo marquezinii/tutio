@@ -2,14 +2,14 @@
   import { untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { api } from "$lib/api";
-  import { catalogName, exploreKey, typeRank } from "$lib/catalogs";
-  import PosterCard from "$lib/components/PosterCard.svelte";
-  import ScrollRow from "$lib/components/ScrollRow.svelte";
-  import { genreLabel } from "$lib/genres";
-  import { locale, t, tn } from "$lib/i18n/index.svelte";
-  import { typeLabel } from "$lib/playback.svelte";
-  import type { DiscoverCatalog, MetaPreview } from "$lib/types";
+  import { api } from "#lib/api.ts";
+  import { catalogName, exploreKey, typeRank } from "#lib/catalogs.ts";
+  import PosterCard from "#lib/components/PosterCard.svelte";
+  import ScrollRow from "#lib/components/ScrollRow.svelte";
+  import { genreLabel } from "#lib/genres.ts";
+  import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
+  import { typeLabel } from "#lib/playback.svelte.ts";
+  import type { DiscoverCatalog, MetaPreview } from "#lib/types.ts";
 
   const SAVED = "tutio.discover";
   type Choice = { type: string; catalog: string; genre: string };
@@ -79,9 +79,9 @@
     untrack(() => {
       sessionStorage.setItem(SAVED, saved);
       // Back from a title returns to this choice, not to the one a "See all" link carried: the
-      // link's address leaves the history (a shallow replaceState would keep it in page.url).
+      // link's address leaves the history (a shallow goto would keep it in page.url).
       if (page.url.searchParams.has("type")) {
-        goto("/discover", { replaceState: true, keepFocus: true, noScroll: true }).catch(() => {});
+        goto("/discover", { replace: true, reset: false }).catch(() => {});
       }
       generation++;
       offset = 0;

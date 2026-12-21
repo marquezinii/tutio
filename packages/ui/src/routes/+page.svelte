@@ -4,23 +4,23 @@
 </script>
 
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import { api, listen } from "$lib/api";
-  import { rowKey } from "$lib/catalogs";
-  import { pickFeatured } from "$lib/featured";
-  import { buildRows } from "$lib/homeRows";
-  import CatalogRow from "$lib/components/CatalogRow.svelte";
-  import Hero from "$lib/components/Hero.svelte";
-  import Icon from "$lib/components/Icon.svelte";
-  import ResumeCard from "$lib/components/ResumeCard.svelte";
-  import { refreshNewEpisodes } from "$lib/newEpisodes.svelte";
-  import PosterCard from "$lib/components/PosterCard.svelte";
-  import Shelf from "$lib/components/Shelf.svelte";
-  import { layout } from "$lib/layout.svelte";
-  import { nothingPlays } from "$lib/sources";
-  import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "$lib/types";
-  import { ui } from "$lib/ui.svelte";
-  import { isKids } from "$lib/session.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import { api, listen } from "#lib/api.ts";
+  import { rowKey } from "#lib/catalogs.ts";
+  import { pickFeatured } from "#lib/featured.ts";
+  import { buildRows } from "#lib/homeRows.ts";
+  import CatalogRow from "#lib/components/CatalogRow.svelte";
+  import Hero from "#lib/components/Hero.svelte";
+  import Icon from "#lib/components/Icon.svelte";
+  import ResumeCard from "#lib/components/ResumeCard.svelte";
+  import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
+  import PosterCard from "#lib/components/PosterCard.svelte";
+  import Shelf from "#lib/components/Shelf.svelte";
+  import { layout } from "#lib/layout.svelte.ts";
+  import { nothingPlays } from "#lib/sources.ts";
+  import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "#lib/types.ts";
+  import { ui } from "#lib/ui.svelte.ts";
+  import { isKids } from "#lib/session.svelte.ts";
 
   let catalogs = $state<CatalogRef[] | null>(null);
   // Rows the add-ons offer before the person hid some: none at all means "install one".

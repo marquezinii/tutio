@@ -2,8 +2,8 @@
   // The player's timeline, Netflix/YouTube-style: the watched part is filled, what is already
   // loaded shows lighter, hovering shows the time under the pointer, and dragging previews the
   // spot and seeks once on release (the knob no longer jumps back while the player catches up).
-  import { formatTime } from "$lib/playback.svelte";
-  import { t } from "$lib/i18n/index.svelte";
+  import { formatTime } from "#lib/playback.svelte.ts";
+  import { t } from "#lib/i18n/index.svelte.ts";
 
   let {
     time,

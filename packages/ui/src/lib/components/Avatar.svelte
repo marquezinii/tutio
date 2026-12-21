@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { avatarArt, avatarSrc } from "$lib/avatars";
+  import { avatarArt, avatarSrc } from "#lib/avatars.ts";
 
   let {
     name,

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { api } from "$lib/api";
-  import { t } from "$lib/i18n/index.svelte";
+  import { api } from "#lib/api.ts";
+  import { t } from "#lib/i18n/index.svelte.ts";
   import Icon from "./Icon.svelte";
 
   // PINs and kids profiles are set on the account's web page, never in the app (the app only

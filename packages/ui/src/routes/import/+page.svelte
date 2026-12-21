@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import ImportPanel from "$lib/components/ImportPanel.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import ImportPanel from "#lib/components/ImportPanel.svelte";
 </script>
 
 <svelte:head><title>{t("import.title")} | Tutio</title></svelte:head>

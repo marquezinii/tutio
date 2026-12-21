@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { errorTextOr, locale, t } from "$lib/i18n/index.svelte";
-  import { genreLabel } from "$lib/genres";
-  import { api, listen } from "$lib/api";
-  import { HeroPause } from "$lib/heroPause.svelte";
-  import { LibraryButton } from "$lib/libraryButton.svelte";
-  import type { MetaPreview } from "$lib/types";
-  import { calm, ui } from "$lib/ui.svelte";
-  import { layout } from "$lib/layout.svelte";
-  import { HOLD_MS, localized, request } from "$lib/localize.svelte";
+  import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { genreLabel } from "#lib/genres.ts";
+  import { api, listen } from "#lib/api.ts";
+  import { HeroPause } from "#lib/heroPause.svelte.ts";
+  import { LibraryButton } from "#lib/libraryButton.svelte.ts";
+  import type { MetaPreview } from "#lib/types.ts";
+  import { calm, ui } from "#lib/ui.svelte.ts";
+  import { layout } from "#lib/layout.svelte.ts";
+  import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import Icon from "./Icon.svelte";
 
   // `onlibrary`: a title was added to or removed from the library from here. `onerror`: a

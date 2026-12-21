@@ -1,8 +1,8 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { t } from "$lib/i18n/index.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
   import Icon from "./Icon.svelte";
-  import { updateNeedsPerson } from "$lib/updater.svelte";
+  import { updateNeedsPerson } from "#lib/updater.svelte.ts";
 
   /** Phone navigation: five destinations within thumb reach (Android app). */
   const items = [

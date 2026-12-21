@@ -4,12 +4,12 @@
   // next trailer plays, and when none can, the trailer opens on YouTube instead. Ends, Esc,
   // the close button, a click beside it or the phone's Back: back to the page.
   import { onBackButtonPress } from "@tauri-apps/api/app";
-  import { api, inTauri } from "$lib/api";
-  import { isAndroid } from "$lib/platform";
-  import { layout } from "$lib/layout.svelte";
-  import { modal } from "$lib/a11y";
-  import { locale, t } from "$lib/i18n/index.svelte";
-  import { YOUTUBE_EMBED, embedUrl, playerEvent, trailerHref, type Trailer } from "$lib/trailer";
+  import { api, inTauri } from "#lib/api.ts";
+  import { isAndroid } from "#lib/platform.ts";
+  import { layout } from "#lib/layout.svelte.ts";
+  import { modal } from "#lib/a11y.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
+  import { YOUTUBE_EMBED, embedUrl, playerEvent, trailerHref, type Trailer } from "#lib/trailer.ts";
   import Icon from "./Icon.svelte";
 
   let {

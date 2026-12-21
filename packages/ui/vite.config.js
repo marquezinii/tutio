@@ -1,11 +1,35 @@
 import { defineConfig } from "vite";
 import { sveltekit } from "@sveltejs/kit/vite";
+import adapter from "@sveltejs/adapter-static";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
+// The web version (apps/web/build.mjs) builds the same interface in web mode, elsewhere: the
+// apps embed `build`.
+const out = process.env.VITE_TUTIO_WEB === "1" ? "build-web" : "build";
+
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [sveltekit()],
+  plugins: [
+    // Tauri doesn't have a Node.js server to do proper SSR
+    // so we use adapter-static with a fallback to index.html to put the site in SPA mode
+    // See: https://svelte.dev/docs/kit/single-page-apps
+    // See: https://v2.tauri.app/start/frontend/sveltekit/ for more info
+    sveltekit({
+      preprocess: vitePreprocess(),
+      adapter: adapter({
+        pages: out,
+        assets: out,
+        fallback: "index.html",
+      }),
+      // No hourly look for a newer build: the apps carry their own interface, nothing reads
+      // `updated`, and SvelteKit asks anyway when a page fails to load (the web version after a
+      // deploy). It also asks whenever the window comes back, which no option stops: that is why
+      // the apps' CSP lets the page read its own files (`connect-src 'self'`).
+      version: { pollInterval: 0 },
+    }),
+  ],
   test: {
     include: ["src/**/*.test.ts"],
   },

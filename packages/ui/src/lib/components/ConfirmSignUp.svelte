@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { api } from "$lib/api";
-  import { errorText, t } from "$lib/i18n/index.svelte";
-  import { holdUpdatesWhileOpen } from "$lib/updater.svelte";
+  import { api } from "#lib/api.ts";
+  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { holdUpdatesWhileOpen } from "#lib/updater.svelte.ts";
 
   /**
    * Last step of creating an account: the code emailed to the address. The server answers

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { t, errorTextOr } from "$lib/i18n/index.svelte";
-  import { api, inTauri } from "$lib/api";
-  import { isAndroid } from "$lib/platform";
+  import { t, errorTextOr } from "#lib/i18n/index.svelte.ts";
+  import { api, inTauri } from "#lib/api.ts";
+  import { isAndroid } from "#lib/platform.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
-  import type { CustomList, MetaPreview } from "$lib/types";
+  import type { CustomList, MetaPreview } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
 
   // "Lists" on a title page: which of the profile's own lists hold this title (R-LIB-8), a

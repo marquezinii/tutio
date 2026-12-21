@@ -31,7 +31,7 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
 ```
 
 - The UI is the same on every app. Phone-only styles hang off `html.mobile`, and
-  `$lib/platform` tells you where the page runs (`isAndroid`, `isMobile`).
+  `#lib/platform.ts` tells you where the page runs (`isAndroid`, `isMobile`).
 - The player page speaks mpv's vocabulary (`set_property`, `command`). Each app translates it to
   its engine through the `Player` trait in `crates/tutio-shell/src/player.rs`, so source fallback,
   subtitles, next episode and progress work everywhere without changes.

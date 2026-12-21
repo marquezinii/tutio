@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { errorTextOr, locale, t } from "$lib/i18n/index.svelte";
-  import { api } from "$lib/api";
-  import { typeRank } from "$lib/catalogs";
-  import Icon from "$lib/components/Icon.svelte";
-  import PosterCard from "$lib/components/PosterCard.svelte";
-  import { refreshNewEpisodes } from "$lib/newEpisodes.svelte";
-  import { typeLabel } from "$lib/playback.svelte";
-  import type { CustomList, LibraryItem } from "$lib/types";
+  import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { api } from "#lib/api.ts";
+  import { typeRank } from "#lib/catalogs.ts";
+  import Icon from "#lib/components/Icon.svelte";
+  import PosterCard from "#lib/components/PosterCard.svelte";
+  import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
+  import { typeLabel } from "#lib/playback.svelte.ts";
+  import type { CustomList, LibraryItem } from "#lib/types.ts";
 
   type Sort = "recent" | "oldest" | "name";
   const SORT_KEY = "tutio.librarySort";

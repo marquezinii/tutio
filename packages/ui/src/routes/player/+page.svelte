@@ -7,31 +7,31 @@
 </script>
 
 <script lang="ts">
-  import { errorText, locale, t } from "$lib/i18n/index.svelte";
-  import { trackLabel } from "$lib/langs";
+  import { errorText, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { trackLabel } from "#lib/langs.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
-  import { api, inTauri, inWeb, listen } from "$lib/api";
-  import type { Playback } from "$lib/commands";
-  import { FINISHED, endOf, nextEpisode } from "$lib/episodes";
-  import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
-  import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "$lib/player/attempt";
-  import { playerKeyAction } from "$lib/player/keys";
-  import { countdown } from "$lib/player/countdown";
-  import { formatDelay, stepDelay } from "$lib/player/delay";
-  import { sendToPlayer } from "$lib/playerSend";
-  import { focusIn, menuKey } from "$lib/a11y";
-  import { isAndroid } from "$lib/platform";
-  import { touchPlayer } from "$lib/layout.svelte";
-  import { webFullscreenVideo, webVideoGoesFull } from "$lib/webPlayer";
-  import Icon from "$lib/components/Icon.svelte";
-  import EpisodesPanel from "$lib/components/EpisodesPanel.svelte";
-  import Seekbar from "$lib/components/Seekbar.svelte";
-  import TitleBar from "$lib/components/TitleBar.svelte";
-  import { bingeOf, isTorrentStream, placeholderLimit, playback, runtimeMinutes, streamKey } from "$lib/playback.svelte";
-  import type { Candidate, Chapter, PlayerEvent, SkipSegment, Video } from "$lib/types";
+  import { api, inTauri, inWeb, listen } from "#lib/api.ts";
+  import type { Playback } from "#lib/commands.ts";
+  import { FINISHED, endOf, nextEpisode } from "#lib/episodes.ts";
+  import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
+  import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
+  import { playerKeyAction } from "#lib/player/keys.ts";
+  import { countdown } from "#lib/player/countdown.ts";
+  import { formatDelay, stepDelay } from "#lib/player/delay.ts";
+  import { sendToPlayer } from "#lib/playerSend.ts";
+  import { focusIn, menuKey } from "#lib/a11y.ts";
+  import { isAndroid } from "#lib/platform.ts";
+  import { touchPlayer } from "#lib/layout.svelte.ts";
+  import { webFullscreenVideo, webVideoGoesFull } from "#lib/webPlayer.ts";
+  import Icon from "#lib/components/Icon.svelte";
+  import EpisodesPanel from "#lib/components/EpisodesPanel.svelte";
+  import Seekbar from "#lib/components/Seekbar.svelte";
+  import TitleBar from "#lib/components/TitleBar.svelte";
+  import { bingeOf, isTorrentStream, placeholderLimit, playback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
+  import type { Candidate, Chapter, PlayerEvent, SkipSegment, Video } from "#lib/types.ts";
 
   interface Track {
     id: number;
@@ -706,7 +706,7 @@
       // Manual mode: let the person pick the next episode's source.
       await api.playerStop().catch(() => {});
       if (fullscreen) await setFull(false).catch(() => {});
-      goto(sourcesPage(request.meta.type, request.meta.id, v.id), { replaceState: true });
+      goto(sourcesPage(request.meta.type, request.meta.id, v.id), { replace: true });
       return;
     }
     // Paused, not stopped: stopping would close the torrent, and the next episode of the same
@@ -718,7 +718,7 @@
     // and often the same season pack, already partly downloaded).
     const binge = gotPicture && current ? bingeOf(current) : undefined;
     playback.request = { meta: request.meta, video: v, videoId: v.id, speed, binge };
-    goto(`/player?v=${encodeURIComponent(v.id)}`, { replaceState: true });
+    goto(`/player?v=${encodeURIComponent(v.id)}`, { replace: true });
   }
 
   /** "Next episode" before the credits: this one keeps its place in the history. */
@@ -886,7 +886,7 @@
     await saveProgress(true, "stopped");
     await api.playerStop().catch(() => {});
     if (fullscreen) await setFull(false).catch(() => {});
-    goto(to, { replaceState: true });
+    goto(to, { replace: true });
   }
 
   /** A change the player didn't take, told on the picture (longer than a volume tick's). */

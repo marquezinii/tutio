@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
   import { goto } from "$app/navigation";
-  import { MAX_PROFILES, isKids, markChosen, session, switchProfile } from "$lib/session.svelte";
-  import { layout } from "$lib/layout.svelte";
-  import { modal } from "$lib/a11y";
+  import { MAX_PROFILES, isKids, markChosen, session, switchProfile } from "#lib/session.svelte.ts";
+  import { layout } from "#lib/layout.svelte.ts";
+  import { modal } from "#lib/a11y.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
@@ -21,7 +21,7 @@
       failed = true;
       return;
     }
-    goto("/", { replaceState: true });
+    goto("/", { replace: true });
   }
 
   function manage() {
