@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::rt::Limited;
 use crate::store::{
     AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, PROFILE_COLOR, ProfileData,
     Progress, SeenMark, Store, same_profile_name,
@@ -353,6 +354,7 @@ async fn stremio_call(http: &reqwest::Client, method: &str, body: Value) -> Resu
     let res = http
         .post(&url)
         .json(&body)
+        .limited()
         .send()
         .await
         .map_err(|e| Error::http(url.clone(), e))?;

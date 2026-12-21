@@ -43,8 +43,6 @@ const RANKING = ["crates/tutio-core/src/autopick/mod.rs", "crates/tutio-core/src
 const SHELL_STATE = [
   "crates/tutio-shell/src/state.rs",
   "crates/tutio-shell/src/player.rs",
-  "crates/tutio-shell/src/tmdb_gate.rs",
-  "crates/tutio-shell/src/kids.rs",
   "crates/tutio-shell/src/sources_cache.rs",
 ];
 const APP_CONFIGS = ["apps/desktop/src-tauri/tauri.conf.json", "apps/android/src-tauri/tauri.conf.json"];

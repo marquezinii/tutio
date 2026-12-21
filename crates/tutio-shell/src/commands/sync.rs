@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::{CmdResult, err};
 use crate::state::Shared;
 use tutio_core::keys;
+use tutio_core::sync::Joining;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,19 +66,13 @@ fn configured_cloud(
 }
 
 fn save_session(state: &crate::state::AppState, session: Option<&tutio_core::sync::Session>) {
-    let store = state.store.lock().unwrap();
-    let value = session
-        .and_then(|s| serde_json::to_string(s).ok())
-        .unwrap_or_default();
-    // Kept in memory either way; a failed write only costs the sign-in at the next start.
-    if let Err(e) = store.set_setting(keys::SYNC_SESSION, &value) {
-        tracing::warn!(error = %e, "the sync session couldn't be saved: signed out at the next start");
-    }
+    tutio_core::sync::save_session(&state.store.lock().unwrap(), session);
     *state.sync_session.lock().unwrap() = session.cloned();
 }
 
-/// One full sync cycle (refreshing the session if needed). Safe to call from anywhere:
-/// cycles are serialised and failures are recorded, never thrown at the UI loop.
+/// One full sync cycle (`tutio_core::sync::run_cycle`: refreshing the session if needed,
+/// installing add-ons from other devices). Safe to call from anywhere: cycles are serialised
+/// and failures are recorded, never thrown at the UI loop.
 pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncReport> {
     let state = app.state::<crate::state::AppState>();
     let _guard = state.sync_lock.lock().await;
@@ -88,58 +83,29 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
         .unwrap()
         .clone()
         .ok_or_else(|| anyhow::anyhow!("sync_signed_out"))?;
-    let http = state.client.http().clone();
-    if session.needs_refresh() {
-        match cloud.refresh(&http, &session).await {
-            Ok(fresh) => {
-                session = fresh;
-                save_session(&state, Some(&session));
-            }
-            Err(e) => {
-                state.sync_status.lock().unwrap().failed(&e);
-                return Err(e.into());
-            }
-        }
-    }
-    let result = tutio_core::sync::sync_once(&http, &cloud, &session, &state.store).await;
+    let result =
+        tutio_core::sync::run_cycle(&state.client, &cloud, &mut session, &state.store).await;
+    // A refresh that went through is kept even when the rest of the cycle failed.
+    *state.sync_session.lock().unwrap() = Some(session);
     match result {
-        Ok(outcome) => {
-            let report = outcome.report;
-            // Add-ons installed on another device: fetch their manifests here. One that
-            // fails stays pending and is tried again on the next sync.
-            let mut installed = 0;
-            for row in &outcome.install {
-                if let Ok(addon) = state.client.install(&row.transport_url).await {
-                    let store = state.store.lock().unwrap();
-                    // Only an add-on actually saved leaves the waiting list: otherwise it would
-                    // never be tried again.
-                    if let Err(e) = store.upsert_addon(&addon) {
-                        tracing::warn!(error = %e, "a synced add-on couldn't be saved: it waits for the next sync");
-                        continue;
-                    }
-                    let _ = store.adopt_synced_addon(row);
-                    let _ = store.drop_pending_addon(&session.user_id, &row.transport_url);
-                    installed += 1;
-                }
-            }
+        Ok(cycle) => {
             let _ = state.reload_addons().await;
             let switched = state.ensure_active_profile();
-            state.sync_status.lock().unwrap().succeeded(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or_default(),
-            );
+            state
+                .sync_status
+                .lock()
+                .unwrap()
+                .succeeded(tutio_core::clock::now());
             // Same as after signing out: no payload, screens just load again.
-            if report.pulled > 0 || installed > 0 || switched {
+            if cycle.changed() || switched {
                 let _ = app.emit("sync-changed", ());
             }
-            if let Some(e) = outcome.push_error {
+            if let Some(e) = cycle.push_error {
                 tracing::warn!(error = %e, "sync push failed");
                 state.sync_status.lock().unwrap().failed(&e);
                 return Err(e.into());
             }
-            Ok(report)
+            Ok(cycle.report)
         }
         Err(e) => {
             tracing::warn!(error = %e, "sync failed");
@@ -155,27 +121,6 @@ pub fn spawn_sync(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let _ = run_sync(&app).await;
     });
-}
-
-/// What a sign-in means for the data on this device.
-#[derive(Debug, PartialEq)]
-enum Joining {
-    /// No account here yet: the device's data joins the account.
-    New,
-    /// The same account again (the server had dropped this device's session): the data here
-    /// is already the account's, and what wasn't sent is still marked to go. Nothing is wiped.
-    Again,
-    /// Another account while this one is still here: it would get this one's profiles and
-    /// history. Signing out first clears them from the device (keeping a copy).
-    Other,
-}
-
-fn joining(previous_user: Option<&str>, user: &str) -> Joining {
-    match previous_user {
-        None => Joining::New,
-        Some(p) if p == user => Joining::Again,
-        Some(_) => Joining::Other,
-    }
 }
 
 async fn start_session(
@@ -203,7 +148,7 @@ async fn start_session(
             .unwrap()
             .as_ref()
             .map(|s| s.user_id.clone());
-        match joining(previous.as_deref(), &session.user_id) {
+        match tutio_core::sync::joining(previous.as_deref(), &session.user_id) {
             Joining::Again => {}
             Joining::Other => return Err("sync_other_account".into()),
             // Upload everything this device has; the pull merges in what the account holds.
@@ -460,16 +405,4 @@ pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdR
         save_session(&state, None);
     }
     Ok(sync_status(state))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn signing_in_again_keeps_the_device_data() {
-        assert_eq!(joining(None, "u1"), Joining::New);
-        assert_eq!(joining(Some("u1"), "u1"), Joining::Again);
-        assert_eq!(joining(Some("u1"), "u2"), Joining::Other);
-    }
 }

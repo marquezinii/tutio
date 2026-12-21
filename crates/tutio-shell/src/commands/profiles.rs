@@ -80,7 +80,7 @@ pub fn profile_delete(state: Shared<'_>, id: i64) -> CmdResult<()> {
 /// Whether the profile in use is a kids profile, and why it sees nothing when it can't be
 /// filtered (R-PROF-10).
 #[tauri::command]
-pub fn kids_status(state: Shared<'_>) -> crate::kids::KidsStatus {
+pub fn kids_status(state: Shared<'_>) -> tutio_core::tmdb_service::KidsStatus {
     state.kids_status()
 }
 

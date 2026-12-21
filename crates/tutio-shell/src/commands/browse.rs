@@ -12,7 +12,7 @@ use tutio_core::types::{Meta, MetaPreview, Stream};
 
 use super::{CmdResult, err};
 use crate::state::{AppState, Shared};
-use crate::tmdb_gate::TitleRef;
+use tutio_core::tmdb_service::TitleRef;
 
 /// A title of a list, as the kids filter asks about it.
 fn title_ref(m: &MetaPreview) -> TitleRef {

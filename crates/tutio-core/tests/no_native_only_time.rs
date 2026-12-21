@@ -2,7 +2,8 @@
 //! `SystemTime::now()` compile but trap, and tokio's timers have no reactor. The wasm build
 //! can't catch the first, so this does: outside unit tests, the core takes its clocks and
 //! timers from `rt` (and the wall clock from `clock`), and names only `Duration` from
-//! `std::time`.
+//! `std::time`. A browser's fetch also has no client-wide time limit: every request the core
+//! sends names one (`rt::Limited` or its own `timeout`).
 
 use std::path::{Path, PathBuf};
 
@@ -80,8 +81,58 @@ fn clocks_and_timers_come_from_rt() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The `.send()` calls in `code` whose request chain (the lines back to the statement's start)
+/// sets no time limit: neither `.limited()` nor `.timeout(`.
+fn unlimited_sends(code: &str) -> Vec<usize> {
+    let lines: Vec<&str> = code.lines().collect();
+    let mut found = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !line.contains(".send()") {
+            continue;
+        }
+        let mut chain = String::new();
+        for back in lines[..=i].iter().rev() {
+            chain.insert_str(0, back);
+            let t = back.trim_start();
+            if t.starts_with("let ") || t.starts_with("async fn") || t.ends_with('{') {
+                break;
+            }
+        }
+        if !chain.contains(".limited()") && !chain.contains(".timeout(") {
+            found.push(i + 1);
+        }
+    }
+    found
+}
+
+#[test]
+fn every_request_has_a_time_limit() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let mut wrong = Vec::new();
+    for file in files {
+        if file.file_name().is_some_and(|n| n == "tests.rs") {
+            continue;
+        }
+        let name = file.strip_prefix(&src).unwrap().display().to_string();
+        for line in unlimited_sends(&code(&file)) {
+            wrong.push(format!(
+                "{name}, code line {line}: .send() without .limited() or .timeout("
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn the_check_sees_what_it_looks_for() {
+    assert_eq!(
+        unlimited_sends("let r = http\n    .get(u)\n    .send()\n    .await;"),
+        [3]
+    );
+    assert!(unlimited_sends("let r = http\n    .get(u)\n    .limited()\n    .send();").is_empty());
+    assert!(unlimited_sends("let r = req.timeout(t).send().await;").is_empty());
     assert_eq!(
         std_time_names(
             "use std::time::{Duration, Instant};\nlet t = std::time::SystemTime::now();"

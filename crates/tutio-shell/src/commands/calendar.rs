@@ -10,7 +10,7 @@ use tutio_core::{Addon, aggregate};
 use super::browse::meta_key;
 use super::{CmdResult, err};
 use crate::state::{AppState, Shared};
-use crate::tmdb_gate::TitleRef;
+use tutio_core::tmdb_service::TitleRef;
 
 /// Add-on requests at once: the calendar must never crowd out the page's own.
 const PARALLEL: usize = 3;

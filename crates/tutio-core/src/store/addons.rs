@@ -61,6 +61,36 @@ impl Store {
         Ok(())
     }
 
+    /// The stock add-ons (the same starting set as Stremio: catalog/metadata and subtitles)
+    /// this device hasn't settled yet. Each is offered until it installs once (an offline first
+    /// launch tries again next time), and never again after that: removing one sticks, and
+    /// removing them all doesn't bring them back. One already installed (`installed` lists the
+    /// addresses here), or removed by the person, is marked as settled here.
+    pub fn pending_default_addons(&self, installed: &[&str]) -> Vec<&'static str> {
+        [crate::CINEMETA_URL, crate::OPENSUBTITLES_URL]
+            .into_iter()
+            .filter(|url| {
+                let key = default_marker(url);
+                if self.setting(key).ok().flatten().is_some() {
+                    return false;
+                }
+                if installed.contains(url) || self.addon_was_removed(url).unwrap_or(false) {
+                    let _ = self.set_setting(key, "1");
+                    return false;
+                }
+                true
+            })
+            .collect()
+    }
+
+    /// A stock add-on installed by Tutio itself: dated 0 ([`Self::mark_default_addon`]) and
+    /// never offered again. Called only once it installed, so an offline first launch tries
+    /// again.
+    pub fn settle_default_addon(&self, transport_url: &str) -> Result<()> {
+        self.mark_default_addon(transport_url)?;
+        self.set_setting(default_marker(transport_url), "1")
+    }
+
     /// Whether the person removed this add-on (its deletion is remembered).
     pub fn addon_was_removed(&self, transport_url: &str) -> Result<bool> {
         Ok(self.conn.query_row(
@@ -340,5 +370,60 @@ mod tests {
         st.upsert_addon(&other).unwrap();
         assert!(!st.retire_older_copies(&other).unwrap());
         assert_eq!(st.addons().unwrap().len(), 4);
+    }
+}
+
+/// Device setting saying a stock add-on was offered here. OpenSubtitles keeps the key copies
+/// from before this marker already have.
+fn default_marker(url: &str) -> &'static str {
+    if url == crate::OPENSUBTITLES_URL {
+        crate::keys::DEFAULTS_OPENSUBTITLES
+    } else {
+        crate::keys::DEFAULTS_CINEMETA
+    }
+}
+
+#[cfg(test)]
+mod default_addon_tests {
+    use crate::keys::{DEFAULTS_CINEMETA, DEFAULTS_OPENSUBTITLES};
+    use crate::{Addon, CINEMETA_URL, OPENSUBTITLES_URL, Store};
+
+    fn addon(url: &str) -> Addon {
+        Addon {
+            transport_url: url.into(),
+            manifest: serde_json::from_value(serde_json::json!({"id": url, "name": url})).unwrap(),
+            enabled: true,
+        }
+    }
+
+    /// The default add-ons are offered until each is settled: one already here, or removed by
+    /// the person, is never offered again (and is marked so); asking marks nothing else, so an
+    /// offline first launch tries again.
+    #[test]
+    fn default_addons_are_offered_until_settled() {
+        let st = Store::open_in_memory().unwrap();
+        let both = [CINEMETA_URL, OPENSUBTITLES_URL];
+        assert_eq!(st.pending_default_addons(&[]), both);
+        assert_eq!(st.pending_default_addons(&[]), both, "nothing was marked");
+        st.upsert_addon(&addon(OPENSUBTITLES_URL)).unwrap();
+        st.remove_addon(OPENSUBTITLES_URL).unwrap();
+        assert_eq!(st.pending_default_addons(&[]), [CINEMETA_URL]);
+        assert_eq!(
+            st.setting(DEFAULTS_OPENSUBTITLES).unwrap().as_deref(),
+            Some("1")
+        );
+        assert!(st.pending_default_addons(&[CINEMETA_URL]).is_empty());
+        assert_eq!(st.setting(DEFAULTS_CINEMETA).unwrap().as_deref(), Some("1"));
+        // Settled for good: removing them all doesn't bring them back.
+        assert!(st.pending_default_addons(&[]).is_empty());
+    }
+
+    /// Installed by Tutio itself: settled, and dated 0 so the account's choice wins.
+    #[test]
+    fn a_default_addon_tutio_installed_is_settled() {
+        let st = Store::open_in_memory().unwrap();
+        st.upsert_addon(&addon(CINEMETA_URL)).unwrap();
+        st.settle_default_addon(CINEMETA_URL).unwrap();
+        assert_eq!(st.pending_default_addons(&[]), [OPENSUBTITLES_URL]);
     }
 }

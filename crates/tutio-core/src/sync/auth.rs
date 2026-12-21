@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::{Cloud, Session, now};
 use crate::error::{Error, Result};
+use crate::rt::Limited;
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -143,6 +144,7 @@ impl Cloud {
             .post(&url)
             .header("apikey", &self.anon_key)
             .json(&body)
+            .limited()
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
@@ -167,6 +169,7 @@ impl Cloud {
             .header("apikey", &self.anon_key)
             .bearer_auth(&self.anon_key)
             .json(&serde_json::json!({ "email": email, "password": password, "locale": locale }))
+            .limited()
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
@@ -231,6 +234,7 @@ impl Cloud {
                 "access_token": session.access_token,
                 "password": password,
             }))
+            .limited()
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
@@ -265,6 +269,7 @@ impl Cloud {
             .post(&url)
             .header("apikey", &self.anon_key)
             .json(&serde_json::json!({ "email": email }))
+            .limited()
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
@@ -286,6 +291,7 @@ impl Cloud {
             .post(&url)
             .header("apikey", &self.anon_key)
             .json(&serde_json::json!({ "email": email, "create_user": false }))
+            .limited()
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
@@ -338,6 +344,7 @@ impl Cloud {
             .header("apikey", &self.anon_key)
             .bearer_auth(&s.access_token)
             .json(&serde_json::json!({ "password": password }))
+            .limited()
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
@@ -359,6 +366,7 @@ impl Cloud {
             .header("apikey", &self.anon_key)
             .bearer_auth(&s.access_token)
             .json(&serde_json::json!({ "data": { "locale": locale } }))
+            .limited()
             .send()
             .await;
     }
@@ -375,6 +383,7 @@ impl Cloud {
             .post(&url)
             .header("apikey", &self.anon_key)
             .json(&serde_json::json!({ "type": kind, "email": email, "token": code }))
+            .limited()
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
@@ -398,6 +407,7 @@ impl Cloud {
             .post(&url)
             .header("apikey", &self.anon_key)
             .bearer_auth(&s.access_token)
+            .limited()
             .send()
             .await;
     }
@@ -410,6 +420,7 @@ impl Cloud {
             .header("apikey", &self.anon_key)
             .bearer_auth(&s.access_token)
             .json(&serde_json::json!({}))
+            .limited()
             .send()
             .await
             .map_err(|e| Error::http(url.clone(), e))?;

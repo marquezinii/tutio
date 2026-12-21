@@ -18,6 +18,31 @@ use std::time::Duration;
 /// The monotonic clock: `std::time::Instant` on native.
 pub use web_time::Instant;
 
+/// How long an HTTP request may take when it sets no limit of its own: the apps' client limit
+/// (`AddonClient::default`). A native client enforces its own limit for every request; a
+/// browser's fetch has none, so there each request carries this one.
+pub const REQUEST_LIMIT: Duration = Duration::from_secs(8);
+
+/// A request that can't hang for ever on any platform: [`Limited::limited`] before `send()`.
+/// Every request the core sends goes through it or sets its own `timeout`
+/// (`tests/no_native_only_time.rs` checks it).
+pub trait Limited {
+    /// The client's own limit on native; [`REQUEST_LIMIT`] in a browser.
+    fn limited(self) -> Self;
+}
+
+impl Limited for reqwest::RequestBuilder {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn limited(self) -> Self {
+        self
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn limited(self) -> Self {
+        self.timeout(REQUEST_LIMIT)
+    }
+}
+
 /// A boxed future that outlives its caller: `Send` on native, where the apps move it between
 /// threads; not on wasm, where nothing can be.
 #[cfg(not(target_arch = "wasm32"))]

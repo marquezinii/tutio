@@ -5,7 +5,7 @@
 use web_time::{SystemTime, UNIX_EPOCH};
 
 /// Now, in Unix seconds (0 if the system clock is before 1970).
-pub(crate) fn now() -> i64 {
+pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)

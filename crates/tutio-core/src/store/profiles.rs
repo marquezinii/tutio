@@ -11,6 +11,33 @@ use crate::error::{Error, Result};
 const MAX_POSITION: i64 = 1000;
 
 impl Store {
+    /// The profile this device starts on: the one saved as active if it is still here, else
+    /// the first one.
+    pub fn starting_profile(&self) -> Result<i64> {
+        let profiles = self.profiles()?;
+        Ok(self
+            .setting(crate::keys::ACTIVE_PROFILE)?
+            .and_then(|v| v.parse::<i64>().ok())
+            .filter(|id| profiles.iter().any(|p| p.id == *id))
+            .or_else(|| profiles.first().map(|p| p.id))
+            .unwrap_or(super::SEEDED_PROFILE))
+    }
+
+    /// After a sync the profile in use (`active`) may be gone (merged into the account's copy,
+    /// or deleted on another device): the first profile takes its place and is saved as the
+    /// active one. `Some(id)` when that happened.
+    pub fn replace_missing_profile(&self, active: i64) -> Result<Option<i64>> {
+        let profiles = self.profiles()?;
+        if profiles.iter().any(|p| p.id == active) {
+            return Ok(None);
+        }
+        let Some(first) = profiles.first() else {
+            return Ok(None);
+        };
+        self.set_setting(crate::keys::ACTIVE_PROFILE, &first.id.to_string())?;
+        Ok(Some(first.id))
+    }
+
     pub fn profiles(&self) -> Result<Vec<Profile>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id, uid, name, color, position, avatar, pin IS NOT NULL, kids FROM profiles
@@ -304,6 +331,38 @@ mod tests {
         assert!(
             s.create_profile("ninth", "#000", None).is_err(),
             "eight at most"
+        );
+    }
+}
+
+#[cfg(test)]
+mod active_profile_tests {
+    use crate::Store;
+    use crate::keys::ACTIVE_PROFILE;
+
+    /// A device starts on the profile saved as active while it exists, else the first.
+    #[test]
+    fn the_device_starts_on_the_saved_profile_or_the_first() {
+        let st = Store::open_in_memory().unwrap();
+        let first = st.profiles().unwrap()[0].id;
+        assert_eq!(st.starting_profile().unwrap(), first);
+        let kid = st.create_profile("Kid", "#fff", None).unwrap().id;
+        st.set_setting(ACTIVE_PROFILE, &kid.to_string()).unwrap();
+        assert_eq!(st.starting_profile().unwrap(), kid);
+        st.set_setting(ACTIVE_PROFILE, "999").unwrap();
+        assert_eq!(st.starting_profile().unwrap(), first);
+    }
+
+    /// A profile gone after a sync is replaced by the first one, which is saved as active.
+    #[test]
+    fn a_profile_gone_after_a_sync_is_replaced_by_the_first() {
+        let st = Store::open_in_memory().unwrap();
+        let first = st.profiles().unwrap()[0].id;
+        assert_eq!(st.replace_missing_profile(first).unwrap(), None);
+        assert_eq!(st.replace_missing_profile(999).unwrap(), Some(first));
+        assert_eq!(
+            st.setting(ACTIVE_PROFILE).unwrap().as_deref(),
+            Some(first.to_string().as_str())
         );
     }
 }

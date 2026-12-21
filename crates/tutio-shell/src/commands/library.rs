@@ -4,7 +4,7 @@ use tutio_core::store::{CustomList, LibraryItem, Progress, SeenMark};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
-use crate::tmdb_gate::TitleRef;
+use tutio_core::tmdb_service::TitleRef;
 
 /// A title of the profile's history, as the kids filter asks about it.
 fn title_ref(kind: &str, id: &str) -> TitleRef {

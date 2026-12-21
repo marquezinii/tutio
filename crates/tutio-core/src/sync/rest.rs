@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::{Cloud, Session};
 use crate::clock::{iso_from_secs, iso8601_secs};
 use crate::error::{Error, Result};
+use crate::rt::Limited;
 
 /// Rows asked for in each page of a pull.
 const PAGE: usize = 1000;
@@ -47,6 +48,7 @@ impl Cloud {
                 .get(&url)
                 .header("apikey", &self.anon_key)
                 .bearer_auth(&s.access_token)
+                .limited()
                 .send()
                 .await
                 .map_err(|e| Error::http(url.clone(), e))?;
@@ -108,6 +110,7 @@ impl Cloud {
                 .header("Prefer", "resolution=merge-duplicates,return=minimal")
                 .bearer_auth(&s.access_token)
                 .json(chunk)
+                .limited()
                 .send()
                 .await
                 .map_err(|e| Error::http(url.clone(), e))?;

@@ -4,8 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::RwLock;
-use tutio_core::store::SEEDED_PROFILE;
-use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store, keys};
+use tutio_core::{Addon, AddonClient, Store, keys};
 use tutio_stream::StreamEngine;
 
 use crate::player::{NewPlayer, SharedPlayer};
@@ -41,12 +40,9 @@ pub struct AppState {
     /// Held while `play` checks it is still current and loads, and while `player_stop` moves
     /// the generation on and stops: a stop can't fall between a play's check and its load.
     pub play_lock: Mutex<()>,
-    /// Titles and art in the app's language (None: the build has no TMDB token).
-    pub tmdb: Option<tutio_core::tmdb::Tmdb>,
-    /// Limits requests to TMDB at once, across every batch the UI sends.
-    pub tmdb_gate: tokio::sync::Semaphore,
-    /// TMDB failures in a row: past a few, it rests for a few minutes.
-    pub tmdb_breaker: Mutex<crate::tmdb_gate::Breaker>,
+    /// TMDB (titles and art in the app's language, trailers, people, the kids filter), with
+    /// its gate and rest (`tutio_core::tmdb_service`). Unavailable when the build has no token.
+    pub tmdb: tutio_core::tmdb_service::TmdbService,
     /// A player build holds `player` (see [`AppState::player_now`]).
     player_building: AtomicBool,
     cache_dir: PathBuf,
@@ -90,39 +86,7 @@ impl SyncStatus {
     }
 }
 
-/// A self-hosted sync server from Settings: `Ok(None)` when both fields are empty (the official
-/// server), `Ok(Some((url, key)))` when both are filled and the address is safe to send a
-/// password to. The URL comes back normalized, without a trailing slash.
-pub fn custom_server(url: &str, key: &str) -> Result<Option<(String, String)>, &'static str> {
-    let (url, key) = (url.trim(), key.trim());
-    match (url.is_empty(), key.is_empty()) {
-        (true, true) => return Ok(None),
-        (false, false) => {}
-        _ => return Err("sync_server_incomplete"),
-    }
-    let parsed = url::Url::parse(url).map_err(|_| "sync_server_insecure")?;
-    let host = parsed.host().ok_or("sync_server_insecure")?;
-    let secure = match parsed.scheme() {
-        "https" => true,
-        // Plain http only where nobody else is on the way: this computer or the home network.
-        "http" => is_local_host(&host),
-        _ => false,
-    };
-    if !secure {
-        return Err("sync_server_insecure");
-    }
-    let normalized = parsed.as_str().trim_end_matches('/').to_owned();
-    Ok(Some((normalized, key.to_owned())))
-}
-
-/// Loopback, private LAN (RFC 1918), link-local, or IPv6 unique-local (fc00::/7).
-fn is_local_host(host: &url::Host<&str>) -> bool {
-    match host {
-        url::Host::Domain(d) => *d == "localhost",
-        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        url::Host::Ipv6(ip) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
-    }
-}
+pub use tutio_core::sync::custom_server;
 
 /// The TMDB token is baked in at build time (`TUTIO_TMDB_TOKEN`, a CI secret); the same
 /// variable at run time wins, to try a token on a development machine without rebuilding.
@@ -159,30 +123,18 @@ pub fn tracker_services(client: &AddonClient) -> tutio_core::trackers::Trackers 
     Trackers::new(trakt, simkl)
 }
 
-/// The official backend is baked in at build time (`TUTIO_SUPABASE_URL` / `_KEY`);
-/// a self-hosted one can be set in Settings and wins over it. A self-hosted address that is
-/// set but incomplete or unsafe leaves sync unavailable: it never falls back to the official
-/// server, which would take a password typed for another one.
+/// The official sync server this build carries (CI always defines both; empty without one).
+fn built_server() -> Option<(&'static str, &'static str)> {
+    Some((
+        option_env!("TUTIO_SUPABASE_URL")?,
+        option_env!("TUTIO_SUPABASE_KEY")?,
+    ))
+}
+
+/// The official backend is baked in at build time (`TUTIO_SUPABASE_URL` / `_KEY`); a
+/// self-hosted one set in Settings wins over it (`tutio_core::sync::cloud_config`).
 pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
-    let saved = |key| store.setting(key).ok().flatten().unwrap_or_default();
-    let (url, key) = (saved(keys::SYNC_URL), saved(keys::SYNC_KEY));
-    let (url, key) = if url.trim().is_empty() {
-        // CI always defines these; they are empty until the official backend exists.
-        (
-            option_env!("TUTIO_SUPABASE_URL")
-                .filter(|v| !v.trim().is_empty())?
-                .to_owned(),
-            option_env!("TUTIO_SUPABASE_KEY")
-                .filter(|v| !v.trim().is_empty())?
-                .to_owned(),
-        )
-    } else {
-        custom_server(&url, &key).ok()??
-    };
-    Some(tutio_core::sync::Cloud {
-        url: url.trim().to_owned(),
-        anon_key: key.trim().to_owned(),
-    })
+    tutio_core::sync::cloud_config(store, built_server())
 }
 
 impl AppState {
@@ -195,23 +147,16 @@ impl AppState {
         // Links nobody played for a month say nothing any more.
         let _ = store.prune_source_records(30 * 24 * 3600);
         let addons = store.addons()?;
-        let profiles = store.profiles()?;
-        let profile = store
-            .setting(keys::ACTIVE_PROFILE)?
-            .and_then(|v| v.parse::<i64>().ok())
-            .filter(|id| profiles.iter().any(|p| p.id == *id))
-            .or_else(|| profiles.first().map(|p| p.id))
-            .unwrap_or(SEEDED_PROFILE);
+        let profile = store.starting_profile()?;
 
         let cloud = cloud_config(&store);
-        let session = store
-            .setting(keys::SYNC_SESSION)?
-            .and_then(|v| serde_json::from_str::<tutio_core::sync::Session>(&v).ok());
+        let session = tutio_core::sync::saved_session(&store);
 
         let client = AddonClient::default();
         let trackers = Arc::new(tracker_services(&client));
-        let tmdb =
-            tmdb_token().and_then(|t| tutio_core::tmdb::Tmdb::new(client.http().clone(), &t));
+        let tmdb = tutio_core::tmdb_service::TmdbService::new(
+            tmdb_token().and_then(|t| tutio_core::tmdb::Tmdb::new(client.http().clone(), &t)),
+        );
         let state = Self {
             store: Mutex::new(store),
             client,
@@ -228,8 +173,6 @@ impl AppState {
             play_gen: Default::default(),
             play_lock: Mutex::new(()),
             tmdb,
-            tmdb_gate: tokio::sync::Semaphore::new(crate::tmdb_gate::PARALLEL),
-            tmdb_breaker: Default::default(),
             player_building: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             sources: Default::default(),
@@ -243,33 +186,18 @@ impl AppState {
         Ok(state)
     }
 
-    /// The default add-ons this device hasn't settled yet. The same starting set as Stremio:
-    /// catalog/metadata and subtitles. Each is offered until it installs once (an offline first
-    /// launch tries again next time), and never again after that: removing one sticks, and
-    /// removing them all doesn't bring them back. One already installed, or removed by the
-    /// person, is marked as settled here.
+    /// The default add-ons this device hasn't settled yet (`Store::pending_default_addons`).
     fn pending_default_addons(&self) -> Vec<&'static str> {
-        let st = self.store.lock().unwrap();
-        let installed = |url: &str| {
-            self.addons
-                .try_read()
-                .is_ok_and(|a| a.iter().any(|a| a.transport_url == url))
-        };
-        [CINEMETA_URL, OPENSUBTITLES_URL]
-            .into_iter()
-            .filter(|url| {
-                let key = default_marker(url);
-                if st.setting(&key).ok().flatten().is_some() {
-                    return false;
-                }
-                // Already here, or removed by the person: settled.
-                if installed(url) || st.addon_was_removed(url).unwrap_or(false) {
-                    let _ = st.set_setting(&key, "1");
-                    return false;
-                }
-                true
-            })
-            .collect()
+        let installed: Vec<String> = self
+            .addons
+            .try_read()
+            .map(|a| a.iter().map(|a| a.transport_url.clone()).collect())
+            .unwrap_or_default();
+        let installed: Vec<&str> = installed.iter().map(String::as_str).collect();
+        self.store
+            .lock()
+            .unwrap()
+            .pending_default_addons(&installed)
     }
 
     /// Installs the default add-ons still pending, in the background. Called by `init`.
@@ -291,11 +219,8 @@ impl AppState {
             for url in defaults {
                 match state.install_addon(url).await {
                     Ok(_) => {
-                        let st = state.store.lock().unwrap();
-                        let _ = st.mark_default_addon(url);
-                        // Marked only once it worked, so an offline first launch tries again.
-                        let _ = st.set_setting(&default_marker(url), "1");
-                        drop(st);
+                        // Settled only once it worked, so an offline first launch tries again.
+                        let _ = state.store.lock().unwrap().settle_default_addon(url);
                         let _ = handle.emit("addons-changed", ());
                     }
                     Err(e) => {
@@ -316,21 +241,18 @@ impl AppState {
         self.store.lock().unwrap().setting(key).ok().flatten()
     }
 
-    /// After a sync the active profile may be gone (merged into the account's copy, or deleted
-    /// on another device). Falls back to the first profile; returns true when it switched.
+    /// After a sync the active profile may be gone: the first one takes its place
+    /// (`Store::replace_missing_profile`). Returns true when it switched.
     pub fn ensure_active_profile(&self) -> bool {
-        let st = self.store.lock().unwrap();
-        let profiles = st.profiles().unwrap_or_default();
         let mut active = self.profile.lock().unwrap();
-        if profiles.iter().any(|p| p.id == *active) {
-            return false;
+        let replaced = self.store.lock().unwrap().replace_missing_profile(*active);
+        match replaced {
+            Ok(Some(first)) => {
+                *active = first;
+                true
+            }
+            _ => false,
         }
-        let Some(first) = profiles.first() else {
-            return false;
-        };
-        *active = first.id;
-        let _ = st.set_setting(keys::ACTIVE_PROFILE, &first.id.to_string());
-        true
     }
 
     /// Whether the active profile is the main profile (the same one on every device). The
@@ -375,6 +297,30 @@ impl AppState {
         } else {
             Err("addons_locked".into())
         }
+    }
+
+    /// Whether the profile in use is a kids profile, and why nothing shows when it is.
+    pub fn kids_status(&self) -> tutio_core::tmdb_service::KidsStatus {
+        self.tmdb.kids_status(&self.store, self.profile())
+    }
+
+    /// Refuses a title a kids profile may not see (`kids_blocked`).
+    pub async fn check_kids_title(&self, kind: &str, id: &str) -> Result<(), String> {
+        self.tmdb
+            .check_kids_title(&self.store, self.profile(), kind, id)
+            .await
+            .map_err(str::to_owned)
+    }
+
+    /// Keeps the entries of `list` a kids profile may see (all of them for anyone else).
+    pub async fn kids_keep<T>(
+        &self,
+        list: Vec<T>,
+        title: impl Fn(&T) -> tutio_core::tmdb_service::TitleRef,
+    ) -> Vec<T> {
+        self.tmdb
+            .kids_keep(&self.store, self.profile(), list, title)
+            .await
     }
 
     /// Addons that should be queried (installed and enabled), in user order.
@@ -536,16 +482,6 @@ fn fill<T: Clone>(
     Ok(held.insert(built?).clone())
 }
 
-/// Device setting saying a stock add-on was offered here. OpenSubtitles keeps the key copies
-/// from before this marker already have.
-fn default_marker(url: &str) -> String {
-    if url == OPENSUBTITLES_URL {
-        keys::DEFAULTS_OPENSUBTITLES.into()
-    } else {
-        keys::DEFAULTS_CINEMETA.into()
-    }
-}
-
 /// Test seam: the state without a Tauri app (no player, no TMDB, nothing on disk but the
 /// store given).
 #[cfg(test)]
@@ -567,9 +503,7 @@ impl AppState {
             active_torrent: Mutex::new(None),
             play_gen: Default::default(),
             play_lock: Mutex::new(()),
-            tmdb: None,
-            tmdb_gate: tokio::sync::Semaphore::new(crate::tmdb_gate::PARALLEL),
-            tmdb_breaker: Default::default(),
+            tmdb: tutio_core::tmdb_service::TmdbService::new(None),
             player_building: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
@@ -584,8 +518,6 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::custom_server;
-
     use super::AppState;
     use tutio_core::Store;
     use tutio_core::keys::{FAMILY_LOCK, MAIN_PROFILE};
@@ -748,117 +680,6 @@ mod tests {
         );
     }
 
-    fn url_of(url: &str) -> Result<Option<String>, &'static str> {
-        custom_server(url, "key").map(|s| s.map(|(u, _)| u))
-    }
-
-    #[test]
-    fn a_custom_server_needs_both_fields() {
-        assert_eq!(custom_server("", ""), Ok(None));
-        assert_eq!(custom_server("  ", " "), Ok(None));
-        assert_eq!(
-            custom_server("https://x.example", ""),
-            Err("sync_server_incomplete")
-        );
-        assert_eq!(custom_server("", "key"), Err("sync_server_incomplete"));
-        assert_eq!(
-            custom_server(" https://x.example/ ", " key "),
-            Ok(Some(("https://x.example".into(), "key".into())))
-        );
-    }
-
-    #[test]
-    fn https_anywhere_plain_http_only_at_home() {
-        for ok in [
-            "https://sync.example.com",
-            "https://203.0.113.5:8443/base",
-            "http://127.0.0.1:54321",
-            "http://127.8.9.10",
-            "http://10.0.0.2",
-            "http://172.16.0.1",
-            "http://172.31.255.254",
-            "http://192.168.1.20:8000",
-            "http://169.254.10.1",
-            "http://localhost:54321",
-            "http://LOCALHOST",
-            "http://[::1]:54321",
-            "http://[fd00::1]",
-            "http://[fc00::1]",
-        ] {
-            assert!(url_of(ok).is_ok(), "{ok}");
-        }
-        for bad in [
-            "http://172.32.0.1",
-            "http://8.8.8.8",
-            "http://sync.example.com",
-            "http://localhost.example.com",
-            "http://[2001:db8::1]",
-            "ftp://192.168.1.2",
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "sync.example.com",
-            "https://",
-        ] {
-            assert_eq!(url_of(bad), Err("sync_server_insecure"), "{bad}");
-        }
-    }
-
-    /// A self-hosted server saved in Settings is the one used, trimmed and normalized; one that
-    /// is incomplete or unsafe leaves sync unavailable instead of falling back to the official
-    /// server (which would take a password typed for another one).
-    #[test]
-    fn a_saved_custom_server_is_used_or_nothing_is() {
-        use tutio_core::keys::{SYNC_KEY, SYNC_URL};
-        let store = Store::open_in_memory().unwrap();
-        store.set_setting(SYNC_URL, " https://x.example/ ").unwrap();
-        store.set_setting(SYNC_KEY, " key ").unwrap();
-        assert_eq!(
-            super::cloud_config(&store),
-            Some(tutio_core::sync::Cloud {
-                url: "https://x.example".into(),
-                anon_key: "key".into(),
-            })
-        );
-        store.set_setting(SYNC_KEY, "").unwrap();
-        assert_eq!(super::cloud_config(&store), None, "no key");
-        store.set_setting(SYNC_KEY, "key").unwrap();
-        store
-            .set_setting(SYNC_URL, "http://sync.example.com")
-            .unwrap();
-        assert_eq!(super::cloud_config(&store), None, "plain http, not local");
-    }
-
-    /// The default add-ons are offered until each is settled: one already here, or removed by
-    /// the person, is never offered again (and is marked so); asking marks nothing else, so an
-    /// offline first launch tries again.
-    #[test]
-    fn default_addons_are_offered_until_settled() {
-        use tutio_core::keys::{DEFAULTS_CINEMETA, DEFAULTS_OPENSUBTITLES};
-        use tutio_core::{Addon, CINEMETA_URL, OPENSUBTITLES_URL};
-        let addon = |url: &str| Addon {
-            transport_url: url.into(),
-            manifest: serde_json::from_value(serde_json::json!({"id": url, "name": url})).unwrap(),
-            enabled: true,
-        };
-        let state = AppState::for_tests(Store::open_in_memory().unwrap());
-        let both = [CINEMETA_URL, OPENSUBTITLES_URL];
-        assert_eq!(state.pending_default_addons(), both);
-        assert_eq!(state.pending_default_addons(), both, "nothing was marked");
-        {
-            let st = state.store.lock().unwrap();
-            st.upsert_addon(&addon(OPENSUBTITLES_URL)).unwrap();
-            st.remove_addon(OPENSUBTITLES_URL).unwrap();
-        }
-        assert_eq!(state.pending_default_addons(), [CINEMETA_URL]);
-        assert_eq!(state.setting(DEFAULTS_OPENSUBTITLES).as_deref(), Some("1"));
-        state.addons.try_write().unwrap().push(addon(CINEMETA_URL));
-        assert!(state.pending_default_addons().is_empty());
-        assert_eq!(state.setting(DEFAULTS_CINEMETA).as_deref(), Some("1"));
-        // Settled for good: removing them all doesn't bring them back.
-        state.addons.try_write().unwrap().clear();
-        assert!(state.pending_default_addons().is_empty());
-    }
-
     /// A setting as the commands read it: unset until saved.
     #[test]
     fn a_setting_reads_as_saved() {
@@ -872,17 +693,5 @@ mod tests {
             .set_setting(LANGUAGE, "pt-BR")
             .unwrap();
         assert_eq!(state.setting(LANGUAGE).as_deref(), Some("pt-BR"));
-    }
-
-    #[test]
-    fn the_address_is_stored_without_a_trailing_slash() {
-        assert_eq!(
-            url_of("https://Sync.Example.com/"),
-            Ok(Some("https://sync.example.com".into()))
-        );
-        assert_eq!(
-            url_of("https://x.example/base/"),
-            Ok(Some("https://x.example/base".into()))
-        );
     }
 }

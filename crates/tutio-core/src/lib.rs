@@ -20,6 +20,7 @@ pub mod store;
 pub mod subtitles;
 pub mod sync;
 pub mod tmdb;
+pub mod tmdb_service;
 pub mod trackers;
 pub mod types;
 

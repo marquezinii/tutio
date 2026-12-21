@@ -49,3 +49,44 @@ async fn timers_wait_and_time_limits_cut() {
     let past = rt::timeout_at(Instant::now(), async { 8 }).await;
     assert_eq!(past, Ok(8), "a ready future wins even at the deadline");
 }
+
+#[wasm_bindgen_test]
+fn tmdb_rests_after_failures_in_a_row() {
+    use tutio_core::tmdb_service::{GIVE_UP_AFTER, TmdbService};
+    let service = TmdbService::new(None);
+    for _ in 0..GIVE_UP_AFTER {
+        let failed: Option<u32> =
+            service.tally(Err(tutio_core::Error::Status("https://x/".into(), 503)));
+        assert_eq!(failed, None);
+    }
+    // The breaker reads the monotonic clock: std's would trap here.
+    let store = std::sync::Mutex::new(Store::open_in_memory().unwrap());
+    let kid = store
+        .lock()
+        .unwrap()
+        .create_profile("Kid", "#fff", None)
+        .unwrap()
+        .id;
+    store.lock().unwrap().set_account_kids(kid, true).unwrap();
+    assert_eq!(service.kids_status(&store, kid).blocked, Some("no_tmdb"));
+}
+
+#[wasm_bindgen_test]
+async fn a_kids_profile_without_tmdb_sees_nothing() {
+    use tutio_core::tmdb_service::{TitleRef, TmdbService};
+    let service = TmdbService::new(None);
+    let store = std::sync::Mutex::new(Store::open_in_memory().unwrap());
+    let kid = store
+        .lock()
+        .unwrap()
+        .create_profile("Kid", "#fff", None)
+        .unwrap()
+        .id;
+    store.lock().unwrap().set_account_kids(kid, true).unwrap();
+    let kept = service
+        .kids_keep(&store, kid, vec![1, 2], |_| {
+            TitleRef::new("movie", "tt1", None)
+        })
+        .await;
+    assert!(kept.is_empty());
+}

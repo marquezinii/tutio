@@ -110,6 +110,13 @@ Fica em `tutio-core` (ADR 0004), com testes: `browser_playable(stream, caps)`.
 | 2 | Player `<video>`, legendas VTT, `browser_playable`, progresso sincronizado | 2–3 |
 | 3 | hls.js e, opcionalmente, mandar a fonte para o app do PC aberto | 1–2 |
 
+**Fase 0, o que sobrou e fechou em 2026-12-21:** todo pedido HTTP do core leva limite de tempo
+também no navegador (`rt::Limited`, conferido por `tests/no_native_only_time.rs`); o TMDB como os
+apps o pedem (fila, pausa depois de falhas, cache, títulos traduzidos, trailers, pessoa, filtro
+infantil) saiu do shell para `tutio_core::tmdb_service`; o lado do aparelho no sync (servidor,
+sessão salva, o que um login faz com os dados daqui, um ciclo inteiro) saiu para
+`tutio_core::sync::device`; o perfil inicial e os add-ons padrão, para o `Store`.
+
 A fase 0 vale por si só: tira regras dos comandos do shell, o que os apps também ganham. As fases
 começam **depois** de juntar os ramos desta rodada, porque mexem em `addon.rs`, `aggregate.rs` e
 `autopick`, que outros ramos também tocam.

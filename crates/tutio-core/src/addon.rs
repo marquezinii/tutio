@@ -172,10 +172,8 @@ pub(crate) async fn read_capped(res: reqwest::Response, url: &str, max: usize) -
 #[derive(Debug, Clone)]
 pub struct AddonClient {
     http: reqwest::Client,
-    /// The limit of a request that sets none of its own. A native client enforces it itself
-    /// (`ClientBuilder::timeout`); a browser's fetch has no client-wide limit, so on wasm each
-    /// request carries it.
-    #[cfg(target_arch = "wasm32")]
+    /// The limit of a request that sets none of its own. Each request carries it: a browser's
+    /// fetch has no client-wide limit (a native client also enforces it itself).
     timeout: Duration,
 }
 
@@ -202,7 +200,7 @@ impl AddonClient {
             .user_agent(concat!("Tutio/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("static reqwest configuration is valid");
-        Self { http }
+        Self { http, timeout }
     }
 
     /// In a browser: no client-wide or connect limit (fetch has neither; each request gets
@@ -230,13 +228,10 @@ impl AddonClient {
         url: &str,
         limit: Option<Duration>,
     ) -> Result<T> {
-        let mut req = self.http.get(url);
-        #[cfg(target_arch = "wasm32")]
-        let limit = limit.or(Some(self.timeout));
-        if let Some(limit) = limit {
-            req = req.timeout(limit);
-        }
-        let res = req
+        let res = self
+            .http
+            .get(url)
+            .timeout(limit.unwrap_or(self.timeout))
             .send()
             .await
             .map_err(|e| Error::http(url.to_owned(), e))?;

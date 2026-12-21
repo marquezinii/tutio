@@ -7,6 +7,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+async-lock = "3.4.0"
 base64 = "0.22.1"
 futures = "0.3.34"
 pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }

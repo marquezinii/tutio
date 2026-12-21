@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result, redact};
+use crate::rt::Limited;
 use crate::types::{lenient_vec, or_default};
 
 pub const API: &str = "https://api.themoviedb.org/3";
@@ -716,7 +717,11 @@ impl Tmdb {
         if !legacy_key {
             req = req.bearer_auth(&self.token);
         }
-        let res = req.send().await.map_err(|e| Error::http(url.clone(), e))?;
+        let res = req
+            .limited()
+            .send()
+            .await
+            .map_err(|e| Error::http(url.clone(), e))?;
         let status = res.status();
         if !status.is_success() {
             return Err(Error::Status(url, status.as_u16()));

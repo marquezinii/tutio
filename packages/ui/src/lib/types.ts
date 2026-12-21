@@ -254,7 +254,7 @@ export interface CatalogPage {
 }
 
 /** The profile in use is a kids profile; `blocked` says why it can be shown nothing (the
- * backend's `kids.rs`): no TMDB in this build, "Titles and posters in your language" off, or
+ * core's `tmdb_service.rs`): no TMDB in this build, "Titles and posters in your language" off, or
  * TMDB resting after failures. */
 export interface KidsStatus {
   kids: boolean;

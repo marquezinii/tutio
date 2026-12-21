@@ -1,0 +1,395 @@
+//! A device's side of sync, the same in every app (`tutio-shell`, `tutio-web`): which server it
+//! talks to, the session it keeps, what a sign-in means for the data already here, and one full
+//! cycle (refreshing the session, pulling and pushing, installing the add-ons another device
+//! installed). Each app keeps its own copy of the session in memory, its own "last sync" line
+//! and its own events; the rules are these.
+
+use std::sync::Mutex;
+
+use super::{Cloud, Session, SyncReport, sync_once};
+use crate::addon::AddonClient;
+use crate::error::{Error, Result};
+use crate::keys;
+use crate::store::Store;
+
+/// A self-hosted sync server from Settings: `Ok(None)` when both fields are empty (the
+/// official server), `Ok(Some((url, key)))` when both are filled and the address is safe to
+/// send a password to. The URL comes back normalized, without a trailing slash.
+pub fn custom_server(
+    url: &str,
+    key: &str,
+) -> std::result::Result<Option<(String, String)>, &'static str> {
+    let (url, key) = (url.trim(), key.trim());
+    match (url.is_empty(), key.is_empty()) {
+        (true, true) => return Ok(None),
+        (false, false) => {}
+        _ => return Err("sync_server_incomplete"),
+    }
+    let parsed = url::Url::parse(url).map_err(|_| "sync_server_insecure")?;
+    let host = parsed.host().ok_or("sync_server_insecure")?;
+    let secure = match parsed.scheme() {
+        "https" => true,
+        // Plain http only where nobody else is on the way: this computer or the home network.
+        "http" => is_local_host(&host),
+        _ => false,
+    };
+    if !secure {
+        return Err("sync_server_insecure");
+    }
+    let normalized = parsed.as_str().trim_end_matches('/').to_owned();
+    Ok(Some((normalized, key.to_owned())))
+}
+
+/// Loopback, private LAN (RFC 1918), link-local, or IPv6 unique-local (fc00::/7).
+fn is_local_host(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(d) => *d == "localhost",
+        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        url::Host::Ipv6(ip) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
+/// The server this device syncs with: a self-hosted one saved in Settings wins over `built`,
+/// the official server the app was built with (`None` or empty: this build has none). A
+/// self-hosted address that is saved but incomplete or unsafe leaves sync unavailable: it never
+/// falls back to the official server, which would take a password typed for another one.
+pub fn cloud_config(store: &Store, built: Option<(&str, &str)>) -> Option<Cloud> {
+    let saved = |key| store.setting(key).ok().flatten().unwrap_or_default();
+    let (url, key) = (saved(keys::SYNC_URL), saved(keys::SYNC_KEY));
+    let (url, key) = if url.trim().is_empty() {
+        let (url, key) = built?;
+        if url.trim().is_empty() || key.trim().is_empty() {
+            return None;
+        }
+        (url.to_owned(), key.to_owned())
+    } else {
+        custom_server(&url, &key).ok()??
+    };
+    Some(Cloud {
+        url: url.trim().to_owned(),
+        anon_key: key.trim().to_owned(),
+    })
+}
+
+/// The session this device saved, if it is signed in.
+pub fn saved_session(store: &Store) -> Option<Session> {
+    let saved = store.setting(keys::SYNC_SESSION).ok().flatten()?;
+    serde_json::from_str(&saved).ok()
+}
+
+/// Keeps `session` for the next start (`None`: signed out). A failed write only costs the
+/// sign-in at the next start.
+pub fn save_session(store: &Store, session: Option<&Session>) {
+    let value = session
+        .and_then(|s| serde_json::to_string(s).ok())
+        .unwrap_or_default();
+    if let Err(e) = store.set_setting(keys::SYNC_SESSION, &value) {
+        tracing::warn!(error = %e, "the sync session couldn't be saved: signed out at the next start");
+    }
+}
+
+/// What a sign-in means for the data on this device.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Joining {
+    /// No account here yet: the device's data joins the account.
+    New,
+    /// The same account again (the server had dropped this device's session): the data here
+    /// is already the account's, and what wasn't sent is still marked to go. Nothing is wiped.
+    Again,
+    /// Another account while this one is still here: it would get this one's profiles and
+    /// history. Signing out first clears them from the device (keeping a copy).
+    Other,
+}
+
+/// See [`Joining`]: `previous_user` is the account signed in here, if any.
+pub fn joining(previous_user: Option<&str>, user: &str) -> Joining {
+    match previous_user {
+        None => Joining::New,
+        Some(p) if p == user => Joining::Again,
+        Some(_) => Joining::Other,
+    }
+}
+
+/// What one full cycle did.
+#[derive(Debug, Default)]
+pub struct Cycle {
+    pub report: SyncReport,
+    /// Add-ons installed here because another device installed them.
+    pub installed: usize,
+    /// The session was refreshed (and saved): the app keeps the new one.
+    pub refreshed: bool,
+    /// A push that failed after the pull was applied: what was pulled and installed still
+    /// counts, the unsent changes go out next time.
+    pub push_error: Option<Error>,
+}
+
+impl Cycle {
+    /// The screens should load again: something arrived from the account.
+    pub fn changed(&self) -> bool {
+        self.report.pulled > 0 || self.installed > 0
+    }
+}
+
+/// One full sync cycle: refreshes `session` when it is about to expire (the new one replaces
+/// it and is saved), pulls and pushes, then installs the add-ons installed on another device.
+/// An add-on that can't be fetched now stays pending and is tried on the next cycle. The app
+/// serialises cycles (two at once could both spend the same refresh token).
+pub async fn run_cycle(
+    client: &AddonClient,
+    cloud: &Cloud,
+    session: &mut Session,
+    store: &Mutex<Store>,
+) -> Result<Cycle> {
+    let http = client.http();
+    let mut refreshed = false;
+    if session.needs_refresh() {
+        let fresh = cloud.refresh(http, session).await?;
+        save_session(&store.lock().unwrap(), Some(&fresh));
+        *session = fresh;
+        refreshed = true;
+    }
+    let outcome = sync_once(http, cloud, session, store).await?;
+    let mut installed = 0;
+    for row in &outcome.install {
+        let Ok(addon) = client.install(&row.transport_url).await else {
+            continue;
+        };
+        let st = store.lock().unwrap();
+        // Only an add-on actually saved leaves the waiting list: otherwise it would never be
+        // tried again.
+        if let Err(e) = st.upsert_addon(&addon) {
+            tracing::warn!(error = %e, "a synced add-on couldn't be saved: it waits for the next sync");
+            continue;
+        }
+        let _ = st.adopt_synced_addon(row);
+        let _ = st.drop_pending_addon(&session.user_id, &row.transport_url);
+        installed += 1;
+    }
+    Ok(Cycle {
+        report: outcome.report,
+        installed,
+        refreshed,
+        push_error: outcome.push_error,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_in_again_keeps_the_device_data() {
+        assert_eq!(joining(None, "u1"), Joining::New);
+        assert_eq!(joining(Some("u1"), "u1"), Joining::Again);
+        assert_eq!(joining(Some("u1"), "u2"), Joining::Other);
+    }
+
+    fn url_of(url: &str) -> std::result::Result<Option<String>, &'static str> {
+        custom_server(url, "key").map(|s| s.map(|(u, _)| u))
+    }
+
+    #[test]
+    fn a_custom_server_needs_both_fields() {
+        assert_eq!(custom_server("", ""), Ok(None));
+        assert_eq!(custom_server("  ", " "), Ok(None));
+        assert_eq!(
+            custom_server("https://x.example", ""),
+            Err("sync_server_incomplete")
+        );
+        assert_eq!(custom_server("", "key"), Err("sync_server_incomplete"));
+        assert_eq!(
+            custom_server(" https://x.example/ ", " key "),
+            Ok(Some(("https://x.example".into(), "key".into())))
+        );
+    }
+
+    #[test]
+    fn https_anywhere_plain_http_only_at_home() {
+        for ok in [
+            "https://sync.example.com",
+            "https://203.0.113.5:8443/base",
+            "http://127.0.0.1:54321",
+            "http://127.8.9.10",
+            "http://10.0.0.2",
+            "http://172.16.0.1",
+            "http://172.31.255.254",
+            "http://192.168.1.20:8000",
+            "http://169.254.10.1",
+            "http://localhost:54321",
+            "http://LOCALHOST",
+            "http://[::1]:54321",
+            "http://[fd00::1]",
+            "http://[fc00::1]",
+        ] {
+            assert!(url_of(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "http://172.32.0.1",
+            "http://8.8.8.8",
+            "http://sync.example.com",
+            "http://localhost.example.com",
+            "http://[2001:db8::1]",
+            "ftp://192.168.1.2",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "sync.example.com",
+            "https://",
+        ] {
+            assert_eq!(url_of(bad), Err("sync_server_insecure"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_address_is_stored_without_a_trailing_slash() {
+        assert_eq!(
+            url_of("https://Sync.Example.com/"),
+            Ok(Some("https://sync.example.com".into()))
+        );
+        assert_eq!(
+            url_of("https://x.example/base/"),
+            Ok(Some("https://x.example/base".into()))
+        );
+    }
+
+    /// A self-hosted server saved in Settings is the one used, trimmed and normalized; one that
+    /// is incomplete or unsafe leaves sync unavailable instead of falling back to the official
+    /// server (which would take a password typed for another one).
+    #[test]
+    fn a_saved_custom_server_is_used_or_nothing_is() {
+        use crate::keys::{SYNC_KEY, SYNC_URL};
+        let official = Some(("https://official.example", "anon"));
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(
+            cloud_config(&store, official),
+            Some(Cloud {
+                url: "https://official.example".into(),
+                anon_key: "anon".into(),
+            })
+        );
+        assert_eq!(cloud_config(&store, None), None, "a build without one");
+        assert_eq!(cloud_config(&store, Some(("", ""))), None);
+        store.set_setting(SYNC_URL, " https://x.example/ ").unwrap();
+        store.set_setting(SYNC_KEY, " key ").unwrap();
+        assert_eq!(
+            cloud_config(&store, official),
+            Some(Cloud {
+                url: "https://x.example".into(),
+                anon_key: "key".into(),
+            })
+        );
+        store.set_setting(SYNC_KEY, "").unwrap();
+        assert_eq!(cloud_config(&store, official), None, "no key");
+        store.set_setting(SYNC_KEY, "key").unwrap();
+        store
+            .set_setting(SYNC_URL, "http://sync.example.com")
+            .unwrap();
+        assert_eq!(
+            cloud_config(&store, official),
+            None,
+            "plain http, not local"
+        );
+    }
+
+    #[test]
+    fn the_session_is_kept_for_the_next_start() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(saved_session(&store), None);
+        let session = Session {
+            access_token: "a".into(),
+            refresh_token: "r".into(),
+            expires_at: 10,
+            user_id: "u".into(),
+            email: "e@example.com".into(),
+        };
+        save_session(&store, Some(&session));
+        assert_eq!(saved_session(&store), Some(session));
+        save_session(&store, None);
+        assert_eq!(saved_session(&store), None);
+    }
+
+    /// A cycle with a session about to expire refreshes it first, saves the new one, and
+    /// installs the add-ons another device installed.
+    #[tokio::test]
+    async fn a_cycle_refreshes_the_session_and_installs_new_addons() {
+        use wiremock::matchers::{method, path, path_regex};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "fresh",
+                "refresh_token": "r2",
+                "expires_in": 3600,
+                "user": {"id": "u", "email": "e@example.com"}
+            })))
+            .mount(&server)
+            .await;
+        let manifest = format!("{}/addon/manifest.json", server.uri());
+        Mock::given(method("GET"))
+            .and(path("/rest/v1/addons"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "transport_url": manifest,
+                    "position": 0,
+                    "enabled": true,
+                    "updated_at": 1,
+                    "deleted": false,
+                    "synced_at": "2026-12-01T00:00:00Z"
+                }])),
+            )
+            // Only an empty page ends a pull: the row comes once.
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex("^/rest/v1/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path_regex("^/rest/v1/"))
+            .respond_with(ResponseTemplate::new(201))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/addon/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "org.example", "name": "Example", "version": "1.0.0",
+                "resources": ["catalog"], "types": ["movie"], "catalogs": []
+            })))
+            .mount(&server)
+            .await;
+        let cloud = Cloud {
+            url: server.uri(),
+            anon_key: "anon".into(),
+        };
+        let mut session = Session {
+            access_token: "old".into(),
+            refresh_token: "r1".into(),
+            expires_at: 0,
+            user_id: "u".into(),
+            email: "e@example.com".into(),
+        };
+        let store = Mutex::new(Store::open_in_memory().unwrap());
+        let cycle = run_cycle(&AddonClient::default(), &cloud, &mut session, &store)
+            .await
+            .unwrap();
+        assert!(cycle.refreshed);
+        assert_eq!(session.access_token, "fresh");
+        assert_eq!(
+            saved_session(&store.lock().unwrap()).map(|s| s.refresh_token),
+            Some("r2".into())
+        );
+        assert_eq!(cycle.installed, 1, "{cycle:?}");
+        assert!(cycle.changed());
+        assert!(
+            store
+                .lock()
+                .unwrap()
+                .addons()
+                .unwrap()
+                .iter()
+                .any(|a| a.transport_url == manifest)
+        );
+    }
+}

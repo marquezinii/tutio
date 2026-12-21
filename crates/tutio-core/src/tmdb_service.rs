@@ -1,0 +1,670 @@
+//! TMDB as the apps ask it: a few requests at once, a rest after failures in a row, TMDB's id
+//! for a title (known, or looked up once and remembered), and the answers built on it, each
+//! cached in the store: titles and art in the app's language, trailers, a person's page, and
+//! the ratings a kids profile is filtered by (R-PROF-10). Every app (`tutio-shell`,
+//! `tutio-web`) keeps one [`TmdbService`] and calls these; the rules are here once.
+//!
+//! The interface asks in batches for the cards it shows and lays the answers over the add-on's
+//! data when drawing: what is stored and synced (library, progress, seen marks) keeps the
+//! add-on's own names, so another device in another language never gets these. Answers are
+//! cached by TMDB's own id (`tmdb|pt-BR|movie|771`), never by the add-on's: an add-on that
+//! sends a wrong TMDB id for an IMDb id only mislabels its own card.
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+use futures::StreamExt;
+use serde::{Deserialize, Serialize};
+
+use crate::kids::{self, Ratings};
+use crate::rt::{self, Instant};
+use crate::store::Store;
+use crate::tmdb::{self, CreditCandidate, Lang, Localized, Person, PersonCredit, Tmdb, Trailers};
+use crate::{Error, keys};
+
+/// Requests to TMDB at once, across every batch.
+pub const PARALLEL: usize = 6;
+/// Failures in a row after which TMDB rests (offline, the token revoked): every card would
+/// otherwise wait on its own timeout.
+pub const GIVE_UP_AFTER: u32 = 4;
+/// How long TMDB isn't asked after giving up. Then one more failure is enough to rest again,
+/// so a revoked token costs a few requests every few minutes, and only while cards ask.
+const REST: Duration = Duration::from_secs(5 * 60);
+/// How long "TMDB doesn't know this IMDb id" is believed: new releases get their IMDb link on
+/// TMDB days after they show up in catalogs.
+pub const UNKNOWN_MAX_AGE: i64 = 2 * 24 * 3600;
+/// Localized answers and ratings are kept a month (the cache's own limit): they rarely change.
+const MAX_AGE: i64 = 30 * 24 * 3600;
+/// Trailers are kept a week: new ones (a dubbed one, the final trailer) arrive around a premiere.
+const TRAILERS_MAX_AGE: i64 = 7 * 24 * 3600;
+/// "TMDB has no rating for it" is believed for two days: new releases get theirs later.
+const UNRATED_MAX_AGE: i64 = 2 * 24 * 3600;
+/// A person's page is kept a week (a new role shows up within that).
+const PERSON_MAX_AGE: i64 = 7 * 24 * 3600;
+/// Who a name is on a title is kept a month.
+const NAME_MAX_AGE: i64 = 30 * 24 * 3600;
+/// How long a batch of titles waits for the ratings a kids profile needs. What isn't known by
+/// then is hidden this time and asked again next time (finished lookups keep their answers).
+const KIDS_DEADLINE: Duration = Duration::from_secs(4);
+
+/// A title as the interface knows it, for asking TMDB about it.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleRef {
+    pub kind: String,
+    pub id: String,
+    /// TMDB's id when the add-on sent it (Cinemeta's `moviedb_id`).
+    #[serde(default)]
+    pub tmdb_id: Option<String>,
+}
+
+impl TitleRef {
+    pub fn new(kind: &str, id: &str, tmdb_id: Option<&str>) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            id: id.to_owned(),
+            tmdb_id: tmdb_id.map(str::to_owned),
+        }
+    }
+}
+
+/// Whether TMDB is being asked: failures in a row past [`GIVE_UP_AFTER`] make it rest for a
+/// few minutes, a success forgets them.
+#[derive(Debug, Default)]
+pub struct Breaker {
+    failures: u32,
+    resting_until: Option<Instant>,
+}
+
+impl Breaker {
+    pub fn allows(&self, now: Instant) -> bool {
+        self.resting_until.is_none_or(|until| now >= until)
+    }
+
+    pub fn succeeded(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Counts a failure; true when this one makes it give up after asking normally (to log
+    /// once, not for every request that was already out).
+    pub fn failed(&mut self, now: Instant) -> bool {
+        self.failures += 1;
+        if self.failures < GIVE_UP_AFTER {
+            return false;
+        }
+        let was_asking = self.resting_until.is_none();
+        self.resting_until = Some(now + REST);
+        // After the rest, the first failure sends it back to rest.
+        self.failures = GIVE_UP_AFTER - 1;
+        was_asking
+    }
+
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+}
+
+/// Whether the profile in use is a kids profile, and when it is, why nothing can be shown (the
+/// interface explains it): `no_tmdb` (this build has no TMDB access), `off` ("Titles and
+/// posters in your language" is off), `resting` (TMDB doesn't answer for now).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KidsStatus {
+    pub kids: bool,
+    pub blocked: Option<&'static str>,
+}
+
+/// TMDB for one app: the client (`None` when the build has no token), the gate and the breaker.
+pub struct TmdbService {
+    tmdb: Option<Tmdb>,
+    gate: async_lock::Semaphore,
+    breaker: Mutex<Breaker>,
+}
+
+impl std::fmt::Debug for TmdbService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TmdbService")
+            .field("available", &self.tmdb.is_some())
+            .finish()
+    }
+}
+
+pub fn id_key(item: &TitleRef) -> String {
+    format!("tmdbid|{}|{}", item.kind, item.id)
+}
+
+/// TMDB's id for an item without asking the network: sent along, `tmdb:123`, or found before
+/// (kept, it never changes; `0` remembers for a while that TMDB doesn't know the title).
+/// `Some(None)`: no TMDB title; `None`: needs a lookup. An id of 0 is no id (TMDB starts at 1).
+pub fn known_id(store: &Store, item: &TitleRef) -> Option<Option<u64>> {
+    if tmdb::media(&item.kind).is_none() {
+        return Some(None);
+    }
+    let sent = item.tmdb_id.as_deref().and_then(|s| s.trim().parse().ok());
+    if let Some(id) = sent.filter(|&id: &u64| id != 0) {
+        return Some(Some(id));
+    }
+    if let Some(rest) = item.id.strip_prefix("tmdb:") {
+        let id = rest.split(':').next().and_then(|n| n.parse().ok());
+        return Some(id.filter(|&id: &u64| id != 0));
+    }
+    let (v, age) = store.cache_get(&id_key(item)).ok()??;
+    id_from_cache(&v, age)
+}
+
+/// A remembered lookup: the id, or `0` for "TMDB doesn't know it" while that is recent enough
+/// to believe.
+pub fn id_from_cache(value: &str, age: i64) -> Option<Option<u64>> {
+    match value.parse::<u64>().ok()? {
+        0 if age > UNKNOWN_MAX_AGE => None,
+        0 => Some(None),
+        id => Some(Some(id)),
+    }
+}
+
+fn answer_key(locale: &str, kind: &str, id: u64) -> Option<String> {
+    Some(format!("tmdb|{locale}|{}|{id}", tmdb::media(kind)?))
+}
+
+fn cached_answer(store: &Store, locale: &str, kind: &str, id: u64) -> Option<Localized> {
+    let (json, age) = store.cache_get(&answer_key(locale, kind, id)?).ok()??;
+    (age <= MAX_AGE).then(|| serde_json::from_str(&json).ok())?
+}
+
+fn trailers_key(locale: &str, kind: &str, id: u64) -> Option<String> {
+    Some(format!("trailers|{locale}|{}|{id}", tmdb::media(kind)?))
+}
+
+fn ratings_key(kind: &str, id: u64) -> Option<String> {
+    Some(format!("ratings|{}|{id}", tmdb::media(kind)?))
+}
+
+fn cached_ratings(store: &Store, kind: &str, id: u64) -> Option<Ratings> {
+    let (json, age) = store.cache_get(&ratings_key(kind, id)?).ok()??;
+    let ratings: Ratings = serde_json::from_str(&json).ok()?;
+    let max = if ratings.0.is_empty() {
+        UNRATED_MAX_AGE
+    } else {
+        MAX_AGE
+    };
+    (age <= max).then_some(ratings)
+}
+
+fn put(store: &Mutex<Store>, key: &str, value: &str) {
+    let _ = store.lock().unwrap().cache_put(key, value);
+}
+
+impl TmdbService {
+    pub fn new(tmdb: Option<Tmdb>) -> Self {
+        Self {
+            tmdb,
+            gate: async_lock::Semaphore::new(PARALLEL),
+            breaker: Mutex::default(),
+        }
+    }
+
+    /// The build has a TMDB token: Settings offers the switch only then.
+    pub fn available(&self) -> bool {
+        self.tmdb.is_some()
+    }
+
+    fn allows(&self) -> bool {
+        self.breaker.lock().unwrap().allows(Instant::now())
+    }
+
+    /// Counts a TMDB answer: failures in a row make it rest ([`Breaker`]). Only the service
+    /// failing counts (network, refused token, rate limit, server errors). An id TMDB doesn't
+    /// have (404, 422: an add-on may send a wrong one) is that title's answer, "nothing in this
+    /// language", so one add-on can't switch the feature off for everybody's cards.
+    pub fn tally<T: Default>(&self, r: crate::Result<T>) -> Option<T> {
+        match r {
+            Ok(v) => {
+                self.breaker.lock().unwrap().succeeded();
+                Some(v)
+            }
+            Err(Error::Status(_, 404 | 422)) => Some(T::default()),
+            Err(e) => {
+                if self.breaker.lock().unwrap().failed(Instant::now()) {
+                    tracing::warn!(error = %e, "TMDB keeps failing: titles stay as the add-ons send them for a while");
+                }
+                None
+            }
+        }
+    }
+
+    /// The failures in a row counted so far (for tests and logs).
+    pub fn failures(&self) -> u32 {
+        self.breaker.lock().unwrap().failures()
+    }
+
+    /// TMDB's id for an item: known here, or looked up (and remembered). `None`: TMDB couldn't
+    /// be asked; `Some(None)`: TMDB doesn't know the title.
+    async fn resolve_id(
+        &self,
+        store: &Mutex<Store>,
+        tmdb: &Tmdb,
+        item: &TitleRef,
+    ) -> Option<Option<u64>> {
+        let known = known_id(&store.lock().unwrap(), item);
+        match known {
+            Some(id) => Some(id),
+            None => {
+                let found = self.tally(tmdb.find(&item.kind, &item.id).await)?;
+                put(store, &id_key(item), &found.unwrap_or(0).to_string());
+                Some(found)
+            }
+        }
+    }
+
+    /// One answer per item, in order: what changes in `locale` (all fields empty when nothing
+    /// official exists in that language), or `None` when it couldn't be asked (offline, TMDB
+    /// down, no token): the UI shows the add-on's data and asks again another time.
+    pub async fn localize(
+        &self,
+        store: &Mutex<Store>,
+        items: &[TitleRef],
+        locale: &str,
+    ) -> Vec<Option<Localized>> {
+        let (Some(tmdb), Some(lang)) = (self.tmdb.as_ref(), Lang::from_locale(locale)) else {
+            return items.iter().map(|_| None).collect();
+        };
+        let mut answers: Vec<Option<Localized>> = vec![None; items.len()];
+        let mut missing = Vec::new();
+        {
+            let store = store.lock().unwrap();
+            for (i, item) in items.iter().enumerate() {
+                match known_id(&store, item) {
+                    // Not a movie or series, or TMDB doesn't know it: nothing changes.
+                    Some(None) => answers[i] = Some(Localized::default()),
+                    Some(Some(id)) => match cached_answer(&store, locale, &item.kind, id) {
+                        Some(answer) => answers[i] = Some(answer),
+                        None => missing.push(i),
+                    },
+                    None => missing.push(i),
+                }
+            }
+        }
+        if missing.is_empty() {
+            return answers;
+        }
+        let fetched: Vec<(usize, Option<Localized>)> = futures::stream::iter(missing)
+            .map(|i| {
+                let (lang, item) = (&lang, &items[i]);
+                async move {
+                    let _turn = self.gate.acquire().await;
+                    (i, self.localize_one(store, tmdb, lang, locale, item).await)
+                }
+            })
+            .buffer_unordered(PARALLEL)
+            .collect()
+            .await;
+        for (i, answer) in fetched {
+            answers[i] = answer;
+        }
+        answers
+    }
+
+    async fn localize_one(
+        &self,
+        store: &Mutex<Store>,
+        tmdb: &Tmdb,
+        lang: &Lang,
+        locale: &str,
+        item: &TitleRef,
+    ) -> Option<Localized> {
+        if !self.allows() {
+            return None;
+        }
+        // Unknown to TMDB: nothing to change.
+        let Some(id) = self.resolve_id(store, tmdb, item).await? else {
+            return Some(Localized::default());
+        };
+        // Another batch may have fetched it meanwhile.
+        if let Some(answer) = cached_answer(&store.lock().unwrap(), locale, &item.kind, id) {
+            return Some(answer);
+        }
+        let answer = self.tally(tmdb.localize(&item.kind, id, lang).await)?;
+        if let (Some(key), Ok(json)) = (
+            answer_key(locale, &item.kind, id),
+            serde_json::to_string(&answer),
+        ) {
+            put(store, &key, &json);
+        }
+        Some(answer)
+    }
+
+    /// A title's trailers from TMDB: in `locale`'s language (dubbed or subtitled) and in
+    /// English. Asked once per title page (kept a week). `None` when TMDB can't be asked (no
+    /// token, offline, resting): the page keeps the add-on's own trailers.
+    pub async fn trailers(
+        &self,
+        store: &Mutex<Store>,
+        item: &TitleRef,
+        locale: &str,
+    ) -> Option<Trailers> {
+        let tmdb = self.tmdb.as_ref()?;
+        if tmdb::media(&item.kind).is_none() {
+            return Some(Trailers::default());
+        }
+        let _turn = self.gate.acquire().await;
+        if !self.allows() {
+            return None;
+        }
+        let Some(id) = self.resolve_id(store, tmdb, item).await? else {
+            return Some(Trailers::default());
+        };
+        let Some(key) = trailers_key(locale, &item.kind, id) else {
+            return Some(Trailers::default());
+        };
+        let cached = store.lock().unwrap().cache_get(&key).ok().flatten();
+        if let Some((json, age)) = cached
+            && age <= TRAILERS_MAX_AGE
+            && let Ok(found) = serde_json::from_str(&json)
+        {
+            return Some(found);
+        }
+        let lang = Lang::from_locale(locale);
+        let found = self.tally(tmdb.trailers(&item.kind, id, lang.as_ref()).await)?;
+        if let Ok(json) = serde_json::to_string(&found) {
+            put(store, &key, &json);
+        }
+        Some(found)
+    }
+
+    /// `name`'s page as credited on `title`, in `locale` (the biography; titles are localized
+    /// card by card), as `profile` may see it (a kids profile keeps only the titles rated for
+    /// children). `None` when TMDB can't be asked now or doesn't know the person.
+    pub async fn person(
+        &self,
+        store: &Mutex<Store>,
+        profile: i64,
+        name: &str,
+        title: &TitleRef,
+        locale: &str,
+    ) -> Option<Person> {
+        let tmdb = self.tmdb.as_ref()?;
+        let lang = Lang::from_locale(locale);
+        let id = self.person_id(store, tmdb, name, title).await?;
+        let tag = if lang.is_some() { locale } else { "en" };
+        let key = format!("person|{id}|{tag}");
+        let cached = store.lock().unwrap().cache_get(&key).ok().flatten();
+        if let Some((json, age)) = cached
+            && age <= PERSON_MAX_AGE
+            && let Ok(found) = serde_json::from_str(&json)
+        {
+            return Some(self.person_for(store, profile, found).await);
+        }
+        let details = {
+            let _turn = self.gate.acquire().await;
+            if !self.allows() {
+                return None;
+            }
+            self.tally(tmdb.person(id).await)
+        }?;
+        let (mut person, candidates) = tmdb::pick_person(&details, lang.as_ref());
+        let looked_up: Vec<Option<Option<PersonCredit>>> = futures::stream::iter(candidates)
+            .map(|c| self.with_imdb(store, tmdb, c))
+            .buffered(PARALLEL)
+            .collect()
+            .await;
+        // A lookup that couldn't be made leaves that title out for now: the page isn't kept,
+        // so the next visit asks again.
+        let complete = looked_up.iter().all(Option::is_some);
+        person.credits = looked_up.into_iter().flatten().flatten().collect();
+        if complete && let Ok(json) = serde_json::to_string(&person) {
+            put(store, &key, &json);
+        }
+        Some(self.person_for(store, profile, person).await)
+    }
+
+    /// The page as `profile` may see it. The cache keeps the whole page, so the filter follows
+    /// whoever is watching.
+    async fn person_for(&self, store: &Mutex<Store>, profile: i64, mut person: Person) -> Person {
+        person.credits = self
+            .kids_keep(store, profile, std::mem::take(&mut person.credits), |c| {
+                TitleRef {
+                    kind: c.kind.clone(),
+                    id: c.id.clone(),
+                    tmdb_id: Some(c.tmdb_id.to_string()),
+                }
+            })
+            .await;
+        person
+    }
+
+    /// TMDB's id for `name`: on the title's credits (its cast, then its crew), else the best
+    /// known person with exactly that name. Remembered per title and name (0: nobody found).
+    async fn person_id(
+        &self,
+        store: &Mutex<Store>,
+        tmdb: &Tmdb,
+        name: &str,
+        title: &TitleRef,
+    ) -> Option<u64> {
+        let folded = tmdb::same_name_key(name);
+        if folded.is_empty() {
+            return None;
+        }
+        let key = format!("personid|{}|{}|{folded}", title.kind, title.id);
+        let cached = store.lock().unwrap().cache_get(&key).ok().flatten();
+        if let Some((value, age)) = cached
+            && let Ok(id) = value.parse::<u64>()
+            && (id != 0 && age <= NAME_MAX_AGE || age <= UNKNOWN_MAX_AGE)
+        {
+            return (id != 0).then_some(id);
+        }
+        let _turn = self.gate.acquire().await;
+        if !self.allows() {
+            return None;
+        }
+        let on_title = match self.resolve_id(store, tmdb, title).await? {
+            Some(tid) => {
+                tmdb::find_person(&self.tally(tmdb.credits(&title.kind, tid).await)?, name)
+            }
+            None => None,
+        };
+        let found = match on_title {
+            Some(id) => Some(id),
+            None => self.tally(tmdb.search_person(name).await)?,
+        };
+        put(store, &key, &found.unwrap_or(0).to_string());
+        found
+    }
+
+    /// The candidate with its IMDb id: `Some(None)` when TMDB has none (left out of the page),
+    /// `None` when TMDB couldn't be asked. Ids are kept (they never change); "none" for a while.
+    async fn with_imdb(
+        &self,
+        store: &Mutex<Store>,
+        tmdb: &Tmdb,
+        c: CreditCandidate,
+    ) -> Option<Option<PersonCredit>> {
+        let key = format!("imdbid|{}|{}", c.media, c.tmdb_id);
+        let cached = store.lock().unwrap().cache_get(&key).ok().flatten();
+        let known = match cached {
+            Some((v, _)) if !v.is_empty() => Some(Some(v)),
+            Some((_, age)) if age <= UNKNOWN_MAX_AGE => Some(None),
+            _ => None,
+        };
+        let imdb = match known {
+            Some(id) => id,
+            None => {
+                let _turn = self.gate.acquire().await;
+                if !self.allows() {
+                    return None;
+                }
+                let found = self.tally(tmdb.imdb_of(c.media, c.tmdb_id).await)?;
+                let store = store.lock().unwrap();
+                let _ = store.cache_put(&key, found.as_deref().unwrap_or(""));
+                // The localized titles find this card's TMDB id without asking again.
+                if let Some(imdb) = &found {
+                    let kind = if c.media == "tv" { "series" } else { "movie" };
+                    let _ =
+                        store.cache_put(&format!("tmdbid|{kind}|{imdb}"), &c.tmdb_id.to_string());
+                }
+                found
+            }
+        };
+        Some(imdb.map(|id| c.with_imdb(id)))
+    }
+
+    /// See [`KidsStatus`], for `profile`.
+    pub fn kids_status(&self, store: &Mutex<Store>, profile: i64) -> KidsStatus {
+        let (kids, ui) = {
+            let st = store.lock().unwrap();
+            let kids = st.is_kids(profile).unwrap_or(false);
+            (kids, st.setting(keys::UI).ok().flatten())
+        };
+        if !kids {
+            return KidsStatus {
+                kids: false,
+                blocked: None,
+            };
+        }
+        let blocked = if self.tmdb.is_none() {
+            Some("no_tmdb")
+        } else if !kids::tmdb_switch_on(ui.as_deref()) {
+            Some("off")
+        } else if !self.allows() {
+            Some("resting")
+        } else {
+            None
+        };
+        KidsStatus {
+            kids: true,
+            blocked,
+        }
+    }
+
+    /// For a kids profile, which of `items` it may see (in order); `None` for anyone else.
+    /// Unknown ratings, titles TMDB doesn't know and answers past the deadline are hidden.
+    pub async fn kids_allowed(
+        &self,
+        store: &Mutex<Store>,
+        profile: i64,
+        items: &[TitleRef],
+    ) -> Option<Vec<bool>> {
+        let status = self.kids_status(store, profile);
+        if !status.kids {
+            return None;
+        }
+        let mut allowed = vec![false; items.len()];
+        let (Some(tmdb), None) = (self.tmdb.as_ref(), status.blocked) else {
+            return Some(allowed);
+        };
+        let country = {
+            let st = store.lock().unwrap();
+            let language = st.setting(keys::LANGUAGE).ok().flatten();
+            kids::country_for(language.as_deref().unwrap_or("en"))
+        };
+        let items: Vec<TitleRef> = items
+            .iter()
+            .map(|i| TitleRef {
+                id: kids::title_of(&i.id).to_owned(),
+                ..i.clone()
+            })
+            .collect();
+        let mut missing = Vec::new();
+        {
+            let st = store.lock().unwrap();
+            for (i, item) in items.iter().enumerate() {
+                match known_id(&st, item) {
+                    Some(None) => {}
+                    Some(Some(id)) => match cached_ratings(&st, &item.kind, id) {
+                        Some(r) => allowed[i] = kids::for_children(&r, &country),
+                        None => missing.push(i),
+                    },
+                    None => missing.push(i),
+                }
+            }
+        }
+        if missing.is_empty() {
+            return Some(allowed);
+        }
+        let found = Mutex::new(Vec::new());
+        let work = futures::stream::iter(missing)
+            .map(|i| {
+                let (item, found) = (&items[i], &found);
+                async move {
+                    if let Some(r) = self.ratings_of(store, tmdb, item).await {
+                        found.lock().unwrap().push((i, r));
+                    }
+                }
+            })
+            .buffer_unordered(PARALLEL)
+            .collect::<Vec<()>>();
+        let _ = rt::timeout(KIDS_DEADLINE, work).await;
+        for (i, r) in found.into_inner().unwrap() {
+            allowed[i] = kids::for_children(&r, &country);
+        }
+        Some(allowed)
+    }
+
+    /// The ratings of one title, cached or asked (`None`: TMDB couldn't be asked). A title TMDB
+    /// doesn't know has none.
+    async fn ratings_of(
+        &self,
+        store: &Mutex<Store>,
+        tmdb: &Tmdb,
+        item: &TitleRef,
+    ) -> Option<Ratings> {
+        let _turn = self.gate.acquire().await;
+        if !self.allows() {
+            return None;
+        }
+        let Some(id) = self.resolve_id(store, tmdb, item).await? else {
+            return Some(Ratings::default());
+        };
+        if let Some(r) = cached_ratings(&store.lock().unwrap(), &item.kind, id) {
+            return Some(r);
+        }
+        let ratings = self.tally(tmdb.ratings(&item.kind, id).await)?;
+        if let (Some(key), Ok(json)) =
+            (ratings_key(&item.kind, id), serde_json::to_string(&ratings))
+        {
+            put(store, &key, &json);
+        }
+        Some(ratings)
+    }
+
+    /// Refuses `kind`/`id` for a kids profile that may not see it (`kids_blocked`): a title
+    /// page opened directly, a source asked for from Continue watching.
+    pub async fn check_kids_title(
+        &self,
+        store: &Mutex<Store>,
+        profile: i64,
+        kind: &str,
+        id: &str,
+    ) -> Result<(), &'static str> {
+        let item = TitleRef::new(kind, id, None);
+        match self
+            .kids_allowed(store, profile, std::slice::from_ref(&item))
+            .await
+        {
+            Some(allowed) if !allowed[0] => Err("kids_blocked"),
+            _ => Ok(()),
+        }
+    }
+
+    /// Keeps the entries of `list` a kids profile may see (all of them for anyone else).
+    pub async fn kids_keep<T>(
+        &self,
+        store: &Mutex<Store>,
+        profile: i64,
+        list: Vec<T>,
+        title: impl Fn(&T) -> TitleRef,
+    ) -> Vec<T> {
+        let refs: Vec<TitleRef> = list.iter().map(&title).collect();
+        match self.kids_allowed(store, profile, &refs).await {
+            None => list,
+            Some(allowed) => list
+                .into_iter()
+                .zip(allowed)
+                .filter_map(|(x, ok)| ok.then_some(x))
+                .collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

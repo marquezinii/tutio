@@ -1,34 +1,17 @@
-//! Titles, synopses, posters and logos in the app's language (TMDB), for what is on screen.
-//!
-//! The UI asks in batches for the cards it shows and lays the answers over the add-on's data
-//! when drawing: what is stored and synced (library, progress, seen marks) keeps the add-on's
-//! own names, so another device in another language never gets these.
-//!
-//! Answers are cached by TMDB's own id (`tmdb|pt-BR|movie|771`), never by the add-on's: an
-//! add-on that sends a wrong TMDB id for an IMDb id only mislabels its own card, it can't
-//! change what another add-on's card for that IMDb id shows.
+//! Titles, synopses, posters, logos and trailers in the app's language (TMDB), for what is on
+//! screen. The rules, the gate and the cache are `tutio_core::tmdb_service`'s.
 
-use std::time::Instant;
-
-use futures::StreamExt;
-use tutio_core::Store;
-use tutio_core::tmdb::{self, Lang, Localized, Tmdb, Trailers};
+use tutio_core::tmdb::{Localized, Trailers};
 
 use super::CmdResult;
-use crate::state::{AppState, Shared};
-use crate::tmdb_gate::{PARALLEL, known_id, resolve_id, tally};
+use crate::state::Shared;
 
-/// Answers are kept a month (the cache's own limit): official titles and art rarely change.
-const MAX_AGE: i64 = 30 * 24 * 3600;
-/// Trailers are kept a week: new ones (a dubbed one, the final trailer) arrive around a premiere.
-const TRAILERS_MAX_AGE: i64 = 7 * 24 * 3600;
-
-pub use crate::tmdb_gate::TitleRef as LocalizeItem;
+pub use tutio_core::tmdb_service::TitleRef as LocalizeItem;
 
 /// The build has a TMDB token: Settings offers the switch only then.
 #[tauri::command]
 pub fn localize_available(state: Shared<'_>) -> bool {
-    state.tmdb.is_some()
+    state.tmdb.available()
 }
 
 /// One answer per item, in order: what changes in `locale` (all fields empty when nothing
@@ -40,272 +23,16 @@ pub async fn localize(
     items: Vec<LocalizeItem>,
     locale: String,
 ) -> CmdResult<Vec<Option<Localized>>> {
-    let (Some(tmdb), Some(lang)) = (state.tmdb.clone(), Lang::from_locale(&locale)) else {
-        return Ok(items.iter().map(|_| None).collect());
-    };
-    let mut answers: Vec<Option<Localized>> = vec![None; items.len()];
-    let mut missing = Vec::new();
-    {
-        let store = state.store.lock().unwrap();
-        for (i, item) in items.iter().enumerate() {
-            match known_id(&store, item) {
-                // Not a movie or series, or TMDB doesn't know it: nothing changes.
-                Some(None) => answers[i] = Some(Localized::default()),
-                Some(Some(id)) => match cached_answer(&store, &locale, &item.kind, id) {
-                    Some(answer) => answers[i] = Some(answer),
-                    None => missing.push(i),
-                },
-                None => missing.push(i),
-            }
-        }
-    }
-    if missing.is_empty() {
-        return Ok(answers);
-    }
-    let state = &*state;
-    let fetched: Vec<(usize, Option<Localized>)> = futures::stream::iter(missing)
-        .map(|i| {
-            let (tmdb, lang, locale, item) = (&tmdb, &lang, &locale, &items[i]);
-            async move {
-                let _turn = state.tmdb_gate.acquire().await.ok()?;
-                Some((i, ask(state, tmdb, lang, locale, item).await))
-            }
-        })
-        .buffer_unordered(PARALLEL)
-        .filter_map(|x| async move { x })
-        .collect()
-        .await;
-    for (i, answer) in fetched {
-        answers[i] = answer;
-    }
-    Ok(answers)
+    Ok(state.tmdb.localize(&state.store, &items, &locale).await)
 }
 
-fn answer_key(locale: &str, kind: &str, id: u64) -> Option<String> {
-    Some(format!("tmdb|{locale}|{}|{id}", tmdb::media(kind)?))
-}
-
-fn cached_answer(store: &Store, locale: &str, kind: &str, id: u64) -> Option<Localized> {
-    let (json, age) = store.cache_get(&answer_key(locale, kind, id)?).ok()??;
-    (age <= MAX_AGE).then(|| serde_json::from_str(&json).ok())?
-}
-
-async fn ask(
-    state: &AppState,
-    tmdb: &Tmdb,
-    lang: &Lang,
-    locale: &str,
-    item: &LocalizeItem,
-) -> Option<Localized> {
-    if !state.tmdb_breaker.lock().unwrap().allows(Instant::now()) {
-        return None;
-    }
-    let id = resolve_id(state, tmdb, item).await?;
-    // Unknown to TMDB: nothing to change.
-    let Some(id) = id else {
-        return Some(Localized::default());
-    };
-    // Another batch may have fetched it meanwhile.
-    if let Some(answer) = cached_answer(&state.store.lock().unwrap(), locale, &item.kind, id) {
-        return Some(answer);
-    }
-    let answer = tally(state, tmdb.localize(&item.kind, id, lang).await)?;
-    if let (Some(key), Ok(json)) = (
-        answer_key(locale, &item.kind, id),
-        serde_json::to_string(&answer),
-    ) {
-        let _ = state.store.lock().unwrap().cache_put(&key, &json);
-    }
-    Some(answer)
-}
-
-fn trailers_key(locale: &str, kind: &str, id: u64) -> Option<String> {
-    Some(format!("trailers|{locale}|{}|{id}", tmdb::media(kind)?))
-}
-
-/// A title's trailers from TMDB: in `locale`'s language (dubbed or subtitled) and in English.
-/// Asked once per title page (kept a week). The interface asks only with "Titles and posters
-/// in your language" on (R-SET-2): this command doesn't read the setting itself. `None` when
-/// TMDB can't be asked (no token, offline, resting): the page keeps the add-on's own trailers.
+/// A title's trailers in `locale`'s language and in English (R-SET-2: the interface asks only
+/// with "Titles and posters in your language" on). `None` when TMDB can't be asked.
 #[tauri::command]
 pub async fn trailers(
     state: Shared<'_>,
     item: LocalizeItem,
     locale: String,
 ) -> CmdResult<Option<Trailers>> {
-    let Some(tmdb) = state.tmdb.clone() else {
-        return Ok(None);
-    };
-    if tmdb::media(&item.kind).is_none() {
-        return Ok(Some(Trailers::default()));
-    }
-    let state = &*state;
-    let _turn = state.tmdb_gate.acquire().await.ok();
-    if !state.tmdb_breaker.lock().unwrap().allows(Instant::now()) {
-        return Ok(None);
-    }
-    let Some(id) = resolve_id(state, &tmdb, &item).await else {
-        return Ok(None);
-    };
-    let Some(id) = id else {
-        return Ok(Some(Trailers::default()));
-    };
-    let Some(key) = trailers_key(&locale, &item.kind, id) else {
-        return Ok(Some(Trailers::default()));
-    };
-    let cached = state.store.lock().unwrap().cache_get(&key).ok().flatten();
-    if let Some((json, age)) = cached
-        && age <= TRAILERS_MAX_AGE
-        && let Ok(found) = serde_json::from_str(&json)
-    {
-        return Ok(Some(found));
-    }
-    let lang = Lang::from_locale(&locale);
-    let Some(found) = tally(state, tmdb.trailers(&item.kind, id, lang.as_ref()).await) else {
-        return Ok(None);
-    };
-    if let Ok(json) = serde_json::to_string(&found) {
-        let _ = state.store.lock().unwrap().cache_put(&key, &json);
-    }
-    Ok(Some(found))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tmdb_gate::{GIVE_UP_AFTER, UNKNOWN_MAX_AGE, id_from_cache, id_key};
-
-    fn item(kind: &str, id: &str, tmdb_id: Option<&str>) -> LocalizeItem {
-        LocalizeItem {
-            kind: kind.into(),
-            id: id.into(),
-            tmdb_id: tmdb_id.map(Into::into),
-        }
-    }
-
-    /// Where TMDB's id comes from without asking the network, in order: what the add-on
-    /// sent, a `tmdb:` id, then an earlier lookup (`0` = TMDB doesn't know the title).
-    #[test]
-    fn the_tmdb_id_is_found_without_the_network_when_possible() {
-        let s = Store::open_in_memory().unwrap();
-        // Not a movie or a series: nothing to look up.
-        assert_eq!(known_id(&s, &item("channel", "tt1", Some("5"))), Some(None));
-        assert_eq!(
-            known_id(&s, &item("movie", "tt1", Some(" 603 "))),
-            Some(Some(603))
-        );
-        assert_eq!(
-            known_id(&s, &item("series", "tt1", Some("1399"))),
-            Some(Some(1399))
-        );
-        // Stremio's `tv` is live channels.
-        assert_eq!(known_id(&s, &item("tv", "tt1", Some("1399"))), Some(None));
-        // An id the add-on sent that isn't a number is ignored.
-        assert_eq!(known_id(&s, &item("movie", "tt1", Some("abc"))), None);
-        assert_eq!(
-            known_id(&s, &item("series", "tmdb:1399:1:2", None)),
-            Some(Some(1399))
-        );
-        assert_eq!(known_id(&s, &item("movie", "tmdb:oops", None)), Some(None));
-        // Never looked up: needs the network.
-        assert_eq!(known_id(&s, &item("movie", "tt2", None)), None);
-        s.cache_put("tmdbid|movie|tt2", "550").unwrap();
-        assert_eq!(known_id(&s, &item("movie", "tt2", None)), Some(Some(550)));
-        s.cache_put("tmdbid|movie|tt3", "0").unwrap();
-        assert_eq!(known_id(&s, &item("movie", "tt3", None)), Some(None));
-        s.cache_put("tmdbid|movie|tt4", "junk").unwrap();
-        assert_eq!(
-            known_id(&s, &item("movie", "tt4", None)),
-            None,
-            "asked again"
-        );
-        // The lookup is remembered per type: the same id as a series is another title.
-        assert_eq!(known_id(&s, &item("series", "tt2", None)), None);
-    }
-
-    /// Answers are cached by TMDB's own id and the language, never by the add-on's id.
-    #[test]
-    fn answers_are_keyed_by_tmdb_id_and_language() {
-        assert_eq!(
-            answer_key("pt-BR", "movie", 603).as_deref(),
-            Some("tmdb|pt-BR|movie|603")
-        );
-        assert_eq!(
-            answer_key("de", "series", 1399).as_deref(),
-            Some("tmdb|de|tv|1399")
-        );
-        assert_eq!(answer_key("de", "tv", 1399), None, "live channels");
-        assert_eq!(answer_key("de", "channel", 1), None);
-        assert_eq!(id_key(&item("movie", "tt1", None)), "tmdbid|movie|tt1");
-
-        let s = Store::open_in_memory().unwrap();
-        assert_eq!(cached_answer(&s, "pt-BR", "movie", 603), None);
-        s.cache_put("tmdb|pt-BR|movie|603", "not json").unwrap();
-        assert_eq!(
-            cached_answer(&s, "pt-BR", "movie", 603),
-            None,
-            "unreadable: ask again"
-        );
-        let answer = Localized::default();
-        s.cache_put(
-            "tmdb|pt-BR|movie|603",
-            &serde_json::to_string(&answer).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(cached_answer(&s, "pt-BR", "movie", 603), Some(answer));
-        assert_eq!(cached_answer(&s, "es", "movie", 603), None, "per language");
-    }
-
-    /// Only the service failing counts towards giving up (network, refused token, server
-    /// errors); an id TMDB doesn't have (404, 422) is that title's answer, and a success
-    /// starts the count again.
-    #[test]
-    fn only_service_failures_count_towards_giving_up() {
-        use tutio_core::Error;
-        let state = AppState::for_tests(Store::open_in_memory().unwrap());
-        let count = || state.tmdb_breaker.lock().unwrap().failures;
-        let down = || Error::Status("https://api.themoviedb.org/3/x".into(), 503);
-        assert_eq!(tally::<u32>(&state, Err(down())), None);
-        assert_eq!(
-            tally::<u32>(&state, Err(Error::Invalid("offline".into()))),
-            None
-        );
-        assert_eq!(count(), 2);
-        for missing in [404, 422] {
-            let e = Error::Status("https://api.themoviedb.org/3/x".into(), missing);
-            assert_eq!(tally::<u32>(&state, Err(e)), Some(0), "{missing}");
-        }
-        assert_eq!(count(), 2, "a missing title isn't the service failing");
-        assert_eq!(tally(&state, Ok(7u32)), Some(7));
-        assert_eq!(count(), 0);
-        for _ in 0..GIVE_UP_AFTER {
-            tally::<u32>(&state, Err(down()));
-        }
-        assert!(!state.tmdb_breaker.lock().unwrap().allows(Instant::now()));
-    }
-
-    /// An add-on sending `moviedb_id: 0` hasn't told us anything: the IMDb id is looked up as
-    /// if it had sent nothing, instead of every such title sharing id 0's empty answer.
-    #[test]
-    fn a_tmdb_id_of_zero_is_no_id() {
-        let s = Store::open_in_memory().unwrap();
-        assert_eq!(known_id(&s, &item("movie", "tt1", Some("0"))), None);
-        assert_eq!(known_id(&s, &item("movie", "tt1", Some(" 0 "))), None);
-        assert_eq!(known_id(&s, &item("series", "tmdb:0", None)), Some(None));
-    }
-
-    /// "TMDB doesn't know this IMDb id" is remembered a while, not for the cache's month: new
-    /// releases get their IMDb link on TMDB days after they show up in the catalogs.
-    #[test]
-    fn a_title_tmdb_did_not_know_is_looked_up_again_later() {
-        assert_eq!(
-            id_from_cache("550", MAX_AGE),
-            Some(Some(550)),
-            "ids never change"
-        );
-        assert_eq!(id_from_cache("0", 60), Some(None));
-        assert_eq!(id_from_cache("0", UNKNOWN_MAX_AGE), Some(None));
-        assert_eq!(id_from_cache("0", UNKNOWN_MAX_AGE + 1), None, "asked again");
-        assert_eq!(id_from_cache("junk", 0), None);
-    }
+    Ok(state.tmdb.trailers(&state.store, &item, &locale).await)
 }
