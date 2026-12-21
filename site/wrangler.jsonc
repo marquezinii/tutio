@@ -28,7 +28,7 @@
   ],
   // Trakt's public client id, for the token exchange (worker.js traktToken); the secret is a
   // Worker secret: `pnpm wrangler secret put TRAKT_CLIENT_SECRET`. Empty: the endpoint says 503.
-  "vars": { "TRAKT_CLIENT_ID": "" },
+  "vars": { "TRAKT_CLIENT_ID": "ohjl9_0rStFfE6kOhq3zkYQhKNXvkL0RLLjtrzI1PXc" },
   "workers_dev": false,
   "preview_urls": false
 }

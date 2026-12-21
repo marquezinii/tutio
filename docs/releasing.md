@@ -33,8 +33,13 @@
   Rich Presence › Art Assets with the key `tutio`, and add its Application ID as the repository
   secret `TUTIO_DISCORD_APP_ID` (release.yml's Windows build reads it). The ID is public; no
   client secret is needed. To try a build locally: `TUTIO_DISCORD_APP_ID=<id> pnpm dev`.
-- **Trakt and SIMKL need their apps** (until then no build offers Settings › Connected
-  services; the code is tested against fake servers only). In order:
+- **Trakt and SIMKL: what is left.** Done 2026-12-21: both apps exist (Trakt as Development),
+  their client ids are the repository secrets and `TRAKT_CLIENT_ID` is in `site/wrangler.jsonc`;
+  both ids were checked against the real APIs (each hands out a device code), and the site was
+  deployed (`tutio-site 240b5b83`). Left: the maintainer runs `pnpm wrangler secret put
+  TRAKT_CLIENT_SECRET` in `site/` (until then `POST /api/trakt/token` answers 503 and Trakt
+  can't finish connecting), then the curl check in step 3; and Trakt's Production app before
+  the first public release (step 1). The original steps, for a new app or a rotation:
   1. Trakt: create an API app at trakt.tv › Settings › Your API Apps, named "Tutio", redirect
      URI `urn:ietf:wg:oauth:2.0:oob`, allowed origin `https://app.tutio.online` (the browser
      version). Add its **Client ID** as the repository secret `TUTIO_TRAKT_CLIENT_ID` and as
