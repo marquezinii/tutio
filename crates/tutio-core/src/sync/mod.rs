@@ -19,7 +19,8 @@ mod wire;
 
 pub use auth::SignUp;
 pub use device::{
-    Cycle, Joining, cloud_config, custom_server, joining, run_cycle, save_session, saved_session,
+    Cycle, Joining, SyncStatus, cloud_config, custom_server, joining, run_cycle, save_session,
+    saved_session,
 };
 pub use wire::{
     ACCOUNT_PREFIX, AddonChanges, AddonRow, Cloud, LibraryRow, ListItemRow, ListRow, Outbox,

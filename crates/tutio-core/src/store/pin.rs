@@ -223,6 +223,163 @@ impl std::fmt::Display for PinRefusal {
     }
 }
 
+/// Use profile `id` while `active` is in use. One with a PIN asks it every time it is chosen,
+/// even when it is the one already in use ("Who's watching?" at launch); leaving a kids profile
+/// asks the main profile's (`Store::pin_guard`). The pause after wrong PINs is
+/// [`PinTries::unlock`]'s, and the wrong PINs are kept in the store, so reopening the app
+/// doesn't end a pause. On success `id` is saved as the active profile; the app keeps its own
+/// copy. `turn` is held while a PIN is checked, so two tries at once can't both count from the
+/// same record. The error is the code the interface shows (`pin_required`, `pin_wrong`,
+/// `pin_wait:<s>`).
+pub fn switch_profile(
+    store: &std::sync::Mutex<Store>,
+    turn: &std::sync::Mutex<()>,
+    active: i64,
+    id: i64,
+    pin: Option<&str>,
+) -> std::result::Result<(), String> {
+    let _turn = turn.lock().unwrap();
+    let (guard, stored, mut tries) = {
+        let store = store.lock().unwrap();
+        if !store
+            .profiles()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .any(|p| p.id == id)
+        {
+            return Err("profile not found".into());
+        }
+        // Whose PIN: the profile's own, or the main profile's when leaving a kids profile.
+        match store.pin_guard(active, id).map_err(|e| e.to_string())? {
+            Some(g) => (
+                g,
+                store.profile_pin(g).map_err(|e| e.to_string())?,
+                store.pin_tries(g).map_err(|e| e.to_string())?,
+            ),
+            None => (id, None, PinTries::default()),
+        }
+    };
+    // Checked without the store: the hash takes a moment, and the app keeps using the store.
+    let unlocked = tries.unlock_now(stored.as_deref(), pin);
+    let store = store.lock().unwrap();
+    if stored.is_some() {
+        store
+            .set_pin_tries(guard, &tries)
+            .map_err(|e| e.to_string())?;
+    }
+    unlocked.map_err(|r| r.to_string())?;
+    store
+        .set_setting(keys::ACTIVE_PROFILE, &id.to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use std::sync::Mutex;
+
+    use super::switch_profile;
+    use crate::Store;
+    use crate::store::hash_pin;
+
+    fn switch(
+        store: &Mutex<Store>,
+        active: &mut i64,
+        id: i64,
+        pin: Option<&str>,
+    ) -> Result<(), String> {
+        switch_profile(store, &Mutex::new(()), *active, id, pin)?;
+        *active = id;
+        Ok(())
+    }
+
+    #[test]
+    fn a_locked_profile_is_chosen_only_with_its_pin() {
+        let st = Store::open_in_memory().unwrap();
+        let mut active = st.profiles().unwrap()[0].id;
+        let main = active;
+        let kid = st.create_profile("Kid", "#fff", None).unwrap().id;
+        st.set_account_pin(main, Some(&hash_pin("1234", &[9; 16], 1_000)))
+            .unwrap();
+        let store = Mutex::new(st);
+        switch(&store, &mut active, kid, None).unwrap();
+        assert_eq!(
+            switch(&store, &mut active, main, None),
+            Err("pin_required".into())
+        );
+        assert_eq!(
+            switch(&store, &mut active, main, Some("0000")),
+            Err("pin_wrong".into())
+        );
+        assert_eq!(active, kid, "still the kid's");
+        switch(&store, &mut active, main, Some("1234")).unwrap();
+        assert_eq!(active, main);
+        assert_eq!(
+            switch(&store, &mut active, main, None),
+            Err("pin_required".into()),
+            "asked again even when it is the one in use"
+        );
+        for _ in 1..crate::store::PIN_TRIES {
+            assert_eq!(
+                switch(&store, &mut active, main, Some("0000")),
+                Err("pin_wrong".into())
+            );
+        }
+        assert_eq!(
+            switch(&store, &mut active, main, Some("0000")),
+            Err("pin_wait:30".into())
+        );
+        assert!(
+            switch(&store, &mut active, main, Some("1234"))
+                .unwrap_err()
+                .starts_with("pin_wait:"),
+            "five wrong ones in a row: a pause, the right PIN included"
+        );
+        assert!(
+            store.lock().unwrap().pin_tries(main).unwrap().until > 0,
+            "kept in the store, for the next launch"
+        );
+    }
+
+    /// Leaving a kids profile for an open one takes the main profile's PIN (R-PROF-10).
+    #[test]
+    fn leaving_a_kids_profile_takes_the_main_profiles_pin() {
+        let st = Store::open_in_memory().unwrap();
+        let mut active = st.profiles().unwrap()[0].id;
+        let main = active;
+        let kid = st.create_profile("Kid", "#fff", None).unwrap().id;
+        let open = st.create_profile("Open", "#fff", None).unwrap().id;
+        st.set_account_kids(kid, true).unwrap();
+        st.set_account_pin(main, Some(&hash_pin("1234", &[9; 16], 1_000)))
+            .unwrap();
+        let store = Mutex::new(st);
+        switch(&store, &mut active, kid, None).unwrap();
+        assert_eq!(
+            switch(&store, &mut active, open, None),
+            Err("pin_required".into())
+        );
+        assert_eq!(
+            switch(&store, &mut active, open, Some("0000")),
+            Err("pin_wrong".into())
+        );
+        assert_eq!(
+            store.lock().unwrap().pin_tries(main).unwrap().wrong,
+            1,
+            "counted against the PIN that was asked"
+        );
+        switch(&store, &mut active, open, Some("1234")).unwrap();
+        assert_eq!(active, open);
+        assert_eq!(
+            store
+                .lock()
+                .unwrap()
+                .setting(crate::keys::ACTIVE_PROFILE)
+                .unwrap()
+                .as_deref(),
+            Some(open.to_string().as_str())
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

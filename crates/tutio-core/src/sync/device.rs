@@ -110,6 +110,30 @@ pub fn joining(previous_user: Option<&str>, user: &str) -> Joining {
     }
 }
 
+/// The last sync outcome, as Settings shows it.
+#[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncStatus {
+    pub last_sync: Option<i64>,
+    pub error: Option<String>,
+    /// The last error was the server refusing this device's sign-in: signing in again (same
+    /// account) is the fix, and keeps what hasn't been sent yet.
+    pub needs_sign_in: bool,
+}
+
+impl SyncStatus {
+    pub fn failed(&mut self, e: &Error) {
+        self.error = Some(e.to_string());
+        self.needs_sign_in = e.is_auth_failure();
+    }
+
+    pub fn succeeded(&mut self, at: i64) {
+        self.last_sync = Some(at);
+        self.error = None;
+        self.needs_sign_in = false;
+    }
+}
+
 /// What one full cycle did.
 #[derive(Debug, Default)]
 pub struct Cycle {

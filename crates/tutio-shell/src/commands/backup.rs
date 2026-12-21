@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tutio_core::import::{self, ImportPreview, ImportedProfile, MergedPerson};
-use tutio_core::keys;
+use tutio_core::import::{self, ImportPreview, ImportedProfile};
 use tutio_core::store::Backup;
 
 use super::{CmdResult, err};
@@ -27,71 +26,22 @@ pub fn import_origins() -> ImportOrigins {
     ImportOrigins { nuvio }
 }
 
-#[derive(Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportReport {
-    profiles: Vec<MergedPerson>,
-    addons_added: usize,
-    addons_failed: Vec<String>,
-}
+pub use tutio_core::import::ImportReport;
 
-/// Merge imported profiles. With `separate`, each one lands in a Tutio profile of the
-/// same name (created when missing); otherwise everything goes to the active profile.
+/// Merge imported profiles (`tutio_core::import::apply_import`), then reload the add-ons.
 async fn apply_import(
     state: &Shared<'_>,
     imported: Vec<ImportedProfile>,
     separate: bool,
 ) -> anyhow::Result<ImportReport> {
-    let mut report = ImportReport::default();
-    let mut urls = {
-        let store = state.store.lock().unwrap();
-        let (reports, urls) = import::merge_people(&store, state.profile(), &imported, separate)?;
-        report.profiles = reports;
-        urls
-    };
-
-    // A locked family setup keeps its addons; the history still comes in.
-    if state.check_family_lock().is_err() {
-        urls.clear();
-    }
-    let installed: Vec<String> = state
-        .addons
-        .read()
-        .await
-        .iter()
-        .map(|a| a.transport_url.clone())
-        .collect();
-    let wanted: Vec<String> = urls
-        .into_iter()
-        .filter(|u| {
-            let normalized =
-                tutio_core::addon::normalize_transport_url(u).unwrap_or_else(|_| u.clone());
-            !installed.contains(&normalized)
-        })
-        .collect();
-    let fetched = futures::future::join_all(wanted.iter().map(|u| state.client.install(u))).await;
-    for (url, res) in wanted.iter().zip(fetched) {
-        match res {
-            Ok(addon) => {
-                let mut st = state.store.lock().unwrap();
-                st.upsert_addon(&addon)?;
-                // The same add-on under another address (a reconfigured key): the imported one
-                // takes its place, as in Stremio, instead of every list showing it twice.
-                st.retire_older_copies(&addon)?;
-                drop(st);
-                report.addons_added += 1;
-            }
-            Err(e) => {
-                // `InvalidUrl` repeats the address as given, personal key included.
-                let error = match &e {
-                    tutio_core::Error::InvalidUrl(_) => "invalid addon URL".to_owned(),
-                    e => e.to_string(),
-                };
-                tracing::warn!(url = %tutio_core::error::redact(url), %error, "imported addon could not be installed");
-                report.addons_failed.push(import::addon_label(url));
-            }
-        }
-    }
+    let report = import::apply_import(
+        &state.client,
+        &state.store,
+        state.profile(),
+        imported,
+        separate,
+    )
+    .await?;
     state.reload_addons().await?;
     Ok(report)
 }
@@ -222,30 +172,10 @@ pub async fn backup_import(
     json: String,
 ) -> CmdResult<ImportReport> {
     state.check_manage_device()?;
-    let backup = import::read_backup(&json).map_err(err)?;
-    {
-        // Account-wide choices are the main profile's to restore, as when set by hand (the main
-        // profile itself and the family lock never come from a backup).
-        let main = state.is_main_profile();
-        let store = state.store.lock().unwrap();
-        for (k, v) in &backup.settings {
-            if keys::restored_from_backup(k, main) {
-                store.set_setting(k, v).map_err(err)?;
-            }
-        }
-    }
-    // Every add-on, switched-off ones too: they get their switch and order back below.
-    let people = import::backup_people(backup.profiles, &backup.addons);
-    let report = apply_import(&state, people, true).await.map_err(err)?;
-    if state.check_family_lock().is_ok() {
-        state
-            .store
-            .lock()
-            .unwrap()
-            .restore_addon_choices(&backup.addons)
-            .map_err(err)?;
-        state.reload_addons().await.map_err(err)?;
-    }
+    let report = import::restore_backup(&state.client, &state.store, state.profile(), &json)
+        .await
+        .map_err(err)?;
+    state.reload_addons().await.map_err(err)?;
     let _ = app.emit("addons-changed", ());
     Ok(report)
 }

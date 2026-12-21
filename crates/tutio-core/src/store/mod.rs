@@ -29,7 +29,8 @@ pub use model::{
     Profile, ProfileData, Progress, SeenMark,
 };
 pub use pin::{
-    PIN_ITERATIONS, PIN_TRIES, PinRefusal, PinTries, hash_pin, is_pin, is_pin_hash, verify_pin,
+    PIN_ITERATIONS, PIN_TRIES, PinRefusal, PinTries, hash_pin, is_pin, is_pin_hash, switch_profile,
+    verify_pin,
 };
 pub use trackers::{
     IMPORT_HEADROOM, Imported, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount,

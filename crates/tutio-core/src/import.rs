@@ -613,6 +613,102 @@ pub fn addon_label(url: &str) -> String {
         .unwrap_or_else(|| "addon".into())
 }
 
+/// What an import or a restored backup brought: who it merged into, and the add-ons.
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReport {
+    pub profiles: Vec<MergedPerson>,
+    pub addons_added: usize,
+    /// The add-ons that couldn't be installed, by host only ([`addon_label`]).
+    pub addons_failed: Vec<String>,
+}
+
+/// Merge imported profiles into this device while `active` is in use. With `separate`, each one
+/// lands in a Tutio profile of the same name (created when missing); otherwise everything goes
+/// to the active profile. Their add-ons are installed unless the family lock keeps the setup as
+/// it is (the history still comes in); one that is the same add-on under another address (a
+/// reconfigured key) takes the old one's place. The app reloads its add-on list afterwards.
+pub async fn apply_import(
+    client: &crate::AddonClient,
+    store: &std::sync::Mutex<Store>,
+    active: i64,
+    imported: Vec<ImportedProfile>,
+    separate: bool,
+) -> Result<ImportReport> {
+    let mut report = ImportReport::default();
+    let (urls, installed) = {
+        let st = store.lock().unwrap();
+        let (people, mut urls) = merge_people(&st, active, &imported, separate)?;
+        report.profiles = people;
+        // A locked family setup keeps its addons.
+        if !st.may_change_addons(active).unwrap_or(true) {
+            urls.clear();
+        }
+        let installed: Vec<String> = st.addons()?.into_iter().map(|a| a.transport_url).collect();
+        (urls, installed)
+    };
+    let wanted: Vec<String> = urls
+        .into_iter()
+        .filter(|u| {
+            let normalized = crate::addon::normalize_transport_url(u).unwrap_or_else(|_| u.clone());
+            !installed.contains(&normalized)
+        })
+        .collect();
+    let fetched = futures::future::join_all(wanted.iter().map(|u| client.install(u))).await;
+    for (url, res) in wanted.iter().zip(fetched) {
+        match res {
+            Ok(addon) => {
+                let mut st = store.lock().unwrap();
+                st.upsert_addon(&addon)?;
+                // The same add-on under another address: the imported one takes its place, as
+                // in Stremio, instead of every list showing it twice.
+                st.retire_older_copies(&addon)?;
+                report.addons_added += 1;
+            }
+            Err(e) => {
+                // `InvalidUrl` repeats the address as given, personal key included.
+                let error = match &e {
+                    Error::InvalidUrl(_) => "invalid addon URL".to_owned(),
+                    e => e.to_string(),
+                };
+                tracing::warn!(url = %crate::error::redact(url), %error, "imported addon could not be installed");
+                report.addons_failed.push(addon_label(url));
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// Restore a backup file's `json` while `active` is in use (merged, nothing is deleted).
+/// Account-wide choices are the main profile's to restore, as when set by hand (the main profile
+/// itself and the family lock never come from a backup); every add-on comes back, switched-off
+/// ones too, with its switch and place unless the family lock is on. Who may restore at all
+/// (`Store::may_manage_device`) is the app's to ask first.
+pub async fn restore_backup(
+    client: &crate::AddonClient,
+    store: &std::sync::Mutex<Store>,
+    active: i64,
+    json: &str,
+) -> Result<ImportReport> {
+    let backup = read_backup(json)?;
+    {
+        let st = store.lock().unwrap();
+        let main = st.is_main_profile(active).unwrap_or(true);
+        for (k, v) in &backup.settings {
+            if crate::keys::restored_from_backup(k, main) {
+                st.set_setting(k, v)?;
+            }
+        }
+    }
+    let people = backup_people(backup.profiles, &backup.addons);
+    let report = apply_import(client, store, active, people, true).await?;
+    let mut st = store.lock().unwrap();
+    if st.may_change_addons(active).unwrap_or(true) {
+        st.restore_addon_choices(&backup.addons)?;
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
