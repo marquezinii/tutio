@@ -54,6 +54,21 @@ test("the server keeps as many profiles as the core allows", () => {
   assert.equal(server, core, "the server's live-profile cap differs from MAX_PROFILES");
 });
 
+test("the core's sync caps on seen marks and positions are the server's", () => {
+  // An import from Trakt or SIMKL stops short of them (R-TRK-4): a stale copy here would let it
+  // fill the account past what the server takes.
+  for (const [core, table] of [
+    ["MAX_CLOUD_SEEN_MARKS", "watched"],
+    ["MAX_CLOUD_PROGRESS", "progress"],
+  ]) {
+    const mine = one("crates/tutio-core/src/store/mod.rs", new RegExp(`pub const ${core}: usize = (\\d+);`));
+    const server = latest(
+      new RegExp(`create trigger ${table}_cap after insert on public\\.${table}\\s+referencing[^;]*?tutio_row_cap_batch\\((\\d+),`, "g"),
+    );
+    assert.equal(server, mine, `the server's ${table} cap differs from ${core}`);
+  }
+});
+
 test("a profile name fits the server's column", () => {
   const core = one("crates/tutio-core/src/store/household.rs", /pub const MAX_PROFILE_NAME: usize = (\d+);/);
   const server = latest(/name\s+text not null check \(char_length\(name\) between 1 and (\d+)\)/g);

@@ -14,6 +14,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
   import { api, inTauri, listen } from "$lib/api";
+  import type { Playback } from "$lib/commands";
   import { FINISHED, endOf, nextEpisode } from "$lib/episodes";
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
   import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "$lib/player/attempt";
@@ -319,7 +320,7 @@
       resumeAt = time; // a link that died mid-film continues where it stopped
       // Saved now: the next link starts from zero until it plays, so leaving while it
       // connects would keep only the last periodic save (up to 10 s earlier).
-      void saveProgress(true);
+      void saveProgress(true, "paused");
     }
     // A play still connecting (a slow torrent the watchdog gave up on) must not come back:
     // it would play behind the error screen, or be credited after being blamed. A full stop
@@ -405,7 +406,10 @@
   }
 
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
-  function saveProgress(force = false): Promise<void> {
+  // `doing` tells Trakt and SIMKL, when the profile connected them, what the player is
+  // doing (the backend tells them once per change). Nothing plays before the first picture:
+  // a source still connecting is no "watching now".
+  function saveProgress(force = false, doing: Playback = gotPicture && !paused ? "playing" : "paused"): Promise<void> {
     if (!request || duration <= 0 || time <= 0) return Promise.resolve();
     // A "downloading…" clip's few seconds are no place in the title.
     if (isPlaceholder(duration)) return Promise.resolve();
@@ -417,7 +421,7 @@
     // Only a link that actually played is worth resuming with.
     const stream = gotPicture && current ? current.stream : null;
     return api
-      .saveProgress(progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream }))
+      .saveProgress(progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream }), doing)
       .catch(() => {});
   }
 
@@ -534,8 +538,8 @@
             tellDiscord();
             if (paused) {
               showUi = true;
-              saveProgress(true);
-            }
+              saveProgress(true, "paused");
+            } else if (gotPicture) saveProgress(true, "playing");
             break;
           case "paused-for-cache":
             if (status !== "error" && gotPicture && typeof e.value === "boolean") status = e.value ? "buffering" : "playing";
@@ -622,7 +626,7 @@
     // queued even when the player last reported 91% (the credits were cut, say).
     if (duration > 0 && time < duration) time = duration;
     const seq = ++endSeq;
-    await saveProgress(true);
+    await saveProgress(true, "stopped");
     const following = await nextVideo().catch(() => null);
     // Seeking back during the countdown undoes the end: nothing is queued then.
     if (seq !== endSeq) return;
@@ -693,7 +697,7 @@
   /** "Next episode" before the credits: this one keeps its place in the history. */
   async function skipToNext() {
     if (!following || exiting) return;
-    await saveProgress(true);
+    await saveProgress(true, "stopped");
     playNext(following);
   }
 
@@ -705,7 +709,7 @@
   async function pickEpisode(v: Video) {
     menu = null;
     if (!request || exiting || v.id === request.videoId) return;
-    await saveProgress(true);
+    await saveProgress(true, "stopped");
     playNext(v);
   }
 
@@ -833,7 +837,7 @@
     if (exiting) return;
     exiting = true;
     clearTimeout(watchdog);
-    await saveProgress(true);
+    await saveProgress(true, "stopped");
     await api.playerStop().catch(() => {});
     // Left during the credits: the next episode waits in "Continue watching". Not awaited:
     // looking it up can take a moment and Back must not wait for it.
@@ -852,7 +856,7 @@
   async function leaveFor(to: string) {
     exiting = true;
     clearTimeout(watchdog);
-    await saveProgress(true);
+    await saveProgress(true, "stopped");
     await api.playerStop().catch(() => {});
     if (fullscreen) await setFull(false).catch(() => {});
     goto(to, { replaceState: true });
@@ -1028,7 +1032,7 @@
     }
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
-    const unclose = win && !isAndroid ? win.onCloseRequested(async () => saveProgress(true)) : Promise.resolve(() => {});
+    const unclose = win && !isAndroid ? win.onCloseRequested(async () => saveProgress(true, "stopped")) : Promise.resolve(() => {});
     // Android's Back button, like Esc: an open menu closes first, the "up next" card goes away
     // (the film stays), and only then is the player left. While this listens, the app no
     // longer goes back by itself, so it must be removed when the page goes.
@@ -1099,7 +1103,7 @@
     return () => {
       // Left without the back button (mouse back key, Alt+←): still save, stop and restore.
       if (!exiting) {
-        saveProgress(true);
+        saveProgress(true, "stopped");
         queueNext();
         api.playerStop().catch(() => {});
         if (fullscreen) setFull(false).catch(() => {});

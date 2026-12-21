@@ -3,7 +3,7 @@ import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event
 import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { cacheClear, cached } from "./cache";
-import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, RetOf } from "./commands";
+import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, RetOf } from "./commands";
 import type {
   Binge,
   Chapter,
@@ -103,6 +103,13 @@ export const api = {
   saveHomePrefs: (p: HomePrefs) => invoke("setting_set", { key: "home", value: JSON.stringify(p) }),
 
   syncStatus: () => invoke("sync_status"),
+  // Settings › Connected services (Trakt, SIMKL), for the active profile.
+  trackersStatus: () => invoke("trackers_status"),
+  trackerConnect: (service: string) => invoke("tracker_connect", { service }),
+  trackerPoll: (service: string) => invoke("tracker_poll", { service }),
+  trackerCancel: (service: string) => invoke("tracker_cancel", { service }),
+  trackerImport: (service: string) => invoke("tracker_import", { service }),
+  trackerDisconnect: (service: string) => invoke("tracker_disconnect", { service }),
   /** `null`: a code was emailed, finish with syncConfirmSignUp. Older servers sign in at once. */
   syncSignUp: (email: string, password: string) =>
     invoke("sync_sign_up", { email, password, locale: locale() }),
@@ -214,7 +221,7 @@ export const api = {
 
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),
-  saveProgress: (progress: Progress) => invoke("progress_save", { progress }),
+  saveProgress: (progress: Progress, playback: Playback | null = null) => invoke("progress_save", { progress, playback }),
   library: () => invoke("library_list"),
   addToLibrary: (m: MetaPreview) =>
     invoke("library_add", {

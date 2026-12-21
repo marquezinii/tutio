@@ -55,6 +55,13 @@ pub struct AppState {
     /// Held while a PIN is checked, so two tries at once can't both count from the same
     /// record (the record itself is in the store: `tutio_core::store::PinTries`).
     pub pin_turn: Mutex<()>,
+    /// Trakt and SIMKL (each `None` inside when the build has no client id for it).
+    pub trackers: Arc<tutio_core::trackers::Trackers>,
+    /// What the services were last told about the player (`tutio_core::trackers::Scrobbler`).
+    pub scrobbler: Mutex<tutio_core::trackers::Scrobbler>,
+    /// Connections waiting for the person to type their code: the code to poll with, for the
+    /// profile that asked (a profile switch mid-way can't connect the wrong one).
+    pub connecting: Mutex<std::collections::HashMap<(i64, tutio_core::trackers::Service), String>>,
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;
@@ -126,6 +133,32 @@ pub fn tmdb_token() -> Option<String> {
         .filter(|t| !t.trim().is_empty())
 }
 
+/// A tracker's public client id, baked in at build time (`TUTIO_TRAKT_CLIENT_ID`,
+/// `TUTIO_SIMKL_CLIENT_ID`, CI secrets); the same variable at run time wins, to try one on a
+/// development machine. Without it the service doesn't show (the integrations design, §1).
+fn tracker_client_id(runtime: &str, built: Option<&str>) -> Option<String> {
+    std::env::var(runtime)
+        .ok()
+        .or_else(|| built.map(str::to_owned))
+        .filter(|t| !t.trim().is_empty())
+}
+
+/// The services this build can reach.
+pub fn tracker_services(client: &AddonClient) -> tutio_core::trackers::Trackers {
+    use tutio_core::trackers::{Simkl, Trackers, Trakt};
+    let trakt = tracker_client_id(
+        "TUTIO_TRAKT_CLIENT_ID",
+        option_env!("TUTIO_TRAKT_CLIENT_ID"),
+    )
+    .map(|id| Trakt::new(client.clone(), &id));
+    let simkl = tracker_client_id(
+        "TUTIO_SIMKL_CLIENT_ID",
+        option_env!("TUTIO_SIMKL_CLIENT_ID"),
+    )
+    .map(|id| Simkl::new(client.clone(), &id));
+    Trackers::new(trakt, simkl)
+}
+
 /// The official backend is baked in at build time (`TUTIO_SUPABASE_URL` / `_KEY`);
 /// a self-hosted one can be set in Settings and wins over it. A self-hosted address that is
 /// set but incomplete or unsafe leaves sync unavailable: it never falls back to the official
@@ -176,6 +209,7 @@ impl AppState {
             .and_then(|v| serde_json::from_str::<tutio_core::sync::Session>(&v).ok());
 
         let client = AddonClient::default();
+        let trackers = Arc::new(tracker_services(&client));
         let tmdb =
             tmdb_token().and_then(|t| tutio_core::tmdb::Tmdb::new(client.http().clone(), &t));
         let state = Self {
@@ -200,6 +234,9 @@ impl AppState {
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             sources: Default::default(),
             pin_turn: Default::default(),
+            trackers,
+            scrobbler: Default::default(),
+            connecting: Default::default(),
             new_player,
         };
         state.offer_default_addons(app);
@@ -537,6 +574,9 @@ impl AppState {
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
             pin_turn: Default::default(),
+            trackers: Arc::new(tutio_core::trackers::Trackers::new(None, None)),
+            scrobbler: Default::default(),
+            connecting: Default::default(),
             new_player: Box::new(|_| anyhow::bail!("no player in tests")),
         }
     }

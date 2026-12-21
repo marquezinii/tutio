@@ -59,6 +59,8 @@ const settings = new Map<string, string>();
 // `?fresh` in the first address: a real first launch, with only the profile the database seeds
 // (renamed in the person's language by the layout) and no language saved yet.
 const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
+// `?fullhistory`: the connected services' history is longer than the account's sync room (R-TRK-4).
+const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
 let profiles: Profile[] = fresh
   ? [{ id: 1, uid: "a", name: "Principal", color: "#8CA0C8", avatar: null, position: 0 }]
   : [
@@ -76,6 +78,14 @@ let pinPausedUntil = 0;
 const progress = new Map<string, Progress>();
 
 const isKids = () => !!profiles.find((p) => p.id === active)?.kids;
+
+// Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a
+// connection asks for its code to be "typed" by polling twice (the first poll is pending).
+type MockTracker = { user: string | null; needsReconnect: boolean; importedAt: number | null; leftOut: number };
+const trackers = new Map<string, MockTracker>();
+const trackerPolls = new Map<string, number>();
+const trackerKey = (service: string) => `${active}|${service}`;
+const TRACKER_USERS: Record<string, string> = { trakt: "felipe-trakt", simkl: "felipe-simkl" };
 /** The mock's stand-in for TMDB's ratings: a kids profile sees animation and family titles. */
 const forKids = (m: MetaPreview) => !isKids() || (m.genres ?? []).some((g) => g === "Animation" || g === "Family");
 
@@ -391,6 +401,55 @@ const handlers: Handlers = {
   // `=autoblocker`, `=space`, `=incompatible`, `=unverified`, `=retry`: Android's blocked
   // states), to see Settings' update section in the browser. `?mobile&update=notice`: one that
   // has waited for a tap for days, to see the home page's notice.
+  trackers_status: () =>
+    isKids()
+      ? []
+      : (["trakt", "simkl"] as const).map((service) => {
+          const c = trackers.get(trackerKey(service));
+          return {
+            service,
+            connected: !!c,
+            user: c?.user ?? null,
+            needsReconnect: c?.needsReconnect ?? false,
+            importedAt: c?.importedAt ?? null,
+            leftOut: c?.leftOut ?? 0,
+          };
+        }),
+  tracker_connect: ({ service }) => {
+    if (isKids()) throw new Error("kids_profile");
+    trackerPolls.set(trackerKey(service), 0);
+    return {
+      userCode: service === "trakt" ? "5055CC52" : "ABCDE",
+      verificationUrl: service === "trakt" ? "https://trakt.tv/activate" : "https://simkl.com/pin",
+      interval: 1,
+      expiresIn: 600,
+    };
+  },
+  tracker_poll: ({ service }) => {
+    const key = trackerKey(service);
+    const polls = trackerPolls.get(key);
+    if (polls === undefined) return "expired";
+    if (polls < 1) {
+      trackerPolls.set(key, polls + 1);
+      return "pending";
+    }
+    trackerPolls.delete(key);
+    trackers.set(key, { user: TRACKER_USERS[service] ?? null, needsReconnect: false, importedAt: Math.floor(Date.now() / 1000), leftOut: 0 });
+    return "connected";
+  },
+  tracker_cancel: ({ service }) => {
+    trackerPolls.delete(trackerKey(service));
+  },
+  tracker_import: ({ service }) => {
+    const c = trackers.get(trackerKey(service));
+    if (!c) throw new Error("tracker_not_connected");
+    c.importedAt = Math.floor(Date.now() / 1000);
+    c.leftOut = fullHistory ? 4210 : 0;
+    return { watched: 12, progress: 2, leftOut: c.leftOut };
+  },
+  tracker_disconnect: ({ service }) => {
+    trackers.delete(trackerKey(service));
+  },
   update_status: () => mockUpdate(),
   update_check: async () => {
     await wait(1200);

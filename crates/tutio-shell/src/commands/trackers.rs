@@ -1,0 +1,224 @@
+//! Settings › Connected services: Trakt and SIMKL for the active profile (R-TRK-*). The rules
+//! (which titles go, conflicts, the queue, who may connect) are `tutio_core::trackers`'; these
+//! only read arguments, call it and say how it went. No command ever returns a token.
+
+use tauri::{AppHandle, Manager};
+use tutio_core::store::SeenMark;
+use tutio_core::trackers::{Connecting, ImportCounts, Playback, Service};
+
+use super::{CmdResult, err};
+use crate::state::{AppState, Shared};
+
+/// One service as Settings shows it.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackerInfo {
+    /// `trakt` or `simkl`.
+    pub service: String,
+    pub connected: bool,
+    /// "Connected as …".
+    pub user: Option<String>,
+    /// The service refused the connection: "Connect again".
+    pub needs_reconnect: bool,
+    /// When its history last came in (Unix seconds).
+    pub imported_at: Option<i64>,
+    /// Older items that import left on the service to keep the account under its sync caps.
+    pub left_out: i64,
+}
+
+/// The code to show while connecting.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectCode {
+    pub user_code: String,
+    pub verification_url: String,
+    /// Seconds between polls.
+    pub interval: u64,
+    /// Seconds before the code stops working.
+    pub expires_in: u64,
+}
+
+fn service(name: &str) -> CmdResult<Service> {
+    Service::parse(name).ok_or_else(|| "tracker_unknown".into())
+}
+
+/// The services this build can reach, for the active profile. Empty (the section hides) for a
+/// kids profile and for a build with neither client id.
+#[tauri::command]
+pub fn trackers_status(state: Shared<'_>) -> CmdResult<Vec<TrackerInfo>> {
+    let profile = state.profile();
+    let store = state.store.lock().unwrap();
+    if !store.may_connect_services(profile).map_err(err)? {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for s in Service::ALL {
+        if !state.trackers.available(s) {
+            continue;
+        }
+        let account = store.tracker_account(profile, s.as_str()).map_err(err)?;
+        out.push(TrackerInfo {
+            service: s.as_str().into(),
+            connected: account.is_some(),
+            user: account.as_ref().and_then(|a| a.username.clone()),
+            needs_reconnect: account.as_ref().is_some_and(|a| a.needs_reconnect),
+            imported_at: account.as_ref().and_then(|a| a.imported_at),
+            left_out: account.as_ref().map_or(0, |a| a.left_out),
+        });
+    }
+    Ok(out)
+}
+
+/// Start connecting `service`: a code for the person to type on the service's site.
+#[tauri::command]
+pub async fn tracker_connect(state: Shared<'_>, service: String) -> CmdResult<ConnectCode> {
+    let service = self::service(&service)?;
+    let profile = state.profile();
+    if !state
+        .store
+        .lock()
+        .unwrap()
+        .may_connect_services(profile)
+        .map_err(err)?
+    {
+        return Err("kids_profile".into());
+    }
+    let code = state.trackers.device_code(service).await.map_err(err)?;
+    state
+        .connecting
+        .lock()
+        .unwrap()
+        .insert((profile, service), code.device_code.clone());
+    Ok(ConnectCode {
+        user_code: code.user_code,
+        verification_url: code.verification_url,
+        interval: code.interval,
+        expires_in: code.expires_in,
+    })
+}
+
+/// Whether the code was typed yet. Once connected, the service's history comes in (F-13)
+/// in the background.
+#[tauri::command]
+pub async fn tracker_poll(
+    app: AppHandle,
+    state: Shared<'_>,
+    service: String,
+) -> CmdResult<Connecting> {
+    let service = self::service(&service)?;
+    let profile = state.profile();
+    let Some(code) = state
+        .connecting
+        .lock()
+        .unwrap()
+        .get(&(profile, service))
+        .cloned()
+    else {
+        return Ok(Connecting::Expired);
+    };
+    let outcome = state
+        .trackers
+        .poll(&state.store, profile, service, &code)
+        .await
+        .map_err(err)?;
+    if matches!(
+        outcome,
+        Connecting::Connected | Connecting::Expired | Connecting::Denied
+    ) {
+        state.connecting.lock().unwrap().remove(&(profile, service));
+    }
+    if outcome == Connecting::Connected {
+        tauri::async_runtime::spawn(async move {
+            let state = app.state::<AppState>();
+            let _ = state.trackers.flush(&state.store, profile, service).await;
+            if let Err(e) = state
+                .trackers
+                .import(&state.store, profile, service, true)
+                .await
+            {
+                tracing::warn!(service = service.as_str(), error = %e, "first import failed");
+            }
+        });
+    }
+    Ok(outcome)
+}
+
+/// Stop waiting for a code (the person closed the dialog).
+#[tauri::command]
+pub fn tracker_cancel(state: Shared<'_>, service: String) -> CmdResult<()> {
+    let service = self::service(&service)?;
+    let profile = state.profile();
+    state.connecting.lock().unwrap().remove(&(profile, service));
+    Ok(())
+}
+
+/// "Import now": what waits to be sent goes, then the service's whole history comes in.
+#[tauri::command]
+pub async fn tracker_import(state: Shared<'_>, service: String) -> CmdResult<ImportCounts> {
+    let service = self::service(&service)?;
+    let profile = state.profile();
+    let _ = state.trackers.flush(&state.store, profile, service).await;
+    state
+        .trackers
+        .import(&state.store, profile, service, true)
+        .await
+        .map_err(err)
+}
+
+/// Forget the connection on this device. Nothing is deleted on the service.
+#[tauri::command]
+pub fn tracker_disconnect(state: Shared<'_>, service: String) -> CmdResult<()> {
+    let service = self::service(&service)?;
+    let profile = state.profile();
+    state.connecting.lock().unwrap().remove(&(profile, service));
+    state
+        .store
+        .lock()
+        .unwrap()
+        .disconnect_tracker(profile, service.as_str())
+        .map_err(err)
+}
+
+/// The player saved a position while `playback` (`playing`, `paused`, `stopped`): tell the
+/// services, once per change, in the background (the save never waits on them).
+pub fn after_progress_save(
+    app: &AppHandle,
+    profile: i64,
+    video_id: &str,
+    meta_type: &str,
+    fraction: f64,
+    playback: Option<&str>,
+) {
+    let Some(playback) = playback.and_then(Playback::parse) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let Some(what) = state
+        .scrobbler
+        .lock()
+        .unwrap()
+        .step(profile, video_id, fraction, playback)
+    else {
+        return;
+    };
+    let (app, video_id, meta_type) = (app.clone(), video_id.to_owned(), meta_type.to_owned());
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        state
+            .trackers
+            .scrobble(&state.store, profile, &video_id, &meta_type, fraction, what)
+            .await;
+    });
+}
+
+/// Videos marked seen by hand go to the services as watched, in the background.
+pub fn after_marked_seen(app: &AppHandle, profile: i64, marks: Vec<SeenMark>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        state
+            .trackers
+            .mark_seen(&state.store, profile, &marks)
+            .await;
+    });
+}

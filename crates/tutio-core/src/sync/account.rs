@@ -61,7 +61,8 @@ impl Store {
         tx.execute_batch(
             "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
              DELETE FROM list_items; DELETE FROM lists;
-             DELETE FROM tombstones; DELETE FROM profiles;",
+             DELETE FROM tombstones; DELETE FROM tracker_queue; DELETE FROM tracker_accounts;
+             DELETE FROM profiles;",
         )?;
         tx.execute(
             "DELETE FROM settings WHERE key LIKE ?1 || '%' OR key LIKE ?2 || '%'

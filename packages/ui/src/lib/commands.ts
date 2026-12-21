@@ -34,6 +34,36 @@ import type {
   Trailers,
 } from "./types";
 
+/** What the player is doing when it saves a position, for Trakt and SIMKL. */
+export type Playback = "playing" | "paused" | "stopped";
+
+/** A connected service as Settings shows it (crates/tutio-shell/src/commands/trackers.rs). */
+export interface TrackerInfo {
+  service: "trakt" | "simkl";
+  connected: boolean;
+  /** "Connected as …". */
+  user: string | null;
+  /** The service refused the connection: connect again. */
+  needsReconnect: boolean;
+  /** Unix seconds of the last import of its history. */
+  importedAt: number | null;
+  /** Older items that import left on the service, to keep the account under its sync caps. */
+  leftOut: number;
+}
+
+/** The code to type on the service's site while connecting. */
+export interface ConnectCode {
+  userCode: string;
+  verificationUrl: string;
+  /** Seconds between polls. */
+  interval: number;
+  /** Seconds before the code stops working. */
+  expiresIn: number;
+}
+
+/** Where a connection attempt stands. */
+export type Connecting = "pending" | "slowDown" | "connected" | "expired" | "denied";
+
 /** A command that takes no arguments. */
 type None = void;
 type Cmd<A, R> = { args: A; ret: R };
@@ -148,7 +178,7 @@ export type Commands = {
   kids_status: Cmd<None, KidsStatus>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
-  progress_save: Cmd<{ progress: Progress }, void>;
+  progress_save: Cmd<{ progress: Progress; playback?: Playback | null }, void>;
   progress_remove: Cmd<{ metaId: string }, void>;
   library_list: Cmd<None, LibraryItem[]>;
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
@@ -191,6 +221,12 @@ export type Commands = {
   sync_now: Cmd<None, { pulled: number; pushed: number }>;
   sync_sign_out: Cmd<{ defaultName: string | null; force: boolean | null }, void>;
   sync_configure: Cmd<{ url: string; key: string }, SyncInfo>;
+  trackers_status: Cmd<None, TrackerInfo[]>;
+  tracker_connect: Cmd<{ service: string }, ConnectCode>;
+  tracker_poll: Cmd<{ service: string }, Connecting>;
+  tracker_cancel: Cmd<{ service: string }, void>;
+  tracker_import: Cmd<{ service: string }, { watched: number; progress: number; leftOut: number }>;
+  tracker_disconnect: Cmd<{ service: string }, void>;
   update_status: Cmd<None, UpdateStatus>;
   update_check: Cmd<None, UpdateStatus>;
   update_apply: Cmd<None, void>;
@@ -294,6 +330,12 @@ const names: { [K in CommandName]: true } = {
   sync_now: true,
   sync_sign_out: true,
   sync_configure: true,
+  trackers_status: true,
+  tracker_connect: true,
+  tracker_poll: true,
+  tracker_cancel: true,
+  tracker_import: true,
+  tracker_disconnect: true,
   update_status: true,
   update_check: true,
   update_apply: true,

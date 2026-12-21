@@ -59,6 +59,11 @@ fn clocks_and_timers_come_from_rt() {
     assert!(files.len() > 20, "found the core's sources");
     let mut wrong = Vec::new();
     for file in files {
+        // A module's unit tests kept in their own file (`trackers/tests.rs`) run on native
+        // only, like the inline ones `code` leaves out.
+        if file.file_name().is_some_and(|n| n == "tests.rs") {
+            continue;
+        }
         let code = code(&file);
         let name = file.strip_prefix(&src).unwrap().display().to_string();
         for n in std_time_names(&code) {

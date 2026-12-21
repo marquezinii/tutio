@@ -166,11 +166,17 @@ impl Store {
         self.erase_profile(id)
     }
 
-    /// Remove a profile's row and everything kept under it (library, progress, seen marks and
-    /// their deletion markers). Checks no rule and records no deletion: the caller did both, is
-    /// applying a deletion the account already has, or merged the profile into another one.
+    /// Remove a profile's row and everything kept under it (library, progress, seen marks,
+    /// their deletion markers and its connected services). Checks no rule and records no
+    /// deletion: the caller did both, is applying a deletion the account already has, or merged
+    /// the profile into another one.
     pub(crate) fn erase_profile(&self, id: i64) -> Result<()> {
-        for table in PER_PROFILE_TABLES.iter().chain(&["tombstones"]) {
+        // Its connections to Trakt and SIMKL too (this device's only, C-1).
+        for table in
+            PER_PROFILE_TABLES
+                .iter()
+                .chain(&["tombstones", "tracker_queue", "tracker_accounts"])
+        {
             self.conn
                 .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;
         }

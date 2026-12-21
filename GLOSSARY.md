@@ -250,6 +250,12 @@ A file with a **Device**'s **Profiles**, **Add-ons**, **Library**, **Progress**,
 and **Device settings**, restored by adding to what is there.
 _Avoid_: export (alone), snapshot
 
+**Connected service** (serviço conectado):
+Trakt or SIMKL, connected by one **Profile** on one **Device** with a short code typed on the
+service's site. What the profile watches goes there, and its history and **Progress** there come
+back. Never part of **Sync** or a **Backup**.
+_Avoid_: tracker (in the app's texts; the code says `trackers`), integration, scrobbler
+
 **Update** (atualização):
 A newer, signed build of Tutio that downloads quietly and installs when nobody is using the app.
 _Avoid_: upgrade, patch, release (a release is what the project publishes)

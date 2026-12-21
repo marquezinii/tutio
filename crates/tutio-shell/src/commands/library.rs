@@ -44,8 +44,15 @@ pub fn progress_get(state: Shared<'_>, video_id: String) -> CmdResult<Option<Pro
 
 /// The player's position, dated here: a date from the page (a `Progress` read back and sent
 /// again, say) would lose to the copy it came from, or win over newer ones from other devices.
+/// `playback` (`playing`, `paused`, `stopped`) is what the player is doing, for the services
+/// the profile connected (R-TRK-2); without it (the next episode queued at 0) they hear nothing.
 #[tauri::command]
-pub fn progress_save(state: Shared<'_>, progress: Progress) -> CmdResult<()> {
+pub fn progress_save(
+    app: tauri::AppHandle,
+    state: Shared<'_>,
+    progress: Progress,
+    playback: Option<String>,
+) -> CmdResult<()> {
     let progress = Progress {
         updated_at: 0,
         ..progress
@@ -56,7 +63,18 @@ pub fn progress_save(state: Shared<'_>, progress: Progress) -> CmdResult<()> {
         .lock()
         .unwrap()
         .save_progress(p, &progress)
-        .map_err(err)
+        .map_err(err)?;
+    if progress.duration_secs > 0.0 {
+        super::trackers::after_progress_save(
+            &app,
+            p,
+            &progress.video_id,
+            &progress.meta_type,
+            progress.position_secs / progress.duration_secs,
+            playback.as_deref(),
+        );
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -221,8 +239,15 @@ pub fn watched_for(state: Shared<'_>, meta_id: String) -> CmdResult<Vec<String>>
         .map_err(err)
 }
 
+/// Marking seen also tells the services the profile connected (R-TRK-3); unmarking never
+/// deletes anything there (C-6).
 #[tauri::command]
-pub fn watched_set(state: Shared<'_>, items: Vec<SeenMark>, seen: bool) -> CmdResult<()> {
+pub fn watched_set(
+    app: tauri::AppHandle,
+    state: Shared<'_>,
+    items: Vec<SeenMark>,
+    seen: bool,
+) -> CmdResult<()> {
     let p = state.profile();
     // Marks the page sets dated here too (see `progress_save`).
     let items: Vec<SeenMark> = items
@@ -234,5 +259,9 @@ pub fn watched_set(state: Shared<'_>, items: Vec<SeenMark>, seen: bool) -> CmdRe
         .lock()
         .unwrap()
         .set_seen_marks(p, &items, seen)
-        .map_err(err)
+        .map_err(err)?;
+    if seen {
+        super::trackers::after_marked_seen(&app, p, items);
+    }
+    Ok(())
 }

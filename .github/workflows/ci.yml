@@ -441,6 +441,8 @@ jobs:
           supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
           supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
           tmdb-token: ${{ secrets.TUTIO_TMDB_TOKEN }}
+          trakt-client-id: ${{ secrets.TUTIO_TRAKT_CLIENT_ID }}
+          simkl-client-id: ${{ secrets.TUTIO_SIMKL_CLIENT_ID }}
       # The mpv-to-Media3 translation is plain Rust, tested on the runner itself.
       - run: cargo test -p tutio-android
       # The Kotlin plugins' Android-free rules (Rules.kt), on the plain JVM (no device).
