@@ -60,8 +60,12 @@ jobs:
               - .node-version
               - .github/**
               - site/**
-              # The web version's build script, whose helpers web-build.test.mjs checks.
+              # The web version's build script and its page, checked by web-build.test.mjs.
               - apps/web/build.mjs
+              - apps/web/public/**
+              - packages/ui/src/app.html
+              # The account page shows the portraits these rules pick (account-page.test.mjs).
+              - packages/ui/src/lib/avatars.ts
               # The sign-up function, run under Node by signup-function.test.mjs.
               - supabase/functions/**
               # The account emails, checked against their generator by email-templates.test.mjs.

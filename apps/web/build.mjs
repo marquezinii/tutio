@@ -11,7 +11,7 @@
 // app's language and the kids filter; the decision of 2026-12-20 keeps it in the bundle).
 //   node apps/web/build.mjs
 import { execFileSync, execSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants } from "node:zlib";
@@ -47,6 +47,47 @@ export function downloadSize(dir) {
     }, 0);
 }
 
+/**
+ * The page the browser opens, from the interface's own (`html`, shared with the apps): it may be
+ * zoomed (the apps lock that; a web page must not), it has a name, colours and icons for a
+ * browser's tab, search and home screen, and it shows Tutio's mark while the program downloads
+ * (`#boot`, taken out by the interface's +layout.svelte when it has something to show). No
+ * script here: the CSP only allows the ones SvelteKit writes.
+ */
+export function webPage(html) {
+  const swap = (text, from, to) => {
+    if (!text.includes(from)) throw new Error(`packages/ui/src/app.html changed: no ${from}`);
+    return text.replace(from, () => to);
+  };
+  let page = html;
+  page = swap(page, "initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no,", "initial-scale=1,");
+  page = swap(page, "<title>Tutio</title>", HEAD);
+  page = swap(page, "<body>", `<body>\n${BOOT}`);
+  return page;
+}
+
+const HEAD = `<title>Tutio</title>
+    <meta name="description" content="Tutio in your browser: your add-ons, your library and where you stopped, the same as on your other devices." />
+    <meta name="theme-color" content="#0d1019" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="preload" as="image" href="/brand/mark-dark-bg.png" />
+    <style>
+      html { background: #0d1019; }
+      #boot { position: fixed; inset: 0; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 28px; background: #0d1019; color: #f5f5f5; font: 16px/1.5 system-ui, sans-serif; }
+      #boot i { display: block; width: 120px; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(245, 245, 245, 0.12); }
+      #boot i::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 2px; background: #f5f5f5; animation: boot 1.4s ease-in-out infinite; }
+      #boot p { max-width: 32ch; margin: 0; padding: 0 24px; text-align: center; }
+      @keyframes boot { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { #boot i::after { width: 100%; animation: none; opacity: 0.5; } }
+    </style>`;
+
+const BOOT = `    <div id="boot" role="status" aria-label="Tutio">
+      <img src="/brand/mark-dark-bg.png" alt="" width="72" height="72" />
+      <i></i>
+      <noscript><style>#boot i { display: none; }</style><p>Tutio needs JavaScript to run in the browser.</p></noscript>
+    </div>`;
+
 /** Windows finds pnpm (a .cmd) only through a shell, which takes one command line. */
 const viaShell = (cmd) => process.platform === "win32" && !/[\\/]/.test(cmd);
 const quote = (a) => (/^[\w./:=@-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`);
@@ -74,6 +115,8 @@ export function buildWeb({ out = join(here, "dist") } = {}) {
   // The interface in web mode (VITE_TUTIO_WEB, read by src/lib/api.ts) into packages/ui/build-web.
   run("pnpm", ["--filter", "@tutio/ui", "build"], { VITE_TUTIO_WEB: "1" });
   cpSync(join(root, "packages/ui/build-web"), out, { recursive: true });
+  cpSync(join(here, "public"), out, { recursive: true });
+  writeFileSync(join(out, "index.html"), webPage(readFileSync(join(out, "index.html"), "utf8")));
   cpSync(join(here, "worker.js"), join(out, "tutio-worker.js"));
   return out;
 }
