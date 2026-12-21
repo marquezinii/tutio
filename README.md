@@ -64,7 +64,7 @@ saved every 10 seconds, on pause and on exit. With the optional free sync it fol
 devices, so you can start on the PC and finish somewhere else.
 
 **Light.** One native process: no bundled browser, no Node server, no Java. On Windows, about a
-35 MB installer and around 200 MB of RAM while browsing, with the home screen up in under a
+35 MB installer and around 150 MB of RAM while browsing, with the home screen up in under a
 second. On phones, a 20 MB app; the target is 150 MB of memory on the home screen.
 
 <p align="center">
