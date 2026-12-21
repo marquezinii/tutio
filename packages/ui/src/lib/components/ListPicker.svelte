@@ -84,14 +84,16 @@
   let up = $state(false);
   let shift = $state(0);
   $effect(() => {
-    if (!open || !panel) return;
-    up = false;
-    shift = 0;
-    const r = panel.getBoundingClientRect();
+    if (!open || !panel || !root) return;
+    // Measured from the button (which never moves) and the panel's own size, so a position
+    // left over from the last time it opened can't skew the answer.
+    const trigger = root.getBoundingClientRect();
+    const h = panel.offsetHeight;
+    const w = panel.offsetWidth;
     const bar = document.querySelector("nav.bottom")?.getBoundingClientRect();
     const floor = Math.min(window.innerHeight, bar?.top ?? window.innerHeight) - 8;
-    up = r.bottom > floor && r.height + 16 < (root?.getBoundingClientRect().top ?? 0);
-    shift = Math.min(0, window.innerWidth - 8 - r.right);
+    up = trigger.bottom + 8 + h > floor && h + 16 < trigger.top;
+    shift = Math.min(0, window.innerWidth - 8 - (trigger.left + w));
   });
 
   // Closes on Escape and on a click outside.
