@@ -6,11 +6,13 @@
 //! transparent WebView draws the controls on top of it.
 
 mod ffi;
+mod pace;
 
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
+use std::time::Instant;
 
 use serde::Serialize;
 use thiserror::Error;
@@ -286,17 +288,29 @@ impl Player {
 }
 
 fn event_loop(inner: Arc<Inner>, mut on_event: impl FnMut(PlayerEvent)) {
+    // Positions arrive once per frame; the UI gets a few a second (see `pace`).
+    let mut pacer = pace::Pacer::default();
     loop {
+        // Waits for mpv, or only until a held position is due (mpv's timeout is in seconds,
+        // negative for none).
+        let timeout = pacer
+            .wait(Instant::now())
+            .map_or(-1.0, |left| left.as_secs_f64());
         // SAFETY: only this thread waits on events; the returned pointer is valid
         // until the next mpv_wait_event call.
-        let event = unsafe { &*(inner.api.wait_event)(inner.handle.0, -1.0) };
-        match ffi::decode_event(&inner.api, event) {
-            Some(PlayerEvent::Shutdown) => {
-                on_event(PlayerEvent::Shutdown);
-                break;
-            }
-            Some(e) => on_event(e),
-            None => {}
+        let event = unsafe { &*(inner.api.wait_event)(inner.handle.0, timeout) };
+        let decoded = ffi::decode_event(&inner.api, event);
+        let shutdown = decoded == Some(PlayerEvent::Shutdown);
+        let now = Instant::now();
+        let out = match decoded {
+            Some(e) => pacer.offer(e, now),
+            None => pacer.due(now),
+        };
+        for e in out {
+            on_event(e);
+        }
+        if shutdown {
+            break;
         }
     }
     tracing::debug!("mpv event loop finished");

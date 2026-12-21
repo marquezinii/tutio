@@ -102,6 +102,56 @@ fn pausing_and_seeking_are_reported_as_property_changes() {
     });
 }
 
+/// mpv reports the position on every frame; the UI hears it a few times a second, and the last
+/// one before a pause is where playback stopped (the page saves it on that pause).
+#[test]
+fn positions_come_a_few_times_a_second_and_the_last_one_before_a_pause_is_exact() {
+    let Some((p, rx)) = player() else { return };
+    p.load("av://lavfi:testsrc=duration=30:size=64x48:rate=60", None)
+        .unwrap();
+    wait_for(&rx, 20, "playback-restart", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    let started = Instant::now();
+    let mut positions = 0;
+    let mut last = None;
+    while started.elapsed() < Duration::from_secs(2) {
+        if let Ok(PlayerEvent::Property { name, value }) =
+            rx.recv_timeout(Duration::from_millis(50))
+            && name == "time-pos"
+        {
+            positions += 1;
+            last = value.as_f64();
+        }
+    }
+    // 120 frames in those two seconds; four a second, give or take a boundary.
+    assert!(
+        (4..=12).contains(&positions),
+        "{positions} positions in 2 s"
+    );
+
+    p.set_property("pause", "yes").unwrap();
+    wait_for(&rx, 10, "pause = true", |e| match e {
+        PlayerEvent::Property { name, value } if name == "time-pos" => {
+            last = value.as_f64();
+            false
+        }
+        PlayerEvent::Property { name, value } => name == "pause" && *value == true,
+        _ => false,
+    });
+    let stopped: f64 = p
+        .get_property("time-pos")
+        .unwrap()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let last = last.expect("positions while playing");
+    assert!(
+        (last - stopped).abs() < 0.001,
+        "told {last}, stopped at {stopped}"
+    );
+}
+
 #[test]
 fn a_resume_point_starts_playback_there_and_a_short_one_starts_at_zero() {
     let Some((p, rx)) = player() else { return };
