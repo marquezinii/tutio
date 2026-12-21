@@ -33,6 +33,8 @@
     "allow-catalog",
     "allow-catalog-page",
     "allow-continue-watching",
+    "allow-discord-available",
+    "allow-discord-presence",
     "allow-discover-catalogs",
     "allow-import-nuvio",
     "allow-import-origins",

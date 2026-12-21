@@ -1,6 +1,7 @@
 //! Tutio for Windows (and later macOS/Linux): libmpv for video, silent signed self-updates.
 //! Everything else the app does lives in `crates/tutio-shell` and `packages/ui`.
 
+mod discord;
 mod download;
 mod player;
 mod updater;
@@ -26,8 +27,11 @@ pub fn run() {
         tutio_shell::Platform {
             new_player: Box::new(player::create),
             updater: Some(Box::new(updater::DesktopUpdater::default())),
-            commands: &[],
-            handler: Box::new(|_| false),
+            commands: &["discord_available", "discord_presence"],
+            handler: Box::new(tauri::generate_handler![
+                discord::discord_available,
+                discord::discord_presence
+            ]),
             on_start: |_| {},
             in_foreground: tutio_shell::always_in_foreground,
         },

@@ -304,6 +304,18 @@ impl AppState {
         st.is_main_profile(active).unwrap_or(true)
     }
 
+    /// Whether Discord may hear what the profile in use watches: the device's switch is on and
+    /// it is not a kids profile (`tutio_core::presence::may_show`). Asked at every update, so a
+    /// kids profile never sends anything even with the switch left on by someone else. A
+    /// database that can't say counts as no.
+    pub fn presence_allowed(&self) -> bool {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        let switch = st.setting(keys::DISCORD_PRESENCE).ok().flatten();
+        let kids = st.is_kids(active).unwrap_or(true);
+        tutio_core::presence::may_show(tutio_core::presence::switched_on(switch.as_deref()), kids)
+    }
+
     /// Importing, restoring a backup, signing out and pointing sync elsewhere are not for a
     /// kids profile (`Store::may_manage_device`, R-PROF-10).
     pub fn check_manage_device(&self) -> Result<(), String> {
