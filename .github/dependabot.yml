@@ -16,6 +16,9 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # RustCrypto's crates share their traits: one major without the other doesn't build.
+      rustcrypto:
+        patterns: ["sha2", "pbkdf2"]
       cargo-minor:
         update-types: [minor, patch]
   - package-ecosystem: rust-toolchain
@@ -29,8 +32,14 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # The static adapter's majors follow SvelteKit's: each needs the other.
+      sveltekit:
+        patterns: ["@sveltejs/*"]
       npm-minor:
         update-types: [minor, patch]
+    ignore:
+      # Pinned to the browsers the maintainer's machine has (CLAUDE.md): they move together.
+      - dependency-name: "@playwright/test"
   # The Android app's Gradle build: Media3 and the FFmpeg decoder parse untrusted media, so their
   # fixes matter. A bump changes THIRD_PARTY_NOTICES.md: run `node scripts/third-party-notices.mjs`
   # on the PR's branch (CI's check fails until then).
