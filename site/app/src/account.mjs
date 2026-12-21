@@ -78,6 +78,22 @@ export function passwordProblem(password) {
   return null;
 }
 
+/** How many illustrated portraits the apps ship (`AVATARS` in packages/ui/src/lib/avatars.ts). */
+export const AVATARS = 42;
+
+/**
+ * The portrait a profile shows, or null for the plain letter: `profileAvatar` in
+ * packages/ui/src/lib/avatars.ts, so the page shows the face the apps show.
+ */
+export function profileAvatar(avatar, uid) {
+  if (avatar === "initial") return null;
+  const picked = /^a(\d\d)$/.exec(avatar ?? "");
+  if (picked && Number(picked[1]) >= 1 && Number(picked[1]) <= AVATARS) return avatar;
+  let h = 2166136261;
+  for (let i = 0; i < uid.length; i++) h = Math.imul(h ^ uid.charCodeAt(i), 16777619);
+  return `a${String(((h >>> 0) % AVATARS) + 1).padStart(2, "0")}`;
+}
+
 /** Profiles in the household's order (`PROFILE_ORDER` in store/household.rs: position, uid). */
 export function sortProfiles(profiles) {
   return [...profiles].sort((a, b) => a.position - b.position || (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0));
@@ -337,6 +353,7 @@ export class Account {
         uid: r.uid,
         name: r.name,
         color: r.color,
+        avatar: profileAvatar(r.avatar, r.uid),
         position: Number(r.position) || 0,
         hasPin: typeof r.pin === "string" && r.pin !== "",
         kids: r.kids === true,

@@ -92,7 +92,7 @@ async function busy(button, line, work) {
 function frame() {
   document.documentElement.lang = lang;
   document.title = S.title;
-  document.querySelector("[data-heading]").textContent = S.heading;
+  document.querySelector("[data-open]").textContent = S.open;
   const other = document.querySelector("[data-other-lang]");
   const otherLang = lang === "en" ? "pt-BR" : "en";
   other.textContent = S.other;
@@ -104,13 +104,46 @@ function frame() {
   home.title = S.back;
 }
 
+/** The screen's heading; signed out, the page is one narrow column in the middle. */
+function heading(text, narrow = false) {
+  document.querySelector("[data-heading]").textContent = text;
+  document.getElementById("main").classList.toggle("narrow", narrow);
+}
+
+/** `text` with its `{link}` as a link to Tutio in the browser, on this same host. */
+function withAppLink(text) {
+  const [before, after = ""] = text.split("{link}");
+  return [before, h("a", { href: "/", text: S.appLink }), after];
+}
+
+/** A password field with a button that shows what was typed. */
+function passwordField(id, label, box) {
+  const show = h("button", {
+    className: "reveal",
+    type: "button",
+    text: S.show,
+    attrs: { "aria-pressed": "false", "aria-controls": id },
+    onclick: () => {
+      const hidden = box.type === "password";
+      box.type = hidden ? "text" : "password";
+      show.textContent = hidden ? S.hide : S.show;
+      show.setAttribute("aria-pressed", String(hidden));
+      box.focus();
+    },
+  });
+  const el = field(id, label, box);
+  el.append(h("div", { className: "with-reveal" }, box, show));
+  return el;
+}
+
 // ---- signing in ---------------------------------------------------------------------------
 
 function signInScreen(message = "", mode = "password", email = "") {
   const line = statusLine();
   if (message) say(line, message, true);
   const emailInput = input({ type: "email", autocomplete: "username", required: true, value: email });
-  const card = h("section", { className: "card narrow" }, h("h2", { text: S.signInTitle }), h("p", { className: "lead", text: S.signInLead }));
+  heading(S.signInTitle, true);
+  const card = h("section", { className: "card" }, h("p", { className: "lead" }, withAppLink(S.signInLead)));
 
   if (mode === "password") {
     const pass = input({ type: "password", autocomplete: "current-password", required: true });
@@ -125,17 +158,17 @@ function signInScreen(message = "", mode = "password", email = "") {
         },
       },
       field("in-email", S.email, emailInput),
-      field("in-pass", S.password, pass),
+      passwordField("in-pass", S.password, pass),
       line,
       h("div", { className: "row" }, submit),
     );
     card.append(
       form,
       h("p", { className: "links" }, h("button", { type: "button", className: "link", text: S.codeInstead, onclick: () => signInScreen("", "code", emailInput.value) })),
-      h("p", { className: "muted small", text: S.forgot }),
+      h("p", { className: "muted small" }, withAppLink(S.forgot)),
     );
   } else {
-    const send = h("button", { className: "btn", type: "submit", text: S.sendCode });
+    const send = h("button", { className: "btn primary", type: "submit", text: S.sendCode });
     const codeInput = input({ inputMode: "numeric", autocomplete: "one-time-code", maxLength: 10, required: true });
     const use = h("button", { className: "btn primary", type: "submit", text: S.useCode });
     const codeForm = h(
@@ -163,6 +196,9 @@ function signInScreen(message = "", mode = "password", email = "") {
           if (sent) {
             say(line, tr("codeSent", { email: emailInput.value.trim() }));
             codeForm.hidden = false;
+            // The code is the next step now; sending another stays there, quieter.
+            send.classList.remove("primary");
+            send.textContent = S.sendAgain;
             codeInput.focus();
           }
         },
@@ -246,7 +282,9 @@ function reauth(again) {
 // ---- signed in ----------------------------------------------------------------------------
 
 async function dashboard(flash = "") {
-  app.replaceChildren(h("p", { className: "muted", text: S.loading }));
+  heading(S.heading);
+  // Reloading after a change keeps the page where it is; only the first load shows it is working.
+  if (!app.querySelector(".profiles")) app.replaceChildren(h("p", { className: "muted loading", text: S.loading }));
   let house;
   try {
     house = await account.household();
@@ -274,6 +312,12 @@ function avatar(p) {
   const el = h("span", { className: "avatar", attrs: { "aria-hidden": "true" }, text: [...p.name.trim()][0]?.toUpperCase() ?? "?" });
   // Only a colour the app could have saved; anything else keeps the default.
   if (/^#[0-9a-f]{3,8}$/i.test(p.color ?? "")) el.style.backgroundColor = p.color;
+  // The portrait the apps show, over the letter: without its file the letter stays.
+  if (p.avatar) {
+    const img = h("img", { alt: "", width: 48, height: 48, onerror: () => img.remove() });
+    img.src = `/avatars/s/${p.avatar}.webp`;
+    el.append(img);
+  }
   return el;
 }
 
@@ -401,8 +445,8 @@ function accountSection() {
         }
       },
     },
-    field("pw-current", S.currentPassword, current),
-    field("pw-new", S.newPassword, next),
+    passwordField("pw-current", S.currentPassword, current),
+    passwordField("pw-new", S.newPassword, next),
     h("small", { className: "muted", text: S.newPasswordHint }),
     h("div", { className: "row" }, save, h("button", { className: "btn", type: "button", text: S.cancel, onclick: () => (form.hidden = true) })),
   );
@@ -450,7 +494,8 @@ function deleteSection() {
           await account.deleteAccount(typed.value);
           return true;
         });
-        if (done) app.replaceChildren(h("section", { className: "card narrow" }, h("p", { className: "lead", text: S.deleted })));
+        if (done) heading(S.deletedTitle, true);
+        if (done) app.replaceChildren(h("section", { className: "card" }, h("p", { className: "lead", text: S.deleted })));
       },
     },
     field("del-email", tr("deleteConfirm", { email }), typed),

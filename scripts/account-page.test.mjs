@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { webcrypto } from "node:crypto";
 import { ciFilter, globMatches } from "./ci-filters.mjs";
 import {
+  AVATARS,
   Account,
   AccountError,
   FAMILY_LOCK_KEY,
@@ -20,6 +21,7 @@ import {
   isPin,
   mainProfileUid,
   passwordProblem,
+  profileAvatar,
 } from "../site/app/src/account.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -183,6 +185,26 @@ test("the household reads as the app sees it: order, main profile, PINs, kids", 
   assert.equal(mainProfileUid(h.profiles, "c"), "c");
   assert.equal(mainProfileUid(h.profiles, "missing"), "a");
   assert.equal(mainProfileUid([], null), null);
+});
+
+test("each profile shows the portrait the apps show", async () => {
+  const ui = await import("../packages/ui/src/lib/avatars.ts");
+  assert.equal(AVATARS, ui.AVATARS.length);
+  for (let i = 0; i < 200; i++) {
+    const uid = `uid-${i}`;
+    assert.equal(profileAvatar(null, uid), ui.profileAvatar(null, uid));
+    assert.equal(profileAvatar("fox", uid), ui.profileAvatar("fox", uid), "an avatar of older versions");
+  }
+  for (const { id } of ui.AVATARS) assert.equal(profileAvatar(id, "x"), id);
+  assert.equal(profileAvatar(ui.INITIAL_AVATAR, "x"), null, "the plain letter");
+  assert.match(profileAvatar("a99/../x", "x"), /^a\d\d$/, "never a path from the server");
+});
+
+test("both languages have the same texts and placeholders", async () => {
+  const { STRINGS } = await import("../site/app/src/strings.mjs");
+  const holes = (s) => (s.match(/\{\w+\}/g) ?? []).sort();
+  assert.deepEqual(Object.keys(STRINGS.en).sort(), Object.keys(STRINGS["pt-BR"]).sort());
+  for (const [k, v] of Object.entries(STRINGS.en)) assert.deepEqual(holes(v), holes(STRINGS["pt-BR"][k]), k);
 });
 
 test("the kids mark never goes on the main profile", async () => {
@@ -485,6 +507,7 @@ test("ci runs these checks when a file they read changes", () => {
     "supabase/migrations/20261220000000_profile_pin.sql",
     "site/app/src/account.mjs",
     "site/app/build.mjs",
+    "packages/ui/src/lib/avatars.ts",
   ];
   const globs = ciFilter("tooling");
   const missing = read.filter((p) => !globs.some((g) => globMatches(g, p)));
