@@ -1,6 +1,7 @@
-// app.tutio.online (ADR 0007): the account page now, Tutio in the browser later. Static files
-// only, no Worker script: its _headers (CSP, noindex) apply to every answer. Build first with
-// the sync server's address and key (build.mjs), then, from site/:
+// app.tutio.online (ADR 0007): Tutio in the browser at the root, the account page at /account.
+// Static files only, no Worker script: its _headers (one CSP per address, noindex) apply to
+// every answer. Build first (docs/releasing.md: `apps/web/build.mjs`, then `build.mjs --web`,
+// or CI's `app-tutio-online` artifact), then, from site/:
 //   pnpm wrangler deploy --config app/wrangler.jsonc
 {
   "name": "tutio-app",
@@ -8,7 +9,8 @@
   "assets": {
     "directory": "./dist",
     "html_handling": "auto-trailing-slash",
-    "not_found_handling": "none"
+    // The web app's own addresses (/library, /detail/…) answer with its page, which routes them.
+    "not_found_handling": "single-page-application"
   },
   // No invocation logs: they would keep request headers, client IP included (privacy policy).
   "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },

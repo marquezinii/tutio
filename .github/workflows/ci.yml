@@ -119,6 +119,7 @@ jobs:
               - crates/tutio-web/**
               - packages/ui/**
               - apps/web/**
+              - site/app/**
               - package.json
               - pnpm-lock.yaml
               - pnpm-workspace.yaml
@@ -400,8 +401,35 @@ jobs:
         env:
           VERSION: ${{ steps.wbg.outputs.version }}
         run: cargo install wasm-bindgen-cli --version "$VERSION" --locked --root ~/.wasm-bindgen-cli
+      # With the release builds' server and keys on pushes here (a pull request has no secrets
+      # and builds without them): the same bundle then goes live by hand (docs/releasing.md).
       - name: Build, within N-11's limit
+        env:
+          TUTIO_SUPABASE_URL: ${{ secrets.TUTIO_SUPABASE_URL }}
+          TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
+          TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
+          TUTIO_TRAKT_CLIENT_ID: ${{ secrets.TUTIO_TRAKT_CLIENT_ID }}
+          TUTIO_SIMKL_CLIENT_ID: ${{ secrets.TUTIO_SIMKL_CLIENT_ID }}
         run: WASM_BINDGEN="$HOME/.wasm-bindgen-cli/bin/wasm-bindgen" node apps/web/build.mjs
+      # app.tutio.online as it would go live: the account page and the web app, each under its
+      # own CSP. Only with the server's address (none on pull requests or Dependabot's pushes).
+      - name: The app host's files
+        id: app
+        env:
+          TUTIO_SUPABASE_URL: ${{ secrets.TUTIO_SUPABASE_URL }}
+          TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
+        run: |
+          if [ -z "$TUTIO_SUPABASE_URL" ]; then echo "no server address: skipped"; exit 0; fi
+          node site/app/build.mjs --web
+          echo "built=true" >> "$GITHUB_OUTPUT"
+      # What the bundle carries is public once deployed (the publishable key, the TMDB token).
+      - if: steps.app.outputs.built == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-tutio-online
+          path: site/app/dist
+          retention-days: 7
+          if-no-files-found: error
 
   ui:
     name: Interface (packages/ui)
