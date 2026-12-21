@@ -198,8 +198,15 @@ fn epoch_secs(v: &Value, key: &str) -> i64 {
     n(v, key).map(|ms| (ms / 1000.0) as i64).unwrap_or(0)
 }
 
-/// Read every Nuvio profile found in `dir` (usually [`nuvio_data_dir`]).
+/// Read every Nuvio profile found in `dir` (usually [`nuvio_data_dir`]). Not in a browser
+/// (wasm32), which can't read another app's files: there it always fails, saying so.
 pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
+    if cfg!(target_arch = "wasm32") {
+        return Err(Error::Invalid(
+            "importing from Nuvio reads its files on this device, which a browser can't do"
+                .to_owned(),
+        ));
+    }
     let profiles_props = read_props(dir, "nuvio_profiles");
     let addons = read_props(dir, "nuvio_addons");
     let progress = read_props(dir, "nuvio_watch_progress");

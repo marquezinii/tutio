@@ -1,14 +1,14 @@
 //! Asking every add-on for a title's streams at once, without waiting on the slow ones.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::StreamExt;
-use futures::future::{BoxFuture, FutureExt};
 use futures::stream::FuturesUnordered;
 
 use super::Found;
 use super::traits::playable;
 use crate::addon::{Addon, AddonClient, Resource};
+use crate::rt::{self, BoxFuture, Instant};
 use crate::types::Stream;
 
 /// How long [`gather`] waits for slower addons.
@@ -54,7 +54,7 @@ pub struct Gathered {
     /// The addons still asking when the wait ended, and one more try for those that failed:
     /// their links, as they come (each request has its own time limit). Nobody waits on it: the
     /// caller keeps them for the title's next batch or next try.
-    pub late: Option<BoxFuture<'static, Vec<Found>>>,
+    pub late: Option<BoxFuture<Vec<Found>>>,
 }
 
 /// A failed addon is asked once more after this long (it may have been a passing hiccup).
@@ -75,17 +75,16 @@ pub async fn gather(
 ) -> Gathered {
     let started = Instant::now();
     // Each request owns what it needs, so the slow ones can outlive this call.
-    let ask = |position: usize, addon: Addon, after: Duration| -> BoxFuture<'static, Answer> {
+    let ask = |position: usize, addon: Addon, after: Duration| -> BoxFuture<Answer> {
         let (client, kind, id) = (client.clone(), kind.to_owned(), id.to_owned());
-        async move {
+        rt::boxed(async move {
             if !after.is_zero() {
-                tokio::time::sleep(after).await;
+                rt::sleep(after).await;
             }
             let t0 = Instant::now();
             let r = client.streams(&addon, &kind, &id).await;
             (position, addon, r, t0.elapsed())
-        }
-        .boxed()
+        })
     };
     let mut jobs = addons
         .iter()
@@ -98,7 +97,7 @@ pub async fn gather(
     let mut deadline = started + timing.limit;
     let (mut weak, mut strong) = (false, false);
     loop {
-        let next = tokio::time::timeout_at(deadline.into(), jobs.next()).await;
+        let next = rt::timeout_at(deadline, jobs.next()).await;
         let Ok(Some((position, addon, result, elapsed))) = next else {
             break;
         };
@@ -127,7 +126,7 @@ pub async fn gather(
         jobs.push(ask(position, addon, RETRY_AFTER));
     }
     let late = (!jobs.is_empty()).then(|| {
-        async move {
+        rt::boxed(async move {
             let mut late = Vec::new();
             while let Some((position, addon, result, elapsed)) = jobs.next().await {
                 match result {
@@ -140,8 +139,7 @@ pub async fn gather(
             }
             late.sort_by_key(|f| f.position);
             late
-        }
-        .boxed()
+        })
     });
     Gathered { found, late }
 }

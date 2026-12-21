@@ -18,10 +18,34 @@ serde_json = "1.0.154"
 sha2 = "0.10.9"
 subtle = "2.6.1"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }
 tracing = "0.1.44"
 url = "2.5.9"
+# std::time on native (a re-export); in a browser, where std's clock traps, performance.now()
+# and Date.now().
+web-time = "1.1.0"
 
-[dev-dependencies]
+# The core also builds for browsers (wasm32-unknown-unknown, the web version): what differs is
+# kept to src/rt.rs, addon.rs's body reader and Store::open. CI's core-wasm job checks it.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Timers only (src/rt.rs): there is no tokio reactor in a browser, so a tokio use outside
+# rt.rs would build for wasm and fail there at run time; keeping tokio native-only makes it
+# fail the wasm build instead.
+tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Timers on the browser's setTimeout (src/rt.rs).
+gloo-timers = { version = "0.4.1", features = ["futures"] }
+# A browser's fetch has no Response::chunk: the capped body read uses bytes_stream instead.
+reqwest = { version = "0.13.5", default-features = false, features = ["stream"] }
+# SQLite's host hooks (randomness for randomblob(), the clock) from Web Crypto and Date: without
+# them nothing links, and every app on the web would have to remember to add them.
+sqlite-wasm-rs = { version = "0.6.3", features = ["wasm-bindgen"] }
+
+# Native tests: a tokio runtime and a mock HTTP server, neither of which builds for wasm.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync"] }
 wiremock = "0.6.5"
+
+# tests/wasm.rs, run in Node by wasm-bindgen-test-runner (CI's core-wasm job).
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3.80"

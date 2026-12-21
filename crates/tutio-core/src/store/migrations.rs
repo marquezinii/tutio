@@ -319,12 +319,21 @@ fn remove_copies(db: &Path) {
 }
 
 impl Store {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::init(conn, Some(path))
+    }
+
+    /// In a browser the database lives in the VFS the web app registered as SQLite's default
+    /// (OPFS), which has no shared memory, so no WAL; and there is no file system to copy it to
+    /// before a migration, so none is taken.
+    #[cfg(target_arch = "wasm32")]
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::init(Connection::open(path.as_ref())?, None)
     }
 
     pub fn open_in_memory() -> Result<Self> {
