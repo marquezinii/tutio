@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import type { MetaPreview } from "$lib/types";
-  import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
-  import { HOLD_MS, localized, onVisible, request } from "$lib/localize.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import type { MetaPreview } from "#lib/types.ts";
+  import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
+  import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
 
   /** A "Top 10" entry: a big outlined rank number with the poster tucked against it. */
   let { meta, rank }: { meta: MetaPreview; rank: number } = $props();

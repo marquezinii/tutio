@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
-  import { inTauri, inWeb } from "$lib/api";
-  import { layout } from "$lib/layout.svelte";
-  import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "$lib/session.svelte";
-  import { menuKey } from "$lib/a11y";
+  import { inTauri, inWeb } from "#lib/api.ts";
+  import { layout } from "#lib/layout.svelte.ts";
+  import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "#lib/session.svelte.ts";
+  import { menuKey } from "#lib/a11y.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 

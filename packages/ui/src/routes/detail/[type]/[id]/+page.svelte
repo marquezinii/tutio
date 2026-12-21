@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { errorText, errorTextOr, formatDate, locale, t } from "$lib/i18n/index.svelte";
-  import { genreLabel } from "$lib/genres";
-  import { outcome } from "$lib/outcome";
-  import { trailerList, type Trailer } from "$lib/trailer";
-  import { HOLD_MS, canLocalize, localized, request } from "$lib/localize.svelte";
+  import { errorText, errorTextOr, formatDate, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { genreLabel } from "#lib/genres.ts";
+  import { outcome } from "#lib/outcome.ts";
+  import { trailerList, type Trailer } from "#lib/trailer.ts";
+  import { HOLD_MS, canLocalize, localized, request } from "#lib/localize.svelte.ts";
   import {
     FINISHED,
     hasSeasons,
@@ -12,21 +12,21 @@
     seasonList,
     seriesEpisodes,
     sortEpisodes,
-  } from "$lib/episodes";
-  import { calm, ui } from "$lib/ui.svelte";
+  } from "#lib/episodes.ts";
+  import { calm, ui } from "#lib/ui.svelte.ts";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { api, listen } from "$lib/api";
-  import { exploreLink, similarCatalog } from "$lib/catalogs";
-  import { LibraryButton } from "$lib/libraryButton.svelte";
-  import ListPicker from "$lib/components/ListPicker.svelte";
-  import { TouchedMarks, landSeen, saveMarks } from "$lib/marks";
-  import CatalogRow from "$lib/components/CatalogRow.svelte";
-  import Icon from "$lib/components/Icon.svelte";
-  import TrailerPlayer from "$lib/components/TrailerPlayer.svelte";
-  import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "$lib/playback.svelte";
+  import { api, listen } from "#lib/api.ts";
+  import { exploreLink, similarCatalog } from "#lib/catalogs.ts";
+  import { LibraryButton } from "#lib/libraryButton.svelte.ts";
+  import ListPicker from "#lib/components/ListPicker.svelte";
+  import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
+  import CatalogRow from "#lib/components/CatalogRow.svelte";
+  import Icon from "#lib/components/Icon.svelte";
+  import TrailerPlayer from "#lib/components/TrailerPlayer.svelte";
+  import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "#lib/playback.svelte.ts";
   import { untrack } from "svelte";
-  import type { DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "$lib/types";
+  import type { DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");

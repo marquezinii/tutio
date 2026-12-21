@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { api } from "$lib/api";
-  import { errorText, t, timeAgo } from "$lib/i18n/index.svelte";
-  import { loadProfiles } from "$lib/session.svelte";
-  import type { SyncInfo } from "$lib/types";
+  import { api } from "#lib/api.ts";
+  import { errorText, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import { loadProfiles } from "#lib/session.svelte.ts";
+  import type { SyncInfo } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
   import LegalNote from "./LegalNote.svelte";
   import ConfirmSignUp from "./ConfirmSignUp.svelte";

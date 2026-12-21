@@ -104,6 +104,9 @@ test("both_apps_share_build_and_csp", () => {
   // The same interface, built the same way, under the same content security policy.
   assert.deepEqual(android.build, desktop.build);
   assert.deepEqual(android.app.security, desktop.app.security);
+  // SvelteKit reads its own `_app/version.json` whenever the window comes back into view: without
+  // 'self' (the app's own files, nothing outside) every return would log a blocked request.
+  assert.match(desktop.app.security.csp["connect-src"], /^'self' /);
 });
 
 test("ui_filter_covers_command_lists", () => {

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import type { Progress } from "$lib/types";
-  import { episodeOf, formatTime, resume } from "$lib/playback.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import type { Progress } from "#lib/types.ts";
+  import { episodeOf, formatTime, resume } from "#lib/playback.svelte.ts";
   import Icon from "./Icon.svelte";
-  import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
-  import { localized, onVisible, request } from "$lib/localize.svelte";
-  import { hasNewEpisode } from "$lib/newEpisodes.svelte";
+  import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
+  import { localized, onVisible, request } from "#lib/localize.svelte.ts";
+  import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
 
   let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
   const titled = $derived({ type: item.metaType, id: item.metaId });

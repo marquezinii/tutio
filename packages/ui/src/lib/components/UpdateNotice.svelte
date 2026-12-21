@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import { applyNow, snoozeNotice, updateNeedsTap, updates } from "$lib/updater.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import { applyNow, snoozeNotice, updateNeedsTap, updates } from "#lib/updater.svelte.ts";
   import Icon from "./Icon.svelte";
 
   /** Android, home page: an update has waited days for a tap (see noticeDue). One line, one

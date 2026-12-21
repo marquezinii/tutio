@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { api } from "$lib/api";
-  import { AVATARS, INITIAL_AVATAR } from "$lib/avatars";
-  import { errorText, t } from "$lib/i18n/index.svelte";
-  import { PROFILE_COLORS, loadProfiles, session } from "$lib/session.svelte";
-  import type { Profile } from "$lib/types";
+  import { api } from "#lib/api.ts";
+  import { AVATARS, INITIAL_AVATAR } from "#lib/avatars.ts";
+  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { PROFILE_COLORS, loadProfiles, session } from "#lib/session.svelte.ts";
+  import type { Profile } from "#lib/types.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 

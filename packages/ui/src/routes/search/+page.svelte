@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { CatalogRef, MetaPreview } from "$lib/types";
+  import type { CatalogRef, MetaPreview } from "#lib/types.ts";
 
   // Kept at module level so coming back from a title keeps the query and results; per profile,
   // so the next person doesn't find the last one's search.
@@ -7,15 +7,15 @@
 </script>
 
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import { api } from "$lib/api";
-  import { rowKey } from "$lib/catalogs";
-  import { loadTrending } from "$lib/trending";
-  import { outcome } from "$lib/outcome";
-  import Icon from "$lib/components/Icon.svelte";
-  import PosterCard from "$lib/components/PosterCard.svelte";
-  import { typeLabel } from "$lib/playback.svelte";
-  import { session } from "$lib/session.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import { api } from "#lib/api.ts";
+  import { rowKey } from "#lib/catalogs.ts";
+  import { loadTrending } from "#lib/trending.ts";
+  import { outcome } from "#lib/outcome.ts";
+  import Icon from "#lib/components/Icon.svelte";
+  import PosterCard from "#lib/components/PosterCard.svelte";
+  import { typeLabel } from "#lib/playback.svelte.ts";
+  import { session } from "#lib/session.svelte.ts";
 
   if (memo.profile !== session.active) Object.assign(memo, { profile: session.active, query: "", rows: [], searched: false, failed: false, nobody: false });
   let query = $state(memo.query);

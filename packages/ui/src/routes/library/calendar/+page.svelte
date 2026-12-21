@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { formatDate, t } from "$lib/i18n/index.svelte";
-  import { api } from "$lib/api";
-  import { groupByDay, localKey, nearDay, type DayGroup } from "$lib/calendar";
-  import { localized, onVisible, request } from "$lib/localize.svelte";
-  import { noteCalendar } from "$lib/newEpisodes.svelte";
-  import Icon from "$lib/components/Icon.svelte";
-  import type { Calendar, CalendarEpisode } from "$lib/types";
+  import { formatDate, t } from "#lib/i18n/index.svelte.ts";
+  import { api } from "#lib/api.ts";
+  import { groupByDay, localKey, nearDay, type DayGroup } from "#lib/calendar.ts";
+  import { localized, onVisible, request } from "#lib/localize.svelte.ts";
+  import { noteCalendar } from "#lib/newEpisodes.svelte.ts";
+  import Icon from "#lib/components/Icon.svelte";
+  import type { Calendar, CalendarEpisode } from "#lib/types.ts";
 
   let calendar = $state<Calendar | null>(null);
   let failed = $state(false);

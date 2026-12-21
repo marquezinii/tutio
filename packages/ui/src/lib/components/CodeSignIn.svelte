@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { api } from "$lib/api";
-  import { errorText, t } from "$lib/i18n/index.svelte";
-  import { holdUpdatesWhileOpen } from "$lib/updater.svelte";
+  import { api } from "#lib/api.ts";
+  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { holdUpdatesWhileOpen } from "#lib/updater.svelte.ts";
 
   /**
    * "Get a code by email instead" (R-SYNC-12): a one-time code goes to the account's address

@@ -54,7 +54,7 @@ flowchart LR
 
 | Part | Owns | Must not |
 |---|---|---|
-| `packages/ui` | Screens, texts (five languages), the order things are shown in | Call the network or the disk: everything goes through `$lib/api` |
+| `packages/ui` | Screens, texts (five languages), the order things are shown in | Call the network or the disk: everything goes through `#lib/api.ts` |
 | `crates/tutio-shell` | The commands the UI calls, the app state, background sync, update schedule | Hold a business rule a test can't reach (see "Where rules live") |
 | `crates/tutio-core` | Add-on protocol, ranking (automatic mode), library, progress, seen marks, profiles, sync, import, backup, the SQLite schema and every setting key | Know Tauri, a player, or another `tutio-*` crate |
 | `crates/tutio-stream` | Torrents: the librqbit session, safe file names, file choice, the local HTTP server | Know the core or the shell |

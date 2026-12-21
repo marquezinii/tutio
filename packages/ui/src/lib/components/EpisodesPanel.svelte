@@ -2,12 +2,12 @@
   // The series' episodes, season by season, over the player: go back one, or skip ahead a few,
   // without leaving the video. Picking one is the player's business (`onpick`).
   import { tick } from "svelte";
-  import { api } from "$lib/api";
-  import { menuKey } from "$lib/a11y";
-  import { seasonEpisodes, seasonList, seasonOf, upcoming } from "$lib/episodes";
-  import { formatDate, t } from "$lib/i18n/index.svelte";
-  import { layout } from "$lib/layout.svelte";
-  import type { Video } from "$lib/types";
+  import { api } from "#lib/api.ts";
+  import { menuKey } from "#lib/a11y.ts";
+  import { seasonEpisodes, seasonList, seasonOf, upcoming } from "#lib/episodes.ts";
+  import { formatDate, t } from "#lib/i18n/index.svelte.ts";
+  import { layout } from "#lib/layout.svelte.ts";
+  import type { Video } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
 
   let {

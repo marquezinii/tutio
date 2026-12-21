@@ -2,10 +2,10 @@
   // Settings › Connected services: Trakt and SIMKL for the active profile (R-TRK-*). Hidden
   // when the build can reach neither (no client id) and for a kids profile: the backend then
   // lists nothing. Connecting shows a short code to type on the service's site, as on a TV.
-  import { api } from "$lib/api";
-  import type { ConnectCode, TrackerInfo } from "$lib/commands";
-  import { errorText, t, timeAgo } from "$lib/i18n/index.svelte";
-  import { session } from "$lib/session.svelte";
+  import { api } from "#lib/api.ts";
+  import type { ConnectCode, TrackerInfo } from "#lib/commands.ts";
+  import { errorText, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import { session } from "#lib/session.svelte.ts";
   import Icon from "./Icon.svelte";
 
   // `shown` tells the page around it, which lists the section in its menu only then.

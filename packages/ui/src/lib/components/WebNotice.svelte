@@ -1,8 +1,8 @@
 <script lang="ts">
   // Tutio in a browser: what shows instead of the app when this tab can't have it (another tab
   // has it open, the browser won't keep a database) or is taking long to get it.
-  import { t } from "$lib/i18n/index.svelte";
-  import { useHere, web } from "$lib/web.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import { useHere, web } from "#lib/web.svelte.ts";
 
   let { kind }: { kind: "elsewhere" | "failed" | "slow" } = $props();
 </script>

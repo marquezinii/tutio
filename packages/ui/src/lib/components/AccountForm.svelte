@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { api } from "$lib/api";
-  import { errorText, t } from "$lib/i18n/index.svelte";
+  import { api } from "#lib/api.ts";
+  import { errorText, t } from "#lib/i18n/index.svelte.ts";
   import LegalNote from "./LegalNote.svelte";
   import ConfirmSignUp from "./ConfirmSignUp.svelte";
   import ResetPassword from "./ResetPassword.svelte";

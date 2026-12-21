@@ -13,7 +13,11 @@ const titles = (type: string, wide = false) =>
     ...(wide ? { background: "data:image/gif;base64,R0lGODlhAQABAAAAACw=" } : {}),
   }));
 
-async function fixedCinemeta(page: Page, wide = false) {
+/** Three episodes of one season, already out. */
+const episodesOf = (id: string) =>
+  [1, 2, 3].map((n) => ({ id: `${id}:1:${n}`, title: `Part ${n}`, season: 1, episode: n, released: "2024-01-01T00:00:00.000Z" }));
+
+async function fixedCinemeta(page: Page, wide = false, episodes = false) {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, async (route) => {
     const url = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body });
@@ -41,7 +45,7 @@ async function fixedCinemeta(page: Page, wide = false) {
       return json({
         meta: {
           ...found,
-          videos: [],
+          videos: episodes && meta[1] === "series" ? episodesOf(found.id) : [],
           trailerStreams: [{ ytId: "firstTrail1" }, { ytId: "secondTrail" }],
           cast: ["Ann Actor", "Bo Actor"],
           director: ["Di Rector"],
@@ -55,6 +59,8 @@ async function fixedCinemeta(page: Page, wide = false) {
 interface HomeOptions {
   /** The titles have the wide artwork the home hero shows. */
   wide?: boolean;
+  /** The series have episodes (`episodesOf`). */
+  episodes?: boolean;
   /** Mock commands that fail (`library_add`, `setting_set:language`…). */
   fail?: string;
   /** The profile is picked with a tap, so no mouse is left resting over the page (a phone has none). */
@@ -68,9 +74,9 @@ interface HomeOptions {
 /** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
 async function openHome(
   page: Page,
-  { wide = false, fail = "", touch = false, noSource = false, fullHistory = false }: HomeOptions = {},
+  { wide = false, episodes = false, fail = "", touch = false, noSource = false, fullHistory = false }: HomeOptions = {},
 ) {
-  await fixedCinemeta(page, wide);
+  await fixedCinemeta(page, wide, episodes);
   const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory"]
     .filter(Boolean)
     .join("&");
@@ -256,6 +262,63 @@ test("a link that drops mid-film is replaced, and the player says so", async ({ 
   await expect(page.getByRole("status").filter({ hasText: "Trying another" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   await expect(page.getByText("Preview · 720p")).toBeVisible();
+});
+
+// The player moves between episodes by address (`?v=`), in place of the one before: each gets a
+// fresh player, and leaving goes back to the title, not through the episodes.
+test("an episode picked in the player plays in place of the one before", async ({ page }) => {
+  await openHome(page, { episodes: true });
+  await page.locator('a.card[href="/detail/series/tt2005"]').first().click();
+  await page.getByRole("button", { name: /^Watch/ }).first().click();
+  const pause = page.getByRole("button", { name: "Pause" });
+  await expect(pause).toBeVisible();
+  const watching = page.getByRole("dialog", { name: "Episodes" }).locator('[aria-current="true"]');
+  for (const n of [3, 2]) {
+    await page.getByRole("button", { name: "Episodes", exact: true }).click();
+    await page.getByRole("dialog", { name: "Episodes" }).getByRole("button", { name: `Part ${n}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/player\\?v=tt2005%3A1%3A${n}$`));
+    await expect(pause).toBeVisible();
+    await page.getByRole("button", { name: "Episodes", exact: true }).click();
+    await expect(watching).toContainText(`Part ${n}`);
+    await page.keyboard.press("Escape");
+  }
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/detail\/series\/tt2005$/);
+  await expect(page.getByRole("heading", { name: "Show 6" }).first()).toBeVisible();
+});
+
+test("a link to the page already open goes to its top and keeps what it shows", async ({ page }) => {
+  await openHome(page);
+  // Choosing a profile left the address at "/", where Home links to.
+  await expect(page).toHaveURL(/:\d+\/$/);
+  const card = page.locator("a.card").first();
+  await card.evaluate((el) => el.setAttribute("data-kept", ""));
+  await page.evaluate(() => scrollTo(0, 400));
+  const entries = await page.evaluate(() => history.length);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  await expect(card).toHaveAttribute("data-kept", "");
+  expect(await page.evaluate(() => history.length)).toBe(entries);
+});
+
+// A home row's "See all" links to Explore with its catalog: the choice stays, the address is
+// dropped without moving the page, and Back leaves Explore.
+test("Explore keeps a link's choice and drops it from the address", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.more[href*="type=series"]').first().click();
+  await expect(page).toHaveURL(/\/discover$/);
+  await expect(page.locator('a.card[href*="/series/"]').first()).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/(\?seed)?$/);
+});
+
+test("adding a profile from \"Who's watching?\" opens the editor and leaves the address", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: "Add profile" }).click();
+  // Nothing was open before it: a cold dev server still has Settings to compile.
+  await expect(page).toHaveURL(/\/settings#perfis$/, { timeout: 15_000 });
+  await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
 });
 
 test("a title's library button adds it once the library has answered", async ({ page }) => {

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { errorText, t } from "$lib/i18n/index.svelte";
-  import { api } from "$lib/api";
-  import { CINEMETA } from "$lib/catalogs";
-  import Icon from "$lib/components/Icon.svelte";
-  import { typeLabel } from "$lib/playback.svelte";
-  import type { Addon, AddonsAccess } from "$lib/types";
-  import type { MessageKey } from "$lib/i18n/en";
+  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { api } from "#lib/api.ts";
+  import { CINEMETA } from "#lib/catalogs.ts";
+  import Icon from "#lib/components/Icon.svelte";
+  import { typeLabel } from "#lib/playback.svelte.ts";
+  import type { Addon, AddonsAccess } from "#lib/types.ts";
+  import type { MessageKey } from "#lib/i18n/en.ts";
 
   let addons = $state<Addon[]>([]);
   let url = $state("");

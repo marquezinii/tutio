@@ -2,11 +2,11 @@
   // A person's page (R-DESC-3): photo, name, a short biography and the movies and series they
   // are known for, each opening its title page. Reached from a name on a title page.
   import { page } from "$app/state";
-  import { formatDate, locale, t } from "$lib/i18n/index.svelte";
-  import { api } from "$lib/api";
-  import Icon from "$lib/components/Icon.svelte";
-  import PosterCard from "$lib/components/PosterCard.svelte";
-  import type { Person } from "$lib/types";
+  import { formatDate, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { api } from "#lib/api.ts";
+  import Icon from "#lib/components/Icon.svelte";
+  import PosterCard from "#lib/components/PosterCard.svelte";
+  import type { Person } from "#lib/types.ts";
 
   const name = $derived(page.url.searchParams.get("name") ?? "");
   const title = $derived({

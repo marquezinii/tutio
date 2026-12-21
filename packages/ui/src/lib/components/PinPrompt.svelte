@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import { modal } from "$lib/a11y";
-  import { pinInput, pinReady } from "$lib/pin";
-  import { answerPin, pinPrompt } from "$lib/pin.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import { modal } from "#lib/a11y.ts";
+  import { pinInput, pinReady } from "#lib/pin.ts";
+  import { answerPin, pinPrompt } from "#lib/pin.svelte.ts";
   import Avatar from "./Avatar.svelte";
 
   // Asks the PIN of the profile being chosen (lib/pin.svelte.ts); the backend checks it and
