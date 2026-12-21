@@ -81,6 +81,21 @@
     return () => document.removeEventListener("visibilitychange", onVis);
   });
 
+  // Scrolled past it (reading the rows below): the slide holds, so its progress bar stops
+  // animating out of sight, and picks up where it was on the way back.
+  let section = $state<HTMLElement>();
+  $effect(() => {
+    if (!section || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) pause.inView(e.isIntersecting);
+    });
+    io.observe(section);
+    return () => {
+      io.disconnect();
+      pause.inView(true);
+    };
+  });
+
   function go(i: number) {
     index = (i + items.length) % items.length;
   }
@@ -117,6 +132,7 @@
 {#if current}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <section
+    bind:this={section}
     class="hero"
     class:mobile={isMobile}
     onpointerdown={swipeStart}
@@ -348,7 +364,9 @@
     inset: 0;
     background: var(--snow);
     transform-origin: left;
-    animation: fill linear both;
+    /* One step per pixel of the 34 px bar: it looks the same as a smooth fill, but the page
+       draws about four frames a second for it instead of sixty (half the home's idle CPU). */
+    animation: fill steps(34) both;
   }
   .dots.paused .fill {
     animation-play-state: paused;

@@ -51,4 +51,16 @@ describe("what pauses the home hero", () => {
     p.visibility(false);
     expect(p.paused).toBe(false);
   });
+
+  // Reading the rows below: the progress bar would animate out of sight.
+  it("scrolling_it_out_of_sight_pauses_it_until_it_is_back", () => {
+    const p = new HeroPause();
+    p.inView(false);
+    expect(p.paused).toBe(true);
+    p.visibility(true);
+    p.inView(true);
+    expect(p.paused).toBe(true); // still hidden
+    p.visibility(false);
+    expect(p.paused).toBe(false);
+  });
 });

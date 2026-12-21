@@ -38,6 +38,9 @@
   let items = $state.raw<MetaPreview[] | null>(null);
   let error = $state<string | null>(null);
   let sentinel: HTMLElement;
+  // The placeholders shimmer only once the row is near the screen (rows further down wait,
+  // still, instead of keeping the page drawing frames).
+  let near = $state(false);
 
   function load() {
     api
@@ -58,6 +61,7 @@
       (entries) => {
         if (!entries.some((e) => e.isIntersecting)) return;
         io.disconnect();
+        near = true;
         load();
       },
       { rootMargin: "600px 0px" },
@@ -79,7 +83,7 @@
       {:else}
         {#each Array(9) as _, i (i)}
           <div class="ph" class:ranked>
-            <div class="skeleton"></div>
+            <div class="box" class:skeleton={near}></div>
             <span></span>
           </div>
         {/each}
@@ -97,8 +101,9 @@
     width: calc(var(--poster-w) * 1.5);
     padding-left: calc(var(--poster-w) * 0.5);
   }
-  .ph .skeleton {
+  .ph .box {
     aspect-ratio: 2 / 3;
+    background: var(--ink-2);
     border-radius: var(--radius-m);
   }
   .ph span {
