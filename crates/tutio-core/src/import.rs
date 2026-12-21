@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::store::{LibraryItem, ProfileData, Progress, SeenMark};
+use crate::store::{
+    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, PROFILE_COLOR, ProfileData,
+    Progress, SeenMark, Store, same_profile_name,
+};
 
 /// One person's data from another app, ready to merge.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -476,6 +479,138 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
 
 pub use crate::clock::iso8601_secs;
 
+/// What an import put in one profile, for the confirmation shown to the person.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MergedPerson {
+    pub name: String,
+    #[serde(flatten)]
+    pub counts: MergeCounts,
+}
+
+/// Lands each imported person's history (R-IMP-2): with `separate`, in the profile of the same
+/// name (created when missing), else in the active profile (`active`). Returns what landed
+/// where and the add-on addresses they used, without repeats.
+pub fn merge_people(
+    store: &Store,
+    active: i64,
+    imported: &[ImportedProfile],
+    separate: bool,
+) -> Result<(Vec<MergedPerson>, Vec<String>)> {
+    let mut reports = Vec::new();
+    let mut urls: Vec<String> = Vec::new();
+    let mut adopted = false;
+    // The main profile before the restore. A fresh install has nothing to guard: the backup's
+    // order (its main profile first) is restored as it was.
+    let main = if store.is_pristine()? {
+        None
+    } else {
+        store.main_profile_id()?
+    };
+    for person in imported {
+        // `own`: the person's own profile, which also takes their avatar and place in the
+        // list (a backup has them); not the active one standing in for them.
+        // A person without a name (a damaged or hand-edited file) can't have a profile of
+        // their own: their history goes to the active profile, as when profiles are full.
+        let (target, own) = if separate && !person.data.name.trim().is_empty() {
+            let color = person.data.color.as_deref().unwrap_or(PROFILE_COLOR);
+            match store
+                .profiles()?
+                .into_iter()
+                .find(|p| same_profile_name(&p.name, &person.data.name))
+            {
+                Some(p) => (p.id, true),
+                // A fresh install (one profile, nothing watched, listed or saved): adopt the
+                // first imported person as the main profile. A profile with a history of
+                // its own keeps its name, and the person gets a profile of their own. Only
+                // once: the adopted person may have no history either, and the next one
+                // would rename them away.
+                None if !adopted && store.is_pristine()? => {
+                    adopted = true;
+                    let avatar = person.data.avatar.clone().or_else(|| {
+                        store
+                            .profiles()
+                            .ok()?
+                            .into_iter()
+                            .find(|p| p.id == active)
+                            .and_then(|p| p.avatar)
+                    });
+                    store.update_profile(active, &person.data.name, color, avatar.as_deref())?;
+                    (active, true)
+                }
+                None => match store.create_profile(
+                    &person.data.name,
+                    color,
+                    person.data.avatar.as_deref(),
+                ) {
+                    Ok(p) => (p.id, true),
+                    // Over the profile limit: merge the rest into the active profile.
+                    Err(Error::Invalid(why)) if why == "profile_limit" => (active, false),
+                    Err(e) => return Err(e),
+                },
+            }
+        } else {
+            (active, false)
+        };
+        if own {
+            store.restore_profile_look(target, &person.data)?;
+        }
+        let counts = store.merge_profile_data(target, &person.data)?;
+        reports.push(MergedPerson {
+            name: person.data.name.clone(),
+            counts,
+        });
+        for u in &person.addon_urls {
+            if !urls.contains(u) {
+                urls.push(u.clone());
+            }
+        }
+    }
+    // Restored places in the list never hand over the main profile (with none recorded, the
+    // first one is it): the family lock and the "can't delete" guard stay where they were.
+    if let Some(main) = main
+        && store.main_profile_id()? != Some(main)
+    {
+        store.keep_first(main)?;
+    }
+    Ok((reports, urls))
+}
+
+/// A backup file's contents (`json`), refused unless Tutio wrote it: `backup_invalid: …` when
+/// it can't be read, `backup_wrong_format` when it is some other file.
+pub fn read_backup(json: &str) -> Result<Backup> {
+    let backup: Backup =
+        serde_json::from_str(json).map_err(|e| Error::Invalid(format!("backup_invalid: {e}")))?;
+    if backup.format != BACKUP_FORMAT {
+        return Err(Error::Invalid("backup_wrong_format".to_owned()));
+    }
+    Ok(backup)
+}
+
+/// A backup's people, ready for [`merge_people`]. Its add-ons (switched-off ones too: they get
+/// their switch and order back afterwards) travel with the first person, so each is installed
+/// once.
+pub fn backup_people(profiles: Vec<ProfileData>, addons: &[AddonEntry]) -> Vec<ImportedProfile> {
+    let urls: Vec<String> = addons.iter().map(|a| a.transport_url.clone()).collect();
+    profiles
+        .into_iter()
+        .enumerate()
+        .map(|(i, data)| ImportedProfile {
+            data,
+            addon_urls: if i == 0 { urls.clone() } else { Vec::new() },
+        })
+        .collect()
+}
+
+/// An imported add-on that couldn't be installed, as the person sees it: its host name only,
+/// because add-on addresses often embed personal tokens.
+pub fn addon_label(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "addon".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,5 +801,202 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         // Watched marks hold whether the item stayed in the library or not.
         let seen: Vec<_> = p.data.watched.iter().map(|w| w.item_id.as_str()).collect();
         assert_eq!(seen, ["tt3", "tt5"]);
+    }
+
+    fn person(name: &str, listed: &[&str]) -> ImportedProfile {
+        ImportedProfile {
+            data: ProfileData {
+                name: name.into(),
+                library: listed
+                    .iter()
+                    .map(|id| LibraryItem {
+                        meta_id: (*id).into(),
+                        meta_type: "movie".into(),
+                        name: (*id).into(),
+                        poster: None,
+                        added_at: 1,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            addon_urls: vec![],
+        }
+    }
+
+    /// Restoring a family on a fresh install: the first person takes the device's empty
+    /// profile, every other one gets their own. A first person with no history once left the
+    /// device "fresh", so the second renamed that same profile and the first one was lost.
+    #[test]
+    fn restoring_on_a_fresh_install_keeps_every_person() {
+        let store = Store::open_in_memory().unwrap();
+        let active = store.profiles().unwrap()[0].id;
+        let people = [
+            person("Ana", &[]),
+            person("Bia", &["tt1"]),
+            person("Caio", &[]),
+        ];
+        let (reports, _) = merge_people(&store, active, &people, true).unwrap();
+        assert_eq!(reports.len(), 3);
+        let profiles = store.profiles().unwrap();
+        let mut names: Vec<_> = profiles.iter().map(|p| p.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Ana", "Bia", "Caio"]);
+        let ana = profiles.iter().find(|p| p.name == "Ana").unwrap();
+        assert_eq!(ana.id, active, "the first person took the device's profile");
+        let bia = profiles.iter().find(|p| p.name == "Bia").unwrap();
+        assert_eq!(store.library(bia.id).unwrap().len(), 1);
+    }
+
+    /// A restore never changes which profile is the main one. With no main profile recorded
+    /// (a device that never signed in), the main one is the first in the list; restored places
+    /// in the list once moved it, and with it the family lock and the "can't delete" guard: a
+    /// child's profile could make itself the main one by importing a backup.
+    #[test]
+    fn a_restore_never_changes_the_main_profile() {
+        let store = Store::open_in_memory().unwrap();
+        let ana = store.profiles().unwrap()[0].id;
+        store
+            .add_to_library(ana, "tt0", "movie", "Mine", None)
+            .unwrap();
+        let bia = store.create_profile("Bia", "#8CA0C8", None).unwrap().id;
+        assert_eq!(store.main_profile_id().unwrap(), Some(ana));
+        let mut first = person("Bia", &["tt1"]);
+        first.data.position = Some(0);
+        let mut later = person(&store.profiles().unwrap()[0].name, &[]);
+        later.data.position = Some(5);
+        merge_people(&store, bia, &[first, later], true).unwrap();
+        assert_eq!(store.main_profile_id().unwrap(), Some(ana));
+        // Bia keeps her history and the rest of the restored order.
+        assert_eq!(store.library(bia).unwrap().len(), 1);
+    }
+
+    /// On a fresh install the backup's order comes back as it was, its main profile first.
+    #[test]
+    fn a_fresh_install_takes_the_backups_order() {
+        let store = Store::open_in_memory().unwrap();
+        let active = store.profiles().unwrap()[0].id;
+        let mut bia = person("Bia", &["tt1"]);
+        bia.data.position = Some(1);
+        let mut ana = person("Ana", &["tt2"]);
+        ana.data.position = Some(0);
+        merge_people(&store, active, &[bia, ana], true).unwrap();
+        let main = store.main_profile_id().unwrap().unwrap();
+        let profiles = store.profiles().unwrap();
+        let main = profiles.iter().find(|p| p.id == main).unwrap();
+        assert_eq!(main.name, "Ana");
+    }
+
+    /// Past the profile limit, or without a name, a person lands in the active profile; any
+    /// other failure to create their profile (the database) is an error, not a silent merge.
+    #[test]
+    fn only_the_profile_limit_merges_into_the_active_profile() {
+        let store = Store::open_in_memory().unwrap();
+        let active = store.profiles().unwrap()[0].id;
+        store
+            .add_to_library(active, "tt0", "movie", "Mine", None)
+            .unwrap();
+        let people: Vec<_> = (0..8).map(|i| person(&format!("p{i}"), &["tt9"])).collect();
+        let (reports, _) = merge_people(&store, active, &people, true).unwrap();
+        assert_eq!(reports.len(), 8);
+        assert_eq!(store.profiles().unwrap().len(), crate::store::MAX_PROFILES);
+        assert!(
+            store
+                .library(active)
+                .unwrap()
+                .iter()
+                .any(|i| i.meta_id == "tt9")
+        );
+        // A person without a name lands in the active profile too, and the rest still lands.
+        let store = Store::open_in_memory().unwrap();
+        store
+            .add_to_library(active, "tt0", "movie", "Mine", None)
+            .unwrap();
+        let people = [person("   ", &["tt5"]), person("Dani", &["tt6"])];
+        let (reports, _) = merge_people(&store, active, &people, true).unwrap();
+        assert_eq!(reports.len(), 2);
+        assert!(
+            store
+                .library(active)
+                .unwrap()
+                .iter()
+                .any(|i| i.meta_id == "tt5")
+        );
+        assert_eq!(store.profiles().unwrap().len(), 2);
+    }
+
+    /// Everything goes to the active profile without `separate`, and each add-on address
+    /// comes back once.
+    #[test]
+    fn without_separate_everyone_lands_in_the_active_profile() {
+        let store = Store::open_in_memory().unwrap();
+        let active = store.profiles().unwrap()[0].id;
+        let mut a = person("Ana", &["tt1"]);
+        a.addon_urls = vec![
+            "https://x/manifest.json".into(),
+            "https://y/manifest.json".into(),
+        ];
+        let mut b = person("Bia", &["tt2"]);
+        b.addon_urls = vec!["https://y/manifest.json".into()];
+        let (reports, urls) = merge_people(&store, active, &[a, b], false).unwrap();
+        assert_eq!(reports.iter().map(|r| r.counts.library).sum::<usize>(), 2);
+        assert_eq!(store.profiles().unwrap().len(), 1);
+        assert_eq!(store.library(active).unwrap().len(), 2);
+        assert_eq!(urls, ["https://x/manifest.json", "https://y/manifest.json"]);
+        // The report reads as the confirmation screen expects it.
+        assert_eq!(
+            serde_json::to_value(&reports[0]).unwrap(),
+            serde_json::json!({"name": "Ana", "library": 1, "progress": 0, "watched": 0, "lists": 0})
+        );
+    }
+
+    #[test]
+    fn only_tutio_backups_are_read_and_their_addons_go_with_the_first_person() {
+        assert!(matches!(
+            read_backup("{"),
+            Err(Error::Invalid(e)) if e.starts_with("backup_invalid: ")
+        ));
+        let other = serde_json::json!({
+            "format": "other", "version": 1, "exportedAt": 1, "addons": [], "profiles": []
+        });
+        assert!(matches!(
+            read_backup(&other.to_string()),
+            Err(Error::Invalid(e)) if e == "backup_wrong_format"
+        ));
+        let store = Store::open_in_memory().unwrap();
+        store.add_to_library(1, "tt1", "movie", "x", None).unwrap();
+        let mut backup =
+            read_backup(&serde_json::to_string(&store.export().unwrap()).unwrap()).unwrap();
+        backup.profiles.push(ProfileData {
+            name: "Bia".into(),
+            ..Default::default()
+        });
+        let entries = [
+            AddonEntry {
+                transport_url: "https://a/manifest.json".into(),
+                enabled: true,
+            },
+            AddonEntry {
+                transport_url: "https://b/manifest.json".into(),
+                enabled: false,
+            },
+        ];
+        let people = backup_people(backup.profiles, &entries);
+        assert_eq!(people.len(), 2);
+        assert_eq!(
+            people[0].addon_urls,
+            ["https://a/manifest.json", "https://b/manifest.json"]
+        );
+        assert!(people[1].addon_urls.is_empty());
+    }
+
+    /// Imports name add-ons by host only: their addresses often carry personal tokens.
+    #[test]
+    fn addons_are_named_by_host_only() {
+        assert_eq!(
+            addon_label("https://addon.example/debrid=KEY/manifest.json"),
+            "addon.example"
+        );
+        assert_eq!(addon_label("http://127.0.0.1:7000/x"), "127.0.0.1");
+        assert_eq!(addon_label("not a url"), "addon");
     }
 }
