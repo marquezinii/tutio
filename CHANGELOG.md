@@ -202,6 +202,9 @@ release is published; each GitHub release also lists every commit.
   supporters only ever get cosmetic extras.
 
 ### Fixes
+- Phones: a trailer's window fits the screen with its Close button in view; the Lists button
+  on a title's page looks like its neighbours, its menu stays on screen above the bottom bar,
+  and Back closes it before leaving the page. Cast names are separated by a comma and a space.
 - The emails with a sign-up or password code, and the app's message after sending one, now say
   the code lasts 15 minutes, as it does, instead of an hour.
 - A tap that fails no longer pretends it worked: removing a title from Continue watching, the

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { t, errorTextOr } from "$lib/i18n/index.svelte";
-  import { api } from "$lib/api";
+  import { api, inTauri } from "$lib/api";
+  import { isAndroid } from "$lib/platform";
+  import { onBackButtonPress } from "@tauri-apps/api/app";
   import type { CustomList, MetaPreview } from "$lib/types";
   import Icon from "./Icon.svelte";
 
@@ -66,6 +68,32 @@
     }
   }
 
+  // The phone's Back closes the open picker, not the title's page (as the trailer does).
+  $effect(() => {
+    if (!open || !inTauri || !isAndroid) return;
+    const back = onBackButtonPress(() => (open = false)).catch(() => null);
+    return () => {
+      back.then((l) => l?.unregister()).catch(() => {});
+    };
+  });
+
+  // Kept on screen: opens upwards when the space below is taken (a phone's bottom bar, the
+  // window's edge) and slides left when it would leave the screen on the right. The title page
+  // is its own stacking context, so a z-index alone can't lift it over the bottom bar.
+  let panel = $state<HTMLElement | null>(null);
+  let up = $state(false);
+  let shift = $state(0);
+  $effect(() => {
+    if (!open || !panel) return;
+    up = false;
+    shift = 0;
+    const r = panel.getBoundingClientRect();
+    const bar = document.querySelector("nav.bottom")?.getBoundingClientRect();
+    const floor = Math.min(window.innerHeight, bar?.top ?? window.innerHeight) - 8;
+    up = r.bottom > floor && r.height + 16 < (root?.getBoundingClientRect().top ?? 0);
+    shift = Math.min(0, window.innerWidth - 8 - r.right);
+  });
+
   // Closes on Escape and on a click outside.
   $effect(() => {
     if (!open) return;
@@ -84,7 +112,7 @@
   </button>
   {#if open}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div id="list-picker" class="panel" onkeydown={(e) => e.key === "Escape" && (open = false)}>
+    <div id="list-picker" class="panel" class:up bind:this={panel} style:translate="{shift}px 0" onkeydown={(e) => e.key === "Escape" && (open = false)}>
       <b>{t("lists.pickerTitle")}</b>
       {#if lists === null}
         <p class="muted small">…</p>
@@ -121,12 +149,16 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    width: 280px;
+    width: min(280px, calc(100vw - 16px));
     padding: 14px;
     border-radius: 12px;
     background: var(--ink-2);
     border: 1px solid var(--line);
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  }
+  .panel.up {
+    top: auto;
+    bottom: calc(100% + 8px);
   }
   .boxes {
     display: flex;

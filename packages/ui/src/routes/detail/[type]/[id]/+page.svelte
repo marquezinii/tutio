@@ -400,7 +400,7 @@
 <!-- Cast and directors open their page when TMDB can be asked (a token in the build and
      "Titles and posters in your language" on, as for trailers: R-DESC-3); plain names otherwise. -->
 {#snippet names(list: string[])}
-  {#each list as name, i (`${name}:${i}`)}{#if i > 0}, {/if}{#if people && meta}<a
+  {#each list as name, i (`${name}:${i}`)}{#if i > 0}{", "}{/if}{#if people && meta}<a
         class="person"
         href={personLink(name, meta)}>{name}</a
       >{:else}{name}{/if}{/each}
@@ -776,7 +776,9 @@
     gap: 12px;
     margin-top: 26px;
   }
-  .actions .btn {
+  /* :global: the list picker's button is another component's and must match its neighbours. */
+  .actions .btn,
+  .actions :global(.picker > .btn) {
     height: 48px;
     padding: 0 26px;
   }
@@ -1248,12 +1250,20 @@
     justify-content: center;
   }
   /* The rest become a row of icon-over-label tiles, as in the streaming apps. */
+  :global(html.mobile) .more-acts :global(.picker) {
+    flex: 0 1 96px;
+  }
+  :global(html.mobile) .more-acts :global(.picker > .btn) {
+    flex: 1;
+    width: 100%;
+  }
   :global(html.mobile) .more-acts {
     display: flex;
     justify-content: flex-start;
     gap: 6px;
   }
-  :global(html.mobile) .more-acts .btn {
+  :global(html.mobile) .more-acts .btn,
+  :global(html.mobile) .more-acts :global(.picker > .btn) {
     flex: 0 1 96px;
     flex-direction: column;
     gap: 6px;
@@ -1269,7 +1279,8 @@
     text-align: center;
     line-height: 1.2;
   }
-  :global(html.mobile) .more-acts .btn :global(svg) {
+  :global(html.mobile) .more-acts .btn :global(svg),
+  :global(html.mobile) .more-acts :global(.picker > .btn svg) {
     width: 24px;
     height: 24px;
     color: var(--snow);
@@ -1277,7 +1288,8 @@
   :global(html.mobile) .more-acts .btn[aria-pressed="true"] {
     color: var(--snow);
   }
-  :global(html.mobile) .more-acts .btn:active {
+  :global(html.mobile) .more-acts .btn:active,
+  :global(html.mobile) .more-acts :global(.picker > .btn):active {
     background: rgba(245, 245, 245, 0.1);
   }
   :global(html.mobile) .similar {

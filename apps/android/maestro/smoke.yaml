@@ -45,6 +45,6 @@ appId: app.tutio.android
 - tapOn: "Watch"
 # The player screen: playing, still looking for a source, or saying none was found.
 - extendedWaitUntil:
-    visible: "Choose another source|Pause|Play|Finding the best source.*|Loading.*"
+    visible: "Choose another source|Pause|Play|Finding the best source.*|Loading.*|No add-on has a source.*"
     timeout: 30000
 - back

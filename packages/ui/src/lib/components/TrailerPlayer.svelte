@@ -132,6 +132,9 @@
     inset: 0;
     z-index: 45;
     display: grid;
+    /* One column that never grows past the screen: the header's buttons and long title can't
+       push the box wider than a phone (min-width: auto would). */
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     padding: calc(var(--topbar-h) + 8px) var(--gutter) 32px;
     background: rgba(6, 8, 13, 0.82);
@@ -151,6 +154,8 @@
   .box {
     /* As wide as fits while the 16:9 picture stays whole on short windows. */
     width: min(1120px, 100%, calc((100vh - var(--topbar-h) - 120px) * 16 / 9));
+    min-width: 0;
+    max-width: 100%;
     display: flex;
     flex-direction: column;
     gap: 12px;
