@@ -131,6 +131,7 @@ h3 {
   text-decoration: none;
   font: 650 21px/1 var(--display);
   letter-spacing: -0.02em;
+  min-height: 44px;
 }
 .brand img {
   width: 30px;
@@ -149,6 +150,56 @@ h3 {
 }
 .top nav a {
   transition: color 0.15s ease;
+}
+
+/* Where the links don't fit, they live in this menu (it opens without the page's script). */
+.menu {
+  display: none;
+  position: relative;
+}
+.menu summary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+  border-radius: 50%;
+  cursor: pointer;
+  list-style: none;
+}
+.menu summary::-webkit-details-marker {
+  display: none;
+}
+.menu[open] summary {
+  background: var(--ink-3);
+}
+.menu svg {
+  width: 24px;
+  height: 24px;
+}
+.menu > div {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: -10px;
+  width: min(280px, 100vw - 2 * var(--gutter));
+  padding: 8px;
+  border-radius: 18px;
+  background: var(--ink-3);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 24px 60px -12px rgba(0, 0, 0, 0.8);
+}
+.menu > div a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 12px;
+  color: var(--snow);
+  font-size: 16.5px;
+}
+.menu > div a:active {
+  background: rgba(245, 245, 245, 0.08);
 }
 
 /* ---- buttons ---- */
@@ -189,17 +240,29 @@ h3 {
   .btn.primary:hover {
     background: #fff;
   }
+  .menu > div a:hover {
+    background: rgba(245, 245, 245, 0.08);
+  }
 }
-/* An Android phone gets its own download first (the page's script sets data-os). */
+/* The visitor's device gets its own button first (the page's script sets data-os): Android its
+   download, a system without an app the browser version. */
 [data-os="android"] .cta .dl-droid,
-[data-os="android"] .platform.droid {
+[data-os="android"] .platform.droid,
+[data-os="other"] .cta .dl-web,
+[data-os="other"] .platform.web {
   order: -1;
 }
-[data-os="android"] .btn.dl-droid {
+/* There the header's button already opens it. */
+[data-os="other"] .top [data-web-link] {
+  display: none;
+}
+[data-os="android"] .btn.dl-droid,
+[data-os="other"] .btn.dl-web {
   background: var(--snow);
   color: var(--ink);
 }
-[data-os="android"] .btn.dl-win {
+[data-os="android"] .btn.dl-win,
+[data-os="other"] .btn.dl-win {
   background: rgba(245, 245, 245, 0.12);
   color: var(--snow);
 }
@@ -215,17 +278,27 @@ h3 {
 
 /* ---- hero ---- */
 .hero {
-  padding: clamp(48px, 7vw, 96px) 0 0;
+  padding: clamp(36px, 4.4vw, 64px) 0 0;
 }
 .hero h1 {
-  max-width: 13ch;
-  font-size: clamp(46px, 7vw, 96px);
-  line-height: 0.98;
+  font-size: clamp(40px, 6vw, 84px);
+  line-height: 1;
   letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+/* The two sentences, one on each line: the setup, then the evening. */
+.hero h1 span {
+  display: block;
+}
+.hero .lead,
+.feature p,
+.autopick .copy > p,
+.help-head p {
+  text-wrap: pretty;
 }
 .hero .lead {
-  max-width: 50ch;
-  margin: 26px 0 34px;
+  max-width: 62ch;
+  margin: 22px 0 28px;
   font-size: clamp(17px, 1.6vw, 20px);
   line-height: 1.55;
   color: var(--slate-2);
@@ -269,7 +342,7 @@ h3 {
     0 40px 80px -30px rgba(0, 0, 0, 0.8);
 }
 .hero .shot {
-  margin-top: clamp(40px, 5vw, 64px);
+  margin-top: clamp(32px, 3.6vw, 48px);
   perspective: 1600px;
 }
 .hero .shot img {
@@ -709,6 +782,20 @@ section {
 .platform .btn {
   justify-self: start;
 }
+/* The browser needs no download: one wide row under the two apps. */
+.platform.web {
+  grid-column: 1 / -1;
+}
+@media (min-width: 640px) {
+  .platform.web {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .platform.web p {
+    grid-column: 1 / -1;
+    max-width: 68ch;
+  }
+}
 .platform p {
   margin: 0;
   font-size: 14.5px;
@@ -1044,13 +1131,18 @@ footer a {
   margin-top: -24px;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 1080px) {
   .top nav {
-    gap: 18px;
+    gap: 10px;
   }
   .top nav .section-link {
     display: none;
   }
+  .menu {
+    display: block;
+  }
+}
+@media (max-width: 860px) {
   .feature,
   .feature:nth-child(even),
   .privacy,
@@ -1076,6 +1168,12 @@ footer a {
   .shot .phone {
     right: 2%;
     width: 26%;
+  }
+}
+@media (max-width: 560px) {
+  .cta .btn {
+    width: 100%;
+    justify-content: center;
   }
 }
 @media (max-width: 480px) {

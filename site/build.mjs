@@ -10,7 +10,8 @@ const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
 
 // The page's one script. The header gets its hairline once the page scrolls; the version comes
-// from the live update feed; Android visitors get the Android download first; the source demo
+// from the live update feed; the first button is the one for the visitor's device (Android: the
+// APK; no app for it, like a Mac, Linux or iPhone: Tutio in the browser); the source demo
 // plays once when it comes into view (its markup is the end state, so without JS or with
 // reduced motion the page shows that).
 const INLINE_SCRIPT = `
@@ -18,10 +19,19 @@ const INLINE_SCRIPT = `
   addEventListener("scroll", () => bar.classList.toggle("scrolled", scrollY > 8), { passive: true });
   const v = document.querySelector("[data-version]");
   if (v) fetch("/latest.json?site").then((r) => r.json()).then((j) => { v.textContent = v.dataset.version + " " + j.version; }).catch(() => {});
-  if (/Android/i.test(navigator.userAgent)) {
-    document.documentElement.dataset.os = "android";
-    for (const a of document.querySelectorAll("a[data-dl]")) a.href = "/download/android";
+  const ua = navigator.userAgent;
+  const os = /Android/i.test(ua) ? "android" : /Windows NT/i.test(ua) ? "windows" : "other";
+  document.documentElement.dataset.os = os;
+  if (os !== "windows") {
+    for (const a of document.querySelectorAll("a[data-dl]")) {
+      a.href = os === "android" ? "/download/android" : a.dataset.web;
+      if (os === "other") a.textContent = a.dataset.webLabel;
+    }
   }
+  const menu = document.querySelector(".menu");
+  menu.addEventListener("click", (e) => { if (e.target.closest("a")) menu.open = false; });
+  menu.addEventListener("keydown", (e) => { if (e.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); } });
+  addEventListener("click", (e) => { if (!menu.contains(e.target)) menu.open = false; });
   const demo = document.querySelector(".demo");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   if (demo && "IntersectionObserver" in window && !still.matches) {
@@ -78,23 +88,25 @@ const GITHUB = "https://github.com/marquezinii/tutio";
 // The same address as link text.
 const GITHUB_TEXT = GITHUB.replace("https://", "");
 const CONTACT = "contact@tutio.online";
+/** Tutio in the browser (apps/web): the same host as the account page. */
+const WEB_APP = "https://app.tutio.online/";
 const UPDATED = { "pt-BR": "20 de dezembro de 2026", en: "December 20, 2026" };
 
 const L = {
   "pt-BR": {
     base: "/",
     other: { href: "/en/", label: "English", lang: "en" },
-    title: "Tutio: filmes e séries dos seus add-ons, num app leve para Windows e Android",
+    title: "Tutio: filmes e séries dos seus add-ons, no Windows, no Android e no navegador",
     description:
-      "O Tutio junta filmes e séries dos seus add-ons num app leve e bonito para Windows e Android. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
-    nav: { features: "Recursos", start: "Como começar", faq: "Perguntas", download: "Baixar", account: "Minha conta" },
+      "O Tutio junta filmes e séries dos seus add-ons num app leve e bonito para Windows e Android, ou direto no navegador. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
+    nav: { features: "Recursos", start: "Como começar", faq: "Perguntas", download: "Baixar", account: "Minha conta", web: "Abrir no navegador", open: "Abrir", menu: "Menu" },
     skip: "Pular para o conteúdo",
-    h1: "Configure uma vez. Depois é só apertar Assistir.",
-    lead: "O Tutio é um media center grátis e leve para Windows e celulares Android, compatível com os add-ons do Stremio. Ele escolhe a melhor fonte sozinho, troca quando uma falha e leva os seus add-ons para os aparelhos da família inteira. Sem um anúncio sequer.",
+    h1: ["Configure uma vez.", "Depois é só apertar Assistir."],
+    lead: "O Tutio é um media center grátis e leve, compatível com os add-ons do Stremio. Ele escolhe a melhor fonte sozinho, troca quando uma falha e leva os seus add-ons para os aparelhos da família inteira. Sem um anúncio sequer.",
     download: "Baixar para Windows",
     android: "Baixar para Android",
-    github: "Ver o código",
-    meta: "Grátis e de código aberto, para Windows 10 e 11 (64 bits) e Android 7 ou mais novo.",
+    web: "Abrir no navegador",
+    meta: `Grátis e de <a href="${GITHUB}">código aberto</a>, para Windows 10 e 11 (64 bits) e Android 7 ou mais novo.`,
     howToInstall: "Como instalar",
     version: "Versão",
     demo: {
@@ -123,7 +135,7 @@ const L = {
       title: "Comece em três passos",
       steps: [
         {
-          h: "Baixe e instale",
+          h: "Baixe, ou abra no navegador",
           p: "Não precisa de conta. O idioma segue o do aparelho e o primeiro perfil já vem pronto.",
         },
         {
@@ -137,6 +149,7 @@ const L = {
       ],
       windows: { name: "Windows", req: "Windows 10 e 11, 64 bits", tip: 'Se o Windows avisar que o app é desconhecido, clique em "Mais informações" e em "Executar assim mesmo".' },
       androidCard: { name: "Android", req: "Android 7 ou mais novo", tip: "O app não está na Play Store: quando o celular pedir, permita a instalação." },
+      webCard: { name: "Navegador", req: "Nada para instalar, melhor no Chrome e no Edge", tip: "Para o Mac, o Linux ou um computador que não é seu. Toca links diretos nos formatos que o navegador entende; torrents e formatos como HEVC e DTS só tocam no app." },
       next: "Linux é o próximo. TV está nos planos.",
     },
     shotAlt: "Tela inicial do Tutio, com um filme em destaque e a fileira Continuar assistindo",
@@ -196,6 +209,10 @@ const L = {
         "O Tutio vem com filmes e séries?",
         "Não. O Tutio é um player: o conteúdo vem dos add-ons que você instala. Ele já vem com catálogos e legendas gratuitos (Cinemeta e OpenSubtitles). Você escolhe os outros add-ons e é responsável pelo que assiste.",
       ],
+      [
+        "Dá para usar sem instalar nada?",
+        `Dá: abra <a href="${WEB_APP}">app.tutio.online</a> no Chrome, no Edge ou em outro navegador atual. É o mesmo Tutio, com perfis, biblioteca e a sua conta. O navegador toca links diretos nos formatos que ele entende; torrents e alguns formatos (HEVC, DTS) só tocam no app. Sem conta, os dados ficam naquele navegador e somem se você limpar os dados do site.`,
+      ],
       ["Preciso criar conta?", "Não. A conta só serve para sincronizar entre aparelhos. Sem ela, o Tutio funciona completo."],
       [
         "Funciona com os add-ons do Stremio que eu já uso?",
@@ -217,7 +234,7 @@ const L = {
         "O Windows disse que o app é desconhecido. É seguro?",
         `É o aviso do SmartScreen para apps novos que ainda não têm certificado pago. Clique em "Mais informações" e depois em "Executar assim mesmo". O código é aberto e cada versão é compilada pelo GitHub, à vista de todos, em <a href="${GITHUB}/releases">${GITHUB_TEXT}/releases</a>.`,
       ],
-      ["Tem para Mac, Linux, TV ou celular?", "Tem para Windows e para celulares Android. Linux é o próximo; TV está nos planos. Mac ainda não."],
+      ["Tem para Mac, Linux, TV ou celular?", `Tem para Windows e para celulares Android. No Mac e no Linux, use o <a href="${WEB_APP}">Tutio no navegador</a>. O app para Linux é o próximo; TV está nos planos.`],
       ["Esqueci a senha. E agora?", 'Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.'],
       ["Como peço ajuda ou aviso de um erro?", `No app, em Ajustes › Sobre, toque em "Relatar por e-mail". Ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>, ou abra uma issue no <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
@@ -233,17 +250,17 @@ const L = {
   en: {
     base: "/en/",
     other: { href: "/", label: "Português", lang: "pt-BR" },
-    title: "Tutio: films and series from your add-ons, in a light app for Windows and Android",
+    title: "Tutio: films and series from your add-ons, on Windows, Android and in the browser",
     description:
-      "Tutio brings films and series from your add-ons together in a light, good-looking app for Windows and Android. It picks the best source on its own, has a profile for everyone at home and shows no ads. Free and open source.",
-    nav: { features: "Features", start: "Get started", faq: "FAQ", download: "Download", account: "My account" },
+      "Tutio brings films and series from your add-ons together in a light, good-looking app for Windows and Android, or right in the browser. It picks the best source on its own, has a profile for everyone at home and shows no ads. Free and open source.",
+    nav: { features: "Features", start: "Get started", faq: "FAQ", download: "Download", account: "My account", web: "Open in the browser", open: "Open", menu: "Menu" },
     skip: "Skip to content",
-    h1: "Set it up once. Then just press Watch.",
-    lead: "Tutio is a free, light media center for Windows and Android phones that works with Stremio add-ons. It picks the best source on its own, switches when one fails and brings your add-ons to every device in the family. Not a single ad.",
+    h1: ["Set it up once.", "Then just press Watch."],
+    lead: "Tutio is a free, light media center that works with Stremio add-ons. It picks the best source on its own, switches when one fails and brings your add-ons to every device in the family. Not a single ad.",
     download: "Download for Windows",
     android: "Download for Android",
-    github: "View the code",
-    meta: "Free and open source, for Windows 10 and 11 (64-bit) and Android 7 or newer.",
+    web: "Open in the browser",
+    meta: `Free and <a href="${GITHUB}">open source</a>, for Windows 10 and 11 (64-bit) and Android 7 or newer.`,
     howToInstall: "How to install",
     version: "Version",
     demo: {
@@ -271,7 +288,7 @@ const L = {
       title: "Up and running in three steps",
       steps: [
         {
-          h: "Download and install",
+          h: "Download, or open it in the browser",
           p: "No account needed. The language follows your device's and the first profile is ready.",
         },
         {
@@ -285,6 +302,7 @@ const L = {
       ],
       windows: { name: "Windows", req: "Windows 10 and 11, 64-bit", tip: 'If Windows warns about an unrecognised app, click "More info", then "Run anyway".' },
       androidCard: { name: "Android", req: "Android 7 or newer", tip: "The app isn't on the Play Store: when your phone asks, allow the install." },
+      webCard: { name: "Browser", req: "Nothing to install, best in Chrome and Edge", tip: "For a Mac, Linux or a computer that isn't yours. It plays direct links in the formats the browser understands; torrents and formats like HEVC and DTS play only in the app." },
       next: "Linux is next. TVs are planned.",
     },
     shotAlt: "Tutio's home screen, with a featured film and the Continue watching row",
@@ -344,6 +362,10 @@ const L = {
         "Does Tutio come with films and series?",
         "No. Tutio is a player: content comes from the add-ons you install. It ships with free catalogs and subtitles (Cinemeta and OpenSubtitles). You choose any other add-ons and are responsible for what you watch.",
       ],
+      [
+        "Can I use it without installing anything?",
+        `Yes: open <a href="${WEB_APP}">app.tutio.online</a> in Chrome, Edge or another current browser. It's the same Tutio, with profiles, library and your account. A browser plays direct links in the formats it understands; torrents and some formats (HEVC, DTS) play only in the app. Without an account, your data stays in that browser and goes if you clear the site's data.`,
+      ],
       ["Do I need an account?", "No. An account only syncs between devices. Without one, Tutio is complete."],
       [
         "Does it work with the Stremio add-ons I already use?",
@@ -365,7 +387,7 @@ const L = {
         "Windows says the app is unrecognised. Is it safe?",
         `That's SmartScreen's notice for new apps without a paid certificate yet. Click "More info", then "Run anyway". The code is open and every version is built by GitHub in the open, at <a href="${GITHUB}/releases">${GITHUB_TEXT}/releases</a>.`,
       ],
-      ["Is there a Mac, Linux, TV or phone version?", "Tutio runs on Windows and Android phones. Linux is next and TVs are planned. No Mac version yet."],
+      ["Is there a Mac, Linux, TV or phone version?", `Tutio runs on Windows and Android phones. On a Mac or Linux, use <a href="${WEB_APP}">Tutio in the browser</a>. A Linux app is next and TVs are planned.`],
       ["I forgot my password.", 'On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.'],
       ["How do I get help or report a bug?", `In the app, go to Settings › About and tap "Report by email". Or write to <a href="mailto:${CONTACT}">${CONTACT}</a>, or open an issue on <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
@@ -529,6 +551,18 @@ function page(lang, { path, title, description, body, alternate, jsonLd }) {
   const alt = alternate
     ? `<link rel="alternate" hreflang="${lang}" href="${SITE}${path}">\n<link rel="alternate" hreflang="${t.other.lang}" href="${SITE}${alternate}">\n<link rel="alternate" hreflang="x-default" href="${SITE}${lang === "en" ? alternate : path}">`
     : "";
+  // The same links twice: in the bar where they fit, in the menu where they don't (style.css).
+  const links = (cls = "") =>
+    [
+      [`${t.base}#recursos`, t.nav.features],
+      [`${t.base}#comecar`, t.nav.start],
+      [`${t.base}#perguntas`, t.nav.faq],
+      [t.accountPath, t.nav.account],
+    ]
+      .map(([href, label]) => `      <a ${cls}href="${href}">${label}</a>`)
+      .concat(`      <a ${cls}href="${WEB_APP}" data-web-link>${t.nav.web}</a>`)
+      .concat(`      <a ${cls}href="${alternate ?? t.other.href}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>`)
+      .join("\n");
   return `<!DOCTYPE html>
 <html lang="${lang}">
 <head>
@@ -558,12 +592,14 @@ ${jsonLd ?? ""}
   <div class="wrap">
     <a class="brand" href="${t.base}"><img src="/img/mark-dark.png" alt="" width="30" height="30">Tutio</a>
     <nav aria-label="${lang === "en" ? "Main" : "Principal"}">
-      <a class="section-link" href="${t.base}#recursos">${t.nav.features}</a>
-      <a class="section-link" href="${t.base}#comecar">${t.nav.start}</a>
-      <a class="section-link" href="${t.base}#perguntas">${t.nav.faq}</a>
-      <a class="section-link" href="${t.accountPath}">${t.nav.account}</a>
-      <a class="lang" href="${alternate ?? t.other.href}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>
-      <a class="btn small primary" href="/download" data-dl>${t.nav.download}</a>
+${links('class="section-link" ')}
+      <a class="btn small primary" href="/download" data-dl data-web="${WEB_APP}" data-web-label="${t.nav.open}">${t.nav.download}</a>
+      <details class="menu">
+        <summary aria-label="${t.nav.menu}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg></summary>
+        <div>
+${links()}
+        </div>
+      </details>
     </nav>
   </div>
 </header>
@@ -576,6 +612,7 @@ ${body}
     <nav aria-label="${lang === "en" ? "Footer" : "Rodapé"}">
       <a href="${t.helpPath}">${t.footer.help}</a>
       <a href="${t.accountPath}">${t.nav.account}</a>
+      <a href="${WEB_APP}">${t.nav.web}</a>
       <a href="${t.privacyPath}">${t.footer.privacy}</a>
       <a href="${t.termsPath}">${t.footer.terms}</a>
       <a href="mailto:${CONTACT}">${t.footer.contact}</a>
@@ -651,17 +688,22 @@ const PC_ICON =
 const PHONE_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>';
 
+const BROWSER_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01"/></svg>';
+
 /** Getting started is a real sequence, so it is numbered; the first step carries the downloads. */
 function start(t) {
   const s = t.start;
+  const BUTTON = { win: "primary dl-win", droid: "dl-droid", web: "dl-web" };
   const platform = (p, href, icon, label, cls) => `<div class="platform ${cls}">
           <div class="pname">${icon}<span><b>${p.name}</b><small>${p.req}</small></span></div>
-          <a class="btn ${cls === "win" ? "primary dl-win" : "dl-droid"}" href="${href}">${DL_ICON}${label}</a>
+          <a class="btn ${BUTTON[cls]}" href="${href}">${cls === "web" ? "" : DL_ICON}${label}</a>
           <p>${p.tip}</p>
         </div>`;
   const downloads = `<div class="platforms">
         ${platform(s.windows, "/download", PC_ICON, t.download, "win")}
         ${platform(s.androidCard, "/download/android", PHONE_ICON, t.android, "droid")}
+        ${platform(s.webCard, WEB_APP, BROWSER_ICON, t.web, "web")}
       </div>`;
   return `<section id="comecar" class="wrap start">
   <h2 class="section-title">${s.title}</h2>
@@ -684,7 +726,7 @@ function home(lang) {
   const cta = `<div class="cta">
       <a class="btn primary dl-win" href="/download">${DL_ICON}${t.download}</a>
       <a class="btn dl-droid" href="/download/android">${DL_ICON}${t.android}</a>
-      <a class="btn" href="${GITHUB}">${t.github}</a>
+      <a class="btn dl-web" href="${WEB_APP}">${t.web}</a>
     </div>`;
   const jsonLd = `<script type="application/ld+json">${JSON.stringify({
     "@context": "https://schema.org",
@@ -694,7 +736,7 @@ function home(lang) {
     description: t.description,
     inLanguage: lang,
     applicationCategory: "MultimediaApplication",
-    operatingSystem: "Windows 10, Windows 11, Android 7+",
+    operatingSystem: "Windows 10, Windows 11, Android 7+, any with a current web browser",
     downloadUrl: `${SITE}/download`,
     screenshot: `${SITE}/img/home.webp`,
     license: "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -704,7 +746,7 @@ function home(lang) {
   const body = `
 <section class="hero">
   <div class="wrap">
-    <h1>${t.h1}</h1>
+    <h1>${t.h1.map((l) => `<span>${l}</span>`).join(" ")}</h1>
     <p class="lead">${t.lead}</p>
     ${cta}
     <p class="meta">${t.meta} <a href="#comecar">${t.howToInstall}</a>. <span data-version="${t.version}"></span></p>
@@ -772,7 +814,7 @@ function help(lang) {
   const t = L[lang];
   const h = HELP[lang];
   const other = L[t.other.lang];
-  const fill = (s) => s.replaceAll("{contact}", CONTACT).replaceAll("{github}", GITHUB);
+  const fill = (s) => s.replaceAll("{contact}", CONTACT).replaceAll("{github}", GITHUB).replaceAll("{webapp}", WEB_APP);
   const body = `<article class="help">
   <div class="wrap">
     <div class="help-head">
@@ -824,7 +866,7 @@ write(
     path: "/404",
     title: "Página não encontrada | Tutio",
     description: "Página não encontrada",
-    body: `<article class="legal lost"><div class="wrap"><h1>Esta página não existe.</h1><p class="updated">O endereço pode ter mudado. <a href="/">Voltar para o início</a> ou <a href="/download" data-dl>baixar o Tutio</a>.</p><p class="updated" lang="en">This page doesn't exist. <a href="/en/">Go to the home page</a> or <a href="/download" data-dl>download Tutio</a>.</p></div></article>`,
+    body: `<article class="legal lost"><div class="wrap"><h1>Esta página não existe.</h1><p class="updated">O endereço pode ter mudado. <a href="/">Voltar para o início</a> ou <a href="/download" data-dl data-web="${WEB_APP}" data-web-label="abrir o Tutio no navegador">baixar o Tutio</a>.</p><p class="updated" lang="en">This page doesn't exist. <a href="/en/">Go to the home page</a> or <a href="/download" data-dl data-web="${WEB_APP}" data-web-label="open Tutio in the browser">download Tutio</a>.</p></div></article>`,
   }),
 );
 write(
@@ -846,6 +888,8 @@ write(
 > profile for everyone at home and shows no ads.
 
 - Platforms: Windows 10 and 11 (64-bit) and Android 7 or newer. Linux is next; TVs are planned.
+- In the browser: ${WEB_APP} runs the same program with nothing to install. It plays direct
+  links in the formats the browser understands; torrents and some formats (HEVC, DTS) need the app.
 - Content: Tutio hosts, provides and indexes no films or series. Everything comes from the
   add-ons each person installs; it ships only with free catalogs and subtitles (Cinemeta and
   OpenSubtitles). People choose their other add-ons and are responsible for what they watch.
@@ -865,6 +909,7 @@ write(
 - [Privacy policy](${SITE}/en/privacy)
 - [Terms of use](${SITE}/en/terms)
 - [Source code](${GITHUB})
+- [Tutio in the browser](${WEB_APP})
 - [Download for Windows](${SITE}/download) and [for Android](${SITE}/download/android)
 `,
 );

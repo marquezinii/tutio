@@ -23,7 +23,7 @@ export const HELP = {
         body: `
 <ol>
 <li>Abra <b>Addons</b>.</li>
-<li>Cole a URL do <code>manifest.json</code> do add-on (o endereço que o site do add-on dá para instalar no Stremio).</li>
+<li>Cole o link que termina em <code>manifest.json</code> (o que o site do add-on dá para instalar no Stremio).</li>
 <li>Toque em <b>Instalar</b>.</li>
 </ol>
 <p>Um add-on lento ou fora do ar nunca trava a tela: cada um tem o seu tempo, e os resultados chegam aos poucos.</p>
@@ -34,7 +34,7 @@ export const HELP = {
         id: "importar",
         h: "Trazer tudo do Stremio ou do Nuvio",
         body: `
-<p>A importação está nas boas-vindas (<b>Já usa o Nuvio ou o Stremio? Trazer meus dados</b>), em Addons (<b>Usava outro app? Importe seus addons.</b>) e em Ajustes › Seus dados (<b>Importar do Nuvio ou Stremio</b>).</p>
+<p>A importação está nas boas-vindas, em Addons (<b>Usava outro app? Importe seus addons.</b>) e em Ajustes › Seus dados (<b>Importar do Nuvio ou Stremio</b>).</p>
 <ul>
 <li><b>Nuvio:</b> lido direto da pasta do Nuvio no seu computador, sem login nem internet. Vêm perfis, progresso, já vistos, biblioteca e add-ons ligados. Você escolhe manter cada perfil do Nuvio separado ou juntar tudo no perfil em uso. Logins e chaves de serviços não são copiados.</li>
 <li><b>Stremio:</b> você entra com a conta do Stremio uma única vez, só para ler os add-ons e a biblioteca. O Tutio não guarda a senha. Os já vistos vêm só de filmes, e tudo vai para o perfil em uso.</li>
@@ -74,6 +74,18 @@ export const HELP = {
 <li><b>Sair da conta</b> tira deste aparelho o que é da conta; a conta continua guardando tudo.</li>
 <li><b>Trocar a senha</b> e <b>excluir a conta</b> ficam em <a href="/conta">Minha conta</a>, no site, como na Netflix. Excluir apaga tudo na nuvem na hora; o que está nos aparelhos fica, e eles pedem para entrar de novo (saindo da conta neles, seguem sem conta).</li>
 <li><b>Sem conta</b>, use <b>Exportar backup</b> e <b>Restaurar backup</b> em Ajustes › Seus dados. Restaurar soma ao que já existe.</li>
+</ul>`,
+      },
+      {
+        id: "navegador",
+        h: "Tutio no navegador",
+        body: `
+<p>Em <a href="{webapp}">app.tutio.online</a> o Tutio abre sem instalar nada, no computador ou no celular. Entre na sua conta e os perfis, os add-ons, a biblioteca e o ponto de cada vídeo chegam como em qualquer aparelho. Funciona melhor no Chrome e no Edge.</p>
+<ul>
+<li><b>O que toca:</b> links diretos nos formatos que o navegador entende. Torrents e formatos como HEVC e DTS só tocam no app para Windows ou Android; o modo automático já deixa essas fontes de fora.</li>
+<li><b>Uma aba por vez:</b> se o Tutio já estiver aberto em outra, a nova oferece <b>Usar aqui</b>.</li>
+<li><b>Sem conta</b>, tudo fica guardado naquele navegador e some se você limpar os dados do site. Janelas anônimas podem não deixar o Tutio guardar nada.</li>
+<li><b>Importar do Nuvio</b> só dá no app para Windows, que lê a pasta dele. Do Stremio, dá no navegador também.</li>
 </ul>`,
       },
       {
@@ -135,7 +147,7 @@ export const HELP = {
         id: "import",
         h: "Bringing everything from Stremio or Nuvio",
         body: `
-<p>Importing is in the welcome screen (<b>Already use Nuvio or Stremio? Bring my data over</b>), in Add-ons (<b>Used another app? Import your add-ons.</b>) and in Settings › Your data (<b>Import from Nuvio or Stremio</b>).</p>
+<p>Importing is in the welcome screen, in Add-ons (<b>Used another app? Import your add-ons.</b>) and in Settings › Your data (<b>Import from Nuvio or Stremio</b>).</p>
 <ul>
 <li><b>Nuvio:</b> read straight from Nuvio's folder on your computer, with no sign-in and no internet. Profiles, progress, seen marks, library and enabled add-ons come over. You choose to keep each Nuvio profile apart or put everything in the profile in use. Sign-ins and service keys aren't copied.</li>
 <li><b>Stremio:</b> you sign in with your Stremio account once, only to read the add-ons and the library. Tutio doesn't keep the password. Seen marks come only for films, and everything goes to the profile in use.</li>
@@ -175,6 +187,18 @@ export const HELP = {
 <li><b>Signing out</b> removes the account's data from this device; the account keeps all of it.</li>
 <li><b>Changing the password</b> and <b>deleting the account</b> are in <a href="/en/account">My account</a>, on the website, as on Netflix. Deleting erases everything in the cloud at once; what's on your devices stays, and they ask to sign in again (signing out on them, they go on without an account).</li>
 <li><b>Without an account</b>, use <b>Export backup</b> and <b>Restore backup</b> in Settings › Your data. Restoring adds to what's there.</li>
+</ul>`,
+      },
+      {
+        id: "browser",
+        h: "Tutio in the browser",
+        body: `
+<p>At <a href="{webapp}">app.tutio.online</a> Tutio opens with nothing to install, on a computer or a phone. Sign in to your account and your profiles, add-ons, library and the spot in every video arrive as on any device. It works best in Chrome and Edge.</p>
+<ul>
+<li><b>What it plays:</b> direct links in the formats the browser understands. Torrents and formats like HEVC and DTS play only in the Windows and Android apps; automatic mode already leaves those sources out.</li>
+<li><b>One tab at a time:</b> if Tutio is already open in another, the new one offers <b>Use here</b>.</li>
+<li><b>Without an account</b>, everything is kept in that browser and goes if you clear the site's data. Private windows may not let Tutio keep anything.</li>
+<li><b>Importing from Nuvio</b> only works in the Windows app, which reads its folder. From Stremio, it works in the browser too.</li>
 </ul>`,
       },
       {
