@@ -46,14 +46,9 @@
   let note = $state<string | null>(null);
   let backupBusy = $state(false);
   let access = $state<AddonsAccess | null>(null);
-  // Signed in to an account: only then is there a family lock to speak of (R-ADD-4).
+  // Signed in to an account (SyncSection keeps it current): only then is there a family lock
+  // to speak of (R-ADD-4).
   let signedIn = $state(false);
-  $effect(() => {
-    api.syncStatus().then(
-      (s) => (signedIn = !!s.email),
-      () => {},
-    );
-  });
   let activeSection = $state("perfis");
 
   // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
@@ -428,7 +423,7 @@
   </section>
 
   {#if !kids}
-    <div id="conta" class="anchor"><SyncSection /></div>
+    <div id="conta" class="anchor"><SyncSection bind:hasAccount={signedIn} /></div>
   {/if}
 
   <section id="fontes">

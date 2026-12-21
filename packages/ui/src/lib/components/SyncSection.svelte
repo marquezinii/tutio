@@ -10,7 +10,12 @@
   import CodeSignIn from "./CodeSignIn.svelte";
   import AccountManageNote from "./AccountManageNote.svelte";
 
+  // `hasAccount` tells the page around it, which shows the family lock only with an account.
+  let { hasAccount = $bindable(false) }: { hasAccount?: boolean } = $props();
   let info = $state<SyncInfo | null>(null);
+  $effect(() => {
+    hasAccount = !!info?.email;
+  });
   let mode = $state<"signIn" | "signUp" | "reset" | "confirm" | "code">("signIn");
   let email = $state("");
   let password = $state("");
