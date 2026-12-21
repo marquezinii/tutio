@@ -18,6 +18,26 @@ pub const MAX_QUEUED_MARKS: i64 = 1000;
 /// watches from then on still syncs.
 pub const IMPORT_HEADROOM: usize = 2000;
 
+/// What importing one seen mark or position did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Imported {
+    /// A new row.
+    Added,
+    /// A row that was already here took the service's newer position.
+    Updated,
+    /// Nothing to do (already here, or this side changed later).
+    Skipped,
+    /// It would have been a new row, but the import had no room left for one (`IMPORT_HEADROOM`).
+    NoRoom,
+}
+
+impl Imported {
+    /// Whether the profile's data changed.
+    pub fn changed(self) -> bool {
+        matches!(self, Self::Added | Self::Updated)
+    }
+}
+
 /// Tries before a seen mark the service keeps refusing is given up.
 pub const MAX_MARK_TRIES: i64 = 30;
 
@@ -300,10 +320,11 @@ impl Store {
     /// this profile has no mark for the video yet, dated when it was watched there; an existing
     /// mark is left as it is (no new date, nothing sent to the sync server again). A mark
     /// removed here after it was watched there stays removed: unmarking is the newer choice.
-    /// Returns whether a mark was added.
-    pub fn import_seen_mark(&self, profile: i64, mark: &SeenMark) -> Result<bool> {
+    /// Without `room` nothing is written: the answer is `NoRoom` where a mark would have been
+    /// added.
+    pub fn import_seen_mark(&self, profile: i64, mark: &SeenMark, room: bool) -> Result<Imported> {
         let at = mark.marked_at.clamp(1, now());
-        let added = self.atomically(|| {
+        self.atomically(|| {
             let removed_after: bool = self.conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM tombstones WHERE profile_id = ?1
                    AND kind = 'watched' AND item_key = ?2 AND deleted_at >= ?3)",
@@ -311,7 +332,19 @@ impl Store {
                 |r| r.get(0),
             )?;
             if removed_after {
-                return Ok(false);
+                return Ok(Imported::Skipped);
+            }
+            if !room {
+                let here: bool = self.conn.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM watched WHERE profile_id = ?1 AND item_id = ?2)",
+                    params![profile, mark.item_id],
+                    |r| r.get(0),
+                )?;
+                return Ok(if here {
+                    Imported::Skipped
+                } else {
+                    Imported::NoRoom
+                });
             }
             let added = self.conn.execute(
                 "INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at)
@@ -326,28 +359,35 @@ impl Store {
                     at
                 ],
             )? > 0;
-            if added {
-                self.clear_tombstone(profile, "watched", &mark.item_id)?;
+            if !added {
+                return Ok(Imported::Skipped);
             }
-            Ok(added)
-        })?;
-        Ok(added)
+            self.clear_tombstone(profile, "watched", &mark.item_id)?;
+            Ok(Imported::Added)
+        })
     }
 
     /// A position from a service (C-6: the newest side wins, as in sync). The service knows a
     /// percentage (`fraction` of the video); the position comes from this profile's own copy
     /// of the video's length, else from `p.duration_secs` (the service's runtime). With
     /// neither, or when this side changed later (a newer position, a seen mark, removing the
-    /// title from "Continue watching"), nothing changes. Returns whether it was applied.
-    pub fn import_progress(&self, profile: i64, p: &Progress, fraction: f64) -> Result<bool> {
+    /// title from "Continue watching"), nothing changes. A position already here is updated
+    /// whatever `room` says (it adds no row); without `room` a new one is `NoRoom`, not written.
+    pub fn import_progress(
+        &self,
+        profile: i64,
+        p: &Progress,
+        fraction: f64,
+        room: bool,
+    ) -> Result<Imported> {
         if !fraction.is_finite() || fraction <= 0.0 || fraction >= FINISHED_AT {
-            return Ok(false);
+            return Ok(Imported::Skipped);
         }
         let at = p.updated_at.clamp(1, now());
         self.atomically(|| {
             let local = self.progress(profile, &p.video_id)?;
             if local.as_ref().is_some_and(|l| l.updated_at >= at) {
-                return Ok(false);
+                return Ok(Imported::Skipped);
             }
             let newer_here: bool = self.conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM tombstones WHERE profile_id = ?1
@@ -358,7 +398,7 @@ impl Store {
                 |r| r.get(0),
             )?;
             if newer_here {
-                return Ok(false);
+                return Ok(Imported::Skipped);
             }
             let duration = local
                 .as_ref()
@@ -366,7 +406,10 @@ impl Store {
                 .filter(|d| d.is_finite() && *d > 0.0)
                 .unwrap_or(p.duration_secs);
             if !duration.is_finite() || duration <= 0.0 {
-                return Ok(false);
+                return Ok(Imported::Skipped);
+            }
+            if local.is_none() && !room {
+                return Ok(Imported::NoRoom);
             }
             self.conn.execute(
                 "INSERT INTO progress
@@ -391,7 +434,11 @@ impl Store {
                 ],
             )?;
             self.clear_tombstone(profile, "progress", &p.video_id)?;
-            Ok(true)
+            Ok(if local.is_some() {
+                Imported::Updated
+            } else {
+                Imported::Added
+            })
         })
     }
 }
@@ -577,11 +624,23 @@ mod tests {
     #[test]
     fn imported_marks_join_the_history_once() {
         let s = connected();
-        assert!(s.import_seen_mark(P, &mark("tt1:1:1", 100)).unwrap());
-        assert!(!s.import_seen_mark(P, &mark("tt1:1:1", 200)).unwrap());
+        assert!(
+            s.import_seen_mark(P, &mark("tt1:1:1", 100), true)
+                .unwrap()
+                .changed()
+        );
+        assert!(
+            !s.import_seen_mark(P, &mark("tt1:1:1", 200), true)
+                .unwrap()
+                .changed()
+        );
         s.mark_seen(P, &mark("tt1:1:2", 500)).unwrap();
         s.conn.execute("UPDATE watched SET dirty = 0", []).unwrap();
-        assert!(!s.import_seen_mark(P, &mark("tt1:1:2", 900)).unwrap());
+        assert!(
+            !s.import_seen_mark(P, &mark("tt1:1:2", 900), true)
+                .unwrap()
+                .changed()
+        );
         let (at, dirty): (i64, i64) = s
             .conn
             .query_row(
@@ -603,17 +662,27 @@ mod tests {
         let s = connected();
         s.mark_seen(P, &mark("tt1", 100)).unwrap();
         s.unmark_seen(P, "tt1").unwrap();
-        assert!(!s.import_seen_mark(P, &mark("tt1", 100)).unwrap());
+        assert!(
+            !s.import_seen_mark(P, &mark("tt1", 100), true)
+                .unwrap()
+                .changed()
+        );
         assert!(s.seen_marks_for(P, "tt1").unwrap().is_empty());
         let later = now() + 3600;
         assert!(
-            !s.import_seen_mark(P, &mark("tt1", later)).unwrap(),
+            !s.import_seen_mark(P, &mark("tt1", later), true)
+                .unwrap()
+                .changed(),
             "a date ahead of this clock counts as now, still not after the unmarking"
         );
         s.conn
             .execute("UPDATE tombstones SET deleted_at = 50", [])
             .unwrap();
-        assert!(s.import_seen_mark(P, &mark("tt1", 100)).unwrap());
+        assert!(
+            s.import_seen_mark(P, &mark("tt1", 100), true)
+                .unwrap()
+                .changed()
+        );
         assert_eq!(
             s.conn
                 .query_row("SELECT COUNT(*) FROM tombstones", [], |r| r
@@ -637,8 +706,9 @@ mod tests {
         let s = connected();
         // Nothing here: the service's runtime gives the position.
         assert!(
-            s.import_progress(P, &remote("tt1:1:1", 100, 3000.0), 0.5)
+            s.import_progress(P, &remote("tt1:1:1", 100, 3000.0), 0.5, true)
                 .unwrap()
+                .changed()
         );
         let p = s.progress(P, "tt1:1:1").unwrap().unwrap();
         assert_eq!(
@@ -647,25 +717,29 @@ mod tests {
         );
         // Older than what is here: ignored.
         assert!(
-            !s.import_progress(P, &remote("tt1:1:1", 90, 3000.0), 0.1)
+            !s.import_progress(P, &remote("tt1:1:1", 90, 3000.0), 0.1, true)
                 .unwrap()
+                .changed()
         );
         // Newer: applied with this side's own length of the video.
         assert!(
-            s.import_progress(P, &remote("tt1:1:1", 200, 0.0), 0.25)
+            s.import_progress(P, &remote("tt1:1:1", 200, 0.0), 0.25, true)
                 .unwrap()
+                .changed()
         );
         let p = s.progress(P, "tt1:1:1").unwrap().unwrap();
         assert_eq!((p.position_secs, p.updated_at), (750.0, 200));
         // No length on either side: a percentage alone would resume at the wrong place.
         assert!(
-            !s.import_progress(P, &remote("tt1:1:2", 100, 0.0), 0.5)
+            !s.import_progress(P, &remote("tt1:1:2", 100, 0.0), 0.5, true)
                 .unwrap()
+                .changed()
         );
         // The end of a video is a seen mark, not a place to resume.
         assert!(
-            !s.import_progress(P, &remote("tt1:1:3", 100, 3000.0), 0.95)
+            !s.import_progress(P, &remote("tt1:1:3", 100, 3000.0), 0.95, true)
                 .unwrap()
+                .changed()
         );
     }
 
@@ -676,15 +750,17 @@ mod tests {
         let s = connected();
         s.mark_seen(P, &mark("tt1:1:1", 300)).unwrap();
         assert!(
-            !s.import_progress(P, &remote("tt1:1:1", 200, 3000.0), 0.5)
+            !s.import_progress(P, &remote("tt1:1:1", 200, 3000.0), 0.5, true)
                 .unwrap()
+                .changed()
         );
         s.save_progress(P, &progress("tt1:1:2", "tt1", 10.0))
             .unwrap();
         s.remove_from_continue_watching(P, "tt1").unwrap();
         assert!(
-            !s.import_progress(P, &remote("tt1:1:2", 200, 3000.0), 0.5)
+            !s.import_progress(P, &remote("tt1:1:2", 200, 3000.0), 0.5, true)
                 .unwrap()
+                .changed()
         );
         assert!(s.continue_watching(P, 10).unwrap().is_empty());
     }

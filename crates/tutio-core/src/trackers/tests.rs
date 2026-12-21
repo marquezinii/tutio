@@ -954,7 +954,8 @@ fn an_import_keeps_the_account_under_the_sync_caps_newest_first() {
         })
         .collect();
     // The mark already here took one of the 5 places: 4 left.
-    let counts = apply_remote(&s, P, &Remote { watched, playback }).unwrap();
+    let remote = Remote { watched, playback };
+    let counts = apply_remote(&s, P, &remote).unwrap();
     assert_eq!(counts.watched, 4);
     assert_eq!(counts.progress, 1);
     // 12 watches: tt11 kept as it was, 4 added, the 7 older left; 2 older positions left.
@@ -979,8 +980,22 @@ fn an_import_keeps_the_account_under_the_sync_caps_newest_first() {
         (0, 0),
         "nothing past the budget"
     );
-    // Full: a later import adds nothing and says how much stayed there.
-    let again = apply_remote(
+    // The same history again: only what is still missing counts as left there.
+    let again = apply_remote(&s, P, &remote).unwrap();
+    assert_eq!(
+        (again.watched, again.progress, again.left_out),
+        (0, 0, 7 + 2)
+    );
+    // Full, a newer position for a title already here still comes in (it adds no row), and a
+    // new title stays on the service.
+    let newer = |i: i64, at: i64| RemotePlayback {
+        target: movie(i),
+        name: "x".into(),
+        fraction: 0.75,
+        runtime_secs: Some(100.0),
+        at,
+    };
+    let later = apply_remote(
         &s,
         P,
         &Remote {
@@ -989,9 +1004,11 @@ fn an_import_keeps_the_account_under_the_sync_caps_newest_first() {
                 name: "x".into(),
                 at: 9_999,
             }],
-            playback: Vec::new(),
+            playback: vec![newer(23, 9_000), newer(98, 9_000)],
         },
     )
     .unwrap();
-    assert_eq!((again.watched, again.left_out), (0, 1));
+    assert_eq!((later.watched, later.progress, later.left_out), (0, 1, 2));
+    assert_eq!(s.progress(P, "tt23").unwrap().unwrap().position_secs, 75.0);
+    assert_eq!(s.import_budget().unwrap(), (0, 0));
 }

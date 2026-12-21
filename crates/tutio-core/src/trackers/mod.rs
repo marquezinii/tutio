@@ -29,7 +29,7 @@ pub use trakt::Trakt;
 use crate::addon::read_capped;
 use crate::clock::{iso_from_secs, iso8601_secs, now};
 use crate::error::{Error, Result};
-use crate::store::{FINISHED_AT, Progress, SeenMark, Store};
+use crate::store::{FINISHED_AT, Imported, Progress, SeenMark, Store};
 
 /// A service a profile can connect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -276,7 +276,9 @@ pub struct ImportCounts {
 /// Bring a service's history and positions into `profile` (C-6, see `Store::import_seen_mark`
 /// and `Store::import_progress`), newest first, and only while the account stays
 /// `IMPORT_HEADROOM` under the sync server's caps (`Store::import_budget`, R-TRK-4): what would
-/// come past that stays on the service and is counted in `left_out`. One transaction: an import
+/// come past that stays on the service and is counted in `left_out` (only what would have been
+/// added: what is already here, or older than a change here, is not). A position already here
+/// still takes a newer one from the service, as that adds no row. One transaction: an import
 /// that fails halfway leaves nothing.
 pub fn apply_remote(store: &Store, profile: i64, remote: &Remote) -> Result<ImportCounts> {
     let mut watched: Vec<&RemoteWatch> = remote.watched.iter().collect();
@@ -284,13 +286,9 @@ pub fn apply_remote(store: &Store, profile: i64, remote: &Remote) -> Result<Impo
     let mut playback: Vec<&RemotePlayback> = remote.playback.iter().collect();
     playback.sort_by_key(|p| std::cmp::Reverse(p.at));
     store.atomically(|| {
-        let (seen_room, progress_room) = store.import_budget()?;
+        let (mut seen_room, mut progress_room) = store.import_budget()?;
         let mut counts = ImportCounts::default();
-        for (i, w) in watched.iter().enumerate() {
-            if counts.watched >= seen_room {
-                counts.left_out += watched.len() - i;
-                break;
-            }
+        for w in watched {
             let mark = SeenMark {
                 item_id: w.target.video_id(),
                 meta_id: w.target.meta_id(),
@@ -298,15 +296,17 @@ pub fn apply_remote(store: &Store, profile: i64, remote: &Remote) -> Result<Impo
                 name: w.name.clone(),
                 marked_at: w.at,
             };
-            if store.import_seen_mark(profile, &mark)? {
-                counts.watched += 1;
+            match store.import_seen_mark(profile, &mark, seen_room > 0)? {
+                Imported::Added => {
+                    counts.watched += 1;
+                    seen_room -= 1;
+                }
+                Imported::Updated => counts.watched += 1,
+                Imported::NoRoom => counts.left_out += 1,
+                Imported::Skipped => {}
             }
         }
-        for (i, p) in playback.iter().enumerate() {
-            if counts.progress >= progress_room {
-                counts.left_out += playback.len() - i;
-                break;
-            }
+        for p in playback {
             let row = Progress {
                 video_id: p.target.video_id(),
                 meta_id: p.target.meta_id(),
@@ -319,8 +319,14 @@ pub fn apply_remote(store: &Store, profile: i64, remote: &Remote) -> Result<Impo
                 updated_at: p.at,
                 stream: None,
             };
-            if store.import_progress(profile, &row, p.fraction)? {
-                counts.progress += 1;
+            match store.import_progress(profile, &row, p.fraction, progress_room > 0)? {
+                Imported::Added => {
+                    counts.progress += 1;
+                    progress_room -= 1;
+                }
+                Imported::Updated => counts.progress += 1,
+                Imported::NoRoom => counts.left_out += 1,
+                Imported::Skipped => {}
             }
         }
         Ok(counts)

@@ -683,7 +683,7 @@ export const en = {
   "services.importNow": "Import now",
   "services.importing": "Importing…",
   "services.imported": "Brought in: {watched} watched, {progress} in progress.",
-  "services.leftOut": "Imported your most recent history; {n} older items stayed on {service}, so the account keeps room to sync what you watch here.",
+  "services.leftOut": "Imported your most recent history; {n} older items stayed on {service}.",
   "services.disconnect": "Disconnect",
   "services.disconnectHint": "Forgets the connection on this device. Nothing is deleted on {service}.",
   "services.reconnect": "Connect again",

@@ -31,7 +31,9 @@ pub use model::{
 pub use pin::{
     PIN_ITERATIONS, PIN_TRIES, PinRefusal, PinTries, hash_pin, is_pin, is_pin_hash, verify_pin,
 };
-pub use trackers::{IMPORT_HEADROOM, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount};
+pub use trackers::{
+    IMPORT_HEADROOM, Imported, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount,
+};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
