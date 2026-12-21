@@ -1,6 +1,7 @@
 # Tutio no navegador
 
-Data: 2026-12-20 · Status: pedido pelo Felipe em 2026-12-20; desenho após o estudo de viabilidade ·
+Data: 2026-12-20 · Status: fases 1 a 3 feitas e no ar em app.tutio.online desde 2026-12-21
+(versão `0bcf0946`); pedido pelo Felipe em 2026-12-20; desenho após o estudo de viabilidade ·
 Branch: `dev`
 Estudo de viabilidade: ramo `spike/web` (`spikes/web/README.md`, `core-wasm32.patch`), que não é
 código de produto. Hospedagem: [ADR 0007](../../adr/0007-the-site-and-the-app-live-on-separate-hosts.md).

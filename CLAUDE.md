@@ -10,7 +10,7 @@ Where each thing lives and which check covers it: `CONTRIBUTING.md` (table at th
 Short version: `packages/ui` (the one interface), `crates/tutio-core` (add-ons, library,
 sync), `crates/tutio-stream` (torrents), `crates/tutio-shell` (Tauri commands shared by the
 apps), `crates/tutio-player` (libmpv, Windows only), `crates/tutio-web` + `apps/web` (Tutio in
-the browser: the core for wasm32 in a worker; phase 1, not live yet), `apps/desktop`,
+the browser: the core for wasm32 in a worker; live on app.tutio.online since 2026-12-21), `apps/desktop`,
 `apps/android`, `apps/tv` (empty), `site` (tutio.online Worker), `supabase` (sync backend),
 `scripts`, `docs`.
 Boundaries (who may depend on whom, where rules and setting keys live, the test that keeps

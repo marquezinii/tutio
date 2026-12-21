@@ -20,19 +20,21 @@
   Web Analytics injects its beacon into `app.tutio.online` too; the page's CSP blocks it (no
   analytics there, by design), which leaves one console error. Excluding the host in the
   dashboard's Web Analytics rules would silence it.
-  To rebuild the account page: from `site/`, `TUTIO_SUPABASE_URL=https://ehrwblyhccstarumjtar.supabase.co
-  TUTIO_SUPABASE_KEY=<publishable key> node app/build.mjs`, then `pnpm wrangler deploy --config
-  app/wrangler.jsonc`; the site: `node site/build.mjs`, then `pnpm wrangler deploy` in `site/`.
-- **Tutio in the browser (phases 1 to 3 done 2026-12-21; it plays) is built but not live:** it
-  takes the root of `app.tutio.online`, and that waits only for the maintainer's OK (design doc,
-  section 5). To put it live, with the production server and TMDB token in the environment (the same
-  variables as the app builds, plus `CC_`/`AR_wasm32_unknown_unknown` and `WASM_BINDGEN`, see
-  `apps/web/build.mjs`): `node apps/web/build.mjs`, then `node site/app/build.mjs --web`, set
-  `"not_found_handling": "single-page-application"` in `site/app/wrangler.jsonc` (the
-  interface's own addresses, like `/library`, answer with its page), deploy it as the account
-  page is deployed, and check with `curl -I` that `/` and `/account` each carry one
-  `Content-Security-Policy` (the app's and the account page's). To try a build locally:
-  `node apps/web/serve.mjs` (http://localhost:4174), against the local stack.
+  The account page now ships with the web app (next item): building it alone (`node
+  app/build.mjs` without `--web`) and deploying would take the web app off the root. The site:
+  `node site/build.mjs`, then `pnpm wrangler deploy` in `site/`.
+- **Tutio in the browser went live 2026-12-21** (version `0bcf0946`, with the maintainer's OK):
+  the web app at the root of `app.tutio.online`, the account page at `/account`, each with its
+  own CSP. The files come from CI: on pushes to `dev` the "Web version (wasm32)" job builds them
+  with the release builds' server and keys and keeps them as the `app-tutio-online` artifact
+  for 7 days. To put a new build live: `gh run download <run id> -n app-tutio-online -D
+  site/app/dist` (an empty folder), then from `site/`, `pnpm wrangler deploy --config
+  app/wrangler.jsonc`, and check with `curl -I` that `/`, `/library` and `/account` each carry
+  one `Content-Security-Policy` (the app's on the first two, the account page's on the last).
+  To build it locally instead: `node apps/web/build.mjs`, then `node site/app/build.mjs --web`,
+  with the same variables as the app builds plus `CC_`/`AR_wasm32_unknown_unknown` and
+  `WASM_BINDGEN` (see `apps/web/build.mjs`). To try a build against the local stack:
+  `node apps/web/serve.mjs` (http://localhost:4174).
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
