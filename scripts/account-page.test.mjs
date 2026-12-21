@@ -1,0 +1,450 @@
+// The account page's logic (site/app/src/account.mjs) against a fake sync server: signing in,
+// refreshing, the PIN hash (docs/domain-model.md's vector, through WebCrypto, so the page and
+// pin.rs can't drift), the exact shape of each write, and deleting the account. The live run
+// against the local stack is crates/tutio-core/tests/live_sync.rs
+// `the_account_page_writes_reach_devices_and_survive_old_pushes`.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { webcrypto } from "node:crypto";
+import { ciFilter, globMatches } from "./ci-filters.mjs";
+import {
+  Account,
+  AccountError,
+  FAMILY_LOCK_KEY,
+  MAIN_PROFILE_KEY,
+  PIN_ITERATIONS,
+  REAUTH_AFTER_SECS,
+  SESSION_KEY,
+  hashPin,
+  isPin,
+  mainProfileUid,
+  passwordProblem,
+} from "../site/app/src/account.mjs";
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const VECTOR = "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw==$hp5sg1DFvrCsw5n7qsO2DSIEM4lrJqZHc00NjxWG4fo=";
+const URL_ = "https://sync.example";
+
+/** sessionStorage, in memory. */
+function memoryStorage() {
+  const m = new Map();
+  return {
+    m,
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    removeItem: (k) => m.delete(k),
+  };
+}
+
+/** A fake server: `routes` maps "METHOD path-prefix" to a handler; every request is recorded. */
+function fakeServer(routes) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    const u = new URL(url);
+    const call = {
+      method: init.method,
+      path: u.pathname,
+      query: u.search,
+      headers: init.headers,
+      body: init.body === undefined ? undefined : JSON.parse(init.body),
+    };
+    calls.push(call);
+    const key = Object.keys(routes).find((k) => {
+      const [m, p] = k.split(" ");
+      return m === call.method && (u.pathname + u.search).startsWith(p);
+    });
+    if (!key) return new Response(`no route for ${call.method} ${u.pathname}${u.search}`, { status: 404 });
+    const out = await routes[key](call);
+    if (out instanceof Response) return out;
+    return new Response(out === undefined ? "" : JSON.stringify(out), { status: 200 });
+  };
+  return { calls, fetch };
+}
+
+const tokenAnswer = (id = "user-1", email = "ana@example.com", n = 1) => ({
+  access_token: `access-${n}`,
+  refresh_token: `refresh-${n}`,
+  expires_in: 3600,
+  user: { id, email },
+});
+
+function account(routes, { now = 1_000_000, storage = memoryStorage() } = {}) {
+  const server = fakeServer(routes);
+  const clock = { now };
+  const acc = new Account({
+    url: `${URL_}/`,
+    key: "anon-key",
+    fetch: server.fetch,
+    storage,
+    now: () => clock.now,
+    crypto: webcrypto,
+  });
+  return { acc, server, clock, storage };
+}
+
+async function rejects(promise, code) {
+  await assert.rejects(promise, (e) => e instanceof AccountError && e.code === code, `expected ${code}`);
+}
+
+test("the PIN hash reproduces docs/domain-model.md's vector with WebCrypto", async () => {
+  const salt = Uint8Array.from({ length: 16 }, (_, i) => i);
+  assert.equal(await hashPin("1234", { subtle: webcrypto.subtle, salt }), VECTOR);
+  // The documented vector is the one the Rust side checks too.
+  assert.ok(read("docs/domain-model.md").includes(VECTOR));
+  assert.ok(read("crates/tutio-core/src/store/pin.rs").includes(VECTOR));
+});
+
+test("the page and the core agree on the PIN's rules and the account keys", () => {
+  const pinRs = read("crates/tutio-core/src/store/pin.rs");
+  const iterations = pinRs.match(/pub const PIN_ITERATIONS: u32 = ([\d_]+);/)[1].replaceAll("_", "");
+  assert.equal(PIN_ITERATIONS, Number(iterations));
+  assert.match(pinRs, /\(4\.\.=6\)\.contains\(&pin\.len\(\)\)/, "a PIN is 4 to 6 digits in pin.rs");
+  for (const ok of ["1234", "000000", "98765"]) assert.ok(isPin(ok), ok);
+  for (const bad of ["123", "1234567", "12a4", " 1234", "１２３４", ""]) assert.ok(!isPin(bad), bad);
+  const keys = read("crates/tutio-core/src/keys.rs");
+  assert.ok(keys.includes(`pub const MAIN_PROFILE: &str = "${MAIN_PROFILE_KEY}";`));
+  assert.ok(keys.includes(`pub const FAMILY_LOCK: &str = "${FAMILY_LOCK_KEY}";`));
+  assert.ok(read("crates/tutio-core/src/store/household.rs").includes('PROFILE_ORDER: &str = "position, uid"'));
+});
+
+test("a new PIN goes out hashed, salted at random, with only the pin column", async () => {
+  const { acc, server, storage } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    "PATCH /rest/v1/profiles": (c) => [{ uid: "kid", pin: c.body.pin }],
+  });
+  await acc.signIn(" ana@example.com ", "secret-pass");
+  assert.deepEqual(server.calls[0].body, { email: "ana@example.com", password: "secret-pass" });
+  assert.equal(server.calls[0].headers.apikey, "anon-key");
+  assert.ok(JSON.parse(storage.getItem(SESSION_KEY)).accessToken, "the session is in sessionStorage");
+
+  await acc.setPin("kid", "4321");
+  await acc.setPin("kid", "4321");
+  const [a, b] = server.calls.filter((c) => c.method === "PATCH");
+  assert.equal(a.path, "/rest/v1/profiles");
+  assert.equal(a.query, "?uid=eq.kid&deleted=eq.false");
+  assert.equal(a.headers.Authorization, "Bearer access-1");
+  assert.equal(a.headers.Prefer, "return=representation");
+  assert.deepEqual(Object.keys(a.body), ["pin"], "never updated_at: the server moves synced_at");
+  assert.match(a.body.pin, /^pbkdf2-sha256\$100000\$[A-Za-z0-9+/]{22}==\$[A-Za-z0-9+/]{43}=$/);
+  assert.notEqual(a.body.pin, b.body.pin, "a new salt every time");
+  assert.ok(!JSON.stringify(server.calls).includes("4321"), "the PIN itself never leaves");
+  // The server's own check of the format (supabase/migrations/20261220000000_profile_pin.sql).
+  const check = /'\^pbkdf2-sha256\\\$\[0-9\]\{1,7\}\\\$\[A-Za-z0-9\+\/\]\+=\{0,2\}\\\$\[A-Za-z0-9\+\/\]\+=\{0,2\}\$'/;
+  assert.match(read("supabase/migrations/20261220000000_profile_pin.sql"), check);
+  assert.match(a.body.pin, /^pbkdf2-sha256\$[0-9]{1,7}\$[A-Za-z0-9+/]+={0,2}\$[A-Za-z0-9+/]+={0,2}$/);
+
+  await acc.setPin("kid", null);
+  assert.deepEqual(server.calls.at(-1).body, { pin: null });
+  await rejects(acc.setPin("kid", "12"), "pin_invalid");
+});
+
+test("a profile deleted meanwhile is not a silent success", async () => {
+  const { acc } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    "PATCH /rest/v1/profiles": () => [],
+  });
+  await acc.signIn("ana@example.com", "pw");
+  await rejects(acc.setPin("gone", "1234"), "profile_gone");
+});
+
+const household = (owner, { lock } = {}) => ({
+  "GET /rest/v1/profiles": () => [
+    { uid: "b", name: "Bia", color: "#fff", avatar: null, position: 1, pin: null, kids: false },
+    { uid: "a", name: "Ana", color: "#fff", avatar: null, position: 0, pin: VECTOR, kids: true },
+    { uid: "c", name: "Caio", color: "#fff", avatar: null, position: 1, pin: "", kids: true },
+  ],
+  "GET /rest/v1/settings": () => [
+    ...(owner ? [{ key: MAIN_PROFILE_KEY, value: owner, updated_at: 5 }] : []),
+    ...(lock ? [{ key: FAMILY_LOCK_KEY, value: lock, updated_at: 7 }] : []),
+  ],
+});
+
+test("the household reads as the app sees it: order, main profile, PINs, kids", async () => {
+  const { acc, server } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    ...household(null, { lock: "1" }),
+  });
+  await acc.signIn("ana@example.com", "pw");
+  const h = await acc.household();
+  assert.deepEqual(
+    h.profiles.map((p) => [p.uid, p.main, p.hasPin, p.kids]),
+    [
+      ["a", true, true, false], // first in order is main without account.owner; never kids
+      ["b", false, false, false],
+      ["c", false, false, true], // an empty pin is no PIN
+    ],
+  );
+  assert.equal(h.locked, true);
+  assert.equal(h.lockUpdatedAt, 7);
+  const get = server.calls.find((c) => c.path === "/rest/v1/profiles");
+  assert.match(get.query, /deleted=eq\.false/);
+  assert.match(get.query, /order=position\.asc,uid\.asc/);
+  assert.equal(mainProfileUid(h.profiles, "c"), "c");
+  assert.equal(mainProfileUid(h.profiles, "missing"), "a");
+  assert.equal(mainProfileUid([], null), null);
+});
+
+test("the kids mark never goes on the main profile", async () => {
+  const { acc, server } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    ...household("b"),
+    "PATCH /rest/v1/profiles": (c) => [{ uid: "x", ...c.body }],
+  });
+  await acc.signIn("ana@example.com", "pw");
+  await rejects(acc.setKids("b", true), "main_profile");
+  assert.equal(server.calls.filter((c) => c.method === "PATCH").length, 0);
+  await acc.setKids("a", true);
+  await acc.setKids("b", false); // taking a mark off is always fine
+  const patches = server.calls.filter((c) => c.method === "PATCH");
+  assert.deepEqual(
+    patches.map((c) => [c.query, c.body]),
+    [
+      ["?uid=eq.a&deleted=eq.false", { kids: true }],
+      ["?uid=eq.b&deleted=eq.false", { kids: false }],
+    ],
+  );
+});
+
+test("the family lock is dated after both this clock and the server's row, and read back", async () => {
+  let row = { value: "0", updated_at: 2_000_000 }; // a device whose clock runs ahead
+  const { acc, server, clock } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    "GET /rest/v1/settings": () => (row ? [row] : []),
+    "POST /rest/v1/settings": (c) => {
+      const [r] = c.body;
+      // tutio_touch: an older write is dropped without a word.
+      if (!row || r.updated_at >= row.updated_at) row = { value: r.value, updated_at: r.updated_at };
+    },
+  });
+  await acc.signIn("ana@example.com", "pw");
+  assert.deepEqual(await acc.setFamilyLock(true), { value: "1", updatedAt: 2_000_001 });
+  const post = server.calls.find((c) => c.method === "POST" && c.path === "/rest/v1/settings");
+  assert.equal(post.headers.Prefer, "resolution=merge-duplicates,return=minimal");
+  assert.deepEqual(post.body, [{ key: FAMILY_LOCK_KEY, value: "1", updated_at: 2_000_001 }]);
+  // No row yet: dated now.
+  row = null;
+  clock.now += 10;
+  assert.deepEqual(await acc.setFamilyLock(false), { value: "0", updatedAt: 1_000_010 });
+});
+
+test("a device writing the lock between the read and the write: tried again, then an error", async () => {
+  let row = { value: "0", updated_at: 10 };
+  let races = 0;
+  const { acc, server } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    "GET /rest/v1/settings": () => [row],
+    "POST /rest/v1/settings": (c) => {
+      if (races-- > 0) row = { value: "0", updated_at: c.body[0].updated_at + 50 }; // a device got there first
+      else row = { value: c.body[0].value, updated_at: c.body[0].updated_at };
+    },
+  });
+  await acc.signIn("ana@example.com", "pw");
+  races = 1;
+  assert.equal((await acc.setFamilyLock(true)).value, "1");
+  assert.equal(server.calls.filter((c) => c.method === "POST" && c.path === "/rest/v1/settings").length, 2);
+  races = 2;
+  await rejects(acc.setFamilyLock(true), "lock_race");
+});
+
+test("household changes ask for the password again after five minutes", async () => {
+  const { acc, server, clock } = account({
+    "POST /auth/v1/token?grant_type=password": (c) =>
+      c.body.password === "pw" ? tokenAnswer("user-1", "ana@example.com", server.calls.length) : new Response('{"error_code":"invalid_credentials"}', { status: 400 }),
+    "POST /auth/v1/token?grant_type=refresh_token": () => tokenAnswer("user-1", "ana@example.com", 99),
+    "PATCH /rest/v1/profiles": () => [{ uid: "a" }],
+    "POST /rest/v1/rpc/delete_my_account": () => undefined,
+  });
+  await acc.signIn("ana@example.com", "pw");
+  clock.now += REAUTH_AFTER_SECS + 1;
+  assert.ok(acc.needsReauth());
+  await rejects(acc.setPin("a", "1234"), "reauth_needed");
+  await rejects(acc.setKids("a", true), "reauth_needed");
+  await rejects(acc.setFamilyLock(true), "reauth_needed");
+  await rejects(acc.deleteAccount("ana@example.com"), "reauth_needed");
+  assert.equal(server.calls.filter((c) => c.method === "PATCH").length, 0);
+  // A refresh keeps the token alive but is not the person typing their password.
+  clock.now += 3600;
+  await acc.fresh();
+  assert.ok(acc.needsReauth());
+  await rejects(acc.reauth("wrong"), "invalid_credentials");
+  await acc.reauth("pw");
+  assert.ok(!acc.needsReauth());
+  await acc.setPin("a", "1234");
+});
+
+test("an emailed code signs in and re-confirms too, never making an account", async () => {
+  const { acc, server, clock } = account({
+    "POST /auth/v1/otp": (c) =>
+      c.body.email === "nobody@example.com"
+        ? new Response('{"code":422,"error_code":"otp_disabled","msg":"Signups not allowed for otp"}', { status: 422 })
+        : c.body.email === "busy@example.com"
+          ? new Response('{"code":429,"error_code":"over_email_send_rate_limit"}', { status: 429 })
+          : {},
+    "POST /auth/v1/verify": (c) =>
+      c.body.token === "12345678" ? tokenAnswer() : new Response('{"error_code":"otp_expired"}', { status: 403 }),
+  });
+  await acc.requestCode("ana@example.com");
+  await acc.requestCode("nobody@example.com"); // answered like a known address
+  await rejects(acc.requestCode("busy@example.com"), "too_many_requests");
+  for (const c of server.calls) assert.equal(c.body.create_user, false);
+  await rejects(acc.signInWithCode("ana@example.com", "00000000"), "code_invalid");
+  await acc.signInWithCode("ana@example.com", " 1234 5678 ");
+  const verify = server.calls.filter((c) => c.path === "/auth/v1/verify").at(-1);
+  assert.deepEqual(verify.body, { type: "email", email: "ana@example.com", token: "12345678" });
+  clock.now += REAUTH_AFTER_SECS + 1;
+  await acc.reauthWithCode("12345678");
+  assert.ok(!acc.needsReauth());
+});
+
+test("the token is refreshed within two minutes of expiring; a dead one signs the tab out", async () => {
+  let refreshOk = true;
+  const { acc, server, clock, storage } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    "POST /auth/v1/token?grant_type=refresh_token": () =>
+      refreshOk ? tokenAnswer("user-1", "ana@example.com", 2) : new Response('{"error_code":"refresh_token_not_found"}', { status: 400 }),
+  });
+  await acc.signIn("ana@example.com", "pw");
+  clock.now += 3600 - 121;
+  assert.equal((await acc.fresh()).accessToken, "access-1");
+  clock.now += 2;
+  const s = await acc.fresh();
+  assert.equal(s.accessToken, "access-2");
+  assert.deepEqual(server.calls.at(-1).body, { refresh_token: "refresh-1" });
+  refreshOk = false;
+  clock.now += 3600;
+  await rejects(acc.fresh(), "session_expired");
+  assert.equal(storage.getItem(SESSION_KEY), null);
+});
+
+test("a new password is checked first, then set after the current one signs in again", async () => {
+  const { acc, server } = account({
+    "POST /auth/v1/token?grant_type=password": (c) =>
+      c.body.password === "old-password" ? tokenAnswer("user-1", "ana@example.com", 3) : new Response('{"error_code":"invalid_credentials"}', { status: 400 }),
+    "PUT /auth/v1/user": (c) =>
+      c.body.password === "old-password" ? new Response('{"error_code":"same_password"}', { status: 422 }) : {},
+  });
+  await acc.signIn("ana@example.com", "old-password");
+  await rejects(acc.changePassword("old-password", "short"), "weak_password");
+  await rejects(acc.changePassword("old-password", "ã".repeat(40)), "password_too_long");
+  await rejects(acc.changePassword("not-it", "a brand new one"), "invalid_credentials");
+  assert.equal(server.calls.filter((c) => c.method === "PUT").length, 0);
+  await rejects(acc.changePassword("old-password", "old-password"), "same_password");
+  await acc.changePassword("old-password", "a brand new one");
+  const put = server.calls.at(-1);
+  assert.equal(put.path, "/auth/v1/user");
+  assert.equal(put.headers.Authorization, "Bearer access-3", "with the session the current password just made");
+  assert.deepEqual(put.body, { password: "a brand new one" });
+  assert.equal(passwordProblem("12345678"), null);
+  assert.equal(passwordProblem("a".repeat(72)), null);
+  assert.equal(passwordProblem("a".repeat(73)), "password_too_long");
+});
+
+test("deleting the account takes the email typed back, then forgets the session", async () => {
+  const { acc, server, storage } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer("user-1", "Ana@Example.com"),
+    "POST /rest/v1/rpc/delete_my_account": () => undefined,
+  });
+  await acc.signIn("ana@example.com", "pw");
+  await rejects(acc.deleteAccount("someone@else.com"), "confirm_mismatch");
+  assert.equal(server.calls.filter((c) => c.path.includes("delete_my_account")).length, 0);
+  await acc.deleteAccount(" ana@example.COM ");
+  const del = server.calls.at(-1);
+  assert.equal(del.method, "POST");
+  assert.equal(del.path, "/rest/v1/rpc/delete_my_account");
+  assert.deepEqual(del.body, {});
+  assert.equal(del.headers.Authorization, "Bearer access-1");
+  assert.equal(storage.getItem(SESSION_KEY), null);
+});
+
+test("signing out ends this tab's session only", async () => {
+  const { acc, server, storage } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    "POST /auth/v1/logout": () => undefined,
+  });
+  await acc.signIn("ana@example.com", "pw");
+  await acc.signOut();
+  assert.equal(server.calls.at(-1).query, "?scope=local", "global would sign every device out");
+  assert.equal(storage.getItem(SESSION_KEY), null);
+});
+
+test("storage used is counted per table without reading rows", async () => {
+  const { acc, server } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    "HEAD /rest/v1/": (c) => new Response(null, { status: 200, headers: { "Content-Range": c.path.endsWith("library") ? "0-0/42" : "*/0" } }),
+  });
+  await acc.signIn("ana@example.com", "pw");
+  const used = await acc.usage();
+  assert.deepEqual(used[0], { table: "library", used: 42, cap: 20000 });
+  assert.ok(used.slice(1).every((u) => u.used === 0));
+  for (const c of server.calls.filter((c) => c.method === "HEAD")) {
+    assert.equal(c.headers.Prefer, "count=exact");
+    assert.match(c.query, /deleted=eq\.false/);
+  }
+  // The caps shown are the server's (supabase/migrations).
+  const caps = read("supabase/migrations/20261206000000_tutio_sync.sql");
+  assert.match(caps, /library_cap after insert on public\.library\s+for each row execute function public\.tutio_row_cap\(20000,/);
+});
+
+test("server text reaches the page only as text, and the page runs no inline code", () => {
+  for (const file of ["site/app/src/account.mjs", "site/app/src/ui.mjs"]) {
+    const src = read(file);
+    assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/, file);
+  }
+  const html = read("site/app/src/account.html");
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/, "no inline script");
+  assert.doesNotMatch(html, /\sstyle=|\son[a-z]+=/i, "no inline style or handler");
+});
+
+test("the app host's build: strict CSP naming only the sync server, kept out of search", async () => {
+  const { buildApp, syncOrigin } = await import("../site/app/build.mjs");
+  const { mkdtempSync, readdirSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const out = mkdtempSync(join(tmpdir(), "tutio-app-"));
+  try {
+    buildApp({ url: "https://abc123.supabase.co", key: "fake-public-key-for-tests", out });
+    const files = readdirSync(out).sort();
+    for (const f of ["_headers", "_redirects", "account.css", "account.html", "account.mjs", "robots.txt", "strings.mjs", "ui.mjs"]) {
+      assert.ok(files.includes(f), f);
+    }
+    const headers = readFileSync(join(out, "_headers"), "utf8");
+    const csp = headers.match(/Content-Security-Policy: (.+)/)[1];
+    assert.equal(
+      csp,
+      "default-src 'self'; script-src 'self'; connect-src 'self' https://abc123.supabase.co; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
+    );
+    assert.doesNotMatch(csp, /unsafe|cloudflareinsights/, "no inline code, no analytics beacon");
+    assert.match(headers, /X-Robots-Tag: noindex/);
+    assert.equal(readFileSync(join(out, "robots.txt"), "utf8"), "User-agent: *\nDisallow: /\n");
+    const html = readFileSync(join(out, "account.html"), "utf8");
+    assert.match(html, /<meta name="tutio-sync-url" content="https:\/\/abc123\.supabase\.co">/);
+    assert.match(html, /<meta name="tutio-sync-key" content="fake-public-key-for-tests">/);
+    assert.doesNotMatch(html, /cloudflareinsights|\{\{/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+  assert.equal(syncOrigin("http://127.0.0.1:54321"), "http://127.0.0.1:54321");
+  for (const bad of ["http://abc.supabase.co", "https://abc.supabase.co/rest/v1", "nope"]) {
+    assert.throws(() => syncOrigin(bad), bad);
+  }
+  assert.throws(() => buildApp({ url: "https://abc.supabase.co", key: '"><script>', out: join(tmpdir(), "never") }));
+  // No key in the repository's copy of the page.
+  assert.match(read("site/app/src/account.html"), /content="\{\{SYNC_KEY\}\}"/);
+});
+
+test("ci runs these checks when a file they read changes", () => {
+  const read = [
+    "docs/domain-model.md",
+    "crates/tutio-core/src/store/pin.rs",
+    "crates/tutio-core/src/store/household.rs",
+    "crates/tutio-core/src/keys.rs",
+    "supabase/migrations/20261206000000_tutio_sync.sql",
+    "supabase/migrations/20261220000000_profile_pin.sql",
+    "site/app/src/account.mjs",
+    "site/app/build.mjs",
+  ];
+  const globs = ciFilter("tooling");
+  const missing = read.filter((p) => !globs.some((g) => globMatches(g, p)));
+  assert.deepEqual(missing, [], `the tooling filter misses ${missing.join(", ")}`);
+});

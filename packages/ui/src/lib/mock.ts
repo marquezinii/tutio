@@ -337,6 +337,8 @@ const handlers: Handlers = {
   setting_set: ({ key, value }) => {
     // The backend's rule, short: a kids profile keeps the language (R-PROF-10).
     if (isKids() && key === "language" && settings.has(key) && settings.get(key) !== value) throw new Error("kids_profile");
+    // The family lock is set on the account's web page only (R-ADD-4).
+    if (key === "account.addons_locked") throw new Error("account_page");
     settings.set(key, value);
   },
   import_origins: () => ({
@@ -384,7 +386,6 @@ const handlers: Handlers = {
     settings.delete("mock.email");
   },
   sync_now: () => ({ pulled: 0, pushed: 0 }),
-  sync_delete_account: desktopOnly("sync_delete_account"),
   sync_configure: desktopOnly("sync_configure"),
   // `?update` in the address: a newer version is ready (`?update=permission`, `=confirm`,
   // `=autoblocker`, `=space`, `=incompatible`, `=unverified`, `=retry`: Android's blocked

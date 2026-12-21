@@ -119,7 +119,6 @@ export const api = {
   /** `defaultName`: the profile left on the device. Throws `sync_unsent` unless `force`. */
   syncSignOut: (defaultName: string, force = false) => invoke("sync_sign_out", { defaultName, force }),
   syncNow: () => invoke("sync_now"),
-  syncDeleteAccount: () => invoke("sync_delete_account"),
   syncConfigure: (url: string, key: string) => invoke("sync_configure", { url, key }),
   appReady: (stage: string) => invoke("app_ready", { stage }).catch(() => {}),
   /** Why the app couldn't start (Android), else null. */

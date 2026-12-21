@@ -83,9 +83,14 @@ impl Store {
         Ok(self.main_profile_id()?.is_none_or(|main| main == id))
     }
 
-    /// The family lock: only the main profile changes the add-ons.
+    /// The family lock: only the main profile changes the add-ons. It is the account's, set on
+    /// its web page (R-ADD-4), so a device signed in to no account has none, whatever an older
+    /// version left in its settings when the lock was still switched here.
     pub fn family_locked(&self) -> Result<bool> {
-        Ok(self.setting(keys::FAMILY_LOCK)?.is_some_and(|v| v == "1"))
+        let signed_in = self
+            .setting(keys::SYNC_SESSION)?
+            .is_some_and(|s| !s.is_empty());
+        Ok(signed_in && self.setting(keys::FAMILY_LOCK)?.is_some_and(|v| v == "1"))
     }
 
     /// Whether `id` is a kids profile (R-PROF-10), as the account marks it. Never the main
@@ -238,6 +243,11 @@ mod tests {
         let other = s.create_profile("Other", PROFILE_COLOR, None).unwrap().id;
         assert!(s.may_change_addons(kid).unwrap(), "unlocked: anyone");
         s.set_setting(keys::FAMILY_LOCK, "1").unwrap();
+        assert!(
+            s.may_change_addons(kid).unwrap(),
+            "no account, no lock (an older version's switch)"
+        );
+        s.set_setting(keys::SYNC_SESSION, "{}").unwrap();
         assert!(!s.may_change_addons(kid).unwrap());
         assert!(s.may_change_addons(P).unwrap());
 

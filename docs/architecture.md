@@ -9,8 +9,9 @@ round that drew this map: [superpowers/specs/2026-12-20-arquitetura-limites-desi
 
 ## The parts
 
-One app process per device; the only servers are Supabase (optional sync) and the Worker behind
-tutio.online (site and update feeds). The real boundaries are processes and IPC:
+One app process per device; the only servers are Supabase (optional sync) and the Workers behind
+tutio.online (site and update feeds) and app.tutio.online (the account page, static; it talks to
+Supabase straight from the browser, ADR 0007). The real boundaries are processes and IPC:
 
 ```mermaid
 flowchart LR
@@ -42,6 +43,7 @@ flowchart LR
 | `crates/tutio-player` | The libmpv binding (Windows) | Know anything above it |
 | `apps/desktop`, `apps/android` | What only one platform has: its player, its updater, its own commands | Reach the core except through the shell |
 | `supabase/` | The sync server's tables, limits, row-level security and triggers | Trust the client: limits and the newest-row rule are enforced again there |
+| `site/app` | The account page: the only writer of a profile's PIN and kids mark and of the family lock; password and deletion | Share an origin with the public site, load a script it doesn't serve itself, or put server text in as HTML |
 
 ## Dependency rules (and the test that keeps each)
 

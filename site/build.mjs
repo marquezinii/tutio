@@ -78,7 +78,7 @@ const GITHUB = "https://github.com/marquezinii/tutio";
 // The same address as link text.
 const GITHUB_TEXT = GITHUB.replace("https://", "");
 const CONTACT = "contact@tutio.online";
-const UPDATED = { "pt-BR": "20 de dezembro de 2026", en: "December 19, 2026" };
+const UPDATED = { "pt-BR": "20 de dezembro de 2026", en: "December 20, 2026" };
 
 const L = {
   "pt-BR": {
@@ -87,7 +87,7 @@ const L = {
     title: "Tutio: filmes e séries dos seus add-ons, num app leve para Windows e Android",
     description:
       "O Tutio junta filmes e séries dos seus add-ons num app leve e bonito para Windows e Android. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
-    nav: { features: "Recursos", start: "Como começar", faq: "Perguntas", download: "Baixar" },
+    nav: { features: "Recursos", start: "Como começar", faq: "Perguntas", download: "Baixar", account: "Minha conta" },
     skip: "Pular para o conteúdo",
     h1: "Configure uma vez. Depois é só apertar Assistir.",
     lead: "O Tutio é um media center grátis e leve para Windows e celulares Android, compatível com os add-ons do Stremio. Ele escolhe a melhor fonte sozinho, troca quando uma falha e leva os seus add-ons para os aparelhos da família inteira. Sem um anúncio sequer.",
@@ -179,11 +179,11 @@ const L = {
     privacyTitle: "Seus dados são seus.",
     privacy: [
       "Sem anúncios, sem rastreamento e sem venda de dados. Sem conta, o que você assiste fica só no seu aparelho; com ela, só a biblioteca e o progresso viajam, para sincronizar.",
-      'Quer sair? Apagar a conta em Ajustes apaga tudo na hora. <a href="/privacidade">Leia a política de privacidade</a>.',
+      'Quer sair? Excluir a conta em <a href="/conta">Minha conta</a> apaga tudo na hora. <a href="/privacidade">Leia a política de privacidade</a>.',
     ],
     travels: {
       h: "Com a conta, viajam",
-      items: ["os perfis", "a biblioteca", "o progresso e as marcas de visto", "os endereços dos add‑ons", "o perfil principal e a trava dos add‑ons"],
+      items: ["os perfis", "a biblioteca", "o progresso e as marcas de visto", "os endereços dos add‑ons", "o perfil principal e a trava dos add‑ons", "os PINs e os perfis infantis"],
     },
     stays: {
       h: "Nunca vão para a conta",
@@ -207,7 +207,11 @@ const L = {
       ],
       [
         "Como coloco a família inteira?",
-        'Crie uma conta grátis e os perfis da casa, até oito. Em cada aparelho, instale o Tutio e entre na mesma conta: perfis, add-ons e progresso chegam sozinhos. Para só o perfil principal mexer nos add-ons, ligue "Addons para a família toda" em Ajustes.',
+        'Crie uma conta grátis e os perfis da casa, até oito. Em cada aparelho, instale o Tutio e entre na mesma conta: perfis, add-ons e progresso chegam sozinhos. Para só o perfil principal mexer nos add-ons, ligue a trava dos add-ons em <a href="/conta">Minha conta</a>.',
+      ],
+      [
+        "Como ponho um PIN ou um perfil infantil?",
+        'Em <a href="/conta">Minha conta</a>, aqui no site, entrando com a sua conta do Tutio: cada perfil pode ter um PIN de 4 a 6 números, e qualquer um, menos o principal, pode virar infantil (só títulos para crianças). Os aparelhos recebem na próxima sincronização. Lá também se troca a senha e se exclui a conta. Sem conta não há PIN nem perfil infantil.',
       ],
       [
         "O Windows disse que o app é desconhecido. É seguro?",
@@ -221,6 +225,8 @@ const L = {
     footer: { help: "Ajuda", privacy: "Privacidade", terms: "Termos", contact: "Contato", source: "Código-fonte", tagline: "Feito no Brasil, com código aberto." },
     faqMore: 'Mais respostas, passo a passo, na <a href="/ajuda">página de ajuda</a>.',
     helpPath: "/ajuda",
+    // The account page lives on app.tutio.online (ADR 0007); this path redirects there.
+    accountPath: "/conta",
     privacyPath: "/privacidade",
     termsPath: "/termos",
   },
@@ -230,7 +236,7 @@ const L = {
     title: "Tutio: films and series from your add-ons, in a light app for Windows and Android",
     description:
       "Tutio brings films and series from your add-ons together in a light, good-looking app for Windows and Android. It picks the best source on its own, has a profile for everyone at home and shows no ads. Free and open source.",
-    nav: { features: "Features", start: "Get started", faq: "FAQ", download: "Download" },
+    nav: { features: "Features", start: "Get started", faq: "FAQ", download: "Download", account: "My account" },
     skip: "Skip to content",
     h1: "Set it up once. Then just press Watch.",
     lead: "Tutio is a free, light media center for Windows and Android phones that works with Stremio add-ons. It picks the best source on its own, switches when one fails and brings your add-ons to every device in the family. Not a single ad.",
@@ -321,11 +327,11 @@ const L = {
     privacyTitle: "Your data stays yours.",
     privacy: [
       "No ads, no tracking and no data sales. Without an account, what you watch stays on your device; with one, only your library and progress travel, to sync.",
-      'Want out? Deleting the account in Settings erases everything at once. <a href="/en/privacy">Read the privacy policy</a>.',
+      'Want out? Deleting the account in <a href="/en/account">My account</a> erases everything at once. <a href="/en/privacy">Read the privacy policy</a>.',
     ],
     travels: {
       h: "With an account, these travel",
-      items: ["profiles", "the library", "progress and seen marks", "add‑on addresses", "the main profile and the add‑on lock"],
+      items: ["profiles", "the library", "progress and seen marks", "add‑on addresses", "the main profile and the add‑on lock", "PINs and kids profiles"],
     },
     stays: {
       h: "These never go to the account",
@@ -349,7 +355,11 @@ const L = {
       ],
       [
         "How do I bring the whole family?",
-        'Create a free account and the household\'s profiles, up to eight. On each device, install Tutio and sign in to the same account: profiles, add-ons and progress arrive on their own. To let only the main profile change the add-ons, turn on "Add-ons for the whole family" in Settings.',
+        'Create a free account and the household\'s profiles, up to eight. On each device, install Tutio and sign in to the same account: profiles, add-ons and progress arrive on their own. To let only the main profile change the add-ons, turn on the add-on lock in <a href="/en/account">My account</a>.',
+      ],
+      [
+        "How do I set a PIN or a kids profile?",
+        'In <a href="/en/account">My account</a>, here on the website, signed in with your Tutio account: each profile can have a PIN of 4 to 6 digits, and any profile but the main one can be a kids profile (children\'s titles only). Devices get it on their next sync. That\'s also where you change the password and delete the account. Without an account there\'s no PIN or kids profile.',
       ],
       [
         "Windows says the app is unrecognised. Is it safe?",
@@ -363,6 +373,7 @@ const L = {
     footer: { help: "Help", privacy: "Privacy", terms: "Terms", contact: "Contact", source: "Source code", tagline: "Made in Brazil, in the open." },
     faqMore: 'More answers, step by step, on the <a href="/en/help">help page</a>.',
     helpPath: "/en/help",
+    accountPath: "/en/account",
     privacyPath: "/en/privacy",
     termsPath: "/en/terms",
   },
@@ -383,11 +394,12 @@ const LEGAL = {
 <p>Se você criar uma conta, guardamos:</p>
 <ul>
 <li>seu e-mail e sua senha (a senha é guardada de forma criptografada e ninguém consegue lê-la);</li>
-<li>o que sincroniza: perfis (nome, cor e avatar), biblioteca, progresso de cada vídeo, marcas de visto, endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada (idioma, player, aparência e as outras preferências ficam só no aparelho);</li>
+<li>o que sincroniza: perfis (nome, cor, avatar, o PIN guardado só como hash e se é infantil), biblioteca, listas, progresso de cada vídeo, marcas de visto, endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada (idioma, player, aparência e as outras preferências ficam só no aparelho);</li>
 <li>o idioma do app, para mandar os e-mails da conta no seu idioma;</li>
 <li>o endereço IP de quem cria uma conta, por até dois dias, para impedir cadastros em massa.</li>
 </ul>
 <p>Nunca guardamos as fontes dos vídeos, buscas, arquivos nem o que você assiste fora da sua biblioteca e do seu progresso.</p>
+<p>A página <b>Minha conta</b> (app.tutio.online) fala direto do seu navegador com o servidor da conta. A sessão fica só na aba aberta e some ao fechá-la; a página não usa cookies nem estatísticas de visita, e o PIN é transformado em hash no navegador antes de sair dele.</p>
 <h2>Para que usamos</h2>
 <p>Só para fazer a sincronização funcionar, proteger o serviço contra abuso e mandar e-mails da própria conta (código para confirmar o cadastro, código para criar nova senha e aviso de senha alterada). Não há anúncios, venda de dados nem criação de perfil de consumo.</p>
 <p>Bases legais (art. 7º da LGPD): execução do serviço que você pediu ao criar a conta (inciso V) e legítimo interesse na segurança do serviço (inciso IX), no caso do IP do cadastro.</p>
@@ -396,14 +408,14 @@ const LEGAL = {
 <ul>
 <li>Supabase: banco de dados e login da conta, em servidores nos Estados Unidos;</li>
 <li>Resend: envio dos e-mails da conta;</li>
-<li>Cloudflare: hospedagem do site tutio.online, com estatísticas de visita anônimas e sem cookies;</li>
+<li>Cloudflare: hospedagem do site tutio.online, com estatísticas de visita anônimas e sem cookies, e da página Minha conta, sem estatística nenhuma;</li>
 <li>GitHub: hospedagem dos instaladores e das atualizações.</li>
 </ul>
 <p>Como alguns desses servidores ficam fora do Brasil, há transferência internacional de dados, feita com as garantias contratuais desses fornecedores (art. 33 da LGPD).</p>
 <h2>Por quanto tempo</h2>
-<p>Enquanto a conta existir. Ao apagar a conta em Ajustes, tudo o que estava guardado nela é apagado na hora. Cópias de segurança dos fornecedores podem manter dados por alguns dias antes de serem descartadas.</p>
+<p>Enquanto a conta existir. Ao excluir a conta em Minha conta (tutio.online/conta), tudo o que estava guardado nela é apagado na hora. Cópias de segurança dos fornecedores podem manter dados por alguns dias antes de serem descartadas.</p>
 <h2>Seus direitos</h2>
-<p>Você pode, a qualquer momento: ver e corrigir seus dados no próprio app, levar seus dados com o backup em Ajustes, apagar a conta em Ajustes e pedir informações sobre o tratamento. Para qualquer pedido, escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>. Você também pode reclamar na Autoridade Nacional de Proteção de Dados (ANPD).</p>
+<p>Você pode, a qualquer momento: ver e corrigir seus dados no próprio app, levar seus dados com o backup em Ajustes, excluir a conta em Minha conta (tutio.online/conta) e pedir informações sobre o tratamento. Para qualquer pedido, escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>. Você também pode reclamar na Autoridade Nacional de Proteção de Dados (ANPD).</p>
 <h2>Crianças</h2>
 <p>A conta deve ser criada por um adulto. Perfis de crianças ficam dentro da conta de um adulto, que decide o que é instalado.</p>
 <h2>Mudanças</h2>
@@ -450,11 +462,12 @@ const LEGAL = {
 <p>If you create an account, we keep:</p>
 <ul>
 <li>your email and password (the password is stored encrypted and nobody can read it);</li>
-<li>what syncs: profiles (name, colour and avatar), library, progress in each video, seen marks, add-on addresses, which profile is the main one and whether the add-on lock is on (language, player, appearance and the other preferences stay on the device);</li>
+<li>what syncs: profiles (name, colour, avatar, the PIN kept only as a hash and whether it's a kids profile), library, lists, progress in each video, seen marks, add-on addresses, which profile is the main one and whether the add-on lock is on (language, player, appearance and the other preferences stay on the device);</li>
 <li>the app language, so account emails arrive in it;</li>
 <li>the IP address of whoever creates an account, for up to two days, to stop mass sign-ups.</li>
 </ul>
 <p>We never keep video sources, searches, files or anything you watch beyond your library and progress.</p>
+<p>The <b>My account</b> page (app.tutio.online) talks straight from your browser to the account's server. The session stays only in the open tab and goes when you close it; the page uses no cookies or visit statistics, and a PIN is turned into a hash in the browser before it leaves.</p>
 <h2>What we use it for</h2>
 <p>Only to make sync work, to protect the service from abuse and to send the account's own emails (a code to confirm the sign-up, a code to set a new password and a notice when it changes). There are no ads, no data sales and no profiling.</p>
 <h2>Who we share it with</h2>
@@ -462,13 +475,13 @@ const LEGAL = {
 <ul>
 <li>Supabase: account database and sign-in, on servers in the United States;</li>
 <li>Resend: sending account emails;</li>
-<li>Cloudflare: hosting tutio.online, with anonymous, cookie-free visit statistics;</li>
+<li>Cloudflare: hosting tutio.online, with anonymous, cookie-free visit statistics, and the My account page, with no statistics at all;</li>
 <li>GitHub: hosting installers and updates.</li>
 </ul>
 <h2>How long</h2>
-<p>For as long as the account exists. Deleting the account in Settings erases everything stored for it at once. Providers' backups may keep data for a few days before it's discarded.</p>
+<p>For as long as the account exists. Deleting the account in My account (tutio.online/account) erases everything stored for it at once. Providers' backups may keep data for a few days before it's discarded.</p>
 <h2>Your rights</h2>
-<p>At any time you can see and correct your data in the app, take it with you through the backup in Settings, delete the account in Settings and ask how it's handled. For any request, write to <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
+<p>At any time you can see and correct your data in the app, take it with you through the backup in Settings, delete the account in My account (tutio.online/account) and ask how it's handled. For any request, write to <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Children</h2>
 <p>Accounts must be created by an adult. Children's profiles live inside an adult's account, who decides what gets installed.</p>
 <h2>Changes</h2>
@@ -544,6 +557,7 @@ ${jsonLd ?? ""}
       <a class="section-link" href="${t.base}#recursos">${t.nav.features}</a>
       <a class="section-link" href="${t.base}#comecar">${t.nav.start}</a>
       <a class="section-link" href="${t.base}#perguntas">${t.nav.faq}</a>
+      <a class="section-link" href="${t.accountPath}">${t.nav.account}</a>
       <a class="lang" href="${alternate ?? t.other.href}" hreflang="${t.other.lang}" lang="${t.other.lang}">${t.other.label}</a>
       <a class="btn small primary" href="/download" data-dl>${t.nav.download}</a>
     </nav>
@@ -557,6 +571,7 @@ ${body}
     <span>© 2026 Tutio. ${t.footer.tagline}</span>
     <nav aria-label="${lang === "en" ? "Footer" : "Rodapé"}">
       <a href="${t.helpPath}">${t.footer.help}</a>
+      <a href="${t.accountPath}">${t.nav.account}</a>
       <a href="${t.privacyPath}">${t.footer.privacy}</a>
       <a href="${t.termsPath}">${t.footer.terms}</a>
       <a href="mailto:${CONTACT}">${t.footer.contact}</a>
@@ -816,5 +831,38 @@ ${["/", "/en/", "/ajuda", "/en/help", "/privacidade", "/termos", "/en/privacy", 
 </urlset>
 `,
 );
-write("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`);
+// A plain-text summary for answer engines and language models (llmstxt.org), in English with
+// links to both languages. It names no add-on that brings videos (ADR 0001).
+write(
+  "llms.txt",
+  `# Tutio
+
+> Tutio is a free, open-source (GPL-3.0) media center for Windows and Android phones that works
+> with Stremio add-ons. It picks the best source on its own, switches when one fails, keeps a
+> profile for everyone at home and shows no ads.
+
+- Platforms: Windows 10 and 11 (64-bit) and Android 7 or newer. Linux is next; TVs are planned.
+- Content: Tutio hosts, provides and indexes no films or series. Everything comes from the
+  add-ons each person installs; it ships only with free catalogs and subtitles (Cinemeta and
+  OpenSubtitles). People choose their other add-ons and are responsible for what they watch.
+- Account: optional and free, only to sync profiles, library, lists, progress and add-on
+  addresses between a household's devices. Without one, the app is complete on its device.
+- Account page: ${SITE}/account (pt-BR: ${SITE}/conta) changes the password, a profile's PIN,
+  kids profiles and the family add-on lock, and deletes the account.
+- Privacy: no ads, no tracking, no data sales. Video sources, searches and device preferences
+  never leave the device.
+- Languages: English, Portuguese, Spanish, French and German.
+
+## Pages
+
+- [Home (English)](${SITE}/en/): what Tutio does, downloads, FAQ
+- [Início (português)](${SITE}/): a mesma página em português
+- [Help](${SITE}/en/help): step by step, from installing to sync
+- [Privacy policy](${SITE}/en/privacy)
+- [Terms of use](${SITE}/en/terms)
+- [Source code](${GITHUB})
+- [Download for Windows](${SITE}/download) and [for Android](${SITE}/download/android)
+`,
+);
+write("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n# A plain-text summary: ${SITE}/llms.txt\n`);
 console.log("site/dist ready");

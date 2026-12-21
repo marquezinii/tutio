@@ -562,11 +562,29 @@ impl Store {
     }
 
     /// Apply account settings from the cloud (newest wins). Ties follow the server, as for
-    /// the other tables (see `is_news`): two devices setting the family lock in the same
+    /// the other tables (see `is_news`): two devices setting the main profile in the same
     /// second end up with the value the server kept, unless ours is still to be sent.
+    ///
+    /// What only the account's page sets (the family lock) is taken as the account holds it,
+    /// whatever its date, as a profile's PIN is (`adopt_profile_lock`): this device never sends
+    /// it, so a copy of its own (an older version's switch, dated later than the page's last
+    /// change) would otherwise stay here for good, enforcing what the page says is off.
     pub fn apply_settings(&self, rows: &[SettingRow]) -> Result<usize> {
         let mut n = 0;
         for r in rows.iter().filter(|r| r.key.starts_with(ACCOUNT_PREFIX)) {
+            if crate::keys::set_on_account_page(&r.key) {
+                n += self
+                    .conn
+                    .prepare_cached(
+                        "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, 0)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+                           updated_at = excluded.updated_at, dirty = 0
+                         WHERE NOT (settings.value IS excluded.value
+                           AND settings.updated_at IS excluded.updated_at AND settings.dirty = 0)",
+                    )?
+                    .execute(params![r.key, r.value, r.updated_at])?;
+                continue;
+            }
             n += self
                 .conn
                 .prepare_cached(
@@ -776,22 +794,22 @@ mod tests {
     fn account_settings_sync_but_device_settings_stay() {
         let a = Store::open_in_memory().unwrap();
         a.set_setting("language", "pt-BR").unwrap();
-        a.set_setting("account.addons_locked", "1").unwrap();
+        a.set_setting("account.owner", "uid-1").unwrap();
         let out = a.outbox().unwrap();
         assert_eq!(out.settings.len(), 1);
-        assert_eq!(out.settings[0].key, "account.addons_locked");
+        assert_eq!(out.settings[0].key, "account.owner");
         a.mark_pushed(&out).unwrap();
         assert!(a.outbox().unwrap().settings.is_empty());
 
         let b = Store::open_in_memory().unwrap();
         assert_eq!(b.apply_settings(&out.settings).unwrap(), 1);
         assert_eq!(
-            b.setting("account.addons_locked").unwrap().as_deref(),
-            Some("1")
+            b.setting("account.owner").unwrap().as_deref(),
+            Some("uid-1")
         );
         let stale = SettingRow {
-            key: "account.addons_locked".into(),
-            value: "0".into(),
+            key: "account.owner".into(),
+            value: "uid-0".into(),
             updated_at: 1,
         };
         assert_eq!(b.apply_settings(&[stale]).unwrap(), 0);
@@ -801,21 +819,54 @@ mod tests {
         );
     }
 
+    /// The family lock is set on the account's web page: pulled like any account setting, never
+    /// sent, even when this device holds a copy marked changed (an older version's switch, or
+    /// every account setting marked for a first upload).
+    #[test]
+    fn the_family_lock_comes_from_the_account_and_never_goes_back() {
+        let s = Store::open_in_memory().unwrap();
+        let row = |value: &str, at: i64| SettingRow {
+            key: "account.addons_locked".into(),
+            value: value.into(),
+            updated_at: at,
+        };
+        assert_eq!(s.apply_settings(&[row("1", 100)]).unwrap(), 1);
+        assert_eq!(
+            s.setting("account.addons_locked").unwrap().as_deref(),
+            Some("1")
+        );
+        s.set_setting("account.addons_locked", "0").unwrap();
+        s.mark_all_dirty().unwrap();
+        assert!(s.outbox().unwrap().settings.is_empty());
+        // A copy of this device's own, dated after the account's: the account's still wins.
+        s.set_setting("account.addons_locked", "1").unwrap();
+        assert_eq!(s.apply_settings(&[row("0", 100)]).unwrap(), 1);
+        assert_eq!(
+            s.setting("account.addons_locked").unwrap().as_deref(),
+            Some("0")
+        );
+        assert_eq!(s.apply_settings(&[row("0", 100)]).unwrap(), 0, "a repeat");
+        // The page's next change arrives as before.
+        let later = crate::clock::now() + 10;
+        assert_eq!(s.apply_settings(&[row("1", later)]).unwrap(), 1);
+        assert_eq!(
+            s.setting("account.addons_locked").unwrap().as_deref(),
+            Some("1")
+        );
+    }
+
     #[test]
     fn a_settings_tie_follows_the_server() {
         let s = Store::open_in_memory().unwrap();
         let row = |value: &str| SettingRow {
-            key: "account.addons_locked".into(),
+            key: "account.owner".into(),
             value: value.into(),
             updated_at: 100,
         };
         assert_eq!(s.apply_settings(&[row("1")]).unwrap(), 1);
         // Another device wrote "0" in the same second and the server kept it.
         assert_eq!(s.apply_settings(&[row("0")]).unwrap(), 1);
-        assert_eq!(
-            s.setting("account.addons_locked").unwrap().as_deref(),
-            Some("0")
-        );
+        assert_eq!(s.setting("account.owner").unwrap().as_deref(), Some("0"));
         // A repeat changes nothing.
         assert_eq!(s.apply_settings(&[row("0")]).unwrap(), 0);
     }

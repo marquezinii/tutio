@@ -1432,3 +1432,275 @@ async fn a_family_device_signs_in_with_an_emailed_code() {
     cloud.delete_account(&http, &session).await.expect("delete");
     result
 }
+
+/// The account page's own module (site/app/src/account.mjs), run by Node with this account:
+/// `scripts/account-page-live.mjs <args>`. Its JSON answer, and whether the page accepted.
+fn account_page(cloud: &Cloud, email: &str, password: &str, args: &[&str]) -> (bool, Value) {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/account-page-live.mjs"
+    );
+    let out = std::process::Command::new("node")
+        .arg(script)
+        .args(args)
+        .env("TUTIO_LIVE_URL", &cloud.url)
+        .env("TUTIO_LIVE_KEY", &cloud.anon_key)
+        .env("ACCOUNT_EMAIL", email)
+        .env("ACCOUNT_PASSWORD", password)
+        .output()
+        .expect("node runs the account page's module");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let answer: Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|_| {
+        panic!(
+            "account page {args:?}: {stdout} {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    (out.status.success(), answer)
+}
+
+/// A new account, signed in. On the local stack (`TUTIO_LIVE_SECRET_KEY`) it is made with the
+/// admin API, already confirmed: what is under test is what comes after, and the sign-up
+/// function has its own tests. Elsewhere, the app's own sign-up.
+async fn confirmed_account(
+    cloud: &Cloud,
+    http: &reqwest::Client,
+    email: &str,
+    password: &str,
+) -> Session {
+    let Ok(key) = std::env::var("TUTIO_LIVE_SECRET_KEY") else {
+        return new_account(cloud, http, email, password).await;
+    };
+    let res = http
+        .post(format!("{}/auth/v1/admin/users", cloud.url))
+        .header("apikey", &key)
+        .bearer_auth(&key)
+        .json(&serde_json::json!({ "email": email, "password": password, "email_confirm": true }))
+        .send()
+        .await
+        .expect("admin: create user");
+    assert!(
+        res.status().is_success(),
+        "admin: create user {}",
+        res.status()
+    );
+    cloud.sign_in(http, email, password).await.expect("sign in")
+}
+
+/// The server's copy of one account setting: (value, updated_at).
+async fn server_setting(
+    http: &reqwest::Client,
+    cloud: &Cloud,
+    session: &Session,
+    key: &str,
+) -> Option<(String, i64)> {
+    let rows: Vec<Value> = http
+        .get(format!(
+            "{}/rest/v1/settings?key=eq.{key}&select=value,updated_at",
+            cloud.url
+        ))
+        .header("apikey", &cloud.anon_key)
+        .bearer_auth(&session.access_token)
+        .send()
+        .await
+        .expect("read")
+        .json()
+        .await
+        .expect("rows");
+    rows.first().map(|r| {
+        (
+            r["value"].as_str().unwrap_or_default().to_owned(),
+            r["updated_at"].as_i64().unwrap_or_default(),
+        )
+    })
+}
+
+/// What the account page writes (a PIN, a kids mark, the family lock), written by the page's
+/// own JavaScript, reaches every device on its next pull; neither this version's push (with
+/// everything marked changed) nor an older app's (which knows none of it) undoes it; and the
+/// page deletes the account.
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn the_account_page_writes_reach_devices_and_survive_old_pushes() {
+    use tutio_core::keys;
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-page-{n:x}@example.com");
+    let password = format!("pw-{n:x}-Live");
+    let session = confirmed_account(&cloud, &http, &email, &password).await;
+    let page = |args: &[&str]| account_page(&cloud, &email, &password, args);
+    let a = Mutex::new(Store::open_in_memory().unwrap());
+    let kid = a
+        .lock()
+        .unwrap()
+        .create_profile("Kid", "#8CA0C8", None)
+        .unwrap();
+    // `family_locked` counts only on a device signed in to an account (R-ADD-4); `sync_once`
+    // doesn't save the session the way the app does.
+    let signed_in = |s: &Store| s.set_setting(keys::SYNC_SESSION, "{}").unwrap();
+    signed_in(&a.lock().unwrap());
+    let mut deleted = false;
+    let result = async {
+        sync_once(&http, &cloud, &session, &a)
+            .await
+            .expect("push A");
+        // Device B joins while the lock is off, and keeps that copy.
+        let (ok, off) = page(&["lock", "off"]);
+        assert!(ok, "{off}");
+        let b = Mutex::new(Store::open_in_memory().unwrap());
+        signed_in(&b.lock().unwrap());
+        sync_once(&http, &cloud, &session, &b)
+            .await
+            .expect("sync B");
+        let old_lock_at = off["updatedAt"].as_i64().unwrap();
+        assert_eq!(
+            b.lock()
+                .unwrap()
+                .setting(keys::FAMILY_LOCK)
+                .unwrap()
+                .as_deref(),
+            Some("0")
+        );
+
+        // The page: the household as the app sees it, then its writes.
+        let (_, house) = page(&["household"]);
+        let main = house["mainUid"].as_str().unwrap().to_owned();
+        assert_ne!(main, kid.uid);
+        let (ok, refused) = page(&["kids", &main, "on"]);
+        assert_eq!(
+            (ok, &refused),
+            (false, &serde_json::json!({"error": "main_profile"}))
+        );
+        let (ok, refused) = page(&["pin", &kid.uid, "12"]);
+        assert_eq!(
+            (ok, &refused),
+            (false, &serde_json::json!({"error": "pin_invalid"}))
+        );
+        for args in [
+            &["pin", kid.uid.as_str(), "1234"][..],
+            &["kids", kid.uid.as_str(), "on"],
+            &["lock", "on"],
+        ] {
+            let (ok, answer) = page(args);
+            assert!(ok, "{args:?}: {answer}");
+        }
+        let row = server_profile(&http, &cloud, &session, &kid.uid).await;
+        let pin = row["pin"].as_str().expect("a PIN on the server").to_owned();
+        assert!(tutio_core::store::verify_pin(&pin, "1234"), "{pin}");
+        assert_eq!(row["kids"], true);
+        let (lock, lock_at) = server_setting(&http, &cloud, &session, keys::FAMILY_LOCK)
+            .await
+            .unwrap();
+        assert_eq!(lock, "1");
+        assert!(lock_at > old_lock_at, "dated after the copy devices hold");
+
+        // Device A pulls all three.
+        sync_once(&http, &cloud, &session, &a)
+            .await
+            .expect("pull A");
+        {
+            let st = a.lock().unwrap();
+            let local = st
+                .profiles()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.uid == kid.uid)
+                .unwrap();
+            assert!(local.locked && st.is_kids(local.id).unwrap());
+            assert_eq!(
+                st.profile_pin(local.id).unwrap().as_deref(),
+                Some(pin.as_str())
+            );
+            assert!(st.family_locked().unwrap());
+            assert!(!st.may_change_addons(local.id).unwrap());
+        }
+
+        // An older app pushes what it knows: the profile, newer, without the page's columns,
+        // and the lock as it last saw it.
+        let res = http
+            .post(format!("{}/rest/v1/profiles", cloud.url))
+            .header("apikey", &cloud.anon_key)
+            .bearer_auth(&session.access_token)
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
+            .json(&serde_json::json!([{
+                "uid": kid.uid, "name": "Old app", "color": "#8CA0C8", "avatar": null,
+                "position": 1, "updated_at": row["updated_at"].as_i64().unwrap() + 5,
+                "deleted": false,
+            }]))
+            .send()
+            .await
+            .unwrap();
+        assert!(res.status().is_success());
+        let res = http
+            .post(format!("{}/rest/v1/settings", cloud.url))
+            .header("apikey", &cloud.anon_key)
+            .bearer_auth(&session.access_token)
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
+            .json(&serde_json::json!([{
+                "key": keys::FAMILY_LOCK, "value": "0", "updated_at": old_lock_at,
+            }]))
+            .send()
+            .await
+            .unwrap();
+        assert!(res.status().is_success());
+        // This version's device B sends everything it holds again (as on a first upload).
+        b.lock().unwrap().mark_all_dirty().unwrap();
+        let out = sync_once(&http, &cloud, &session, &b)
+            .await
+            .expect("sync B");
+        assert!(out.push_error.is_none(), "{:?}", out.push_error);
+
+        let row = server_profile(&http, &cloud, &session, &kid.uid).await;
+        assert_eq!(row["pin"].as_str(), Some(pin.as_str()), "the PIN stays");
+        assert_eq!(row["kids"], true, "the kids mark stays");
+        assert_eq!(
+            server_setting(&http, &cloud, &session, keys::FAMILY_LOCK)
+                .await
+                .map(|(v, _)| v)
+                .as_deref(),
+            Some("1"),
+            "the lock stays"
+        );
+        {
+            let st = b.lock().unwrap();
+            assert!(st.family_locked().unwrap(), "B took the page's lock");
+            let local = st
+                .profiles()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.uid == kid.uid)
+                .unwrap();
+            assert!(local.locked && local.kids);
+        }
+
+        // Taken off on the page: off everywhere.
+        for args in [
+            &["pin", kid.uid.as_str(), "-"][..],
+            &["kids", kid.uid.as_str(), "off"],
+            &["lock", "off"],
+        ] {
+            let (ok, answer) = page(args);
+            assert!(ok, "{args:?}: {answer}");
+        }
+        sync_once(&http, &cloud, &session, &a)
+            .await
+            .expect("pull A again");
+        {
+            let st = a.lock().unwrap();
+            assert!(st.profiles().unwrap().iter().all(|p| !p.locked && !p.kids));
+            assert!(!st.family_locked().unwrap());
+        }
+
+        // Deleting the account on the page: it can no longer sign in.
+        let (ok, answer) = page(&["delete"]);
+        assert!(ok, "{answer}");
+        deleted = true;
+        assert!(cloud.sign_in(&http, &email, &password).await.is_err());
+    }
+    .await;
+    if !deleted {
+        cloud.delete_account(&http, &session).await.expect("delete");
+    }
+    result
+}

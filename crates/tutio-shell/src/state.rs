@@ -637,12 +637,13 @@ mod tests {
         *state.profile.lock().unwrap() = kid.id;
         assert!(!state.is_main_profile());
         assert_eq!(state.check_family_lock(), Ok(()), "unlocked: anyone");
-        state
-            .store
-            .lock()
-            .unwrap()
-            .set_setting(FAMILY_LOCK, "1")
-            .unwrap();
+        {
+            // The account's lock, on a device signed in to it.
+            let st = state.store.lock().unwrap();
+            st.set_setting(FAMILY_LOCK, "1").unwrap();
+            st.set_setting(tutio_core::keys::SYNC_SESSION, "{}")
+                .unwrap();
+        }
         assert_eq!(state.check_family_lock(), Err("addons_locked".into()));
         *state.profile.lock().unwrap() = first.id;
         assert_eq!(state.check_family_lock(), Ok(()));

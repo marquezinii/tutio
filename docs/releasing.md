@@ -31,7 +31,28 @@
   3. In a shell with `RESEND_API_KEY` exported: `pnpm supabase config push`, which adds the
      `magic_link` email (`supabase/templates/magic_link.html`) used by "Get a code by email
      instead". Check its diff before confirming: it pushes the whole auth config.
-  Then the account page (app.tutio.online), then the merge that publishes the apps.
+  Then the account page (app.tutio.online, next item), then the merge that publishes the apps.
+- **The account page and the site's redirect** (`site/app`, `site/worker.js`; nothing deployed
+  yet). With the maintainer's OK, after the Supabase steps above and before the merge:
+  1. **App host first.** In a shell with the sync server the apps embed (the same values as
+     the `TUTIO_SUPABASE_URL` and `TUTIO_SUPABASE_KEY` secrets; the key is the publishable
+     one): `TUTIO_SUPABASE_URL=https://ehrwblyhccstarumjtar.supabase.co
+     TUTIO_SUPABASE_KEY=<publishable key> node site/app/build.mjs`, then
+     `pnpm wrangler deploy --config app/wrangler.jsonc` (the script runs in `site/`). It
+     creates the Worker `tutio-app`; its `custom_domain` route makes the DNS record and the
+     certificate for `app.tutio.online` by itself, so check first that the zone has no other
+     record for `app` (Cloudflare refuses the custom domain over an existing one).
+     Check: `curl -sI https://app.tutio.online/account` shows `X-Robots-Tag: noindex` and a
+     `Content-Security-Policy` whose `connect-src` names the Supabase origin;
+     `curl -s https://app.tutio.online/robots.txt` disallows all; signing in with a real
+     account works and the browser console shows no CSP error.
+  2. **Then the site:** `node site/build.mjs`, then `pnpm wrangler deploy`. Check:
+     `curl -sI https://tutio.online/account -H "Accept-Language: en"` answers 302 to
+     `https://app.tutio.online/account?lang=en`, `/conta` to `?lang=pt-BR`, and
+     `https://tutio.online/llms.txt` is there. The site goes after the app host: its menu and
+     help link to `/conta`, which must land on a live page.
+  3. Only then merge `dev` into `main` (the apps' "Manage on tutio.online" opens
+     `https://tutio.online/account`).
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()

@@ -326,7 +326,8 @@ fn prune_safety_copies(dir: &Path, kind: &str, keep: usize) {
 
 /// Whether a backup's setting is restored here: only what travels in backups
 /// (`keys::travels_in_backup`: never this device's sign-in, choices keyed by another device's
-/// profile ids, or the main profile), and account-wide ones only by the main profile.
+/// profile ids, the main profile or the family lock), and account-wide ones only by the main
+/// profile.
 fn restorable_setting(key: &str, main: bool) -> bool {
     keys::travels_in_backup(key) && (main || !keys::is_account(key))
 }
@@ -344,8 +345,8 @@ pub async fn backup_import(
         return Err("backup_wrong_format".into());
     }
     {
-        // Account-wide choices (the family lock, the main profile) are the main profile's to
-        // restore, as when set by hand.
+        // Account-wide choices are the main profile's to restore, as when set by hand (the main
+        // profile itself and the family lock never come from a backup).
         let main = state.is_main_profile();
         let store = state.store.lock().unwrap();
         for (k, v) in &backup.settings {
@@ -556,9 +557,9 @@ mod tests {
             assert!(restorable_setting(key, false), "{key}");
             assert!(restorable_setting(key, true), "{key}");
         }
-        // The family lock is account-wide: the main profile's only.
+        // The family lock is the account page's alone: no backup turns it back (R-ADD-4).
         assert!(!restorable_setting("account.addons_locked", false));
-        assert!(restorable_setting("account.addons_locked", true));
+        assert!(!restorable_setting("account.addons_locked", true));
         // Never this device's sign-in, its active profile, choices keyed by another device's
         // profile ids, or the main profile: it names a uid the file doesn't carry, and once
         // handed the main profile to whoever came first in the list.

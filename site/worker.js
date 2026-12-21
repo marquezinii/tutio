@@ -3,6 +3,8 @@
 //   /download/android     -> the newest Android APK
 //   /latest.json          -> the Windows updater feed, so installed apps can update through tutio.online
 //   /latest-android.json  -> the Android updater feed
+//   /account, /conta, /en/account -> the account page on the app host (ADR 0007), in the
+//                            visitor's language; the apps link here, so the page can move
 // Feed requests are counted per platform per day (Analytics Engine, `FEEDS`), see count().
 // All read the feeds GitHub publishes with every release, cached for five minutes. When GitHub
 // can't be reached the downloads fall back to the releases page instead of failing.
@@ -51,6 +53,31 @@ async function fileUrl(res, pick) {
   }
 }
 
+/** The account page. It lives on the app host, never on the site (ADR 0007). */
+const ACCOUNT_PAGE = "https://app.tutio.online/account";
+
+/**
+ * Where `/account` and its siblings send the visitor, keeping the language: the path's own
+ * (`/conta` is Portuguese, `/en/account` English), else the browser's first choice between the
+ * two by `Accept-Language` (with its q-values), else Portuguese, the site's own. Null for any
+ * other path.
+ */
+export function accountRedirect(path, acceptLanguage) {
+  if (path === "/conta") return `${ACCOUNT_PAGE}?lang=pt-BR`;
+  if (path === "/en/account") return `${ACCOUNT_PAGE}?lang=en`;
+  if (path !== "/account") return null;
+  let best = { lang: "pt-BR", q: -1 };
+  for (const part of String(acceptLanguage ?? "").split(",")) {
+    const [tag, ...params] = part.trim().toLowerCase().split(";");
+    const qParam = params.map((p) => p.trim()).find((p) => p.startsWith("q="));
+    const q = qParam ? Number(qParam.slice(2)) : 1;
+    if (!Number.isFinite(q) || q <= 0) continue;
+    const lang = tag.startsWith("pt") ? "pt-BR" : tag.startsWith("en") ? "en" : null;
+    if (lang && q > best.q) best = { lang, q };
+  }
+  return `${ACCOUNT_PAGE}?lang=${best.lang}`;
+}
+
 /**
  * One data point per updater feed served: how many installed apps ask for updates each day,
  * by platform, and nothing else (no address, agent, country or anything that tells one device
@@ -77,6 +104,14 @@ export default {
       const out = new Response(res.body, res);
       out.headers.set("Access-Control-Allow-Origin", "*");
       return out;
+    }
+    const account = accountRedirect(path, request.headers.get("Accept-Language"));
+    if (account) {
+      // Chosen per visitor by language: never kept by a cache.
+      return new Response(null, {
+        status: 302,
+        headers: { Location: account, "Cache-Control": "no-store", Vary: "Accept-Language" },
+      });
     }
     if (path === "/download" || path === "/download/android") {
       const android = path === "/download/android";

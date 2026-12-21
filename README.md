@@ -52,8 +52,8 @@ which add-ons actually work on *your* connection. You can still pick by hand whe
 
 **Set it up once for the whole family.** One person installs the add-ons; every profile and
 every device signed in to that account gets them automatically. Grandparents just pick their
-profile and press Watch. The main profile can lock add-ons so nobody breaks the setup by
-accident.
+profile and press Watch. The family add-on lock, set on your account's page at tutio.online, keeps the
+setup from being broken by accident.
 
 <p align="center">
   <img src="docs/screenshots/profiles.png" alt="Who's watching? with family profiles" width="640" />
@@ -82,7 +82,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 | **Profiles** | Up to 8, each with its own library, progress and seen marks; 42 built-in illustrated avatars, people of every look |
 | **Continue watching** | One click resumes at the exact second, even after closing the app mid-film |
 | **Cloud sync (optional, free)** | Profiles, library, progress, seen marks and add-ons across devices. Private, delta-based, works offline first. The first screen offers *Sign in*, *Create account* or *Continue without an account* |
-| **Family add-ons** | Add-ons belong to the account; the main profile can lock them |
+| **Family add-ons** | Add-ons belong to the account; a lock on your account's page (tutio.online/account) leaves them to the main profile |
 | **Import** | One click from **Nuvio** (reads its local data, no login) and **Stremio** (account add-ons and library) |
 | **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, next episode by itself, keyboard shortcuts |
 | **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, volume levelling, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
@@ -181,7 +181,7 @@ crates/tutio-core     add-on protocol, aggregation, automatic source ranking, SQ
 crates/tutio-stream   torrent engine + local HTTP range server (librqbit)
 crates/tutio-player   libmpv runtime binding (dynamic loading)
 supabase/             optional cloud sync: schema with RLS, sign-up function
-site/                 tutio.online (Cloudflare Worker)
+site/                 tutio.online (Cloudflare Worker); site/app: the account page on app.tutio.online
 assets/               branding and app icons
 scripts/              release helpers (version stamp, libmpv, installer art)
 ```

@@ -200,16 +200,6 @@
   const mayEdit = (id: number) => !kids && mayEditProfile(access, id);
   const mayDelete = (id: number) => mayDeleteProfile(access, id, session.active);
 
-  async function toggleAddonLock() {
-    if (!access) return;
-    try {
-      await api.setSetting("account.addons_locked", access.locked ? "0" : "1");
-      access = await api.addonsAccess();
-    } catch (e) {
-      flash(errorText(e));
-    }
-  }
-
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
   function flash(text: string) {
     note = text;
@@ -410,14 +400,12 @@
       <div class="family">
         <h3>{t("settings.familyAddons")}</h3>
         <p class="muted small">{t("settings.familyAddonsText", { main: access.mainName })}</p>
-        {#if access.isMain}
-          <label class="switch">
-            <input type="checkbox" checked={access.locked} onchange={toggleAddonLock} />
-            <span class="track" aria-hidden="true"></span>
-            <span class="row-name">{t("settings.addonLock")}<small>{t("settings.addonLockHint")}</small></span>
-          </label>
-        {:else if access.locked}
+        <!-- The lock is the account's, switched on its web page (R-ADD-4); the app shows and
+             enforces it. -->
+        {#if access.locked}
           <p class="small lockinfo"><Icon name="check" size={14} />{t("settings.addonLockedBy", { main: access.mainName })}</p>
+        {:else}
+          <p class="small lockinfo">{t("settings.addonLockOff")}</p>
         {/if}
       </div>
     {/if}
@@ -432,7 +420,7 @@
   </section>
 
   {#if !kids}
-    <div id="conta" class="anchor"><SyncSection mayDeleteAccount={!access || access.isMain} /></div>
+    <div id="conta" class="anchor"><SyncSection /></div>
   {/if}
 
   <section id="fontes">
@@ -997,9 +985,6 @@
   .family h3 {
     font-size: 16px;
     margin: 0 0 4px;
-  }
-  .family .switch {
-    margin-top: 12px;
   }
   .lockinfo {
     display: flex;
