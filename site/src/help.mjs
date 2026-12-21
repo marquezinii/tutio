@@ -72,7 +72,7 @@ export const HELP = {
 <ul>
 <li><b>Esqueceu a senha?</b> Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.</li>
 <li><b>Sair da conta</b> tira deste aparelho o que é da conta; a conta continua guardando tudo.</li>
-<li><b>Trocar a senha</b> e <b>excluir a conta</b> ficam em <a href="/conta">Minha conta</a>, no site, como na Netflix. Excluir apaga tudo na nuvem na hora; o que está nos aparelhos fica, e eles voltam a funcionar sem conta.</li>
+<li><b>Trocar a senha</b> e <b>excluir a conta</b> ficam em <a href="/conta">Minha conta</a>, no site, como na Netflix. Excluir apaga tudo na nuvem na hora; o que está nos aparelhos fica, e eles pedem para entrar de novo (saindo da conta neles, seguem sem conta).</li>
 <li><b>Sem conta</b>, use <b>Exportar backup</b> e <b>Restaurar backup</b> em Ajustes › Seus dados. Restaurar soma ao que já existe.</li>
 </ul>`,
       },
@@ -173,7 +173,7 @@ export const HELP = {
 <ul>
 <li><b>Forgot your password?</b> On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.</li>
 <li><b>Signing out</b> removes the account's data from this device; the account keeps all of it.</li>
-<li><b>Changing the password</b> and <b>deleting the account</b> are in <a href="/en/account">My account</a>, on the website, as on Netflix. Deleting erases everything in the cloud at once; what's on your devices stays, and they go back to working without an account.</li>
+<li><b>Changing the password</b> and <b>deleting the account</b> are in <a href="/en/account">My account</a>, on the website, as on Netflix. Deleting erases everything in the cloud at once; what's on your devices stays, and they ask to sign in again (signing out on them, they go on without an account).</li>
 <li><b>Without an account</b>, use <b>Export backup</b> and <b>Restore backup</b> in Settings › Your data. Restoring adds to what's there.</li>
 </ul>`,
       },

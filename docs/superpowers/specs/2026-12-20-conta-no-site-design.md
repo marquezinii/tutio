@@ -128,7 +128,10 @@ add-ons ou "Excluir conta", aparece uma linha curta com esse link. A trava conti
   página relê a linha e tenta uma vez mais se um aparelho escreveu no meio. Infantil nunca no
   perfil principal (`account.owner` se for um perfil vivo, senão o primeiro por `position, uid`).
   Trocar a senha entra de novo com a senha atual e faz `PUT /auth/v1/user` com essa sessão.
-  Excluir pede o e-mail da conta digitado e chama `rpc/delete_my_account`.
+  Excluir pede o e-mail da conta digitado e chama `rpc/delete_my_account`. Os aparelhos não
+  ficam sabendo na hora: a sessão deles passa a ser recusada, eles mostram "entre de novo" e
+  guardam o que têm (E-4); saindo da conta neles, seguem sem conta. Fazê-los voltar sozinhos ao
+  modo local ficou para depois (precisaria distinguir "conta excluída" de "senha trocada").
 - **Espaço usado:** contagem de linhas vivas de biblioteca, progresso, marcas de visto e títulos
   em listas (`HEAD` com `Prefer: count=exact`) contra o limite de cada uma (R-SYNC-10).
 - **A trava passou a ser só da página** (como o PIN e a marca infantil): o app a lê e aplica, mas
