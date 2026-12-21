@@ -795,9 +795,8 @@ impl Trackers {
     }
 
     /// Forget `profile`'s connection to `service` on this device, with what waited to be sent.
-    /// SIMKL is also asked to end the grant (best effort: nothing on the service is deleted,
-    /// and the local forget never waits on it working). Trakt's revoke needs the app's secret,
-    /// so its token just runs out.
+    /// The service is also asked to end the session (best effort: nothing on it is deleted, and
+    /// the local forget never waits on it working).
     pub async fn disconnect(
         &self,
         store: &Mutex<Store>,
@@ -810,10 +809,18 @@ impl Trackers {
             s.disconnect_tracker(profile, service.as_str())?;
             account
         };
-        if let (Service::Simkl, Some(simkl), Some(account)) = (service, &self.simkl, account) {
-            let token = account.refresh_token.unwrap_or(account.access_token);
-            let _ = simkl.revoke(&token).await;
-        }
+        let Some(account) = account else {
+            return Ok(());
+        };
+        // Trakt revokes by access token; SIMKL takes either half and ends both.
+        let _ = match (service, &self.trakt, &self.simkl) {
+            (Service::Trakt, Some(trakt), _) => trakt.revoke(&account.access_token).await,
+            (Service::Simkl, _, Some(simkl)) => {
+                let token = account.refresh_token.unwrap_or(account.access_token);
+                simkl.revoke(&token).await
+            }
+            _ => Ok(()),
+        };
         Ok(())
     }
 

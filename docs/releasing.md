@@ -34,34 +34,26 @@
   secret `TUTIO_DISCORD_APP_ID` (release.yml's Windows build reads it). The ID is public; no
   client secret is needed. To try a build locally: `TUTIO_DISCORD_APP_ID=<id> pnpm dev`.
 - **Trakt and SIMKL: what is left.** Done 2026-12-21: both apps exist (Trakt as Development),
-  their client ids are the repository secrets and `TRAKT_CLIENT_ID` is in `site/wrangler.jsonc`;
-  both ids were checked against the real APIs (each hands out a device code), and the site was
-  deployed (`tutio-site 240b5b83`). Left: the maintainer runs `pnpm wrangler secret put
-  TRAKT_CLIENT_SECRET` in `site/` (until then `POST /api/trakt/token` answers 503 and Trakt
-  can't finish connecting), then the curl check in step 3; and Trakt's Production app before
-  the first public release (step 1). The original steps, for a new app or a rotation:
-  1. Trakt: create an API app at trakt.tv › Settings › Your API Apps, named "Tutio", redirect
-     URI `urn:ietf:wg:oauth:2.0:oob`, allowed origin `https://app.tutio.online` (the browser
-     version). Add its **Client ID** as the repository secret `TUTIO_TRAKT_CLIENT_ID` and as
-     `TRAKT_CLIENT_ID` in `site/wrangler.jsonc` (`vars`, public), and its **Client Secret** to
-     the site's Worker: `pnpm wrangler secret put TRAKT_CLIENT_SECRET` in `site/` (never in a
-     file or a CI secret). Trakt starts every app as **Development** (only its owner and up to
-     16 added people can connect) and approves **Production** as a separate app, with its own
-     client id and secret: before the first public release with Trakt, ask for Production on
-     the app's page and swap both values (secret, var and Worker secret) for the Production
-     ones. Released builds keep the id they were built with.
+  their client ids are the repository secrets `TUTIO_TRAKT_CLIENT_ID` and
+  `TUTIO_SIMKL_CLIENT_ID`, and both were checked against the real APIs (each hands out a device
+  code; Trakt's token route takes the code without a secret). Neither app has a client secret:
+  the apps talk to `auth.trakt.tv` and `api.simkl.com` directly, nothing goes through the site.
+  Left: **Trakt's Production app** before the first public release with Trakt. Trakt starts every
+  app as Development (only its owner and up to 16 added people can connect) and approves
+  Production as a separate app with its own client id: ask for it on the app's page
+  (app.trakt.tv › Settings › Your API Apps › Tutio › Production access), then replace
+  `TUTIO_TRAKT_CLIENT_ID` with the Production id. Released builds keep the id they were built
+  with. For a new app or a rotation:
+  1. Trakt: create an API app at app.trakt.tv › Settings › Your API Apps, named "Tutio",
+     redirect URI `urn:ietf:wg:oauth:2.0:oob` (unused by the device flow), allowed origin
+     `https://app.tutio.online` (the browser version). Its **Client ID** is the repository
+     secret `TUTIO_TRAKT_CLIENT_ID`.
   2. SIMKL: create an **AUTH V2** app at simkl.com/settings/developer, type "Mobile, desktop &
      browser apps" (fixed at creation; it allows the device flow the apps use and the browser
      redirect the web version will), named "Tutio", homepage `https://tutio.online`, redirect
-     URL `https://app.tutio.online/simkl/callback` (reserved for the web version). It issues no
-     secret. Add its **Client ID** as the repository secret `TUTIO_SIMKL_CLIENT_ID`.
-  3. Deploy the site (`node site/build.mjs`, then `pnpm wrangler deploy` in `site/`): it brings
-     `POST /api/trakt/token` and the privacy pages naming Trakt and SIMKL. Check: `curl -X POST
-     https://tutio.online/api/trakt/token -H 'Content-Type: application/json' -d '{"code":"x"}'`
-     answers Trakt's 404 (unknown code), not 503 (`trakt_unavailable`: the id or secret is
-     missing).
-  4. The next release builds carry both ids. To try locally first: `TUTIO_TRAKT_CLIENT_ID=<id>
-     TUTIO_SIMKL_CLIENT_ID=<id> pnpm dev` (Trakt's exchange goes through the deployed site).
+     URL `https://app.tutio.online/simkl/callback` (reserved for the web version). Its
+     **Client ID** is the repository secret `TUTIO_SIMKL_CLIENT_ID`.
+  3. To try locally: `TUTIO_TRAKT_CLIENT_ID=<id> TUTIO_SIMKL_CLIENT_ID=<id> pnpm dev`.
 - **GitHub repository description**: still says "for Windows"; the product spec's promise covers
   Windows and Android (spec requirement P-1).
 
@@ -232,7 +224,7 @@ directly or through one of `.github/actions`.
 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`). Only `release.yml`'s `windows-sign` job sees them |
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key. Only the `android-sign` jobs (CI and Release) see them |
 | `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
-| `TUTIO_TRAKT_CLIENT_ID`, `TUTIO_SIMKL_CLIENT_ID` | The Trakt and SIMKL apps' public client ids, baked into both apps (Settings › Connected services). Without one, that service isn't offered. Trakt's client secret is not a repository secret: it lives only in the site's Worker (`TRAKT_CLIENT_SECRET`) |
+| `TUTIO_TRAKT_CLIENT_ID`, `TUTIO_SIMKL_CLIENT_ID` | The Trakt and SIMKL apps' public client ids, baked into both apps (Settings › Connected services). Without one, that service isn't offered. Neither app has a client secret |
 | `TUTIO_TMDB_TOKEN` | TMDB "API Read Access Token" (themoviedb.org › Settings › API) baked into the apps: official titles, synopses, posters and logos in the app's language. Without it the apps show the add-ons' data. Locally, set the same variable before `pnpm dev` / a build, or at run time, to try it |
 
 The keys themselves live outside the repository (the maintainer keeps them backed up). Losing

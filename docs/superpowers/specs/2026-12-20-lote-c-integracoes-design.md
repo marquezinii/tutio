@@ -26,7 +26,7 @@ SIMKL e o Discord entraram a pedido do Felipe na mesma rodada.
 | # | Decisão | Por quê |
 |---|---|---|
 | C-1 | A conexão é **por perfil e só neste aparelho** (o token fica no banco local, nunca no Supabase nem no backup). Em outro aparelho, conecta de novo. | Token de terceiro na nuvem é risco sem ganho grande; o histórico já chega aos outros aparelhos pelo sync do próprio Tutio. |
-| C-2 | Trakt pelo fluxo de dispositivo (`/oauth/device/code` → `/oauth/device/token`). A troca e a renovação do token passam por `https://tutio.online/api/trakt/token`, um endpoint do Worker que só acrescenta o `client_secret` e repassa. O `client_id` é público e vai no build. | O Trakt exige o segredo nessa troca; segredo não pode ir num app público. |
+| C-2 | Trakt pelo fluxo de dispositivo em `https://auth.trakt.tv` (`/oauth/device/code` → `/oauth/device/token`, renovação em `/oauth/token`, revogação em `/oauth/revoke`), direto do app e só com o `client_id`. *Revisto em 2026-12-21: o desenho previa a troca e a renovação passando pelo Worker de tutio.online, que acrescentaria o `client_secret`; mas o Trakt não emite mais segredo para apps que logam pessoas (PKCE; "Client Secret deprecated for user sign-in"), o app criado não tem nenhum e a troca funciona sem ele. A rota `/api/trakt/token` saiu do Worker.* | O Trakt exige o segredo nessa troca; segredo não pode ir num app público. |
 | C-3 | SIMKL pelo **AUTH V2**: fluxo de dispositivo (RFC 8628, `POST /oauth2/device`, código de 8 letras) pedindo `media:read media:write`, só com o `client_id` (app "Mobile, desktop & browser apps", sem segredo). O token de acesso vale 7 dias e é renovado direto com o SIMKL (`refresh_token`, 180 dias renovados a cada uso); desconectar revoga o vínculo (`/oauth2/revoke`). Nada no Worker. *Revisto em 2026-12-21: era o PIN do AUTH V1 (`/oauth/pin`), mas o SIMKL só cadastra apps V2 agora, um client id V2 é recusado no PIN, e o V1 deixa de funcionar por volta de abril de 2027.* | É o fluxo que o SIMKL oferece para apps sem segredo. |
 | C-4 | Discord pelo IPC local (o próprio cliente do Discord na máquina); só o ID público do app. Nada sai para a internet pelo Tutio. | Rich Presence é local por natureza. |
 | C-5 | Só títulos com ID do IMDb (`tt…`) ou do TMDB vão e voltam. O resto (add-ons com IDs próprios) é ignorado em silêncio. | É o que os dois serviços entendem; adivinhar casamento é pior que não mandar. |
@@ -44,8 +44,7 @@ SIMKL e o Discord entraram a pedido do Felipe na mesma rodada.
   progresso do player, que já existe para o "Continuar assistindo".
 - `apps/desktop`: o Discord (crate de IPC), atrás de uma configuração por aparelho em
   `tutio_core::keys`.
-- `site/worker.js`: `POST /api/trakt/token` (só os campos do Trakt, corpo pequeno, CORS só de
-  `https://app.tutio.online` para a futura versão web). Segredo `TRAKT_CLIENT_SECRET` no Worker.
+- ~~`site/worker.js`: `POST /api/trakt/token`~~ (retirado em 2026-12-21, ver C-2).
 - Build: `TUTIO_TRAKT_CLIENT_ID`, `TUTIO_SIMKL_CLIENT_ID`, `TUTIO_DISCORD_APP_ID` por
   `option_env!`, como `TUTIO_TMDB_TOKEN`; secrets do CI com os mesmos nomes.
 
@@ -53,8 +52,8 @@ SIMKL e o Discord entraram a pedido do Felipe na mesma rodada.
 
 1. Criar o app no Trakt (redirect `urn:ietf:wg:oauth:2.0:oob`), no SIMKL e no Discord (Developer
    Portal, só o nome "Tutio" e o ícone).
-2. Cadastrar os três IDs como secrets do repositório e o `client_secret` do Trakt no Worker
-   (`pnpm wrangler secret put TRAKT_CLIENT_SECRET` em `site/`); depois o deploy do site.
+2. Cadastrar os três IDs como secrets do repositório. (Trakt e SIMKL feitos em 2026-12-21;
+   nenhum dos dois tem segredo.)
 
 Até lá o código fica pronto e testado contra servidores falsos; nos builds sem os IDs a seção
 não aparece.

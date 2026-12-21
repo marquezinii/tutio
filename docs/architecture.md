@@ -32,7 +32,6 @@ flowchart LR
     core -- "HTTPS, GoTrue + PostgREST" --> supa["Supabase: Postgres, RLS, triggers,<br/>tutio-signup function"]
     shell -- "HTTPS, signed feed" --> site["tutio.online and GitHub Releases"]
     core -- "HTTPS, only for a profile that connected them" --> trackers["Trakt, SIMKL"]
-    core -- "Trakt's token exchange (adds the app's secret)" --> site
     stream -- "BitTorrent" --> peers["Peers"]
 ```
 

@@ -1,6 +1,7 @@
-//! Trakt (trakt.tv). The device flow (C-2): the code comes from Trakt itself, but the token
-//! exchange and its renewal go through tutio.online (`site/worker.js`), which adds the app's
-//! secret; the app never holds it. Headers: `trakt-api-version: 2`, `trakt-api-key: <client id>`.
+//! Trakt (trakt.tv). The device flow (C-2) with only the public client id: Trakt's apps sign
+//! people in without a client secret now. Sign-in, renewal and revoking go to `auth.trakt.tv`,
+//! everything else to `api.trakt.tv`. Headers: `trakt-api-version: 2`, `trakt-api-key: <client
+//! id>`.
 
 use serde_json::{Value, json};
 
@@ -12,8 +13,8 @@ use crate::AddonClient;
 use crate::error::{Error, Result};
 
 pub const TRAKT_API: &str = "https://api.trakt.tv";
-/// tutio.online's endpoint that finishes the device flow and renews tokens (C-2).
-pub const TRAKT_TOKEN_URL: &str = "https://tutio.online/api/trakt/token";
+/// Where every OAuth route lives (device code and token, renewal, revoke).
+pub const TRAKT_AUTH: &str = "https://auth.trakt.tv";
 /// Items asked per page of a list (Trakt's usual maximum).
 const PAGE_SIZE: u32 = 250;
 /// Pages read at most from one list: 50,000 items.
@@ -25,7 +26,7 @@ pub struct Trakt {
     client: AddonClient,
     client_id: String,
     api: String,
-    token_url: String,
+    auth: String,
 }
 
 impl Trakt {
@@ -34,15 +35,29 @@ impl Trakt {
             client,
             client_id: client_id.trim().to_owned(),
             api: TRAKT_API.to_owned(),
-            token_url: TRAKT_TOKEN_URL.to_owned(),
+            auth: TRAKT_AUTH.to_owned(),
         }
     }
 
     /// Other servers (tests).
-    pub fn with_bases(mut self, api: &str, token_url: &str) -> Self {
+    pub fn with_bases(mut self, api: &str, auth: &str) -> Self {
         self.api = api.trim_end_matches('/').to_owned();
-        self.token_url = token_url.to_owned();
+        self.auth = auth.trim_end_matches('/').to_owned();
         self
+    }
+
+    /// A POST to one of Trakt's OAuth routes, with the app's client id in the body.
+    async fn auth_post(&self, path: &str, mut body: Value) -> Result<(Answer, String)> {
+        body["client_id"] = json!(self.client_id);
+        let url = format!("{}{path}", self.auth);
+        let req = self
+            .client
+            .http()
+            .post(&url)
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", &self.client_id)
+            .json(&body);
+        Ok((send(req, &url).await?, url))
     }
 
     fn request(
@@ -103,13 +118,7 @@ impl Trakt {
     }
 
     pub async fn device_code(&self) -> Result<DeviceCode> {
-        let (answer, url) = self
-            .post(
-                "/oauth/device/code",
-                None,
-                &json!({ "client_id": self.client_id }),
-            )
-            .await?;
+        let (answer, url) = self.auth_post("/oauth/device/code", json!({})).await?;
         if !answer.ok() {
             return Err(Error::Status(url, answer.status));
         }
@@ -119,7 +128,7 @@ impl Trakt {
             device_code: text("device_code").ok_or_else(|| bad(&url))?,
             user_code: text("user_code").ok_or_else(|| bad(&url))?,
             verification_url: text("verification_url")
-                .unwrap_or_else(|| "https://trakt.tv/activate".into()),
+                .unwrap_or_else(|| "https://auth.trakt.tv/activate".into()),
             interval: v
                 .get("interval")
                 .and_then(Value::as_u64)
@@ -129,43 +138,42 @@ impl Trakt {
         })
     }
 
-    /// One poll of the device flow, through tutio.online.
+    /// One poll of the device flow.
     pub async fn poll(&self, device_code: &str) -> Result<Poll> {
-        let url = self.token_url.clone();
-        let req = self
-            .client
-            .http()
-            .post(&url)
-            .json(&json!({ "code": device_code }));
-        let answer = send(req, &url).await?;
+        let (answer, url) = self
+            .auth_post("/oauth/device/token", json!({ "code": device_code }))
+            .await?;
         Ok(match answer.status {
             200 => Poll::Done(tokens(&answer, &url)?),
             400 => Poll::Pending,
             429 => Poll::SlowDown,
             404 | 409 | 410 => Poll::Expired,
             418 => Poll::Denied,
-            // tutio.online without the app's secret (not deployed yet).
-            503 => return Err(unavailable()),
             s => return Err(Error::Status(url, s)),
         })
     }
 
-    /// New tokens for `refresh_token`, through tutio.online. `None`: Trakt refused it (used up
-    /// or revoked), only connecting again helps.
+    /// New tokens for `refresh_token` (single use: the answer brings the next one). `None`:
+    /// Trakt refused it (used up or revoked), only connecting again helps.
     pub async fn refresh(&self, refresh_token: &str) -> Result<Option<Tokens>> {
-        let url = self.token_url.clone();
-        let req = self
-            .client
-            .http()
-            .post(&url)
-            .json(&json!({ "refresh_token": refresh_token }));
-        let answer = send(req, &url).await?;
+        let (answer, url) = self
+            .auth_post(
+                "/oauth/token",
+                json!({ "refresh_token": refresh_token, "grant_type": "refresh_token" }),
+            )
+            .await?;
         match answer.status {
             200 => Ok(Some(tokens(&answer, &url)?)),
             400 | 401 | 403 => Ok(None),
-            503 => Err(unavailable()),
             s => Err(Error::Status(url, s)),
         }
+    }
+
+    /// End the session `token` belongs to. Trakt answers 200 whatever happened.
+    pub async fn revoke(&self, token: &str) -> Result<()> {
+        self.auth_post("/oauth/revoke", json!({ "token": token }))
+            .await
+            .map(|_| ())
     }
 
     /// The person's name on Trakt.
@@ -288,10 +296,6 @@ impl Trakt {
 
 /// Trakt's answer with the tokens. It dates them itself (`created_at`); the local clock stands
 /// in when it doesn't.
-fn unavailable() -> Error {
-    Error::Invalid("tracker_unavailable".into())
-}
-
 fn bad(url: &str) -> Error {
     Error::Invalid(format!(
         "{} answered without what was asked",

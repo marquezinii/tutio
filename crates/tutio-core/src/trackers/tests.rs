@@ -178,7 +178,7 @@ async fn fake() -> Fake {
     let server = MockServer::start().await;
     let client = AddonClient::default();
     let trakt = Trakt::new(client.clone(), CLIENT)
-        .with_bases(&server.uri(), &format!("{}/api/trakt/token", server.uri()));
+        .with_bases(&server.uri(), &format!("{}/auth", server.uri()));
     let simkl = Simkl::new(client, CLIENT).with_base(&server.uri());
     Fake {
         server,
@@ -239,30 +239,30 @@ fn tokens_json(access: &str) -> Value {
     })
 }
 
-/// C-2: the code comes from Trakt; the exchange goes through tutio.online with only the code.
+/// C-2: Trakt's device flow on its auth host, with the public client id and no secret.
 #[tokio::test]
 async fn trakt_connects_through_the_device_flow() {
     let f = fake().await;
     Mock::given(method("POST"))
-        .and(path("/oauth/device/code"))
+        .and(path("/auth/oauth/device/code"))
         .and(header("trakt-api-key", CLIENT))
         .and(body_json(json!({"client_id": CLIENT})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "device_code": "fake-device", "user_code": "5055CC52",
-            "verification_url": "https://trakt.tv/activate", "expires_in": 600, "interval": 5
+            "verification_url": "https://auth.trakt.tv/activate", "expires_in": 600, "interval": 5
         })))
         .mount(&f.server)
         .await;
     let code = f.trackers.device_code(Service::Trakt).await.unwrap();
     assert_eq!(
         (code.user_code.as_str(), code.verification_url.as_str()),
-        ("5055CC52", "https://trakt.tv/activate")
+        ("5055CC52", "https://auth.trakt.tv/activate")
     );
     assert_eq!((code.interval, code.expires_in), (5, 600));
 
     // Not yet approved: Trakt answers 400 with no body.
     let pending = Mock::given(method("POST"))
-        .and(path("/api/trakt/token"))
+        .and(path("/auth/oauth/device/token"))
         .respond_with(ResponseTemplate::new(400))
         .up_to_n_times(1)
         .mount_as_scoped(&f.server)
@@ -274,8 +274,10 @@ async fn trakt_connects_through_the_device_flow() {
     drop(pending);
 
     Mock::given(method("POST"))
-        .and(path("/api/trakt/token"))
-        .and(body_json(json!({"code": "fake-device"})))
+        .and(path("/auth/oauth/device/token"))
+        .and(body_json(
+            json!({"code": "fake-device", "client_id": CLIENT}),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(tokens_json("fake-a1")))
         .mount(&f.server)
         .await;
@@ -297,9 +299,9 @@ async fn trakt_connects_through_the_device_flow() {
     assert_eq!(a.refresh_token.as_deref(), Some("fake-a1-refresh"));
     assert_eq!(a.expires_at, Some(605_800));
     assert_eq!(a.username.as_deref(), Some("ana"));
-    // The exchange never carried anything but the code.
-    for body in f.bodies("/api/trakt/token").await {
-        assert_eq!(body, json!({"code": "fake-device"}));
+    // The exchange carries the code and the public id, never a secret.
+    for body in f.bodies("/auth/oauth/device/token").await {
+        assert_eq!(body, json!({"code": "fake-device", "client_id": CLIENT}));
     }
 }
 
@@ -314,7 +316,7 @@ async fn trakt_poll_answers_map_to_what_settings_shows() {
         (418, Connecting::Denied),
     ] {
         let _m = Mock::given(method("POST"))
-            .and(path("/api/trakt/token"))
+            .and(path("/auth/oauth/device/token"))
             .respond_with(ResponseTemplate::new(status))
             .mount_as_scoped(&f.server)
             .await;
@@ -324,14 +326,14 @@ async fn trakt_poll_answers_map_to_what_settings_shows() {
             .await;
         assert_eq!(got.unwrap(), want, "{status}");
     }
-    // tutio.online without its secret: an error Settings can say, not a stuck "pending".
+    // Trakt down: an error Settings can say, not a stuck "pending".
     let _m = Mock::given(method("POST"))
-        .and(path("/api/trakt/token"))
+        .and(path("/auth/oauth/device/token"))
         .respond_with(ResponseTemplate::new(503))
         .mount_as_scoped(&f.server)
         .await;
     let err = f.trackers.poll(&f.store, P, Service::Trakt, "x").await;
-    assert!(matches!(err, Err(Error::Invalid(c)) if c == "tracker_unavailable"));
+    assert!(matches!(err, Err(Error::Status(_, 503))));
 }
 
 /// R-TRK-6: a kids profile connects nothing, and a profile marked kids after connecting sends
@@ -491,7 +493,7 @@ async fn seen_marks_go_to_every_connected_service() {
     assert_eq!(f.queued(Service::Trakt) + f.queued(Service::Simkl), 0);
 }
 
-/// A token Trakt refuses is renewed through tutio.online and the request tried again; one it
+/// A token Trakt refuses is renewed (no secret) and the request tried again; one it
 /// won't renew asks for a new connection, and what waits to be sent keeps waiting.
 #[tokio::test]
 async fn trakt_tokens_are_renewed_and_a_dead_one_asks_to_reconnect() {
@@ -510,8 +512,10 @@ async fn trakt_tokens_are_renewed_and_a_dead_one_asks_to_reconnect() {
         .mount(&f.server)
         .await;
     let renew = Mock::given(method("POST"))
-        .and(path("/api/trakt/token"))
-        .and(body_json(json!({"refresh_token": "fake-refresh"})))
+        .and(path("/auth/oauth/token"))
+        .and(body_json(json!({
+            "refresh_token": "fake-refresh", "grant_type": "refresh_token", "client_id": CLIENT
+        })))
         .respond_with(ResponseTemplate::new(200).set_body_json(tokens_json("fake-b2")))
         .expect(1)
         .mount_as_scoped(&f.server)
@@ -532,7 +536,7 @@ async fn trakt_tokens_are_renewed_and_a_dead_one_asks_to_reconnect() {
         .renew_tracker_tokens(P, "trakt", "fake-access", Some("fake-old"), None)
         .unwrap();
     Mock::given(method("POST"))
-        .and(path("/api/trakt/token"))
+        .and(path("/auth/oauth/token"))
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error": "invalid_grant"})))
         .mount(&f.server)
         .await;
@@ -562,7 +566,7 @@ async fn a_trakt_token_near_its_end_is_renewed_first() {
     let f = fake().await;
     f.connect(Service::Trakt, Some(now() + 3600));
     Mock::given(method("POST"))
-        .and(path("/api/trakt/token"))
+        .and(path("/auth/oauth/token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(tokens_json("fake-c3")))
         .expect(1)
         .mount(&f.server)
@@ -924,10 +928,9 @@ async fn simkl_tokens_are_renewed_and_a_dead_one_asks_to_reconnect() {
     assert!(f.account(Service::Simkl).needs_reconnect);
 }
 
-/// Disconnecting forgets the connection here at once and asks SIMKL to end the grant; SIMKL
-/// being unreachable doesn't stop the forget.
+/// Disconnecting forgets the connection here at once and asks the service to end the session.
 #[tokio::test]
-async fn disconnecting_simkl_revokes_its_grant() {
+async fn disconnecting_revokes_the_session() {
     let f = fake().await;
     f.connect(Service::Simkl, None);
     Mock::given(method("POST"))
@@ -946,14 +949,22 @@ async fn disconnecting_simkl_revokes_its_grant() {
     let gone = f.store.lock().unwrap().tracker_account(P, "simkl").unwrap();
     assert!(gone.is_none());
 
-    // Trakt's revoke needs the secret: nothing is sent, the connection is still forgotten.
+    // Trakt's session is revoked by its access token; Trakt being down doesn't stop the forget.
     f.connect(Service::Trakt, None);
-    let before = f.server.received_requests().await.unwrap().len();
+    let revoke = Mock::given(method("POST"))
+        .and(path("/auth/oauth/revoke"))
+        .and(body_json(
+            json!({"token": "fake-access", "client_id": CLIENT}),
+        ))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount_as_scoped(&f.server)
+        .await;
     f.trackers
         .disconnect(&f.store, P, Service::Trakt)
         .await
         .unwrap();
-    assert_eq!(f.server.received_requests().await.unwrap().len(), before);
+    drop(revoke);
     assert!(
         f.store
             .lock()

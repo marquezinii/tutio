@@ -5,8 +5,6 @@
 //   /latest-android.json  -> the Android updater feed
 //   /account, /conta, /en/account -> the account page on the app host (ADR 0007), in the
 //                            visitor's language; the apps link here, so the page can move
-//   POST /api/trakt/token -> finishes Trakt's device flow and renews its tokens for the apps,
-//                            adding the app's client secret, which no app can hold (see traktToken)
 // Feed requests are counted per platform per day (Analytics Engine, `FEEDS`), see count().
 // All read the feeds GitHub publishes with every release, cached for five minutes. When GitHub
 // can't be reached the downloads fall back to the releases page instead of failing.
@@ -93,89 +91,6 @@ function count(env, platform) {
   }
 }
 
-const TRAKT_API = "https://api.trakt.tv";
-/** The web version's host (ADR 0007): the only page that may call the token endpoint. */
-const APP_ORIGIN = "https://app.tutio.online";
-/** A device code or a refresh token in a small JSON object: nothing bigger is read. */
-const MAX_TOKEN_BODY = 1024;
-
-/**
- * Trakt's device flow for the apps (the integrations design, decision C-2). The app sends
- * `{ "code": <device code> }` while it waits for the person to type their code, or
- * `{ "refresh_token": … }` to renew; this adds the app's `client_id` (var `TRAKT_CLIENT_ID`) and
- * secret (`TRAKT_CLIENT_SECRET`, a Worker secret) and passes Trakt's answer back as it came
- * (status and body: 400 with no body means "not typed yet"). Anything else is refused with a
- * status Trakt never uses for "pending". Nothing is logged or kept: the answer holds tokens.
- */
-export async function traktToken(request, env) {
-  const origin = request.headers.get("Origin");
-  // The apps call from Rust (no Origin); a page may only from the web version's own host.
-  const cors = origin === APP_ORIGIN ? { "Access-Control-Allow-Origin": APP_ORIGIN } : {};
-  const headers = { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Origin", ...cors };
-  const reply = (status, error) => new Response(JSON.stringify({ error }), { status, headers });
-  if (origin !== null && origin !== APP_ORIGIN) return reply(403, "origin_not_allowed");
-  if (request.method === "OPTIONS") {
-    return new Response(null, {
-      status: 204,
-      headers: {
-        ...headers,
-        "Access-Control-Allow-Methods": "POST",
-        "Access-Control-Allow-Headers": "Content-Type",
-        "Access-Control-Max-Age": "86400",
-      },
-    });
-  }
-  if (request.method !== "POST") return reply(405, "method_not_allowed");
-  const clientId = env.TRAKT_CLIENT_ID?.trim();
-  const secret = env.TRAKT_CLIENT_SECRET?.trim();
-  if (!clientId || !secret) return reply(503, "trakt_unavailable");
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_TOKEN_BODY) return reply(413, "too_large");
-  const text = await request.text();
-  if (text.length > MAX_TOKEN_BODY) return reply(413, "too_large");
-  let body;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    return reply(422, "invalid_request");
-  }
-  const fields = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
-  const token = /^[A-Za-z0-9._~-]{1,512}$/;
-  let url;
-  let payload;
-  if (fields.length === 1 && typeof body.code === "string" && token.test(body.code)) {
-    url = `${TRAKT_API}/oauth/device/token`;
-    payload = { code: body.code, client_id: clientId, client_secret: secret };
-  } else if (fields.length === 1 && typeof body.refresh_token === "string" && token.test(body.refresh_token)) {
-    url = `${TRAKT_API}/oauth/token`;
-    payload = {
-      refresh_token: body.refresh_token,
-      client_id: clientId,
-      client_secret: secret,
-      redirect_uri: "urn:ietf:wg:oauth:2.0:oob",
-      grant_type: "refresh_token",
-    };
-  } else {
-    return reply(422, "invalid_request");
-  }
-  let upstream;
-  try {
-    upstream = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": "tutio.online",
-        "trakt-api-version": "2",
-        "trakt-api-key": clientId,
-      },
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    return reply(502, "trakt_unreachable");
-  }
-  const answer = await upstream.text();
-  return new Response(answer.length ? answer : null, { status: upstream.status, headers });
-}
-
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -190,7 +105,6 @@ export default {
       out.headers.set("Access-Control-Allow-Origin", "*");
       return out;
     }
-    if (path === "/api/trakt/token") return traktToken(request, env);
     const account = accountRedirect(path, request.headers.get("Accept-Language"));
     if (account) {
       // Chosen per visitor by language: never kept by a cache.
