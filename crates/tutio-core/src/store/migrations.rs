@@ -279,6 +279,7 @@ const MIGRATIONS: &[&str] = &[
         connected_at    INTEGER NOT NULL,
         imported_at     INTEGER,
         activity        TEXT,
+        left_out        INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (profile_id, service)
     );
     CREATE TABLE tracker_queue (

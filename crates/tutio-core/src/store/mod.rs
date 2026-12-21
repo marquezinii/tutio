@@ -31,7 +31,7 @@ pub use model::{
 pub use pin::{
     PIN_ITERATIONS, PIN_TRIES, PinRefusal, PinTries, hash_pin, is_pin, is_pin_hash, verify_pin,
 };
-pub use trackers::{MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount};
+pub use trackers::{IMPORT_HEADROOM, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -41,6 +41,14 @@ pub use crate::keys::is_device_secret;
 
 /// Same cap as the cloud schema: one account, up to eight people.
 pub const MAX_PROFILES: usize = 8;
+
+/// The sync server's cap on an account's live seen marks, all profiles together (R-SYNC-10):
+/// past it new ones stay on this device (`sync_full`). `scripts/model.test.mjs` keeps it equal
+/// to the server's `watched_cap`.
+pub const MAX_CLOUD_SEEN_MARKS: usize = 20000;
+
+/// The same cap for positions (`progress_cap` on the server).
+pub const MAX_CLOUD_PROGRESS: usize = 20000;
 
 /// The latest date a backup or an import may carry (the end of year 9999): later ones (a
 /// damaged or hand-edited file) would overflow the "one second later" of the next change.

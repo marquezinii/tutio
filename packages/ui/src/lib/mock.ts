@@ -59,6 +59,8 @@ const settings = new Map<string, string>();
 // `?fresh` in the first address: a real first launch, with only the profile the database seeds
 // (renamed in the person's language by the layout) and no language saved yet.
 const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
+// `?fullhistory`: the connected services' history is longer than the account's sync room (R-TRK-4).
+const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
 let profiles: Profile[] = fresh
   ? [{ id: 1, uid: "a", name: "Principal", color: "#8CA0C8", avatar: null, position: 0 }]
   : [
@@ -79,7 +81,7 @@ const isKids = () => !!profiles.find((p) => p.id === active)?.kids;
 
 // Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a
 // connection asks for its code to be "typed" by polling twice (the first poll is pending).
-type MockTracker = { user: string | null; needsReconnect: boolean; importedAt: number | null };
+type MockTracker = { user: string | null; needsReconnect: boolean; importedAt: number | null; leftOut: number };
 const trackers = new Map<string, MockTracker>();
 const trackerPolls = new Map<string, number>();
 const trackerKey = (service: string) => `${active}|${service}`;
@@ -404,7 +406,14 @@ const handlers: Handlers = {
       ? []
       : (["trakt", "simkl"] as const).map((service) => {
           const c = trackers.get(trackerKey(service));
-          return { service, connected: !!c, user: c?.user ?? null, needsReconnect: c?.needsReconnect ?? false, importedAt: c?.importedAt ?? null };
+          return {
+            service,
+            connected: !!c,
+            user: c?.user ?? null,
+            needsReconnect: c?.needsReconnect ?? false,
+            importedAt: c?.importedAt ?? null,
+            leftOut: c?.leftOut ?? 0,
+          };
         }),
   tracker_connect: ({ service }) => {
     if (isKids()) throw new Error("kids_profile");
@@ -425,7 +434,7 @@ const handlers: Handlers = {
       return "pending";
     }
     trackerPolls.delete(key);
-    trackers.set(key, { user: TRACKER_USERS[service] ?? null, needsReconnect: false, importedAt: Math.floor(Date.now() / 1000) });
+    trackers.set(key, { user: TRACKER_USERS[service] ?? null, needsReconnect: false, importedAt: Math.floor(Date.now() / 1000), leftOut: 0 });
     return "connected";
   },
   tracker_cancel: ({ service }) => {
@@ -435,7 +444,8 @@ const handlers: Handlers = {
     const c = trackers.get(trackerKey(service));
     if (!c) throw new Error("tracker_not_connected");
     c.importedAt = Math.floor(Date.now() / 1000);
-    return { watched: 12, progress: 2 };
+    c.leftOut = fullHistory ? 4210 : 0;
+    return { watched: 12, progress: 2, leftOut: c.leftOut };
   },
   tracker_disconnect: ({ service }) => {
     trackers.delete(trackerKey(service));

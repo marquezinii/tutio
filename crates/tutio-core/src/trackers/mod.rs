@@ -269,14 +269,28 @@ pub struct RemotePlayback {
 pub struct ImportCounts {
     pub watched: usize,
     pub progress: usize,
+    /// Older items left on the service to keep the account under its sync caps (R-TRK-4).
+    pub left_out: usize,
 }
 
 /// Bring a service's history and positions into `profile` (C-6, see `Store::import_seen_mark`
-/// and `Store::import_progress`). One transaction: an import that fails halfway leaves nothing.
+/// and `Store::import_progress`), newest first, and only while the account stays
+/// `IMPORT_HEADROOM` under the sync server's caps (`Store::import_budget`, R-TRK-4): what would
+/// come past that stays on the service and is counted in `left_out`. One transaction: an import
+/// that fails halfway leaves nothing.
 pub fn apply_remote(store: &Store, profile: i64, remote: &Remote) -> Result<ImportCounts> {
+    let mut watched: Vec<&RemoteWatch> = remote.watched.iter().collect();
+    watched.sort_by_key(|w| std::cmp::Reverse(w.at));
+    let mut playback: Vec<&RemotePlayback> = remote.playback.iter().collect();
+    playback.sort_by_key(|p| std::cmp::Reverse(p.at));
     store.atomically(|| {
+        let (seen_room, progress_room) = store.import_budget()?;
         let mut counts = ImportCounts::default();
-        for w in &remote.watched {
+        for (i, w) in watched.iter().enumerate() {
+            if counts.watched >= seen_room {
+                counts.left_out += watched.len() - i;
+                break;
+            }
             let mark = SeenMark {
                 item_id: w.target.video_id(),
                 meta_id: w.target.meta_id(),
@@ -288,7 +302,11 @@ pub fn apply_remote(store: &Store, profile: i64, remote: &Remote) -> Result<Impo
                 counts.watched += 1;
             }
         }
-        for p in &remote.playback {
+        for (i, p) in playback.iter().enumerate() {
+            if counts.progress >= progress_room {
+                counts.left_out += playback.len() - i;
+                break;
+            }
             let row = Progress {
                 video_id: p.target.video_id(),
                 meta_id: p.target.meta_id(),
@@ -972,7 +990,13 @@ impl Trackers {
         };
         let s = lock(store)?;
         let counts = apply_remote(&s, profile, &remote)?;
-        s.tracker_imported(profile, service.as_str(), now(), activity.as_deref())?;
+        s.tracker_imported(
+            profile,
+            service.as_str(),
+            now(),
+            activity.as_deref(),
+            counts.left_out,
+        )?;
         Ok(counts)
     }
 

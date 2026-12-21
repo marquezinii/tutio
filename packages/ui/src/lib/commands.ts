@@ -47,6 +47,8 @@ export interface TrackerInfo {
   needsReconnect: boolean;
   /** Unix seconds of the last import of its history. */
   importedAt: number | null;
+  /** Older items that import left on the service, to keep the account under its sync caps. */
+  leftOut: number;
 }
 
 /** The code to type on the service's site while connecting. */
@@ -223,7 +225,7 @@ export type Commands = {
   tracker_connect: Cmd<{ service: string }, ConnectCode>;
   tracker_poll: Cmd<{ service: string }, Connecting>;
   tracker_cancel: Cmd<{ service: string }, void>;
-  tracker_import: Cmd<{ service: string }, { watched: number; progress: number }>;
+  tracker_import: Cmd<{ service: string }, { watched: number; progress: number; leftOut: number }>;
   tracker_disconnect: Cmd<{ service: string }, void>;
   update_status: Cmd<None, UpdateStatus>;
   update_check: Cmd<None, UpdateStatus>;

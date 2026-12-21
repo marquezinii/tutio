@@ -674,6 +674,7 @@ export default {
   "services.importNow": "Importer maintenant",
   "services.importing": "Importation…",
   "services.imported": "Récupérés : {watched} vus, {progress} en cours.",
+  "services.leftOut": "Votre historique le plus récent a été importé ; {n} éléments plus anciens sont restés sur {service}, pour que le compte garde de la place pour synchroniser ce que vous regardez ici.",
   "services.disconnect": "Déconnecter",
   "services.disconnectHint": "Oublie la connexion sur cet appareil. Rien n'est supprimé sur {service}.",
   "services.reconnect": "Reconnecter",

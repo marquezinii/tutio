@@ -13,6 +13,11 @@ use crate::error::Result;
 /// offline for months must not grow the database without end.
 pub const MAX_QUEUED_MARKS: i64 = 1000;
 
+/// Room an import from a service always leaves under the sync server's caps (R-TRK-4,
+/// R-SYNC-10): a long history stops coming in before the account fills, so what the household
+/// watches from then on still syncs.
+pub const IMPORT_HEADROOM: usize = 2000;
+
 /// Tries before a seen mark the service keeps refusing is given up.
 pub const MAX_MARK_TRIES: i64 = 30;
 
@@ -37,6 +42,9 @@ pub struct TrackerAccount {
     /// The service's own "last change" marker at that import: the next one is skipped while it
     /// stays the same.
     pub activity: Option<String>,
+    /// How many older items that import left on the service to keep the account under its sync
+    /// caps (0: none).
+    pub left_out: i64,
 }
 
 /// A seen mark waiting to be sent.
@@ -55,7 +63,7 @@ impl Store {
             .conn
             .query_row(
                 "SELECT service, access_token, refresh_token, expires_at, username,
-                        needs_reconnect, connected_at, imported_at, activity
+                        needs_reconnect, connected_at, imported_at, activity, left_out
                  FROM tracker_accounts WHERE profile_id = ?1 AND service = ?2",
                 params![profile, service],
                 row_to_account,
@@ -67,10 +75,10 @@ impl Store {
     pub fn tracker_accounts(&self) -> Result<Vec<(i64, TrackerAccount)>> {
         let mut stmt = self.conn.prepare(
             "SELECT service, access_token, refresh_token, expires_at, username,
-                    needs_reconnect, connected_at, imported_at, activity, profile_id
+                    needs_reconnect, connected_at, imported_at, activity, left_out, profile_id
              FROM tracker_accounts ORDER BY profile_id, service",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get(9)?, row_to_account(r)?)))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(10)?, row_to_account(r)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -94,7 +102,7 @@ impl Store {
                access_token = excluded.access_token, refresh_token = excluded.refresh_token,
                expires_at = excluded.expires_at, username = excluded.username,
                needs_reconnect = 0, connected_at = excluded.connected_at,
-               imported_at = NULL, activity = NULL",
+               imported_at = NULL, activity = NULL, left_out = 0",
             params![
                 profile,
                 service,
@@ -136,20 +144,39 @@ impl Store {
         Ok(())
     }
 
-    /// The service's history came in at `at`, its own marker then being `activity`.
+    /// The service's history came in at `at`, its own marker then being `activity`, leaving
+    /// `left_out` older items there (see [`IMPORT_HEADROOM`]).
     pub fn tracker_imported(
         &self,
         profile: i64,
         service: &str,
         at: i64,
         activity: Option<&str>,
+        left_out: usize,
     ) -> Result<()> {
         self.conn.execute(
-            "UPDATE tracker_accounts SET imported_at = ?3, activity = ?4
+            "UPDATE tracker_accounts SET imported_at = ?3, activity = ?4, left_out = ?5
              WHERE profile_id = ?1 AND service = ?2",
-            params![profile, service, at, activity],
+            params![profile, service, at, activity, left_out as i64],
         )?;
         Ok(())
+    }
+
+    /// How many more seen marks and positions an import may add, every profile together, before
+    /// the account would come within [`IMPORT_HEADROOM`] of the sync server's caps.
+    pub fn import_budget(&self) -> Result<(usize, usize)> {
+        let count = |table: &str| -> Result<usize> {
+            let n: i64 =
+                self.conn
+                    .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+            Ok(usize::try_from(n).unwrap_or(0))
+        };
+        let room =
+            |cap: usize, used: usize| cap.saturating_sub(IMPORT_HEADROOM).saturating_sub(used);
+        Ok((
+            room(super::MAX_CLOUD_SEEN_MARKS, count("watched")?),
+            room(super::MAX_CLOUD_PROGRESS, count("progress")?),
+        ))
     }
 
     /// Forget the connection and what was still waiting to be sent. Nothing is deleted on the
@@ -380,6 +407,7 @@ fn row_to_account(r: &rusqlite::Row<'_>) -> rusqlite::Result<TrackerAccount> {
         connected_at: r.get(6)?,
         imported_at: r.get(7)?,
         activity: r.get(8)?,
+        left_out: r.get(9)?,
     })
 }
 
@@ -420,7 +448,7 @@ mod tests {
         let a = s.tracker_account(P, "trakt").unwrap().unwrap();
         assert_eq!(a.username.as_deref(), Some("ana"));
         assert!(!a.needs_reconnect && a.imported_at.is_none());
-        s.tracker_imported(P, "trakt", 50, Some("x")).unwrap();
+        s.tracker_imported(P, "trakt", 50, Some("x"), 0).unwrap();
         s.tracker_needs_reconnect(P, "trakt").unwrap();
         assert!(
             s.tracker_account(P, "trakt")

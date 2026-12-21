@@ -118,8 +118,9 @@ release is published; each GitHub release also lists every commit.
   you mark as seen), and what you watched there comes back: seen episodes and films join
   yours, and where you stopped shows in Continue watching. Nothing is sent until you connect;
   unmarking here never deletes anything there; a service being down never gets in the way of
-  playing (what didn't go is sent later). Per profile and per device, never from a kids
-  profile. Builds offer it once the Trakt and SIMKL apps are registered.
+  playing (what didn't go is sent later). A very long history comes in newest first, only up
+  to what your account can still sync; Settings says how much stayed on the service. Per
+  profile and per device, never from a kids profile. Builds offer it once the Trakt and SIMKL apps are registered.
 
 ### Your data
 - A profile can have a PIN, set on your account's page at tutio.online (Settings › Profiles

@@ -156,6 +156,9 @@
               >
             {/if}
           </div>
+          {#if s.connected && s.leftOut > 0}
+            <p class="note">{t("services.leftOut", { n: s.leftOut, service: name(s.service) })}</p>
+          {/if}
           {#if connecting?.service === s.service}
             <div class="code" role="status">
               <p>{t("services.codeIntro", { url: connecting.code.verificationUrl })}</p>

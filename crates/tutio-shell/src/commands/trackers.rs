@@ -22,6 +22,8 @@ pub struct TrackerInfo {
     pub needs_reconnect: bool,
     /// When its history last came in (Unix seconds).
     pub imported_at: Option<i64>,
+    /// Older items that import left on the service to keep the account under its sync caps.
+    pub left_out: i64,
 }
 
 /// The code to show while connecting.
@@ -61,6 +63,7 @@ pub fn trackers_status(state: Shared<'_>) -> CmdResult<Vec<TrackerInfo>> {
             user: account.as_ref().and_then(|a| a.username.clone()),
             needs_reconnect: account.as_ref().is_some_and(|a| a.needs_reconnect),
             imported_at: account.as_ref().and_then(|a| a.imported_at),
+            left_out: account.as_ref().map_or(0, |a| a.left_out),
         });
     }
     Ok(out)

@@ -61,12 +61,19 @@ interface HomeOptions {
   touch?: boolean;
   /** No add-on gives videos, as on a first launch. */
   noSource?: boolean;
+  /** The connected services hold more history than the account can still sync (R-TRK-4). */
+  fullHistory?: boolean;
 }
 
 /** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
-async function openHome(page: Page, { wide = false, fail = "", touch = false, noSource = false }: HomeOptions = {}) {
+async function openHome(
+  page: Page,
+  { wide = false, fail = "", touch = false, noSource = false, fullHistory = false }: HomeOptions = {},
+) {
   await fixedCinemeta(page, wide);
-  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource"].filter(Boolean).join("&");
+  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory"]
+    .filter(Boolean)
+    .join("&");
   await page.goto(`/?${query}`);
   const gate = page.getByRole("dialog", { name: "Who's watching?" });
   const card = page.locator("a.card").first();
@@ -311,9 +318,20 @@ test("settings connect Trakt with a code, show who is connected, and disconnect"
   await expect(trakt.getByText("5055CC52")).toHaveCount(0);
   await trakt.getByRole("button", { name: "Import now" }).click();
   await expect(trakt.getByText("Brought in: 12 watched, 2 in progress.")).toBeVisible();
+  await expect(trakt.getByText(/older items stayed on Trakt/)).toHaveCount(0);
   await trakt.getByRole("button", { name: "Disconnect" }).click();
   await expect(trakt.getByRole("button", { name: "Connect" })).toBeVisible();
   await expect(trakt.getByText("Not connected")).toBeVisible();
+});
+
+test("an import too long for the account's sync room says how much stayed on the service", async ({ page }) => {
+  await openHome(page, { fullHistory: true });
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const trakt = page.locator("section#servicos li", { hasText: "Trakt" });
+  await trakt.getByRole("button", { name: "Connect" }).click();
+  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
+  await trakt.getByRole("button", { name: "Import now" }).click();
+  await expect(trakt.getByText(/4,?210 older items stayed on Trakt/)).toBeVisible();
 });
 
 /** Errors the page didn't handle (an unhandled rejection included) while `run` ran. */

@@ -632,7 +632,8 @@ async fn trakt_history_and_positions_come_in() {
         counts,
         ImportCounts {
             watched: 4,
-            progress: 1
+            progress: 1,
+            left_out: 0
         }
     );
     {
@@ -822,7 +823,8 @@ async fn simkl_history_and_positions_come_in() {
         counts,
         ImportCounts {
             watched: 3,
-            progress: 1
+            progress: 1,
+            left_out: 0
         }
     );
     let s = f.store.lock().unwrap();
@@ -889,4 +891,107 @@ async fn every_page_of_a_long_trakt_list_comes_in() {
         .await
         .unwrap();
     assert_eq!(counts.watched, 2);
+}
+
+/// R-TRK-4: an import never brings the account within `IMPORT_HEADROOM` of the sync server's
+/// caps (every profile together). The newest come in; the older ones stay on the service and
+/// are counted, for Settings to say so.
+#[test]
+fn an_import_keeps_the_account_under_the_sync_caps_newest_first() {
+    use crate::store::{IMPORT_HEADROOM, MAX_CLOUD_PROGRESS, MAX_CLOUD_SEEN_MARKS};
+    let s = Store::open_in_memory().unwrap();
+    let other = s.create_profile("Bia", "#000", None).unwrap().id;
+    // Another profile already holds all but 5 seen marks and 1 position of the budget.
+    let fill = |table: &str, rows: usize| {
+        let sql = match table {
+            "watched" => {
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
+                 INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at)
+                 SELECT ?1, 'tt9' || i, 'tt9' || i, 'movie', 'x', 1 FROM n"
+            }
+            _ => {
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
+                 INSERT INTO progress (profile_id, video_id, meta_id, meta_type, name,
+                                       position_secs, duration_secs, updated_at)
+                 SELECT ?1, 'tt9' || i, 'tt9' || i, 'movie', 'x', 1, 100, 1 FROM n"
+            }
+        };
+        s.conn
+            .execute(sql, rusqlite::params![other, rows as i64])
+            .unwrap();
+    };
+    fill("watched", MAX_CLOUD_SEEN_MARKS - IMPORT_HEADROOM - 5);
+    fill("progress", MAX_CLOUD_PROGRESS - IMPORT_HEADROOM - 1);
+    let movie = |i: i64| Target::Movie(imdb(&format!("tt{i}")));
+    // Twelve watches, out of order; one is already seen here and costs nothing.
+    let watched: Vec<RemoteWatch> = [3, 11, 7, 1, 12, 5, 9, 2, 10, 4, 8, 6]
+        .into_iter()
+        .map(|i| RemoteWatch {
+            target: movie(i),
+            name: "x".into(),
+            at: 1_000 + i,
+        })
+        .collect();
+    s.mark_seen(
+        P,
+        &SeenMark {
+            item_id: "tt11".into(),
+            meta_id: "tt11".into(),
+            meta_type: "movie".into(),
+            name: "x".into(),
+            marked_at: 5,
+        },
+    )
+    .unwrap();
+    let playback: Vec<RemotePlayback> = [21, 23, 22]
+        .into_iter()
+        .map(|i| RemotePlayback {
+            target: movie(i),
+            name: "x".into(),
+            fraction: 0.5,
+            runtime_secs: Some(100.0),
+            at: 2_000 + i,
+        })
+        .collect();
+    // The mark already here took one of the 5 places: 4 left.
+    let counts = apply_remote(&s, P, &Remote { watched, playback }).unwrap();
+    assert_eq!(counts.watched, 4);
+    assert_eq!(counts.progress, 1);
+    // 12 watches: tt11 kept as it was, 4 added, the 7 older left; 2 older positions left.
+    assert_eq!(counts.left_out, 7 + 2);
+    let mut seen: Vec<String> = s
+        .conn
+        .prepare("SELECT item_id FROM watched WHERE profile_id = ?1 ORDER BY item_id")
+        .unwrap()
+        .query_map([P], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    seen.sort();
+    assert_eq!(seen, ["tt10", "tt11", "tt12", "tt8", "tt9"], "the newest");
+    assert!(
+        s.progress(P, "tt23").unwrap().is_some(),
+        "the newest position"
+    );
+    assert!(s.progress(P, "tt22").unwrap().is_none());
+    assert_eq!(
+        s.import_budget().unwrap(),
+        (0, 0),
+        "nothing past the budget"
+    );
+    // Full: a later import adds nothing and says how much stayed there.
+    let again = apply_remote(
+        &s,
+        P,
+        &Remote {
+            watched: vec![RemoteWatch {
+                target: movie(99),
+                name: "x".into(),
+                at: 9_999,
+            }],
+            playback: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert_eq!((again.watched, again.left_out), (0, 1));
 }
