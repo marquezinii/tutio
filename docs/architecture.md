@@ -71,10 +71,13 @@ flowchart TB
 - **A business rule lives in `tutio-core`**, with a unit test on an in-memory database. The shell
   reads arguments, calls the core and maps the answer (decision: [ADR 0004](adr/0004-rules-live-in-the-core-the-shell-adapts.md)).
   Who may do what in a household (the main profile, the family lock, managing the account) is
-  `tutio-core` `store/household.rs`. Older commands still hold some rules (subtitle ranking,
-  profile merging on import, a reconfigured add-on replacing its old copy, the player's property
-  mapping); they move to the core with the next change in their area. The list is in the
-  architecture spec, section 4.4.
+  `tutio-core` `store/household.rs` (including which settings the page may save,
+  `page_setting_refusal`); subtitles are `subtitles.rs`; merging imported people and reading a
+  backup are `import.rs`; a reconfigured add-on replacing its old copy is
+  `Store::retire_older_copies`. What still lives in commands: the player's property mapping
+  (mpv vocabulary, allowed to stay in the shell), the sync cycle and sign-out (`run_sync`,
+  `sync_sign_out`: they wait for a change tested against the live backend), and the TMDB
+  breaker and cache keys in `localize`/`people`.
 - **Setting keys** are named once, in `tutio_core::keys`, with the three kinds the app knows:
   account keys (`account.*`, they sync), device secrets (`sync.*`, the active profile: never in
   backups, gone with the account) and device preferences; `keys::travels_in_backup` says which

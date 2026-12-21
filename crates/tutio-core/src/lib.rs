@@ -16,6 +16,7 @@ pub mod kids;
 pub mod rt;
 pub mod skip;
 pub mod store;
+pub mod subtitles;
 pub mod sync;
 pub mod tmdb;
 pub mod types;
