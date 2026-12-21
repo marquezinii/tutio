@@ -662,6 +662,8 @@ export default {
   "player.skipShortcutDo": "Saltar la intro, el resumen o los créditos",
   "player.skipAniSkip": "Tiempos de AniSkip (anime)",
   "player.skipAniSkipHint": "Ofrece \"Saltar intro\" en el anime con los tiempos que comparte la comunidad de AniSkip. Para encontrarlos, Tutio le dice a AniSkip qué anime y qué episodio se está viendo.",
+  "settings.discord": "Mostrar en Discord lo que estoy viendo",
+  "settings.discordHint": "Mientras se reproduce un título, el Discord de este ordenador muestra \"Viendo\" con su nombre, el episodio y el tiempo visto, a quien puede ver tu actividad en Discord. Solo va a Discord y desaparece al pausar o al salir del reproductor. Solo en este ordenador.",
   // PIN of a locked profile (asked when choosing it; set on the account's web page)
   "pin.title": "Escribe el PIN de {name}",
   "pin.label": "PIN",

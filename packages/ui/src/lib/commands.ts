@@ -198,7 +198,21 @@ export type Commands = {
   update_notice: Cmd<{ texts: NoticeTexts }, UpdateNotice>;
   // The apps' own commands (apps/*/src-tauri/src/lib.rs).
   device_insets: Cmd<None, Insets>;
+  discord_available: Cmd<None, boolean>;
+  discord_presence: Cmd<{ now: NowPlaying | null }, void>;
 };
+
+/** What the player tells the desktop's Discord "Watching" (`tutio_core::presence::NowPlaying`). */
+export interface NowPlaying {
+  title: string;
+  season: number | null;
+  episode: number | null;
+  episodeTitle: string | null;
+  poster: string | null;
+  positionSecs: number;
+  durationSecs: number | null;
+  paused: boolean;
+}
 
 export type CommandName = keyof Commands;
 export type ArgsOf<K extends CommandName> = Commands[K]["args"];
@@ -286,5 +300,7 @@ const names: { [K in CommandName]: true } = {
   update_hold: true,
   update_notice: true,
   device_insets: true,
+  discord_available: true,
+  discord_presence: true,
 };
 export const COMMANDS = Object.keys(names) as CommandName[];

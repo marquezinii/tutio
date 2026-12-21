@@ -166,6 +166,10 @@
       .catch(() => {});
     loadPlayerPrefs().catch(() => {});
     api.setting(ANISKIP_KEY).then((v) => (aniskip = v !== "0")).catch(() => {});
+    if (!isAndroid) {
+      api.discordAvailable().then((ok) => (discordOffered = ok)).catch(() => {});
+      api.setting(DISCORD_KEY).then((v) => (discord = v === "1")).catch(() => {});
+    }
     loadHiddenRows()
       .then((h) => (hidden = h))
       .catch(() => {});
@@ -223,6 +227,26 @@
       flash(t("settings.playerSaved"));
     } catch {
       box.checked = aniskip;
+      flash(t("settings.notSaved"));
+    }
+  }
+
+  // Discord's "Watching" (tutio_core::keys DISCORD_PRESENCE): this computer only, off unless
+  // set to "1". Offered when the build has a Discord app ID, never on Android or to a kids
+  // profile (the core refuses it too). Switched off, whatever Discord shows goes away.
+  const DISCORD_KEY = "discord.presence";
+  let discordOffered = $state(false);
+  let discord = $state(false);
+  async function setDiscord(e: Event) {
+    const box = e.currentTarget as HTMLInputElement;
+    const on = box.checked;
+    try {
+      await api.setSetting(DISCORD_KEY, on ? "1" : "0");
+      discord = on;
+      if (!on) api.discordPresence(null).catch(() => {});
+      flash(t("settings.playerSaved"));
+    } catch {
+      box.checked = discord;
       flash(t("settings.notSaved"));
     }
   }
@@ -502,6 +526,15 @@
         <span class="track" aria-hidden="true"></span>
         <span class="hint">{t("player.skipAniSkipHint")}</span>
       </label>
+
+      {#if discordOffered && !isAndroid && !kids}
+        <span class="grid-label">{t("settings.discord")}</span>
+        <label class="switch">
+          <input type="checkbox" checked={discord} onchange={setDiscord} aria-label={t("settings.discord")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.discordHint")}</span>
+        </label>
+      {/if}
 
       <!-- Android always plays full screen, its player has no volume normaliser, chooses the
            decoder itself and can't go past 100 %: those options would do nothing there. -->

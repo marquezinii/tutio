@@ -410,6 +410,8 @@ const handlers: Handlers = {
     };
   },
   device_insets: () => ({ top: 0, bottom: 0 }),
+  discord_available: () => true,
+  discord_presence: () => {},
 };
 
 /** The series the profile follows, as the backend reads them: its library's and Continue watching's. */

@@ -3,7 +3,7 @@ import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event
 import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { cacheClear, cached } from "./cache";
-import type { ArgsOf, CommandName, NoticeTexts, RetOf } from "./commands";
+import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, RetOf } from "./commands";
 import type {
   Binge,
   Chapter,
@@ -247,6 +247,10 @@ export const api = {
   playerStop: () => invoke("player_stop"),
   deviceInsets: () =>
     invoke("device_insets"),
+  /** Desktop: whether this build can show "Watching" on Discord (an app ID is built in). */
+  discordAvailable: () => invoke("discord_available"),
+  /** Desktop: what plays now (`null`: nothing). The backend decides whether Discord hears it. */
+  discordPresence: (now: NowPlaying | null) => invoke("discord_presence", { now }),
   torrentStats: () => invoke("torrent_stats"),
   /** "Skip intro / recap / credits": the file's chapters and, for anime, AniSkip's times. */
   skipSegments: (kind: string, videoId: string, chapters: Chapter[], duration: number) =>
