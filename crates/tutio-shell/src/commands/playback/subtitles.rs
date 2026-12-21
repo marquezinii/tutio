@@ -72,19 +72,9 @@ pub(super) async fn addon_subtitles(
     file_name: Option<String>,
 ) -> Vec<SubFile> {
     use std::sync::atomic::Ordering;
-    use std::time::Duration;
-    use tutio_core::Resource;
 
     let state = app.state::<crate::state::AppState>();
-    let addons: Vec<Addon> = state
-        .enabled_addons()
-        .await
-        .into_iter()
-        .filter(|a| a.supports(Resource::Subtitles, &kind, &video_id))
-        .collect();
-    if addons.is_empty() {
-        return Vec::new();
-    }
+    let addons: Vec<Addon> = state.enabled_addons().await;
     let prefs = player_prefs(&state);
     let language = state.setting(keys::LANGUAGE).unwrap_or_default();
     let choice = subs_choice(&state);
@@ -98,24 +88,17 @@ pub(super) async fn addon_subtitles(
     // the person picked something in the menu and their choice stands.
     let sid_at_load = player.get("sid").await.ok().flatten();
 
-    let client = state.client.clone();
-    let extra: Vec<(&str, &str)> = file_name
-        .as_deref()
-        .map(|f| vec![("filename", f)])
-        .unwrap_or_default();
-    let answers = futures::future::join_all(addons.iter().map(|a| {
-        tokio::time::timeout(
-            Duration::from_secs(10),
-            client.subtitles(a, &kind, &video_id, &extra),
-        )
-    }))
+    let answers = tutio_core::subtitle_files::from_addons(
+        &state.client,
+        &addons,
+        &kind,
+        &video_id,
+        file_name.as_deref(),
+    )
     .await;
-    // Each subtitle keeps the name of the add-on it came from, shown in the player menu.
-    let answers: Vec<(String, Vec<tutio_core::types::Subtitle>)> = answers
-        .into_iter()
-        .zip(addons.iter())
-        .filter_map(|(r, a)| Some((a.manifest.name.clone(), r.ok()?.ok()?)))
-        .collect();
+    if answers.is_empty() {
+        return Vec::new();
+    }
     let mut subs = subtitles::rank_addon_subtitles(answers, &wanted);
     if subs.is_empty() || state.play_gen.load(Ordering::SeqCst) != generation {
         return Vec::new();

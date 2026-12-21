@@ -138,6 +138,40 @@ sob a CSP de produção (`wrangler dev` com `site/app/build.mjs --web`, uma CSP 
 **Ainda não no ar:** o app web toma a raiz de `app.tutio.online`, e isso fica para quando a fase
 2 tocar (o passo a passo está em `docs/releasing.md`).
 
+**Fase 2, pronta em 2026-12-21:** a regra `autopick::browser_playable` (com `BrowserCaps`, o que a
+página mede com `canPlayType`) e as regras de fontes que ainda moravam no shell foram para o core,
+onde os apps e o navegador as dividem: `tutio_core::sources` (o cache do que os add-ons
+mandaram, o lote do modo automático, os relatórios de tentativa), `tutio_core::player_prefs` (as
+preferências do player) e `tutio_core::subtitle_files` (pedir legendas aos add-ons, baixar,
+reconhecer o formato e converter SRT e ASS para WebVTT). O worker responde `streams` (cada add-on
+como evento, só com o que este navegador toca), `auto_sources`, `prefetch_sources`,
+`source_report`, `skip_segments` (AniSkip; um `<video>` não tem capítulos) e `web_subtitles`
+(`crates/tutio-web/src/play.rs`). O player é `packages/ui/src/lib/webPlayer.ts`: um `<video>`
+atrás da tela do player, com os mesmos comandos e eventos do mpv, então `routes/player` não mudou
+de comportamento; as legendas entram como faixas `blob:` e seguem o tamanho, a cor e o estilo das
+configurações. O progresso é salvo como nos apps e sobe com o sync. O `autopick_eval` ganhou as
+noites de navegador (`docs/autopick.md`). **Conferido no navegador** (o build de verdade, com um
+add-on de teste local servindo um MP4 e um HLS públicos e uma legenda SRT): a lista manual só
+mostra o que toca (torrent e HEVC/DTS ficam de fora), MP4 e HLS tocam, a legenda convertida
+aparece com itálico, pausa, avanço, volume e mudo respondem, o modo automático retoma de onde
+parou com a fonte que funcionou antes, e o filme entra em "Continuar assistindo". **Não
+conferido:** tela cheia (o painel de testes não deixa; o código é o que a página já usava fora do
+app), Firefox, Safari, Android; o sync do progresso contra o servidor (o Docker estava parado; o
+caminho é o mesmo da fase 1, que foi conferido). **O que um `<video>` não faz:** trocar a faixa de
+áudio (o Chrome não expõe `audioTracks`), atraso de áudio, posição da legenda e brilho; o player
+simplesmente não aplica esses ajustes.
+
+**Fase 3, pronta em 2026-12-21 (sem a parte opcional):** fontes `.m3u8` tocam no HLS nativo do
+navegador quando ele tem (Safari; o Chromium do painel de testes também tinha) e, senão, pelo
+hls.js (1.7.5, Apache-2.0), carregado só nessa hora, sem worker próprio (a CSP só aceita workers
+deste host). Conferido forçando um navegador sem HLS nativo. **Mandar a fonte para o app do PC
+aberto não foi feito:** pede um canal entre a página e um app instalado (um servidor local no app
+ou um recado pelo Supabase), que é superfície de ataque nova e precisa de desenho próprio, com
+pareamento e permissão; fica como proposta para depois.
+
+**Para ir ao ar:** o passo a passo de `docs/releasing.md` (o app web toma a raiz de
+`app.tutio.online`), com o OK do mantenedor.
+
 A fase 0 vale por si só: tira regras dos comandos do shell, o que os apps também ganham. As fases
 começam **depois** de juntar os ramos desta rodada, porque mexem em `addon.rs`, `aggregate.rs` e
 `autopick`, que outros ramos também tocam.

@@ -2,7 +2,7 @@ import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event";
 import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
-import { inWeb, webInvoke, webListen } from "./web.svelte";
+import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { cacheClear, cached } from "./cache";
 import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, RetOf } from "./commands";
 import type {
@@ -65,6 +65,23 @@ export const AWAY_MS = 10 * 60 * 1000;
 
 function holdUpdates(ms: number) {
   void invoke("update_hold", { ms }).catch(() => {});
+}
+
+let streamsAsked = 0;
+/**
+ * The manual list in a browser: the worker sends each add-on's sources (only those this
+ * browser plays) as a `streams` event under this request's own channel, like the apps' Channel.
+ */
+async function webStreams(kind: string, id: string, onResult: (r: AddonResult<Stream[]>) => void): Promise<number> {
+  const channel = `s${++streamsAsked}`;
+  const off = await webListen<{ channel: string; result: AddonResult<Stream[]> }>("streams", (e) => {
+    if (e.payload?.channel === channel) onResult(e.payload.result);
+  });
+  try {
+    return (await askWorker("streams", { kind, id, channel })) as number;
+  } finally {
+    off();
+  }
 }
 
 export const api = {
@@ -193,6 +210,7 @@ export const api = {
   meta: (type: string, id: string) =>
     cached(`meta:${type}:${id}`, 3 * MIN, () => invoke("meta", { kind: type, id })),
   streams: (type: string, id: string, onResult: (r: AddonResult<Stream[]>) => void) => {
+    if (inWeb) return webStreams(type, id, onResult);
     if (!inTauri) return Promise.resolve(0);
     const channel = new Channel<AddonResult<Stream[]>>();
     channel.onmessage = onResult;

@@ -6,8 +6,11 @@
 //
 // One tab owns the database at a time (a Web Lock in the worker). A second tab shows "open in
 // another tab" with a button that takes it over: the first tab then lets go and says the same.
-import type { EventCallback } from "@tauri-apps/api/event";
 import type { ArgsOf, CommandName, RetOf, UpdateStatus } from "./commands";
+import { emitWeb } from "./webEvents";
+import { measureCaps, playerWorker, webCommand, webPlay, webSet, webStop } from "./webPlayer";
+
+export { webListen } from "./webEvents";
 
 /** This interface was built for the browser (apps/web/build.mjs sets VITE_TUTIO_WEB). */
 export const inWeb = import.meta.env.VITE_TUTIO_WEB === "1";
@@ -29,7 +32,7 @@ const NO_UPDATES: UpdateStatus = {
   checkedAt: null,
 };
 
-type Local = { [K in CommandName]?: (args: ArgsOf<K>) => RetOf<K> };
+type Local = { [K in CommandName]?: (args: ArgsOf<K>) => RetOf<K> | Promise<RetOf<K>> };
 
 /** What the page answers itself: what only an app has, as a browser has it. */
 const LOCAL: Local = {
@@ -46,20 +49,16 @@ const LOCAL: Local = {
   discord_available: () => false,
   discord_presence: () => {},
   torrent_stats: () => null,
+  // The video plays in the page itself (webPlayer.ts).
+  play: ({ request }) => webPlay(request.stream, request.resumeAt, request.kind, request.videoId),
+  player_command: ({ args }) => webCommand(args),
+  player_set: ({ name, value }) => webSet(name, value),
+  player_stop: () => webStop(),
 };
 
-/** Not in a browser yet: playing comes with phase 2 of the design; Nuvio's data is another
- * app's files on a disk the page can't read; connecting Trakt or SIMKL needs the apps for now. */
+/** Not in a browser: Nuvio's data is another app's files on a disk the page can't read;
+ * connecting Trakt or SIMKL needs the apps for now. */
 export const UNSUPPORTED: readonly CommandName[] = [
-  "streams",
-  "auto_sources",
-  "prefetch_sources",
-  "source_report",
-  "play",
-  "player_command",
-  "player_set",
-  "player_stop",
-  "skip_segments",
   "import_nuvio",
   "tracker_connect",
   "tracker_poll",
@@ -76,7 +75,6 @@ type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
 let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Map<number, Pending>();
-const listeners = new Map<string, Set<EventCallback<unknown>>>();
 let opened!: Promise<void>;
 let markOpened!: () => void;
 const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("tutio-owner") : null;
@@ -99,6 +97,8 @@ function boot(take: boolean) {
       case "ready":
         web.status = "ready";
         markOpened();
+        // What this browser decodes, so automatic mode offers only what plays here.
+        send("web_caps", { caps: measureCaps() }).catch(() => {});
         startBackgroundSync();
         return;
       case "busy":
@@ -109,7 +109,7 @@ function boot(take: boolean) {
         web.error = String(data.error ?? "");
         return;
       case "event":
-        for (const cb of listeners.get(data.name) ?? []) cb({ event: data.name, id: 0, payload: undefined });
+        emitWeb(data.name, data.payload ? JSON.parse(data.payload) : undefined);
         return;
       case "result": {
         const p = pending.get(data.id);
@@ -190,14 +190,9 @@ export async function webInvoke<K extends CommandName>(cmd: K, args?: ArgsOf<K>)
   return answer as RetOf<K>;
 }
 
-/** `listen` for the browser: the worker's events (`sync-changed`, `addons-changed`). */
-export function webListen<T>(event: string, cb: EventCallback<T>): Promise<() => void> {
-  const set = listeners.get(event) ?? new Set();
-  listeners.set(event, set);
-  const handler = cb as EventCallback<unknown>;
-  set.add(handler);
-  return Promise.resolve(() => set.delete(handler));
-}
+/** Asks the worker directly, for the page's own helpers (the player's subtitles). */
+export const askWorker = (cmd: string, args: unknown) => send(cmd, args);
+playerWorker(askWorker);
 
 /** How often the page syncs while on screen (R-SYNC-1, as the apps do). */
 const SYNC_EVERY = 120_000;

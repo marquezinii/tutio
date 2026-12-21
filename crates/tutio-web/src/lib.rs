@@ -15,6 +15,7 @@
 mod account;
 mod browse;
 mod data;
+mod play;
 #[cfg(test)]
 mod tests;
 #[cfg(target_arch = "wasm32")]
@@ -35,7 +36,11 @@ use tutio_core::{Addon, AddonClient, Store};
 pub trait Host {
     /// Tells the interface something changed (`sync-changed`, `addons-changed`): screens load
     /// again.
-    fn emit(&self, event: &str);
+    fn emit(&self, event: &str) {
+        self.emit_with(event, Value::Null);
+    }
+    /// An event that carries data (`streams`: one add-on's sources for the manual list).
+    fn emit_with(&self, event: &str, payload: Value);
     /// Runs `task` in the background (a cached answer refreshing, the default add-ons).
     fn spawn(&self, task: LocalBoxFuture<'static, ()>);
     /// The database emptied for good and opened again (signing out, R-SYNC-14). Called with
@@ -71,6 +76,11 @@ pub const COMMANDS: &[&str] = &[
     "cache_clear",
     "catalog",
     "catalog_page",
+    "streams",
+    "auto_sources",
+    "prefetch_sources",
+    "source_report",
+    "skip_segments",
     "meta",
     "search",
     "calendar",
@@ -126,8 +136,9 @@ pub const COMMANDS: &[&str] = &[
 ];
 
 /// Commands of the worker's own, which the interface's map doesn't name: the page's background
-/// sync (`web.ts`).
-pub const WORKER_COMMANDS: &[&str] = &["sync_background"];
+/// sync, what this browser decodes, and the subtitles as WebVTT for its `<video>`
+/// (`packages/ui/src/lib/web.svelte.ts`, `webPlayer.ts`).
+pub const WORKER_COMMANDS: &[&str] = &["sync_background", "web_caps", "web_subtitles"];
 
 /// The app state of one browser: one database, one profile in use, one account.
 pub struct Web {
@@ -144,6 +155,10 @@ pub struct Web {
     /// Serialises sync cycles, sign-ins and sign-out.
     pub(crate) sync_lock: async_lock::Mutex<()>,
     pub(crate) tmdb: TmdbService,
+    /// Sources gathered lately (automatic mode).
+    pub(crate) sources: std::sync::Arc<tutio_core::sources::SourceCache>,
+    /// What this browser's `<video>` decodes; nothing until the page says (`web_caps`).
+    pub(crate) caps: Mutex<tutio_core::autopick::BrowserCaps>,
     /// Held while a PIN is checked (`tutio_core::store::switch_profile`).
     pub(crate) pin_turn: Mutex<()>,
     pub(crate) config: Config,
@@ -195,6 +210,8 @@ impl Web {
             status: Mutex::default(),
             sync_lock: async_lock::Mutex::new(()),
             tmdb,
+            sources: Default::default(),
+            caps: Mutex::default(),
             pin_turn: Mutex::new(()),
             config,
             host,
@@ -239,6 +256,17 @@ impl Web {
             "catalog" => ok(self.catalog(a).await?.items),
             "catalog_page" => ok(self.catalog(a).await?),
             "meta" => ok(self.meta(arg(a, "kind")?, arg(a, "id")?).await?),
+            // Playing.
+            "streams" => ok(self.streams(a).await?),
+            "auto_sources" => ok(self.auto_sources(a).await?),
+            "prefetch_sources" => ok(self.prefetch_sources(a).await?),
+            "source_report" => ok(self.source_report(a)?),
+            "skip_segments" => ok(self.skip_segments(a).await?),
+            "web_caps" => {
+                *self.caps.lock().unwrap() = arg(a, "caps")?;
+                ok(())
+            }
+            "web_subtitles" => ok(self.web_subtitles(a).await?),
             "search" => ok(self.search(&arg::<String>(a, "query")?).await),
             "calendar" => ok(self.calendar().await?),
             "localize" => {
@@ -310,12 +338,7 @@ impl Web {
             "subs_remember" => {
                 ok(self.subs_remember(arg::<Option<String>>(a, "lang")?.as_deref())?)
             }
-            "source_stats_clear" => ok(self
-                .store
-                .lock()
-                .unwrap()
-                .clear_source_history()
-                .map_err(err)?),
+            "source_stats_clear" => ok(self.source_stats_clear()?),
             // Importing and backups.
             "import_origins" => ok(serde_json::json!({ "nuvio": null })),
             "import_stremio" => ok(self.import_stremio(a).await?),

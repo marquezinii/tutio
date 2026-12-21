@@ -59,7 +59,7 @@ flowchart LR
 | `crates/tutio-core` | Add-on protocol, ranking (automatic mode), library, progress, seen marks, profiles, sync, import, backup, the SQLite schema and every setting key | Know Tauri, a player, or another `tutio-*` crate |
 | `crates/tutio-stream` | Torrents: the librqbit session, safe file names, file choice, the local HTTP server | Know the core or the shell |
 | `crates/tutio-player` | The libmpv binding (Windows) | Know anything above it |
-| `crates/tutio-web` | The browser's commands (the shell's twin for a page): its state, the worker glue, signing out by emptying the browser's database (R-SYNC-14) | Depend on Tauri or any crate but the core; hold a rule the apps would need too (it goes in the core) |
+| `crates/tutio-web` | The browser's commands (the shell's twin for a page): its state, the worker glue, signing out by emptying the browser's database (R-SYNC-14), the sources and subtitles a `<video>` plays (R-PLAY-12; the `<video>` itself is `packages/ui/src/lib/webPlayer.ts`) | Depend on Tauri or any crate but the core; hold a rule the apps would need too (it goes in the core) |
 | `apps/web` | The worker that owns the database (a Web Lock, one tab at a time) and the build that puts core, worker and interface together, within N-11's 2 MB | Ship the wasm in the apps' bundle: the interface only names `/tutio-worker.js` in web mode |
 | `apps/desktop`, `apps/android` | What only one platform has: its player, its updater, its own commands | Reach the core except through the shell |
 | `supabase/` | The sync server's tables, limits, row-level security and triggers | Trust the client: limits and the newest-row rule are enforced again there |
@@ -81,7 +81,7 @@ flowchart TB
 |---|---|
 | Crates depend only along the arrows above; no Tauri in core, stream or player | `scripts/architecture.test.mjs` `crates_depend_only_along_allowed_edges` (CI's tooling job runs it whenever a file it reads changes: `tooling_filter_covers_what_these_checks_read`) |
 | Inside the core, `store` never uses `sync` or `import`; `keys` and `clock` use nothing; `autopick` ranking uses only `types` (no network, no database, no clock) | `core_modules_without_cycles` |
-| In the shell, the state (`state.rs`, `player.rs`, `sources_cache.rs`) never uses a command module; commands use the state | `app_state_does_not_use_commands` |
+| In the shell, the state (`state.rs`, `player.rs`) never uses a command module; commands use the state | `app_state_does_not_use_commands` |
 | The core builds for browsers (`wasm32-unknown-unknown`); outside unit tests it takes its clocks and timers from `rt` and `clock`, never from `std::time::Instant`, `SystemTime` or tokio (they compile for wasm and trap there) | CI's `core-wasm` job (clippy for wasm32, `tests/wasm.rs` in Node); `crates/tutio-core/tests/no_native_only_time.rs` |
 | Both apps build the same interface under the same content security policy | `both_apps_share_build_and_csp` |
 | Every command of the interface is answered in a browser in exactly one place: the worker (`tutio-web` `COMMANDS`), the page itself, or listed as not available there | `packages/ui/src/lib/web.test.ts` |

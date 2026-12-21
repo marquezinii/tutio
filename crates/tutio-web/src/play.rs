@@ -1,0 +1,255 @@
+//! Playing in a browser (phase 2 of the design): the sources a `<video>` can play, automatic
+//! mode over them, the attempt reports, the subtitles (as WebVTT, the only format a `<video>`
+//! reads) and the parts to offer skipping. The `<video>` itself is the page's
+//! (`packages/ui/src/lib/webPlayer.ts`); the rules are the core's, shared with the apps.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use futures::StreamExt;
+use serde::Serialize;
+use serde_json::Value;
+use tutio_core::aggregate::{self, Outcome};
+use tutio_core::autopick::{self, Binge, BrowserCaps, Candidate, Found, Prefs, Timing};
+use tutio_core::player_prefs::PlayerPrefs;
+use tutio_core::skip::{Chapter, Segment, SkipTimes};
+use tutio_core::subtitles::{self, SubsChoice};
+use tutio_core::types::Subtitle;
+use tutio_core::{keys, sources, subtitle_files};
+
+use crate::{Web, arg, err};
+
+/// Subtitle downloads at once: up to 24 arrive together, and a slow server only holds its own.
+const PARALLEL: usize = 4;
+
+/// One subtitle for the `<video>`: its WebVTT text, the name in the player's menu and whether it
+/// goes on as the title starts.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WebSubtitle {
+    pub(crate) lang: String,
+    pub(crate) title: String,
+    pub(crate) select: bool,
+    pub(crate) vtt: String,
+}
+
+impl Web {
+    /// What this browser decodes, as the page measured it (`web_caps`).
+    pub(crate) fn caps(&self) -> BrowserCaps {
+        self.caps.lock().unwrap().clone()
+    }
+
+    fn language(&self) -> String {
+        self.store
+            .lock()
+            .unwrap()
+            .setting(keys::LANGUAGE)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    fn source_prefs(&self, id: &str, binge: Option<Binge>) -> Prefs {
+        let pp = PlayerPrefs::read(&self.store.lock().unwrap());
+        pp.source_prefs(&self.language(), id, binge, false)
+    }
+
+    /// The manual list: every add-on's sources for `id`, sent to the page as each add-on answers
+    /// (`streams` events under `channel`), only the ones this browser plays. Answers how many
+    /// add-ons were asked.
+    pub(crate) async fn streams(&self, a: &Value) -> Result<usize, String> {
+        let (kind, id): (String, String) = (arg(a, "kind")?, arg(a, "id")?);
+        let channel: String = arg(a, "channel")?;
+        self.tmdb
+            .check_kids_title(&self.store, self.profile(), &kind, &id)
+            .await?;
+        let addons = self.enabled_addons();
+        let caps = self.caps();
+        let mut results = std::pin::pin!(aggregate::streams_from_all(
+            &self.client,
+            &addons,
+            &kind,
+            &id
+        ));
+        let mut count = 0;
+        while let Some(mut result) = results.next().await {
+            count += 1;
+            if let Outcome::Ok { data } = &mut result.outcome {
+                data.retain(|s| autopick::browser_playable(s, &caps).is_ok());
+            }
+            let payload = serde_json::json!({ "channel": channel, "result": result });
+            self.host.emit_with("streams", payload);
+        }
+        Ok(count)
+    }
+
+    /// Every enabled add-on's sources for `id`, from the cache when gathered lately; the slow
+    /// add-ons join it in the background.
+    async fn found(
+        self: &Rc<Self>,
+        kind: &str,
+        id: &str,
+        prefs: &Prefs,
+        timing: Timing,
+    ) -> Arc<Vec<Found>> {
+        let addons = self.enabled_addons();
+        let (found, later) = self
+            .sources
+            .found_for(&self.client, &addons, kind, id, prefs, timing)
+            .await;
+        if let Some(later) = later {
+            self.host.spawn(later);
+        }
+        found
+    }
+
+    /// Automatic mode: the next batch of sources this browser plays, best first, without the
+    /// ones in `exclude` (tried already).
+    pub(crate) async fn auto_sources(self: &Rc<Self>, a: &Value) -> Result<Vec<Candidate>, String> {
+        let (kind, id): (String, String) = (arg(a, "kind")?, arg(a, "id")?);
+        let exclude: Option<Vec<String>> = arg(a, "exclude")?;
+        let binge: Option<Binge> = arg(a, "binge")?;
+        self.tmdb
+            .check_kids_title(&self.store, self.profile(), &kind, &id)
+            .await?;
+        let prefs = self.source_prefs(&id, binge);
+        let found = self.found(&kind, &id, &prefs, Timing::default()).await;
+        let history = sources::history(&self.store.lock().unwrap());
+        Ok(sources::batch(
+            &found,
+            &history,
+            &prefs,
+            &exclude.unwrap_or_default(),
+            Some(&self.caps()),
+        ))
+    }
+
+    /// Gathers `id`'s sources ahead of time (the next episode, during this one's credits).
+    /// Answers how many add-ons had any.
+    pub(crate) async fn prefetch_sources(self: &Rc<Self>, a: &Value) -> Result<usize, String> {
+        let (kind, id): (String, String) = (arg(a, "kind")?, arg(a, "id")?);
+        self.tmdb
+            .check_kids_title(&self.store, self.profile(), &kind, &id)
+            .await?;
+        let prefs = self.source_prefs(&id, None);
+        let found = self.found(&kind, &id, &prefs, Timing::patient()).await;
+        Ok(found.iter().filter(|f| !f.streams.is_empty()).count())
+    }
+
+    pub(crate) fn source_report(&self, a: &Value) -> Result<(), String> {
+        let addon_url: String = arg(a, "addonUrl")?;
+        let ok: bool = arg(a, "ok")?;
+        let ms: u64 = arg(a, "ms")?;
+        let torrent: Option<bool> = arg(a, "torrent")?;
+        let source_key: Option<String> = arg(a, "sourceKey")?;
+        sources::report(
+            &self.store.lock().unwrap(),
+            &addon_url,
+            ok,
+            ms,
+            torrent,
+            source_key.as_deref(),
+        )
+        .map_err(err)
+    }
+
+    pub(crate) fn source_stats_clear(&self) -> Result<(), String> {
+        self.sources.clear();
+        self.store
+            .lock()
+            .unwrap()
+            .clear_source_history()
+            .map_err(err)
+    }
+
+    /// The subtitles for the title playing: the source's own first, then the subtitle add-ons'
+    /// (the person's languages first, one maybe switched on, `tutio_core::subtitles`), each
+    /// downloaded and turned into WebVTT. Those that fail to download or convert are left out.
+    pub(crate) async fn web_subtitles(&self, a: &Value) -> Result<Vec<WebSubtitle>, String> {
+        let kind: Option<String> = arg(a, "kind")?;
+        let video_id: Option<String> = arg(a, "videoId")?;
+        let file_name: Option<String> = arg(a, "fileName")?;
+        let own: Vec<Subtitle> =
+            arg::<Option<Vec<Subtitle>>>(a, "streamSubtitles")?.unwrap_or_default();
+        let language = self.language();
+        let prefs = PlayerPrefs::read(&self.store.lock().unwrap());
+        let choice = SubsChoice::from_setting(
+            self.store
+                .lock()
+                .unwrap()
+                .setting(&keys::subs_choice(self.profile()))
+                .ok()
+                .flatten()
+                .as_deref(),
+        );
+        let wanted = subtitles::wanted_langs(&subtitles::sub_langs_for(
+            prefs.sub_langs.as_deref(),
+            &choice,
+            &language,
+        ));
+        let mut list: Vec<(String, Subtitle, bool)> = own
+            .into_iter()
+            .filter(|s| tutio_core::types::is_web_url(&s.url))
+            .map(|s| (s.lang.clone(), s, false))
+            .collect();
+        if let (Some(kind), Some(video_id)) = (kind, video_id) {
+            let answers = subtitle_files::from_addons(
+                &self.client,
+                &self.enabled_addons(),
+                &kind,
+                &video_id,
+                file_name.as_deref(),
+            )
+            .await;
+            let mut ranked = subtitles::rank_addon_subtitles(answers, &wanted);
+            // A `<video>` has no subtitle of its own on: one may go on unless the person said
+            // no, or the audio is already in their language (`subtitles::switch_one_on`).
+            let audio = subtitles::audio_lang(None, file_name.as_deref(), &language);
+            let may_select = subtitles::wants_subs(&choice, prefs.subs_off == Some(true));
+            subtitles::switch_one_on(&mut ranked, &wanted, may_select, &audio);
+            list.extend(
+                ranked
+                    .into_iter()
+                    .map(|s| (s.addon_name, s.subtitle, s.select)),
+            );
+        }
+        let client = &self.client;
+        let converted: Vec<Option<String>> = futures::stream::iter(list.iter())
+            .map(|(_, s, _)| async move {
+                let body = subtitle_files::download(client, &s.url, &[]).await?;
+                subtitle_files::to_webvtt(&body, subtitle_files::format_of(&s.url, &body))
+            })
+            .buffered(PARALLEL)
+            .collect()
+            .await;
+        // The first one allowed to go on that actually arrived does.
+        let mut chosen = false;
+        Ok(list
+            .into_iter()
+            .zip(converted)
+            .filter_map(|((title, s, select), vtt)| {
+                let vtt = vtt?;
+                let select = select && !chosen;
+                chosen |= select;
+                Some(WebSubtitle {
+                    lang: s.lang,
+                    title,
+                    select,
+                    vtt,
+                })
+            })
+            .collect())
+    }
+
+    /// The parts to offer skipping (`tutio_core::skip`): a `<video>` reports no chapters, so
+    /// these are AniSkip's, for anime.
+    pub(crate) async fn skip_segments(&self, a: &Value) -> Result<Vec<Segment>, String> {
+        let (kind, video_id): (String, String) = (arg(a, "kind")?, arg(a, "videoId")?);
+        let chapters: Vec<Chapter> =
+            arg::<Option<Vec<Chapter>>>(a, "chapters")?.unwrap_or_default();
+        let duration: f64 = arg(a, "duration")?;
+        Ok(SkipTimes::new(self.client.clone())
+            .segments(&self.store, &kind, &video_id, &chapters, duration)
+            .await)
+    }
+}

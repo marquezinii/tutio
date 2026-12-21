@@ -5,7 +5,7 @@
 //                  {type: "call", id, cmd, args}    run one command
 //   worker → page  {type: "ready"} | {type: "busy"} | {type: "failed", error}
 //                  {type: "result", id, ok, value | error}
-//                  {type: "event", name}             sync-changed, addons-changed
+//                  {type: "event", name, payload}    sync-changed, addons-changed, streams (payload: JSON text)
 // One tab owns the database at a time: the worker holds a Web Lock for as long as it lives
 // (closing the tab, or terminating the worker, lets go of it).
 import init, { call, start } from "./pkg/tutio_web.js";
@@ -19,7 +19,7 @@ async function open() {
   await init();
   for (let attempt = 1; ; attempt++) {
     try {
-      await start((name) => postMessage({ type: "event", name }));
+      await start((name, payload) => postMessage({ type: "event", name, payload }));
       return;
     } catch (e) {
       const busy = /NoModificationAllowed|InvalidState|access handle/i.test(String(e));

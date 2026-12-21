@@ -1,81 +1,13 @@
 //! The player preferences saved by the settings screen, and applying them to the player.
 
-use serde::Deserialize;
-
 use super::subtitles::subs_choice;
 use crate::state::Shared;
 use tutio_core::keys;
+use tutio_core::player_prefs::PlayerPrefs;
 use tutio_core::subtitles::{self, default_langs};
 
-/// Player preferences saved by the settings screen (JSON under the `player` key).
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-pub(crate) struct PlayerPrefs {
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) audio_langs: Option<String>,
-    #[serde(deserialize_with = "lenient")]
-    pub(super) sub_langs: Option<String>,
-    /// Start every title with subtitles off (the person can still turn them on).
-    #[serde(deserialize_with = "lenient")]
-    pub(super) subs_off: Option<bool>,
-    #[serde(deserialize_with = "lenient")]
-    sub_scale: Option<f64>,
-    /// `#RRGGBB`.
-    #[serde(deserialize_with = "lenient")]
-    sub_color: Option<String>,
-    /// `outline` (default), `shadow` or `box`.
-    #[serde(deserialize_with = "lenient")]
-    sub_style: Option<String>,
-    /// Vertical position, 100 = bottom edge.
-    #[serde(deserialize_with = "lenient")]
-    sub_pos: Option<u32>,
-    #[serde(deserialize_with = "lenient")]
-    sub_bold: Option<bool>,
-    #[serde(deserialize_with = "lenient")]
-    hwdec: Option<bool>,
-    /// Volume each title starts at (0-130).
-    #[serde(deserialize_with = "lenient")]
-    volume: Option<u32>,
-    /// Even out loud explosions and quiet dialogue.
-    #[serde(deserialize_with = "lenient")]
-    normalize: Option<bool>,
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) quality: Option<tutio_core::autopick::Quality>,
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) torrents: Option<tutio_core::autopick::TorrentPolicy>,
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) max_size_gb: Option<f64>,
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) hide_cam: Option<bool>,
-    /// Comma-separated words that rule a link out.
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) exclude_words: Option<String>,
-}
-
-/// A field saved with another type (an older or newer app wrote it) reads as unset, so one bad
-/// value doesn't reset every other preference.
-fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::de::DeserializeOwned,
-{
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(value).ok())
-}
-
-/// Never fails: unreadable fields fall back one by one, broken JSON gives the defaults (logged).
-fn parse_player_prefs(json: &str) -> PlayerPrefs {
-    serde_json::from_str(json).unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "player preferences unreadable, using defaults");
-        PlayerPrefs::default()
-    })
-}
-
 pub(crate) fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
-    state
-        .setting(keys::PLAYER)
-        .map(|v| parse_player_prefs(&v))
-        .unwrap_or_default()
+    PlayerPrefs::read(&state.store.lock().unwrap())
 }
 
 /// Whether this session already started a title at the volume chosen in Settings.
@@ -196,32 +128,4 @@ pub(super) fn apply_player_prefs(
             ""
         },
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn a_wrong_field_keeps_the_other_player_prefs() {
-        let p =
-            parse_player_prefs(r#"{"volume":"loud","subScale":1.5,"quality":"8k","subsOff":true}"#);
-        assert_eq!(p.volume, None);
-        assert_eq!(p.sub_scale, Some(1.5));
-        assert!(p.quality.is_none());
-        assert_eq!(p.subs_off, Some(true));
-    }
-
-    #[test]
-    fn unknown_fields_are_ignored() {
-        let p = parse_player_prefs(r#"{"newThing":1,"hwdec":false}"#);
-        assert_eq!(p.hwdec, Some(false));
-    }
-
-    #[test]
-    fn broken_json_gives_defaults() {
-        let p = parse_player_prefs("{");
-        assert_eq!(p.volume, None);
-        assert_eq!(p.hwdec, None);
-        assert!(p.quality.is_none());
-    }
 }

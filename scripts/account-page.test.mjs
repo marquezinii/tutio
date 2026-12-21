@@ -459,7 +459,9 @@ test("with the browser app, it takes the host's root under its own CSP and the a
     const [appCsp] = app.match(/Content-Security-Policy: (.+)/).slice(1);
     assert.match(appCsp, /script-src 'self' 'wasm-unsafe-eval' 'sha256-[A-Za-z0-9+/=]+'/);
     assert.ok(appCsp.includes(`'${inlineScripts(readFileSync(join(web, "index.html"), "utf8"))[0]}'`));
-    assert.match(appCsp, /connect-src 'self' https: https:\/\/abc123\.supabase\.co/);
+    assert.match(appCsp, /connect-src 'self' https: http:\/\/localhost:\* http:\/\/127\.0\.0\.1:\* https:\/\/abc123\.supabase\.co/);
+    // A <video> plays from the sources' servers and the page's own blob: subtitles, nothing else.
+    assert.match(appCsp, /media-src 'self' blob: https: http:\/\/localhost:\* http:\/\/127\.0\.0\.1:\*;/);
     assert.match(appCsp, /frame-ancestors 'none'/);
     assert.doesNotMatch(appCsp, /[ ]'unsafe-eval'|script-src[^;]*unsafe-inline/, "no eval, no inline code beyond the hashed start");
     assert.match(account, /! Content-Security-Policy\n/);

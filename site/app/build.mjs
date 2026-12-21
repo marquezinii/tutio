@@ -58,13 +58,15 @@ export function webCsp(origin, scripts) {
   return [
     "default-src 'self'",
     `script-src 'self' 'wasm-unsafe-eval' ${scripts.map((h) => `'${h}'`).join(" ")}`.trim(),
-    `connect-src 'self' https: ${origin}`,
+    // Loopback over http too: a source on this computer (the core allows it, browsers treat it
+    // as secure).
+    `connect-src 'self' https: http://localhost:* http://127.0.0.1:* ${origin}`,
     "img-src 'self' data: blob: https:",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "worker-src 'self'",
     "frame-src https://www.youtube-nocookie.com",
-    "media-src 'self' blob: https:",
+    "media-src 'self' blob: https: http://localhost:* http://127.0.0.1:*",
     "object-src 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",

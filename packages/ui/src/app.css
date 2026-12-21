@@ -330,3 +330,12 @@ html.reduce-motion *::after {
     backdrop-filter: none;
   }
 }
+
+/* Tutio in a browser: its <video> (lib/webPlayer.ts) sits behind the player, seen only while
+   the page is see-through for it, as mpv is in the apps. */
+video.web-player {
+  display: none;
+}
+html.playing video.web-player {
+  display: block;
+}

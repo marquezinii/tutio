@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering;
 use futures::StreamExt;
 use tauri::{AppHandle, Manager};
 use tutio_core::AddonClient;
+use tutio_core::subtitle_files;
 
 use crate::player::SharedPlayer;
 use crate::state::AppState;
@@ -30,8 +31,6 @@ pub(super) struct SubFile {
     pub headers: Vec<(String, String)>,
 }
 
-/// Subtitles are small; ASS files with styling stay well under this.
-const MAX_SUBTITLE: usize = 8 * 1024 * 1024;
 /// Downloads at once: up to 24 subtitles arrive together, and a slow server only holds its own.
 const PARALLEL: usize = 4;
 
@@ -129,71 +128,17 @@ fn first_selectable(subs: &[SubFile], files: &[Option<PathBuf>]) -> Option<usize
         .position(|(s, f)| s.select && f.is_some())
 }
 
-/// `None` when the server fails, answers with an error, or sends too much: the subtitle is
-/// left out and the film plays on. The address is not logged (some carry an add-on's key).
+/// The subtitle as a file in `stem`'s folder, named for its format (mpv and Media3 tell the
+/// format by the extension, and work out the text encoding themselves). `None` when it couldn't
+/// be downloaded (`tutio_core::subtitle_files::download`) or saved: the film plays on without it.
 async fn download(client: &AddonClient, sub: &SubFile, stem: PathBuf) -> Option<PathBuf> {
-    let mut request = client.http().get(&sub.url);
-    for (k, v) in &sub.headers {
-        request = request.header(k.as_str(), v.as_str());
-    }
-    let mut res = match request.send().await {
-        Ok(res) => res,
-        Err(e) => {
-            tracing::debug!(error = %e.without_url(), "subtitle download failed");
-            return None;
-        }
-    };
-    if !res.status().is_success() {
-        tracing::debug!(status = res.status().as_u16(), "subtitle download refused");
-        return None;
-    }
-    if res
-        .content_length()
-        .is_some_and(|n| n > MAX_SUBTITLE as u64)
-    {
-        return None;
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = res.chunk().await.ok()? {
-        if body.len() + chunk.len() > MAX_SUBTITLE {
-            return None;
-        }
-        body.extend_from_slice(&chunk);
-    }
-    if body.is_empty() {
-        return None;
-    }
-    // The bytes go to disk as they came: mpv works out the text encoding itself.
-    let path = stem.with_extension(subtitle_ext(&sub.url, &body));
+    let body = subtitle_files::download(client, &sub.url, &sub.headers).await?;
+    let path = stem.with_extension(subtitle_files::format_of(&sub.url, &body));
     if let Err(e) = std::fs::write(&path, &body) {
         tracing::debug!(error = %e, "could not save a subtitle");
         return None;
     }
     Some(path)
-}
-
-/// File extension the players recognise the format by: from the text itself when it says
-/// (add-ons often serve WebVTT or ASS from addresses with no extension), else the address's.
-fn subtitle_ext(url: &str, body: &[u8]) -> &'static str {
-    let head = String::from_utf8_lossy(&body[..body.len().min(2048)]);
-    let head = head.trim_start_matches('\u{feff}').trim_start();
-    if head.starts_with("WEBVTT") {
-        return "vtt";
-    }
-    if head.starts_with("[Script Info]") || head.contains("[V4+ Styles]") {
-        return "ass";
-    }
-    let path = url::Url::parse(url)
-        .map(|u| u.path().to_ascii_lowercase())
-        .unwrap_or_default();
-    match path.rsplit_once('.').map(|(_, ext)| ext) {
-        Some("vtt") => "vtt",
-        Some("ass") => "ass",
-        Some("ssa") => "ssa",
-        Some("ttml") => "ttml",
-        Some("sub") => "sub",
-        _ => "srt",
-    }
 }
 
 #[cfg(test)]
@@ -243,37 +188,5 @@ mod tests {
         // The one meant to go on failed: the next of its kind does.
         assert_eq!(first_selectable(&subs, &got(true, false, true)), Some(2));
         assert_eq!(first_selectable(&subs, &got(true, false, false)), None);
-    }
-
-    #[test]
-    fn subtitle_format_from_the_text_then_the_address() {
-        assert_eq!(
-            subtitle_ext("https://a/x", b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi"),
-            "vtt"
-        );
-        assert_eq!(
-            subtitle_ext("https://a/x.srt", "\u{feff}WEBVTT\n".as_bytes()),
-            "vtt"
-        );
-        assert_eq!(
-            subtitle_ext("https://a/x", b"[Script Info]\nTitle: x"),
-            "ass"
-        );
-        assert_eq!(
-            subtitle_ext("https://a/sub.VTT?k=1", b"1\n00:00:01,000 --> 00:00:02,000"),
-            "vtt"
-        );
-        assert_eq!(
-            subtitle_ext(
-                "https://a/download/123",
-                b"1\n00:00:01,000 --> 00:00:02,000"
-            ),
-            "srt"
-        );
-        // Latin-1 text (common in Portuguese SRTs) is not mistaken for anything else.
-        assert_eq!(
-            subtitle_ext("https://a/f.srt", b"1\n00:00:01,000 --> x\nCora\xe7\xe3o"),
-            "srt"
-        );
     }
 }

@@ -1,0 +1,441 @@
+//! Subtitle files: asking the subtitle add-ons for a title's, downloading one, telling its format
+//! apart, and turning it into WebVTT for a browser's `<video>` (the web version; the apps' players
+//! read the file as it came). Which ones a person wants, in which order, and which goes on are
+//! [`crate::subtitles`].
+
+use std::time::Duration;
+
+use crate::Addon;
+use crate::addon::AddonClient;
+use crate::addon::Resource;
+use crate::rt::{self, Limited};
+use crate::types::Subtitle;
+
+/// Subtitles are small; ASS files with styling stay well under this.
+pub const MAX_SUBTITLE: usize = 8 * 1024 * 1024;
+/// How long a subtitle add-on gets to answer: the video plays meanwhile.
+const ADDON_WAIT: Duration = Duration::from_secs(10);
+
+/// Every subtitle add-on's subtitles for the video `video_id` of this `kind`, each under the
+/// name of the add-on it came from (shown in the player's menu). `file_name` helps add-ons that
+/// match by release. One that fails or takes too long is left out.
+pub async fn from_addons(
+    client: &AddonClient,
+    addons: &[Addon],
+    kind: &str,
+    video_id: &str,
+    file_name: Option<&str>,
+) -> Vec<(String, Vec<Subtitle>)> {
+    let asked: Vec<&Addon> = addons
+        .iter()
+        .filter(|a| a.enabled && a.supports(Resource::Subtitles, kind, video_id))
+        .collect();
+    let extra: Vec<(&str, &str)> = file_name.map(|f| vec![("filename", f)]).unwrap_or_default();
+    let answers = futures::future::join_all(
+        asked
+            .iter()
+            .map(|a| rt::timeout(ADDON_WAIT, client.subtitles(a, kind, video_id, &extra))),
+    )
+    .await;
+    answers
+        .into_iter()
+        .zip(asked)
+        .filter_map(|(r, a)| Some((a.manifest.name.clone(), r.ok()?.ok()?)))
+        .collect()
+}
+
+/// The subtitle at `url`, with these request `headers`. `None` when the server fails, answers
+/// with an error, or sends too much: the subtitle is left out and the film plays on. The
+/// address is not logged (some carry an add-on's key).
+pub async fn download(
+    client: &AddonClient,
+    url: &str,
+    headers: &[(String, String)],
+) -> Option<Vec<u8>> {
+    let mut request = client.http().get(url);
+    for (k, v) in headers {
+        request = request.header(k.as_str(), v.as_str());
+    }
+    let res = match request.limited().send().await {
+        Ok(res) => res,
+        Err(e) => {
+            tracing::debug!(error = %e.without_url(), "subtitle download failed");
+            return None;
+        }
+    };
+    if !res.status().is_success() {
+        tracing::debug!(status = res.status().as_u16(), "subtitle download refused");
+        return None;
+    }
+    if res
+        .content_length()
+        .is_some_and(|n| n > MAX_SUBTITLE as u64)
+    {
+        return None;
+    }
+    let body = read_capped(res).await?;
+    (!body.is_empty()).then_some(body)
+}
+
+/// The body, read a piece at a time so a server that lies about its length can't fill memory.
+#[cfg(not(target_arch = "wasm32"))]
+async fn read_capped(mut res: reqwest::Response) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await.ok()? {
+        if body.len() + chunk.len() > MAX_SUBTITLE {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
+}
+
+/// A browser's fetch reads the body whole (no pieces there); the length was checked before.
+#[cfg(target_arch = "wasm32")]
+async fn read_capped(res: reqwest::Response) -> Option<Vec<u8>> {
+    let body = res.bytes().await.ok()?;
+    (body.len() <= MAX_SUBTITLE).then(|| body.to_vec())
+}
+
+/// The format, as a file extension the players recognise: from the text itself when it says
+/// (add-ons often serve WebVTT or ASS from addresses with no extension), else the address's.
+pub fn format_of(url: &str, body: &[u8]) -> &'static str {
+    let head = String::from_utf8_lossy(&body[..body.len().min(2048)]);
+    let head = head.trim_start_matches('\u{feff}').trim_start();
+    if head.starts_with("WEBVTT") {
+        return "vtt";
+    }
+    if head.starts_with("[Script Info]") || head.contains("[V4+ Styles]") {
+        return "ass";
+    }
+    let path = url::Url::parse(url)
+        .map(|u| u.path().to_ascii_lowercase())
+        .unwrap_or_default();
+    match path.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("vtt") => "vtt",
+        Some("ass") => "ass",
+        Some("ssa") => "ssa",
+        Some("ttml") => "ttml",
+        Some("sub") => "sub",
+        _ => "srt",
+    }
+}
+
+/// The text of a subtitle file: UTF-8 (a byte-order mark dropped), else Latin-1, as older
+/// Portuguese and Spanish SRTs often are.
+fn decode(body: &[u8]) -> String {
+    match std::str::from_utf8(body) {
+        Ok(s) => s.trim_start_matches('\u{feff}').to_owned(),
+        Err(_) => body.iter().map(|&b| b as char).collect(),
+    }
+}
+
+/// `body` (a subtitle file found to be `format`, see [`format_of`]) as WebVTT, which is the
+/// only format a `<video>` reads. SRT, ASS/SSA and WebVTT itself; `None` for anything else or
+/// a file with no cue.
+pub fn to_webvtt(body: &[u8], format: &str) -> Option<String> {
+    let text = decode(body).replace("\r\n", "\n").replace('\r', "\n");
+    let cues = match format {
+        "vtt" => return text.trim_start().starts_with("WEBVTT").then_some(text),
+        "srt" => srt_cues(&text),
+        "ass" | "ssa" => ass_cues(&text),
+        _ => return None,
+    };
+    if cues.is_empty() {
+        return None;
+    }
+    let mut out = String::from("WEBVTT\n\n");
+    for (start, end, lines) in cues {
+        out.push_str(&format!(
+            "{} --> {}\n{}\n\n",
+            stamp(start),
+            stamp(end),
+            lines
+        ));
+    }
+    Some(out)
+}
+
+/// `hh:mm:ss.mmm`, as WebVTT writes times.
+fn stamp(ms: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+
+/// An SRT time (`00:01:02,345`, also with a dot) in milliseconds.
+fn srt_time(t: &str) -> Option<u64> {
+    let t = t.trim().replace(',', ".");
+    let (hms, frac) = t.split_once('.').unwrap_or((&t, "0"));
+    let parts: Vec<u64> = hms
+        .split(':')
+        .map(|p| p.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    let secs = match parts[..] {
+        [h, m, s] => h * 3600 + m * 60 + s,
+        [m, s] => m * 60 + s,
+        _ => return None,
+    };
+    let frac: String = frac.chars().take(3).collect();
+    let ms: u64 = format!("{frac:0<3}").parse().ok()?;
+    Some(secs * 1000 + ms)
+}
+
+/// Cue lines made safe for WebVTT: no blank lines inside a cue and no `-->` (which starts a
+/// timing line).
+fn cue_lines(lines: &[&str]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|l| l.trim_end().replace("-->", "→"))
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// SRT cue text for WebVTT: safe lines (see [`cue_lines`]) keeping only the tags WebVTT knows.
+fn cue_text(lines: &[&str]) -> String {
+    cue_lines(lines)
+        .iter()
+        .map(|l| strip_unknown_tags(l))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// An SRT timing line (`00:00:01,000 --> 00:00:02,000`, maybe with positions after it).
+fn timing(line: &str) -> Option<(u64, u64)> {
+    let (a, b) = line.split_once("-->")?;
+    // Some files add positions after the end time (`X1:… Y1:…`).
+    let end = b.split_whitespace().next()?;
+    Some((srt_time(a)?, srt_time(end)?))
+}
+
+/// Keeps `<i>`, `<b>`, `<u>` (and their closing tags), drops the rest (`<font …>`).
+fn strip_unknown_tags(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            out.push_str(&rest[open..].replace('<', "&lt;"));
+            return out;
+        };
+        let tag = &rest[open..open + close + 1];
+        let name = tag
+            .trim_start_matches('<')
+            .trim_start_matches('/')
+            .trim_end_matches('>')
+            .trim()
+            .to_ascii_lowercase();
+        if ["i", "b", "u"].contains(&name.as_str()) {
+            out.push_str(&tag.to_ascii_lowercase());
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn srt_cues(text: &str) -> Vec<(u64, u64, String)> {
+    let mut cues = Vec::new();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some((start, end)) = timing(lines[i]) else {
+            i += 1;
+            continue;
+        };
+        i += 1;
+        let from = i;
+        while i < lines.len() && !lines[i].trim().is_empty() && timing(lines[i]).is_none() {
+            i += 1;
+        }
+        // A cue number right before the next timing line belongs to that cue.
+        let mut to = i;
+        if i < lines.len()
+            && timing(lines[i]).is_some()
+            && to > from
+            && lines[to - 1].trim().chars().all(|c| c.is_ascii_digit())
+        {
+            to -= 1;
+        }
+        let body = cue_text(&lines[from..to]);
+        if !body.is_empty() && end > start {
+            cues.push((start, end, body));
+        }
+    }
+    cues
+}
+
+/// An ASS time (`0:01:02.34`, centiseconds) in milliseconds.
+fn ass_time(t: &str) -> Option<u64> {
+    srt_time(t)
+}
+
+fn ass_cues(text: &str) -> Vec<(u64, u64, String)> {
+    let mut fields: Vec<String> = Vec::new();
+    let mut in_events = false;
+    let mut cues = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_events = line.eq_ignore_ascii_case("[events]");
+            continue;
+        }
+        if !in_events {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Format:") {
+            fields = rest
+                .split(',')
+                .map(|f| f.trim().to_ascii_lowercase())
+                .collect();
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("Dialogue:") else {
+            continue;
+        };
+        if fields.is_empty() {
+            fields = [
+                "layer", "start", "end", "style", "name", "marginl", "marginr", "marginv",
+                "effect", "text",
+            ]
+            .map(String::from)
+            .to_vec();
+        }
+        // The text is the last field and may itself hold commas.
+        let parts: Vec<&str> = rest.splitn(fields.len(), ',').collect();
+        let at = |name: &str| {
+            fields
+                .iter()
+                .position(|f| f == name)
+                .and_then(|i| parts.get(i))
+        };
+        let (Some(start), Some(end), Some(text)) = (
+            at("start").and_then(|t| ass_time(t)),
+            at("end").and_then(|t| ass_time(t)),
+            at("text"),
+        ) else {
+            continue;
+        };
+        let text = ass_text(text);
+        if !text.is_empty() && end > start {
+            cues.push((start, end, text));
+        }
+    }
+    cues.sort_by_key(|c| c.0);
+    cues
+}
+
+/// ASS dialogue text as plain lines: override blocks (`{\an8}`) dropped, `\N` and `\n` line
+/// breaks, `\h` a space. Drawings (`{\p1}…`) are no text at all.
+fn ass_text(text: &str) -> String {
+    if text.contains("\\p1") {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in text.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    let out = out
+        .replace("\\N", "\n")
+        .replace("\\n", "\n")
+        .replace("\\h", " ");
+    let lines: Vec<&str> = out.lines().collect();
+    // ASS has no markup of its own left here: any `<` is text.
+    cue_lines(&lines)
+        .join("\n")
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subtitle_format_from_the_text_then_the_address() {
+        assert_eq!(
+            format_of("https://a/x", b"WEBVTT\n\n00:01.000 --> 00:02.000\nHi"),
+            "vtt"
+        );
+        assert_eq!(
+            format_of("https://a/x.srt", "\u{feff}WEBVTT\n".as_bytes()),
+            "vtt"
+        );
+        assert_eq!(format_of("https://a/x", b"[Script Info]\nTitle: x"), "ass");
+        assert_eq!(
+            format_of("https://a/sub.VTT?k=1", b"1\n00:00:01,000 --> 00:00:02,000"),
+            "vtt"
+        );
+        assert_eq!(
+            format_of(
+                "https://a/download/123",
+                b"1\n00:00:01,000 --> 00:00:02,000"
+            ),
+            "srt"
+        );
+        // Latin-1 text (common in Portuguese SRTs) is not mistaken for anything else.
+        assert_eq!(
+            format_of("https://a/f.srt", b"1\n00:00:01,000 --> x\nCora\xe7\xe3o"),
+            "srt"
+        );
+    }
+
+    #[test]
+    fn srt_becomes_webvtt() {
+        let srt = "\u{feff}1\r\n00:00:01,500 --> 00:00:03,000\r\n<font color=\"#fff\">Olá</font>, <i>mundo</i>\r\n\r\n2\r\n00:01:02,000 --> 00:01:04,250 X1:10 Y1:20\r\nA --> B\r\nsegunda linha\r\n\r\n";
+        let vtt = to_webvtt(srt.as_bytes(), "srt").unwrap();
+        assert_eq!(
+            vtt,
+            "WEBVTT\n\n00:00:01.500 --> 00:00:03.000\nOlá, <i>mundo</i>\n\n00:01:02.000 --> 00:01:04.250\nA → B\nsegunda linha\n\n"
+        );
+    }
+
+    #[test]
+    fn srt_without_blank_lines_between_cues_still_splits() {
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nUm\n2\n00:00:03,000 --> 00:00:04,000\nDois\n";
+        let vtt = to_webvtt(srt.as_bytes(), "srt").unwrap();
+        assert!(
+            vtt.contains("00:00:01.000 --> 00:00:02.000\nUm\n\n"),
+            "{vtt}"
+        );
+        assert!(
+            vtt.contains("00:00:03.000 --> 00:00:04.000\nDois\n"),
+            "{vtt}"
+        );
+    }
+
+    #[test]
+    fn latin1_srt_is_read() {
+        let vtt = to_webvtt(b"1\n00:00:01,000 --> 00:00:02,000\nCora\xe7\xe3o\n", "srt").unwrap();
+        assert!(vtt.contains("Coração"));
+    }
+
+    #[test]
+    fn ass_becomes_webvtt() {
+        let ass = "[Script Info]\nTitle: x\n\n[V4+ Styles]\nFormat: Name, Fontname\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:05.00,0:00:07.50,Default,,0,0,0,,{\\an8}Line one\\Nline, two\nDialogue: 0,0:00:01.10,0:00:02.00,Default,,0,0,0,,First <here>\nDialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\p1}m 0 0 l 100 0{\\p0}\n";
+        let vtt = to_webvtt(ass.as_bytes(), "ass").unwrap();
+        assert_eq!(
+            vtt,
+            "WEBVTT\n\n00:00:01.100 --> 00:00:02.000\nFirst &lt;here&gt;\n\n00:00:05.000 --> 00:00:07.500\nLine one\nline, two\n\n"
+        );
+    }
+
+    #[test]
+    fn webvtt_passes_and_unknown_formats_dont() {
+        let vtt = "WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n";
+        assert_eq!(to_webvtt(vtt.as_bytes(), "vtt").as_deref(), Some(vtt));
+        assert_eq!(to_webvtt(b"<tt></tt>", "ttml"), None);
+        assert_eq!(to_webvtt(b"nothing here", "srt"), None);
+    }
+}

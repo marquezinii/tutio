@@ -15,12 +15,14 @@ use crate::{COMMANDS, Config, Host, Web};
 #[derive(Default, Clone)]
 struct Page {
     events: Rc<RefCell<Vec<String>>>,
+    payloads: Rc<RefCell<Vec<Value>>>,
     tasks: Rc<RefCell<Vec<LocalBoxFuture<'static, ()>>>>,
 }
 
 impl Host for Page {
-    fn emit(&self, event: &str) {
+    fn emit_with(&self, event: &str, payload: Value) {
         self.events.borrow_mut().push(event.to_owned());
+        self.payloads.borrow_mut().push(payload);
     }
 
     fn spawn(&self, task: LocalBoxFuture<'static, ()>) {
@@ -340,4 +342,181 @@ async fn a_backup_goes_out_as_a_download_and_comes_back() {
         !page.heard("addons-changed"),
         "only the restoring page hears it"
     );
+}
+
+async fn video_addon() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/manifest.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "org.videos", "name": "Videos", "version": "1.0.0",
+            "resources": ["stream", "subtitles"], "types": ["movie"], "catalogs": []
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/stream/movie/tt1.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"streams": [
+            {"infoHash": "abc", "title": "Film 1080p"},
+            {"url": "https://cdn.example.com/film.mp4", "title": "Film 1080p WEB-DL"},
+            {"url": "https://cdn.example.com/film-hevc.mkv", "title": "Film 2160p HEVC"},
+            {"url": "http://cdn.example.com/film.mp4", "title": "Film 720p"}
+        ]})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/subtitles/movie/tt1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"subtitles": [
+                {"id": "1", "url": format!("{}/subs/pt.srt", server.uri()), "lang": "por"},
+                {"id": "2", "url": format!("{}/subs/broken.srt", server.uri()), "lang": "eng"}
+            ]})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/subs/pt.srt"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string("1\n00:00:01,000 --> 00:00:02,000\nOlá\n"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/subs/broken.srt"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn with_video_addon() -> (Rc<Web>, Page, MockServer) {
+    let server = video_addon().await;
+    let (web, page) = web();
+    call(
+        &web,
+        "addon_install",
+        json!({"url": format!("{}/manifest.json", server.uri())}),
+    )
+    .await
+    .unwrap();
+    (web, page, server)
+}
+
+/// The manual list and automatic mode offer only what this browser plays: no torrent, no
+/// http, and HEVC only where it decodes it.
+#[tokio::test]
+async fn a_browser_is_offered_only_sources_it_plays() {
+    let (web, page, _server) = with_video_addon().await;
+    let asked = call(
+        &web,
+        "streams",
+        json!({"kind": "movie", "id": "tt1", "channel": "c1"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(asked, 1);
+    let sent = page.payloads.borrow().last().cloned().unwrap();
+    assert_eq!(sent["channel"], "c1");
+    let urls: Vec<&str> = sent["result"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(urls, ["https://cdn.example.com/film.mp4"]);
+
+    let batch = call(
+        &web,
+        "auto_sources",
+        json!({"kind": "movie", "id": "tt1", "exclude": null, "binge": null}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(batch.as_array().unwrap().len(), 1);
+    // With a hardware HEVC decoder the 4K one comes too, ranked first.
+    call(&web, "web_caps", json!({"caps": {"hevc": true}}))
+        .await
+        .unwrap();
+    let batch = call(
+        &web,
+        "auto_sources",
+        json!({"kind": "movie", "id": "tt1", "exclude": ["https://cdn.example.com/film.mp4"], "binge": null}),
+    )
+    .await
+    .unwrap();
+    let urls: Vec<&str> = batch
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["stream"]["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(urls, ["https://cdn.example.com/film-hevc.mkv"]);
+    // The report teaches the ranking, as in the apps.
+    call(
+        &web,
+        "source_report",
+        json!({"addonUrl": "https://a", "ok": true, "ms": 900, "torrent": false, "sourceKey": "https://cdn.example.com/film.mp4"}),
+    )
+    .await
+    .unwrap();
+    let history = tutio_core::sources::history(&web.store.lock().unwrap());
+    assert!(
+        history
+            .sources
+            .contains_key("https://cdn.example.com/film.mp4")
+    );
+}
+
+/// Subtitles arrive as WebVTT; the one in the person's language goes on, and one that can't be
+/// downloaded is left out.
+#[tokio::test]
+async fn subtitles_come_as_webvtt_with_one_switched_on() {
+    let (web, _, _server) = with_video_addon().await;
+    web.store
+        .lock()
+        .unwrap()
+        .set_setting(keys::LANGUAGE, "pt-BR")
+        .unwrap();
+    let subs = call(
+        &web,
+        "web_subtitles",
+        json!({"kind": "movie", "videoId": "tt1", "fileName": "Film.2020.1080p.mp4", "streamSubtitles": null}),
+    )
+    .await
+    .unwrap();
+    let subs = subs.as_array().unwrap();
+    assert_eq!(subs.len(), 1, "{subs:?}");
+    assert_eq!(subs[0]["lang"], "por");
+    assert_eq!(subs[0]["title"], "Videos");
+    assert_eq!(subs[0]["select"], true);
+    assert_eq!(
+        subs[0]["vtt"],
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOlá\n\n"
+    );
+    // "Subtitles off" in the player is remembered: none goes on next time.
+    call(&web, "subs_remember", json!({"lang": null}))
+        .await
+        .unwrap();
+    let subs = call(
+        &web,
+        "web_subtitles",
+        json!({"kind": "movie", "videoId": "tt1", "fileName": null, "streamSubtitles": null}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(subs[0]["select"], false);
+}
+
+/// A `<video>` has no chapters: an ordinary film gets no parts to skip, and asking never fails.
+#[tokio::test]
+async fn skip_segments_without_chapters_is_empty() {
+    let (web, _) = web();
+    let parts = call(
+        &web,
+        "skip_segments",
+        json!({"kind": "movie", "videoId": "tt1", "chapters": [], "duration": 5400.0}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(parts, json!([]));
 }

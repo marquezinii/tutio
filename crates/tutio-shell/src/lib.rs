@@ -5,7 +5,6 @@
 
 pub mod commands;
 pub mod player;
-pub mod sources_cache;
 pub mod state;
 pub mod update;
 

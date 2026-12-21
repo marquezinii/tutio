@@ -489,3 +489,64 @@ fn transitions() {
         println!();
     }
 }
+
+/// Browser evenings (Tutio in the browser, `tutio_core::autopick::browser_playable`): how often
+/// an evening still has a source a browser plays, and one that plays well, when the batch keeps
+/// only those. A browser has no torrent engine, so the share follows how many evenings the
+/// add-ons answer with web links; a hardware HEVC decoder and Dolby audio add a few more.
+#[test]
+fn browser_evenings() {
+    use tutio_core::autopick::{BrowserCaps, browser_playable};
+    let corpus = world::generated(CORPUS, SEED);
+    let plain = BrowserCaps::default();
+    let rich = BrowserCaps {
+        hevc: true,
+        av1: true,
+        ac3: true,
+        eac3: true,
+        hls: true,
+    };
+    println!("\n### Browser evenings ({CORPUS} evenings, seed {SEED})\n");
+    println!(
+        "| browser | evenings with a source it plays | with one that plays well | sources it plays |"
+    );
+    println!("|---|---|---|---|");
+    let mut shares = Vec::new();
+    for (name, caps) in [
+        ("plain (H.264, AAC)", &plain),
+        ("HEVC, AV1, Dolby audio", &rich),
+    ] {
+        let (mut any, mut good, mut playable, mut all) = (0, 0, 0, 0);
+        for s in &corpus {
+            let links: Vec<_> = s.addons.iter().flat_map(|a| &a.links).collect();
+            let ok: Vec<_> = links
+                .iter()
+                .filter(|l| browser_playable(&l.stream, caps).is_ok())
+                .collect();
+            all += links.len();
+            playable += ok.len();
+            any += usize::from(!ok.is_empty());
+            good += usize::from(ok.iter().any(|l| {
+                matches!(l.truth.outcome, world::Outcome::Plays(_))
+                    && sim::verdict(&l.truth) == Verdict::Good
+            }));
+            // No torrent ever reaches a browser.
+            assert!(ok.iter().all(|l| l.stream.info_hash.is_none()));
+        }
+        let share = |n: usize, of: usize| n as f64 / of.max(1) as f64;
+        println!(
+            "| {name} | {} | {} | {} |",
+            pct(share(any, corpus.len())),
+            pct(share(good, corpus.len())),
+            pct(share(playable, all))
+        );
+        shares.push((share(any, corpus.len()), share(good, corpus.len())));
+    }
+    // A browser that decodes more never has fewer evenings.
+    assert!(
+        shares[1].0 >= shares[0].0 && shares[1].1 >= shares[0].1,
+        "{shares:?}"
+    );
+    // Floor measured when this was written (2026-12-21): plain browsers, 90.8% good evenings.
+    assert!(shares[0].1 >= 0.88, "{shares:?}");
+}

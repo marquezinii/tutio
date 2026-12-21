@@ -205,8 +205,6 @@
 
 {#if inWeb && (web.status === "elsewhere" || web.status === "failed")}
   <WebNotice kind={web.status} />
-{:else if inWeb && isPlayer}
-  <WebNotice kind="play" />
 {:else if startError}
   <div class="start-error" role="alert">
     <img src="/brand/mark-dark-bg.png" alt="" width="56" height="56" />

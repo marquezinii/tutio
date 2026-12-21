@@ -94,7 +94,6 @@ jobs:
               - crates/tutio-core/src/autopick/traits.rs
               - crates/tutio-shell/src/state.rs
               - crates/tutio-shell/src/player.rs
-              - crates/tutio-shell/src/sources_cache.rs
               - packages/ui/src/lib/commands.test.ts
               # Numbers the interface, the core and the server each keep (model.test.mjs).
               - packages/ui/src/lib/episodes.ts

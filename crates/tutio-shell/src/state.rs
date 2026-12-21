@@ -47,7 +47,7 @@ pub struct AppState {
     player_building: AtomicBool,
     cache_dir: PathBuf,
     /// Automatic mode's links gathered lately (the next episode's, prefetched).
-    pub sources: Arc<crate::sources_cache::SourceCache>,
+    pub sources: Arc<tutio_core::sources::SourceCache>,
     /// Held while a PIN is checked, so two tries at once can't both count from the same
     /// record (the record itself is in the store: `tutio_core::store::PinTries`).
     pub pin_turn: Mutex<()>,

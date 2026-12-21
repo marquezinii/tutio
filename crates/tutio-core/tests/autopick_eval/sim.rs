@@ -281,7 +281,7 @@ fn end(t: &Truth) -> (u64, bool) {
     }
 }
 
-fn verdict(t: &Truth) -> Verdict {
+pub fn verdict(t: &Truth) -> Verdict {
     if !t.right_episode {
         Verdict::WrongEpisode
     } else if !t.wanted_audio {

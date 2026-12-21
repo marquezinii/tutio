@@ -18,9 +18,11 @@
 //!
 //! `docs/autopick.md` explains the design, its limits and the evaluation that measures it.
 
+mod browser;
 mod gather;
 mod traits;
 
+pub use browser::{BrowserCaps, Unplayable, browser_playable};
 pub use gather::{Gathered, Timing, gather};
 pub use traits::{Cache, EpisodeFit, EpisodeTags, Release, Traits, traits};
 

@@ -23,16 +23,19 @@ thread_local! {
 
 /// The worker around the core.
 struct Worker {
-    /// Called with an event's name (`sync-changed`, `addons-changed`).
+    /// Called with an event's name (`sync-changed`, `addons-changed`, `streams`) and its data as
+    /// JSON text.
     on_event: js_sys::Function,
     pool: OpfsSAHPoolUtil,
 }
 
 impl Host for Worker {
-    fn emit(&self, event: &str) {
-        let _ = self
-            .on_event
-            .call1(&JsValue::NULL, &JsValue::from_str(event));
+    fn emit_with(&self, event: &str, payload: serde_json::Value) {
+        let _ = self.on_event.call2(
+            &JsValue::NULL,
+            &JsValue::from_str(event),
+            &JsValue::from_str(&payload.to_string()),
+        );
     }
 
     fn spawn(&self, task: LocalBoxFuture<'static, ()>) {

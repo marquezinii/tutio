@@ -34,10 +34,11 @@ play ─► gather (every addon at once) ─► rank ─► player tries links i
 
 - `crates/tutio-core/src/autopick/`: `traits.rs` reads the labels (resolution, seeders, size,
   episode tags, debrid cache marks, release, formats), `gather.rs` asks the add-ons, `mod.rs`
-  scores and orders.
-- `crates/tutio-shell/src/commands/sources.rs`: the commands (`auto_sources`,
-  `prefetch_sources`, `source_report`) and the person's preferences;
-  `crates/tutio-shell/src/sources_cache.rs`: the gathering cache.
+  scores and orders, `browser.rs` says which sources a browser plays (the web version).
+- `crates/tutio-core/src/sources.rs`: the gathering cache, the batch the player tries and the
+  attempt reports; `crates/tutio-core/src/player_prefs.rs`: the person's preferences.
+  `crates/tutio-shell/src/commands/sources.rs` (the apps) and `crates/tutio-web` (the browser)
+  are the commands (`auto_sources`, `prefetch_sources`, `source_report`) over them.
 - `crates/tutio-core/src/store/cache.rs`: the history (`source_stats` per add-on and kind of source,
   `link_stats` per source, both faded with time).
 - `packages/ui/src/routes/player/+page.svelte`: the attempts, timeouts and reports;
@@ -259,6 +260,21 @@ for two good evenings in 400 (not looked into one by one; likely a second source
 picture first while being the worse one);
 racing two sources cuts more but loses six and opens half again as many.
 
+Browser evenings (Tutio in the browser, 2026-12-21): the batch keeps only sources
+`autopick::browser_playable` passes (no torrents, no `http://` outside this computer, no header
+proxies, no codec the browser lacks), measured on the same corpus:
+
+| browser | evenings with a source it plays | with one that plays well | sources it plays |
+|---|---|---|---|
+| plain (H.264, AAC) | 94.2% | 90.8% | 53.6% |
+| HEVC, AV1, Dolby audio | 94.5% | 92.8% | 82.5% |
+
+The model's evenings carry many debrid web links, so these shares say what happens *if* a
+person's add-ons answer like that; someone whose add-ons send only torrents has no evening in a
+browser at all (the player then says so and points to the apps). Labels that don't name a codec
+pass, so a source can still fail in the `<video>`: the player moves on to the next, as with any
+broken source.
+
 ## Running it
 
 ```
@@ -268,7 +284,8 @@ cargo test -p tutio-core --test autopick_eval -- --nocapture
 prints the regression and corpus tables and fails when v2 does worse than v1 (good evenings,
 losses evening by evening, wrong episodes, foreign dubs, bad pictures, clips, the resolution
 asked for, the dub, the median wait) or drops below the floors measured on 2026-12-19 (90 %
-good, at most 1 % wrong episodes; they still hold on the stricter yardstick of 2026-12-20). The diagnostics run with `--ignored` (add `--release`, they
+good, at most 1 % wrong episodes; they still hold on the stricter yardstick of 2026-12-20) or,
+for browser evenings, on 2026-12-21 (88 % good on a plain browser). The diagnostics run with `--ignored` (add `--release`, they
 are slow in debug builds):
 
 - `other_seeds_agree`, `a_harsher_world_still_prefers_v2`, `alternatives`, `transitions`;

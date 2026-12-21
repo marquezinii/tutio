@@ -13,7 +13,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
-  import { api, inTauri, listen } from "$lib/api";
+  import { api, inTauri, inWeb, listen } from "$lib/api";
   import type { Playback } from "$lib/commands";
   import { FINISHED, endOf, nextEpisode } from "$lib/episodes";
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
@@ -1193,6 +1193,10 @@
         <div class="notice" class:over={videoVisible} role="alert">
           <span class="notice-icon"><Icon name="info" size={26} /></span>
           <p>{message}</p>
+          {#if inWeb}
+            <!-- The browser was offered only what it plays: the rest is in the apps. -->
+            <p class="stats">{t("web.onlyInApp")}</p>
+          {/if}
           <div class="err-actions">
             {#if request && !fallback}
               <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
@@ -1201,6 +1205,9 @@
               <button class="btn primary" onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
             {:else if request}
               <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
+            {/if}
+            {#if inWeb}
+              <a class="btn" href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
             {/if}
             <button class="btn" onclick={exit}>{t("common.back")}</button>
           </div>
