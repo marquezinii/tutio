@@ -16,6 +16,7 @@ mod pin;
 mod profiles;
 mod progress;
 mod settings;
+mod trackers;
 mod watched;
 
 pub use followed::{EPISODIC, FollowedSeries};
@@ -30,6 +31,7 @@ pub use model::{
 pub use pin::{
     PIN_ITERATIONS, PIN_TRIES, PinRefusal, PinTries, hash_pin, is_pin, is_pin_hash, verify_pin,
 };
+pub use trackers::{MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount};
 
 use rusqlite::{Connection, OptionalExtension, params};
 

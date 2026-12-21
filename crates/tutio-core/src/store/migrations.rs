@@ -264,6 +264,34 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX list_items_meta ON list_items(profile_id, meta_id);
 "#,
+    // v18: a profile's connections to Trakt and SIMKL (`store/trackers.rs`) and the seen marks
+    // still to be sent to them. Device-local (C-1): never synced, never in a backup, gone with
+    // the profile (and with the account, which takes its profiles).
+    r#"
+    CREATE TABLE tracker_accounts (
+        profile_id      INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        service         TEXT NOT NULL,
+        access_token    TEXT NOT NULL,
+        refresh_token   TEXT,
+        expires_at      INTEGER,
+        username        TEXT,
+        needs_reconnect INTEGER NOT NULL DEFAULT 0,
+        connected_at    INTEGER NOT NULL,
+        imported_at     INTEGER,
+        activity        TEXT,
+        PRIMARY KEY (profile_id, service)
+    );
+    CREATE TABLE tracker_queue (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        service    TEXT NOT NULL,
+        item_id    TEXT NOT NULL,
+        meta_type  TEXT NOT NULL,
+        watched_at INTEGER NOT NULL,
+        tries      INTEGER NOT NULL DEFAULT 0,
+        next_at    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (profile_id, service, item_id)
+    );
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).

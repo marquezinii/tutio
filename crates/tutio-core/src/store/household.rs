@@ -106,6 +106,13 @@ impl Store {
         Ok(marked && !self.is_main_profile(id)?)
     }
 
+    /// Whether `id` may connect Trakt or SIMKL and send them what it watches (R-TRK-6): never a
+    /// kids profile, as it can't manage the account either. Asked on connecting, importing and
+    /// every send, since a profile can be marked kids after it connected.
+    pub fn may_connect_services(&self, id: i64) -> Result<bool> {
+        Ok(!self.is_kids(id)?)
+    }
+
     /// Whose PIN must be typed to go from `active` to `target` (R-PROF-9, R-PROF-10): the
     /// target's own when it has one; leaving a kids profile for one that isn't, the main
     /// profile's when the target has none (so a child can't walk into an open profile); else
