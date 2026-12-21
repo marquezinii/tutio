@@ -40,9 +40,9 @@
   jumps that sent the film back to the start; the one before was `0bcf0946`) and the site is
   `04822124` (before: `2f0f846b`), which now sends people to `app.tutio.online`. Checked live: one
   CSP per address, the manifest and icons, the downloads and feeds, and a jump mid-film in Brave.
-  Left for the maintainer: the privacy policy still says that host only has the account page, and
-  doesn't mention what Tutio keeps in the browser; Safari and iPhone were never tried on a real
-  device.
+  The privacy policy covers Tutio in the browser since the same day (site version `b2001d9e`):
+  what stays in the browser, what signing out erases and who gets requests. Left: Safari and
+  iPhone were never tried on a real device.
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()

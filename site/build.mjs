@@ -90,7 +90,11 @@ const GITHUB_TEXT = GITHUB.replace("https://", "");
 const CONTACT = "contact@tutio.online";
 /** Tutio in the browser (apps/web): the same host as the account page. */
 const WEB_APP = "https://app.tutio.online/";
-const UPDATED = { "pt-BR": "20 de dezembro de 2026", en: "December 20, 2026" };
+// When each text last changed: one can change without the other.
+const UPDATED = {
+  privacy: { "pt-BR": "21 de dezembro de 2026", en: "December 21, 2026" },
+  terms: { "pt-BR": "20 de dezembro de 2026", en: "December 20, 2026" },
+};
 
 const L = {
   "pt-BR": {
@@ -406,7 +410,7 @@ const LEGAL = {
     privacy: {
       title: "Política de privacidade",
       body: `
-<p>Esta política explica quais dados o Tutio usa, para quê e como você controla tudo. Ela vale para o app Tutio, para a conta de sincronização e para o site tutio.online.</p>
+<p>Esta política explica quais dados o Tutio usa, para quê e como você controla tudo. Ela vale para o app Tutio, para o Tutio no navegador (app.tutio.online), para a conta de sincronização e para o site tutio.online.</p>
 <h2>Quem cuida dos seus dados</h2>
 <p>O Tutio é um projeto de código aberto mantido por um desenvolvedor independente no Brasil, que é o controlador dos dados para fins da Lei Geral de Proteção de Dados (LGPD). Contato e encarregado: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Sem conta</h2>
@@ -423,7 +427,16 @@ const LEGAL = {
 <li>o endereço IP de quem cria uma conta, por até dois dias, para impedir cadastros em massa.</li>
 </ul>
 <p>Nunca guardamos as fontes dos vídeos, buscas, arquivos nem o que você assiste fora da sua biblioteca e do seu progresso.</p>
-<p>A página <b>Minha conta</b> (app.tutio.online) fala direto do seu navegador com o servidor da conta. A sessão fica só na aba aberta e some ao fechá-la; a página não usa cookies nem estatísticas de visita, e o PIN é transformado em hash no navegador antes de sair dele.</p>
+<h2>No navegador</h2>
+<p>O Tutio no navegador (app.tutio.online) é o mesmo programa do app, rodando dentro da página. O que esta política diz sobre usar o Tutio com e sem conta vale ali também. O que muda é isto:</p>
+<ul>
+<li><b>O que fica guardado no navegador:</b> os perfis, a biblioteca, as listas, o progresso, os endereços dos add-ons, as preferências, as últimas buscas e, se você entrar, a sessão da conta. Tudo fica no armazenamento do próprio navegador, para o Tutio abrir do jeito que você deixou. Sem conta, nada disso chega até nós.</li>
+<li><b>Por quanto tempo:</b> até você sair da conta ou limpar os dados do site no navegador (o próprio navegador pode apagar antes, se faltar espaço). Você continua conectado até sair. Ao sair, o Tutio apaga dali os perfis, a biblioteca, as listas, o progresso, os endereços dos add-ons e a sessão. O idioma, as últimas buscas e pequenos ajustes de tela (como a ordem da biblioteca) continuam no navegador: para apagar isso também, limpe os dados do site. Num computador que não é seu, faça as duas coisas.</li>
+<li><b>Quem recebe pedidos do seu navegador:</b> os add-ons que você instalou, os servidores de onde vêm os vídeos, as capas e as legendas e, como no app, o TMDB, o YouTube, o AniSkip e o Kitsu. Cada um recebe o pedido como qualquer site, com o seu endereço IP. Os vídeos não passam por servidores do Tutio.</li>
+<li><b>O que não existe ali:</b> o aviso no Discord, as conexões com o Trakt e o SIMKL e a contagem de atualizações.</li>
+</ul>
+<p>A página <b>Minha conta</b> (app.tutio.online/account) fala direto do seu navegador com o servidor da conta. A sessão dela é separada: fica só na aba aberta e some ao fechá-la. O PIN é transformado em hash no navegador antes de sair dele.</p>
+<p>Em app.tutio.online, o Tutio não usa cookies nem estatísticas de visita.</p>
 <h2>Para que usamos</h2>
 <p>Só para fazer a sincronização funcionar, proteger o serviço contra abuso e mandar e-mails da própria conta (código para confirmar o cadastro, código para criar nova senha e aviso de senha alterada). Não há anúncios, venda de dados nem criação de perfil de consumo.</p>
 <p>Bases legais (art. 7º da LGPD): execução do serviço que você pediu ao criar a conta (inciso V) e legítimo interesse na segurança do serviço (inciso IX), no caso do IP do cadastro.</p>
@@ -432,7 +445,7 @@ const LEGAL = {
 <ul>
 <li>Supabase: banco de dados e login da conta, em servidores nos Estados Unidos;</li>
 <li>Resend: envio dos e-mails da conta;</li>
-<li>Cloudflare: hospedagem do site tutio.online, com estatísticas de visita anônimas e sem cookies, e da página Minha conta, sem estatística nenhuma;</li>
+<li>Cloudflare: hospedagem do site tutio.online, com estatísticas de visita anônimas e sem cookies, e de app.tutio.online (o Tutio no navegador e a página Minha conta), sem estatísticas de visita;</li>
 <li>GitHub: hospedagem dos instaladores e das atualizações.</li>
 </ul>
 <p>Como alguns desses servidores ficam fora do Brasil, há transferência internacional de dados, feita com as garantias contratuais desses fornecedores (art. 33 da LGPD).</p>
@@ -476,7 +489,7 @@ const LEGAL = {
     privacy: {
       title: "Privacy policy",
       body: `
-<p>This policy explains which data Tutio uses, why, and how you control it. It covers the Tutio app, the sync account and the tutio.online website.</p>
+<p>This policy explains which data Tutio uses, why, and how you control it. It covers the Tutio app, Tutio in the browser (app.tutio.online), the sync account and the tutio.online website.</p>
 <h2>Who looks after your data</h2>
 <p>Tutio is an open source project kept by an independent developer in Brazil, who is the data controller under Brazil's data protection law (LGPD). Contact and data protection officer: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Without an account</h2>
@@ -493,7 +506,16 @@ const LEGAL = {
 <li>the IP address of whoever creates an account, for up to two days, to stop mass sign-ups.</li>
 </ul>
 <p>We never keep video sources, searches, files or anything you watch beyond your library and progress.</p>
-<p>The <b>My account</b> page (app.tutio.online) talks straight from your browser to the account's server. The session stays only in the open tab and goes when you close it; the page uses no cookies or visit statistics, and a PIN is turned into a hash in the browser before it leaves.</p>
+<h2>In the browser</h2>
+<p>Tutio in the browser (app.tutio.online) is the same program as the app, running inside the page. What this policy says about using Tutio with and without an account holds there too. This is what changes:</p>
+<ul>
+<li><b>What is kept in the browser:</b> profiles, the library, lists, progress, add-on addresses, preferences, your latest searches and, if you sign in, the account's session. All of it stays in the browser's own storage, so Tutio opens the way you left it. Without an account, none of it reaches us.</li>
+<li><b>For how long:</b> until you sign out or clear the site's data in the browser (the browser itself may erase it earlier if it runs out of space). You stay signed in until you sign out. Signing out erases the profiles, the library, lists, progress, add-on addresses and the session from there. The language, your latest searches and small screen choices (such as the library's order) stay in the browser: to erase those too, clear the site's data. On a computer that isn't yours, do both.</li>
+<li><b>Who gets requests from your browser:</b> the add-ons you installed, the servers the videos, posters and subtitles come from and, as in the app, TMDB, YouTube, AniSkip and Kitsu. Each gets the request like any website, with your IP address. Videos don't pass through Tutio's servers.</li>
+<li><b>What doesn't exist there:</b> the Discord notice, the Trakt and SIMKL connections and the count of update checks.</li>
+</ul>
+<p>The <b>My account</b> page (app.tutio.online/account) talks straight from your browser to the account's server. Its session is separate: it stays only in the open tab and goes when you close it. A PIN is turned into a hash in the browser before it leaves.</p>
+<p>On app.tutio.online, Tutio uses no cookies or visit statistics.</p>
 <h2>What we use it for</h2>
 <p>Only to make sync work, to protect the service from abuse and to send the account's own emails (a code to confirm the sign-up, a code to set a new password and a notice when it changes). There are no ads, no data sales and no profiling.</p>
 <h2>Who we share it with</h2>
@@ -501,7 +523,7 @@ const LEGAL = {
 <ul>
 <li>Supabase: account database and sign-in, on servers in the United States;</li>
 <li>Resend: sending account emails;</li>
-<li>Cloudflare: hosting tutio.online, with anonymous, cookie-free visit statistics, and the My account page, with no statistics at all;</li>
+<li>Cloudflare: hosting tutio.online, with anonymous, cookie-free visit statistics, and app.tutio.online (Tutio in the browser and the My account page), with no visit statistics;</li>
 <li>GitHub: hosting installers and updates.</li>
 </ul>
 <h2>How long</h2>
@@ -804,7 +826,7 @@ function legal(lang, kind) {
   const path = kind === "privacy" ? t.privacyPath : t.termsPath;
   const other = L[t.other.lang];
   const alternate = kind === "privacy" ? other.privacyPath : other.termsPath;
-  const updated = lang === "en" ? `Last updated ${UPDATED.en}.` : `Atualizada em ${UPDATED["pt-BR"]}.`;
+  const updated = lang === "en" ? `Last updated ${UPDATED[kind].en}.` : `Atualizada em ${UPDATED[kind]["pt-BR"]}.`;
   const body = `<article class="legal"><div class="wrap"><h1>${doc.title}</h1><p class="updated">${updated}</p>${doc.body}</div></article>`;
   return page(lang, { path, title: `${doc.title} | Tutio`, description: doc.title, body, alternate });
 }
