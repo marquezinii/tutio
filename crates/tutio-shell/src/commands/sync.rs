@@ -437,54 +437,6 @@ pub async fn sync_sign_out(
     Ok(())
 }
 
-/// Delete the cloud account and its data. Local data on this device is kept.
-#[tauri::command]
-pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
-    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
-    state.check_manage_device()?;
-    // The account is the whole household's: only the main profile deletes it (R-PROF-6).
-    let active = state.profile();
-    if !state
-        .store
-        .lock()
-        .unwrap()
-        .may_manage_account(active)
-        .map_err(err)?
-    {
-        return Err("main_only".into());
-    }
-    let _guard = state.sync_lock.lock().await;
-    let cloud = configured_cloud(&state)?;
-    let session = state
-        .sync_session
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_signed_out")?;
-    let http = state.client.http().clone();
-    let session = if session.needs_refresh() {
-        let fresh = cloud.refresh(&http, &session).await.map_err(err)?;
-        // The old refresh token is spent: keep the new one in case deleting fails.
-        save_session(&state, Some(&fresh));
-        fresh
-    } else {
-        session
-    };
-    cloud.delete_account(&http, &session).await.map_err(err)?;
-    // Joining another account later must not reuse this one's cursors and cloud marks.
-    if let Err(e) = state
-        .store
-        .lock()
-        .unwrap()
-        .forget_deleted_account(&session.user_id)
-    {
-        tracing::warn!(error = %e, "could not forget the deleted account's sync state");
-    }
-    save_session(&state, None);
-    *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
-    Ok(())
-}
-
 /// Point sync at a self-hosted Supabase: both the address and the key, or both empty to go
 /// back to the official backend. The address must be https (plain http only on this computer
 /// or the local network), since passwords are sent to it.

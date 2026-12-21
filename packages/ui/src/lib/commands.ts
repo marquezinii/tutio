@@ -190,7 +190,6 @@ export type Commands = {
   sync_reset_password: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
   sync_now: Cmd<None, { pulled: number; pushed: number }>;
   sync_sign_out: Cmd<{ defaultName: string | null; force: boolean | null }, void>;
-  sync_delete_account: Cmd<None, void>;
   sync_configure: Cmd<{ url: string; key: string }, SyncInfo>;
   update_status: Cmd<None, UpdateStatus>;
   update_check: Cmd<None, UpdateStatus>;
@@ -280,7 +279,6 @@ const names: { [K in CommandName]: true } = {
   sync_reset_password: true,
   sync_now: true,
   sync_sign_out: true,
-  sync_delete_account: true,
   sync_configure: true,
   update_status: true,
   update_check: true,

@@ -209,7 +209,6 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::sync::sync_reset_password,
             commands::sync::sync_sign_out,
             commands::sync::sync_now,
-            commands::sync::sync_delete_account,
             commands::sync::sync_configure,
             commands::update::update_status,
             commands::update::update_check,

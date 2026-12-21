@@ -8,10 +8,7 @@
   import ConfirmSignUp from "./ConfirmSignUp.svelte";
   import ResetPassword from "./ResetPassword.svelte";
   import CodeSignIn from "./CodeSignIn.svelte";
-
-  // Deleting the household's account is the main profile's (R-PROF-6); the backend refuses
-  // anyone else.
-  let { mayDeleteAccount = true }: { mayDeleteAccount?: boolean } = $props();
+  import AccountManageNote from "./AccountManageNote.svelte";
 
   let info = $state<SyncInfo | null>(null);
   let mode = $state<"signIn" | "signUp" | "reset" | "confirm" | "code">("signIn");
@@ -19,8 +16,6 @@
   let password = $state("");
   let busy = $state(false);
   let error = $state<string | null>(null);
-  let note = $state<string | null>(null);
-  let armed = $state(false);
   // Sign out: first click explains what leaves the device; "unsent" when changes didn't upload.
   let leaving = $state<"ask" | "unsent" | null>(null);
   let showServer = $state(false);
@@ -113,29 +108,10 @@
     try {
       await api.syncSignOut(t("profile.default"), leaving === "unsent");
       leaving = null;
-      armed = false;
       await loadProfiles();
     } catch (err) {
       if (String(err).includes("sync_unsent")) leaving = "unsent";
       else error = errorText(err);
-    } finally {
-      busy = false;
-      await refresh();
-    }
-  }
-
-  async function deleteAccount() {
-    if (!armed) {
-      armed = true;
-      return;
-    }
-    busy = true;
-    try {
-      await api.syncDeleteAccount();
-      note = t("sync.deleted");
-      armed = false;
-    } catch (err) {
-      error = errorText(err);
     } finally {
       busy = false;
       await refresh();
@@ -222,12 +198,10 @@
         {leaving === "unsent" ? t("sync.signOutAnyway") : leaving ? t("sync.confirmSignOut") : t("sync.signOut")}
       </button>
       {#if leaving}<button class="btn small" onclick={() => (leaving = null)}>{t("common.cancel")}</button>{/if}
-      {#if mayDeleteAccount}
-        <button class="btn small danger" class:armed onclick={deleteAccount} disabled={busy}>
-          <Icon name="trash" size={14} />{armed ? t("sync.confirmDelete") : t("sync.deleteAccount")}
-        </button>
-      {/if}
     </div>
+    <!-- The password, the family lock, PINs, kids profiles and deleting the account are managed
+         on the account's web page, as on Netflix (docs/superpowers/specs/2026-12-20-conta-no-site-design.md). -->
+    <AccountManageNote />
   {:else if info && !info.available}
     <p class="muted">{t("sync.unavailable")}</p>
   {:else if info && mode === "confirm"}
@@ -275,8 +249,6 @@
       </div>
     </form>
   {/if}
-
-  {#if note}<p class="muted note">{note}</p>{/if}
 
   {#if info}
     <details bind:open={showServer}>
@@ -370,11 +342,6 @@
     padding: 0 14px;
     font-size: 13.5px;
   }
-  .btn.danger.armed,
-  .btn.danger:hover {
-    background: rgba(240, 122, 122, 0.2);
-    color: var(--danger);
-  }
   .link {
     color: var(--slate-2);
     font-size: 13.5px;
@@ -387,9 +354,6 @@
   .err {
     color: var(--danger);
     margin: 8px 0 0;
-  }
-  .note {
-    margin: 12px 0 0;
   }
   details {
     margin-top: 18px;

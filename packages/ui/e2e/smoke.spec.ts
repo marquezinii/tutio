@@ -581,4 +581,11 @@ test("a device signs in with an emailed code and shows how to add another", asyn
   await expect(page.getByText("Signed in as family@example.com")).toBeVisible();
   await page.getByText("Add a family member's device").click();
   await expect(page.getByText("Choose “Get a code by email instead” and type family@example.com.")).toBeVisible();
+
+  // The account's own matters (password, PINs, kids, the family lock, deleting it) are on its
+  // web page now: the app links there and offers none of them.
+  await expect(page.locator("#sync").getByRole("button", { name: "Manage on tutio.online" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Delete/ })).toHaveCount(0);
+  await expect(page.getByText("Anyone can change add-ons. The lock is switched on your account's page.")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /change add-ons/ })).toHaveCount(0);
 });
