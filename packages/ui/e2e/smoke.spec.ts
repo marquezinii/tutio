@@ -91,6 +91,17 @@ test("home shows rows of titles", async ({ page }) => {
   await expect(page.getByText("Film 1").first()).toBeVisible();
 });
 
+test("home builds rows below the fold only when they come near", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 300 });
+  await openHome(page);
+  // The mock's last row starts well below this short viewport and its 300px prefetch margin.
+  await expect(page.getByRole("heading", { name: "Top 10 series" })).toHaveCount(0);
+  const before = await page.locator(".shelf").count();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(page.getByRole("heading", { name: "Top 10 series" })).toBeVisible();
+  expect(await page.locator(".shelf").count()).toBeGreaterThan(before);
+});
+
 // The mock's followed series each got an episode yesterday that nobody has seen: their
 // Continue watching cards say so, as part of the card's name.
 test("a followed series with an episode out since it was watched says so on its card", async ({ page }) => {

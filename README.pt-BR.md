@@ -63,7 +63,7 @@ bagunce sem querer.
 outros aparelhos: começa no PC e termina em outro lugar.
 
 **Leve.** Um único processo nativo: sem navegador embutido, sem servidor Node, sem Java.
-No Windows, instalador de uns 35 MB, cerca de 200 MB de RAM navegando, e a tela inicial aparece em
+No Windows, instalador de uns 35 MB, cerca de 150 MB de RAM navegando, e a tela inicial aparece em
 menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória na tela inicial.
 
 <p align="center">

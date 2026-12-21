@@ -184,6 +184,8 @@ release is published; each GitHub release also lists every commit.
   by its address, sign in, or restore a backup), make a profile with a portrait for each person,
   and create or sign in to an account so everything reaches every device. What is already done
   turns into a quick confirmation. Settings › Profiles › "Set up again" opens it any time.
+- The home screen uses less memory: shelves below the fold are only built when they come near,
+  instead of keeping placeholders and observer wiring alive for every row.
 
 ### Add-ons and browsing
 - When none of your add-ons gives videos yet (as on a first launch, which brings only catalogs

@@ -37,6 +37,9 @@
   // Raw: the add-on's answer is only ever replaced whole, never changed in place.
   let items = $state.raw<MetaPreview[] | null>(null);
   let error = $state<string | null>(null);
+  // Do not create the shelf's header, arrows, observers and nine skeletons until it is near.
+  // The slot keeps its height so the rows below do not shift while they wait.
+  let mounted = $state(false);
   let sentinel: HTMLElement;
 
   function load() {
@@ -52,43 +55,53 @@
       .catch((e) => (error = String(e)));
   }
 
-  // Only fetch when the row is about to scroll into view.
+  // Only mount and fetch shortly before the row scrolls into view. A wider margin (600px)
+  // built the next shelf too, keeping its cards and localizers in memory on the home screen.
   $effect(() => {
     const io = new IntersectionObserver(
       (entries) => {
         if (!entries.some((e) => e.isIntersecting)) return;
         io.disconnect();
+        mounted = true;
         load();
       },
-      { rootMargin: "600px 0px" },
+      { rootMargin: "300px 0px" },
     );
     io.observe(sentinel);
     return () => io.disconnect();
   });
 </script>
 
-<div bind:this={sentinel}>
-  {#if !(items && items.length === 0)}
-    <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined}>
-      {#if items}
-        {#each items as meta, i (`${meta.id}:${i}`)}
-          {#if ranked}<RankCard {meta} rank={i + 1} />{:else}<PosterCard {meta} />{/if}
-        {/each}
-      {:else if error}
-        <p class="muted err">{t("row.failed", { addon: catalog.addonName })}</p>
-      {:else}
-        {#each Array(9) as _, i (i)}
-          <div class="ph" class:ranked>
-            <div class="skeleton"></div>
-            <span></span>
-          </div>
-        {/each}
-      {/if}
-    </Shelf>
+<div class="slot" class:mounted bind:this={sentinel}>
+  {#if mounted}
+    {#if !(items && items.length === 0)}
+      <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined}>
+        {#if items}
+          {#each items as meta, i (`${meta.id}:${i}`)}
+            {#if ranked}<RankCard {meta} rank={i + 1} />{:else}<PosterCard {meta} />{/if}
+          {/each}
+        {:else if error}
+          <p class="muted err">{t("row.failed", { addon: catalog.addonName })}</p>
+        {:else}
+          {#each Array(9) as _, i (i)}
+            <div class="ph" class:ranked>
+              <div class="skeleton"></div>
+              <span></span>
+            </div>
+          {/each}
+        {/if}
+      </Shelf>
+    {/if}
   {/if}
 </div>
 
 <style>
+  .slot {
+    min-height: 340px;
+  }
+  .slot.mounted {
+    min-height: 0;
+  }
   .ph {
     width: var(--poster-w);
     flex: 0 0 auto;
