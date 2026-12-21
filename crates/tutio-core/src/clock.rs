@@ -1,7 +1,8 @@
 //! The wall clock and the timestamp formats the app reads and writes. One place, so a target
-//! without a system clock (a future wasm build) has one thing to replace.
+//! without a system clock has one thing to replace.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+// std's `SystemTime` on native; `Date.now()` in a browser, where std's traps.
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// Now, in Unix seconds (0 if the system clock is before 1970).
 pub(crate) fn now() -> i64 {

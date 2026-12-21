@@ -134,10 +134,49 @@ pub(crate) fn base_url(transport_url: &str) -> &str {
         .trim_end_matches('/')
 }
 
+/// A response's body, read by chunks under `max` bytes: a huge answer is refused
+/// ([`Error::TooLarge`]), not read whole.
+pub(crate) async fn read_capped(res: reqwest::Response, url: &str, max: usize) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut res = res;
+        while let Some(chunk) = res
+            .chunk()
+            .await
+            .map_err(|e| Error::http(url.to_owned(), e))?
+        {
+            if body.len() + chunk.len() > max {
+                return Err(Error::TooLarge(url.to_owned()));
+            }
+            body.extend_from_slice(&chunk);
+        }
+    }
+    // A browser's fetch has no `chunk`: the same loop over its body stream.
+    #[cfg(target_arch = "wasm32")]
+    {
+        use futures::StreamExt;
+        let mut chunks = res.bytes_stream();
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk.map_err(|e| Error::http(url.to_owned(), e))?;
+            if body.len() + chunk.len() > max {
+                return Err(Error::TooLarge(url.to_owned()));
+            }
+            body.extend_from_slice(&chunk);
+        }
+    }
+    Ok(body)
+}
+
 /// HTTP client for the addon protocol. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct AddonClient {
     http: reqwest::Client,
+    /// The limit of a request that sets none of its own. A native client enforces it itself
+    /// (`ClientBuilder::timeout`); a browser's fetch has no client-wide limit, so on wasm each
+    /// request carries it.
+    #[cfg(target_arch = "wasm32")]
+    timeout: Duration,
 }
 
 impl Default for AddonClient {
@@ -155,6 +194,7 @@ pub const STREAMS_TIMEOUT: Duration = Duration::from_secs(20);
 pub const MAX_ADDON_BODY: usize = 16 * 1024 * 1024;
 
 impl AddonClient {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(timeout: Duration) -> Self {
         let http = reqwest::Client::builder()
             .timeout(timeout)
@@ -163,6 +203,16 @@ impl AddonClient {
             .build()
             .expect("static reqwest configuration is valid");
         Self { http }
+    }
+
+    /// In a browser: no client-wide or connect limit (fetch has neither; each request gets
+    /// `timeout` instead) and no User-Agent, which belongs to the browser.
+    #[cfg(target_arch = "wasm32")]
+    pub fn new(timeout: Duration) -> Self {
+        let http = reqwest::Client::builder()
+            .build()
+            .expect("static reqwest configuration is valid");
+        Self { http, timeout }
     }
 
     /// The shared HTTP client (connection pool), for other API calls such as imports.
@@ -181,10 +231,12 @@ impl AddonClient {
         limit: Option<Duration>,
     ) -> Result<T> {
         let mut req = self.http.get(url);
+        #[cfg(target_arch = "wasm32")]
+        let limit = limit.or(Some(self.timeout));
         if let Some(limit) = limit {
             req = req.timeout(limit);
         }
-        let mut res = req
+        let res = req
             .send()
             .await
             .map_err(|e| Error::http(url.to_owned(), e))?;
@@ -199,17 +251,7 @@ impl AddonClient {
         {
             return Err(Error::TooLarge(url.to_owned()));
         }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = res
-            .chunk()
-            .await
-            .map_err(|e| Error::http(url.to_owned(), e))?
-        {
-            if bytes.len() + chunk.len() > MAX_ADDON_BODY {
-                return Err(Error::TooLarge(url.to_owned()));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = read_capped(res, url, MAX_ADDON_BODY).await?;
         serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
     }
 
@@ -248,7 +290,7 @@ impl AddonClient {
         extra: &[(&str, &str)],
         limit: Duration,
     ) -> Result<Vec<MetaPreview>> {
-        tokio::time::timeout(limit, self.catalog(addon, kind, id, extra))
+        crate::rt::timeout(limit, self.catalog(addon, kind, id, extra))
             .await
             .unwrap_or_else(|_| {
                 Err(Error::Invalid(format!(

@@ -67,6 +67,19 @@ pnpm android:dev   # Android: see apps/android/README.md for the SDK, NDK and JD
 Most UI work can be done with `pnpm ui:dev` alone. Calls to the Rust side fail there, which
 is fine for layout work.
 
+The core also builds for browsers (the web version). CI checks it; to do it yourself, add the
+target once (`rustup target add wasm32-unknown-unknown`) and point the C compiler at a clang
+that targets wasm (SQLite is C), then lint it and run `tests/wasm.rs` in Node with
+`wasm-bindgen-test-runner` (`cargo install wasm-bindgen-cli` at the `wasm-bindgen` version in
+`Cargo.lock`):
+
+```bash
+export CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar
+cargo clippy -p tutio-core --target wasm32-unknown-unknown -- -D warnings
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  cargo test -p tutio-core --target wasm32-unknown-unknown --test wasm
+```
+
 Working on sync or `supabase/`? `pnpm supabase start` runs the backend locally in Docker, with
 the migrations applied (the Supabase CLI's version is pinned in `package.json`). The
 end-to-end sync tests run against it; see the top of `crates/tutio-core/tests/live_sync.rs`.

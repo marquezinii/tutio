@@ -1,6 +1,8 @@
 //! Tutio core: the Stremio add-on protocol, multi-add-on aggregation, automatic source choice,
 //! local-first storage and sync. No UI, no platform code: the desktop and Android apps reach it
-//! through `tutio-shell`, and it runs as it is in tests.
+//! through `tutio-shell`, and it runs as it is in tests. It also builds for browsers
+//! (`wasm32-unknown-unknown`): what differs there is in [`rt`], `addon`'s body reader,
+//! `Store::open` and the Nuvio import.
 
 pub mod addon;
 pub mod aggregate;
@@ -11,8 +13,10 @@ pub mod error;
 pub mod import;
 pub mod keys;
 pub mod kids;
+pub mod rt;
 pub mod skip;
 pub mod store;
+pub mod subtitles;
 pub mod sync;
 pub mod tmdb;
 pub mod types;

@@ -22,6 +22,21 @@ pub const AHEAD_SECS: i64 = 30 * DAY;
 /// costs its add-on a request now and then.
 pub const MAX_FOLLOWED: usize = 60;
 
+/// A followed series' title page cached for less than this is used as it is: at most one
+/// request per series every twelve hours, whichever screen asks.
+pub const PAGE_FRESH_SECS: i64 = 12 * 3600;
+/// After an ask (answered or not), the same series isn't asked again for this long: an add-on
+/// that is asleep, or a device offline, isn't asked again on every visit to Home.
+pub const PAGE_RETRY_SECS: i64 = 3600;
+
+/// Whether to ask the add-ons again for a followed series' title page: none cached or older
+/// than [`PAGE_FRESH_SECS`], and the last ask (if any) older than [`PAGE_RETRY_SECS`]. Ages in
+/// seconds.
+pub fn should_ask_title_page(page_age: Option<i64>, last_ask_age: Option<i64>) -> bool {
+    page_age.is_none_or(|age| age > PAGE_FRESH_SECS)
+        && last_ask_age.is_none_or(|age| age > PAGE_RETRY_SECS)
+}
+
 /// One episode on the calendar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -369,5 +384,22 @@ pub(crate) mod tests {
             .map(|v| v.id.as_str())
             .collect();
         assert_eq!(ids, ["e1", "e2"]);
+    }
+
+    /// A fresh page is used as it is; an old or missing one is asked for, but not again within
+    /// the hour after an ask, answered or not (an add-on asleep isn't asked on every visit).
+    #[test]
+    fn a_series_is_asked_for_at_most_once_an_hour() {
+        let (fresh, retry) = (PAGE_FRESH_SECS, PAGE_RETRY_SECS);
+        assert!(!should_ask_title_page(Some(60), None));
+        assert!(!should_ask_title_page(Some(fresh), Some(10 * retry)));
+        assert!(should_ask_title_page(Some(fresh + 1), None));
+        assert!(should_ask_title_page(None, None));
+        assert!(should_ask_title_page(None, Some(retry + 1)));
+        assert!(
+            !should_ask_title_page(None, Some(60)),
+            "asked a minute ago and failed"
+        );
+        assert!(!should_ask_title_page(Some(fresh + 1), Some(retry)));
     }
 }

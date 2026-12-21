@@ -65,6 +65,19 @@ pnpm android:dev   # Android: veja apps/android/README.md (SDK, NDK e JDK 21)
 Quase todo trabalho de interface dá para fazer só com `pnpm ui:dev`. As chamadas ao Rust
 falham ali, o que não atrapalha mexer em layout.
 
+O núcleo também compila para navegadores (a versão web). O CI verifica; para fazer na sua
+máquina, adicione o target uma vez (`rustup target add wasm32-unknown-unknown`) e aponte o
+compilador C para um clang que gere wasm (o SQLite é C). Depois passe o clippy e rode o
+`tests/wasm.rs` no Node com o `wasm-bindgen-test-runner` (`cargo install wasm-bindgen-cli` na
+versão do `wasm-bindgen` que está no `Cargo.lock`):
+
+```bash
+export CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar
+cargo clippy -p tutio-core --target wasm32-unknown-unknown -- -D warnings
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  cargo test -p tutio-core --target wasm32-unknown-unknown --test wasm
+```
+
 Mexendo em sincronização ou em `supabase/`? `pnpm supabase start` sobe o backend localmente no
 Docker, com as migrações aplicadas (a versão da CLI do Supabase está fixada no `package.json`).
 Os testes de ponta a ponta da sincronização rodam contra ele; veja o topo de

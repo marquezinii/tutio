@@ -2,9 +2,10 @@
 
 use serde::Deserialize;
 
-use super::subtitles::{SubsChoice, base_lang, dubbed_hint, sub_langs_for, subs_choice};
+use super::subtitles::subs_choice;
 use crate::state::Shared;
 use tutio_core::keys;
+use tutio_core::subtitles::{self, default_langs};
 
 /// Player preferences saved by the settings screen (JSON under the `player` key).
 #[derive(Deserialize, Default)]
@@ -77,18 +78,6 @@ pub(crate) fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
         .unwrap_or_default()
 }
 
-/// Audio/subtitle preference list that follows the app language when the person set none.
-pub(super) fn default_langs(language: &str) -> &'static str {
-    match language {
-        // Brazilian before European Portuguese ("pob" is OpenSubtitles' code for pt-BR).
-        "pt-BR" => "pt-BR,pob,pt,por,en,eng",
-        "es" => "es,spa,en,eng",
-        "fr" => "fr,fre,fra,en,eng",
-        "de" => "de,ger,deu,en,eng",
-        _ => "en,eng",
-    }
-}
-
 /// Whether this session already started a title at the volume chosen in Settings.
 static STARTING_VOLUME_SET: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -114,24 +103,20 @@ pub(super) fn apply_player_prefs(
         .unwrap_or_else(|| default_langs(&language));
     set("alang", audio);
     let choice = subs_choice(state);
-    set("slang", &sub_langs_for(&prefs, &choice, &language));
-    // Explicit "auto" undoes a previous title's "subtitles off". The profile's own last choice
-    // wins over the setting; the setting decides until the profile picks something.
-    // A dub in the subtitle language (untagged audio, so mpv can't tell) needs no subtitles:
-    // otherwise mpv switches on the file's own subtitles in that language.
-    let dub = dubbed_hint(file_name, &language);
-    let off = match &choice {
-        SubsChoice::Off => true,
-        SubsChoice::On(l) => {
-            let wanted = if l.is_empty() {
-                base_lang(&language)
-            } else {
-                base_lang(l)
-            };
-            dub.as_deref() == Some(wanted.as_str())
-        }
-        SubsChoice::Unset => prefs.subs_off == Some(true) || dub.is_some(),
-    };
+    set(
+        "slang",
+        &subtitles::sub_langs_for(prefs.sub_langs.as_deref(), &choice, &language),
+    );
+    // Explicit "auto" undoes a previous title's "subtitles off" (`subtitles::starts_off`). A
+    // dub in the subtitle language must start off: otherwise mpv switches on the file's own
+    // subtitles in that language.
+    let dub = subtitles::dubbed_hint(file_name, &language);
+    let off = subtitles::starts_off(
+        &choice,
+        prefs.subs_off == Some(true),
+        dub.as_deref(),
+        &language,
+    );
     set("sid", if off { "no" } else { "auto" });
     // mpv's default turns on subtitles even when they match the audio (English subtitles on
     // an English film, Portuguese ones on a dub). Like Netflix, only forced ones (signs,
