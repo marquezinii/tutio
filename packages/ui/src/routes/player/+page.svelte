@@ -19,6 +19,7 @@
   import { loadPlayerPrefs } from "$lib/playerPrefs.svelte";
   import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "$lib/player/attempt";
   import { playerKeyAction } from "$lib/player/keys";
+  import { countdown } from "$lib/player/countdown";
   import { formatDelay, stepDelay } from "$lib/player/delay";
   import { sendToPlayer } from "$lib/playerSend";
   import { focusIn, menuKey } from "$lib/a11y";
@@ -162,7 +163,7 @@
   let autoNext = true;
   // "Up next" card at the end of an episode: counts down, then plays the next one.
   let upNext = $state<{ video: Video; secs: number } | null>(null);
-  let upNextTimer: ReturnType<typeof setInterval> | undefined;
+  let callOffUpNext = () => {};
 
   // ---- source attempts ------------------------------------------------------------
   // Automatic mode: links are tried best-first; one that errors or shows no picture in time
@@ -668,11 +669,11 @@
     }
     showUi = true;
     upNext = { video: following, secs: 8 };
-    upNextTimer = setInterval(() => {
-      if (!upNext) return;
-      if (upNext.secs <= 1) playNext(upNext.video);
-      else upNext = { ...upNext, secs: upNext.secs - 1 };
-    }, 1000);
+    callOffUpNext = countdown(
+      8,
+      (secs) => (upNext &&= { ...upNext, secs }),
+      () => playNext(following),
+    );
   }
 
   async function nextVideo(): Promise<Video | null> {
@@ -684,12 +685,12 @@
   function resumeAfterEnd() {
     endSeq++;
     ending = false;
-    clearInterval(upNextTimer);
+    callOffUpNext();
     upNext = null;
   }
 
   function cancelUpNext() {
-    clearInterval(upNextTimer);
+    callOffUpNext();
     upNext = null;
     exit();
   }
@@ -697,7 +698,7 @@
   /** Same window, next episode: the player page is keyed by URL, so this starts it fresh. */
   async function playNext(v: Video) {
     if (!request || exiting) return;
-    clearInterval(upNextTimer);
+    callOffUpNext();
     upNext = null;
     exiting = true;
     clearTimeout(watchdog);
@@ -1141,7 +1142,7 @@
       clearTimeout(watchdog);
       hideVideo();
       clearInterval(statsTimer);
-      clearInterval(upNextTimer);
+      callOffUpNext();
       clearTimeout(hideTimer);
       clearTimeout(tapTimer);
       if (isAndroid) api.playerSet("brightness", -1).catch(() => {});
