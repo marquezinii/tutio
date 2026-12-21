@@ -35,6 +35,7 @@ const CARGO = [
   "crates/tutio-stream/Cargo.toml",
   "crates/tutio-player/Cargo.toml",
   "crates/tutio-shell/Cargo.toml",
+  "crates/tutio-web/Cargo.toml",
   "apps/desktop/src-tauri/Cargo.toml",
   "apps/android/src-tauri/Cargo.toml",
 ];
@@ -61,6 +62,10 @@ test("crates_depend_only_along_allowed_edges", () => {
   // Each app plugs into the shell; only the desktop brings libmpv.
   assert.deepEqual(internal("apps/desktop/src-tauri/Cargo.toml"), ["tutio-player", "tutio-shell"]);
   assert.deepEqual(internal("apps/android/src-tauri/Cargo.toml"), ["tutio-shell"]);
+  // The browser's equivalent of the shell: the core only, and no Tauri (it runs in a page's
+  // worker, docs/superpowers/specs/2026-12-20-tutio-no-navegador-design.md).
+  assert.deepEqual(internal("crates/tutio-web/Cargo.toml"), ["tutio-core"]);
+  assert.deepEqual(tauri("crates/tutio-web/Cargo.toml"), [], "tutio-web depends on Tauri");
 });
 
 /** Every .rs file under `dir`, as repository paths. */

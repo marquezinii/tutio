@@ -4,12 +4,19 @@
 // See: https://v2.tauri.app/start/frontend/sveltekit/ for more info
 import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
+import process from "node:process";
+
+// The web version (apps/web/build.mjs) builds the same interface in web mode, elsewhere: the
+// apps embed `build`.
+const out = process.env.VITE_TUTIO_WEB === "1" ? "build-web" : "build";
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
   preprocess: vitePreprocess(),
   kit: {
     adapter: adapter({
+      pages: out,
+      assets: out,
       fallback: "index.html",
     }),
   },

@@ -9,7 +9,9 @@
   import TitleBar from "$lib/components/TitleBar.svelte";
   import { isAndroid, isMobile } from "$lib/platform";
   import Welcome from "$lib/components/Welcome.svelte";
-  import { api, inTauri, listen } from "$lib/api";
+  import { api, inTauri, inWeb, listen } from "$lib/api";
+  import { web } from "$lib/web.svelte";
+  import WebNotice from "$lib/components/WebNotice.svelte";
   import { CONTACT } from "$lib/feedback";
   import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "$lib/i18n/index.svelte";
   import { loadProfiles, session } from "$lib/session.svelte";
@@ -201,7 +203,11 @@
 
 <svelte:window bind:scrollY />
 
-{#if startError}
+{#if inWeb && (web.status === "elsewhere" || web.status === "failed")}
+  <WebNotice kind={web.status} />
+{:else if inWeb && isPlayer}
+  <WebNotice kind="play" />
+{:else if startError}
   <div class="start-error" role="alert">
     <img src="/brand/mark-dark-bg.png" alt="" width="56" height="56" />
     <h1>{t("start.failed")}</h1>

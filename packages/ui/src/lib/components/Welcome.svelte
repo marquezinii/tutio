@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import { modal } from "$lib/a11y";
   import { goto } from "$app/navigation";
-  import { AWAY_MS, api, listen } from "$lib/api";
+  import { AWAY_MS, api, inWeb, listen } from "$lib/api";
   import { errorText, t } from "$lib/i18n/index.svelte";
   import { mayDeleteProfile, mayEditProfile } from "$lib/household";
   import { closeOnboarding, onboarding } from "$lib/onboarding.svelte";
@@ -225,7 +225,7 @@
               <div class="choices">
                 <button class="choice" onclick={() => (view = "import")}>
                   <Icon name="plus" size={22} />
-                  <span><b>{t("onboarding.import")}</b><small>{t("onboarding.importText")}</small></span>
+                  <span><b>{t(inWeb ? "onboarding.importStremio" : "onboarding.import")}</b><small>{t("onboarding.importText")}</small></span>
                 </button>
                 <button class="choice" aria-pressed={openAddons} class:on={openAddons} onclick={() => (openAddons = !openAddons)}>
                   <Icon name={openAddons ? "check" : "addons"} size={22} />

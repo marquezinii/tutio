@@ -1,0 +1,493 @@
+//! What this browser keeps: add-ons, profiles, the library and history, settings, imports and
+//! backups. The same commands as `tutio-shell`'s, over the same core rules.
+
+use std::rc::Rc;
+
+use serde::Serialize;
+use serde_json::Value;
+use tutio_core::import::{self, ImportReport};
+use tutio_core::store::{CustomList, LibraryItem, Profile, Progress, SeenMark};
+use tutio_core::tmdb_service::TitleRef;
+use tutio_core::{Addon, keys};
+
+use crate::{Web, arg, err};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProfilesState {
+    profiles: Vec<Profile>,
+    active: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AddonsAccess {
+    /// This profile may install, remove and reorder add-ons.
+    editable: bool,
+    /// The main profile turned on the family lock.
+    locked: bool,
+    is_main: bool,
+    main_name: String,
+    /// `None` only with no profile at all.
+    main_id: Option<i64>,
+}
+
+/// A backup as the page downloads it: the file's name and its contents.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BackupFile {
+    name: String,
+    json: String,
+}
+
+/// A title of the profile's history, as the kids filter asks about it.
+fn title_ref(kind: &str, id: &str) -> TitleRef {
+    TitleRef::new(kind, id, None)
+}
+
+impl Web {
+    // ---- add-ons --------------------------------------------------------------------------
+
+    /// Installs (or updates) the add-on at `url`. Adding one that is here but switched off
+    /// switches it back on: the list shows it on, so the store (and the account) must say so.
+    pub(crate) async fn install_addon(&self, url: &str) -> Result<Addon, String> {
+        let addon = self.client.install(url).await.map_err(err)?;
+        {
+            let st = self.store.lock().unwrap();
+            st.upsert_addon(&addon).map_err(err)?;
+            if st
+                .addons()
+                .map_err(err)?
+                .iter()
+                .any(|a| a.transport_url == addon.transport_url && !a.enabled)
+            {
+                st.set_addon_enabled(&addon.transport_url, true)
+                    .map_err(err)?;
+            }
+        }
+        self.reload_addons()?;
+        Ok(addon)
+    }
+
+    pub(crate) async fn addon_install(&self, url: &str) -> Result<Addon, String> {
+        self.check_family_lock()?;
+        let addon = self.install_addon(url).await?;
+        // A reconfigured add-on replaces its older copy (R-ADD-8).
+        let replaced = self
+            .store
+            .lock()
+            .unwrap()
+            .retire_older_copies(&addon)
+            .map_err(err)?;
+        if replaced {
+            self.reload_addons()?;
+        }
+        Ok(addon)
+    }
+
+    pub(crate) fn addon_remove(&self, transport_url: &str) -> Result<(), String> {
+        self.check_family_lock()?;
+        self.store
+            .lock()
+            .unwrap()
+            .remove_addon(transport_url)
+            .map_err(err)?;
+        self.reload_addons()
+    }
+
+    pub(crate) fn addon_set_enabled(
+        &self,
+        transport_url: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        self.check_family_lock()?;
+        self.store
+            .lock()
+            .unwrap()
+            .set_addon_enabled(transport_url, enabled)
+            .map_err(err)?;
+        self.reload_addons()
+    }
+
+    pub(crate) fn addons_reorder(&self, transport_urls: &[String]) -> Result<(), String> {
+        self.check_family_lock()?;
+        self.store
+            .lock()
+            .unwrap()
+            .reorder_addons(transport_urls)
+            .map_err(err)?;
+        self.reload_addons()
+    }
+
+    pub(crate) fn addons_editable(&self) -> AddonsAccess {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        let main_id = st.main_profile_id().ok().flatten();
+        let main_name = st
+            .profiles()
+            .ok()
+            .and_then(|ps| ps.into_iter().find(|p| Some(p.id) == main_id))
+            .map(|p| p.name)
+            .unwrap_or_default();
+        AddonsAccess {
+            editable: st.may_change_addons(active).unwrap_or(true),
+            locked: st.family_locked().unwrap_or(false),
+            is_main: st.is_main_profile(active).unwrap_or(true),
+            main_name,
+            main_id,
+        }
+    }
+
+    /// Installs the default add-ons still pending, in the background (R-ADD-1): each is
+    /// settled only once it installed, so a browser that opened offline tries again.
+    pub(crate) fn offer_default_addons(self: &Rc<Self>) {
+        let installed: Vec<String> = self
+            .addons
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|a| a.transport_url.clone())
+            .collect();
+        let installed: Vec<&str> = installed.iter().map(String::as_str).collect();
+        let pending = self
+            .store
+            .lock()
+            .unwrap()
+            .pending_default_addons(&installed);
+        if pending.is_empty() {
+            return;
+        }
+        let web = self.clone();
+        self.host.spawn(Box::pin(async move {
+            for url in pending {
+                match web.install_addon(url).await {
+                    Ok(_) => {
+                        let _ = web.store.lock().unwrap().settle_default_addon(url);
+                        web.host.emit("addons-changed");
+                    }
+                    Err(e) => tracing::warn!(error = %e, url, "could not install default addon"),
+                }
+            }
+        }));
+    }
+
+    // ---- profiles -------------------------------------------------------------------------
+
+    pub(crate) fn profiles_list(&self) -> Result<ProfilesState, String> {
+        Ok(ProfilesState {
+            profiles: self.store.lock().unwrap().profiles().map_err(err)?,
+            active: self.profile(),
+        })
+    }
+
+    pub(crate) fn profile_create(
+        &self,
+        name: &str,
+        color: &str,
+        avatar: Option<&str>,
+    ) -> Result<Profile, String> {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        // Any profile adds people (R-PROF-7), except a kids profile (R-PROF-10).
+        if !st.may_manage_device(active).map_err(err)? {
+            return Err("kids_profile".into());
+        }
+        st.create_profile(name, color, avatar).map_err(err)
+    }
+
+    pub(crate) fn profile_update(
+        &self,
+        id: i64,
+        name: &str,
+        color: &str,
+        avatar: Option<&str>,
+    ) -> Result<(), String> {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        if !st.may_edit_profile(active, id).map_err(err)? {
+            return Err("main_only".into());
+        }
+        st.update_profile(id, name, color, avatar).map_err(err)
+    }
+
+    pub(crate) fn profile_delete(&self, id: i64) -> Result<(), String> {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        // As on Netflix, the main profile stays; with the family lock on, only it removes other
+        // people's profiles (`Store::check_profile_delete`).
+        st.check_profile_delete(active, id).map_err(err)?;
+        st.delete_profile(id).map_err(err)?;
+        if let Some(first) = st.replace_missing_profile(active).map_err(err)? {
+            *self.profile.lock().unwrap() = first;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn profile_switch(&self, id: i64, pin: Option<&str>) -> Result<(), String> {
+        tutio_core::store::switch_profile(&self.store, &self.pin_turn, self.profile(), id, pin)?;
+        *self.profile.lock().unwrap() = id;
+        Ok(())
+    }
+
+    // ---- library, history and lists ------------------------------------------------------
+
+    /// A kids profile sees only what is rated for children here too (R-PROF-10).
+    pub(crate) async fn continue_watching(&self) -> Result<Vec<Progress>, String> {
+        let list = self
+            .store
+            .lock()
+            .unwrap()
+            .continue_watching(self.profile(), tutio_core::Store::CONTINUE_WATCHING_CARDS)
+            .map_err(err)?;
+        Ok(self
+            .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+            .await)
+    }
+
+    pub(crate) fn progress_get(&self, video_id: &str) -> Result<Option<Progress>, String> {
+        self.store
+            .lock()
+            .unwrap()
+            .progress(self.profile(), video_id)
+            .map_err(err)
+    }
+
+    /// The position, dated here: a date from the page would lose to the copy it came from, or
+    /// win over newer ones from other devices.
+    pub(crate) fn progress_save(&self, progress: Progress) -> Result<(), String> {
+        let progress = Progress {
+            updated_at: 0,
+            ..progress
+        };
+        self.store
+            .lock()
+            .unwrap()
+            .save_progress(self.profile(), &progress)
+            .map_err(err)
+    }
+
+    pub(crate) fn progress_remove(&self, meta_id: &str) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .remove_from_continue_watching(self.profile(), meta_id)
+            .map_err(err)
+    }
+
+    pub(crate) async fn library_list(&self) -> Result<Vec<LibraryItem>, String> {
+        let list = self
+            .store
+            .lock()
+            .unwrap()
+            .library(self.profile())
+            .map_err(err)?;
+        Ok(self
+            .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+            .await)
+    }
+
+    pub(crate) fn library_add(&self, a: &Value) -> Result<(), String> {
+        let (meta_id, meta_type, name): (String, String, String) =
+            (arg(a, "metaId")?, arg(a, "metaType")?, arg(a, "name")?);
+        let poster: Option<String> = arg(a, "poster")?;
+        self.store
+            .lock()
+            .unwrap()
+            .add_to_library(
+                self.profile(),
+                &meta_id,
+                &meta_type,
+                &name,
+                poster.as_deref(),
+            )
+            .map_err(err)
+    }
+
+    pub(crate) fn library_remove(&self, meta_id: &str) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .remove_from_library(self.profile(), meta_id)
+            .map_err(err)
+    }
+
+    pub(crate) fn lists_list(&self) -> Result<Vec<CustomList>, String> {
+        self.store
+            .lock()
+            .unwrap()
+            .lists(self.profile())
+            .map_err(err)
+    }
+
+    pub(crate) fn list_create(&self, name: &str) -> Result<CustomList, String> {
+        self.store
+            .lock()
+            .unwrap()
+            .create_list(self.profile(), name)
+            .map_err(err)
+    }
+
+    pub(crate) fn list_rename(&self, uid: &str, name: &str) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .rename_list(self.profile(), uid, name)
+            .map_err(err)
+    }
+
+    pub(crate) fn list_delete(&self, uid: &str) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .delete_list(self.profile(), uid)
+            .map_err(err)
+    }
+
+    /// A list's titles; a kids profile sees only those rated for children (R-PROF-10).
+    pub(crate) async fn list_items(&self, uid: &str) -> Result<Vec<LibraryItem>, String> {
+        let list = self
+            .store
+            .lock()
+            .unwrap()
+            .list_items(self.profile(), uid)
+            .map_err(err)?;
+        Ok(self
+            .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+            .await)
+    }
+
+    pub(crate) fn lists_with(&self, meta_id: &str) -> Result<Vec<String>, String> {
+        self.store
+            .lock()
+            .unwrap()
+            .lists_with(self.profile(), meta_id)
+            .map_err(err)
+    }
+
+    pub(crate) fn list_add(&self, a: &Value) -> Result<(), String> {
+        let uid: String = arg(a, "uid")?;
+        let item = LibraryItem {
+            meta_id: arg(a, "metaId")?,
+            meta_type: arg(a, "metaType")?,
+            name: arg(a, "name")?,
+            poster: arg(a, "poster")?,
+            added_at: 0,
+        };
+        self.store
+            .lock()
+            .unwrap()
+            .add_to_list(self.profile(), &uid, &item)
+            .map_err(err)
+    }
+
+    pub(crate) fn list_remove(&self, uid: &str, meta_id: &str) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .remove_from_list(self.profile(), uid, meta_id)
+            .map_err(err)
+    }
+
+    pub(crate) fn watched_for(&self, meta_id: &str) -> Result<Vec<String>, String> {
+        self.store
+            .lock()
+            .unwrap()
+            .seen_marks_for(self.profile(), meta_id)
+            .map_err(err)
+    }
+
+    /// Marks the page sets, dated here (see [`Self::progress_save`]).
+    pub(crate) fn watched_set(&self, items: Vec<SeenMark>, seen: bool) -> Result<(), String> {
+        let items: Vec<SeenMark> = items
+            .into_iter()
+            .map(|w| SeenMark { marked_at: 0, ..w })
+            .collect();
+        self.store
+            .lock()
+            .unwrap()
+            .set_seen_marks(self.profile(), &items, seen)
+            .map_err(err)
+    }
+
+    // ---- settings -------------------------------------------------------------------------
+
+    /// The session token, the sync server and the active profile have their own commands with
+    /// their own rules: the page never reads them as settings.
+    pub(crate) fn setting_get(&self, key: &str) -> Result<Option<String>, String> {
+        if keys::is_device_secret(key) {
+            return Err("not_allowed".into());
+        }
+        self.store.lock().unwrap().setting(key).map_err(err)
+    }
+
+    /// Who may save what is `Store::page_setting_refusal`'s (R-ADD-4, R-PROF-10).
+    pub(crate) fn setting_set(&self, key: &str, value: &str) -> Result<(), String> {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        if let Some(code) = st.page_setting_refusal(active, key, value).map_err(err)? {
+            return Err(code.into());
+        }
+        st.set_setting(key, value).map_err(err)
+    }
+
+    /// The subtitle choice made in the player, for the active profile (`None` = off).
+    pub(crate) fn subs_remember(&self, lang: Option<&str>) -> Result<(), String> {
+        let value = tutio_core::subtitles::SubsChoice::setting_value(lang);
+        self.store
+            .lock()
+            .unwrap()
+            .set_setting(&keys::subs_choice(self.profile()), &value)
+            .map_err(err)
+    }
+
+    // ---- importing and backups -----------------------------------------------------------
+
+    pub(crate) async fn import_stremio(&self, a: &Value) -> Result<ImportReport, String> {
+        self.check_manage_device()?;
+        let (email, password, auth_key): (Option<String>, Option<String>, Option<String>) =
+            (arg(a, "email")?, arg(a, "password")?, arg(a, "authKey")?);
+        let http = self.client.http().clone();
+        let key = match (auth_key.filter(|k| !k.trim().is_empty()), email, password) {
+            (Some(key), _, _) => key.trim().to_owned(),
+            (None, Some(email), Some(password)) => {
+                import::stremio_login(&http, email.trim(), &password)
+                    .await
+                    .map_err(err)?
+            }
+            _ => return Err("stremio_credentials".into()),
+        };
+        let profile = import::read_stremio(&http, &key).await.map_err(err)?;
+        let report = import::apply_import(
+            &self.client,
+            &self.store,
+            self.profile(),
+            vec![profile],
+            false,
+        )
+        .await
+        .map_err(err)?;
+        self.reload_addons()?;
+        self.host.emit("addons-changed");
+        Ok(report)
+    }
+
+    /// A full backup, for the page to download (a browser has no folder to write it to).
+    pub(crate) fn backup_export(&self) -> Result<BackupFile, String> {
+        let backup = self.store.lock().unwrap().export().map_err(err)?;
+        Ok(BackupFile {
+            name: format!("tutio-backup-{}.json", backup.exported_at),
+            json: serde_json::to_string_pretty(&backup).map_err(err)?,
+        })
+    }
+
+    /// Restores a backup file the person picked (merged, nothing is deleted).
+    pub(crate) async fn backup_import(&self, json: &str) -> Result<ImportReport, String> {
+        self.check_manage_device()?;
+        let report = import::restore_backup(&self.client, &self.store, self.profile(), json)
+            .await
+            .map_err(err)?;
+        self.reload_addons()?;
+        self.host.emit("addons-changed");
+        Ok(report)
+    }
+}

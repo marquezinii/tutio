@@ -433,6 +433,44 @@ test("the app host's build: strict CSP naming only the sync server, kept out of 
   assert.match(read("site/app/src/account.html"), /content="\{\{SYNC_KEY\}\}"/);
 });
 
+test("with the browser app, it takes the host's root under its own CSP and the account page keeps the strict one", async () => {
+  const { buildApp, accountCsp, inlineScripts } = await import("../site/app/build.mjs");
+  const { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const web = mkdtempSync(join(tmpdir(), "tutio-web-"));
+  const out = mkdtempSync(join(tmpdir(), "tutio-app-"));
+  try {
+    const start = "\n  kit.start(app, element);\n";
+    writeFileSync(join(web, "index.html"), `<html><body><script>${start}</script></body></html>`);
+    mkdirSync(join(web, "pkg"));
+    writeFileSync(join(web, "pkg", "tutio_web_bg.wasm"), "");
+    writeFileSync(join(web, "tutio-worker.js"), "");
+    buildApp({ url: "https://abc123.supabase.co", key: "fake-public-key-for-tests", out, web });
+    const files = readdirSync(out);
+    for (const f of ["index.html", "tutio-worker.js", "pkg", "account.html"]) assert.ok(files.includes(f), f);
+    assert.ok(!files.includes("_redirects"), "the app answers at /");
+
+    const headers = readFileSync(join(out, "_headers"), "utf8");
+    // Each address ends with exactly one policy: the app's, or the account page's alone.
+    const rules = headers.split(/\n(?=\/)/);
+    const app = rules.find((r) => r.startsWith("/*\n"));
+    const account = rules.find((r) => r.startsWith("/account*"));
+    const [appCsp] = app.match(/Content-Security-Policy: (.+)/).slice(1);
+    assert.match(appCsp, /script-src 'self' 'wasm-unsafe-eval' 'sha256-[A-Za-z0-9+/=]+'/);
+    assert.ok(appCsp.includes(`'${inlineScripts(readFileSync(join(web, "index.html"), "utf8"))[0]}'`));
+    assert.match(appCsp, /connect-src 'self' https: https:\/\/abc123\.supabase\.co/);
+    assert.match(appCsp, /frame-ancestors 'none'/);
+    assert.doesNotMatch(appCsp, /[ ]'unsafe-eval'|script-src[^;]*unsafe-inline/, "no eval, no inline code beyond the hashed start");
+    assert.match(account, /! Content-Security-Policy\n/);
+    assert.ok(account.includes(`Content-Security-Policy: ${accountCsp("https://abc123.supabase.co")}`));
+    assert.match(headers, /X-Robots-Tag: noindex/);
+  } finally {
+    rmSync(web, { recursive: true, force: true });
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 test("ci runs these checks when a file they read changes", () => {
   const read = [
     "docs/domain-model.md",

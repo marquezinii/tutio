@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
-  import { api, listen } from "$lib/api";
+  import { api, inWeb, listen } from "$lib/api";
   import { rowKey } from "$lib/catalogs";
   import { pickFeatured } from "$lib/featured";
   import { buildRows } from "$lib/homeRows";
@@ -71,7 +71,8 @@
     if (mine !== loadSeq) return;
     kidsBlocked = isKids() ? await api.kidsStatus().then((s) => s.blocked, () => null) : null;
     if (mine !== loadSeq) return;
-    noSources = installed !== null && nothingPlays(installed);
+    // In a browser nothing plays anyway (the player says so): no nudge to bring add-ons for it.
+    noSources = !inWeb && installed !== null && nothingPlays(installed);
     boardFailed = all === null;
     if (all === null) return;
     const hidden = new Set(home.hidden ?? []);

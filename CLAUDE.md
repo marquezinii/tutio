@@ -9,8 +9,10 @@ messages in English.
 Where each thing lives and which check covers it: `CONTRIBUTING.md` (table at the top).
 Short version: `packages/ui` (the one interface), `crates/tutio-core` (add-ons, library,
 sync), `crates/tutio-stream` (torrents), `crates/tutio-shell` (Tauri commands shared by the
-apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/android`, `apps/tv`
-(empty), `site` (tutio.online Worker), `supabase` (sync backend), `scripts`, `docs`.
+apps), `crates/tutio-player` (libmpv, Windows only), `crates/tutio-web` + `apps/web` (Tutio in
+the browser: the core for wasm32 in a worker; phase 1, not live yet), `apps/desktop`,
+`apps/android`, `apps/tv` (empty), `site` (tutio.online Worker), `supabase` (sync backend),
+`scripts`, `docs`.
 Boundaries (who may depend on whom, where rules and setting keys live, the test that keeps
 each): `docs/architecture.md`; `node --test scripts/architecture.test.mjs` fails when one breaks.
 Business rules go in `tutio-core` with a test, not in a Tauri command (ADR 0004); setting keys

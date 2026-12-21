@@ -3,7 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
-  import { inTauri } from "$lib/api";
+  import { inTauri, inWeb } from "$lib/api";
   import { isMobile } from "$lib/platform";
   import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "$lib/session.svelte";
   import { menuKey } from "$lib/a11y";
@@ -161,7 +161,8 @@
       <Avatar name={me.name} color={me.color} avatar={me.avatar} size={30} />
     </a>
   {/if}
-  {#if !isMobile}
+  <!-- A browser tab has its own: no window to minimise or close. -->
+  {#if !isMobile && !inWeb}
   <div class="controls">
     <button aria-label={t("win.minimize")} onclick={() => win?.minimize()}><Icon name="minimize" size={16} /></button>
     <button aria-label={t("win.maximize")} onclick={() => win?.toggleMaximize()}><Icon name="maximize" size={13} /></button>

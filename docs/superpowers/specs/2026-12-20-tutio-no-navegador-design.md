@@ -84,7 +84,11 @@ Fica em `tutio-core` (ADR 0004), com testes: `browser_playable(stream, caps)`.
   connect-src 'self' https:; img-src 'self' https: data: blob:; media-src 'self' https: blob:;
   frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'`. Sem script inline e sem
   `http:`. O `connect-src` precisa aceitar `https:` porque os add-ons são instalados pelo usuário
-  e cada um está num host diferente.
+  e cada um está num host diferente. **Como ficou (fase 1):** o SvelteKit começa a página com um
+  script inline, que entra pelo hash (`'sha256-…'`, calculado no build por `site/app/build.mjs`);
+  `style-src` aceita inline porque o Svelte escreve atributos `style`; o servidor de sync entra
+  pelo nome no `connect-src`. A página da conta, no mesmo host, troca a CSP pela dela
+  (`! Content-Security-Policy` no `_headers`): cada endereço sai com uma só.
 - **Sessão:** como na Netflix, o navegador continua conectado. O token de renovação fica no banco
   do worker, como nos apps. "Sair" apaga o banco OPFS inteiro, que guarda URLs de add-on (às vezes
   com chave pessoal). Os add-ons são da conta, então voltam no próximo login. A página da conta
@@ -94,8 +98,9 @@ Fica em `tutio-core` (ADR 0004), com testes: `browser_playable(stream, caps)`.
 - **Conteúdo misto:** os 121 add-ons da coleção pública do Stremio são https. O impacto fica nos
   add-ons próprios ou de rede local, que não funcionam no navegador, e a tela de add-ons explica
   isso.
-- **`tutio-signup`:** a função não responde ao preflight (405) e não manda CORS. O lote B corrige;
-  vai ao ar no deploy do Supabase.
+- **`tutio-signup`:** a função não respondia ao preflight (405) nem mandava CORS. O lote B
+  corrigiu e já está no ar: em 2026-12-21 o preflight de `https://app.tutio.online` volta 204 com
+  `Access-Control-Allow-Origin`.
 - **Chave do TMDB:** os apps já a embutem. **Decidido (2026-12-20, mantenedor):** a versão web
   leva a mesma chave no bundle, sem passar pelo Worker. Ela é só de leitura, como a dos apps,
   que já qualquer um extrai de um APK. Se o TMDB algum dia pedir outra coisa, as chamadas passam
@@ -116,6 +121,22 @@ apps o pedem (fila, pausa depois de falhas, cache, títulos traduzidos, trailers
 infantil) saiu do shell para `tutio_core::tmdb_service`; o lado do aparelho no sync (servidor,
 sessão salva, o que um login faz com os dados daqui, um ciclo inteiro) saiu para
 `tutio_core::sync::device`; o perfil inicial e os add-ons padrão, para o `Store`.
+
+**Fase 1, pronta em 2026-12-21:** `crates/tutio-web` (os comandos, gêmeo do shell para uma
+página: `COMMANDS`, testes nativos com servidor de mentira), `apps/web` (o worker com a trava do
+navegador e o build: core por `wasm-bindgen`, worker e interface em modo web; 1,11 MB com brotli,
+dentro do N-11) e o backend web em `packages/ui/src/lib/web.svelte.ts` (o que a página responde
+sozinha, o que não existe no navegador, a outra aba, o download do backup, o sync a cada 2 min
+com a página visível). Mais três regras saíram do shell para o core (`store::switch_profile`,
+`import::apply_import`/`restore_backup`, `sync::SyncStatus`), e sair no navegador virou a
+R-SYNC-14. **Critério de pronto** (o build de verdade, contra o Supabase local, no navegador;
+compilar ou passar no e2e do mock não conta): entrar; os catálogos aparecem; a página de detalhes
+abre; pôr e tirar da biblioteca; "Continuar assistindo" mostra o que veio de outro aparelho pelo
+sync; recarregar mantém a sessão e os dados (OPFS); uma segunda aba mostra "aberto em outra aba"
+e pode assumir; sair apaga o banco do navegador. Todos conferidos em 2026-12-21, e o app também
+sob a CSP de produção (`wrangler dev` com `site/app/build.mjs --web`, uma CSP por endereço).
+**Ainda não no ar:** o app web toma a raiz de `app.tutio.online`, e isso fica para quando a fase
+2 tocar (o passo a passo está em `docs/releasing.md`).
 
 A fase 0 vale por si só: tira regras dos comandos do shell, o que os apps também ganham. As fases
 começam **depois** de juntar os ramos desta rodada, porque mexem em `addon.rs`, `aggregate.rs` e

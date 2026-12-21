@@ -5,7 +5,11 @@
 //   TUTIO_SUPABASE_URL=https://<ref>.supabase.co TUTIO_SUPABASE_KEY=<publishable key> node site/app/build.mjs
 // The key is public by design (it only names the project; row security guards the data), but
 // it is kept out of the repository like the apps' copy. Deploy: docs/releasing.md.
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+//
+// With --web, the host also serves Tutio in the browser (apps/web/build.mjs, built first with the
+// same variables) at "/", under a CSP of its own; the account page keeps its strict one.
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,9 +32,9 @@ export function syncOrigin(url) {
   return u.origin;
 }
 
-/** The headers of every answer: CSP with only `origin` to talk to, kept out of search. */
-export function headers(origin) {
-  const csp = [
+/** The account page's CSP: only `origin` to talk to, nothing from elsewhere. */
+export function accountCsp(origin) {
+  return [
     "default-src 'self'",
     "script-src 'self'",
     `connect-src 'self' ${origin}`,
@@ -42,6 +46,54 @@ export function headers(origin) {
     "frame-ancestors 'none'",
     "base-uri 'self'",
   ].join("; ");
+}
+
+/**
+ * Tutio in the browser's CSP. Add-ons and their images live at any https address, so those stay
+ * open; scripts are this host's and the page's own inline start (`scripts`: its sha256 hashes),
+ * plus compiling the core's wasm. Styles allow inline: Svelte sets style attributes. Trailers
+ * play in YouTube's privacy-enhanced player.
+ */
+export function webCsp(origin, scripts) {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'wasm-unsafe-eval' ${scripts.map((h) => `'${h}'`).join(" ")}`.trim(),
+    `connect-src 'self' https: ${origin}`,
+    "img-src 'self' data: blob: https:",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
+    "worker-src 'self'",
+    "frame-src https://www.youtube-nocookie.com",
+    "media-src 'self' blob: https:",
+    "object-src 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+  ].join("; ");
+}
+
+/** The sha256 hashes (CSP form) of the inline scripts in `html`. */
+export function inlineScripts(html) {
+  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+    (m) => `sha256-${createHash("sha256").update(m[1], "utf8").digest("base64")}`,
+  );
+}
+
+/**
+ * The headers of every answer, kept out of search. Alone, the account page's strict CSP covers
+ * the host; with the browser app (`web`: its inline scripts' hashes) the app's covers it and
+ * the account page's addresses swap it for the strict one (`!` drops the header the "/*" rule
+ * set: Cloudflare would otherwise join both).
+ */
+export function headers(origin, web = null) {
+  const csp = web ? webCsp(origin, web) : accountCsp(origin);
+  const account = web
+    ? `
+/account*
+  ! Content-Security-Policy
+  Content-Security-Policy: ${accountCsp(origin)}
+`
+    : "";
   return `/*
   Strict-Transport-Security: max-age=31536000
   X-Content-Type-Options: nosniff
@@ -56,15 +108,24 @@ export function headers(origin) {
 
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable
-`;
+${web ? "\n/_app/immutable/*\n  Cache-Control: public, max-age=31536000, immutable\n" : ""}${account}`;
 }
 
-/** Writes the app host's files for the sync server at `url` with public key `key` into `out`. */
-export function buildApp({ url, key, out = join(root, "dist") }) {
+/**
+ * Writes the app host's files for the sync server at `url` with public key `key` into `out`;
+ * with `web` (apps/web/dist), Tutio in the browser too.
+ */
+export function buildApp({ url, key, out = join(root, "dist"), web = null }) {
   const origin = syncOrigin(url);
   if (!/^[A-Za-z0-9._-]{20,}$/.test(key ?? "")) throw new Error("TUTIO_SUPABASE_KEY is missing or not a key");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
+  let scripts = null;
+  if (web) {
+    if (!existsSync(join(web, "index.html"))) throw new Error(`${web} has no build: run node apps/web/build.mjs first`);
+    cpSync(web, out, { recursive: true });
+    scripts = inlineScripts(readFileSync(join(web, "index.html"), "utf8"));
+  }
   const html = readFileSync(join(root, "src/account.html"), "utf8")
     .replace("{{SYNC_URL}}", esc(origin))
     .replace("{{SYNC_KEY}}", esc(key));
@@ -73,9 +134,9 @@ export function buildApp({ url, key, out = join(root, "dist") }) {
   cpSync(join(site, "public/favicon.png"), join(out, "favicon.png"));
   cpSync(join(site, "public/img/mark-dark.png"), join(out, "mark-dark.png"));
   cpSync(join(site, "public/fonts"), join(out, "fonts"), { recursive: true });
-  writeFileSync(join(out, "_headers"), headers(origin));
-  // The host's only page so far; the browser app will take "/" when it ships.
-  writeFileSync(join(out, "_redirects"), "/ /account 302\n");
+  writeFileSync(join(out, "_headers"), headers(origin, scripts));
+  // Without the browser app the account page is the host's only page.
+  if (!web) writeFileSync(join(out, "_redirects"), "/ /account 302\n");
   writeFileSync(join(out, "robots.txt"), "User-agent: *\nDisallow: /\n");
   return out;
 }
@@ -86,5 +147,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error("Set TUTIO_SUPABASE_URL and TUTIO_SUPABASE_KEY (the sync server the apps embed).");
     process.exit(1);
   }
-  console.log(`${buildApp({ url, key })} ready for ${syncOrigin(url)}`);
+  const web = process.argv.includes("--web") ? join(root, "../../apps/web/dist") : null;
+  console.log(`${buildApp({ url, key, web })} ready for ${syncOrigin(url)}${web ? ", with Tutio in the browser" : ""}`);
 }

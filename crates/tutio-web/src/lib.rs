@@ -1,0 +1,407 @@
+//! Tutio in a browser (`app.tutio.online`): the commands the interface calls, answered by the
+//! same core the apps use, built for `wasm32-unknown-unknown`. The browser's equivalent of
+//! `tutio-shell`, and as thin: it reads arguments, calls the core and maps the answer (ADR
+//! 0004). Design: `docs/superpowers/specs/2026-12-20-tutio-no-navegador-design.md`.
+//!
+//! It runs in a dedicated worker (`apps/web/worker.js`), the one place a page can open the
+//! database in the browser's private storage; the interface talks to it by messages
+//! (`packages/ui/src/lib/web.ts`). One command at a time per call, many calls in flight: the
+//! worker has one thread, so nothing here is `Send`, and nothing holds a lock across an await.
+//!
+//! What only a browser does differently lives in [`Host`] (events to the page, background
+//! tasks, emptying the database) and in `wasm.rs`. The rest builds and is tested natively,
+//! against an in-memory database and a mock server (`tests.rs`).
+
+mod account;
+mod browse;
+mod data;
+#[cfg(test)]
+mod tests;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+
+use std::rc::Rc;
+use std::sync::Mutex;
+
+use futures::future::LocalBoxFuture;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tutio_core::sync::{Cloud, Session, SyncStatus};
+use tutio_core::tmdb_service::{TitleRef, TmdbService};
+use tutio_core::{Addon, AddonClient, Store};
+
+/// What the page around the core provides.
+pub trait Host {
+    /// Tells the interface something changed (`sync-changed`, `addons-changed`): screens load
+    /// again.
+    fn emit(&self, event: &str);
+    /// Runs `task` in the background (a cached answer refreshing, the default add-ons).
+    fn spawn(&self, task: LocalBoxFuture<'static, ()>);
+    /// The database emptied for good and opened again (signing out, R-SYNC-14). Called with
+    /// the old one already closed.
+    fn fresh_store(&self) -> Result<Store, String>;
+}
+
+/// What a build carries.
+#[derive(Debug, Clone, Default)]
+pub struct Config {
+    /// TMDB's read token (the same the apps embed, kept in the bundle by decision of
+    /// 2026-12-20).
+    pub tmdb_token: Option<String>,
+    /// The official sync server: its address and public key.
+    pub server: Option<(String, String)>,
+    /// Trakt's and SIMKL's public client ids (no service shows without one).
+    pub trakt: Option<String>,
+    pub simkl: Option<String>,
+}
+
+/// Every command this crate answers, as the interface names them (`packages/ui/src/lib/
+/// commands.ts`). `web.test.ts` checks each command of the interface is here, answered by the
+/// page itself, or listed as not available in a browser.
+pub const COMMANDS: &[&str] = &[
+    "addons_list",
+    "addon_install",
+    "addon_remove",
+    "addon_set_enabled",
+    "addons_reorder",
+    "addons_editable",
+    "board",
+    "discover_catalogs",
+    "cache_clear",
+    "catalog",
+    "catalog_page",
+    "meta",
+    "search",
+    "calendar",
+    "localize",
+    "localize_available",
+    "trailers",
+    "person",
+    "profiles_list",
+    "profile_create",
+    "profile_update",
+    "profile_delete",
+    "profile_switch",
+    "kids_status",
+    "continue_watching",
+    "progress_get",
+    "progress_save",
+    "progress_remove",
+    "library_list",
+    "library_add",
+    "library_remove",
+    "lists_list",
+    "list_create",
+    "list_rename",
+    "list_delete",
+    "list_items",
+    "lists_with",
+    "list_add",
+    "list_remove",
+    "watched_for",
+    "watched_set",
+    "setting_get",
+    "setting_set",
+    "subs_remember",
+    "source_stats_clear",
+    "import_origins",
+    "import_stremio",
+    "backup_export",
+    "backup_import",
+    "sync_status",
+    "sync_sign_up",
+    "sync_confirm_sign_up",
+    "sync_sign_in",
+    "sync_request_code",
+    "sync_sign_in_code",
+    "sync_request_reset",
+    "sync_reset_password",
+    "sync_now",
+    "sync_sign_out",
+    "sync_configure",
+    "trackers_status",
+    "app_ready",
+    "start_error",
+];
+
+/// Commands of the worker's own, which the interface's map doesn't name: the page's background
+/// sync (`web.ts`).
+pub const WORKER_COMMANDS: &[&str] = &["sync_background"];
+
+/// The app state of one browser: one database, one profile in use, one account.
+pub struct Web {
+    pub(crate) store: Mutex<Store>,
+    pub(crate) client: AddonClient,
+    /// Every installed add-on in user order, including disabled ones.
+    pub(crate) addons: Mutex<Vec<Addon>>,
+    /// Whose library, progress and seen marks are in use.
+    pub(crate) profile: Mutex<i64>,
+    /// The sync server (None: this build has none and Settings names none that is valid).
+    pub(crate) cloud: Mutex<Option<Cloud>>,
+    pub(crate) session: Mutex<Option<Session>>,
+    pub(crate) status: Mutex<SyncStatus>,
+    /// Serialises sync cycles, sign-ins and sign-out.
+    pub(crate) sync_lock: async_lock::Mutex<()>,
+    pub(crate) tmdb: TmdbService,
+    /// Held while a PIN is checked (`tutio_core::store::switch_profile`).
+    pub(crate) pin_turn: Mutex<()>,
+    pub(crate) config: Config,
+    pub(crate) host: Box<dyn Host>,
+}
+
+/// An argument of a command, by its name in the interface (camelCase). A missing one reads as
+/// `null`, so optional arguments can be left out.
+pub(crate) fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
+    serde_json::from_value(args.get(name).cloned().unwrap_or(Value::Null))
+        .map_err(|e| format!("invalid argument {name}: {e}"))
+}
+
+/// A command's answer as JSON.
+pub(crate) fn ok<T: Serialize>(value: T) -> Result<Value, String> {
+    serde_json::to_value(value).map_err(|e| e.to_string())
+}
+
+/// An error as the interface reads it (the same text the apps send).
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
+    format!("{e:#}")
+}
+
+impl Web {
+    /// The state over `store` (already open), for a build carrying `config`.
+    pub fn new(store: Store, config: Config, host: Box<dyn Host>) -> Result<Rc<Self>, String> {
+        // Responses older than a month are never shown again; keep the database small.
+        let _ = store.cache_prune(30 * 24 * 3600);
+        let _ = store.prune_source_records(30 * 24 * 3600);
+        let addons = store.addons().map_err(err)?;
+        let profile = store.starting_profile().map_err(err)?;
+        let cloud = Self::cloud_for(&store, &config);
+        let session = tutio_core::sync::saved_session(&store);
+        let client = AddonClient::default();
+        let tmdb = TmdbService::new(
+            config
+                .tmdb_token
+                .as_deref()
+                .filter(|t| !t.trim().is_empty())
+                .and_then(|t| tutio_core::tmdb::Tmdb::new(client.http().clone(), t)),
+        );
+        Ok(Rc::new(Self {
+            store: Mutex::new(store),
+            client,
+            addons: Mutex::new(addons),
+            profile: Mutex::new(profile),
+            cloud: Mutex::new(cloud),
+            session: Mutex::new(session),
+            status: Mutex::default(),
+            sync_lock: async_lock::Mutex::new(()),
+            tmdb,
+            pin_turn: Mutex::new(()),
+            config,
+            host,
+        }))
+    }
+
+    fn cloud_for(store: &Store, config: &Config) -> Option<Cloud> {
+        let built = config
+            .server
+            .as_ref()
+            .map(|(url, key)| (url.as_str(), key.as_str()));
+        tutio_core::sync::cloud_config(store, built)
+    }
+
+    /// What runs once the state exists: the default add-ons still pending (R-ADD-1).
+    pub fn start(self: &Rc<Self>) {
+        self.offer_default_addons();
+    }
+
+    /// One command, as the interface calls it: its name and its arguments object. The answer
+    /// is JSON, or the error text the interface reads (`kids_profile`, `sync_unsent`...).
+    pub async fn call(self: &Rc<Self>, cmd: &str, args: Value) -> Result<Value, String> {
+        let a = &args;
+        match cmd {
+            // Add-ons.
+            "addons_list" => ok(self.addons.lock().unwrap().clone()),
+            "addon_install" => ok(self.addon_install(&arg::<String>(a, "url")?).await?),
+            "addon_remove" => ok(self.addon_remove(&arg::<String>(a, "transportUrl")?)?),
+            "addon_set_enabled" => {
+                ok(self.addon_set_enabled(&arg::<String>(a, "transportUrl")?, arg(a, "enabled")?)?)
+            }
+            "addons_reorder" => ok(self.addons_reorder(&arg::<Vec<String>>(a, "transportUrls")?)?),
+            "addons_editable" => ok(self.addons_editable()),
+            // Browsing.
+            "board" => ok(tutio_core::aggregate::board_catalogs(
+                &self.enabled_addons(),
+            )),
+            "discover_catalogs" => ok(tutio_core::aggregate::discover_catalogs(
+                &self.enabled_addons(),
+            )),
+            "cache_clear" => ok(self.store.lock().unwrap().cache_clear().map_err(err)?),
+            "catalog" => ok(self.catalog(a).await?.items),
+            "catalog_page" => ok(self.catalog(a).await?),
+            "meta" => ok(self.meta(arg(a, "kind")?, arg(a, "id")?).await?),
+            "search" => ok(self.search(&arg::<String>(a, "query")?).await),
+            "calendar" => ok(self.calendar().await?),
+            "localize" => {
+                let items: Vec<TitleRef> = arg(a, "items")?;
+                let locale: String = arg(a, "locale")?;
+                ok(self.tmdb.localize(&self.store, &items, &locale).await)
+            }
+            "localize_available" => ok(self.tmdb.available()),
+            "trailers" => {
+                let item: TitleRef = arg(a, "item")?;
+                let locale: String = arg(a, "locale")?;
+                ok(self.tmdb.trailers(&self.store, &item, &locale).await)
+            }
+            "person" => {
+                let (name, title): (String, TitleRef) = (arg(a, "name")?, arg(a, "title")?);
+                let locale: String = arg(a, "locale")?;
+                let profile = self.profile();
+                ok(self
+                    .tmdb
+                    .person(&self.store, profile, &name, &title, &locale)
+                    .await)
+            }
+            // Profiles.
+            "profiles_list" => ok(self.profiles_list()?),
+            "profile_create" => ok(self.profile_create(
+                &arg::<String>(a, "name")?,
+                &arg::<String>(a, "color")?,
+                arg::<Option<String>>(a, "avatar")?.as_deref(),
+            )?),
+            "profile_update" => ok(self.profile_update(
+                arg(a, "id")?,
+                &arg::<String>(a, "name")?,
+                &arg::<String>(a, "color")?,
+                arg::<Option<String>>(a, "avatar")?.as_deref(),
+            )?),
+            "profile_delete" => ok(self.profile_delete(arg(a, "id")?)?),
+            "profile_switch" => {
+                ok(self
+                    .profile_switch(arg(a, "id")?, arg::<Option<String>>(a, "pin")?.as_deref())?)
+            }
+            "kids_status" => ok(self.tmdb.kids_status(&self.store, self.profile())),
+            // Library, history and lists.
+            "continue_watching" => ok(self.continue_watching().await?),
+            "progress_get" => ok(self.progress_get(&arg::<String>(a, "videoId")?)?),
+            "progress_save" => ok(self.progress_save(arg(a, "progress")?)?),
+            "progress_remove" => ok(self.progress_remove(&arg::<String>(a, "metaId")?)?),
+            "library_list" => ok(self.library_list().await?),
+            "library_add" => ok(self.library_add(a)?),
+            "library_remove" => ok(self.library_remove(&arg::<String>(a, "metaId")?)?),
+            "lists_list" => ok(self.lists_list()?),
+            "list_create" => ok(self.list_create(&arg::<String>(a, "name")?)?),
+            "list_rename" => {
+                ok(self.list_rename(&arg::<String>(a, "uid")?, &arg::<String>(a, "name")?)?)
+            }
+            "list_delete" => ok(self.list_delete(&arg::<String>(a, "uid")?)?),
+            "list_items" => ok(self.list_items(&arg::<String>(a, "uid")?).await?),
+            "lists_with" => ok(self.lists_with(&arg::<String>(a, "metaId")?)?),
+            "list_add" => ok(self.list_add(a)?),
+            "list_remove" => {
+                ok(self.list_remove(&arg::<String>(a, "uid")?, &arg::<String>(a, "metaId")?)?)
+            }
+            "watched_for" => ok(self.watched_for(&arg::<String>(a, "metaId")?)?),
+            "watched_set" => ok(self.watched_set(arg(a, "items")?, arg(a, "seen")?)?),
+            // Settings.
+            "setting_get" => ok(self.setting_get(&arg::<String>(a, "key")?)?),
+            "setting_set" => {
+                ok(self.setting_set(&arg::<String>(a, "key")?, &arg::<String>(a, "value")?)?)
+            }
+            "subs_remember" => {
+                ok(self.subs_remember(arg::<Option<String>>(a, "lang")?.as_deref())?)
+            }
+            "source_stats_clear" => ok(self
+                .store
+                .lock()
+                .unwrap()
+                .clear_source_history()
+                .map_err(err)?),
+            // Importing and backups.
+            "import_origins" => ok(serde_json::json!({ "nuvio": null })),
+            "import_stremio" => ok(self.import_stremio(a).await?),
+            "backup_export" => ok(self.backup_export()?),
+            "backup_import" => ok(self.backup_import(&arg::<String>(a, "json")?).await?),
+            // The account and sync.
+            "sync_status" => ok(self.sync_status()),
+            "sync_sign_up" => ok(self.sync_sign_up(a).await?),
+            "sync_confirm_sign_up" => ok(self.sync_confirm_sign_up(a).await?),
+            "sync_sign_in" => ok(self.sync_sign_in(a).await?),
+            "sync_request_code" => ok(self.sync_request_code(&arg::<String>(a, "email")?).await?),
+            "sync_sign_in_code" => ok(self.sync_sign_in_code(a).await?),
+            "sync_request_reset" => {
+                ok(self.sync_request_reset(&arg::<String>(a, "email")?).await?)
+            }
+            "sync_reset_password" => ok(self.sync_reset_password(a).await?),
+            "sync_now" => ok(self.run_sync().await?),
+            "sync_sign_out" => ok(self
+                .sync_sign_out(arg(a, "defaultName")?, arg(a, "force")?)
+                .await?),
+            "sync_configure" => ok(self
+                .sync_configure(&arg::<String>(a, "url")?, &arg::<String>(a, "key")?)
+                .await?),
+            "sync_background" => ok(self.sync_background().await),
+            // Connected services need the apps for now (the design, phase 3).
+            "trackers_status" => ok(Vec::<Value>::new()),
+            "app_ready" => ok(()),
+            "start_error" => ok(Option::<String>::None),
+            _ => Err(format!("web_unsupported: {cmd}")),
+        }
+    }
+
+    pub(crate) fn profile(&self) -> i64 {
+        *self.profile.lock().unwrap()
+    }
+
+    /// Add-ons that are asked (installed and enabled), in user order.
+    pub(crate) fn enabled_addons(&self) -> Vec<Addon> {
+        self.addons
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a.enabled)
+            .cloned()
+            .collect()
+    }
+
+    /// Reads the add-on list from the database again after bulk changes.
+    pub(crate) fn reload_addons(&self) -> Result<(), String> {
+        let fresh = self.store.lock().unwrap().addons().map_err(err)?;
+        *self.addons.lock().unwrap() = fresh;
+        Ok(())
+    }
+
+    /// Importing, restoring a backup, signing in or out and pointing sync elsewhere are not for
+    /// a kids profile (`Store::may_manage_device`, R-PROF-10).
+    pub(crate) fn check_manage_device(&self) -> Result<(), String> {
+        let active = self.profile();
+        let may = self.store.lock().unwrap().may_manage_device(active);
+        if may.unwrap_or(true) {
+            Ok(())
+        } else {
+            Err("kids_profile".into())
+        }
+    }
+
+    /// With the family lock on, only the main profile changes add-ons
+    /// (`Store::may_change_addons`).
+    pub(crate) fn check_family_lock(&self) -> Result<(), String> {
+        let active = self.profile();
+        let may = self.store.lock().unwrap().may_change_addons(active);
+        if may.unwrap_or(true) {
+            Ok(())
+        } else {
+            Err("addons_locked".into())
+        }
+    }
+
+    /// Keeps the entries of `list` a kids profile may see (all of them for anyone else).
+    pub(crate) async fn kids_keep<T>(
+        &self,
+        list: Vec<T>,
+        title: impl Fn(&T) -> TitleRef,
+    ) -> Vec<T> {
+        self.tmdb
+            .kids_keep(&self.store, self.profile(), list, title)
+            .await
+    }
+}

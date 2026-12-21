@@ -16,6 +16,7 @@ changes touch a single folder. This page tells you which one.
 | Commands the UI calls, app state, background sync | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
 | Something only on Windows (video with libmpv, updater, installer, window) | `apps/desktop` | `pnpm dev` |
 | Something only on Android (video with Media3, system bars, back button) | `apps/android` | `pnpm android:dev`, `cargo test -p tutio-android`, `gradlew :app:testUniversalDebugUnitTest` (in `src-tauri/gen/android`) |
+| Tutio in the browser (commands, worker, build) | `crates/tutio-web`, `apps/web` | `cargo test -p tutio-web`, `node apps/web/build.mjs`, then `node apps/web/serve.mjs` (needs the wasm32 target, clang and wasm-bindgen: see `apps/web/build.mjs`) |
 | TVs | `apps/tv` (not started: open an issue first) | |
 | tutio.online | `site` | `node site/build.mjs`, `node --test scripts/site-worker.test.mjs` |
 | The account page (app.tutio.online) | `site/app` | `node --test scripts/account-page.test.mjs`; live: `live_sync.rs` `the_account_page_writes_reach_devices_and_survive_old_pushes` |

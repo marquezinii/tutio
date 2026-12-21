@@ -11,7 +11,10 @@ round that drew this map: [superpowers/specs/2026-12-20-arquitetura-limites-desi
 
 One app process per device; the only servers are Supabase (optional sync) and the Workers behind
 tutio.online (site and update feeds) and app.tutio.online (the account page, static; it talks to
-Supabase straight from the browser, ADR 0007). The real boundaries are processes and IPC:
+Supabase straight from the browser, ADR 0007). The real boundaries are processes and IPC. In a
+browser (Tutio in the browser, phase 1: no playback yet) the same interface talks to the same core
+built for wasm32, through `tutio-web` in a dedicated worker instead of the shell; the diagram
+after this one shows it.
 
 ```mermaid
 flowchart LR
@@ -35,6 +38,20 @@ flowchart LR
     stream -- "BitTorrent" --> peers["Peers"]
 ```
 
+```mermaid
+flowchart LR
+    subgraph tab["Browser tab (app.tutio.online)"]
+        page["packages/ui in web mode<br/>lib/web.svelte.ts"]
+        subgraph worker["Dedicated worker (apps/web/worker.js)"]
+            web["tutio-web<br/>the commands, one owner per browser"]
+            wcore["tutio-core (wasm32)<br/>SQLite on OPFS"]
+            web --> wcore
+        end
+        page -- "postMessage" --> web
+    end
+    wcore -- "HTTPS (CORS)" --> waddons["Add-ons, TMDB, Supabase"]
+```
+
 | Part | Owns | Must not |
 |---|---|---|
 | `packages/ui` | Screens, texts (five languages), the order things are shown in | Call the network or the disk: everything goes through `$lib/api` |
@@ -42,6 +59,8 @@ flowchart LR
 | `crates/tutio-core` | Add-on protocol, ranking (automatic mode), library, progress, seen marks, profiles, sync, import, backup, the SQLite schema and every setting key | Know Tauri, a player, or another `tutio-*` crate |
 | `crates/tutio-stream` | Torrents: the librqbit session, safe file names, file choice, the local HTTP server | Know the core or the shell |
 | `crates/tutio-player` | The libmpv binding (Windows) | Know anything above it |
+| `crates/tutio-web` | The browser's commands (the shell's twin for a page): its state, the worker glue, signing out by emptying the browser's database (R-SYNC-14) | Depend on Tauri or any crate but the core; hold a rule the apps would need too (it goes in the core) |
+| `apps/web` | The worker that owns the database (a Web Lock, one tab at a time) and the build that puts core, worker and interface together, within N-11's 2 MB | Ship the wasm in the apps' bundle: the interface only names `/tutio-worker.js` in web mode |
 | `apps/desktop`, `apps/android` | What only one platform has: its player, its updater, its own commands | Reach the core except through the shell |
 | `supabase/` | The sync server's tables, limits, row-level security and triggers | Trust the client: limits and the newest-row rule are enforced again there |
 | `site/app` | The account page: the only writer of a profile's PIN and kids mark and of the family lock; password and deletion | Share an origin with the public site, load a script it doesn't serve itself, or put server text in as HTML |
@@ -55,6 +74,7 @@ flowchart TB
     android["apps/android"] --> shell
     shell --> core["tutio-core"]
     shell --> stream["tutio-stream"]
+    web["tutio-web"] --> core
 ```
 
 | Rule | Checked by |
@@ -64,6 +84,9 @@ flowchart TB
 | In the shell, the state (`state.rs`, `player.rs`, `sources_cache.rs`) never uses a command module; commands use the state | `app_state_does_not_use_commands` |
 | The core builds for browsers (`wasm32-unknown-unknown`); outside unit tests it takes its clocks and timers from `rt` and `clock`, never from `std::time::Instant`, `SystemTime` or tokio (they compile for wasm and trap there) | CI's `core-wasm` job (clippy for wasm32, `tests/wasm.rs` in Node); `crates/tutio-core/tests/no_native_only_time.rs` |
 | Both apps build the same interface under the same content security policy | `both_apps_share_build_and_csp` |
+| Every command of the interface is answered in a browser in exactly one place: the worker (`tutio-web` `COMMANDS`), the page itself, or listed as not available there | `packages/ui/src/lib/web.test.ts` |
+| The browser build stays within N-11 (2 MB brotli to start) and `tutio-web` lints for wasm32 | CI's `web` job (`apps/web/build.mjs` fails over the limit) |
+| app.tutio.online answers each address with one CSP: the app's at `/`, the strict one on the account page | `scripts/account-page.test.mjs` |
 | Command names match between the UI and every `generate_handler!` | `packages/ui/src/lib/commands.test.ts`, run by CI's `ui` job also when those Rust files change (`ui_filter_covers_command_lists`) |
 | Every command the UI calls has a mock, so `pnpm ui:dev` works without Rust | `packages/ui/src/lib/mock.ts` is typed by the command map |
 

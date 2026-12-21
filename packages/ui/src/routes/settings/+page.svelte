@@ -2,7 +2,7 @@
   import AccountManageNote from "$lib/components/AccountManageNote.svelte";
   import { switchLanguage } from "$lib/language";
   import { getVersion } from "@tauri-apps/api/app";
-  import { AWAY_MS, api, inTauri } from "$lib/api";
+  import { AWAY_MS, api, inTauri, inWeb } from "$lib/api";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
   import { rowKey } from "$lib/catalogs";
   import { loadHiddenRows, toggleHomeRow } from "$lib/homePrefs";
@@ -66,7 +66,8 @@
     ["aparencia", "settings.appearance"],
     ["inicio", "settings.home"],
     ["idioma", "settings.language"],
-    ["atualizacoes", "settings.updates"],
+    // A browser always has the latest version: nothing to update.
+    ...(inWeb ? [] : [["atualizacoes", "settings.updates"] as [string, MessageKey]]),
     ...(kids ? [] : [["dados", "settings.data"] as [string, MessageKey]]),
     // Keyboard shortcuts only mean something where there is a keyboard.
     ...(isAndroid ? [] : [["atalhos", "settings.shortcuts"] as [string, MessageKey]]),
@@ -719,6 +720,7 @@
     {/if}
   </section>
 
+  {#if !inWeb}
   <section id="atualizacoes">
     <header>
       <h2>{t("settings.updates")}</h2>
@@ -744,6 +746,7 @@
       <p class="muted small update-line" role="status">{updateLine}</p>
     {/if}
   </section>
+  {/if}
 
   {#if !kids}
   <section id="dados">

@@ -46,6 +46,7 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       android: ${{ steps.filter.outputs.android == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       tooling: ${{ steps.filter.outputs.tooling == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      web: ${{ steps.filter.outputs.web == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -59,6 +60,8 @@ jobs:
               - .node-version
               - .github/**
               - site/**
+              # The web version's build script, whose helpers web-build.test.mjs checks.
+              - apps/web/build.mjs
               # The sign-up function, run under Node by signup-function.test.mjs.
               - supabase/functions/**
               # The account emails, checked against their generator by email-templates.test.mjs.
@@ -108,6 +111,18 @@ jobs:
               - crates/tutio-core/**
               - crates/tutio-stream/**
               - crates/tutio-player/**
+              - crates/tutio-web/**
+            # Tutio in the browser: the core for wasm32, its commands and the interface.
+            web:
+              - *shared
+              - .node-version
+              - crates/tutio-core/**
+              - crates/tutio-web/**
+              - packages/ui/**
+              - apps/web/**
+              - package.json
+              - pnpm-lock.yaml
+              - pnpm-workspace.yaml
             # The Rust lib.rs files below hold the command lists packages/ui/src/lib/commands.test.ts
             # compares (scripts/architecture.test.mjs checks they stay here).
             ui:
@@ -259,8 +274,8 @@ jobs:
           # Only pushes to the repository's branches save (see "Caches" at the top).
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo fmt --all --check
-      - run: cargo clippy -p tutio-core -p tutio-stream -p tutio-player --all-targets -- -D warnings
-      - run: cargo test -p tutio-core -p tutio-stream -p tutio-player
+      - run: cargo clippy -p tutio-core -p tutio-stream -p tutio-player -p tutio-web --all-targets -- -D warnings
+      - run: cargo test -p tutio-core -p tutio-stream -p tutio-player -p tutio-web
       # The one test against the real TMDB, with the token the app builds use. Skipped where the
       # secret is empty (pull requests from forks).
       # A release ships only when CI on main succeeded, and this step depends on a third party
@@ -336,6 +351,58 @@ jobs:
         run: |
           export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="$HOME/.wasm-bindgen-cli/bin/wasm-bindgen-test-runner"
           cargo test -p tutio-core --target wasm32-unknown-unknown --test wasm
+
+  # Tutio in the browser (crates/tutio-web + apps/web): the commands lint for wasm32, and the
+  # whole thing builds the way it ships (the core through wasm-bindgen, the worker, the interface
+  # in web mode), under N-11's limit on what a browser downloads to start (build.mjs fails over
+  # it). No server or TMDB token here: a build without them only lacks the account and titles in
+  # the app's language. Checked in a browser by hand against the local stack (docs/releasing.md).
+  web:
+    name: Web version (wasm32)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Rust (the version in rust-toolchain.toml) for wasm32
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only pushes to the repository's branches save (see "Caches" at the top).
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The image names its LLVM tools by version (llvm-ar-18): take whichever it has.
+      - name: C compiler for wasm32
+        run: |
+          ar="$(command -v llvm-ar || find /usr/bin -name 'llvm-ar-*' | sort -V | tail -1)"
+          test -x "$ar"
+          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
+          echo "AR_wasm32_unknown_unknown=$ar" >> "$GITHUB_ENV"
+      - run: cargo clippy -p tutio-web --target wasm32-unknown-unknown -- -D warnings
+      # The wasm-bindgen CLI must be the version Cargo.lock has (the same cache as core-wasm's).
+      - id: wbg
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: wbg-cache
+        with:
+          path: ~/.wasm-bindgen-cli
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wbg.outputs.version }}
+      - if: steps.wbg-cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.wbg.outputs.version }}
+        run: cargo install wasm-bindgen-cli --version "$VERSION" --locked --root ~/.wasm-bindgen-cli
+      - name: Build, within N-11's limit
+        run: WASM_BINDGEN="$HOME/.wasm-bindgen-cli/bin/wasm-bindgen" node apps/web/build.mjs
 
   ui:
     name: Interface (packages/ui)
@@ -512,7 +579,7 @@ jobs:
   # parts nothing touched, are fine).
   result:
     name: CI result
-    needs: [changes, secrets, updater-signer, tooling, core, core-wasm, ui, desktop, android, android-sign]
+    needs: [changes, secrets, updater-signer, tooling, core, core-wasm, web, ui, desktop, android, android-sign]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

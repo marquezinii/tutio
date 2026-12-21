@@ -2,6 +2,7 @@ import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event";
 import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
+import { inWeb, webInvoke, webListen } from "./web.svelte";
 import { cacheClear, cached } from "./cache";
 import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, RetOf } from "./commands";
 import type {
@@ -21,9 +22,13 @@ import type {
 /** True inside the desktop app; false when the UI is opened in a plain browser (dev preview). */
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/** The web version (app.tutio.online): the backend is the core in a worker (lib/web.svelte.ts). */
+export { inWeb };
+
 // In dev, a plain browser gets a Cinemeta-backed mock so screens can be reviewed without
-// the desktop shell. `import.meta.env.DEV` keeps the mock out of production bundles.
-const mock = !inTauri && import.meta.env.DEV ? import("./mock") : null;
+// the desktop shell. `import.meta.env.DEV` keeps the mock out of production bundles; the web
+// version has a real backend of its own.
+const mock = !inTauri && !inWeb && import.meta.env.DEV ? import("./mock") : null;
 if (mock && typeof location !== "undefined" && location.search.includes("seed")) {
   mock.then((m) => m.seedPreview());
 }
@@ -31,12 +36,14 @@ if (mock && typeof location !== "undefined" && location.search.includes("seed"))
 /** Calls a backend command; its name, arguments and result are checked against `Commands`. */
 function invoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ? [] : [ArgsOf<K>]): Promise<RetOf<K>> {
   if (mock) return mock.then((m) => m.mockInvoke(cmd, ...args));
+  if (inWeb) return webInvoke(cmd, args[0] as ArgsOf<K>);
   return tauriInvoke<RetOf<K>>(cmd, args[0] as never);
 }
 
 /** Subscribes to a backend event; outside the desktop app only the mock's player talks. */
 export function listen<T>(event: string, cb: EventCallback<T>): Promise<() => void> {
   if (mock) return mock.then((m) => m.mockListen(event, cb as EventCallback<unknown>));
+  if (inWeb) return webListen(event, cb);
   if (!inTauri) return Promise.resolve(() => {});
   if (isAndroid && event === "player") {
     // Android's player plugin calls the page directly (no event bus round trip per tick).

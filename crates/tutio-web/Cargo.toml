@@ -1,0 +1,33 @@
+[package]
+name = "tutio-web"
+description = "Tutio in a browser: the commands the interface calls, on the core built for wasm32"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# The browser build is a cdylib, asked for by `apps/web/build.mjs` (`cargo rustc --crate-type
+# cdylib`): native builds of the workspace (tests, clippy) keep the plain library.
+[dependencies]
+tutio-core = { path = "../tutio-core" }
+async-lock = "3.4.0"
+futures = "0.3.34"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tracing = "0.1.44"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.107"
+# The OPFS "sync access handle pool" VFS: the database in the browser's private storage, which
+# only a dedicated worker can open (the spike, 2026-12-20).
+sqlite-wasm-rs = { version = "0.6.3", features = ["wasm-bindgen"] }
+sqlite-wasm-vfs = { version = "0.3.1", features = ["sahpool"] }
+# The version Cargo.lock has, which the wasm-bindgen CLI must match (CI builds it from the lock).
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4.80"
+
+# Native tests: a runtime and a mock add-on and sync server.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt", "macros"] }
+wiremock = "0.6.5"
