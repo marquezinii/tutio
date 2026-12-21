@@ -5,7 +5,8 @@
   // the close button, a click beside it or the phone's Back: back to the page.
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { api, inTauri } from "$lib/api";
-  import { isAndroid, isMobile } from "$lib/platform";
+  import { isAndroid } from "$lib/platform";
+  import { layout } from "$lib/layout.svelte";
   import { modal } from "$lib/a11y";
   import { locale, t } from "$lib/i18n/index.svelte";
   import { YOUTUBE_EMBED, embedUrl, playerEvent, trailerHref, type Trailer } from "$lib/trailer";
@@ -81,7 +82,7 @@
 <svelte:window onmessage={onMessage} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" class:mobile={isMobile} onclick={(e) => e.target === e.currentTarget && onclose()}>
+<div class="backdrop" class:mobile={layout.mobile} onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="box" role="dialog" aria-modal="true" aria-label={t("detail.trailerOf", { name })} tabindex="-1" use:modal={{ onEscape: onclose }}>
     <header>
       <span class="name">{name}</span>

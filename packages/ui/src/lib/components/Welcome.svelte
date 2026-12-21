@@ -223,6 +223,13 @@
               <p class="lead">{step.mode === "ready" ? t("onboarding.addonsReady") : t("onboarding.addonsText")}</p>
               {#if facts.signedIn && email}<p class="ok" role="status"><Icon name="check" size={16} />{t("onboarding.signedIn", { email })}</p>{/if}
               <div class="choices">
+                {#if inWeb && step.signIn}
+                  <!-- In a browser most people arrive from a device that has it all: the account first. -->
+                  <button class="choice lead-choice" onclick={() => (view = "signIn")}>
+                    <Icon name="person" size={22} />
+                    <span><b>{t("onboarding.webSignIn")}</b><small>{t("onboarding.webSignInText")}</small></span>
+                  </button>
+                {/if}
                 <button class="choice" onclick={() => (view = "import")}>
                   <Icon name="plus" size={22} />
                   <span><b>{t(inWeb ? "onboarding.importStremio" : "onboarding.import")}</b><small>{t("onboarding.importText")}</small></span>
@@ -236,7 +243,7 @@
                 </button>
               </div>
               <div class="more">
-                {#if step.signIn}
+                {#if step.signIn && !inWeb}
                   <button class="link" onclick={() => (view = "signIn")}>{t("onboarding.haveAccount")}</button>
                 {/if}
                 <label class="link file" class:disabled={restoring}>
@@ -454,6 +461,9 @@
     grid-template-columns: 1fr 1fr;
     gap: 12px;
     width: 100%;
+  }
+  .lead-choice {
+    grid-column: 1 / -1;
   }
   .choice {
     display: flex;

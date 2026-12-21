@@ -49,6 +49,8 @@
   const initial = $derived((person?.name || name).trim().charAt(0).toUpperCase());
 </script>
 
+<svelte:head><title>{name ? `${name} | Tutio` : "Tutio"}</title></svelte:head>
+
 <div class="page">
   <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
 

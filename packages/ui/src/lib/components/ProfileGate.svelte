@@ -2,12 +2,12 @@
   import { t } from "$lib/i18n/index.svelte";
   import { goto } from "$app/navigation";
   import { MAX_PROFILES, isKids, markChosen, session, switchProfile } from "$lib/session.svelte";
-  import { isMobile } from "$lib/platform";
+  import { layout } from "$lib/layout.svelte";
   import { modal } from "$lib/a11y";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
 
-  const size = isMobile ? 92 : 132;
+  const size = $derived(layout.mobile ? 92 : 132);
 
   let failed = $state(false);
 

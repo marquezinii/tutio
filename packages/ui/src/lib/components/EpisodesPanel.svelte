@@ -6,7 +6,7 @@
   import { menuKey } from "$lib/a11y";
   import { seasonEpisodes, seasonList, seasonOf, upcoming } from "$lib/episodes";
   import { formatDate, t } from "$lib/i18n/index.svelte";
-  import { isMobile } from "$lib/platform";
+  import { layout } from "$lib/layout.svelte";
   import type { Video } from "$lib/types";
   import Icon from "./Icon.svelte";
 
@@ -146,7 +146,7 @@
 </script>
 
 <!-- `menu`: the player leaves the wheel and double clicks over it to the list. -->
-<div class="menu panel" class:mobile={isMobile} role="dialog" aria-label={t("detail.episodes")} tabindex="-1" bind:this={panel} use:opened>
+<div class="menu panel" class:mobile={layout.mobile} role="dialog" aria-label={t("detail.episodes")} tabindex="-1" bind:this={panel} use:opened>
   <header>
     <h2>{t("detail.episodes")}</h2>
     <button class="close" onclick={onclose} aria-label={t("win.close")} title={t("win.close")}><Icon name="close" size={18} /></button>

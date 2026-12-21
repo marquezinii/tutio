@@ -3,8 +3,9 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "$lib/api";
-  import { exploreKey, typeRank } from "$lib/catalogs";
+  import { catalogName, exploreKey, typeRank } from "$lib/catalogs";
   import PosterCard from "$lib/components/PosterCard.svelte";
+  import ScrollRow from "$lib/components/ScrollRow.svelte";
   import { genreLabel } from "$lib/genres";
   import { locale, t, tn } from "$lib/i18n/index.svelte";
   import { typeLabel } from "$lib/playback.svelte";
@@ -165,6 +166,8 @@
   }
 </script>
 
+<svelte:head><title>{t("discover.title")} | Tutio</title></svelte:head>
+
 <div class="page">
   <div class="head">
     <h1 class="page-title">{t("discover.title")}</h1>
@@ -199,14 +202,15 @@
       <div class="sorts" role="group" aria-label={t("discover.list")}>
         {#each forType as c, i (`${exploreKey(c)}:${i}`)}
           <button aria-pressed={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
-            {c.name}{#if multiAddon}<small>{c.addonName}</small>{/if}
+            {catalogName(c)}{#if multiAddon}<small>{c.addonName}</small>{/if}
           </button>
         {/each}
       </div>
     {/if}
 
     {#if current && current.genres.length}
-      <div class="chips scroll-x" role="group" aria-label={current.genreRequired ? t("discover.year") : t("discover.genre")}>
+      <div class="chips">
+      <ScrollRow label={current.genreRequired ? t("discover.year") : t("discover.genre")} current={`${exploreKey(current)}|${genre}`}>
         {#if !current.genreRequired}
           <button aria-pressed={genre === ""} class:active={genre === ""} onclick={() => pickGenre("")}>{t("discover.all")}</button>
         {/if}
@@ -215,6 +219,7 @@
             {genreLabel(g, locale())}
           </button>
         {/each}
+      </ScrollRow>
       </div>
     {/if}
 
@@ -249,21 +254,29 @@
 <style>
   .head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 24px;
+    gap: 12px 24px;
     margin-bottom: 18px;
   }
   .head .page-title {
     margin: 0;
   }
-  .tabs,
+  /* Three levels, three looks: the kind is a switch, its lists are words, the genres chips. */
+  .tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 22px;
+    background: var(--ink-2);
+  }
   .sorts {
     display: flex;
-    gap: 6px;
+    gap: 4px 22px;
     flex-wrap: wrap;
   }
   .tabs button,
-  .sorts button,
   .chips button {
     padding: 8px 16px;
     border-radius: 999px;
@@ -275,13 +288,34 @@
       background var(--t-fast),
       color var(--t-fast);
   }
+  .tabs button {
+    background: transparent;
+  }
+  .sorts button {
+    position: relative;
+    padding: 8px 0;
+    color: var(--slate-2);
+    font-size: 15px;
+    font-weight: 650;
+    transition: color var(--t-fast);
+  }
+  .sorts button.active {
+    color: var(--snow);
+  }
+  .sorts button.active::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 2px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--snow);
+  }
   .tabs button:hover,
   .sorts button:hover,
   .chips button:hover {
     color: var(--snow);
   }
   .tabs button.active,
-  .sorts button.active,
   .chips button.active {
     background: var(--snow);
     color: var(--ink);
@@ -295,10 +329,7 @@
     opacity: 0.7;
   }
   .chips {
-    display: flex;
-    gap: 8px;
     margin: 0 0 26px;
-    padding-bottom: 2px;
   }
   .chips button {
     padding: 6px 14px;

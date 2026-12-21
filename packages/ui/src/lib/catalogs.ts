@@ -1,10 +1,18 @@
 // How the pages name one catalog, link to it and order the kinds of title. Home, Explore, the
 // title page and Settings each need the same spellings: a key written by one page is read by
 // another (a hidden row, a "See all" address), so they are written once here.
+import { t } from "./i18n/index.svelte";
 import type { CatalogRef, DiscoverCatalog, Meta } from "./types";
 
 /** Cinemeta, the catalog add-on a new device starts with: Home turns its lists into its rows. */
 export const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
+
+/** A catalog's name in a list of them: Cinemeta's three are ours to name, others name theirs. */
+export function catalogName(c: CatalogRef): string {
+  if (c.transportUrl !== CINEMETA) return c.name;
+  if (c.id === "top" || c.id === "year" || c.id === "imdbRating") return t(`catalog.${c.id}`);
+  return c.name;
+}
 
 /** A catalog as a Home row (`transportUrl|type|id`): the key the `home` setting hides it by. */
 export const rowKey = (c: CatalogRef) => `${c.transportUrl}|${c.type}|${c.id}`;

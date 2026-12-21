@@ -121,6 +121,14 @@ input {
   font: inherit;
   color: inherit;
 }
+/* iPhone and iPad (browser): Safari zooms the page into any field under 16px. */
+@supports (-webkit-touch-callout: none) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
 
 img {
   display: block;
@@ -272,13 +280,14 @@ html.mobile .toast {
   grid-template-columns: repeat(auto-fill, minmax(var(--poster-w), 1fr));
   gap: 28px 16px;
 }
-/* Phones: three posters a row, each filling its column. */
-html.mobile .poster-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px 10px;
-}
-html.mobile .poster-grid > * {
+/* Each poster fills its column, so the gaps stay even at any width. */
+html .poster-grid > .card.card {
   --w: 100%;
+}
+/* Phones: three posters a row; four or more once the window has room for them. */
+html.mobile .poster-grid {
+  grid-template-columns: repeat(auto-fill, minmax(clamp(80px, 27vw, 132px), 1fr));
+  gap: 18px 10px;
 }
 
 /* Shimmer moves a pseudo-element with transform so it stays on the GPU compositor

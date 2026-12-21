@@ -7,7 +7,8 @@
   import PinPrompt from "$lib/components/PinPrompt.svelte";
   import BottomNav from "$lib/components/BottomNav.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
-  import { isAndroid, isMobile } from "$lib/platform";
+  import { isAndroid } from "$lib/platform";
+  import { layout } from "$lib/layout.svelte";
   import Welcome from "$lib/components/Welcome.svelte";
   import { api, inTauri, inWeb, listen } from "$lib/api";
   import { web } from "$lib/web.svelte";
@@ -24,6 +25,10 @@
 
   let { children } = $props();
 
+  // Whether the app updates itself the phone's way (its own card and notification): the Android
+  // app, or the preview showing it. Not a browser that happens to be narrow.
+  const phone = !inWeb && layout.mobile;
+
   const isPlayer = $derived(page.url.pathname.startsWith("/player"));
   let scrollY = $state(0);
   // Only flips at the threshold, so scrolling does not re-render the bar every frame.
@@ -34,9 +39,9 @@
   let lastY = 0;
   $effect(() => {
     const y = scrollY;
-    if (!isMobile || typeof document === "undefined") return;
+    if (typeof document === "undefined") return;
     const root = document.documentElement;
-    if (y < 80 || isPlayer) root.classList.remove("bar-hidden");
+    if (!layout.mobile || y < 80 || isPlayer) root.classList.remove("bar-hidden");
     else if (y > lastY + 6) root.classList.add("bar-hidden");
     else if (y < lastY - 6) root.classList.remove("bar-hidden");
     if (Math.abs(y - lastY) > 6 || y < 80) lastY = y;
@@ -84,7 +89,11 @@
     }
   }
 
-  if (isMobile && typeof document !== "undefined") document.documentElement.classList.add("mobile");
+  // Before the first paint, so the phone's sizes don't jump in; in a browser it follows the window.
+  if (typeof document !== "undefined") document.documentElement.classList.toggle("mobile", layout.mobile);
+  $effect.pre(() => {
+    document.documentElement.classList.toggle("mobile", layout.mobile);
+  });
 
   // Links meant for a new window (terms, GitHub, the email to report a problem) go to the system app: the Android
   // WebView ignores target="_blank", and on Windows it would open a bare WebView window.
@@ -167,7 +176,7 @@
       leaving = setTimeout(() => api.syncNow().catch(() => {}), delay);
     };
     document.addEventListener("visibilitychange", onVisibility);
-    const stopUpdates = isMobile ? watchUpdates() : undefined;
+    const stopUpdates = phone ? watchUpdates() : undefined;
     return () => {
       stopUpdates?.();
       offSync.then((f) => f());
@@ -177,10 +186,28 @@
   }
   const ready = $derived(session.ready && localeReady && welcomeChecked);
 
+  // In a browser the page opens with a still screen of its own (apps/web/build.mjs) while the
+  // program downloads: it leaves when there is something to show instead.
+  let slow = $state(false);
+  const opened = $derived(ready || !!startError || isPlayer || slow || web.status === "elsewhere" || web.status === "failed");
+  $effect(() => {
+    if (!inWeb) return;
+    if (opened) {
+      document.getElementById("boot")?.remove();
+      return;
+    }
+    const timer = setTimeout(() => {
+      // Nothing answered the saved language yet: the browser's own.
+      if (!localeReady) setLocale(systemLocale()).catch(() => {});
+      slow = true;
+    }, 20_000);
+    return () => clearTimeout(timer);
+  });
+
   // Android: the update notification's words follow the app's language; this also picks up a
   // tap on that notification that started the app.
   $effect(() => {
-    if (!isMobile || !localeReady) return;
+    if (!phone || !localeReady) return;
     locale();
     void syncNotice();
   });
@@ -227,17 +254,19 @@
     <ProfileGate />
   {:else}
     <!-- Keyed by profile so every page reloads its data after a switch. -->
-    {@const notice = isMobile && page.url.pathname === "/" && noticeDue()}
+    {@const notice = phone && page.url.pathname === "/" && noticeDue()}
     {#key session.active}
       <!-- Room below the last row for the update notice, which floats over the page. -->
       <main class:with-notice={notice}>
         {@render children()}
       </main>
     {/key}
-    {#if isMobile}<BottomNav />{/if}
+    {#if layout.mobile}<BottomNav />{/if}
     {#if notice}<UpdateNotice />{/if}
   {/if}
   <PinPrompt />
+{:else if slow}
+  <WebNotice kind="slow" />
 {/if}
 
 <style>

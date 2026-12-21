@@ -569,6 +569,35 @@ test.describe("first launch on a phone", () => {
   });
 });
 
+// Tutio in the browser runs on any phone and in any window: the layout follows the screen, not
+// the system. An iPhone used to get the desktop bar, with search and settings out of its reach.
+test.describe("on an iPhone's browser", () => {
+  const { defaultBrowserType: _, ...phone } = devices["iPhone 14"];
+  test.use(phone);
+
+  test("every section is one tap away and nothing is wider than the screen", async ({ page }) => {
+    await openHome(page);
+    for (const name of ["Explore", "Search", "Library", "Settings", "Home"]) {
+      const link = page.getByRole("link", { name, exact: true }).last();
+      await expect(link).toBeInViewport({ ratio: 1 });
+      await link.tap();
+      await expect(link).toHaveAttribute("aria-current", "page");
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth), name).toBeLessThanOrEqual(0);
+    }
+  });
+});
+
+test("a window made narrow gets the phone's bar, and the desktop's back when widened", async ({ page }) => {
+  await openHome(page);
+  const phoneBar = page.locator("html.mobile");
+  await expect(phoneBar).toHaveCount(0);
+  await page.setViewportSize({ width: 480, height: 800 });
+  await expect(phoneBar).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Settings", exact: true }).last()).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(phoneBar).toHaveCount(0);
+});
+
 // A profile with a PIN (set on the account's page; the mock's is 1234) asks it when chosen.
 test("a locked profile opens only with its PIN", async ({ page }) => {
   await fixedCinemeta(page);

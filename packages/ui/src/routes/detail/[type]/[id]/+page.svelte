@@ -397,6 +397,8 @@
   const epDate = (v: Video) => (v.released ? formatDate(v.released, { day: "numeric", month: "short", year: "numeric" }) : "");
 </script>
 
+<svelte:head><title>{loc?.name || meta?.name ? `${loc?.name || meta?.name} | Tutio` : "Tutio"}</title></svelte:head>
+
 <!-- Cast and directors open their page when TMDB can be asked (a token in the build and
      "Titles and posters in your language" on, as for trailers: R-DESC-3); plain names otherwise. -->
 {#snippet names(list: string[])}
@@ -1215,7 +1217,7 @@
   }
   :global(html.mobile) .shade {
     background:
-      linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.82) 38%, rgba(13, 16, 25, 0.2) 70%, rgba(8, 10, 16, 0.5) 100%);
+      linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.84) 42%, rgba(13, 16, 25, 0.62) 62%, rgba(13, 16, 25, 0.12) 82%, rgba(8, 10, 16, 0.4) 100%);
   }
   :global(html.mobile) .copy {
     width: 100%;

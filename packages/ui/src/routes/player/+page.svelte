@@ -22,7 +22,9 @@
   import { formatDelay, stepDelay } from "$lib/player/delay";
   import { sendToPlayer } from "$lib/playerSend";
   import { focusIn, menuKey } from "$lib/a11y";
-  import { isAndroid, isMobile } from "$lib/platform";
+  import { isAndroid } from "$lib/platform";
+  import { touchPlayer } from "$lib/layout.svelte";
+  import { webFullscreenVideo, webVideoGoesFull } from "$lib/webPlayer";
   import Icon from "$lib/components/Icon.svelte";
   import EpisodesPanel from "$lib/components/EpisodesPanel.svelte";
   import Seekbar from "$lib/components/Seekbar.svelte";
@@ -39,15 +41,32 @@
   }
 
   const request = playback.request;
+  // mpv can go past the file's own level; a <video> can't.
+  const MAX_VOLUME = inWeb ? 100 : 130;
   // No window outside the app (the browser preview): full screen is the page's own then.
   const win = inTauri ? getCurrentWindow() : null;
   // Android: the player plugin turns the screen landscape and hides the system bars.
   const setFull = async (on: boolean) => {
     if (isAndroid) return api.playerSet("fullscreen", on);
     if (win) return win.setFullscreen(on);
-    if (on) await document.documentElement.requestFullscreen();
-    else if (document.fullscreenElement) await document.exitFullscreen();
+    // An iPhone gives full screen to a video only, never to a page.
+    if (!document.fullscreenEnabled) return on ? webFullscreenVideo() : undefined;
+    if (on) {
+      await document.documentElement.requestFullscreen();
+      // A phone turns sideways for the film, where the browser lets a page ask.
+      if (touchPlayer) await (screen.orientation as LockableOrientation).lock?.("landscape").catch(() => {});
+    } else if (document.fullscreenElement) await document.exitFullscreen();
   };
+  type LockableOrientation = ScreenOrientation & { lock?: (to: string) => Promise<void> };
+  // The Android app is always full screen; a page only where the browser has a way to it.
+  const canGoFull = !isAndroid && (!!win || document.fullscreenEnabled || webVideoGoesFull());
+  // Esc and the phone's back gesture leave full screen without the button: the icon follows.
+  $effect(() => {
+    if (win || isAndroid) return;
+    const follow = () => (fullscreen = !!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", follow);
+    return () => document.removeEventListener("fullscreenchange", follow);
+  });
   const isFull = () => (isAndroid ? Promise.resolve(fullscreen) : win ? win.isFullscreen() : Promise.resolve(!!document.fullscreenElement));
 
   let status = $state<"opening" | "buffering" | "playing" | "error">("opening");
@@ -105,7 +124,7 @@
       swallowClick = false;
       return;
     }
-    if (!isMobile && status !== "error") togglePause();
+    if (!touchPlayer && status !== "error") togglePause();
   }
   // The player engine keeps its speed between files, so every title sets it: 1×, or the
   // previous episode's speed when "next episode" carried it over. Only this page changes it,
@@ -117,7 +136,8 @@
   // Android has no audio delay (Media3 keeps time by the audio), so it isn't offered there.
   let subDelay = $state(0);
   let audioDelay = $state(0);
-  const audioDelayOffered = !isAndroid;
+  // Nor does a browser: a <video> plays its sound as it comes.
+  const audioDelayOffered = !isAndroid && !inWeb;
   // Android: the film in a small window over other apps (PlayerPlugin.kt). Nothing of the page
   // shows there (the app hides the WebView); its menus close and its controls rest.
   let pip = $state(engine.pip);
@@ -382,7 +402,7 @@
   // On phones the bar (seek row + big buttons) takes a larger share of the screen.
   $effect(() => {
     const up = showUi && !pip;
-    if (inTauri) api.playerSet("sub-margin-y", up ? (isMobile ? 210 : 120) : 22).catch(() => {});
+    if (inTauri) api.playerSet("sub-margin-y", up ? (touchPlayer ? 210 : 120) : 22).catch(() => {});
   });
 
   function poke() {
@@ -821,7 +841,7 @@
   }
 
   function changeVolume(delta: number) {
-    const v = Math.min(130, Math.max(0, volume + delta));
+    const v = Math.min(MAX_VOLUME, Math.max(0, volume + delta));
     // Ahead of the player's own report, so quick steps add up instead of repeating one value;
     // a step that didn't land is taken back (unless a newer one moved it on).
     const before = volume;
@@ -917,6 +937,8 @@
     if (!drag) return;
     const dy = drag.y - e.clientY;
     if (!drag.moved && (Math.abs(dy) < 14 || Math.abs(e.clientX - drag.x) > Math.abs(dy))) return;
+    // A page can't change the screen's brightness: that half does nothing there.
+    if (drag.left && inWeb) return;
     drag.moved = true;
     const delta = dy / (innerHeight * 0.6);
     if (drag.left) {
@@ -1129,6 +1151,8 @@
   });
 </script>
 
+<svelte:head><title>{request?.meta.name ? `${request.meta.name} | Tutio` : "Tutio"}</title></svelte:head>
+
 <!-- Sync at the foot of a column of the audio and subtitles panel: −, the delay, +, and back to
      0. Each tap leaves the panel open (several are usually needed). -->
 {#snippet delayStepper(kind: "sub" | "audio", value: number)}
@@ -1153,24 +1177,24 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="player"
-  class:mobile={isMobile}
+  class:mobile={touchPlayer}
   class:pip
   class:hide-cursor={!showUi}
-  onmousemove={isMobile ? undefined : poke}
-  ondblclick={isMobile ? undefined : onDoubleClick}
-  onwheel={isMobile ? undefined : onWheel}
+  onmousemove={touchPlayer ? undefined : poke}
+  ondblclick={touchPlayer ? undefined : onDoubleClick}
+  onwheel={touchPlayer ? undefined : onWheel}
 >
   <!-- Until the first picture, the title's artwork stands in for the video (never over it). -->
   {#if !videoVisible && request?.meta.background}
     <div class="backdrop" style:background-image="url({JSON.stringify(request.meta.background)})" aria-hidden="true"></div>
   {/if}
-  {#if isMobile}
+  {#if touchPlayer}
     <!-- Gesture surface under the controls: taps, double taps and vertical drags. -->
     <div class="gestures" onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (drag = null)}></div>
   {/if}
   {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={20} /><span>{hint.text}</span></div>{/if}
   <div class="ui" class:visible={showUi || status !== "playing" || upNext}>
-    {#if !fullscreen && !isMobile}<TitleBar bare />{/if}
+    {#if !fullscreen && !touchPlayer}<TitleBar bare />{/if}
 
     <div class="top">
       <button class="ctl" onclick={exit} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
@@ -1223,7 +1247,7 @@
         </div>
       {:else if status === "buffering"}
         <span class="spinner" role="status" aria-label={message}></span>
-      {:else if isMobile && controls && !menu}
+      {:else if touchPlayer && controls && !menu}
         <!-- Phone: the main controls sit in the middle, under the thumb. -->
         <div class="transport">
           <button class="ctl big" onclick={() => seek(-step)} aria-label={t("player.rewindN", { n: step })}><Icon name="rewind" size={26} /></button>
@@ -1258,7 +1282,7 @@
       <div class="bottom">
         <Seekbar {time} {duration} {buffered} onseek={(s) => command("seek", s, "absolute")} />
         <div class="bar">
-          {#if !isMobile}
+          {#if !touchPlayer}
             <button class="ctl play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")} data-tip={paused ? t("player.play") : t("player.pause")}>
               <Icon name={paused ? "play" : "pause"} size={26} fill />
             </button>
@@ -1276,9 +1300,9 @@
               <input
                 type="range"
                 min="0"
-                max="130"
+                max={MAX_VOLUME}
                 value={volume}
-                style:--fill="{(Math.min(volume, 130) / 130) * 100}%"
+                style:--fill="{(Math.min(volume, MAX_VOLUME) / MAX_VOLUME) * 100}%"
                 oninput={setVolume}
                 aria-label={t("player.volume")}
                 aria-valuetext="{volume}%"
@@ -1313,6 +1337,8 @@
             </button>
             {#if menu === "tracks"}
               <div class="menu tracks" role="menu" aria-label={t("player.audioSubs")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>
+                <!-- A browser never says which audio a file has: no column that could only say "none". -->
+                {#if !inWeb || audioTracks.length}
                 <div class="col" role="group" aria-labelledby="menu-audio">
                   <p class="col-head" id="menu-audio" role="none">{t("player.audio")}</p>
                   {#each audioTracks as tr (tr.id)}
@@ -1326,6 +1352,7 @@
                     {@render delayStepper("audio", audioDelay)}
                   {/if}
                 </div>
+                {/if}
                 <div class="col" role="group" aria-labelledby="menu-subs">
                   <p class="col-head" id="menu-subs" role="none">{t("player.subtitles")}</p>
                   <button role="menuitemradio" aria-checked={!subsOn} onclick={() => selectTrack("sid", "no")}>
@@ -1358,10 +1385,10 @@
             {/if}
           </div>
           <button class="ctl" onclick={otherSource} aria-label={t("player.otherSource")} data-tip={t("player.otherSource")}><Icon name="sources" /></button>
-          {#if isAndroid && pipAvailable}
+          {#if (isAndroid || inWeb) && pipAvailable}
             <button class="ctl" onclick={enterPip} aria-label={t("player.pip")} data-tip={t("player.pip")}><Icon name="pip" /></button>
           {/if}
-          {#if !isMobile}
+          {#if canGoFull}
             <button
               class="ctl tip-end"
               onclick={toggleFullscreen}
@@ -1830,6 +1857,11 @@
     font-size: 12.5px;
     color: var(--slate-2);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .source span {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }

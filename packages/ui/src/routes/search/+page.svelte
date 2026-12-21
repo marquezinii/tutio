@@ -110,6 +110,8 @@
   }
 </script>
 
+<svelte:head><title>{t("nav.search")} | Tutio</title></svelte:head>
+
 <div class="page">
   <div class="box" class:busy>
     <Icon name="search" size={22} />

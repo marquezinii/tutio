@@ -4,7 +4,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri, inWeb } from "$lib/api";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "$lib/playerPrefs.svelte";
-  import { rowKey } from "$lib/catalogs";
+  import { catalogName, rowKey } from "$lib/catalogs";
   import { loadHiddenRows, toggleHomeRow } from "$lib/homePrefs";
   import Avatar from "$lib/components/Avatar.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -19,9 +19,10 @@
   import { mayDeleteProfile, mayEditProfile } from "$lib/household";
   import { page } from "$app/state";
   import { afterNavigate, goto } from "$app/navigation";
-  import { isAndroid, isMobile } from "$lib/platform";
+  import { isAndroid } from "$lib/platform";
+  import { layout, touchPlayer } from "$lib/layout.svelte";
   import { applyNow, checkNow, refreshUpdates, updates } from "$lib/updater.svelte";
-  import { saveUi, ui, type PosterSize, type UiPrefs } from "$lib/ui.svelte";
+  import { calm, saveUi, ui, type PosterSize, type UiPrefs } from "$lib/ui.svelte";
   import { canLocalize } from "$lib/localize.svelte";
   import { feedbackMailto, osLabel } from "$lib/feedback";
   import { LANG_CHOICES, isKnownLang, langValue, withFallback } from "$lib/langChoices";
@@ -30,7 +31,7 @@
   import type { MessageKey } from "$lib/i18n/en";
 
   // mpv amplifies up to 130 %; Android's player stops at 100 %.
-  const MAX_VOLUME = isAndroid ? 100 : 130;
+  const MAX_VOLUME = isAndroid || inWeb ? 100 : 130;
 
   let version = $state("");
   // Only the version, the platform and the system's name: nothing about the person.
@@ -70,7 +71,7 @@
     ...(inWeb ? [] : [["atualizacoes", "settings.updates"] as [string, MessageKey]]),
     ...(kids ? [] : [["dados", "settings.data"] as [string, MessageKey]]),
     // Keyboard shortcuts only mean something where there is a keyboard.
-    ...(isAndroid ? [] : [["atalhos", "settings.shortcuts"] as [string, MessageKey]]),
+    ...(isAndroid || touchPlayer ? [] : [["atalhos", "settings.shortcuts"] as [string, MessageKey]]),
     ["sobre", "settings.aboutTitle"],
   ]);
 
@@ -354,8 +355,18 @@
     }
   }
 
+  // Narrow screens show the sections as one line: the one being read stays in sight.
+  let side = $state<HTMLElement>();
+  $effect(() => {
+    const on = side?.querySelector<HTMLElement>(`a[href="#${activeSection}"]`);
+    if (!side || !on || side.scrollWidth <= side.clientWidth) return;
+    side.scrollTo({ left: on.offsetLeft - side.clientWidth / 2 + on.offsetWidth / 2, behavior: calm() ? "auto" : "smooth" });
+  });
+
   const editingProfile = $derived(editing ? session.profiles.find((x) => x.id === editing) : undefined);
 </script>
+
+<svelte:head><title>{t("settings.title")} | Tutio</title></svelte:head>
 
 <!-- A look-and-feel switch with its name and what it does: the Home rows, titles in your language. -->
 {#snippet lookSwitch(k: Switch, label: MessageKey, hint: MessageKey)}
@@ -370,14 +381,14 @@
   <h1 class="page-title">{t("settings.title")}</h1>
 
   <div class="layout">
-  <nav class="side" aria-label={t("settings.title")}>
+  <nav class="side" aria-label={t("settings.title")} bind:this={side}>
     {#each SECTIONS as [id, label] (id)}
       <a href={`#${id}`} class:active={activeSection === id} aria-current={activeSection === id ? "true" : undefined}>{t(label)}</a>
     {/each}
   </nav>
 
   <div class="sections">
-  {#if isMobile && !kids}
+  {#if layout.mobile && !kids}
     <!-- Phones have no top bar link to Add-ons: it starts here. -->
     <section id="complementos">
       <header>
@@ -480,12 +491,15 @@
         <option value="best">{t("settings.qualityBest")}</option>
         <option value="hd">{t("settings.qualityHd")}</option>
       </select>
+      <!-- A browser reaches no torrent, so there is nothing to choose there. -->
+      {#if !inWeb}
       <label for="torrents">{t("settings.torrents")}</label>
       <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)}>
         <option value="allow">{t("settings.torrentsAllow")}</option>
         <option value="avoid">{t("settings.torrentsAvoid")}</option>
         <option value="never">{t("settings.torrentsNever")}</option>
       </select>
+      {/if}
       <label for="maxsize">{t("settings.maxSize")}</label>
       <select id="maxsize" class="field select" value={String(prefs.maxSizeGb ?? 0)} onchange={(e) => setPref("maxSizeGb", Number(e.currentTarget.value))}>
         <option value="0">{t("settings.noLimit")}</option>
@@ -543,8 +557,9 @@
       {/if}
 
       <!-- Android always plays full screen, its player has no volume normaliser, chooses the
-           decoder itself and can't go past 100 %: those options would do nothing there. -->
-      {#if !isAndroid}
+           decoder itself and can't go past 100 %: those options would do nothing there. The
+           same goes for a browser's <video>, whose full screen also needs a click. -->
+      {#if !isAndroid && !inWeb}
         <span class="grid-label">{t("settings.startFullscreen")}</span>
         <label class="switch">
           <input type="checkbox" checked={prefs.startFullscreen ?? false} onchange={(e) => setPref("startFullscreen", e.currentTarget.checked)} aria-label={t("settings.startFullscreen")} />
@@ -564,7 +579,7 @@
         <span>{Math.min(prefs.volume ?? 100, MAX_VOLUME)}%</span>
       </div>
 
-      {#if !isAndroid}
+      {#if !isAndroid && !inWeb}
         <span class="grid-label">{t("settings.normalize")}</span>
         <label class="switch">
           <input type="checkbox" checked={prefs.normalize ?? false} onchange={(e) => setPref("normalize", e.currentTarget.checked)} aria-label={t("settings.normalize")} />
@@ -632,11 +647,13 @@
         <option value="box">{t("settings.subStyleBox")}</option>
       </select>
 
+      {#if !inWeb}
       <label for="spos">{t("settings.subPos")}</label>
       <div class="range">
         <input id="spos" type="range" min="70" max="100" step="1" bind:value={prefs.subPos} onchange={savePrefs} />
         <span>{(prefs.subPos ?? 100) >= 100 ? t("settings.subPosBottom") : `${100 - (prefs.subPos ?? 100)}`}</span>
       </div>
+      {/if}
 
       <span class="grid-label">{t("settings.subBold")}</span>
       <label class="switch">
@@ -692,7 +709,7 @@
             <label class="switch">
               <input type="checkbox" checked={!hidden.includes(rowKey(c))} onchange={(e) => toggleCatalog(c, e)} />
               <span class="track" aria-hidden="true"></span>
-              <span class="row-name">{c.name}<small>{typeLabel(c.type)}, {c.addonName}</small></span>
+              <span class="row-name">{catalogName(c)}<small>{typeLabel(c.type)}, {c.addonName}</small></span>
             </label>
           </li>
         {/each}
@@ -785,7 +802,7 @@
   </section>
   {/if}
 
-  {#if !isAndroid}
+  {#if !isAndroid && !touchPlayer}
   <section id="atalhos">
     <header><h2>{t("settings.shortcuts")}</h2></header>
     <dl>
@@ -878,8 +895,34 @@
     .layout {
       grid-template-columns: 1fr;
     }
+    /* No room for a column: the sections become one line that stays under the top bar. */
     .side {
-      display: none;
+      z-index: 5;
+      top: var(--topbar-h);
+      flex-direction: row;
+      gap: 4px;
+      min-width: 0;
+      margin: 0 calc(-1 * var(--gutter));
+      padding: 8px var(--gutter);
+      overflow-x: auto;
+      scrollbar-width: none;
+      background: var(--ink);
+      transition: top var(--t-med) var(--ease-out);
+    }
+    .side a {
+      flex: 0 0 auto;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .layout {
+      gap: 12px;
+    }
+    .settings section,
+    .anchor {
+      scroll-margin-top: calc(var(--topbar-h) + 68px);
+    }
+    :global(html.bar-hidden) .side {
+      top: var(--safe-top);
     }
   }
   .sub-preview {
@@ -1059,7 +1102,7 @@
     margin: 0 0 14px;
     padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
     gap: 8px;
   }
   .profiles li {

@@ -119,23 +119,9 @@
   }
 </script>
 
+<svelte:head><title>{t("library.title")} | Tutio</title></svelte:head>
+
 <div class="page">
-  <!-- The library first, then the profile's own lists, and a new one. -->
-  <div class="sources" role="group" aria-label={t("lists.chooser")}>
-    <button aria-pressed={source === null} class:active={source === null} onclick={() => pick(null)}>{t("library.title")}</button>
-    {#each lists as l (l.uid)}
-      <button aria-pressed={source === l.uid} class:active={source === l.uid} onclick={() => pick(l.uid)}>{l.name}</button>
-    {/each}
-    <button class="new" onclick={() => ((naming = "new"), (draft = ""))}><Icon name="plus" size={16} />{t("lists.new")}</button>
-  </div>
-  {#if naming}
-    <form class="naming" onsubmit={saveName}>
-      <!-- svelte-ignore a11y_autofocus -->
-      <input class="field" bind:value={draft} maxlength="40" placeholder={t("lists.namePlaceholder")} aria-label={t("lists.namePlaceholder")} autofocus />
-      <button class="btn primary small" type="submit" disabled={!draft.trim()}>{naming === "new" ? t("lists.create") : t("common.save")}</button>
-      <button class="btn small" type="button" onclick={() => (naming = null)}>{t("common.cancel")}</button>
-    </form>
-  {/if}
   <div class="head">
     <h1 class="page-title">{current ? current.name : t("library.title")}</h1>
     {#if current}
@@ -150,7 +136,27 @@
            five destinations. -->
       <a class="btn small" href="/library/calendar"><Icon name="calendar" size={16} />{t("calendar.title")}</a>
     {/if}
-    {#if items && items.length}
+  </div>
+  <!-- The library first, then the profile's own lists, and a new one. -->
+  <div class="sources" role="group" aria-label={t("lists.chooser")}>
+    {#if lists.length}
+      <button aria-pressed={source === null} class:active={source === null} onclick={() => pick(null)}>{t("library.title")}</button>
+    {/if}
+    {#each lists as l (l.uid)}
+      <button aria-pressed={source === l.uid} class:active={source === l.uid} onclick={() => pick(l.uid)}>{l.name}</button>
+    {/each}
+    <button class="new" onclick={() => ((naming = "new"), (draft = ""))}><Icon name="plus" size={16} />{t("lists.new")}</button>
+  </div>
+  {#if naming}
+    <form class="naming" onsubmit={saveName}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="field" bind:value={draft} maxlength="40" placeholder={t("lists.namePlaceholder")} aria-label={t("lists.namePlaceholder")} autofocus />
+      <button class="btn primary small" type="submit" disabled={!draft.trim()}>{naming === "new" ? t("lists.create") : t("common.save")}</button>
+      <button class="btn small" type="button" onclick={() => (naming = null)}>{t("common.cancel")}</button>
+    </form>
+  {/if}
+  {#if items && items.length}
+  <div class="bar">
       {#if kinds.length > 1}
         <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
         <div class="filters" role="group" aria-label={t("library.filter")}>
@@ -182,22 +188,26 @@
           </select>
         </label>
       </div>
-    {/if}
   </div>
+  {/if}
 
-  {#if items && items.length === 0 && current}
+  {#if items === null}
+    <div class="poster-grid" aria-hidden="true">
+      {#each Array(12) as _, i (i)}<div class="ph skeleton"></div>{/each}
+    </div>
+  {:else if items.length === 0 && current}
     <div class="empty">
       <h2>{t("lists.emptyTitle")}</h2>
       <p class="muted">{t("lists.emptyText")}</p>
-      <a class="btn primary" href="/">{t("library.explore")}</a>
+      <a class="btn primary" href="/discover">{t("library.explore")}</a>
     </div>
-  {:else if items && items.length === 0}
+  {:else if items.length === 0}
     <div class="empty">
       <h2>{t("library.emptyTitle")}</h2>
       <p class="muted">{t("library.emptyText")}</p>
-      <a class="btn primary" href="/">{t("library.explore")}</a>
+      <a class="btn primary" href="/discover">{t("library.explore")}</a>
     </div>
-  {:else if items}
+  {:else}
     {#if shown.length}
       <div class="poster-grid">
         {#each shown as it (it.metaId)}
@@ -219,8 +229,8 @@
   .sources {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 16px;
+    gap: 8px;
+    margin-bottom: 18px;
   }
   .sources button {
     display: inline-flex;
@@ -256,6 +266,13 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 14px 24px;
+    margin-bottom: 18px;
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 24px;
     margin-bottom: 24px;
   }
   .head .page-title {
@@ -333,6 +350,10 @@
   :global(html.mobile) .find input {
     width: 100%;
     min-width: 0;
+  }
+  .ph {
+    aspect-ratio: 2 / 3;
+    border-radius: var(--radius-m);
   }
   .empty {
     display: flex;

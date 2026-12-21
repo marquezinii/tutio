@@ -3,6 +3,8 @@
   import ImportPanel from "$lib/components/ImportPanel.svelte";
 </script>
 
+<svelte:head><title>{t("import.title")} | Tutio</title></svelte:head>
+
 <div class="page imp">
   <h1 class="page-title">{t("import.title")}</h1>
   <p class="lead muted">{t("import.lead")}</p>

@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
   import { inTauri, inWeb } from "$lib/api";
-  import { isMobile } from "$lib/platform";
+  import { layout } from "$lib/layout.svelte";
   import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "$lib/session.svelte";
   import { menuKey } from "$lib/a11y";
   import Avatar from "./Avatar.svelte";
@@ -65,8 +65,8 @@
 </script>
 
 <!-- Bare, it stays usable under Welcome and "who's watching?": the window has no other frame. -->
-<header class="bar" class:solid class:bare class:mobile={isMobile} data-tauri-drag-region data-modal-keep={bare || undefined}>
-  {#if !bare && isMobile}
+<header class="bar" class:solid class:bare class:mobile={layout.mobile} data-tauri-drag-region data-modal-keep={bare || undefined}>
+  {#if !bare && layout.mobile}
     <!-- Phone: brand, search and profile; the sections live in the bottom bar. -->
     <a class="brand" href="/" aria-label={t("nav.homeLink")}>
       <img src="/brand/mark-dark-bg.png" alt="" width="26" height="26" />
@@ -145,7 +145,7 @@
   {:else}
     <div class="spacer" data-tauri-drag-region></div>
   {/if}
-  {#if isMobile && me && !bare}
+  {#if layout.mobile && me && !bare}
     <!-- Phones: the avatar switches profile ("who's watching?"); with one profile it opens settings. -->
     <a
       class="me"
@@ -162,7 +162,7 @@
     </a>
   {/if}
   <!-- A browser tab has its own: no window to minimise or close. -->
-  {#if !isMobile && !inWeb}
+  {#if !layout.mobile && !inWeb}
   <div class="controls">
     <button aria-label={t("win.minimize")} onclick={() => win?.minimize()}><Icon name="minimize" size={16} /></button>
     <button aria-label={t("win.maximize")} onclick={() => win?.toggleMaximize()}><Icon name="maximize" size={13} /></button>
@@ -170,7 +170,7 @@
   </div>
   {/if}
 </header>
-{#if isMobile && !bare}
+{#if layout.mobile && !bare}
   <!-- While the bar is tucked away, the phone's status bar keeps a backing so scrolled content
        doesn't run under its clock and icons. -->
   <div class="statusfill" aria-hidden="true"></div>
@@ -187,7 +187,7 @@
     gap: 8px;
     padding-left: var(--gutter);
     /* A soft scrim keeps the bar legible over bright artwork without a hard edge. */
-    background: linear-gradient(rgba(8, 10, 16, 0.7), rgba(8, 10, 16, 0));
+    background: linear-gradient(rgba(8, 10, 16, 0.86), rgba(8, 10, 16, 0.62) 55%, rgba(8, 10, 16, 0));
     transition: background var(--t-med) var(--ease-out);
   }
   .bar::before {

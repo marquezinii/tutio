@@ -359,6 +359,17 @@ export async function webSet(name: string, value: string) {
   }
 }
 
+/** iOS's own full screen for a video, the only one an iPhone's browsers have. */
+type IosVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+
+export const webVideoGoesFull = () =>
+  typeof HTMLVideoElement !== "undefined" && "webkitEnterFullscreen" in HTMLVideoElement.prototype;
+
+/** Hands the film to the system's full-screen player (an iPhone), which has its own controls. */
+export function webFullscreenVideo() {
+  (video as IosVideo | null)?.webkitEnterFullscreen?.();
+}
+
 /** Stops whatever plays (leaving the player, or before the next source). */
 export function webStop() {
   generation++;

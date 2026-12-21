@@ -39,11 +39,14 @@
   const seriesName = (e: CalendarEpisode) => localized({ type: e.metaType, id: e.metaId })?.name ?? e.name;
 </script>
 
+<svelte:head><title>{t("calendar.title")} | Tutio</title></svelte:head>
+
 {#snippet section(id: string, title: string, groups: DayGroup[])}
   {#if groups.length}
     <section aria-labelledby={id}>
       <h2 {id}>{title}</h2>
       {#each groups as g (g.key)}
+        <div class="day">
         <h3 class:today={g.key === today}><time datetime={g.key}>{dayName(g.key)}</time></h3>
         <ul>
           {#each g.episodes as e (e.videoId)}
@@ -61,6 +64,7 @@
             </li>
           {/each}
         </ul>
+        </div>
       {/each}
     </section>
   {/if}
@@ -124,9 +128,32 @@
     margin: 22px 0 10px;
     font-size: 14px;
     font-weight: 650;
-    letter-spacing: 0.02em;
     color: var(--slate-2);
-    text-transform: capitalize;
+  }
+  h3 time {
+    display: inline-block;
+  }
+  h3 time::first-letter {
+    text-transform: uppercase;
+  }
+  .day {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 0 24px;
+    padding: 16px 0;
+    border-top: 1px solid var(--line);
+  }
+  .day h3 {
+    margin: 8px 0 0;
+  }
+  @media (max-width: 860px) {
+    .day {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+    }
+    .day h3 {
+      margin: 0;
+    }
   }
   h3.today {
     color: var(--snow);

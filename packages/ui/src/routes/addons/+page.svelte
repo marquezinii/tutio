@@ -3,6 +3,7 @@
   import { api } from "$lib/api";
   import { CINEMETA } from "$lib/catalogs";
   import Icon from "$lib/components/Icon.svelte";
+  import { typeLabel } from "$lib/playback.svelte";
   import type { Addon, AddonsAccess } from "$lib/types";
   import type { MessageKey } from "$lib/i18n/en";
 
@@ -112,6 +113,8 @@
   }
 </script>
 
+<svelte:head><title>{t("addons.title")} | Tutio</title></svelte:head>
+
 <div class="page addons">
   <h1 class="page-title">{t("addons.title")}</h1>
   <p class="muted lead">
@@ -122,10 +125,26 @@
     <p class="locked"><Icon name="check" size={16} />{t("addons.lockedBy", { main: access.mainName })}</p>
   {:else}
   <form onsubmit={install}>
-    <input class="field" placeholder="https://example.com/manifest.json" bind:value={url} disabled={busy} />
-    <button class="btn primary" disabled={busy}>
-      <Icon name="plus" size={18} />{busy ? t("addons.installing") : t("addons.install")}
-    </button>
+    <label for="addon-url">{t("addons.urlLabel")}</label>
+    <small id="addon-url-hint" class="muted">{t("addons.urlHint")}</small>
+    <div class="line">
+      <input
+        id="addon-url"
+        class="field"
+        type="text"
+        inputmode="url"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false"
+        placeholder="https://example.com/manifest.json"
+        aria-describedby="addon-url-hint"
+        bind:value={url}
+        disabled={busy}
+      />
+      <button class="btn primary" disabled={busy || !url.trim()}>
+        <Icon name="plus" size={18} />{busy ? t("addons.installing") : t("addons.install")}
+      </button>
+    </div>
   </form>
   {/if}
   {#if error}<p class="err" role="alert">{errorText(error)}</p>{/if}
@@ -140,6 +159,10 @@
     </p>
   {/if}
 
+  {#if addons.length}
+    <h2 class="yours">{t("addons.yours")}</h2>
+    {#if editable && addons.length > 1}<p class="muted order-hint">{t("addons.orderHint")}</p>{/if}
+  {/if}
   <ul>
     {#each addons as a, i (a.transportUrl)}
       <li class:off={!a.enabled}>
@@ -164,7 +187,7 @@
           <div class="name">{a.manifest.name} <span class="muted">v{a.manifest.version}</span></div>
           {#if a.manifest.description}<div class="muted desc">{a.manifest.description}</div>{/if}
           <div class="tags">
-            {#each a.manifest.types as ty, i (`${ty}:${i}`)}<span>{ty}</span>{/each}
+            {#each a.manifest.types as ty, i (`${ty}:${i}`)}<span>{typeLabel(ty)}</span>{/each}
             {#if a.manifest.behaviorHints.p2p}<span>p2p</span>{/if}
           </div>
         </div>
@@ -273,11 +296,34 @@
     max-width: 640px;
   }
   form {
+    display: grid;
+    gap: 8px;
+  }
+  form label {
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--slate-2);
+  }
+  form small {
+    margin-top: -6px;
+    font-size: 13.5px;
+  }
+  .line {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
   }
+  .yours {
+    margin-top: 36px;
+    font-size: 20px;
+  }
+  .order-hint {
+    margin: 4px 0 0;
+    font-size: 14px;
+  }
   form .field {
-    flex: 1;
+    flex: 1 1 260px;
+    min-width: 0;
   }
   form .btn {
     height: 46px;
@@ -288,7 +334,7 @@
   ul {
     list-style: none;
     padding: 0;
-    margin: 28px 0 0;
+    margin: 14px 0 0;
     display: grid;
     gap: 10px;
   }
@@ -300,9 +346,29 @@
     border-radius: var(--radius-l);
     background: var(--ink-2);
   }
-  /* Phones: the gear alone, the row is narrow. */
-  :global(html.mobile) .cfg {
-    display: none;
+  /* Phones: what the add-on is on one line, what you can do with it on the next. */
+  :global(html.mobile) li {
+    flex-wrap: wrap;
+    gap: 12px 8px;
+    padding: 14px;
+  }
+  :global(html.mobile) .logo {
+    order: -2;
+    width: 44px;
+    height: 44px;
+  }
+  :global(html.mobile) .info {
+    order: -1;
+    flex-basis: calc(100% - 60px);
+    margin-left: 4px;
+  }
+  :global(html.mobile) .order {
+    flex-direction: row;
+    margin-right: auto;
+  }
+  :global(html.mobile) .mini {
+    width: 44px;
+    height: 40px;
   }
   .logo {
     width: 52px;
@@ -317,7 +383,7 @@
   .logo img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
   }
   .info {
     flex: 1;
@@ -332,6 +398,7 @@
   }
   .tags {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin-top: 8px;
   }

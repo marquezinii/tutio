@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
-  import { api, inWeb, listen } from "$lib/api";
+  import { api, listen } from "$lib/api";
   import { rowKey } from "$lib/catalogs";
   import { pickFeatured } from "$lib/featured";
   import { buildRows } from "$lib/homeRows";
@@ -16,7 +16,7 @@
   import { refreshNewEpisodes } from "$lib/newEpisodes.svelte";
   import PosterCard from "$lib/components/PosterCard.svelte";
   import Shelf from "$lib/components/Shelf.svelte";
-  import { isMobile } from "$lib/platform";
+  import { layout } from "$lib/layout.svelte";
   import { nothingPlays } from "$lib/sources";
   import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "$lib/types";
   import { ui } from "$lib/ui.svelte";
@@ -71,8 +71,7 @@
     if (mine !== loadSeq) return;
     kidsBlocked = isKids() ? await api.kidsStatus().then((s) => s.blocked, () => null) : null;
     if (mine !== loadSeq) return;
-    // In a browser nothing plays anyway (the player says so): no nudge to bring add-ons for it.
-    noSources = !inWeb && installed !== null && nothingPlays(installed);
+    noSources = installed !== null && nothingPlays(installed);
     boardFailed = all === null;
     if (all === null) return;
     const hidden = new Set(home.hidden ?? []);
@@ -154,6 +153,8 @@
   });
 </script>
 
+<svelte:head><title>Tutio</title></svelte:head>
+
 <svelte:window bind:scrollY={pageY} />
 
 {#if boardFailed && catalogs === null}
@@ -174,7 +175,7 @@
     {/if}
   </div>
 {:else}
-  {#if isMobile}
+  {#if layout.mobile}
     <!-- Phone: quick ways into the catalog right under the top bar, as the streaming apps do. -->
     <nav class="chips" class:solid={pageY > 24} aria-label={t("home.browse")}>
       <a class="chip" href="/discover?type=movie">{t("type.movie")}</a>

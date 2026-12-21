@@ -6,7 +6,7 @@
   import { LibraryButton } from "$lib/libraryButton.svelte";
   import type { MetaPreview } from "$lib/types";
   import { calm, ui } from "$lib/ui.svelte";
-  import { isMobile } from "$lib/platform";
+  import { layout } from "$lib/layout.svelte";
   import { HOLD_MS, localized, request } from "$lib/localize.svelte";
   import Icon from "./Icon.svelte";
 
@@ -118,7 +118,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <section
     class="hero"
-    class:mobile={isMobile}
+    class:mobile={layout.mobile}
     onpointerdown={swipeStart}
     onpointerup={swipeEnd}
     onpointercancel={() => (swipe = null)}
@@ -129,7 +129,7 @@
     onfocusin={(e) => pause.focusIn((e.target as Element).matches(":focus-visible"))}
     onfocusout={(e) => pause.focusOut(!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null))}
   >
-    {#if isMobile && current.background}
+    {#if layout.mobile && current.background}
       <!-- The artwork's colours, blurred, glow behind the card (static: drawn once per slide). -->
       <img class="ambient" src={current.background} alt="" aria-hidden="true" decoding="async" />
     {/if}
@@ -195,13 +195,15 @@
             aria-current={i === index}
             onclick={() => go(i)}
           >
-            {#if i === index && rotate}
-              <span
-                class="fill"
-                style:animation-duration={`${SLIDE_MS}ms`}
-                onanimationend={() => go(index + 1)}
-              ></span>
-            {/if}
+            <span class="dot" class:still={i === index && !rotate}>
+              {#if i === index && rotate}
+                <span
+                  class="fill"
+                  style:animation-duration={`${SLIDE_MS}ms`}
+                  onanimationend={() => go(index + 1)}
+                ></span>
+              {/if}
+            </span>
           </button>
         {/each}
       </div>
@@ -322,26 +324,38 @@
   .dots {
     position: absolute;
     right: var(--gutter);
-    bottom: clamp(70px, 12vh, 126px);
+    bottom: clamp(58px, calc(12vh - 12px), 114px);
     display: flex;
-    gap: 8px;
   }
+  /* An 8px mark in a target a finger can hit: the button is the room around it. */
   .dots button {
+    display: grid;
+    place-items: center;
+    height: 32px;
+    min-width: 24px;
+    padding: 0 4px;
+  }
+  .dot {
     position: relative;
+    display: block;
     width: 8px;
     height: 8px;
     border-radius: 999px;
-    background: rgba(245, 245, 245, 0.35);
+    background: rgba(245, 245, 245, 0.4);
     overflow: hidden;
     transition:
       width var(--t-med) var(--ease-out),
       background var(--t-fast);
   }
-  .dots button:hover {
-    background: rgba(245, 245, 245, 0.6);
+  .dots button:hover .dot {
+    background: rgba(245, 245, 245, 0.7);
   }
-  .dots button.active {
+  .dots button.active .dot {
     width: 34px;
+  }
+  /* Not turning by itself: the current one is simply full. */
+  .dot.still {
+    background: var(--snow);
   }
   .fill {
     position: absolute;
@@ -362,7 +376,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .dots button.active {
+    .dots button.active .dot {
       background: var(--snow);
     }
   }
@@ -474,7 +488,6 @@
   :global(html.mobile) .dots {
     position: static;
     justify-content: center;
-    margin-top: 14px;
-    gap: 6px;
+    margin-top: 4px;
   }
 </style>

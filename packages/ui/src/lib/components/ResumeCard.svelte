@@ -235,8 +235,22 @@
   }
   :global(html.mobile) .meta {
     left: 10px;
-    right: 10px;
+    right: 54px;
     bottom: 15px;
+  }
+  /* The small card has no room in the middle: the sign sits beside the name, never over it. */
+  :global(html.mobile) .play {
+    top: auto;
+    left: auto;
+    right: 10px;
+    bottom: 16px;
+    width: 34px;
+    height: 34px;
+    margin: 0;
+  }
+  :global(html.mobile) .play :global(svg) {
+    width: 17px;
+    height: 17px;
   }
   :global(html.mobile) .bar {
     left: 10px;
