@@ -99,4 +99,8 @@ test("the_hooks_and_the_app_agree_on_the_note_and_the_switch", () => {
   const note = `\${FileExists} "$LOCALAPPDATA\\\${BUNDLEID}\\updates\\${constant("REOPEN_FILE")}"`;
   assert.equal(hooks.split(note).length - 1, 2);
   assert.equal(constant("AFTER_UPDATE"), "--after-update");
+  // The Tutio the installer opens by itself ("Restart and update", an install as Tutio opens)
+  // hears it too: the updater's last arguments go on to the app.
+  const updater = readFileSync(new URL("../apps/desktop/src-tauri/src/updater.rs", import.meta.url), "utf8");
+  assert.match(updater, /\.installer_arg\(installs::AFTER_UPDATE\)/);
 });

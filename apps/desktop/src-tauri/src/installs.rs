@@ -25,8 +25,9 @@ pub const WAITING_FILE: &str = "waiting.json";
 /// Named in `installer/hooks.nsh` too.
 pub const REOPEN_FILE: &str = "reopen";
 
-/// What the installer's hooks start Tutio with: the installer is ending, so this copy opens
-/// whatever its notes say. Named in `installer/hooks.nsh` too.
+/// What the installer starts Tutio with, by itself or from its hooks: it is ending, so this copy
+/// opens whatever its notes say (else half an update would install itself over and over, and
+/// Tutio never open). Named in `installer/hooks.nsh` too.
 pub const AFTER_UPDATE: &str = "--after-update";
 
 /// Quiet installs of one version that didn't go through before Tutio stops starting the
@@ -151,11 +152,13 @@ pub fn installing(attempt: Option<&Attempt>, version: &str, running: bool, now: 
 }
 
 /// Counts installs started for `version` (synchronous: the process may end right after).
-pub fn note_attempt(dir: &Path, version: &str, now: i64) {
+/// `closing`: Tutio is closing and starts the installer again when it couldn't, a moment later;
+/// those are one try.
+pub fn note_attempt(dir: &Path, version: &str, now: i64, closing: bool) {
     let (count, at) = read::<Attempt>(&dir.join(ATTEMPT_FILE))
         .filter(|a| a.version == version)
         .map_or((0, i64::MIN), |a| (a.count, a.at));
-    let same_try = count > 0 && (0..SAME_TRY_SECS).contains(&now.saturating_sub(at));
+    let same_try = closing && count > 0 && (0..SAME_TRY_SECS).contains(&now.saturating_sub(at));
     let attempt = Attempt {
         version: version.to_owned(),
         count: count.saturating_add(u32::from(!same_try)),
@@ -338,14 +341,18 @@ mod tests {
     #[test]
     fn attempts_count_per_version_and_note_when() {
         let dir = temp("attempts");
-        note_attempt(&dir, "1.2.2026", 100);
-        note_attempt(&dir, "1.2.2026", 200);
+        note_attempt(&dir, "1.2.2026", 100, true);
+        note_attempt(&dir, "1.2.2026", 200, true);
         assert_eq!(read_attempt(&dir), Some(attempt("1.2.2026", 2, 200)));
         // The installer couldn't start and is tried again a moment later, in the same close.
-        note_attempt(&dir, "1.2.2026", 203);
-        note_attempt(&dir, "1.2.2026", 206);
+        note_attempt(&dir, "1.2.2026", 203, true);
+        note_attempt(&dir, "1.2.2026", 206, true);
         assert_eq!(read_attempt(&dir), Some(attempt("1.2.2026", 2, 206)));
-        note_attempt(&dir, "1.3.2026", 210);
+        // Started as Tutio opens it counts every time: half an update that the installer can't
+        // finish comes back in seconds, and would never have been given up.
+        note_attempt(&dir, "1.2.2026", 213, false);
+        assert_eq!(read_attempt(&dir), Some(attempt("1.2.2026", 3, 213)));
+        note_attempt(&dir, "1.3.2026", 210, true);
         assert_eq!(read_attempt(&dir), Some(attempt("1.3.2026", 1, 210)));
         std::fs::remove_dir_all(dir).ok();
     }
@@ -491,7 +498,7 @@ mod tests {
         assert_eq!(note_waiting(&dir), 1);
         // A newer release may take the package's place meanwhile: the wait goes on.
         assert_eq!(note_waiting(&dir), 2);
-        note_attempt(&dir, "1.2.2026", 100);
+        note_attempt(&dir, "1.2.2026", 100, true);
         assert_eq!(note_waiting(&dir), 1);
         std::fs::remove_dir_all(dir).ok();
     }

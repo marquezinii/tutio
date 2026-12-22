@@ -569,7 +569,7 @@ fn launch(app: &AppHandle) {
 fn install(app: &AppHandle, package: &Package, restart: bool) -> anyhow::Result<()> {
     let bytes = std::fs::read(&package.file).context("update_missing")?;
     if let Ok(dir) = updates_dir(app) {
-        installs::note_attempt(&dir, &package.update.version, now());
+        installs::note_attempt(&dir, &package.update.version, now(), !restart);
     }
     package
         .update
@@ -589,8 +589,13 @@ fn ask_to_reopen(dir: &Path) {
 /// The plugin's builder, for everything here. Its default lets go of the app's resources, the
 /// single-instance lock among them, right before the installer starts: a Tutio opened in that
 /// instant would run beside this one. The process ends at once anyway.
+///
+/// The extra argument comes last, after `/ARGS`, whose rest the installer hands to the Tutio it
+/// opens (`restart_after_install`); without that it means nothing to it.
 fn builder(app: &AppHandle) -> UpdaterBuilder {
-    app.updater_builder().on_before_exit(|| {})
+    app.updater_builder()
+        .on_before_exit(|| {})
+        .installer_arg(installs::AFTER_UPDATE)
 }
 
 /// What became of the install an earlier run started (`None`: it started none).
