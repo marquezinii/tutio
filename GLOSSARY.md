@@ -140,6 +140,11 @@ One video of a series, as its **Add-on** numbers it, usually by season and numbe
 holds the specials.
 _Avoid_: chapter, video (when a series is meant)
 
+**Season** (temporada):
+A numbered run of a series' **Episodes**. Season 0 comes last and is shown as Extras; when the
+**Add-on** numbers no seasons, the series is one plain list of episodes.
+_Avoid_: series (for one season), specials, part
+
 **Source** (fonte):
 One way to play a **Title** or **Episode** that a **Source add-on** offers: a web address or a
 torrent, with its picture quality and language.

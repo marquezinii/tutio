@@ -6,10 +6,11 @@
   import { HOLD_MS, canLocalize, localized, request } from "#lib/localize.svelte.ts";
   import {
     FINISHED,
+    episodeWindow,
     hasSeasons,
     resumeEpisode,
     seasonEpisodes,
-    seasonList,
+    seasonSummaries,
     seriesEpisodes,
     sortEpisodes,
   } from "#lib/episodes.ts";
@@ -20,12 +21,13 @@
   import { exploreLink, similarCatalog } from "#lib/catalogs.ts";
   import { LibraryButton } from "#lib/libraryButton.svelte.ts";
   import ListPicker from "#lib/components/ListPicker.svelte";
+  import SeasonPicker from "#lib/components/SeasonPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import TrailerPlayer from "#lib/components/TrailerPlayer.svelte";
   import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "#lib/playback.svelte.ts";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
 
   const type = $derived(page.params.type ?? "");
@@ -78,7 +80,7 @@
     };
   });
 
-  const seasons = $derived(meta ? seasonList(meta.videos) : []);
+  const seasons = $derived(meta ? seasonSummaries(meta.videos, seen) : []);
   // In episode order: add-ons that list the newest first would make "Watch" start at the end.
   const episodes = $derived(meta ? seasonEpisodes(meta.videos, season) : []);
   // Some add-ons (anime) number no seasons: their videos are episodes, not extras or "S0".
@@ -96,8 +98,31 @@
     if (!meta || !isSeries) return null;
     return selected ?? resumeEpisode(meta.videos, seen) ?? null;
   });
-  // The season tab was picked by hand: loading what was watched must not move it.
+  // The season was picked by hand: loading what was watched must not move it.
   let seasonPicked = false;
+  function pickSeason(s: number) {
+    season = s;
+    seasonPicked = true;
+  }
+
+  // A long season draws only part of its episodes until the person asks for them all. Where that
+  // part starts doesn't follow the marks made on the page: a row must not leave from under the
+  // pointer. What comes next after them, and the episode selected, are always in it.
+  let openedAt = $state<string | null>(null);
+  let wholeSeason = $state<number | null>(null);
+  let episodesEl = $state<HTMLElement | null>(null);
+  const inSight = $derived.by(() => {
+    if (season === wholeSeason) return { from: 0, to: episodes.length };
+    const next = meta && seen.size ? resumeEpisode(meta.videos, seen) : undefined;
+    return episodeWindow(episodes, openedAt, [selected?.id, next?.id]);
+  });
+
+  /** Draws the whole season; the keyboard goes to the first of the episodes that were hidden. */
+  async function showWholeSeason(from: number) {
+    wholeSeason = season;
+    await tick();
+    episodesEl?.children[from]?.querySelector<HTMLElement>(".ep")?.focus({ preventScroll: true });
+  }
   // After marking an episode, earlier ones still unmarked: offer to mark them too.
   let earlier = $state<Video[]>([]);
 
@@ -123,6 +148,8 @@
     titleSeq++;
     loadingStreams = false;
     seasonPicked = false;
+    openedAt = null;
+    wholeSeason = null;
     earlier = [];
     tmdbTrailers = null;
     playingTrailers = null;
@@ -132,7 +159,8 @@
         if (stale) return false;
         meta = m;
         const target = wanted ? m.videos.find((v) => v.id === wanted) : undefined;
-        season = target ? (target.season ?? 0) : (seasons.find((s) => s > 0) ?? seasons[0] ?? null);
+        season = target ? (target.season ?? 0) : (seasons[0]?.season ?? null);
+        openedAt = target?.id ?? null;
         if (target) selectEpisode(target);
         else if (!isSeries && untrack(() => showList)) loadStreams(metaId);
         return !target;
@@ -166,9 +194,11 @@
     });
     // A series opens on the season where the person is, once both answers are in.
     Promise.all([metaLoad, seenLoad]).then(([free]) => {
-      if (stale || !free || seasonPicked || !isSeries) return;
+      if (stale || !free || !isSeries || !seen.size) return;
       const at = untrack(() => nextEpisode);
-      if (at && seen.size && (at.season ?? 0) > 0) season = at.season ?? 0;
+      if (!at) return;
+      openedAt = at.id;
+      if (!seasonPicked && (at.season ?? 0) > 0) season = at.season ?? 0;
     });
     return () => {
       stale = true;
@@ -377,11 +407,6 @@
 
   // Addon stream names often pack "Addon\nQuality" in one string; split them for layout.
   const streamName = (s: Stream) => (s.name ?? (isTorrentStream(s) ? t("detail.torrent") : t("detail.link"))).split("\n");
-  /** A season's tab. Season 0 holds the extras, or every episode when the add-on numbers no seasons. */
-  function seasonLabel(s: number) {
-    if (s !== 0) return t("detail.season", { n: s });
-    return seasonless ? t("detail.episodes") : t("detail.extras");
-  }
   /** "S1 E5", or "Episode 5" when the add-on numbers no seasons. */
   const epCode = (v: Video) =>
     seasonless ? t("detail.episode", { n: v.episode ?? "" }) : t("detail.sourcesFor", { s: v.season ?? 0, e: v.episode ?? 0 });
@@ -508,19 +533,13 @@
       {#if isSeries}
         <section class="episodes" aria-label={t("detail.episodes")}>
           <div class="season-bar">
-          <div class="seasons" role="group" aria-label={t("detail.seasons")}>
-            {#each seasons as s (s)}
-              <button aria-pressed={s === season} class:active={s === season} onclick={() => ((season = s), (seasonPicked = true))}>
-                {seasonLabel(s)}
+            <SeasonPicker {seasons} {season} onpick={pickSeason} />
+            {#if episodes.length}
+              <button class="season-seen" onclick={toggleSeasonSeen}>
+                <Icon name="check" size={16} />
+                {episodes.every((v) => seen.has(v.id)) ? t("detail.unmarkSeason") : t("detail.markSeason")}
               </button>
-            {/each}
-          </div>
-          {#if episodes.length}
-            <button class="season-seen" onclick={toggleSeasonSeen}>
-              <Icon name="check" size={16} />
-              {episodes.every((v) => seen.has(v.id)) ? t("detail.unmarkSeason") : t("detail.markSeason")}
-            </button>
-          {/if}
+            {/if}
           </div>
           {#if earlier.length}
             <div class="earlier" role="status">
@@ -529,8 +548,12 @@
               <button class="icon-btn" onclick={() => (earlier = [])} aria-label={t("common.dismiss")}><Icon name="close" size={16} /></button>
             </div>
           {/if}
-          <ol>
-            {#each episodes as v, i (`${v.id}:${i}`)}
+          {#snippet showAll(from: number)}
+            <button class="show-all" onclick={() => showWholeSeason(from)}>{t("detail.showAllEpisodes", { n: episodes.length })}</button>
+          {/snippet}
+          {#if inSight.from > 0}{@render showAll(0)}{/if}
+          <ol bind:this={episodesEl}>
+            {#each episodes.slice(inSight.from, inSight.to) as v, i (`${v.id}:${inSight.from + i}`)}
               <li class="ep-row" class:seen={seen.has(v.id)}>
                 <button
                   class="seen-btn"
@@ -543,7 +566,8 @@
                 </button>
                 <button class="ep" class:active={selected?.id === v.id} onclick={() => onEpisode(v)} aria-pressed={selected?.id === v.id}>
                   <div class="thumb">
-                    {#if v.thumbnail}<img src={v.thumbnail} alt="" loading="lazy" decoding="async" />{/if}
+                    <!-- An add-on may name a picture it doesn't have: the plain box, not a broken image. -->
+                    {#if v.thumbnail}<img src={v.thumbnail} alt="" loading="lazy" decoding="async" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />{/if}
                     <span class="thumb-play"><Icon name="tplay" size={18} fill /></span>
                   </div>
                   <div class="ep-text">
@@ -558,6 +582,7 @@
               </li>
             {/each}
           </ol>
+          {#if inSight.to < episodes.length}{@render showAll(inSight.to)}{/if}
         </section>
       {/if}
 
@@ -833,33 +858,53 @@
   }
   .season-bar {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
+    justify-content: space-between;
     gap: 12px;
-    margin-bottom: 18px;
-  }
-  /* Tabs wrap instead of scrolling: a hidden scroll hid the last seasons and the extras. */
-  .seasons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    min-width: 0;
-    flex: 1;
+    min-height: 44px;
+    margin-bottom: 10px;
   }
   .season-seen {
-    flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 8px 12px;
+    min-height: 36px;
+    /* The text ends where the episodes do; the round background shows only under the pointer. */
+    margin-right: -4px;
+    padding: 6px 14px;
     border-radius: 999px;
     color: var(--slate-2);
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 600;
+    line-height: 1.3;
+    text-align: left;
+    /* Long in some languages: it wraps on a phone, and its mark keeps its size. */
+    min-width: 0;
     transition:
       background var(--t-fast),
       color var(--t-fast);
   }
+  .season-seen :global(svg) {
+    flex: none;
+  }
   .season-seen:hover {
+    background: var(--ink-3);
+    color: var(--snow);
+  }
+  .show-all {
+    width: 100%;
+    min-height: 44px;
+    margin: 6px 0;
+    border-radius: 999px;
+    background: var(--ink-2);
+    color: var(--slate-2);
+    font-size: 14px;
+    font-weight: 650;
+    transition:
+      background var(--t-fast),
+      color var(--t-fast);
+  }
+  .show-all:hover {
     background: var(--ink-3);
     color: var(--snow);
   }
@@ -906,31 +951,15 @@
   .ep-row .ep {
     padding-right: 56px;
   }
-  .seasons button {
-    flex: 0 0 auto;
-    padding: 9px 16px;
-    border-radius: 999px;
-    background: var(--ink-3);
-    color: var(--slate-2);
-    font-weight: 650;
-    transition:
-      background var(--t-fast),
-      color var(--t-fast);
-  }
-  .seasons button:hover {
-    color: var(--snow);
-    background: var(--ink-4);
-  }
-  .seasons button.active {
-    background: var(--snow);
-    color: var(--ink);
-  }
   ol {
     list-style: none;
-    margin: 0;
+    /* The pictures line up with the season's button; a row's background goes past them. */
+    margin: 0 -10px;
     padding: 0;
     display: grid;
     gap: 6px;
+    /* The earlier episodes open below "Show all", not above what is on screen. */
+    overflow-anchor: none;
   }
   .ep {
     width: 100%;
@@ -1107,7 +1136,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: -6px 0 14px;
+    margin: 4px 0 14px;
     padding: 10px 10px 10px 16px;
     border-radius: var(--radius-m);
     background: var(--ink-2);
@@ -1204,7 +1233,7 @@
 
   @media (max-width: 1100px) {
     .below.series {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .series .sources-inner {
       position: static;
@@ -1302,7 +1331,12 @@
     padding: 0 var(--gutter) 40px;
   }
   :global(html.mobile) .below.series {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :global(html.mobile) .season-seen {
+    min-height: 44px;
+    margin-right: 0;
+    padding: 6px 0;
   }
   :global(html.mobile) .auto-card {
     flex-wrap: wrap;
