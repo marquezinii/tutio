@@ -3,7 +3,7 @@
 //! (R-DESC-2).
 //!
 //! Dates are the add-on's (each video's `released` in the title's meta); nothing here asks the
-//! network or the database.
+//! network or the database: `calendar` does.
 
 use std::cmp::Ordering;
 
@@ -25,16 +25,26 @@ pub const MAX_FOLLOWED: usize = 60;
 /// A followed series' title page cached for less than this is used as it is: at most one
 /// request per series every twelve hours, whichever screen asks.
 pub const PAGE_FRESH_SECS: i64 = 12 * 3600;
-/// After an ask (answered or not), the same series isn't asked again for this long: an add-on
-/// that is asleep, or a device offline, isn't asked again on every visit to Home.
+/// After a failed ask, a series with an old copy isn't asked again for this long: an add-on that
+/// is asleep, or a device offline, isn't asked again on every visit to Home.
 pub const PAGE_RETRY_SECS: i64 = 3600;
+/// The same for a series there is no copy of: its episodes are missing until somebody answers.
+pub const PAGE_MISSING_RETRY_SECS: i64 = 5 * 60;
 
-/// Whether to ask the add-ons again for a followed series' title page: none cached or older
-/// than [`PAGE_FRESH_SECS`], and the last ask (if any) older than [`PAGE_RETRY_SECS`]. Ages in
-/// seconds.
-pub fn should_ask_title_page(page_age: Option<i64>, last_ask_age: Option<i64>) -> bool {
-    page_age.is_none_or(|age| age > PAGE_FRESH_SECS)
-        && last_ask_age.is_none_or(|age| age > PAGE_RETRY_SECS)
+/// Whether to ask the add-ons again for a followed series' title page: one older than
+/// [`PAGE_FRESH_SECS`] whose last failed ask (if any) is older than [`PAGE_RETRY_SECS`], or none
+/// at all after [`PAGE_MISSING_RETRY_SECS`], or at once when the person says so (`retry`). Ages
+/// in seconds.
+pub fn should_ask_title_page(
+    page_age: Option<i64>,
+    last_failure_age: Option<i64>,
+    retry: bool,
+) -> bool {
+    let rested = |secs: i64| last_failure_age.is_none_or(|age| age > secs);
+    match page_age {
+        Some(age) => age > PAGE_FRESH_SECS && rested(PAGE_RETRY_SECS),
+        None => retry || rested(PAGE_MISSING_RETRY_SECS),
+    }
 }
 
 /// One episode on the calendar.
@@ -63,8 +73,11 @@ pub struct CalendarEpisode {
 #[serde(rename_all = "camelCase")]
 pub struct Calendar {
     pub episodes: Vec<CalendarEpisode>,
-    /// How many followed series were read: none means there is nothing to follow yet.
+    /// How many series the profile follows: none means there is nothing to follow yet.
     pub followed: usize,
+    /// How many of them couldn't be loaded: their episodes are missing here, and asking again
+    /// may bring them.
+    pub missing: usize,
     /// The followed series with a new episode ([`has_new_episode`]): their cards say so.
     pub new_episodes: Vec<String>,
 }
@@ -144,6 +157,7 @@ pub fn calendar_at(followed: &[(FollowedSeries, Meta)], now: i64) -> Calendar {
     Calendar {
         episodes,
         followed: followed.len(),
+        missing: 0,
         new_episodes,
     }
 }
@@ -448,20 +462,24 @@ pub(crate) mod tests {
         assert_eq!(ids, ["e1", "e2"]);
     }
 
-    /// A fresh page is used as it is; an old or missing one is asked for, but not again within
-    /// the hour after an ask, answered or not (an add-on asleep isn't asked on every visit).
+    /// A fresh page is used as it is; an old one is asked for, but not again within the hour
+    /// after a failure (an add-on asleep isn't asked on every visit). Without any page there is
+    /// nothing to show: a few minutes, or no wait at all when the person asks again.
     #[test]
-    fn a_series_is_asked_for_at_most_once_an_hour() {
-        let (fresh, retry) = (PAGE_FRESH_SECS, PAGE_RETRY_SECS);
-        assert!(!should_ask_title_page(Some(60), None));
-        assert!(!should_ask_title_page(Some(fresh), Some(10 * retry)));
-        assert!(should_ask_title_page(Some(fresh + 1), None));
-        assert!(should_ask_title_page(None, None));
-        assert!(should_ask_title_page(None, Some(retry + 1)));
-        assert!(
-            !should_ask_title_page(None, Some(60)),
-            "asked a minute ago and failed"
-        );
-        assert!(!should_ask_title_page(Some(fresh + 1), Some(retry)));
+    fn a_series_that_failed_is_not_asked_for_at_every_visit() {
+        let (fresh, hour, minutes) = (PAGE_FRESH_SECS, PAGE_RETRY_SECS, PAGE_MISSING_RETRY_SECS);
+        assert!(!should_ask_title_page(Some(60), None, false));
+        assert!(!should_ask_title_page(Some(fresh), Some(10 * hour), true));
+        assert!(should_ask_title_page(Some(fresh + 1), None, false));
+        assert!(!should_ask_title_page(Some(fresh + 1), Some(hour), false));
+        assert!(should_ask_title_page(
+            Some(fresh + 1),
+            Some(hour + 1),
+            false
+        ));
+        assert!(should_ask_title_page(None, None, false));
+        assert!(!should_ask_title_page(None, Some(60), false), "just failed");
+        assert!(should_ask_title_page(None, Some(minutes + 1), false));
+        assert!(should_ask_title_page(None, Some(60), true));
     }
 }

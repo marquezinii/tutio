@@ -4,15 +4,14 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use futures::StreamExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tutio_core::aggregate;
-use tutio_core::episodes::{self, Calendar};
+use tutio_core::calendar::{self, title_page_key};
+use tutio_core::episodes::Calendar;
 use tutio_core::for_you::{self, ForYou, Sources};
 use tutio_core::search::{self, SearchResults};
-use tutio_core::store::FollowedSeries;
 use tutio_core::tmdb_service::TitleRef;
 use tutio_core::types::{Meta, MetaPreview};
 use tutio_core::{Addon, rt};
@@ -26,8 +25,6 @@ const META_MAX_AGE: i64 = 6 * 3600;
 /// An old title page can miss new episodes: the refresh gets a moment before the old copy is
 /// shown.
 const META_WAIT: Duration = Duration::from_millis(2500);
-/// Add-on requests at once for the calendar: it must never crowd out the page's own.
-const CALENDAR_PARALLEL: usize = 3;
 
 /// One page of a catalog: the titles shown, and how many the add-on sent (the next page's
 /// `skip` counts those, also the ones a kids profile doesn't see).
@@ -41,13 +38,6 @@ pub(crate) struct CatalogPage {
 /// A title of a list, as the kids filter asks about it.
 fn title_ref(m: &MetaPreview) -> TitleRef {
     TitleRef::new(&m.kind, &m.id, m.moviedb_id.as_deref())
-}
-
-/// Where a title page is cached. The key includes the add-on order, so reordering add-ons
-/// changes which metadata wins. The calendar reads the same entries.
-fn meta_key(kind: &str, id: &str, addons: &[Addon]) -> String {
-    let order: Vec<&str> = addons.iter().map(|a| a.transport_url.as_str()).collect();
-    format!("meta|{kind}|{id}|{}", order.join(","))
 }
 
 impl Web {
@@ -147,7 +137,7 @@ impl Web {
             .check_kids_title(&self.store, self.profile(), &kind, &id)
             .await?;
         let addons = self.enabled_addons();
-        let key = meta_key(&kind, &id, &addons);
+        let key = title_page_key(&kind, &id, &addons);
         let client = self.client.clone();
         let fetch = async move {
             aggregate::first_meta(&client, &addons, &kind, &id)
@@ -168,7 +158,7 @@ impl Web {
     /// The "For you" page: from what the browser keeps, or asking for new titles first.
     pub(crate) async fn for_you(&self, refresh: bool) -> Result<ForYou, String> {
         let (addons, profile) = (self.enabled_addons(), self.profile());
-        let from = self.suggestion_sources(&addons);
+        let from = self.title_sources(&addons);
         if refresh {
             for_you::refresh(from, profile).await.map_err(err)
         } else {
@@ -178,12 +168,12 @@ impl Web {
 
     pub(crate) async fn taste_starters(&self) -> Result<Vec<MetaPreview>, String> {
         let (addons, profile) = (self.enabled_addons(), self.profile());
-        for_you::starters(self.suggestion_sources(&addons), profile)
+        for_you::starters(self.title_sources(&addons), profile)
             .await
             .map_err(err)
     }
 
-    fn suggestion_sources<'a>(&'a self, addons: &'a [Addon]) -> Sources<'a> {
+    fn title_sources<'a>(&'a self, addons: &'a [Addon]) -> Sources<'a> {
         Sources {
             store: &self.store,
             client: &self.client,
@@ -192,63 +182,12 @@ impl Web {
         }
     }
 
-    /// The followed series' episodes of the last week and the next month (R-DESC-1).
-    pub(crate) async fn calendar(&self) -> Result<Calendar, String> {
-        let followed = self
-            .store
-            .lock()
-            .unwrap()
-            .followed_series(self.profile(), episodes::MAX_FOLLOWED)
-            .map_err(err)?;
-        // A kids profile follows only titles rated for children (R-PROF-10).
-        let followed = self
-            .kids_keep(followed, |s| TitleRef::new(&s.meta_type, &s.meta_id, None))
-            .await;
-        let addons = self.enabled_addons();
-        let addons = &addons;
-        let pages: Vec<(FollowedSeries, Meta)> = futures::stream::iter(followed)
-            .map(|series| async move {
-                let meta = self.title_page(addons, &series).await?;
-                Some((series, meta))
-            })
-            .buffer_unordered(CALENDAR_PARALLEL)
-            .filter_map(|x| async move { x })
-            .collect()
-            .await;
-        Ok(episodes::calendar(&pages))
-    }
-
-    /// A series' title page for the calendar: the cached one while fresh, else asked again (at
-    /// most once an hour, `episodes::should_ask_title_page`); an old copy when the add-ons
-    /// can't answer now.
-    async fn title_page(&self, addons: &[Addon], series: &FollowedSeries) -> Option<Meta> {
-        let key = meta_key(&series.meta_type, &series.meta_id, addons);
-        let asked_key = format!("metaasked|{key}");
-        let (cached, asked) = {
-            let st = self.store.lock().unwrap();
-            (
-                st.cache_get(&key).ok().flatten(),
-                st.cache_get(&asked_key).ok().flatten(),
-            )
-        };
-        let cached =
-            cached.and_then(|(json, age)| Some((serde_json::from_str::<Meta>(&json).ok()?, age)));
-        if !episodes::should_ask_title_page(
-            cached.as_ref().map(|(_, age)| *age),
-            asked.map(|(_, age)| age),
-        ) {
-            return cached.map(|(meta, _)| meta);
-        }
-        let _ = self.store.lock().unwrap().cache_put(&asked_key, "1");
-        match aggregate::first_meta(&self.client, addons, &series.meta_type, &series.meta_id).await
-        {
-            Ok(meta) => {
-                if let Ok(json) = serde_json::to_string(&meta) {
-                    let _ = self.store.lock().unwrap().cache_put(&key, &json);
-                }
-                Some(meta)
-            }
-            Err(_) => cached.map(|(meta, _)| meta),
-        }
+    /// The followed series' episodes of the last week and the next month (R-DESC-1); with
+    /// `retry`, series that couldn't be loaded a moment ago too.
+    pub(crate) async fn calendar(&self, retry: bool) -> Result<Calendar, String> {
+        let (addons, profile) = (self.enabled_addons(), self.profile());
+        calendar::calendar(self.title_sources(&addons), profile, retry)
+            .await
+            .map_err(err)
     }
 }

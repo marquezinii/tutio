@@ -156,8 +156,10 @@ export interface CalendarEpisode {
 /** The last week's and the next month's episodes of the series the profile follows. */
 export interface Calendar {
   episodes: CalendarEpisode[];
-  /** How many followed series were read: 0 means there is nothing to follow yet. */
+  /** How many series the profile follows: 0 means there is nothing to follow yet. */
   followed: number;
+  /** How many of them couldn't be loaded: asking again may bring their episodes. */
+  missing: number;
   /** The followed series with a new episode (R-DESC-2): their cards carry a mark. */
   newEpisodes: string[];
 }

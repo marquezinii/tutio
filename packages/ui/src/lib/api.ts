@@ -220,8 +220,9 @@ export const api = {
     channel.onmessage = onResult;
     return invoke("streams", { kind: type, id, onResult: channel });
   },
-  /** The followed series' episodes of the last week and the next month (lib/calendar.ts). */
-  calendar: () => invoke("calendar"),
+  /** The followed series' episodes of the last week and the next month (lib/calendar.ts). With
+   * `retry` (the person asked again), series that couldn't be loaded a moment ago too. */
+  calendar: (retry = false) => invoke("calendar", { retry }),
   /**
    * Automatic mode: every addon's links for `id`, best first, without the ones in `exclude`
    * (already tried). `binge`: the link the previous episode played from.

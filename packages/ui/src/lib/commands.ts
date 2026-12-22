@@ -176,7 +176,7 @@ export type Commands = {
   >;
   source_stats_clear: Cmd<None, void>;
   streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
-  calendar: Cmd<None, Calendar>;
+  calendar: Cmd<{ retry: boolean }, Calendar>;
   search: Cmd<{ query: string }, SearchResults>;
   localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
   localize_available: Cmd<None, boolean>;

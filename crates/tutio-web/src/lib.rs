@@ -282,7 +282,7 @@ impl Web {
                 ok(mode.ok_or("player_command_refused")?.shape())
             }
             "search" => ok(self.search(&arg::<String>(a, "query")?).await),
-            "calendar" => ok(self.calendar().await?),
+            "calendar" => ok(self.calendar(arg(a, "retry")?).await?),
             "localize" => {
                 let items: Vec<TitleRef> = arg(a, "items")?;
                 let locale: String = arg(a, "locale")?;

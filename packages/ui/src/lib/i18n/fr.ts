@@ -743,6 +743,7 @@ export default {
   "calendar.nothingTitle": "Rien de nouveau ce mois-ci",
   "calendar.nothingText": "Aucune de vos séries n’a d’épisode de la semaine dernière ni annoncé pour les 30 prochains jours.",
   "calendar.failed": "Impossible de charger le calendrier.",
+  "calendar.partial": "Certaines de vos séries n’ont pas pu être chargées : il manque peut-être des épisodes ici.",
 
   // new episode mark on the followed series' cards (lib/newEpisodes.svelte.ts)
   "badge.newEpisode": "Nouvel épisode",

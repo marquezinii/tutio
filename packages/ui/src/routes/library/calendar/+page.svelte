@@ -1,27 +1,33 @@
 <script lang="ts">
   import { formatDate, t } from "#lib/i18n/index.svelte.ts";
-  import { api } from "#lib/api.ts";
   import { groupByDay, localKey, nearDay, type DayGroup } from "#lib/calendar.ts";
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
-  import { noteCalendar } from "#lib/newEpisodes.svelte.ts";
+  import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
   import Icon from "#lib/components/Icon.svelte";
   import type { Calendar, CalendarEpisode } from "#lib/types.ts";
 
   let calendar = $state<Calendar | null>(null);
   let failed = $state(false);
+  let turn = 0;
+  // None of the followed series could be loaded: as good as no answer.
+  const nothing = $derived(failed || (!!calendar && calendar.followed > 0 && calendar.missing >= calendar.followed));
 
-  function load() {
+  function load(retry = false) {
+    const mine = ++turn;
     failed = false;
     calendar = null;
-    api
-      .calendar()
+    // Home may still be asking for the same: this shares its answer.
+    refreshNewEpisodes(retry)
       .then((c) => {
-        calendar = c;
-        noteCalendar(c);
+        if (mine === turn) calendar = c;
       })
-      .catch(() => (failed = true));
+      .catch(() => {
+        if (mine === turn) failed = true;
+      });
   }
-  $effect(load);
+  // Again when the profile changes (the ask reads which one is in use); an answer still on its
+  // way to the other one is dropped by `turn`.
+  $effect(() => load());
 
   // Days as this device counts them, so "Today" is the person's today.
   const today = localKey(new Date());
@@ -49,7 +55,8 @@
         <div class="day">
         <h3 class:today={g.key === today}><time datetime={g.key}>{dayName(g.key)}</time></h3>
         <ul>
-          {#each g.episodes as e (e.videoId)}
+          <!-- One series followed under two ids (two metadata add-ons) repeats its video ids. -->
+          {#each g.episodes as e, i (`${e.metaId} ${e.videoId} ${i}`)}
             <li use:onVisible={() => request({ type: e.metaType, id: e.metaId })}>
               <a class="ep" class:seen={e.seen} href={href(e)}>
                 <span class="poster">{#if e.poster}<img src={e.poster} alt="" loading="lazy" decoding="async" />{/if}</span>
@@ -77,10 +84,10 @@
   </div>
   <p class="muted lead">{t("calendar.lead")}</p>
 
-  {#if failed}
+  {#if nothing}
     <div class="empty">
       <p role="status">{t("calendar.failed")}</p>
-      <button class="btn" onclick={load}>{t("common.retry")}</button>
+      <button class="btn" onclick={() => load(true)}>{t("common.retry")}</button>
     </div>
   {:else if !calendar}
     <div class="loading" aria-label={t("common.loading")} role="status">
@@ -92,12 +99,18 @@
       <p class="muted">{t("calendar.emptyText")}</p>
       <a class="btn primary" href="/discover">{t("library.explore")}</a>
     </div>
-  {:else if !calendar.episodes.length}
+  {:else if !calendar.episodes.length && !calendar.missing}
     <div class="empty">
       <h2>{t("calendar.nothingTitle")}</h2>
       <p class="muted">{t("calendar.nothingText")}</p>
     </div>
   {:else}
+    {#if calendar.missing}
+      <div class="partial">
+        <p class="muted" role="status">{t("calendar.partial")}</p>
+        <button class="btn small" onclick={() => load(true)}>{t("common.retry")}</button>
+      </div>
+    {/if}
     {@render section("cal-upcoming", t("calendar.upcoming"), days.upcoming)}
     {@render section("cal-recent", t("calendar.recent"), days.recent)}
   {/if}
@@ -115,6 +128,17 @@
   }
   .lead {
     margin: 8px 0 28px;
+    max-width: 60ch;
+  }
+  .partial {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    margin-bottom: 28px;
+  }
+  .partial p {
+    margin: 0;
     max-width: 60ch;
   }
   section + section {

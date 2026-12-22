@@ -69,6 +69,9 @@ const kidsBlocked = typeof location !== "undefined" && new URLSearchParams(locat
 // deleting the account (or changing its password) somewhere else.
 const refused = typeof location !== "undefined" && new URLSearchParams(location.search).has("refused");
 if (refused) settings.set("mock.email", "ana@example.com");
+// `?calendar=`: `partial` and `down` lose one or all of the followed series until the person asks
+// again; `twice` follows the first one under two ids, as with two metadata add-ons.
+const calendarFlag = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("calendar");
 // `?family`: the account signed in to already has the family's profiles, the first one locked.
 // They take the place of the fresh device's own, as the backend's first sync does.
 const family = typeof location !== "undefined" && new URLSearchParams(location.search).has("family");
@@ -297,12 +300,15 @@ const handlers: Handlers = {
       }))
       .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`))),
   prefetch_sources: () => 0,
-  calendar: () => {
+  calendar: ({ retry }) => {
     const followed = mockFollowed();
-    const episodes = followed.flatMap(mockEpisodes);
+    const missing = retry ? 0 : calendarFlag === "down" ? followed.length : calendarFlag === "partial" ? 1 : 0;
+    const read = followed.slice(missing);
+    const episodes = read.flatMap(mockEpisodes);
+    if (calendarFlag === "twice") episodes.push(...read.slice(0, 1).flatMap(mockEpisodes).map((e) => ({ ...e, metaId: "tmdb:1" })));
     // The one each series just got (yesterday or before) is new until it is seen.
-    const newEpisodes = followed.filter((s) => !watched.has(`${s.metaId}:1:4`)).map((s) => s.metaId);
-    return { episodes, followed: followed.length, newEpisodes };
+    const newEpisodes = read.filter((s) => !watched.has(`${s.metaId}:1:4`)).map((s) => s.metaId);
+    return { episodes, followed: followed.length, missing, newEpisodes };
   },
   source_report: () => {},
   source_stats_clear: () => {},

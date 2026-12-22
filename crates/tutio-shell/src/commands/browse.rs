@@ -6,8 +6,8 @@ use futures_lite::StreamExt;
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
-use tutio_core::Addon;
 use tutio_core::aggregate::{self, AddonResult, CatalogRef};
+use tutio_core::calendar::title_page_key;
 use tutio_core::search::{self, SearchResults};
 use tutio_core::types::{Meta, MetaPreview, Stream};
 
@@ -174,19 +174,12 @@ async fn addon_catalog(
     .map_err(err)
 }
 
-/// Where a title page is cached. The key includes the add-on order, so reordering add-ons
-/// changes which metadata wins. The calendar reads the same entries.
-pub(super) fn meta_key(kind: &str, id: &str, addons: &[Addon]) -> String {
-    let order: Vec<&str> = addons.iter().map(|a| a.transport_url.as_str()).collect();
-    format!("meta|{kind}|{id}|{}", order.join(","))
-}
-
 #[tauri::command]
 pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -> CmdResult<Meta> {
     // A title page opened directly (a link, Continue watching) is checked too.
     state.check_kids_title(&kind, &id).await?;
     let addons = state.enabled_addons().await;
-    let key = meta_key(&kind, &id, &addons);
+    let key = title_page_key(&kind, &id, &addons);
     let client = state.client.clone();
     // An old title page can miss new episodes: give the refresh a moment before falling back.
     let wait = Duration::from_millis(2500);

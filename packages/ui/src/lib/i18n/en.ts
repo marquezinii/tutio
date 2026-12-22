@@ -752,6 +752,7 @@ export const en = {
   "calendar.nothingTitle": "Nothing new this month",
   "calendar.nothingText": "None of your series has an episode from the last week or announced for the next 30 days.",
   "calendar.failed": "Couldn't load the calendar.",
+  "calendar.partial": "Some of your series couldn't be loaded, so episodes may be missing here.",
 
   // new episode mark on the followed series' cards (lib/newEpisodes.svelte.ts)
   "badge.newEpisode": "New episode",

@@ -7,6 +7,7 @@
 pub mod addon;
 pub mod aggregate;
 pub mod autopick;
+pub mod calendar;
 pub mod clock;
 pub mod episodes;
 pub mod error;
