@@ -179,7 +179,7 @@ async fn without_a_token_nothing_is_asked() {
     assert_eq!(service.trailers(&store, &items[0], "pt-BR").await, None);
     assert!(
         service
-            .person(&store, 1, "Keanu Reeves", &items[0], "pt-BR")
+            .person(&store, 1, "Keanu Reeves", None, &items[0], "pt-BR")
             .await
             .is_none()
     );
@@ -285,4 +285,274 @@ async fn cached_ratings_decide_in_the_app_languages_country() {
         service.kids_allowed(&store, kid, &items).await,
         Some(vec![false; 3])
     );
+}
+
+/// Who is in a title, against a server that answers as TMDB's documentation shows
+/// (developer.themoviedb.org: movie credits, series aggregate credits, season details).
+mod cast {
+    use super::*;
+    use serde_json::json;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn service(server: &MockServer) -> TmdbService {
+        let tmdb = Tmdb::new(reqwest::Client::new(), "token");
+        TmdbService::new(tmdb.map(|t| t.with_base(&server.uri())))
+    }
+
+    fn memory() -> Mutex<Store> {
+        Mutex::new(Store::open_in_memory().unwrap())
+    }
+
+    async fn answers(server: &MockServer, at: &str, body: serde_json::Value, times: u64) {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(times)
+            .mount(server)
+            .await;
+    }
+
+    /// As if everything kept had been asked `secs` ago.
+    fn age(store: &Mutex<Store>, secs: i64) {
+        let store = store.lock().unwrap();
+        let sql = "UPDATE cache SET fetched_at = fetched_at - ?1";
+        store.conn.execute(sql, [secs]).unwrap();
+    }
+
+    fn names(list: &[CastMember]) -> Vec<&str> {
+        list.iter().map(|m| m.name.as_str()).collect()
+    }
+
+    fn episode(season: u32, episode: u32, released: &str) -> EpisodeRef {
+        EpisodeRef {
+            season,
+            episode,
+            released: Some(released.into()),
+        }
+    }
+
+    const DAY: i64 = 24 * 3600;
+
+    fn series_cast() -> serde_json::Value {
+        json!({ "cast": [
+            { "id": 17419, "name": "Bryan Cranston", "order": 0, "total_episode_count": 62,
+              "roles": [{ "character": "Walter White", "episode_count": 62 }] },
+        ], "crew": [], "id": 1396 })
+    }
+
+    fn season(guests: serde_json::Value) -> serde_json::Value {
+        json!({
+            "air_date": "2009-03-08",
+            "episodes": [
+                { "episode_number": 1, "air_date": "2009-03-08", "guest_stars": guests },
+                { "episode_number": 2, "air_date": "2009-03-15", "guest_stars": [] },
+            ],
+            "credits": { "cast": [
+                { "id": 84497, "name": "Aaron Paul", "character": "Jesse Pinkman", "order": 1 },
+                { "id": 17419, "name": "Bryan Cranston", "character": "Walter White", "order": 0 },
+            ], "crew": [] },
+        })
+    }
+
+    fn tuco() -> serde_json::Value {
+        json!([{ "id": 58650, "name": "Raymond Cruz", "character": "Tuco Salamanca", "order": 500 }])
+    }
+
+    /// A movie: found by its IMDb id, its credits asked once and kept a month.
+    #[tokio::test]
+    async fn a_movies_cast_is_asked_once_a_month() {
+        let server = MockServer::start().await;
+        answers(
+            &server,
+            "/find/tt0114709",
+            json!({ "movie_results": [{ "id": 862 }] }),
+            1,
+        )
+        .await;
+        answers(
+            &server,
+            "/movie/862/credits",
+            json!({ "cast": [{ "id": 31, "name": "Tom Hanks", "character": "Woody (voice)", "order": 0 }] }),
+            2,
+        )
+        .await;
+        let (service, store) = (service(&server), memory());
+        let movie = title("movie", "tt0114709");
+        let first = service.title_cast(&store, &movie, None).await.unwrap();
+        assert_eq!(names(&first.cast), ["Tom Hanks"]);
+        assert_eq!(first.of, CastOf::Title);
+        assert!(first.guests.is_empty());
+        age(&store, 29 * DAY);
+        assert_eq!(
+            service.title_cast(&store, &movie, None).await,
+            Some(first.clone())
+        );
+        // Asked again after the month.
+        age(&store, 2 * DAY);
+        assert_eq!(service.title_cast(&store, &movie, None).await, Some(first));
+    }
+
+    /// An episode: its season's cast and its own guests, in one request for the whole season.
+    #[tokio::test]
+    async fn an_episode_has_its_seasons_cast_and_its_guests() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/tv/1396/season/2"))
+            .and(query_param("append_to_response", "credits"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(season(tuco())))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (service, store) = (service(&server), memory());
+        let show = item("series", "tt0903747", Some("1396"));
+        let cast = service
+            .title_cast(
+                &store,
+                &show,
+                Some(&episode(2, 1, "2009-03-09T05:00:00.000Z")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(names(&cast.guests), ["Raymond Cruz"]);
+        assert_eq!(names(&cast.cast), ["Bryan Cranston", "Aaron Paul"]);
+        assert_eq!(cast.of, CastOf::Season);
+        // Numbered otherwise by the add-on: the season's cast alone.
+        let other = service
+            .title_cast(&store, &show, Some(&episode(2, 1, "2009-03-16")))
+            .await
+            .unwrap();
+        assert!(other.guests.is_empty());
+        assert_eq!(names(&other.cast), ["Bryan Cranston", "Aaron Paul"]);
+    }
+
+    /// Guests are filled in after an episode airs: one that has none yet is asked again after
+    /// two days, the others not before the month.
+    #[tokio::test]
+    async fn an_episode_without_guests_is_asked_again_in_two_days() {
+        let server = MockServer::start().await;
+        answers(&server, "/tv/1396/season/2", season(tuco()), 2).await;
+        let (service, store) = (service(&server), memory());
+        let show = item("series", "tt0903747", Some("1396"));
+        let (listed, bare) = (episode(2, 1, "2009-03-08"), episode(2, 2, "2009-03-15"));
+        service.title_cast(&store, &show, Some(&bare)).await;
+        age(&store, 2 * DAY - 60);
+        service.title_cast(&store, &show, Some(&bare)).await;
+        age(&store, 120);
+        service.title_cast(&store, &show, Some(&listed)).await;
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        service.title_cast(&store, &show, Some(&bare)).await;
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    /// Extras, add-ons that number no seasons, and seasons TMDB has nobody for: the series'.
+    #[tokio::test]
+    async fn without_a_season_of_its_own_the_series_cast_stands_in() {
+        let server = MockServer::start().await;
+        answers(&server, "/tv/1396/aggregate_credits", series_cast(), 1).await;
+        Mock::given(method("GET"))
+            .and(path("/tv/1396/season/9"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (service, store) = (service(&server), memory());
+        let show = item("series", "tt0903747", Some("1396"));
+        for e in [
+            None,
+            Some(episode(0, 3, "2009-03-08")),
+            Some(episode(9, 1, "2009-03-08")),
+        ] {
+            let cast = service.title_cast(&store, &show, e.as_ref()).await.unwrap();
+            assert_eq!(names(&cast.cast), ["Bryan Cranston"], "{e:?}");
+            assert_eq!(cast.cast[0].character.as_deref(), Some("Walter White"));
+            assert_eq!(cast.of, CastOf::Title);
+        }
+        assert_eq!(
+            service.failures(),
+            0,
+            "a season TMDB lacks isn't it failing"
+        );
+    }
+
+    /// Offline, or with TMDB down: what is kept still serves; without it, nobody, and the
+    /// failures count towards the rest like any other.
+    #[tokio::test]
+    async fn when_tmdb_is_down_what_is_kept_serves() {
+        let server = MockServer::start().await;
+        let up = Mock::given(method("GET"))
+            .and(path("/tv/1396/season/2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(season(json!([]))))
+            .up_to_n_times(1);
+        up.mount(&server).await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let (service, store) = (service(&server), memory());
+        let show = item("series", "tt0903747", Some("1396"));
+        let e = episode(2, 1, "2009-03-08");
+        let first = service.title_cast(&store, &show, Some(&e)).await.unwrap();
+        age(&store, 10 * DAY);
+        assert_eq!(
+            service.title_cast(&store, &show, Some(&e)).await,
+            Some(first)
+        );
+        assert_eq!(service.failures(), 1);
+        // Past the month nothing of TMDB's is shown any more.
+        age(&store, 30 * DAY);
+        assert_eq!(service.title_cast(&store, &show, Some(&e)).await, None);
+        let movie = item("movie", "tt1", Some("603"));
+        assert_eq!(service.title_cast(&store, &movie, None).await, None);
+        // Resting: nothing is asked.
+        let asked = server.received_requests().await.unwrap().len();
+        assert!(!service.allows());
+        assert_eq!(service.title_cast(&store, &movie, None).await, None);
+        assert_eq!(server.received_requests().await.unwrap().len(), asked);
+    }
+
+    /// No token, a kind TMDB doesn't have, a title it doesn't know or lists nobody for.
+    #[tokio::test]
+    async fn nobody_to_show_is_no_answer() {
+        let store = memory();
+        let movie = title("movie", "tt1");
+        let none = TmdbService::new(None);
+        assert_eq!(none.title_cast(&store, &movie, None).await, None);
+        let server = MockServer::start().await;
+        answers(&server, "/find/tt1", json!({ "movie_results": [] }), 1).await;
+        answers(&server, "/movie/7/credits", json!({ "cast": [] }), 1).await;
+        let service = service(&server);
+        assert_eq!(service.title_cast(&store, &movie, None).await, None);
+        assert_eq!(
+            service.title_cast(&store, &movie, None).await,
+            None,
+            "remembered"
+        );
+        let channel = title("channel", "tt1");
+        assert_eq!(service.title_cast(&store, &channel, None).await, None);
+        let empty = item("movie", "tt7", Some("7"));
+        assert_eq!(service.title_cast(&store, &empty, None).await, None);
+        assert_eq!(service.title_cast(&store, &empty, None).await, None);
+    }
+
+    /// The cast gives TMDB's id for a person: their page asks nothing about the name.
+    #[tokio::test]
+    async fn a_known_person_is_not_searched_by_name() {
+        let server = MockServer::start().await;
+        answers(
+            &server,
+            "/person/58650",
+            json!({ "id": 58650, "name": "Raymond Cruz", "biography": "An actor." }),
+            1,
+        )
+        .await;
+        let (service, store) = (service(&server), memory());
+        let show = item("series", "tt0903747", Some("1396"));
+        let found = service
+            .person(&store, 1, "Raymond Cruz", Some(58650), &show, "en")
+            .await
+            .unwrap();
+        assert_eq!(found.bio.as_deref(), Some("An actor."));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
 }

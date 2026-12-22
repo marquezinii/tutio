@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::clock::date_secs;
 use crate::error::{Error, Result, redact};
 use crate::rt::Limited;
 use crate::types::{lenient_vec, or_default};
@@ -359,7 +360,8 @@ pub fn same_name_key(name: &str) -> String {
         .collect()
 }
 
-/// Someone credited on a title (`credits`, `aggregate_credits`) or found by name.
+/// Someone credited on a title (`credits`, `aggregate_credits`, an episode's `guest_stars`)
+/// or found by name.
 #[derive(Debug, Deserialize)]
 struct Credited {
     id: u64,
@@ -367,9 +369,30 @@ struct Credited {
     name: Option<String>,
     #[serde(default)]
     original_name: Option<String>,
+    /// Who they play in a movie, a season or an episode.
+    #[serde(default, deserialize_with = "or_default")]
+    character: Option<String>,
+    /// Who they play across a whole series (`aggregate_credits`), and in how many episodes.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    roles: Vec<Role>,
+    #[serde(default, deserialize_with = "or_default")]
+    total_episode_count: u32,
+    #[serde(default, deserialize_with = "or_default")]
+    profile_path: Option<String>,
+    /// Their place in the billing: the lead is 0.
+    #[serde(default, deserialize_with = "or_default")]
+    order: Option<u32>,
 }
 
-/// A title's cast and crew, as far as finding a person by name needs.
+#[derive(Debug, Default, Deserialize)]
+struct Role {
+    #[serde(default, deserialize_with = "or_default")]
+    character: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    episode_count: u32,
+}
+
+/// A title's cast and crew: who plays whom, and finding a person by name.
 #[derive(Debug, Default, Deserialize)]
 pub struct Credits {
     #[serde(default, deserialize_with = "lenient_vec")]
@@ -659,6 +682,240 @@ pub fn pick_person(details: &PersonDetails, lang: Option<&Lang>) -> (Person, Vec
     (person, list)
 }
 
+// ---- who is in a title (R-DESC-6) --------------------------------------------------------------
+
+/// Faces in a list: drawn up to 64 px wide, so this holds on dense screens too.
+const FACE: &str = "https://image.tmdb.org/t/p/w185";
+/// People kept of a title's cast, and of an episode's guests: past these come the extras.
+pub const MAX_CAST: usize = 30;
+pub const MAX_GUESTS: usize = 20;
+
+/// Someone in a title's cast.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastMember {
+    /// TMDB's id for the person: their page needs no search by name.
+    pub id: u64,
+    pub name: String,
+    /// As TMDB writes it, in whatever language that is. `None`: playing themselves, or not
+    /// filled in.
+    pub character: Option<String>,
+    pub photo: Option<String>,
+}
+
+/// Whose cast an answer lists: the title's (a movie, a whole series), or one season's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CastOf {
+    #[default]
+    Title,
+    Season,
+}
+
+/// Who is in a movie, a series or one of its episodes. Never who is on screen: nobody
+/// publishes that.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleCast {
+    /// This very episode's guests.
+    pub guests: Vec<CastMember>,
+    /// Everyone else, the leads first.
+    pub cast: Vec<CastMember>,
+    pub of: CastOf,
+}
+
+impl TitleCast {
+    /// An episode's guests over its season's (or series') cast: nobody is listed twice.
+    pub fn new(guests: &[CastMember], mut cast: Vec<CastMember>, of: CastOf) -> Self {
+        cast.retain(|c| !guests.iter().any(|g| g.id == c.id));
+        Self {
+            guests: guests.to_vec(),
+            cast,
+            of,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.guests.is_empty() && self.cast.is_empty()
+    }
+}
+
+/// An episode as the add-on numbers and dates it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeRef {
+    pub season: u32,
+    pub episode: u32,
+    #[serde(default)]
+    pub released: Option<String>,
+}
+
+/// A season as TMDB answers it with its credits (`append_to_response=credits`).
+#[derive(Debug, Default, Deserialize)]
+pub struct SeasonDetails {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    episodes: Vec<EpisodeDetails>,
+    #[serde(default, deserialize_with = "or_default")]
+    credits: Credits,
+}
+
+#[derive(Debug, Deserialize)]
+struct EpisodeDetails {
+    episode_number: u32,
+    #[serde(default, deserialize_with = "or_default")]
+    air_date: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    guest_stars: Vec<Credited>,
+}
+
+/// A season's cast and each episode's guests, as kept: one request serves the whole season.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeasonCast {
+    pub cast: Vec<CastMember>,
+    pub episodes: Vec<EpisodeGuests>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EpisodeGuests {
+    pub episode: u32,
+    /// The day it aired, where it aired (`2008-01-20`).
+    pub aired: Option<String>,
+    pub guests: Vec<CastMember>,
+}
+
+impl SeasonCast {
+    /// TMDB lists guests for this episode number (they arrive days after it airs).
+    pub fn has_guests(&self, episode: u32) -> bool {
+        self.episodes
+            .iter()
+            .any(|e| e.episode == episode && !e.guests.is_empty())
+    }
+
+    /// The guests of the add-on's `episode`. Add-ons and TMDB don't always number alike, and
+    /// the wrong episode's guests are worse than none: they show only when both date that
+    /// number alike, and no other episode of the season fits the add-on's date better.
+    pub fn guests(&self, episode: &EpisodeRef) -> &[CastMember] {
+        let aired = |e: &EpisodeGuests| date_secs(e.aired.as_deref()?);
+        let found = self.episodes.iter().find(|e| e.episode == episode.episode);
+        let released = episode.released.as_deref().and_then(date_secs);
+        let (Some(found), Some(released)) = (found, released) else {
+            return &[];
+        };
+        let Some(day) = aired(found) else {
+            return &[];
+        };
+        let off = |day: i64| (released - day).abs();
+        let another_fits_better = self
+            .episodes
+            .iter()
+            .filter_map(aired)
+            .any(|other| off(other) < off(day));
+        if same_airing(day, released) && !another_fits_better {
+            &found.guests
+        } else {
+            &[]
+        }
+    }
+}
+
+/// Whether an add-on's date can be the day TMDB says it aired. TMDB has the day in the country
+/// it aired in; add-ons have that day, or the moment in UTC: from 14 h before the day begins
+/// there (Japan's evening) to 12 h after it ends (a night in the United States).
+fn same_airing(day: i64, released: i64) -> bool {
+    const HOUR: i64 = 3600;
+    (-14 * HOUR..=36 * HOUR).contains(&(released - day))
+}
+
+/// What TMDB adds to a character in English: the name alone is right in every language.
+const CHARACTER_NOTES: [&str; 5] = [
+    "voice",
+    "singing voice",
+    "uncredited",
+    "archive",
+    "credit only",
+];
+
+/// "Woody (voice)" is Woody; "Self" is nobody's character.
+fn character_name(raw: Option<&str>) -> Option<String> {
+    let mut name = raw?.trim();
+    while let Some((before, note)) = name.strip_suffix(')').and_then(|s| s.rsplit_once('(')) {
+        let note = note.trim().to_lowercase();
+        if !CHARACTER_NOTES.iter().any(|n| note.starts_with(n)) {
+            break;
+        }
+        name = before.trim_end();
+    }
+    if as_themselves(Some(name)) {
+        return None;
+    }
+    clean(Some(name))
+}
+
+/// At most `max` people, the best known on it first: across a series those in the most
+/// episodes, otherwise (and among equals) in billing order. Each person once: someone credited
+/// for two characters goes by the first.
+fn faces(people: &[Credited], max: usize) -> Vec<CastMember> {
+    let mut ranked: Vec<&Credited> = people.iter().collect();
+    // Stable: equal ones keep TMDB's order.
+    ranked.sort_by_key(|p| {
+        (
+            std::cmp::Reverse(p.total_episode_count),
+            p.order.unwrap_or(u32::MAX),
+        )
+    });
+    let mut list: Vec<CastMember> = Vec::new();
+    for p in ranked {
+        let Some(name) = clean(p.name.as_deref()).or_else(|| clean(p.original_name.as_deref()))
+        else {
+            continue;
+        };
+        // The character they played the longest (the first of equals).
+        let main = p
+            .roles
+            .iter()
+            .rev()
+            .max_by_key(|r| r.episode_count)
+            .and_then(|r| r.character.as_deref());
+        let character = character_name(p.character.as_deref().or(main));
+        if let Some(known) = list.iter_mut().find(|m| m.id == p.id) {
+            known.character = known.character.take().or(character);
+        } else if list.len() < max {
+            list.push(CastMember {
+                id: p.id,
+                name,
+                character,
+                photo: p
+                    .profile_path
+                    .as_deref()
+                    .filter(|p| p.starts_with('/'))
+                    .map(|p| format!("{FACE}{p}")),
+            });
+        }
+    }
+    list
+}
+
+/// Who is in a movie or a whole series.
+pub fn pick_cast(credits: &Credits) -> Vec<CastMember> {
+    faces(&credits.cast, MAX_CAST)
+}
+
+/// A season's cast, and who came as a guest in each of its episodes.
+pub fn pick_season(details: &SeasonDetails) -> SeasonCast {
+    SeasonCast {
+        cast: pick_cast(&details.credits),
+        episodes: details
+            .episodes
+            .iter()
+            .map(|e| EpisodeGuests {
+                episode: e.episode_number,
+                aired: clean(e.air_date.as_deref()),
+                guests: faces(&e.guest_stars, MAX_GUESTS),
+            })
+            .collect(),
+    }
+}
+
 // ---- client ---------------------------------------------------------------------------------
 
 /// A TMDB API client. The token is either the "API Read Access Token" (sent as a bearer
@@ -816,6 +1073,15 @@ impl Tmdb {
             Some(_) => self.get(&format!("/tv/{id}/aggregate_credits"), &[]).await,
             None => Ok(Credits::default()),
         }
+    }
+
+    /// A series' season with its cast and every episode's guests (one request).
+    pub async fn season(&self, id: u64, season: u32) -> Result<SeasonDetails> {
+        self.get(
+            &format!("/tv/{id}/season/{season}"),
+            &[("append_to_response", "credits")],
+        )
+        .await
     }
 
     /// TMDB's id for someone called `name`, when the title's credits don't have them: the best
@@ -1150,6 +1416,257 @@ mod tests {
         assert_eq!(
             pick_person(&PersonDetails::default(), None).0,
             Person::default()
+        );
+    }
+
+    fn credits(v: serde_json::Value) -> Credits {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn names(list: &[CastMember]) -> Vec<&str> {
+        list.iter().map(|m| m.name.as_str()).collect()
+    }
+
+    fn characters(list: &[CastMember]) -> Vec<Option<&str>> {
+        list.iter().map(|m| m.character.as_deref()).collect()
+    }
+
+    /// A movie's cast is in billing order, each person once, with the character's name alone
+    /// (TMDB's notes are in English) and nothing for people as themselves.
+    #[test]
+    fn a_movies_cast_is_in_billing_order_with_its_characters() {
+        let c = credits(json!({
+            "id": 862,
+            "cast": [
+                { "id": 12898, "name": "Tim Allen", "character": "Buzz Lightyear (voice)", "order": 1, "profile_path": null },
+                { "id": 31, "name": "Tom Hanks", "character": "Woody (voice)", "order": 0, "profile_path": "/th.jpg" },
+                { "id": 5, "name": "Unplaced", "character": "Man (with a hat)" },
+                { "id": 7167, "name": "Don Rickles", "character": "  ", "order": 2 },
+                { "id": 31, "name": "Tom Hanks", "character": "Another toy", "order": 3 },
+                { "id": 8, "name": "John Ratzenberger", "character": "Self (archive footage)", "order": 4 },
+                { "id": 9, "name": "", "original_name": "渡辺謙", "character": 7, "order": "5" },
+                { "id": 10, "name": " " },
+                { "name": "No id", "order": 0 },
+                "junk",
+            ],
+            "crew": [{ "id": 7879, "name": "John Lasseter", "job": "Director" }],
+        }));
+        let list = pick_cast(&c);
+        assert_eq!(
+            names(&list),
+            [
+                "Tom Hanks",
+                "Tim Allen",
+                "Don Rickles",
+                "John Ratzenberger",
+                "Unplaced",
+                "渡辺謙"
+            ]
+        );
+        assert_eq!(
+            characters(&list),
+            [
+                Some("Woody"),
+                Some("Buzz Lightyear"),
+                None,
+                None,
+                Some("Man (with a hat)"),
+                None
+            ]
+        );
+        assert_eq!(
+            list[0].photo.as_deref(),
+            Some("https://image.tmdb.org/t/p/w185/th.jpg")
+        );
+        assert_eq!(list[1].photo, None);
+        assert_eq!(list[0].id, 31);
+        // Finding a person by name still reads the same answer.
+        assert_eq!(find_person(&c, "John Lasseter"), Some(7879));
+    }
+
+    /// Someone credited twice, first without a character, takes the other one's.
+    #[test]
+    fn a_person_credited_twice_is_listed_once() {
+        let list = pick_cast(&credits(json!({ "cast": [
+            { "id": 1, "name": "Ann", "character": "", "order": 0 },
+            { "id": 2, "name": "Bo", "character": "Kit", "order": 1 },
+            { "id": 1, "name": "Ann", "character": "Queen", "order": 2 },
+        ]})));
+        assert_eq!(names(&list), ["Ann", "Bo"]);
+        assert_eq!(characters(&list), [Some("Queen"), Some("Kit")]);
+    }
+
+    /// Across a series, those in the most episodes come first (each season has its own
+    /// billing), as the character they played the longest.
+    #[test]
+    fn a_series_cast_goes_by_episodes() {
+        let list = pick_cast(&credits(json!({ "cast": [
+            { "id": 1, "name": "One Night Lead", "order": 0, "total_episode_count": 1,
+              "roles": [{ "character": "Stranger", "episode_count": 1 }] },
+            { "id": 2, "name": "Iwan Rheon", "order": 9, "total_episode_count": 38, "roles": [
+                { "character": "Ramsay Bolton", "episode_count": 18 },
+                { "character": "Ramsay Snow", "episode_count": 20 },
+            ]},
+            { "id": 3, "name": "Emilia Clarke", "order": 6, "total_episode_count": 78,
+              "roles": [{ "character": "Daenerys Targaryen", "episode_count": 78 }] },
+            { "id": 4, "name": "Kit Harington", "order": 5, "total_episode_count": 78, "roles": null },
+        ]})));
+        assert_eq!(
+            names(&list),
+            [
+                "Kit Harington",
+                "Emilia Clarke",
+                "Iwan Rheon",
+                "One Night Lead"
+            ]
+        );
+        assert_eq!(
+            characters(&list),
+            [
+                None,
+                Some("Daenerys Targaryen"),
+                Some("Ramsay Snow"),
+                Some("Stranger")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cast_stops_at_its_limit() {
+        let crowd: Vec<_> = (0..200u32)
+            .map(|i| json!({ "id": i + 1, "name": format!("P{i}"), "order": i }))
+            .collect();
+        let season: SeasonDetails = serde_json::from_value(json!({
+            "credits": { "cast": crowd },
+            "episodes": [{ "episode_number": 1, "guest_stars": crowd }],
+        }))
+        .unwrap();
+        let season = pick_season(&season);
+        assert_eq!(season.cast.len(), MAX_CAST);
+        assert_eq!(season.cast.last().unwrap().name, "P29");
+        assert_eq!(season.episodes[0].guests.len(), MAX_GUESTS);
+    }
+
+    /// TMDB's season as its documentation shows it: the season's cast, and each episode's
+    /// guests with the day it aired.
+    fn a_season() -> SeasonCast {
+        let details: SeasonDetails = serde_json::from_value(json!({
+            "_id": "5256c89f19c2956ff6046d47", "air_date": "2011-04-17",
+            "episodes": [
+                { "air_date": "2011-04-17", "episode_number": 1, "season_number": 1, "crew": [], "guest_stars": [
+                    { "character": "Benjen Stark", "credit_id": "5256c8b919c2956ff604836a", "order": 61,
+                      "id": 119783, "name": "Joseph Mawle", "profile_path": "/1Ocb9v3h54beGVoJMm4w50UQhLf.jpg" },
+                    { "character": "Waymar Royce", "order": 3, "id": 1223, "name": "Rob Ostlere", "profile_path": null },
+                ]},
+                { "air_date": "2011-04-24", "episode_number": 2, "guest_stars": [
+                    { "character": "Mycah", "order": 1, "id": 77, "name": "Rhodri Hosking" },
+                ]},
+                { "air_date": null, "episode_number": 3, "guest_stars": [{ "id": 78, "name": "Undated" }] },
+                { "air_date": "2011-05-08", "episode_number": 4, "guest_stars": null },
+                { "air_date": "2011-05-15", "guest_stars": [] },
+            ],
+            "credits": { "cast": [
+                { "character": "Tyrion Lannister", "order": 0, "id": 22970, "name": "Peter Dinklage" },
+            ], "crew": [] },
+        }))
+        .unwrap();
+        pick_season(&details)
+    }
+
+    fn episode(episode: u32, released: Option<&str>) -> EpisodeRef {
+        EpisodeRef {
+            season: 1,
+            episode,
+            released: released.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_season_keeps_each_episodes_guests() {
+        let s = a_season();
+        assert_eq!(names(&s.cast), ["Peter Dinklage"]);
+        // The episode without a number is left out.
+        assert_eq!(s.episodes.len(), 4);
+        assert!(s.has_guests(1));
+        assert!(!s.has_guests(4), "aired, nobody listed yet");
+        assert!(!s.has_guests(9), "not on TMDB yet");
+        // As Cinemeta dates it: the night in the United States, in UTC.
+        let guests = s.guests(&episode(1, Some("2011-04-18T05:00:00.000Z")));
+        assert_eq!(names(guests), ["Rob Ostlere", "Joseph Mawle"]);
+        assert_eq!(guests[1].character.as_deref(), Some("Benjen Stark"));
+    }
+
+    /// Add-ons don't always number as TMDB does: without the same date, no guests.
+    #[test]
+    fn guests_show_only_when_the_dates_agree() {
+        let s = a_season();
+        let shown = |n: u32, released: Option<&str>| !s.guests(&episode(n, released)).is_empty();
+        assert!(shown(1, Some("2011-04-17")));
+        assert!(shown(1, Some("2011-04-17T01:00:00Z")));
+        // Japan's evening is still the day before in UTC.
+        assert!(shown(2, Some("2011-04-23T15:30:00.000Z")));
+        // A week off (a double first episode counted as one), another year, no date at all.
+        assert!(!shown(2, Some("2011-04-17T05:00:00.000Z")));
+        assert!(!shown(1, Some("2011-04-25T05:00:00.000Z")));
+        assert!(!shown(1, Some("2001-01-31T22:00:00.000Z")));
+        assert!(!shown(1, None));
+        assert!(!shown(1, Some("soon")));
+        assert!(!shown(3, Some("2011-05-01")), "TMDB has no date for it");
+        assert!(!shown(9, Some("2011-04-17")));
+    }
+
+    /// A daily show one number off is a day off, which a time zone could explain: the episode
+    /// that fits the date better says it is another numbering.
+    #[test]
+    fn a_daily_shows_other_numbering_is_noticed() {
+        let guest = |id: u64| CastMember {
+            id,
+            name: format!("G{id}"),
+            ..CastMember::default()
+        };
+        let s = SeasonCast {
+            cast: vec![],
+            episodes: (1..=5)
+                .map(|n| EpisodeGuests {
+                    episode: n,
+                    aired: Some(format!("2024-03-0{n}")),
+                    guests: vec![guest(u64::from(n))],
+                })
+                .collect(),
+        };
+        assert_eq!(names(s.guests(&episode(3, Some("2024-03-03")))), ["G3"]);
+        assert!(s.guests(&episode(2, Some("2024-03-03"))).is_empty());
+        assert!(s.guests(&episode(4, Some("2024-03-03"))).is_empty());
+        // A season released in one day: the date fits them all, so the number decides.
+        let mut at_once = s;
+        for e in &mut at_once.episodes {
+            e.aired = Some("2021-09-17".into());
+        }
+        let released = Some("2021-09-17T17:00:00.000Z");
+        assert_eq!(names(at_once.guests(&episode(4, released))), ["G4"]);
+    }
+
+    /// Nobody is in both lists: a regular TMDB also counts as this episode's guest is a guest.
+    #[test]
+    fn nobody_is_listed_twice() {
+        let person = |id: u64| CastMember {
+            id,
+            name: format!("P{id}"),
+            ..CastMember::default()
+        };
+        let c = TitleCast::new(
+            &[person(2)],
+            vec![person(1), person(2), person(3)],
+            CastOf::Season,
+        );
+        assert_eq!(names(&c.guests), ["P2"]);
+        assert_eq!(names(&c.cast), ["P1", "P3"]);
+        assert!(TitleCast::default().is_empty());
+        // As the interface reads it.
+        assert_eq!(
+            serde_json::to_value(&c).unwrap()["of"],
+            json!("season"),
+            "types.ts names it so"
         );
     }
 

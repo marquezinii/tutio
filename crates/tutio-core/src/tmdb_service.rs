@@ -1,8 +1,9 @@
 //! TMDB as the apps ask it: a few requests at once, a rest after failures in a row, TMDB's id
 //! for a title (known, or looked up once and remembered), and the answers built on it, each
-//! cached in the store: titles and art in the app's language, trailers, a person's page, and
-//! the ratings a kids profile is filtered by (R-PROF-10). Every app (`tutio-shell`,
-//! `tutio-web`) keeps one [`TmdbService`] and calls these; the rules are here once.
+//! cached in the store: titles and art in the app's language, trailers, who is in a title, a
+//! person's page, and the ratings a kids profile is filtered by (R-PROF-10). Every app
+//! (`tutio-shell`, `tutio-web`) keeps one [`TmdbService`] and calls these; the rules are here
+//! once.
 //!
 //! The interface asks in batches for the cards it shows and lays the answers over the add-on's
 //! data when drawing: what is stored and synced (library, progress, seen marks) keeps the
@@ -19,7 +20,10 @@ use serde::{Deserialize, Serialize};
 use crate::kids::{self, Ratings};
 use crate::rt::{self, Instant};
 use crate::store::Store;
-use crate::tmdb::{self, CreditCandidate, Lang, Localized, Person, PersonCredit, Tmdb, Trailers};
+use crate::tmdb::{
+    self, CastMember, CastOf, CreditCandidate, EpisodeRef, Lang, Localized, Person, PersonCredit,
+    SeasonCast, TitleCast, Tmdb, Trailers,
+};
 use crate::{Error, keys};
 
 /// Requests to TMDB at once, across every batch.
@@ -43,6 +47,9 @@ const UNRATED_MAX_AGE: i64 = 2 * 24 * 3600;
 const PERSON_MAX_AGE: i64 = 7 * 24 * 3600;
 /// Who a name is on a title is kept a month.
 const NAME_MAX_AGE: i64 = 30 * 24 * 3600;
+/// "Nobody is listed yet" (a title's cast, an episode's guests) is believed for two days: they
+/// are filled in around the premiere.
+const NO_CAST_MAX_AGE: i64 = 2 * 24 * 3600;
 /// How long a batch of titles waits for the ratings a kids profile needs. What isn't known by
 /// then is hidden this time and asked again next time (finished lookups keep their answers).
 const KIDS_DEADLINE: Duration = Duration::from_secs(4);
@@ -371,20 +378,25 @@ impl TmdbService {
         Some(found)
     }
 
-    /// `name`'s page as credited on `title`, in `locale` (the biography; titles are localized
-    /// card by card), as `profile` may see it (a kids profile keeps only the titles rated for
-    /// children). `None` when TMDB can't be asked now or doesn't know the person.
+    /// `name`'s page as credited on `title` (`known`: TMDB's id for them, when the cast gave
+    /// it), in `locale` (the biography; titles are localized card by card), as `profile` may
+    /// see it (a kids profile keeps only the titles rated for children). `None` when TMDB can't
+    /// be asked now or doesn't know the person.
     pub async fn person(
         &self,
         store: &Mutex<Store>,
         profile: i64,
         name: &str,
+        known: Option<u64>,
         title: &TitleRef,
         locale: &str,
     ) -> Option<Person> {
         let tmdb = self.tmdb.as_ref()?;
         let lang = Lang::from_locale(locale);
-        let id = self.person_id(store, tmdb, name, title).await?;
+        let id = match known.filter(|&id| id != 0) {
+            Some(id) => id,
+            None => self.person_id(store, tmdb, name, title).await?,
+        };
         let tag = if lang.is_some() { locale } else { "en" };
         let key = format!("person|{id}|{tag}");
         let cached = store.lock().unwrap().cache_get(&key).ok().flatten();
@@ -506,6 +518,101 @@ impl TmdbService {
             }
         };
         Some(imdb.map(|id| c.with_imdb(id)))
+    }
+
+    /// Who is in `title` (R-DESC-6): a movie's or a whole series' cast; with `episode`, that
+    /// season's (the series' when TMDB has none for it), and the episode's own guests when TMDB
+    /// and the add-on mean the same episode. `None` when there is nobody to show: TMDB can't be
+    /// asked, doesn't know the title or lists no one.
+    pub async fn title_cast(
+        &self,
+        store: &Mutex<Store>,
+        title: &TitleRef,
+        episode: Option<&EpisodeRef>,
+    ) -> Option<TitleCast> {
+        let tmdb = self.tmdb.as_ref()?;
+        let media = tmdb::media(&title.kind)?;
+        let known = known_id(&store.lock().unwrap(), title);
+        let id = match known {
+            Some(id) => id,
+            None => {
+                let _turn = self.gate.acquire().await;
+                if !self.allows() {
+                    return None;
+                }
+                self.resolve_id(store, tmdb, title).await?
+            }
+        }?;
+        // Season 0 is extras to TMDB, and every episode to an add-on that numbers no seasons:
+        // no season's cast to show there.
+        let episode = episode.filter(|e| media == "tv" && e.season > 0);
+        let season = match episode {
+            Some(e) => {
+                self.kept(
+                    store,
+                    &format!("cast|tv|{id}|{}", e.season),
+                    |s: &SeasonCast| !s.cast.is_empty() && s.has_guests(e.episode),
+                    async { Ok(tmdb::pick_season(&tmdb.season(id, e.season).await?)) },
+                )
+                .await
+            }
+            None => None,
+        }
+        .unwrap_or_default();
+        let guests = episode.map_or(&[][..], |e| season.guests(e));
+        let found = if season.cast.is_empty() {
+            let cast = self
+                .kept(
+                    store,
+                    &format!("cast|{media}|{id}"),
+                    |c: &Vec<CastMember>| !c.is_empty(),
+                    async { Ok(tmdb::pick_cast(&tmdb.credits(&title.kind, id).await?)) },
+                )
+                .await
+                .unwrap_or_default();
+            TitleCast::new(guests, cast, CastOf::Title)
+        } else {
+            TitleCast::new(guests, season.cast.clone(), CastOf::Season)
+        };
+        (!found.is_empty()).then_some(found)
+    }
+
+    /// The answer kept under `key`, else `ask`'s (kept in turn): believed for a month, or two
+    /// days while it isn't `complete`. One that TMDB can't refresh now still serves (offline),
+    /// never past the month (TMDB's terms allow six).
+    async fn kept<T: Default + Serialize + serde::de::DeserializeOwned>(
+        &self,
+        store: &Mutex<Store>,
+        key: &str,
+        complete: impl Fn(&T) -> bool,
+        ask: impl Future<Output = crate::Result<T>>,
+    ) -> Option<T> {
+        // The answer, and whether it is still believed.
+        let read = || -> Option<(T, bool)> {
+            let (json, age) = store.lock().unwrap().cache_get(key).ok()??;
+            let found: T = serde_json::from_str(&json).ok()?;
+            let believed = age <= NO_CAST_MAX_AGE || complete(&found);
+            (age <= MAX_AGE).then_some((found, believed))
+        };
+        if let Some((found, true)) = read() {
+            return Some(found);
+        }
+        let _turn = self.gate.acquire().await;
+        // Another screen may have asked for it while this one waited its turn.
+        let old = match read() {
+            Some((found, true)) => return Some(found),
+            old => old.map(|(found, _)| found),
+        };
+        if !self.allows() {
+            return old;
+        }
+        let Some(found) = self.tally(ask.await) else {
+            return old;
+        };
+        if let Ok(json) = serde_json::to_string(&found) {
+            put(store, key, &json);
+        }
+        Some(found)
     }
 
     /// See [`KidsStatus`], for `profile`.

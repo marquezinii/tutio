@@ -29,6 +29,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tutio_core::sync::{Cloud, Session, SyncStatus};
+use tutio_core::tmdb::EpisodeRef;
 use tutio_core::tmdb_service::{TitleRef, TmdbService};
 use tutio_core::{Addon, AddonClient, Store};
 
@@ -87,6 +88,7 @@ pub const COMMANDS: &[&str] = &[
     "localize",
     "localize_available",
     "trailers",
+    "title_cast",
     "person",
     "profiles_list",
     "profile_create",
@@ -280,13 +282,22 @@ impl Web {
                 let locale: String = arg(a, "locale")?;
                 ok(self.tmdb.trailers(&self.store, &item, &locale).await)
             }
+            "title_cast" => {
+                let title: TitleRef = arg(a, "title")?;
+                let episode: Option<EpisodeRef> = arg(a, "episode")?;
+                ok(self
+                    .tmdb
+                    .title_cast(&self.store, &title, episode.as_ref())
+                    .await)
+            }
             "person" => {
                 let (name, title): (String, TitleRef) = (arg(a, "name")?, arg(a, "title")?);
+                let known: Option<u64> = arg(a, "personId")?;
                 let locale: String = arg(a, "locale")?;
                 let profile = self.profile();
                 ok(self
                     .tmdb
-                    .person(&self.store, profile, &name, &title, &locale)
+                    .person(&self.store, profile, &name, known, &title, &locale)
                     .await)
             }
             // Profiles.
