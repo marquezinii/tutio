@@ -11,10 +11,13 @@
 //! cached by TMDB's own id (`tmdb|pt-BR|movie|771`), never by the add-on's: an add-on that
 //! sends a wrong TMDB id for an IMDb id only mislabels its own card.
 
+mod gate;
+
 use std::sync::Mutex;
 use std::time::Duration;
 
 use futures::StreamExt;
+use gate::Gate;
 use serde::{Deserialize, Serialize};
 
 use crate::kids::{self, Ratings};
@@ -130,7 +133,7 @@ pub struct KidsStatus {
 /// TMDB for one app: the client (`None` when the build has no token), the gate and the breaker.
 pub struct TmdbService {
     tmdb: Option<Tmdb>,
-    gate: async_lock::Semaphore,
+    gate: Gate,
     breaker: Mutex<Breaker>,
     /// Searches in a row that TMDB kept waiting for nothing: on a connection too slow for it,
     /// search stops asking for a while. Apart from `breaker`, whose requests may take longer.
@@ -214,7 +217,7 @@ impl TmdbService {
     pub fn new(tmdb: Option<Tmdb>) -> Self {
         Self {
             tmdb,
-            gate: async_lock::Semaphore::new(PARALLEL),
+            gate: Gate::new(PARALLEL),
             breaker: Mutex::default(),
             too_slow: Mutex::default(),
         }
@@ -405,7 +408,7 @@ impl TmdbService {
         let lang = Lang::from_locale(locale);
         let id = match known.filter(|&id| id != 0) {
             Some(id) => id,
-            None => self.person_id(store, tmdb, name, title).await?,
+            None => self.person_id(store, tmdb, name, title).await??,
         };
         let tag = if lang.is_some() { locale } else { "en" };
         let key = format!("person|{id}|{tag}");
@@ -442,6 +445,11 @@ impl TmdbService {
     /// The page as `profile` may see it. The cache keeps the whole page, so the filter follows
     /// whoever is watching.
     async fn person_for(&self, store: &Mutex<Store>, profile: i64, mut person: Person) -> Person {
+        // Two of TMDB's titles can have one IMDb id: the same card twice, the best known stays.
+        let mut seen = std::collections::HashSet::new();
+        person
+            .credits
+            .retain(|c| seen.insert((c.kind.clone(), c.id.clone())));
         person.credits = self
             .kids_keep(store, profile, std::mem::take(&mut person.credits), |c| {
                 TitleRef {
@@ -456,16 +464,17 @@ impl TmdbService {
 
     /// TMDB's id for `name`: on the title's credits (its cast, then its crew), else the best
     /// known person with exactly that name. Remembered per title and name (0: nobody found).
+    /// `None`: TMDB couldn't be asked; `Some(None)`: it knows nobody by that name.
     async fn person_id(
         &self,
         store: &Mutex<Store>,
         tmdb: &Tmdb,
         name: &str,
         title: &TitleRef,
-    ) -> Option<u64> {
+    ) -> Option<Option<u64>> {
         let folded = tmdb::same_name_key(name);
         if folded.is_empty() {
-            return None;
+            return Some(None);
         }
         let key = format!("personid|{}|{}|{folded}", title.kind, title.id);
         let cached = store.lock().unwrap().cache_get(&key).ok().flatten();
@@ -473,7 +482,7 @@ impl TmdbService {
             && let Ok(id) = value.parse::<u64>()
             && (id != 0 && age <= NAME_MAX_AGE || age <= UNKNOWN_MAX_AGE)
         {
-            return (id != 0).then_some(id);
+            return Some((id != 0).then_some(id));
         }
         let _turn = self.gate.acquire().await;
         if !self.allows() {
@@ -490,7 +499,7 @@ impl TmdbService {
             None => self.tally(tmdb.search_person(name).await)?,
         };
         put(store, &key, &found.unwrap_or(0).to_string());
-        found
+        Some(found)
     }
 
     /// The candidate with its IMDb id: `Some(None)` when TMDB has none (left out of the page),
@@ -820,10 +829,13 @@ impl TmdbService {
         Some(found)
     }
 
-    /// What TMDB recommends after `item`. It learns that title's id, and nothing else.
+    /// What TMDB recommends after `item` (nothing for a title or a kind it doesn't have). It
+    /// learns that title's id, and nothing else. `None`: it couldn't be asked.
     pub async fn recommended(&self, store: &Mutex<Store>, item: &TitleRef) -> Option<Vec<Listed>> {
         let tmdb = self.tmdb.as_ref()?;
-        let media = tmdb::media(&item.kind)?;
+        let Some(media) = tmdb::media(&item.kind) else {
+            return Some(Vec::new());
+        };
         let id = {
             let _turn = self.gate.acquire().await;
             if !self.allows() {
@@ -852,7 +864,8 @@ impl TmdbService {
         self.kept_a_week(store, &key, tmdb.discover(mix)).await
     }
 
-    /// The titles of `name`, as credited on `title`, with TMDB's kind of each.
+    /// The titles of `name`, as credited on `title`, with TMDB's kind of each (none when it
+    /// knows nobody by that name). `None`: it couldn't be asked.
     pub async fn titles_with(
         &self,
         store: &Mutex<Store>,
@@ -860,7 +873,9 @@ impl TmdbService {
         title: &TitleRef,
     ) -> Option<Vec<(String, Listed)>> {
         let tmdb = self.tmdb.as_ref()?;
-        let id = self.person_id(store, tmdb, name, title).await?;
+        let Some(id) = self.person_id(store, tmdb, name, title).await? else {
+            return Some(Vec::new());
+        };
         self.kept_a_week(store, &format!("films|{id}"), tmdb.filmography(id))
             .await
     }

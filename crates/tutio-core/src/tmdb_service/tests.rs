@@ -409,6 +409,34 @@ async fn a_slow_tmdb_never_holds_a_search() {
     assert!(service.allows(), "TMDB itself isn't given up on");
 }
 
+/// A title opened while a wall of cards is being translated waits for the ones already asked,
+/// not for all of them: first come, first served.
+#[tokio::test]
+async fn one_request_does_not_wait_behind_a_batch_of_cards() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(found(serde_json::json!({})).set_delay(Duration::from_millis(40)))
+        .mount(&server)
+        .await;
+    let service = tmdb_at(&server).await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let cards: Vec<TitleRef> = (1..=40)
+        .map(|i| item("movie", &format!("tt{i}"), Some(&i.to_string())))
+        .collect();
+    let opened = item("movie", "tt999", Some("999"));
+    let (cards, trailers) = tokio::join!(service.localize(&store, &cards, "pt-BR"), async {
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        service.trailers(&store, &opened, "pt-BR").await
+    });
+    assert!(cards.iter().all(Option::is_some) && trailers.is_some());
+    let asked = server.received_requests().await.unwrap();
+    let place = asked
+        .iter()
+        .position(|r| r.url.path().starts_with("/movie/999"))
+        .unwrap();
+    assert!(place <= 2 * PARALLEL, "asked after {place} others");
+}
+
 /// Half a picture would put the wrong title first: with less than half of the answers the
 /// search goes on without TMDB. What did arrive is kept for the next time.
 #[tokio::test]
@@ -703,5 +731,71 @@ mod cast {
             .unwrap();
         assert_eq!(found.bio.as_deref(), Some("An actor."));
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    /// Two of TMDB's titles can carry the same IMDb id (a film and its re-release): one card, the
+    /// better known. A page kept from before is read the same way.
+    #[tokio::test]
+    async fn a_persons_titles_are_there_once() {
+        let server = MockServer::start().await;
+        let film = |id: u64, name: &str, votes: u64| json!({ "id": id, "media_type": "movie", "title": name, "character": "Her", "vote_count": votes });
+        answers(
+            &server,
+            "/person/7",
+            json!({ "id": 7, "name": "Ann Actor", "combined_credits": { "cast": [
+                film(1, "The Film", 900), film(2, "The Film (again)", 10), film(3, "Another", 5),
+            ]}}),
+            1,
+        )
+        .await;
+        for (id, imdb) in [(1, "tt5"), (2, "tt5"), (3, "tt6")] {
+            answers(
+                &server,
+                &format!("/movie/{id}/external_ids"),
+                json!({ "imdb_id": imdb }),
+                1,
+            )
+            .await;
+        }
+        let (service, store) = (service(&server), memory());
+        let on = item("movie", "tt5", Some("1"));
+        let names = |p: Person| -> Vec<String> { p.credits.into_iter().map(|c| c.name).collect() };
+        let page = service.person(&store, 1, "Ann Actor", Some(7), &on, "en");
+        assert_eq!(names(page.await.unwrap()), ["The Film", "Another"]);
+
+        let credit = |tmdb_id: u64| json!({ "id": "tt5", "kind": "movie", "tmdbId": tmdb_id, "name": format!("Kept {tmdb_id}"), "poster": null, "year": null });
+        let kept = json!({
+            "id": 7, "name": "Ann Actor", "photo": null, "bio": null, "department": null,
+            "birthday": null, "deathday": null, "placeOfBirth": null,
+            "credits": [credit(1), credit(2)],
+        });
+        put(&store, "person|7|en", &kept.to_string());
+        let page = service.person(&store, 1, "Ann Actor", Some(7), &on, "en");
+        assert_eq!(names(page.await.unwrap()), ["Kept 1"]);
+    }
+
+    /// "Nobody by that name" and "not a kind TMDB has" are answers: only failing to ask isn't.
+    #[tokio::test]
+    async fn not_found_is_an_answer() {
+        let server = MockServer::start().await;
+        answers(&server, "/movie/1/credits", json!({ "cast": [] }), 1).await;
+        answers(&server, "/search/person", json!({ "results": [] }), 1).await;
+        let (service, store) = (service(&server), memory());
+        let on = item("movie", "tt1", Some("1"));
+        for _ in 0..2 {
+            let found = service.titles_with(&store, "Nobody Known", &on).await;
+            assert_eq!(found.map(|l| l.len()), Some(0));
+        }
+        let anime = title("anime", "kitsu:1");
+        let found = service.recommended(&store, &anime).await;
+        assert_eq!(found.map(|l| l.len()), Some(0));
+        // Down: that one couldn't be asked.
+        Mock::given(path("/find/tt2"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let down = title("movie", "tt2");
+        let found = service.titles_with(&store, "Someone Else", &down).await;
+        assert!(found.is_none());
     }
 }
