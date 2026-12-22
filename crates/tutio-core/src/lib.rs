@@ -17,6 +17,7 @@ pub mod player_prefs;
 pub mod presence;
 pub mod rt;
 pub mod skip;
+pub mod sound;
 pub mod sources;
 pub mod store;
 pub mod subtitle_files;

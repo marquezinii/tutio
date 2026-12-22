@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::autopick::{self, Binge, Prefs, Quality, TorrentPolicy};
 use crate::keys;
+use crate::sound::SoundMode;
 use crate::store::Store;
 
 /// Player preferences saved by the settings screen.
@@ -37,9 +38,16 @@ pub struct PlayerPrefs {
     /// Volume each title starts at (0-130).
     #[serde(deserialize_with = "lenient")]
     pub volume: Option<u32>,
-    /// Even out loud explosions and quiet dialogue.
+    /// The switch from before the sound modes ("even out the volume"): [`PlayerPrefs::sound`]
+    /// reads it as Night when no mode was ever chosen. Still written along with the mode, for a
+    /// backup opened by an older app.
     #[serde(deserialize_with = "lenient")]
     pub normalize: Option<bool>,
+    #[serde(deserialize_with = "lenient")]
+    pub sound_mode: Option<SoundMode>,
+    /// Windows: hand Dolby and DTS sound to the receiver as it is in the file.
+    #[serde(deserialize_with = "lenient")]
+    pub passthrough: Option<bool>,
     #[serde(deserialize_with = "lenient")]
     pub quality: Option<Quality>,
     #[serde(deserialize_with = "lenient")]
@@ -82,6 +90,16 @@ impl PlayerPrefs {
             .flatten()
             .map(|v| Self::parse(&v))
             .unwrap_or_default()
+    }
+
+    /// The sound mode in force. The old switch promised quieter explosions and clearer dialogue
+    /// "for watching at night": that is Night.
+    pub fn sound(&self) -> SoundMode {
+        self.sound_mode.unwrap_or(if self.normalize == Some(true) {
+            SoundMode::Night
+        } else {
+            SoundMode::Original
+        })
     }
 
     /// Automatic mode's preferences for the title `id`: these, in the app's language
@@ -140,6 +158,28 @@ mod tests {
         assert_eq!(p.volume, None);
         assert_eq!(p.hwdec, None);
         assert!(p.quality.is_none());
+    }
+
+    #[test]
+    fn the_old_volume_switch_is_night_until_a_mode_is_chosen() {
+        let mode = |json: &str| PlayerPrefs::parse(json).sound();
+        assert_eq!(mode("{}"), SoundMode::Original);
+        assert_eq!(mode(r#"{"normalize":true}"#), SoundMode::Night);
+        assert_eq!(mode(r#"{"normalize":false}"#), SoundMode::Original);
+        // A mode chosen since then wins, whatever the old switch says.
+        assert_eq!(
+            mode(r#"{"normalize":true,"soundMode":"original"}"#),
+            SoundMode::Original
+        );
+        assert_eq!(
+            mode(r#"{"normalize":false,"soundMode":"voices"}"#),
+            SoundMode::Voices
+        );
+        // A mode from a newer app reads as unset.
+        assert_eq!(
+            mode(r#"{"normalize":true,"soundMode":"cinema"}"#),
+            SoundMode::Night
+        );
     }
 
     #[test]
