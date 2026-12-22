@@ -145,6 +145,11 @@ A numbered run of a series' **Episodes**. Season 0 comes last and is shown as Ex
 **Add-on** numbers no seasons, the series is one plain list of episodes.
 _Avoid_: series (for one season), specials, part
 
+**Cast** (elenco):
+The people who act in a **Title** or in one **Season**, each with the character they play. The
+**Guests** (convidados) are the ones in a single **Episode**, listed apart from its season's cast.
+_Avoid_: credits, actors, crew, X-Ray
+
 **Source** (fonte):
 One way to play a **Title** or **Episode** that a **Source add-on** offers: a web address or a
 torrent, with its picture quality and language.

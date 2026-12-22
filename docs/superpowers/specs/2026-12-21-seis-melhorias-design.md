@@ -68,8 +68,9 @@ player. Teclado e leitor de tela completos.
 - **Clicar fora só fecha a caixa**: ela fica em cima dos episódios, e o clique tocaria um deles.
 - Fotos de episódio que o add-on anuncia e não tem (One Piece no Cinemeta) viram a caixa lisa, não
   o ícone de imagem quebrada.
-- **Ficou:** no Android, Voltar com a lista de temporadas aberta no player fecha o painel inteiro
-  (quem ouve o Voltar é a página do player). "Marcar temporada como vista" marca também episódios
+- No Android, Voltar com a lista de temporadas aberta no player fechava o painel inteiro; resolvido
+  com o painel do elenco (seção 4), que precisava do mesmo "voltar um passo".
+- **Ficou:** "Marcar temporada como vista" marca também episódios
   que ainda não saíram, como antes.
 
 ## 3. Som
@@ -91,6 +92,9 @@ privacidade, e uma proposta em fases com esboço de tela. Nada de código do pro
 **Entregue:** [estudo](2026-12-21-xray-estudo.md). Recomenda "Elenco" no player, por filme e por
 episódio, com o TMDB, e não prometer "quem está em cena": não há dado aberto disso, as legendas dão
 pista fraca, e os termos do TMDB e a lei de dados barram reconhecer rostos.
+
+**Fase 1 aprovada e feita no mesmo dia:** o elenco no player e na página do título (regra R-DESC-6).
+O que ela acabou sendo está no fim da seção 6 do estudo.
 
 ## 5. Atualização no Windows
 
@@ -125,7 +129,7 @@ auxiliar. Estudo, medidas e alternativas recusadas: `docs/atualizacao-windows.md
 - Sem histórico: a pessoa escolhe alguns títulos de que gosta e a página já funciona.
 - Um teste com perfis de mentira prova que ganha de "os mais populares".
 
-**O que ficou diferente ao construir** (regras R-DESC-5 a R-DESC-9, [descobrir.md](../../descobrir.md)):
+**O que ficou diferente ao construir** (regras R-DESC-5 e R-DESC-7 a R-DESC-10, [descobrir.md](../../descobrir.md)):
 - **Medição** (`tests/taste_eval`, 1.304 títulos reais): dos 20 primeiros títulos, a pessoa gosta de
   **50 %** em média, contra 27 % de "só o gênero favorito" e 12 % de "os mais populares".
 - A página abre com **uma** sugestão grande e o motivo dela, não com mais uma parede de fileiras.

@@ -1,4 +1,4 @@
-// The "For you" page's state (R-DESC-5 to R-DESC-9): what it shows while the backend looks for
+// The "For you" page's state (R-DESC-5, R-DESC-7 to R-DESC-10): what it shows while the backend looks for
 // titles, what a "not interested" does at once, and the words of each reason. The rules
 // (taste, ranking, what is true) are the core's (`taste`, `for_you.rs`).
 import { genreLabel } from "./genres";

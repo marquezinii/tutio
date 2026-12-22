@@ -1,6 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 
-// "For you" (R-DESC-5 to R-DESC-9) over the mock's stand-in taste (src/lib/mockForYou.ts) and a
+// "For you" (R-DESC-5, R-DESC-7 to R-DESC-10) over the mock's stand-in taste (src/lib/mockForYou.ts) and a
 // small fixed Cinemeta with genres, so there is something to be alike in.
 const KINDS: Record<string, Record<string, string[]>> = {
   movie: { Crime: ["Crime", "Mystery"], Romance: ["Romance", "Comedy"], Animation: ["Animation", "Family"] },

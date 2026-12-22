@@ -10,6 +10,7 @@ import type {
   Addon,
   CalendarEpisode,
   CatalogRef,
+  EpisodeRef,
   ImportReport,
   LibraryItem,
   Localized,
@@ -18,6 +19,7 @@ import type {
   Profile,
   Progress,
   SyncInfo,
+  TitleCast,
 } from "./types";
 
 const base = (u: string) => u.replace(/\/manifest\.json$/, "");
@@ -213,6 +215,7 @@ const handlers: Handlers = {
   localize_available: () => true,
   // No TMDB token in the preview: the add-on's own trailers.
   trailers: () => null,
+  title_cast: ({ title, episode }) => mockCast(title, episode),
   ...taste,
   // A stand-in person: the preview's filmography is Cinemeta's most popular titles.
   person: async ({ name }) => {
@@ -235,7 +238,7 @@ const handlers: Handlers = {
       id: 1,
       name,
       photo: null,
-      bio: `${name} is an actor and director. This biography stands in for TMDB's in the browser preview, which has no TMDB token.`,
+      bio: `${name} is an actor and director. This biography stands in for TMDB's in the browser preview, which has no TMDB token. It started on the stage, in a small company that toured the country for six years, and moved to television with a supporting role that was meant to last two episodes and stayed for three seasons. Since then it has gone back and forth between series and films, with a preference for first-time directors, and it now runs a theatre school with two old friends from that first company.`,
       department: "Acting",
       birthday: "1970-05-04",
       deathday: null,
@@ -502,6 +505,41 @@ const handlers: Handlers = {
   discord_available: () => true,
   discord_presence: () => {},
 };
+
+// `?nocast` in the first address: TMDB can't be asked about who is in a title (no token, down,
+// or a title it doesn't know), to see the title page and the player without it.
+const noCast = typeof location !== "undefined" && new URLSearchParams(location.search).has("nocast");
+
+/** Invented people, with the app's own portraits for photos; some have none, or a long name. */
+const EXTRAS: [name: string, character: string | null, avatar: string | null][] = [
+  ["Marina Duarte", "Inspector Helena Prado", "a05"],
+  ["Maximiliana Vasconcelos de Albuquerque", "The Commander of the Northern Garrison", null],
+  ["Jo Li", "Kit", "a11"],
+  ["Daniel Okonkwo-Fitzgerald", "Dr. Samuel Ashworth-Whitmore", "a16"],
+  ["Ingrid Solheim", null, "a22"],
+  ["Tomás Arriaga", "The Ferryman", null],
+  ["Yuki Tanabe", "Rin", "a25"],
+  ["Bartholomew Kingsley", "Old Barnaby", "a31"],
+  ["Aïcha Benali", "Nadia", "a37"],
+  ["Pavel Novotný", "Sergeant Dvořák", null],
+  ["Grace Mbeki", "The Judge", "a40"],
+];
+
+/** Who is in a title, as the backend answers it: its add-on's names first, then invented people. */
+async function mockCast(title: { kind: string; id: string }, episode: EpisodeRef | null): Promise<TitleCast | null> {
+  if (noCast || (title.kind !== "movie" && title.kind !== "series")) return null;
+  const { meta } = await get<{ meta: { cast?: unknown } }>(`${base(CINEMETA)}/meta/${title.kind}/${encodeURIComponent(title.id)}.json`);
+  const own = Array.isArray(meta?.cast) ? (meta.cast as string[]) : [];
+  const roles = ["Alex Moreau", "Captain Wren", "Theodora Vance", "Silas"];
+  const people = [
+    ...own.map((name, i): (typeof EXTRAS)[number] => [name, roles[i % roles.length], `a0${(i % 9) + 1}`]),
+    ...EXTRAS,
+  ].map(([name, character, avatar], i) => ({ id: 9000 + i, name, character, photo: avatar && `/avatars/${avatar}.webp` }));
+  await wait(250);
+  const inSeason = !!episode && episode.season > 0;
+  const guests = inSeason && episode.released ? people.splice(-4, 3) : [];
+  return { guests, cast: people, of: inSeason ? "season" : "title" };
+}
 
 /** The series the profile follows, as the backend reads them: its library's and Continue watching's. */
 function mockFollowed() {

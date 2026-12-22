@@ -7,7 +7,7 @@
   import Icon from "./Icon.svelte";
 
   /**
-   * "Titles you like" (R-DESC-8): what the page goes by before there is a history, and a way
+   * "Titles you like" (R-DESC-9): what the page goes by before there is a history, and a way
    * to correct it later, with the titles refused so far. Each choice is saved as it is made.
    */
   let {

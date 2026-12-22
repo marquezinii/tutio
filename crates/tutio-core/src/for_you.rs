@@ -1,4 +1,4 @@
-//! The Discover page's "For you" (R-DESC-5 to R-DESC-9): gathers the titles a profile's taste is
+//! The Discover page's "For you" (R-DESC-5, R-DESC-7 to R-DESC-10): gathers the titles a profile's taste is
 //! worked out from and the ones it could like, and asks [`crate::taste`] for the page. Every app
 //! (`tutio-shell`, `tutio-web`) calls these functions; the rules are here and there.
 //!
@@ -385,7 +385,7 @@ pub async fn marks(
     Ok(tmdb.kids_keep(store, profile, list, title).await)
 }
 
-/// Records what the profile says about a title (R-DESC-7): the page drops it, or goes by it,
+/// Records what the profile says about a title (R-DESC-8): the page drops it, or goes by it,
 /// from the next answer on.
 pub fn say(store: &Store, profile: i64, mark: &TasteMark) -> Result<()> {
     remember(store, profile, &mark.meta_id)?;

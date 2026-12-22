@@ -3,7 +3,9 @@
   import { genreLabel } from "#lib/genres.ts";
   import { outcome } from "#lib/outcome.ts";
   import { trailerList, type Trailer } from "#lib/trailer.ts";
-  import { HOLD_MS, canLocalize, localized, request } from "#lib/localize.svelte.ts";
+  import { castOfTitle, peopleOn, personLink } from "#lib/cast.ts";
+  import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
+  import { layout } from "#lib/layout.svelte.ts";
   import {
     FINISHED,
     episodeWindow,
@@ -24,11 +26,12 @@
   import SeasonPicker from "#lib/components/SeasonPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
+  import Face from "#lib/components/Face.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import TrailerPlayer from "#lib/components/TrailerPlayer.svelte";
   import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "#lib/playback.svelte.ts";
   import { tick, untrack } from "svelte";
-  import type { DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
+  import type { CastMember, DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -371,6 +374,30 @@
   // A translated title without a logo in that language is written out, not drawn in English.
   const shownLogo = $derived(loc?.logo ?? (loc?.name ? null : meta?.logo));
   const shownDesc = $derived(loc?.description ?? meta?.description);
+
+  // Who is in it, with faces and characters (R-DESC-6). Wherever they may come, their row has its
+  // height from the start, and the add-on's names stand in it without them: nothing on the page
+  // moves when the answer lands. Undefined while it is on its way, null when there is nobody.
+  let cast = $state.raw<CastMember[] | null | undefined>(undefined);
+  let castGaveUp = $state(false);
+  const castRow = $derived(peopleOn() && (meta?.type === "movie" || meta?.type === "series"));
+  // A phone's row scrolls sideways.
+  const faces = $derived((cast ?? []).slice(0, layout.mobile ? 8 : 4));
+  $effect(() => {
+    cast = undefined;
+    castGaveUp = false;
+    if (!meta || !castRow) return;
+    let stale = false;
+    const timer = setTimeout(() => (castGaveUp = true), HOLD_MS);
+    castOfTitle(meta).then((found) => {
+      if (!stale) cast = found?.cast ?? null;
+    });
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  });
+
   // The trailer plays over the page, inside Tutio (YouTube's app is a button away in it).
   function openTrailer() {
     if (trailers.length) playingTrailers = [...trailers];
@@ -413,12 +440,6 @@
   const watchLabel = (v: Video) =>
     seasonless ? t("detail.watchEpisodeOnly", { n: v.episode ?? "" }) : t("detail.watchEpisode", { s: v.season ?? 0, e: v.episode ?? 0 });
   const streamInfo = (s: Stream) => s.description ?? s.title ?? s.behaviorHints.filename ?? "";
-  const people = $derived(canLocalize() && ui.localizedArt);
-  const personLink = (name: string, m: Meta) => {
-    const q = new URLSearchParams({ name, type: m.type, id: m.id });
-    if (m.moviedbId) q.set("tmdb", m.moviedbId);
-    return `/person?${q}`;
-  };
   const epDate = (v: Video) => (v.released ? formatDate(v.released, { day: "numeric", month: "short", year: "numeric" }) : "");
 </script>
 
@@ -427,7 +448,7 @@
 <!-- Cast and directors open their page when TMDB can be asked (a token in the build and
      "Titles and posters in your language" on, as for trailers: R-DESC-3); plain names otherwise. -->
 {#snippet names(list: string[])}
-  {#each list as name, i (`${name}:${i}`)}{#if i > 0}{", "}{/if}{#if people && meta}<a
+  {#each list as name, i (`${name}:${i}`)}{#if i > 0}{", "}{/if}{#if peopleOn() && meta}<a
         class="person"
         href={personLink(name, meta)}>{name}</a
       >{:else}{name}{/if}{/each}
@@ -520,9 +541,34 @@
             {/if}
           </div>
         </div>
-        {#if meta.cast.length || meta.director.length}
+        {#if castRow}
+          <div class="cast-row">
+            {#if faces.length}
+              <ul class="cast" aria-label={t("detail.cast")}>
+                {#each faces as m (m.id)}
+                  <li>
+                    <a class="member" href={personLink(m.name, meta, m.id)} aria-label={[m.name, m.character].filter(Boolean).join(", ")} title={m.name}>
+                      <Face name={m.name} photo={m.photo} />
+                      <span class="who">
+                        <span class="actor">{m.name}</span>
+                        {#if m.character}<span class="character">{m.character}</span>{/if}
+                      </span>
+                    </a>
+                  </li>
+                {/each}
+              </ul>
+            {:else if cast === undefined && !castGaveUp}
+              <div class="cast" aria-hidden="true">
+                {#each [0, 1, 2] as i (i)}<span class="member waiting"><span class="blank"></span></span>{/each}
+              </div>
+            {:else if meta.cast.length}
+              <dl class="credits"><dt>{t("detail.cast")}</dt><dd>{@render names(meta.cast.slice(0, 4))}</dd></dl>
+            {/if}
+          </div>
+        {/if}
+        {#if (meta.cast.length && !castRow) || meta.director.length}
           <dl class="credits">
-            {#if meta.cast.length}<dt>{t("detail.cast")}</dt><dd>{@render names(meta.cast.slice(0, 4))}</dd>{/if}
+            {#if meta.cast.length && !castRow}<dt>{t("detail.cast")}</dt><dd>{@render names(meta.cast.slice(0, 4))}</dd>{/if}
             {#if meta.director.length}<dt>{t("detail.director")}</dt><dd>{@render names(meta.director.slice(0, 2))}</dd>{/if}
           </dl>
         {/if}
@@ -823,6 +869,79 @@
     gap: 4px 14px;
     margin: 26px 0 0;
     font-size: 13.5px;
+  }
+  /* The faces' row: one line of people, as tall without them. It may reach past the text above
+     it, where the artwork's lower edge is dark all the way. */
+  .cast-row {
+    display: flex;
+    align-items: center;
+    height: 48px;
+    margin-top: 24px;
+    width: max-content;
+    max-width: min(920px, 100vw - 2 * var(--gutter));
+  }
+  .cast-row .credits,
+  .cast-row + .credits {
+    margin-top: 0;
+  }
+  .cast-row + .credits {
+    margin-top: 12px;
+  }
+  .cast {
+    display: flex;
+    gap: 22px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .cast li {
+    min-width: 0;
+  }
+  .member {
+    --face: 48px;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    border-radius: 24px;
+  }
+  .member:focus-visible {
+    border-radius: 24px;
+  }
+  .who {
+    min-width: 0;
+    max-width: 160px;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.35;
+    text-shadow: 0 1px 12px rgba(0, 0, 0, 0.5);
+  }
+  .actor,
+  .character {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .actor {
+    font-size: 13.5px;
+    font-weight: 650;
+    text-decoration: underline transparent;
+    text-underline-offset: 3px;
+    transition: text-decoration-color var(--t-fast);
+  }
+  .member:hover .actor {
+    text-decoration-color: currentColor;
+  }
+  .character {
+    font-size: 12.5px;
+    color: var(--slate-2);
+  }
+  .waiting .blank {
+    width: var(--face);
+    height: var(--face);
+    margin-right: 90px;
+    border-radius: 50%;
+    background: rgba(245, 245, 245, 0.08);
   }
   .credits dt {
     color: var(--slate);
@@ -1268,6 +1387,26 @@
     flex-direction: column;
     gap: 18px;
     margin-top: 20px;
+  }
+  /* The row of faces runs from edge to edge and scrolls sideways. */
+  :global(html.mobile) .cast-row {
+    width: auto;
+    max-width: none;
+    margin-top: 18px;
+  }
+  :global(html.mobile) .cast {
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 0 var(--gutter);
+    gap: 18px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  :global(html.mobile) .cast li {
+    flex: none;
+  }
+  :global(html.mobile) .who {
+    max-width: 136px;
   }
   /* Play (and Resume) take the whole width, one under the other. */
   :global(html.mobile) .main-acts {

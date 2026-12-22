@@ -1,7 +1,7 @@
 # Descobrir: "Para você"
 
 Como o Tutio sugere títulos pelo gosto de um perfil, e como sabemos que não é uma lista
-genérica. As regras são R-DESC-5 a R-DESC-9
+genérica. As regras são R-DESC-5 e R-DESC-7 a R-DESC-10
 ([jornadas-regras-estados.md](product/jornadas-regras-estados.md)).
 
 ## Como funciona

@@ -83,6 +83,33 @@ export interface Video {
   overview?: string | null;
 }
 
+/** Someone in a title's cast, from TMDB (crates/tutio-core/src/tmdb.rs). */
+export interface CastMember {
+  /** TMDB's id for the person. */
+  id: number;
+  name: string;
+  /** As TMDB writes it; none for people playing themselves. */
+  character?: string | null;
+  photo?: string | null;
+}
+
+/** Who is in a movie, a series or one of its episodes: never who is on screen right now. */
+export interface TitleCast {
+  /** This very episode's guests. */
+  guests: CastMember[];
+  /** Everyone else, the leads first. */
+  cast: CastMember[];
+  /** Whose cast `cast` is: the title's (a movie, a whole series) or the episode's season's. */
+  of: "title" | "season";
+}
+
+/** An episode as the add-on numbers and dates it. */
+export interface EpisodeRef {
+  season: number;
+  episode: number;
+  released?: string | null;
+}
+
 /** A person's page (cast and directors) from TMDB (crates/tutio-core/src/tmdb.rs). */
 export interface Person {
   id: number;

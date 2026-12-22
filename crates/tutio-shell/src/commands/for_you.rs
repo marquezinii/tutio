@@ -1,4 +1,4 @@
-//! The Discover page's "For you" (R-DESC-5 to R-DESC-9): the rules are `tutio_core::for_you`'s
+//! The Discover page's "For you" (R-DESC-5, R-DESC-7 to R-DESC-10): the rules are `tutio_core::for_you`'s
 //! and `tutio_core::taste`'s. Everything here is about the active profile.
 
 use tutio_core::for_you::{self, ForYou, Sources};

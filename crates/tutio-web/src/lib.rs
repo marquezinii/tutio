@@ -31,6 +31,7 @@ use serde_json::Value;
 use tutio_core::for_you;
 use tutio_core::store::TasteMark;
 use tutio_core::sync::{Cloud, Session, SyncStatus};
+use tutio_core::tmdb::EpisodeRef;
 use tutio_core::tmdb_service::{TitleRef, TmdbService};
 use tutio_core::{Addon, AddonClient, Store};
 
@@ -89,6 +90,7 @@ pub const COMMANDS: &[&str] = &[
     "localize",
     "localize_available",
     "trailers",
+    "title_cast",
     "person",
     "for_you",
     "taste_starters",
@@ -287,16 +289,25 @@ impl Web {
                 let locale: String = arg(a, "locale")?;
                 ok(self.tmdb.trailers(&self.store, &item, &locale).await)
             }
+            "title_cast" => {
+                let title: TitleRef = arg(a, "title")?;
+                let episode: Option<EpisodeRef> = arg(a, "episode")?;
+                ok(self
+                    .tmdb
+                    .title_cast(&self.store, &title, episode.as_ref())
+                    .await)
+            }
             "person" => {
                 let (name, title): (String, TitleRef) = (arg(a, "name")?, arg(a, "title")?);
+                let known: Option<u64> = arg(a, "personId")?;
                 let locale: String = arg(a, "locale")?;
                 let profile = self.profile();
                 ok(self
                     .tmdb
-                    .person(&self.store, profile, &name, &title, &locale)
+                    .person(&self.store, profile, &name, known, &title, &locale)
                     .await)
             }
-            // For you (R-DESC-5 to R-DESC-9).
+            // For you (R-DESC-5, R-DESC-7 to R-DESC-10).
             "for_you" => ok(self.for_you(arg(a, "refresh")?).await?),
             "taste_starters" => ok(self.taste_starters().await?),
             "taste_marks" => {

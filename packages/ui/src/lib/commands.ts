@@ -14,6 +14,7 @@ import type {
   CatalogRef,
   CustomList,
   DiscoverCatalog,
+  EpisodeRef,
   ImportPreview,
   ImportReport,
   KidsStatus,
@@ -33,6 +34,7 @@ import type {
   Stream,
   SyncInfo,
   TasteMark,
+  TitleCast,
   Trailers,
 } from "./types";
 
@@ -179,7 +181,8 @@ export type Commands = {
   localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
   localize_available: Cmd<None, boolean>;
   trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;
-  person: Cmd<{ name: string; title: LocalizeItem; locale: string }, Person | null>;
+  title_cast: Cmd<{ title: LocalizeItem; episode: EpisodeRef | null }, TitleCast | null>;
+  person: Cmd<{ name: string; personId: number | null; title: LocalizeItem; locale: string }, Person | null>;
   for_you: Cmd<{ refresh: boolean }, ForYou>;
   taste_starters: Cmd<None, MetaPreview[]>;
   taste_marks: Cmd<None, TasteMark[]>;
@@ -296,6 +299,7 @@ const names: { [K in CommandName]: true } = {
   localize: true,
   localize_available: true,
   trailers: true,
+  title_cast: true,
   person: true,
   for_you: true,
   taste_starters: true,

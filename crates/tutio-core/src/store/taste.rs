@@ -1,4 +1,4 @@
-//! What the Discover page keeps (R-DESC-5 to R-DESC-8): what a profile said about titles there
+//! What the Discover page keeps (R-DESC-5, R-DESC-8, R-DESC-10): what a profile said about titles there
 //! ("not interested", "titles you like"), the titles gathered to suggest from, and what is
 //! known about the titles of its history. It also reads that history the way taste needs it.
 //!

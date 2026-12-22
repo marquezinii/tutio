@@ -1,6 +1,6 @@
 # Estudo: algo como o X-Ray do Prime Video no Tutio
 
-Data: 2026-12-21 · Status: fase 1 aprovada pelo Felipe em 2026-12-21 (seção 8) · Nada de código do produto aqui.
+Data: 2026-12-21 · Status: fase 1 aprovada pelo Felipe (seção 8) e feita em 2026-12-21 (fim da seção 6).
 Contexto: seção 4 de [seis melhorias](2026-12-21-seis-melhorias-design.md).
 
 ## 1. Recomendação
@@ -170,6 +170,24 @@ Escolher um rosto abre a ficha dentro do painel (biografia curta, "Conhecido por
 quem é quem). Por isso a pausa mostra só rostos, e nome e convidados só com o painel aberto.
 
 **Bônus barato:** o mesmo dado põe rosto e personagem na página do título, que hoje mostra até 4 nomes.
+
+**Feito (2026-12-21), e o que a fase 1 acabou sendo** (regra R-DESC-6, `CastPanel.svelte`):
+- **Só o botão, no alto, do lado oposto ao Voltar, em todas as telas.** A barra de baixo já tem até seis
+  botões num celular: em pé ela passa da tela (416 px de conteúdo em 362), e deitada sobra pouco mais
+  que o nome da fonte. Nada de rostos na pausa (seção 8).
+- **Na página do título, uma linha de rosto, ator e personagem sob os botões**, no lugar dos nomes. A
+  altura fica reservada desde o começo; se a resposta demora, os nomes do add-on ocupam o lugar.
+- **Convidados exigem a data.** O Cinemeta dá dia e hora em UTC, até 29 h depois do dia do TMDB (Breaking
+  Bad) ou 8 h antes (Attack on Titan): vale de 14 h antes a 36 h depois, se nenhum outro episódio casar
+  melhor. Onde o add-on tem a data errada (The Office americano, no Cinemeta), fica só o elenco.
+- **Perfil infantil:** no player lê a lista e não abre ficha. Na página do título abre a página da
+  pessoa, como já podia.
+- **Um painel só no player** (`PlayerPanel.svelte`): episódios e elenco usam a mesma moldura e o mesmo
+  "voltar um passo", o que também fez o Voltar do Android fechar a lista de temporadas antes do painel.
+- **Falta conferir com o TMDB de verdade** (não há token nesta máquina): os testes usam respostas no
+  formato da documentação pública, e ela não diz com todas as letras que a temporada aceita
+  `append_to_response=credits`. Se não aceitar, faltam o elenco da temporada e a série entra no lugar;
+  os convidados vêm na própria temporada.
 
 ### Depois, só com motivo
 - **Fase 2: a ordem segue a conversa (P a M), se a fase 1 for usada.** Com legenda de texto ligada, quem

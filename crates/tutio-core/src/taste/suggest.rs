@@ -1,5 +1,5 @@
 //! The "For you" page out of a [`Taste`] and the titles at hand: what is left out, the order,
-//! the rows, and the reason each one gives (R-DESC-5 to R-DESC-7). Pure, like the rest of
+//! the rows, and the reason each one gives (R-DESC-5, R-DESC-7, R-DESC-8). Pure, like the rest of
 //! `taste`.
 //!
 //! A reason is a fact of this profile, checked here before it is said: a title it really

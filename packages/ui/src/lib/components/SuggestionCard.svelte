@@ -5,7 +5,7 @@
   import Icon from "./Icon.svelte";
   import PosterCard from "./PosterCard.svelte";
 
-  /** A suggested title: its poster, and "not interested" in its corner (R-DESC-7). */
+  /** A suggested title: its poster, and "not interested" in its corner (R-DESC-8). */
   let { meta, onrefuse }: { meta: MetaPreview; onrefuse: (m: MetaPreview) => void } = $props();
   const label = $derived(t("forYou.notInterestedIn", { title: localized(meta)?.name ?? meta.name }));
 </script>
