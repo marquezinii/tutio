@@ -10,10 +10,10 @@ use tutio_core::subtitles::{self, SubsChoice};
 use super::prefs::player_prefs;
 use super::subfiles::SubFile;
 use crate::commands::{CmdResult, err};
-use crate::state::Shared;
+use crate::state::{AppState, Shared};
 
 /// What the active profile last did in the player's subtitle menu.
-pub(super) fn subs_choice(state: &Shared<'_>) -> SubsChoice {
+pub(super) fn subs_choice(state: &AppState) -> SubsChoice {
     SubsChoice::from_setting(
         state
             .setting(&keys::subs_choice(state.profile()))

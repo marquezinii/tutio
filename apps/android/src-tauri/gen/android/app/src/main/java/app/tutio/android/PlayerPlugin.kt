@@ -45,11 +45,14 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.VideoSize
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -61,6 +64,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -147,6 +151,11 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private val subStyle = JSONObject()
   // Subtitle delay (the page's sync control): shifts the text renderer, see SubtitleShift.kt.
   private val subShift = SubtitleShift()
+
+  // The sound modes, surround on two speakers and volume above 100 % (Sound.kt).
+  private val sound = SoundProcessor { channels, rate -> foldsHere(activity.applicationContext, channels, rate) }
+  // Dolby or DTS is going undecoded to a receiver: nothing can be done to it on the way.
+  private var undecoded = false
 
   // A frame was drawn (or data is ready) for the current file. Until then the position is
   // only where playback was asked to start: reporting it would tell the page the picture
@@ -455,7 +464,10 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     // Platform decoders first; the bundled ffmpeg only for audio the phone can't decode
     // (AC3/EAC3/DTS/TrueHD on most phones).
     val renderers = subShift.wrap(
-      DefaultRenderersFactory(activity)
+      object : DefaultRenderersFactory(activity) {
+        override fun buildAudioSink(context: Context, float: Boolean, params: Boolean): AudioSink =
+          soundSink(context, sound)
+      }
         .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         .setEnableDecoderFallback(true),
     )
@@ -468,6 +480,11 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       .build()
     p.setVideoSurfaceView(surface)
     p.addListener(listener)
+    p.addAnalyticsListener(object : AnalyticsListener {
+      override fun onAudioTrackInitialized(time: AnalyticsListener.EventTime, config: AudioSink.AudioTrackConfig) {
+        undecoded = !Util.isEncodingLinearPcm(config.encoding)
+      }
+    })
     player = p
     return p
   }
@@ -680,8 +697,16 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   }
 
   private fun applyVolume() {
-    val v = if (muted) 0.0 else volume / 100.0 * (if (ducked) 0.2 else 1.0)
-    player?.volume = v.coerceIn(0.0, 1.0).toFloat()
+    player?.volume = SoundRules.playerVolume(volume, muted, ducked)
+    askSound { sound.ask(boostDb = SoundRules.boostDb(volume)) }
+  }
+
+  /** A change to the sound itself. A receiver getting Dolby or DTS as it is needs it decoded from
+   * now on (or no longer): the source opens again at the same moment. */
+  private fun askSound(change: () -> Unit) {
+    val before = sound.touches()
+    change()
+    if (undecoded && !before && sound.touches() && url != null) rebuildSource()
   }
 
   // ---- commands -------------------------------------------------------------------
@@ -784,6 +809,18 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     applyVolume()
     property("volume", volume)
     invoke.resolve()
+  }
+
+  /** The sound mode, as numbers (`tutio_core::sound`). */
+  @Command
+  fun sound(invoke: Invoke) {
+    try {
+      val shape = soundShape(invoke.getArgs())
+      askSound { sound.ask(shape = shape) }
+      invoke.resolve()
+    } catch (e: JSONException) {
+      invoke.reject(e.message)
+    }
   }
 
   private fun setMuted(m: Boolean) {

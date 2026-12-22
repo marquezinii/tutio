@@ -45,6 +45,8 @@ pub struct AppState {
     pub tmdb: tutio_core::tmdb_service::TmdbService,
     /// A player build holds `player` (see [`AppState::player_now`]).
     player_building: AtomicBool,
+    /// The player that got the starting volume (see [`AppState::first_title_on`]).
+    started_at_volume: Mutex<Option<std::sync::Weak<dyn crate::player::Player>>>,
     cache_dir: PathBuf,
     /// Automatic mode's links gathered lately (the next episode's, prefetched).
     pub sources: Arc<tutio_core::sources::SourceCache>,
@@ -152,6 +154,7 @@ impl AppState {
             play_lock: Mutex::new(()),
             tmdb,
             player_building: Default::default(),
+            started_at_volume: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             sources: Default::default(),
             pin_turn: Default::default(),
@@ -409,6 +412,20 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// Whether this is the first title `player` gets: true once for each player. By the player
+    /// and not by the process, which can outlive its window and build another for the next one
+    /// ([`crate::closing`]).
+    pub(crate) fn first_title_on(&self, player: &SharedPlayer) -> bool {
+        let mut last = self.started_at_volume.lock().unwrap();
+        // The Weak keeps the address taken, so a later player can't be mistaken for this one.
+        let this = Arc::downgrade(player);
+        let known = last.as_ref().is_some_and(|p| p.ptr_eq(&this));
+        *last = Some(this);
+        !known
+    }
+}
+
 /// What `slot` holds, else what `build` makes, kept there. Built under the slot, so there is
 /// only ever one (the page sets a property on mount while `play` starts; two builds meant two
 /// mpv instances on the window). `building` says a build holds the slot.
@@ -483,6 +500,7 @@ impl AppState {
             play_lock: Mutex::new(()),
             tmdb: tutio_core::tmdb_service::TmdbService::new(None),
             player_building: Default::default(),
+            started_at_volume: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
             pin_turn: Default::default(),

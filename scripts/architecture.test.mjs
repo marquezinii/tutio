@@ -114,6 +114,9 @@ test("ui_filter_covers_command_lists", () => {
   const globs = ciFilter("ui");
   const read_by_test = [...read(UI_COMMANDS_TEST).matchAll(/"(?:\.\.\/)+([^"?]+)\?raw"/g)].map((m) => m[1]);
   assert.ok(read_by_test.length >= 3, "commands.test.ts reads the Rust command lists");
+  // The browser's sound modes, against the core's numbers and what they measure on Windows.
+  for (const m of read("packages/ui/src/lib/player/soundDsp.test.ts").matchAll(/core\("([^"]+)"\)/g)) read_by_test.push(`crates/tutio-core/${m[1]}`);
+  assert.ok(read_by_test.length >= 5, "soundDsp.test.ts reads the core's sound files");
   const missing = read_by_test.filter((p) => !globs.some((g) => globMatches(g, p)));
   assert.deepEqual(missing, [], `ui filter misses ${missing.join(", ")}`);
 });

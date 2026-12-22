@@ -20,6 +20,7 @@ pub mod relevance;
 pub mod rt;
 pub mod search;
 pub mod skip;
+pub mod sound;
 pub mod sources;
 pub mod store;
 pub mod subtitle_files;

@@ -213,3 +213,110 @@ fn dropping_the_last_handle_shuts_mpv_down() {
     drop(copy);
     wait_for(&rx, 10, "shutdown", |e| *e == PlayerEvent::Shutdown);
 }
+
+/// The app can close its window and open another in the same process, each with a player of its
+/// own: the second shapes the sound as the first did, and neither hangs when let go of mid-film.
+#[test]
+fn a_player_after_the_first_has_the_sound_it_is_told() {
+    let night: tutio_player::Sound = {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../tutio-core/src/sound.json");
+        let all: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        serde_json::from_value(all["night"].clone()).unwrap()
+    };
+    for _ in 0..2 {
+        let Some((p, rx)) = player() else { return };
+        p.set_sound(night);
+        p.load("av://lavfi:sine=duration=20", None).unwrap();
+        wait_for_position(&rx, 0.2);
+        let af = p.get_property("af").unwrap().unwrap_or_default();
+        assert!(af.contains("acompressor"), "{af}");
+        drop(p);
+        wait_for(&rx, 10, "shutdown", |e| *e == PlayerEvent::Shutdown);
+    }
+}
+
+/// 20 s of silence as Dolby Digital 5.1: one encoded frame (`silence.ac3`), over and over.
+fn dolby() -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("silence-{:?}.ac3", std::thread::current().id()));
+    let frame = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/silence.ac3")).unwrap();
+    std::fs::write(&path, frame.repeat(625)).unwrap();
+    path
+}
+
+/// Waits for the output to take this kind of sound: `spdif-ac3` undecoded, `float` decoded.
+fn wait_for_output(p: &Player, undecoded: bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let out = p.get_property("audio-out-params").unwrap();
+        if out
+            .as_ref()
+            .is_some_and(|o| o.contains("spdif") == undecoded)
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < until,
+            "undecoded: {undecoded}, got {out:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn wait_for_position(rx: &Receiver<PlayerEvent>, past: f64) {
+    wait_for(rx, 10, "the film to go on", |e| {
+        matches!(e, PlayerEvent::Property { name, value }
+            if name == "time-pos" && value.as_f64().is_some_and(|t| t > past))
+    });
+}
+
+/// The null output takes any stream, as a receiver would.
+#[test]
+fn dolby_goes_out_undecoded_only_while_nothing_touches_the_sound() {
+    let Some((p, rx)) = player() else { return };
+    let file = dolby();
+    p.set_passthrough(true);
+    p.load(file.to_str().unwrap(), None).unwrap();
+    wait_for_output(&p, true);
+    // Turning it down has to work: from here on Tutio decodes.
+    p.set_property("volume", "60").unwrap();
+    wait_for_output(&p, false);
+    wait_for_position(&rx, 0.5);
+    p.set_property("volume", "100").unwrap();
+    wait_for_output(&p, true);
+    p.set_property("speed", "1.5").unwrap();
+    wait_for_output(&p, false);
+    p.set_property("speed", "1").unwrap();
+    wait_for_output(&p, true);
+    p.set_passthrough(false);
+    wait_for_output(&p, false);
+    wait_for_position(&rx, 1.0);
+    assert!(p.get_property("af").unwrap().unwrap_or_default().is_empty());
+    let _ = std::fs::remove_file(file);
+}
+
+/// Speakers that take no Dolby: the film must go on, decoded. mpv alone would stand still at its
+/// first frame. Needs a sound card (it hears only silence) that refuses the stream, as the ones
+/// built into a PC do: `cargo test -p tutio-player --test real_mpv -- --ignored`.
+#[test]
+#[ignore = "opens the real sound card, with silence"]
+fn a_device_that_refuses_dolby_gets_it_decoded_and_the_film_goes_on() {
+    let Some((p, rx)) = player() else { return };
+    let file = dolby();
+    p.set_property("ao", "wasapi").unwrap();
+    p.set_passthrough(true);
+    p.load(file.to_str().unwrap(), None).unwrap();
+    wait_for(
+        &rx,
+        5,
+        "passthrough-refused",
+        |e| matches!(e, PlayerEvent::Property { name, value } if name == "passthrough-refused" && *value == true),
+    );
+    wait_for_position(&rx, 1.0);
+    wait_for_output(&p, false);
+    // The next film doesn't ask again.
+    p.load(file.to_str().unwrap(), None).unwrap();
+    wait_for(&rx, 5, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
+    wait_for_position(&rx, 1.0);
+    let _ = std::fs::remove_file(file);
+}

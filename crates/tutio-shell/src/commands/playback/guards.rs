@@ -1,6 +1,8 @@
 //! What the page may ask of the player: the commands and properties its controls use, and
 //! web addresses only.
 
+use tutio_core::sound::SoundMode;
+
 /// The page may only ask the player for what its controls do. mpv itself can run programs
 /// (`run`, `subprocess`), load scripts or read files, so nothing else goes through.
 pub(super) fn allowed_command(args: &[&str]) -> bool {
@@ -36,6 +38,11 @@ pub(super) fn allowed_property(name: &str) -> bool {
     )
 }
 
+/// The value of `sound-mode`: one of the modes by name, and nothing that could be a filter.
+pub(super) fn sound_mode(value: &str) -> Option<SoundMode> {
+    SoundMode::parse(value)
+}
+
 /// Only web addresses reach the player. A `file:` path or a Windows share (`\\host\share`)
 /// from an add-on would make the system open local files or connect to a remote SMB server
 /// (and hand it the Windows password hash). The same rule as source picking, so a link picked
@@ -63,6 +70,19 @@ mod tests {
         assert!(allowed_property("audio-delay"));
         assert!(!allowed_property("scripts"));
         assert!(!allowed_property("input-ipc-server"));
+    }
+
+    #[test]
+    fn the_page_picks_a_sound_mode_never_a_filter() {
+        assert_eq!(sound_mode("night"), Some(SoundMode::Night));
+        assert_eq!(sound_mode("original"), Some(SoundMode::Original));
+        for refused in ["", "NIGHT", "lavfi=[amovie=C:/x.wav]", r#"{"ceilingDb":0}"#] {
+            assert_eq!(sound_mode(refused), None, "{refused}");
+        }
+        // The players' own names for it stay out of the page's reach.
+        for name in ["af", "sound", "passthrough", "audio-spdif", "audio-device"] {
+            assert!(!allowed_property(name), "{name}");
+        }
     }
 
     #[test]

@@ -54,6 +54,8 @@ pub fn set(name: &str, value: &str) -> Option<Call> {
         "pause" => call("pause", json!({ "paused": yes(value) })),
         "volume" => call("volume", json!({ "volume": value.parse::<f64>().ok()? })),
         "mute" => call("mute", json!({ "muted": yes(value) })),
+        // The sound mode's numbers (`tutio_core::sound`), as the plugin's own processor reads them.
+        "sound" => call("sound", serde_json::from_str(value).ok()?),
         "speed" => call("speed", json!({ "speed": value.parse::<f64>().ok()? })),
         "time-pos" => call(
             "seek",
@@ -171,6 +173,17 @@ mod tests {
         );
         assert_eq!(set("sub-delay", "soon"), None);
         assert_eq!(set("audio-delay", "0.2"), None);
+    }
+
+    #[test]
+    fn the_sound_mode_reaches_the_plugin_as_numbers() {
+        assert_eq!(
+            set("sound", r#"{"voiceDb":2.0,"rest":null}"#),
+            call("sound", json!({ "voiceDb": 2.0, "rest": null }))
+        );
+        assert_eq!(set("sound", "night"), None);
+        // Windows only: Android decides by itself what a receiver gets.
+        assert_eq!(set("passthrough", "yes"), None);
     }
 
     #[test]

@@ -7,8 +7,8 @@ use tauri::{AppHandle, Manager};
 use tutio_core::types::{Stream, StreamSource};
 use tutio_stream::{FileHint, TorrentSource};
 
-use super::guards::{allowed_command, allowed_property, web_url};
-use super::prefs::apply_player_prefs;
+use super::guards::{allowed_command, allowed_property, sound_mode, web_url};
+use super::prefs::{apply_player_prefs, set_sound};
 use super::subfiles::{SubFile, fresh_dir, headers_for_sub, put_on};
 use super::subtitles::{addon_subtitles, wait_until_loaded};
 use crate::commands::sync::spawn_sync;
@@ -276,6 +276,11 @@ pub fn player_command(app: AppHandle, state: Shared<'_>, args: Vec<String>) -> C
 
 #[tauri::command]
 pub fn player_set(app: AppHandle, state: Shared<'_>, name: String, value: String) -> CmdResult<()> {
+    // The page names a sound mode; the filters behind it are never its to choose.
+    if name == "sound-mode" {
+        let mode = sound_mode(&value).ok_or("player_command_refused")?;
+        return set_sound(&state.player_now(&app).map_err(err)?, mode).map_err(err);
+    }
     if !allowed_property(&name) {
         return Err("player_command_refused".into());
     }

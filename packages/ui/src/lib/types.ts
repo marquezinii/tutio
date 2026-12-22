@@ -378,6 +378,9 @@ export type QualityPref = "best" | "fhd" | "hd";
 export type TorrentPolicy = "allow" | "avoid" | "never";
 export type SubStyle = "outline" | "shadow" | "box";
 
+/** How films sound (`tutio_core::sound`, docs/som.md). */
+export type SoundMode = "original" | "voices" | "night";
+
 export interface PlayerPrefs {
   audioLangs?: string;
   subLangs?: string;
@@ -392,8 +395,11 @@ export interface PlayerPrefs {
   hwdec?: boolean;
   /** Volume each title starts at (0-130). */
   volume?: number;
-  /** Even out loud and quiet scenes. */
+  /** What `soundMode` was before there were modes: true reads as night (lib/player/sound.ts). */
   normalize?: boolean;
+  soundMode?: SoundMode;
+  /** Windows: Dolby and DTS go to the receiver as they are in the file. */
+  passthrough?: boolean;
   /** Seconds the arrow keys and skip buttons jump. Default 10. */
   seekStep?: number;
   /** Open the player in full screen. */
