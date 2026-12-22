@@ -214,6 +214,27 @@ fn dropping_the_last_handle_shuts_mpv_down() {
     wait_for(&rx, 10, "shutdown", |e| *e == PlayerEvent::Shutdown);
 }
 
+/// The app can close its window and open another in the same process, each with a player of its
+/// own: the second shapes the sound as the first did, and neither hangs when let go of mid-film.
+#[test]
+fn a_player_after_the_first_has_the_sound_it_is_told() {
+    let night: tutio_player::Sound = {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../tutio-core/src/sound.json");
+        let all: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        serde_json::from_value(all["night"].clone()).unwrap()
+    };
+    for _ in 0..2 {
+        let Some((p, rx)) = player() else { return };
+        p.set_sound(night);
+        p.load("av://lavfi:sine=duration=20", None).unwrap();
+        wait_for_position(&rx, 0.2);
+        let af = p.get_property("af").unwrap().unwrap_or_default();
+        assert!(af.contains("acompressor"), "{af}");
+        drop(p);
+        wait_for(&rx, 10, "shutdown", |e| *e == PlayerEvent::Shutdown);
+    }
+}
+
 /// 20 s of silence as Dolby Digital 5.1: one encoded frame (`silence.ac3`), over and over.
 fn dolby() -> PathBuf {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
