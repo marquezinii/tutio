@@ -383,6 +383,126 @@ fn a_film_in_surround_on_two_speakers() {
     }
 }
 
+/// The gain `after` gave to `before`, dB, ten a second, where `before` is loud enough to hear.
+fn gains(before: &Sound, after: &Sound) -> Vec<Option<f64>> {
+    before
+        .momentary()
+        .iter()
+        .zip(after.momentary())
+        .map(|(b, a)| (*b > -50.0).then_some(a - b))
+        .collect()
+}
+
+/// How fast the gain comes back up and goes down, dB in half a second (95 % of the time, less).
+/// Coming back up is what is heard as breathing; going down is a loud scene held back.
+fn drift(gains: &[Option<f64>]) -> (f64, f64) {
+    let steps: Vec<f64> = gains
+        .windows(6)
+        .filter_map(|w| Some(w[5]? - w[0]?))
+        .collect();
+    let most = |sign: f64| {
+        let mut one: Vec<f64> = steps.iter().map(|s| (s * sign).max(0.0)).collect();
+        one.sort_by(f64::total_cmp);
+        one[((one.len() - 1) as f64 * 0.95) as usize]
+    };
+    (most(1.0), most(-1.0))
+}
+
+/// A real film's own 5.1 sound, on two speakers, then folded to stereo beforehand as the web's
+/// releases are. Not for CI, which has no film: `TUTIO_SOUND_FILM` names a 5.1 WAV in 32-bit
+/// float at 48 kHz (`docs/som.md`). The centre counts as the voice, as it does for the modes.
+#[test]
+#[ignore = "needs a film"]
+fn a_real_film() {
+    let path = std::env::var("TUTIO_SOUND_FILM").expect("TUTIO_SOUND_FILM names a WAV");
+    let all = read_wav(Path::new(&path));
+    assert_eq!((all.channels.len(), all.rate), (6, 48000), "5.1 at 48 kHz");
+    let only = |centre: bool| Sound {
+        rate: all.rate,
+        channels: all
+            .channels
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if (i == 2) == centre {
+                    c.clone()
+                } else {
+                    vec![0.0; c.len()]
+                }
+            })
+            .collect(),
+    };
+    let surround = Film {
+        voice: only(true),
+        rest: only(false),
+    };
+    let stereo = surround.in_stereo();
+    // A stereo release was mixed to fit: not past full scale by itself.
+    let fit = 10f64.powf((-1.0 - stereo.voice.mixed(&stereo.rest, 1.0).peak().max(-1.0)) / 20.0);
+    let stereo = Film {
+        voice: stereo.voice.scaled(fit as f32),
+        rest: stereo.rest.scaled(fit as f32),
+    };
+    for (title, film) in [("5.1 on two speakers", surround), ("Stereo", stereo)] {
+        let studio = Studio::new("stereo");
+        let plain = Studio::before();
+        let before = Heard::of(&plain, &film, false);
+        println!("\n{title}\n");
+        println!(
+            "| | Loudness (LUFS) | Range (LU) | True peak (dBTP) | Samples over 0 dBFS | Voice over the rest | Voice's gain in 0.5 s, up and down (dB) | The rest's |"
+        );
+        println!("|---|---|---|---|---|---|---|---|");
+        let row = |name: &str, h: &Heard| {
+            let voice = drift(&gains(&before.voice, &h.voice));
+            let rest = drift(&gains(&before.rest, &h.rest));
+            // Only while the voice speaks.
+            let mut over: Vec<f64> = before
+                .voice
+                .momentary()
+                .iter()
+                .zip(h.voice.momentary().iter().zip(h.rest.momentary()))
+                .filter(|(was, _)| **was > -40.0)
+                .map(|(_, (v, r))| v - r)
+                .collect();
+            over.sort_by(f64::total_cmp);
+            println!(
+                "| {name} | {:.1} | {:.1} | {:+.1} | {} | {:+.1} | {:.1}, {:.1} | {:.1}, {:.1} |",
+                h.whole.loudness(),
+                h.whole.range(),
+                h.whole.true_peak(),
+                h.whole.over(),
+                over[over.len() / 2],
+                voice.0,
+                voice.1,
+                rest.0,
+                rest.1,
+            );
+        };
+        row("Before", &before);
+        plain.player.set_property("volume", "130").unwrap();
+        row("Before at 130 %", &Heard::of(&plain, &film, false));
+        plain.player.set_property("volume", "100").unwrap();
+        plain.player.set_property("af", OLD_SWITCH).unwrap();
+        row(
+            "Before: \"even out the volume\"",
+            &Heard::of(&plain, &film, false),
+        );
+        for (title, name, volume) in [
+            ("Original", "original", "100"),
+            ("Original at 130 %", "original", "130"),
+            ("Clearer voices", "voices", "100"),
+            ("Night", "night", "100"),
+        ] {
+            studio.player.set_property("volume", volume).unwrap();
+            studio.player.set_sound(mode(name));
+            let heard = Heard::of(&studio, &film, false);
+            row(title, &heard);
+            assert_eq!(heard.whole.over(), 0, "{title}");
+            assert!(heard.whole.true_peak() < 0.0, "{title}");
+        }
+    }
+}
+
 /// The same film as the stereo track most web releases carry.
 #[test]
 fn a_film_in_stereo() {

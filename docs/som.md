@@ -15,9 +15,12 @@ modo.
 |---|---|---|---|
 | Canal central (as vozes) | como está | +2 dB | +2 dB |
 | Os outros canais | como estão | −2 dB, e o que passa de −30 dB é comprimido 3:1 | igual |
-| O conjunto, surround | como está | como está | acima de −40 dB, 3:1; depois +10 dB |
+| O conjunto, surround | como está | como está | acima de −40 dB, 3:1; depois +11 dB |
 | O conjunto, estéreo | como está | acima de −27 dB, 3:1; depois +4 dB | acima de −40 dB, 4:1; depois +12 dB |
 | Teto | −1 dB (só quando o som é tocado) | −1 dB | −12 dB |
+
+Depois de uma cena alta, o volume volta ao normal em cerca de 2 s (`releaseMs`). Era 1 s até a
+medição com um filme de verdade, abaixo.
 
 Os números moram num lugar só, [`crates/tutio-core/src/sound.json`](../crates/tutio-core/src/sound.json).
 O Windows os transforma em filtros do mpv, e o Android (`SoundDsp.kt`) e o navegador
@@ -44,8 +47,8 @@ quanto a voz fica acima (+) ou abaixo (−) do resto.
 | Antes, "normalizar" | −18,1 | 7,6 | −1,5 | 0 | −22,2 | −19,8 | −14,6 | +4,0 | −9,3 |
 | **Original**, 100 % | −15,2 | 25,1 | −0,5 | 0 | −36,9 | −26,1 | −11,7 | +4,2 | −9,1 |
 | **Original**, 130 % | −11,6 | 22,4 | −0,1 | 0 | −30,0 | −19,2 | −7,7 | +4,2 | −7,9 |
-| **Vozes mais claras** | −22,2 | 16,5 | −4,8 | 0 | −34,9 | −25,1 | −18,9 | **+9,9** | **+9,8** |
-| **Noite** | −28,0 | 5,7 | −14,0 | 0 | −31,6 | −28,2 | −26,1 | +7,8 | +7,9 |
+| **Vozes mais claras** | −22,3 | 16,4 | −4,8 | 0 | −34,9 | −24,9 | −18,9 | **+10,2** | **+11,0** |
+| **Noite** | −27,8 | 5,8 | −13,1 | 0 | −31,3 | −28,1 | −25,8 | +9,2 | +10,0 |
 
 **Filme em estéreo:**
 
@@ -54,14 +57,38 @@ quanto a voz fica acima (+) ou abaixo (−) do resto.
 | Antes, "normalizar" | −18,3 | 4,0 | −4,1 | 0 | −21,0 | −18,0 | −16,9 | +3,9 | −9,3 |
 | **Original**, 100 % (bit a bit) | −16,8 | 24,9 | −0,2 | 0 | −38,9 | −28,1 | −13,4 | +4,2 | −9,3 |
 | **Original**, 130 % | −12,5 | 23,5 | −0,1 | 0 | −32,0 | −21,2 | −8,6 | +4,2 | −8,1 |
-| **Vozes mais claras** | −24,9 | 13,6 | −7,7 | 0 | −35,0 | −27,0 | −21,5 | +3,0 | −8,2 |
-| **Noite** | −27,1 | 7,2 | −11,5 | 0 | −31,8 | −28,0 | −24,2 | +2,3 | −8,0 |
+| **Vozes mais claras** | −25,8 | 12,6 | −8,0 | 0 | −35,0 | −27,6 | −22,5 | +3,4 | −8,2 |
+| **Noite** | −28,1 | 7,0 | −11,6 | 0 | −32,4 | −29,0 | −25,3 | +3,2 | −8,2 |
+
+**Um filme de verdade** (2026-12-22): 4 minutos de *Sintel* (Blender Foundation, CC BY 3.0), com
+diálogo baixo, silêncio que vira luta e luta que vira silêncio, do 5.1 original para dois
+alto-falantes. O canal central conta como voz. "Sobe" e "desce" são quanto o ganho da voz muda em
+meio segundo (95 % do tempo, menos que isso): descer é segurar uma cena alta, subir depressa demais
+é o que se ouve como "respiração".
+
+| | Volume | Variação | Pico | Estouradas | Voz sobre o resto | Voz sobe | Voz desce |
+|---|---|---|---|---|---|---|---|
+| Antes, 100 % | −13,1 | 23,8 | **+4,0** | **7 300** | −3,1 | 0 | 0 |
+| Antes, 130 % | −6,3 | 23,8 | **+10,8** | **364 978** | −3,1 | 0 | 0 |
+| Antes, "normalizar" | −16,9 | 13,8 | +0,3 | 8 | −3,1 | 3,0 | 4,2 |
+| **Original**, 100 % | −13,7 | 23,1 | −0,7 | 0 | −3,3 | 0,4 | 0,4 |
+| **Original**, 130 % | −10,2 | 22,6 | −0,3 | 0 | −3,5 | 2,5 | 2,4 |
+| **Vozes mais claras** | −16,6 | 24,3 | −0,9 | 0 | **+12,2** | 0 | 0 |
+| **Noite** | −27,8 | 12,5 | −11,3 | 0 | +12,3 | 3,1 | 5,8 |
+
+O mesmo trecho já em estéreo: "Vozes mais claras" sobe 2,7 e desce 3,8; "Noite", 3,3 e 5,5; o
+"normalizar" antigo, 2,7 e 3,5; nada estoura.
 
 O que os números decidiram:
 
 - **O diálogo não some ao juntar 5.1 em estéreo.** A diferença entre voz e resto muda menos de
   0,5 dB. O defeito era outro: a soma dos canais passava do máximo e distorcia. É isso que o padrão
   corrige, com um limitador.
+- **A volta de 1 s era rápida demais.** Nos sinais sintéticos o modo Noite parecia oscilar menos que
+  o "normalizar" antigo; no filme, a voz subia 5,1 dB em meio segundo, contra 3,0. Com 2 s, sobe
+  3,1. Com 3 s subiria 2,1, mas um sussurro logo depois de uma luta ficaria 3 dB mais baixo.
+- **O estéreo do modo Noite não ganhou o +1 dB** que o 5.1 ganhou: ali ele fazia a troca de modo dar
+  um salto de 1,9 dB.
 - **Noite baixa o filme todo.** Por isso o volume cai ao escolhê-lo: a ideia é a pessoa subir o
   volume uma vez e não mexer mais.
 - **Ficaram de fora**, por não ajudarem nas medições: equalização e separação centro/lados em
@@ -97,6 +124,10 @@ cargo test --release -p tutio-player --test sound -- --nocapture --test-threads 
 # Depois de mudar sound.json: regrava os casos de referência a partir do libmpv...
 TUTIO_SOUND_WRITE=1 cargo test --release -p tutio-player --test sound -- --test-threads 1
 
+# Um filme de verdade: um WAV 5.1, float de 32 bits, 48 kHz (o ffmpeg faz de qualquer arquivo com
+# -vn -ar 48000 -c:a pcm_f32le). Uns 4 minutos bastam: o filme inteiro ocupa muita memória.
+TUTIO_SOUND_FILM=trecho.wav cargo test --release -p tutio-player --test sound -- --nocapture --ignored a_real_film
+
 # ...e cobra os outros dois por eles:
 pnpm test:ui                                        # navegador, a conta
 pnpm --filter @tutio/ui e2e webSound                # navegador, filmes com e sem CORS
@@ -114,9 +145,11 @@ com `QEMU_AUDIO_DRV=wav` e `QEMU_WAV_PATH` apontando para o arquivo.
 Medição garante nível, ausência de distorção e que os três aparelhos soam iguais. Não garante que
 soa bem. Falta uma pessoa ouvir:
 
-1. **Noite**: se a música "respira" (sobe e desce) depois de uma cena alta. A medida é 5,6 dB em 5.1
-   e 4,0 dB em estéreo, menos que os 6,5 e 8,2 dB do "normalizar" antigo.
-2. **Vozes mais claras** em 5.1: se a música recua com naturalidade e se 5 dB a mais de voz bastam.
+1. **Noite**: se a música "respira" (sobe e desce) depois de uma cena alta. Num filme de verdade a
+   voz oscila como no "normalizar" antigo; a música, um pouco mais (sobe 5,2 dB em meio segundo,
+   contra 3,2).
+2. **Vozes mais claras** em 5.1: se a música recua com naturalidade. No filme medido a voz ganha
+   15 dB sobre o resto, o que pode até ser demais para quem gosta da trilha.
 3. **130 %** em caixas de notebook: o limitador não deixa estourar no digital, mas a caixa pode.
 4. **Direto para o receiver**: que um aparelho de verdade aceita. Aqui só foi possível provar que a
    recusa é tratada.

@@ -117,6 +117,13 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
+// SoundTest reads these two from the core: without them here, new numbers in the sound modes left
+// the task "up to date" and the tests of the old ones green.
+tasks.withType<Test>().configureEach {
+    inputs.files(listOf("src/sound.json", "tests/sound-cases.json").map { rootProject.file("../../../../../crates/tutio-core/$it") })
+        .withPathSensitivity(PathSensitivity.NONE)
+}
+
 // Jackson 2.14+ (Tauri asks for 2.15) links java.lang.BootstrapMethodError, which Android 7
 // doesn't have: Tauri's plugin bridge crashed as Tutio started there. 2.13 is the last line
 // that runs on Android 7, and Tauri only uses its long-standing basics (ObjectMapper, JsonNode).

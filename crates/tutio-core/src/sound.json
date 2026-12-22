@@ -10,17 +10,17 @@
   "voices": {
     "voiceDb": 2.0,
     "restDb": -2.0,
-    "rest": { "thresholdDb": -30.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 10.0, "releaseMs": 1000.0, "makeupDb": 0.0 },
+    "rest": { "thresholdDb": -30.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 10.0, "releaseMs": 2000.0, "makeupDb": 0.0 },
     "surround": null,
-    "stereo": { "thresholdDb": -27.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 10.0, "releaseMs": 1000.0, "makeupDb": 4.0 },
+    "stereo": { "thresholdDb": -27.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 10.0, "releaseMs": 2000.0, "makeupDb": 4.0 },
     "ceilingDb": -1.0
   },
   "night": {
     "voiceDb": 2.0,
     "restDb": -2.0,
-    "rest": { "thresholdDb": -30.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 10.0, "releaseMs": 1000.0, "makeupDb": 0.0 },
-    "surround": { "thresholdDb": -40.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 20.0, "releaseMs": 1000.0, "makeupDb": 10.0 },
-    "stereo": { "thresholdDb": -40.0, "ratio": 4.0, "kneeDb": 12.0, "attackMs": 20.0, "releaseMs": 1000.0, "makeupDb": 12.0 },
+    "rest": { "thresholdDb": -30.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 10.0, "releaseMs": 2000.0, "makeupDb": 0.0 },
+    "surround": { "thresholdDb": -40.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 20.0, "releaseMs": 2000.0, "makeupDb": 11.0 },
+    "stereo": { "thresholdDb": -40.0, "ratio": 4.0, "kneeDb": 12.0, "attackMs": 20.0, "releaseMs": 2000.0, "makeupDb": 12.0 },
     "ceilingDb": -12.0
   }
 }
