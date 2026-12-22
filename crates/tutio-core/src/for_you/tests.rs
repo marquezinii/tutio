@@ -451,6 +451,76 @@ async fn tmdb_down_costs_only_its_part() {
     assert!(!page.offline && !page.page.rows.is_empty());
 }
 
+/// The titles rated for everybody by [`World::rated`].
+fn even(id: &str) -> bool {
+    let n: u64 = id.trim_start_matches("tt").parse().unwrap();
+    n.is_multiple_of(2)
+}
+
+impl World {
+    /// Every title is found under its own number; even ones are for everybody, odd ones for
+    /// adults.
+    async fn rated(self) -> Self {
+        Mock::given(method("GET"))
+            .and(path_regex("^/find/"))
+            .respond_with(|req: &Request| {
+                let id = req.url.path().trim_start_matches("/find/tt");
+                let film = matches!(id.as_bytes(), [b'1' | b'2', b'2', ..]);
+                let list = if film { "movie_results" } else { "tv_results" };
+                let n: u64 = id.parse().unwrap();
+                ResponseTemplate::new(200).set_body_json(json!({ list: [{ "id": n }] }))
+            })
+            .mount(&self.tmdb)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex("(content_ratings|release_dates)$"))
+            .respond_with(|req: &Request| {
+                let id: u64 = req.url.path().split('/').nth(2).unwrap().parse().unwrap();
+                let (series, film) = if id.is_multiple_of(2) {
+                    ("TV-Y", "G")
+                } else {
+                    ("TV-MA", "R")
+                };
+                ResponseTemplate::new(200).set_body_json(json!({ "results": [{
+                    "iso_3166_1": "US", "rating": series,
+                    "release_dates": [{ "certification": film, "type": 3 }]
+                }]}))
+            })
+            .mount(&self.tmdb)
+            .await;
+        self
+    }
+
+    /// The titles `who` is shown as marked.
+    async fn marked(&self, tmdb: &TmdbService) -> Vec<String> {
+        let list = marks(&self.store, tmdb, self.who).await.unwrap();
+        let mut ids: Vec<String> = list.into_iter().map(|m| m.meta_id).collect();
+        ids.sort();
+        ids
+    }
+
+    /// `who`'s opinion of a title, of which it is known that it is a crime series.
+    fn says(&self, id: &str, opinion: Opinion) {
+        let store = self.store.lock().unwrap();
+        let facts = Facts {
+            genres: vec!["Crime".into(), "Mystery".into()],
+            cast: vec!["Somebody".into()],
+            year: Some(2015),
+            ..Facts::default()
+        };
+        store.put_title_facts(id, &facts).unwrap();
+        let mark = TasteMark {
+            meta_id: id.into(),
+            meta_type: "series".into(),
+            name: format!("Marked {id}"),
+            poster: Some(format!("https://img/{id}.jpg")),
+            opinion,
+            marked_at: 0,
+        };
+        say(&store, self.who, &mark).unwrap();
+    }
+}
+
 /// Everything a kids profile gets went through its filter: the suggestions, what they are said
 /// to be like, and the titles to pick from.
 #[tokio::test]
@@ -464,41 +534,7 @@ async fn a_kids_profile_only_sees_titles_for_children() {
     };
     w.who = kid;
     let w = w.watched();
-    // Every title is found under its own number; even ones are for everybody.
-    let even = |id: &str| {
-        id.trim_start_matches("tt")
-            .parse::<u64>()
-            .unwrap()
-            .is_multiple_of(2)
-    };
-    Mock::given(method("GET"))
-        .and(path_regex("^/find/"))
-        .respond_with(|req: &Request| {
-            let id = req.url.path().trim_start_matches("/find/tt");
-            let film = matches!(id.as_bytes(), [b'1' | b'2', b'2', ..]);
-            let list = if film { "movie_results" } else { "tv_results" };
-            let n: u64 = id.parse().unwrap();
-            ResponseTemplate::new(200).set_body_json(json!({ list: [{ "id": n }] }))
-        })
-        .mount(&w.tmdb)
-        .await;
-    Mock::given(method("GET"))
-        .and(path_regex("(content_ratings|release_dates)$"))
-        .respond_with(|req: &Request| {
-            let id: u64 = req.url.path().split('/').nth(2).unwrap().parse().unwrap();
-            let (series, film) = if id.is_multiple_of(2) {
-                ("TV-Y", "G")
-            } else {
-                ("TV-MA", "R")
-            };
-            ResponseTemplate::new(200).set_body_json(json!({ "results": [{
-                "iso_3166_1": "US", "rating": series,
-                "release_dates": [{ "certification": film, "type": 3 }]
-            }]}))
-        })
-        .mount(&w.tmdb)
-        .await;
-
+    let w = w.rated().await;
     let tmdb = w.service();
     let from = w.from(&tmdb);
     let page = refresh(from, kid).await.unwrap();
@@ -533,6 +569,86 @@ async fn a_kids_profile_only_sees_titles_for_children() {
         .set_account_kids(kid, false)
         .unwrap();
     assert_eq!(answer(from, kid).await.unwrap().stale, Some(Stale::Never));
+}
+
+/// What a profile said about titles goes through the filter too: it may have said it before it
+/// was a kids profile, or have it from a backup.
+#[tokio::test]
+async fn a_kids_profile_is_not_shown_the_marks_it_may_not_see() {
+    let w = World::new().await.rated().await;
+    // Kitsu's ids have no rating TMDB could tell.
+    for id in ["tt9100", "tt9101", "kitsu:7"] {
+        w.says(id, Opinion::Like);
+    }
+    w.says("tt9102", Opinion::NotInterested);
+    w.says("tt9103", Opinion::NotInterested);
+    let tmdb = w.service();
+    let all = ["kitsu:7", "tt9100", "tt9101", "tt9102", "tt9103"];
+    // The main profile is never a kids one; the same marks on one that is.
+    assert_eq!(w.marked(&tmdb).await, all, "an adult's are all there");
+    let kid = {
+        let store = w.store.lock().unwrap();
+        let kid = store.create_profile("Kid", "#fff", None).unwrap().id;
+        for m in store.taste_marks(P).unwrap() {
+            store.set_taste_mark(kid, &m).unwrap();
+        }
+        store.set_account_kids(kid, true).unwrap();
+        kid
+    };
+    let w = World { who: kid, ..w };
+    assert_eq!(w.marked(&tmdb).await, ["tt9100", "tt9102"]);
+    // Nobody to ask for a rating: none, like every other list of a kids profile.
+    assert!(w.marked(&TmdbService::new(None)).await.is_empty());
+    // Only hidden, never lost: the taste and the backup read them all.
+    assert_eq!(w.store.lock().unwrap().taste_marks(kid).unwrap().len(), 5);
+}
+
+/// A kids profile's page goes by what it may see, and by nothing else: a title hidden from it
+/// neither counts nor is named in a reason, and is never suggested. The mark off, all count.
+#[tokio::test]
+async fn a_hidden_title_is_never_a_reason() {
+    let mut w = World::new().await.with_catalogs().await.rated().await;
+    let kid = {
+        let store = w.store.lock().unwrap();
+        store.create_profile("Kid", "#fff", None).unwrap().id
+    };
+    w.who = kid;
+    let liked = ["tt9100", "tt9101", "tt9102", "tt9103", "tt9104", "tt9105"];
+    for id in liked {
+        w.says(id, Opinion::Like);
+    }
+    let tmdb = w.service();
+    let from = w.from(&tmdb);
+    assert_eq!(refresh(from, kid).await.unwrap().page.known, 6);
+
+    w.store.lock().unwrap().set_account_kids(kid, true).unwrap();
+    let page = refresh(from, kid).await.unwrap();
+    assert_eq!(page.page.known, 3, "the three it may see");
+    let best = page.page.best.iter().map(|b| &b.reason);
+    let reasons: Vec<&Reason> = best
+        .chain(page.page.rows.iter().map(|r| &r.reason))
+        .collect();
+    assert!(!reasons.is_empty());
+    for reason in &reasons {
+        let named: Vec<&str> = match reason {
+            Reason::Title { id, .. } => vec![id],
+            Reason::Person { titles, .. } => titles.iter().map(|t| t.id.as_str()).collect(),
+            _ => vec![],
+        };
+        assert!(named.iter().all(|id| even(id)), "{reason:?}");
+        if let Reason::Genre { count, .. } | Reason::Origin { count, .. } = reason {
+            assert!(*count <= 3, "{reason:?}");
+        }
+    }
+
+    // What it may see and turned down is off its page at once, as for anyone.
+    let gone = page.page.best[0].meta.id.clone();
+    w.says(&gone, Opinion::NotInterested);
+    assert!(!ids(&answer(from, kid).await.unwrap()).contains(&gone.as_str()));
+
+    let store = &w.store;
+    store.lock().unwrap().set_account_kids(kid, false).unwrap();
+    assert_eq!(answer(from, kid).await.unwrap().page.known, 6);
 }
 
 // ---- the titles to pick from ------------------------------------------------------------------

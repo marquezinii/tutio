@@ -15,10 +15,11 @@ export interface ForYouBackend {
  * it, what was gathered before shows. */
 export const FRESH_WAIT_MS = 2500;
 
-/** The last page shown, per profile: coming back from a title paints it at once, in place. */
-const shown = new Map<number, ForYou>();
-/** Searches still out, per profile: leaving and coming back doesn't start another. */
-const looking = new Map<number, Promise<ForYou>>();
+/** The last page shown, per profile (and whether it was a kids profile then: what it may see
+ * changes with that). Coming back from a title paints it at once, in place. */
+const shown = new Map<string, ForYou>();
+/** Searches still out, by the same key: leaving and coming back doesn't start another. */
+const looking = new Map<string, Promise<ForYou>>();
 
 /** For tests, and when the add-ons change: nothing remembered is good any more. */
 export function forgetForYou() {
@@ -26,14 +27,33 @@ export function forgetForYou() {
   looking.clear();
 }
 
+/** What the page has to show. */
+export type View =
+  /** Nothing yet: it is being looked for. */
+  | "looking"
+  /** A kids profile that can be shown nothing: said why, and nothing else, not even its picks. */
+  | "blocked"
+  /** Too little to go by: pick a few titles. */
+  | "pick"
+  /** The picks and refusals, to change them. */
+  | "adjust"
+  | "page"
+  | "noAddons"
+  /** Nobody answered, and nothing was kept. */
+  | "unreachable"
+  /** Everything that fits was seen, saved or refused. */
+  | "nothing";
+
 const hasTitles = (p: ForYou) => p.best.length > 0 || p.rows.length > 0;
 
 /**
- * One visit to the page, for the profile that was active when it opened. A profile switch or
- * leaving ends it (`close`): an answer that comes later is dropped.
+ * One visit to the page, for the profile that was active when it opened. A profile switch, its
+ * kids mark going on or off, or leaving ends it (`close`): an answer that comes later is dropped.
  */
 export class ForYouVisit {
   page = $state.raw<ForYou | null>(null);
+  /** What this device answered last, while `page` may still wait for titles. */
+  #kept = $state.raw<ForYou | null>(null);
   /** Nobody could even read what this device keeps. */
   failed = $state(false);
   /** Asking add-ons and TMDB with nothing to show meanwhile. */
@@ -44,10 +64,29 @@ export class ForYouVisit {
 
   constructor(
     private backend: ForYouBackend,
-    private profile: number,
+    /** The profile, and whether it is a kids one (`shown`). */
+    private who: string,
     private waitMs = FRESH_WAIT_MS,
   ) {
-    this.page = shown.get(profile) ?? null;
+    this.page = this.#kept = shown.get(who) ?? null;
+  }
+
+  /** What to show; `adjusting`: the person asked to change the picks and refusals. */
+  view(adjusting: boolean): View {
+    if (this.failed) return "unreachable";
+    const now = adjusting ? this.#kept : this.page;
+    if (!now) return "looking";
+    if (now.blocked) return "blocked";
+    if (now.knows === "cold") return now.noCatalogs ? "noAddons" : "pick";
+    if (adjusting) return "adjust";
+    if (this.best) return "page";
+    if (now.noCatalogs) return "noAddons";
+    return now.offline ? "unreachable" : "nothing";
+  }
+
+  /** Why a kids profile can be shown nothing (`view`: "blocked"). */
+  get blocked(): ForYou["blocked"] {
+    return (this.page ?? this.#kept)?.blocked ?? null;
   }
 
   /** The best match on show: the first one still wanted. With all of them refused, the rows
@@ -79,6 +118,7 @@ export class ForYouVisit {
     try {
       const kept = await this.backend.forYou(false);
       if (late()) return;
+      this.#kept = kept;
       if (!kept.stale || kept.blocked) return this.#show(kept);
       if (hasTitles(kept)) {
         const fresh = this.#look();
@@ -124,22 +164,22 @@ export class ForYouVisit {
   }
 
   #look(): Promise<ForYou> {
-    let out = looking.get(this.profile);
+    let out = looking.get(this.who);
     if (!out) {
       const mine = this.backend.forYou(true).finally(() => {
-        if (looking.get(this.profile) === mine) looking.delete(this.profile);
+        if (looking.get(this.who) === mine) looking.delete(this.who);
       });
       // Whoever waits hears of the failure; nobody waiting is no error either.
       mine.catch(() => {});
       out = mine;
-      looking.set(this.profile, out);
+      looking.set(this.who, out);
     }
     return out;
   }
 
   #show(page: ForYou) {
-    this.page = page;
-    shown.set(this.profile, page);
+    this.page = this.#kept = page;
+    shown.set(this.who, page);
   }
 
   /** "Not interested": off the page at once, and back if it couldn't be saved. */
@@ -151,7 +191,7 @@ export class ForYouVisit {
       this.#back(m.id);
       throw e;
     }
-    shown.delete(this.profile);
+    shown.delete(this.who);
   }
 
   async undo(metaId: string): Promise<void> {

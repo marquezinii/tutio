@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { page as location } from "$app/state";
   import { api, listen } from "#lib/api.ts";
@@ -19,17 +19,19 @@
   const PICKS = 3;
   const TOAST_MS = 8000;
 
-  // The layout builds this page again for another profile: one visit, one profile.
-  const visit = new ForYouVisit(
-    { forYou: api.forYou, mark: api.tasteMark, unmark: api.tasteUnmark },
-    session.active,
+  // One visit, one profile, as it is: another device can make it a kids profile (or no longer
+  // one) with this page open, and what it may see changes.
+  const who = $derived(`${session.active}${isKids() ? "|kids" : ""}`);
+  const visit = $derived(
+    new ForYouVisit({ forYou: api.forYou, mark: api.tasteMark, unmark: api.tasteUnmark }, who),
   );
   $effect(() => {
-    visit.open();
+    const mine = visit;
+    untrack(() => mine.open());
     // Another device's history, or other add-ons: read again when there was nothing to show.
     // A page being read doesn't move.
     const reread = () => {
-      if (!visit.best) visit.open();
+      if (!mine.best) mine.open();
     };
     const offs = [
       listen("sync-changed", reread),
@@ -39,7 +41,7 @@
       }),
     ];
     return () => {
-      visit.close();
+      mine.close();
       for (const off of offs) off.then((f) => f());
     };
   });
@@ -48,7 +50,7 @@
   const tuning = $derived(location.url.searchParams.has("taste"));
   // The titles to pick from couldn't be read either.
   let nothingToPick = $state(false);
-  const cold = $derived(shown?.knows === "cold" && !shown.blocked && !shown.noCatalogs);
+  const view = $derived(visit.view(tuning));
 
   // The titles reasons name, in the app's language as their cards are.
   const bare = (x: { id: string; type: string; name: string }): MetaPreview => ({
@@ -141,25 +143,25 @@
   </div>
 {/snippet}
 
-{#if tuning || cold}
+{#if view === "pick" || view === "adjust"}
   <div class="page">
     <DiscoverHead current="/for-you" />
     {#if nothingToPick}
       {@render empty(t("forYou.failedTitle"), t("forYou.failedText"), "retry")}
     {:else}
       <div class="intro">
-        <h2>{cold ? t("forYou.coldTitle") : t("forYou.tuneTitle")}</h2>
-        <p class="muted">{cold ? t("forYou.coldText") : t("forYou.likedText")} {t("forYou.private")}</p>
+        <h2>{view === "pick" ? t("forYou.coldTitle") : t("forYou.tuneTitle")}</h2>
+        <p class="muted">{view === "pick" ? t("forYou.coldText") : t("forYou.likedText")} {t("forYou.private")}</p>
       </div>
       <TastePicker
-        enough={cold ? PICKS : 0}
+        enough={view === "pick" ? PICKS : 0}
         ondone={picked}
         onerror={(text) => say(text)}
         onempty={() => (nothingToPick = true)}
       />
     {/if}
   </div>
-{:else if visit.best}
+{:else if view === "page" && visit.best}
   <!-- The page's title floats over the artwork of its first title. -->
   <div class="over">
     <DiscoverHead current="/for-you">
@@ -190,9 +192,7 @@
 {:else}
   <div class="page">
     <DiscoverHead current="/for-you" />
-    {#if visit.failed}
-      {@render empty(t("forYou.failedTitle"), t("forYou.failedText"), "retry")}
-    {:else if !shown}
+    {#if view === "looking"}
       <p class="muted looking" role="status">{visit.searching ? t("forYou.looking") : ""}</p>
       <div aria-hidden="true">
         <div class="ph-best skeleton"></div>
@@ -200,11 +200,11 @@
           {#each Array(9) as _, i (i)}<div class="ph skeleton"></div>{/each}
         </div>
       </div>
-    {:else if shown.blocked}
-      {@render empty(t("kids.blockedTitle"), t(`kids.blocked.${shown.blocked}`))}
-    {:else if shown.noCatalogs}
+    {:else if view === "blocked"}
+      {@render empty(t("kids.blockedTitle"), t(`kids.blocked.${visit.blocked ?? "resting"}`))}
+    {:else if view === "noAddons"}
       {@render empty(t("forYou.noneTitle"), t("discover.noneText"), "addons")}
-    {:else if shown.offline}
+    {:else if view === "unreachable"}
       {@render empty(t("forYou.failedTitle"), t("forYou.failedText"), "retry")}
     {:else}
       {@render empty(t("forYou.nothingTitle"), t("forYou.nothingText"), "explore")}

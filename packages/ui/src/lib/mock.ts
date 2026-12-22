@@ -62,6 +62,8 @@ const settings = new Map<string, string>();
 const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
 // `?fullhistory`: the connected services' history is longer than the account's sync room (R-TRK-4).
 const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
+// `?kidsblocked`: TMDB can't tell the ratings now, so a kids profile is shown nothing.
+const kidsBlocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("kidsblocked");
 let profiles: Profile[] = fresh
   ? [{ id: 1, uid: "a", name: "Principal", color: "#8CA0C8", avatar: null, position: 0 }]
   : [
@@ -79,6 +81,7 @@ let pinPausedUntil = 0;
 const progress = new Map<string, Progress>();
 
 const isKids = () => !!profiles.find((p) => p.id === active)?.kids;
+const blockedNow = () => (kidsBlocked && isKids() ? "resting" as const : null);
 
 // Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a
 // connection asks for its code to be "typed" by polling twice (the first poll is pending).
@@ -134,6 +137,7 @@ const imported = async (): Promise<ImportReport> => {
 const taste = mockForYou({
   profile: () => active,
   isKids,
+  blocked: blockedNow,
   forKids,
   known: () => new Set([...library.keys(), ...watched, ...[...progress.values()].map((p) => p.metaId)]),
   list: async (type, genre) => {
@@ -302,7 +306,7 @@ const handlers: Handlers = {
     profiles = profiles.filter((p) => p.id !== id);
   },
   // The backend's PIN rule, short: 1234 opens the locked profile, five wrong ones pause it.
-  kids_status: () => ({ kids: isKids(), blocked: null }),
+  kids_status: () => ({ kids: isKids(), blocked: blockedNow() }),
   profile_switch: ({ id, pin }) => {
     if (profiles.find((p) => p.id === id)?.locked) {
       if (Date.now() < pinPausedUntil) throw new Error(`pin_wait:${Math.ceil((pinPausedUntil - Date.now()) / 1000)}`);

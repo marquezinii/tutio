@@ -371,6 +371,20 @@ pub async fn starters(from: Sources<'_>, profile: i64) -> Result<Vec<MetaPreview
     Ok(list)
 }
 
+/// What the profile said about titles, the last ones first, to show them ("titles you like",
+/// "not interested"). Through a kids profile's filter, like every list of titles: it may have
+/// said it before it was one, or have it from a backup. What is hidden is still kept
+/// ([`Store::taste_marks`], for the backup and for the day the kids mark comes off).
+pub async fn marks(
+    store: &Mutex<Store>,
+    tmdb: &TmdbService,
+    profile: i64,
+) -> Result<Vec<TasteMark>> {
+    let list = store.lock().unwrap().taste_marks(profile)?;
+    let title = |m: &TasteMark| TitleRef::new(&m.meta_type, &m.meta_id, None);
+    Ok(tmdb.kids_keep(store, profile, list, title).await)
+}
+
 /// Records what the profile says about a title (R-DESC-7): the page drops it, or goes by it,
 /// from the next answer on.
 pub fn say(store: &Store, profile: i64, mark: &TasteMark) -> Result<()> {

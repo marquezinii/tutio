@@ -41,15 +41,12 @@ pub async fn taste_starters(state: Shared<'_>) -> CmdResult<Vec<MetaPreview>> {
     for_you::starters(from, profile).await.map_err(err)
 }
 
-/// What the profile said about titles, the last ones first.
+/// What the profile said about titles, the last ones first (a kids profile's, those it may see).
 #[tauri::command]
-pub fn taste_marks(state: Shared<'_>) -> CmdResult<Vec<TasteMark>> {
+pub async fn taste_marks(state: Shared<'_>) -> CmdResult<Vec<TasteMark>> {
     let profile = state.profile();
-    state
-        .store
-        .lock()
-        .unwrap()
-        .taste_marks(profile)
+    for_you::marks(&state.store, &state.tmdb, profile)
+        .await
         .map_err(err)
 }
 

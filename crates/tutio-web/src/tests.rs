@@ -114,6 +114,35 @@ async fn for_you_answers_and_keeps_opinions_per_profile() {
     assert_eq!(marks, json!([]));
 }
 
+/// What a profile said about titles before it was a kids profile isn't shown to it: here there is
+/// no TMDB to tell a rating, so nothing is.
+#[tokio::test]
+async fn a_kids_profile_gets_no_unrated_mark() {
+    let (web, _) = web();
+    let ana = web
+        .store
+        .lock()
+        .unwrap()
+        .create_profile("Ana", "#fff", None);
+    let ana = ana.unwrap().id;
+    *web.profile.lock().unwrap() = ana;
+    for (id, opinion) in [("tt1", "like"), ("tt2", "notInterested")] {
+        let mark = json!({ "mark": {
+            "metaId": id, "metaType": "movie", "name": id, "opinion": opinion
+        }});
+        call(&web, "taste_mark", mark).await.unwrap();
+    }
+    let marks = call(&web, "taste_marks", json!({})).await.unwrap();
+    assert_eq!(marks.as_array().unwrap().len(), 2, "an adult gets its own");
+    let kids = |on: bool| web.store.lock().unwrap().set_account_kids(ana, on);
+    kids(true).unwrap();
+    let marks = call(&web, "taste_marks", json!({})).await.unwrap();
+    assert_eq!(marks, json!([]));
+    kids(false).unwrap();
+    let marks = call(&web, "taste_marks", json!({})).await.unwrap();
+    assert_eq!(marks.as_array().unwrap().len(), 2, "hidden, never lost");
+}
+
 /// The library, Continue watching and seen marks keep the active profile's, as in the apps.
 #[tokio::test]
 async fn the_library_and_history_belong_to_the_active_profile() {

@@ -24,7 +24,7 @@ interface Net {
   down: boolean;
 }
 
-async function open(page: Page, { who = "Felipe", query = "seed", touch = false } = {}): Promise<Net> {
+async function open(page: Page, { who = "Felipe", at = "/?seed", touch = false } = {}): Promise<Net> {
   const net: Net = { down: false };
   await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, async (route) => {
     const url = new URL(route.request().url());
@@ -55,7 +55,7 @@ async function open(page: Page, { who = "Felipe", query = "seed", touch = false 
     }
     return route.fulfill({ json: {} });
   });
-  await page.goto(`/?${query}`);
+  await page.goto(at);
   const gate = page.getByRole("dialog", { name: "Who's watching?" });
   await expect(gate).toBeVisible();
   const card = gate.getByRole("button", { name: new RegExp(who) });
@@ -149,6 +149,14 @@ test("a kids profile is offered only what it may see", async ({ page }) => {
   await expect(picks.first()).toBeVisible();
   for (const name of await picks.evaluateAll((all) => all.map((b) => b.getAttribute("aria-label"))))
     expect(name).toMatch(/^Animation /);
+});
+
+test("a kids profile nothing can be shown to has no adjust view either", async ({ page }) => {
+  // Straight to its address: nothing leads there.
+  await open(page, { who: "Bia", at: "/for-you?taste&seed&kidsblocked" });
+  await expect(page.getByRole("heading", { name: "Nothing to show on this kids profile" })).toBeVisible();
+  await expect(page.locator(".picks")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show my suggestions" })).toHaveCount(0);
 });
 
 test.describe("on a phone", () => {

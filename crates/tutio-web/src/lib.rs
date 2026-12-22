@@ -300,13 +300,8 @@ impl Web {
             "for_you" => ok(self.for_you(arg(a, "refresh")?).await?),
             "taste_starters" => ok(self.taste_starters().await?),
             "taste_marks" => {
-                let profile = self.profile();
-                ok(self
-                    .store
-                    .lock()
-                    .unwrap()
-                    .taste_marks(profile)
-                    .map_err(err)?)
+                let marks = for_you::marks(&self.store, &self.tmdb, self.profile()).await;
+                ok(marks.map_err(err)?)
             }
             "taste_mark" => {
                 let (mark, profile): (TasteMark, i64) = (arg(a, "mark")?, self.profile());

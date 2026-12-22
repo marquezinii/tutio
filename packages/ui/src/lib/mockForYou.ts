@@ -42,6 +42,8 @@ export interface MockWorld {
   profile: () => number;
   forKids: (m: MetaPreview) => boolean;
   isKids: () => boolean;
+  /** Why the kids profile can be shown nothing (`?kidsblocked`). */
+  blocked: () => ForYou["blocked"];
   /** Ids in the library, in progress or seen: never suggested. */
   known: () => Set<string>;
   /** Whether an add-on with catalogs is installed. */
@@ -158,6 +160,8 @@ export function mockForYou(world: MockWorld) {
   return {
     for_you: async ({ refresh }: { refresh: boolean }): Promise<ForYou> => {
       const p = world.profile();
+      const blocked = world.blocked();
+      if (blocked) return { ...build([]), knows: "cold", known: 0, best: [], rows: [], blocked };
       if (!(await world.hasCatalogs())) return { ...build([]), stale: null, noCatalogs: true };
       if (refresh && seeds().length >= 2) {
         const genres = [...new Set(seeds().flatMap((s) => s.genres))].filter((g) => g !== "Drama").slice(0, 4);
@@ -168,6 +172,7 @@ export function mockForYou(world: MockWorld) {
       return build(pools.get(p) ?? []);
     },
     taste_starters: async (): Promise<MetaPreview[]> => {
+      if (world.blocked()) return [];
       const genres = world.isKids()
         ? ["Animation", "Family"]
         : ["Crime", "Comedy", "Animation", "Horror", "Romance", "Sci-Fi", "Documentary"];
@@ -183,7 +188,9 @@ export function mockForYou(world: MockWorld) {
       for (const m of out.values()) cards.set(m.id, m);
       return [...out.values()].slice(0, 30);
     },
-    taste_marks: (): TasteMark[] => [...mine().values()].map(({ raw: _, ...m }) => m).sort((a, b) => b.markedAt - a.markedAt),
+    // As the core's: a kids profile gets the marks it may see.
+    taste_marks: (): TasteMark[] =>
+      [...mine().values()].filter((m) => !world.isKids() || (!world.blocked() && !!m.raw && world.forKids(m.raw))).map(({ raw: _, ...m }) => m).sort((a, b) => b.markedAt - a.markedAt),
     taste_mark: ({ mark }: { mark: TasteMark }) => {
       mine().set(mark.metaId, { ...mark, markedAt: Math.floor(Date.now() / 1000), raw: cards.get(mark.metaId) });
     },

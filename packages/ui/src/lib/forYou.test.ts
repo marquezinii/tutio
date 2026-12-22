@@ -44,7 +44,7 @@ afterEach(() => vi.useRealTimers());
 describe("opening the For you page", () => {
   it("what_is_kept_shows_without_asking_anybody", async () => {
     const b = backend(async () => page(["a", "b", "c"]));
-    const v = new ForYouVisit(b, 1);
+    const v = new ForYouVisit(b, "1");
     await v.open();
     expect(v.best?.meta.id).toBe("a");
     expect(ids(v)).toEqual(["b", "c"]);
@@ -53,7 +53,7 @@ describe("opening the For you page", () => {
 
   it("the_first_visit_says_it_is_looking_until_the_titles_come", async () => {
     const found = pending<ForYou>();
-    const v = new ForYouVisit(backend((r) => (r ? found.promise : Promise.resolve(page([], { stale: "never" })))), 1);
+    const v = new ForYouVisit(backend((r) => (r ? found.promise : Promise.resolve(page([], { stale: "never" })))), "1");
     const opened = v.open();
     await vi.advanceTimersByTimeAsync(0);
     expect(v.searching).toBe(true);
@@ -67,7 +67,7 @@ describe("opening the For you page", () => {
   it("a_day_old_page_shows_at_once_and_refreshes_for_the_next_visit", async () => {
     const found = pending<ForYou>();
     const b = backend((r) => (r ? found.promise : Promise.resolve(page(["a", "b"], { stale: "age" }))));
-    const v = new ForYouVisit(b, 1);
+    const v = new ForYouVisit(b, "1");
     await v.open();
     expect(v.best?.meta.id).toBe("a");
     found.answer(page(["x", "y"]));
@@ -79,14 +79,14 @@ describe("opening the For you page", () => {
   it("a_new_favourite_gets_a_moment_and_no_more", async () => {
     const quick = new ForYouVisit(
       backend(async (r) => (r ? page(["new", "b"]) : page(["a", "b"], { stale: "taste" }))),
-      1,
+      "1",
     );
     await quick.open();
     expect(quick.best?.meta.id).toBe("new");
 
     const slow = new ForYouVisit(
       backend((r) => (r ? new Promise(() => {}) : Promise.resolve(page(["a", "b"], { stale: "taste" })))),
-      2,
+      "2",
       2500,
     );
     const opened = slow.open();
@@ -100,7 +100,7 @@ describe("opening the For you page", () => {
   it("offline_with_nothing_kept_is_said", async () => {
     const v = new ForYouVisit(
       backend((r) => (r ? Promise.reject(new Error("no")) : Promise.resolve(page([], { stale: "never" })))),
-      1,
+      "1",
     );
     await v.open();
     expect(v.page?.offline).toBe(true);
@@ -114,7 +114,7 @@ describe("opening the For you page", () => {
         if (broken) throw new Error("locked");
         return page(["a", "b"]);
       }),
-      1,
+      "1",
     );
     await v.open();
     expect(v.failed).toBe(true);
@@ -126,7 +126,7 @@ describe("opening the For you page", () => {
 
   it("a_blocked_kids_profile_does_not_go_looking", async () => {
     const b = backend(async () => page([], { stale: "never", blocked: "no_tmdb" }));
-    const v = new ForYouVisit(b, 1);
+    const v = new ForYouVisit(b, "1");
     await v.open();
     expect(v.page?.blocked).toBe("no_tmdb");
     expect(b.forYou).toHaveBeenCalledTimes(1);
@@ -136,33 +136,33 @@ describe("opening the For you page", () => {
 describe("a profile switched while it loads", () => {
   it("the_late_answer_is_dropped", async () => {
     const old = pending<ForYou>();
-    const ana = new ForYouVisit(backend(() => old.promise), 1);
+    const ana = new ForYouVisit(backend(() => old.promise), "1");
     const opened = ana.open();
     ana.close();
-    const bia = new ForYouVisit(backend(async () => page(["hers", "b"])), 2);
+    const bia = new ForYouVisit(backend(async () => page(["hers", "b"])), "2");
     await bia.open();
     old.answer(page(["his", "b"]));
     await opened;
     expect(ana.page).toBeNull();
     expect(bia.best?.meta.id).toBe("hers");
     // And it isn't remembered for either of them.
-    expect(new ForYouVisit(backend(() => old.promise), 1).page).toBeNull();
+    expect(new ForYouVisit(backend(() => old.promise), "1").page).toBeNull();
   });
 
   it("coming_back_paints_the_same_profiles_page_at_once", async () => {
-    await new ForYouVisit(backend(async () => page(["a", "b"])), 1).open();
-    expect(new ForYouVisit(backend(async () => page([])), 1).best?.meta.id).toBe("a");
-    expect(new ForYouVisit(backend(async () => page([])), 2).page).toBeNull();
+    await new ForYouVisit(backend(async () => page(["a", "b"])), "1").open();
+    expect(new ForYouVisit(backend(async () => page([])), "1").best?.meta.id).toBe("a");
+    expect(new ForYouVisit(backend(async () => page([])), "2").page).toBeNull();
   });
 
   it("leaving_and_coming_back_asks_once", async () => {
     const found = pending<ForYou>();
     const b = backend((r) => (r ? found.promise : Promise.resolve(page([], { stale: "never" }))));
-    const first = new ForYouVisit(b, 1);
+    const first = new ForYouVisit(b, "1");
     first.open();
     await vi.advanceTimersByTimeAsync(0);
     first.close();
-    const second = new ForYouVisit(b, 1);
+    const second = new ForYouVisit(b, "1");
     const opened = second.open();
     await vi.advanceTimersByTimeAsync(0);
     found.answer(page(["a", "b"]));
@@ -172,10 +172,58 @@ describe("a profile switched while it loads", () => {
   });
 });
 
+describe("what the page shows", () => {
+  const view = async (kept: ForYou, adjusting = false) => {
+    forgetForYou();
+    const v = new ForYouVisit(backend(async () => kept), "1");
+    await v.open();
+    return v.view(adjusting);
+  };
+
+  it("a_blocked_kids_profile_sees_neither_the_page_nor_the_adjust_view", async () => {
+    for (const blocked of ["no_tmdb", "off", "resting"] as const)
+      for (const adjusting of [false, true]) {
+        expect(await view(page([], { knows: "cold", blocked }), adjusting)).toBe("blocked");
+        expect(await view(page(["a", "b"], { blocked }), adjusting)).toBe("blocked");
+      }
+  });
+
+  it("each_state_has_its_view", async () => {
+    expect(await view(page(["a", "b"]))).toBe("page");
+    expect(await view(page(["a", "b"]), true)).toBe("adjust");
+    expect(await view(page([], { knows: "cold" }))).toBe("pick");
+    expect(await view(page([], { knows: "cold" }), true)).toBe("pick");
+    expect(await view(page([], { knows: "cold", noCatalogs: true }))).toBe("noAddons");
+    expect(await view(page([], { noCatalogs: true }))).toBe("noAddons");
+    expect(await view(page([], { offline: true }))).toBe("unreachable");
+    expect(await view(page([]))).toBe("nothing");
+  });
+
+  it("adjusting_does_not_wait_for_new_titles", async () => {
+    const found = pending<ForYou>();
+    const v = new ForYouVisit(
+      backend((r) => (r ? found.promise : Promise.resolve(page([], { stale: "never" })))),
+      "1",
+    );
+    expect(v.view(true), "until this device answered, whether it may be shown isn't known").toBe("looking");
+    v.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(v.view(false)).toBe("looking");
+    expect(v.view(true)).toBe("adjust");
+  });
+
+  it("a_page_from_before_the_kids_mark_is_not_painted_again", async () => {
+    await new ForYouVisit(backend(async () => page(["a", "b"])), "1").open();
+    const kid = new ForYouVisit(backend(async () => page([], { blocked: "resting" })), "1|kids");
+    expect(kid.page).toBeNull();
+    expect(kid.view(true)).toBe("looking");
+  });
+});
+
 describe("not interested", () => {
   it("the_title_goes_at_once_and_undo_brings_it_back", async () => {
     const b = backend(async () => page(["a", "b", "c"]));
-    const v = new ForYouVisit(b, 1);
+    const v = new ForYouVisit(b, "1");
     await v.open();
     const saving = v.refuse(meta("a"));
     expect(v.best?.meta.id, "the next best opens the page").toBe("b");
@@ -190,14 +238,14 @@ describe("not interested", () => {
   it("a_title_that_could_not_be_saved_comes_back", async () => {
     const b = backend(async () => page(["a", "b", "c"]));
     b.mark.mockRejectedValueOnce(new Error("disk full"));
-    const v = new ForYouVisit(b, 1);
+    const v = new ForYouVisit(b, "1");
     await v.open();
     await expect(v.refuse(meta("c"))).rejects.toThrow();
     expect(ids(v)).toEqual(["b", "c"]);
   });
 
   it("a_title_allowed_again_in_the_adjust_view_is_back", async () => {
-    const v = new ForYouVisit(backend(async () => page(["a", "b", "c"])), 1);
+    const v = new ForYouVisit(backend(async () => page(["a", "b", "c"])), "1");
     await v.open();
     await v.refuse(meta("a"));
     // Taken back outside the page: what the backend answers now counts, not what was refused.
@@ -206,7 +254,7 @@ describe("not interested", () => {
   });
 
   it("with_every_best_match_refused_the_rows_give_the_next", async () => {
-    const v = new ForYouVisit(backend(async () => page(["a", "b", "c", "d"])), 1);
+    const v = new ForYouVisit(backend(async () => page(["a", "b", "c", "d"])), "1");
     await v.open();
     await v.refuse(meta("a"));
     await v.refuse(meta("b"));
@@ -215,7 +263,7 @@ describe("not interested", () => {
   });
 
   it("a_row_left_empty_goes_away", async () => {
-    const v = new ForYouVisit(backend(async () => page(["a", "b"])), 1);
+    const v = new ForYouVisit(backend(async () => page(["a", "b"])), "1");
     await v.open();
     await v.refuse(meta("b"));
     expect(v.rows).toEqual([]);
