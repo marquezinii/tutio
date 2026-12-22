@@ -16,9 +16,9 @@
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
   import { castOfVideo, peopleOn } from "#lib/cast.ts";
   import type { Playback } from "#lib/commands.ts";
-  import { FINISHED, endOf, nextEpisode } from "#lib/episodes.ts";
+  import { FINISHED, endOf, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
-  import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
+  import { candidateLabel, isPlaylist, keepsSavedPlace, liveStats, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { countdown } from "#lib/player/countdown.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
@@ -124,10 +124,20 @@
   // A click outside an open menu only closes it: it doesn't also pause the film.
   let swallowClick = false;
   function onPointerDown(e: PointerEvent) {
+    const target = e.target as Element | null;
+    held = !!target?.closest?.(".top, .bottom, .transport, .up-next");
+    if (held) poke();
     swallowClick = false;
-    if (!menu || (e.target as Element | null)?.closest?.(".menu-wrap")) return;
+    if (!menu || target?.closest?.(".menu-wrap")) return;
     menu = null;
     swallowClick = true;
+  }
+  // The controls are being pressed (a finger on the timeline): they don't go away under it.
+  let held = false;
+  function onPointerUp() {
+    if (!held) return;
+    held = false;
+    poke();
   }
   function onSurfaceClick(e: MouseEvent) {
     // A button in the middle (choose another source) is not a click on the picture.
@@ -212,6 +222,8 @@
   // already reports the seek's target with no picture yet; only a position that moves on
   // means it plays.
   let lastPos: number | null = null;
+  // Where this link started playing: its first position with a picture (see `keepsSavedPlace`).
+  let playedFrom: number | null = null;
   // The torrent engine couldn't start: torrent links are skipped, web links still tried.
   let engineDown = false;
   // False while an attempt is being set up: mpv events in that window belong to the previous
@@ -221,12 +233,17 @@
 
   const audioTracks = $derived(tracks.filter((tr) => tr.type === "audio"));
   const subTracks = $derived(tracks.filter((tr) => tr.type === "sub"));
-  // Series: the show on top, the episode under it ("S1 E2", then its title when known).
-  const episodeCode = $derived(
-    request?.video && (request.video.season != null || request.video.episode != null)
-      ? t("episode.short", { s: request.video.season ?? 0, e: request.video.episode ?? 0 })
-      : "",
-  );
+  // Some add-ons (anime) number no seasons: "Episode 5", not "S0 E5" (which is an extra). Null
+  // until the title's page has answered.
+  let seasonless = $state<boolean | null>(null);
+  /** "S1 E2", or "Episode 2" without seasons; nothing while it can't be told which. */
+  function epCode(v: Video): string {
+    if (v.season == null && v.episode == null) return "";
+    if (!v.season && seasonless !== false) return seasonless && v.episode != null ? t("detail.episode", { n: v.episode }) : "";
+    return t("episode.short", { s: v.season ?? 0, e: v.episode ?? 0 });
+  }
+  // Series: the show on top, the episode under it (its code, then its title when known).
+  const episodeCode = $derived(request?.video ? epCode(request.video) : "");
   const episodeTitle = $derived(request?.video?.title ?? "");
   const subsOn = $derived(subTracks.some((tr) => tr.selected));
   const sourceLabel = $derived(current ? candidateLabel(current) : "");
@@ -279,6 +296,7 @@
     segmentsAsked = "";
     gotPicture = false;
     lastPos = null;
+    playedFrom = null;
     attemptLive = false;
     peerlessSince = null;
     creditDue = null;
@@ -293,6 +311,9 @@
     // Counted in links, not attempts: a failure also bumps `attempt`.
     message = tried.length > 1 ? t("player.tryingNext", { n: tried.length }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
     arm(isTorrent(c) ? 40_000 : 25_000);
+    // The browser's player says nothing of an earlier link, and may say how long this one is (or
+    // that it broke) before `play` answers: with a sound mode on, it prepares the sound first.
+    attemptLive = inWeb;
     try {
       await api.play(c.stream, resumeAt, request.meta.type, request.videoId);
       if (mine !== attempt || exiting) return;
@@ -304,10 +325,11 @@
       // Android: the small window's play/pause button, named in the app's language. Here, once
       // the player exists (before the first title it doesn't, and the names would be lost).
       if (isAndroid) api.playerSet("pip-labels", `${t("player.play")}\n${t("player.pause")}`).catch(() => {});
+      if (gotPicture) return;
       status = "buffering";
       message = t("player.loading");
       // Connected; now the first picture has to arrive.
-      if (!gotPicture) arm(isTorrent(c) ? 35_000 : 20_000);
+      arm(isTorrent(c) ? 35_000 : 20_000);
     } catch (e) {
       if (mine !== attempt || exiting || String(e).includes("cancelled")) return;
       const why = String(e);
@@ -352,7 +374,7 @@
     attemptLive = false;
     creditDue = null;
     if (current) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream));
-    if (time > 1 && !clip) {
+    if (time > 1 && !clip && !keepsSavedPlace(resumeAt, playedFrom, time)) {
       resumeAt = time; // a link that died mid-film continues where it stopped
       // Saved now: the next link starts from zero until it plays, so leaving while it
       // connects would keep only the last periodic save (up to 10 s earlier).
@@ -425,9 +447,14 @@
     showUi = true;
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!paused && !menu) showUi = false;
+      if (!paused && !menu && !held) showUi = false;
     }, 2600);
   }
+  // Closing a menu or playing again: the wait before the controls go starts over (it ran out
+  // meanwhile, and a phone has no mouse whose next move would start it).
+  $effect(() => {
+    if (!menu && !paused) poke();
+  });
 
   /**
    * Automatic mode, near the end of an episode: gather the next one's links now, so it starts
@@ -451,6 +478,8 @@
     if (isPlaceholder(duration)) return Promise.resolve();
     // Live channels have no place to come back to (their "duration" is the live window).
     if (LIVE_TYPES.has(request.meta.type)) return Promise.resolve();
+    // This link started over from 0:00: the place the person left is worth more, for now.
+    if (keepsSavedPlace(resumeAt, playedFrom, time)) return Promise.resolve();
     const now = Date.now();
     if (!force && now - lastSaved < 10_000) return Promise.resolve();
     lastSaved = now;
@@ -553,6 +582,7 @@
             if (lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
             lastPos = e.value;
             time = e.value;
+            if (gotPicture) playedFrom ??= e.value;
             if (creditDue !== null) {
               creditFrom ??= e.value;
               settleCredit();
@@ -603,6 +633,8 @@
             if (typeof e.value === "number" && !drag) brightness = Math.min(1, Math.max(0.02, e.value));
             break;
           case "pip":
+            // A browser's small window is its own: the tab keeps the page, controls and all.
+            if (!isAndroid) break;
             pip = engine.pip = e.value === true;
             if (pip) menu = null;
             else poke();
@@ -646,7 +678,7 @@
 
   /**
    * An episode was watched to the credits: "Continue watching" moves on to the next one (at
-   * the start), like Netflix and Stremio, instead of dropping the series.
+   * the start, or where it was left), like Netflix and Stremio, instead of dropping the series.
    */
   let queued = false;
   async function queueNext(known?: Video | null) {
@@ -654,10 +686,15 @@
     queued = true;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
     if (!next || !request) return;
-    // Already started (watched ahead, then back to this one's ending): keep its place.
     const started = await api.progress(next.id).catch(() => null);
-    const finishedBefore = started && started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
-    if (started && started.positionSecs > 0 && !finishedBefore) return;
+    if (started && started.positionSecs > 0) {
+      // Already started (watched ahead, then back to this one's ending): it keeps its place, saved
+      // again as the title's latest, or the one that just finished would drop the series. Already
+      // finished: it doesn't come back.
+      const finished = started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
+      if (!finished) await api.saveProgress(started).catch(() => {});
+      return;
+    }
     await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null })).catch(() => {});
   }
 
@@ -687,11 +724,12 @@
     if (duration > 0 && time < duration) time = duration;
     const seq = ++endSeq;
     await saveProgress(true, "stopped");
-    const following = await nextVideo().catch(() => null);
+    const next = await nextVideo().catch(() => null);
     // Seeking back during the countdown undoes the end: nothing is queued then.
     if (seq !== endSeq) return;
-    await queueNext(following);
+    await queueNext(next);
     if (seq !== endSeq) return;
+    const following = nextToPlay(next);
     if (!autoNext) {
       exit();
       return;
@@ -754,11 +792,16 @@
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replace: true });
   }
 
-  /** "Next episode" before the credits: this one keeps its place in the history. */
+  /**
+   * "Next episode" before the credits: this one keeps its place in the history. In them, the next
+   * one is queued first: if it doesn't open, "Continue watching" still has the series.
+   */
   async function skipToNext() {
     if (!following || exiting) return;
+    const next = following;
     await saveProgress(true, "stopped");
-    playNext(following);
+    await queueNext(next);
+    playNext(next);
   }
 
   /**
@@ -770,6 +813,7 @@
     menu = null;
     if (!request || exiting || v.id === request.videoId) return;
     await saveProgress(true, "stopped");
+    await queueNext(v);
     playNext(v);
   }
 
@@ -938,7 +982,11 @@
     flash("info", String(e).includes("player_busy") ? errorText(e) : t("player.changeFailed"), 2500);
   }
   const command = (...args: (string | number)[]) => sendToPlayer(api.playerCommand(...args), playerFailed);
-  const togglePause = () => command("cycle", "pause");
+  /** Not before the first picture: a film paused while it loads never shows one, and the wait for
+   * it would end up blaming the source. */
+  const togglePause = () => {
+    if (gotPicture || paused) command("cycle", "pause");
+  };
   const seek = (secs: number) => command("seek", secs, "relative");
   async function toggleFullscreen() {
     try {
@@ -1106,6 +1154,19 @@
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
     const unclose = win && !isAndroid ? win.onCloseRequested(async () => saveProgress(true, "stopped")) : Promise.resolve(() => {});
+    // A browser's tab waits for nobody: the place is saved as it goes out of sight (a phone may
+    // end it there), and as it closes, when the worker still gets to it, sent too.
+    const hiding = () => {
+      if (document.hidden) saveProgress(true);
+    };
+    const closing = () => {
+      saveProgress(true, "stopped");
+      api.syncNow().catch(() => {});
+    };
+    if (inWeb) {
+      document.addEventListener("visibilitychange", hiding);
+      addEventListener("pagehide", closing);
+    }
     // Android's Back button, like Esc: an open menu goes first (a step at a time), the "up next" card goes away
     // (the film stays), and only then is the player left. While this listens, the app no
     // longer goes back by itself, so it must be removed when the page goes.
@@ -1142,7 +1203,7 @@
       fallback = prefs.sourceMode !== "manual";
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
-      fullscreen = inTauri ? await isFull().catch(() => false) : false;
+      fullscreen = await isFull().catch(() => false);
       if (exiting) return;
       if (inTauri && (prefs.startFullscreen || isAndroid) && !fullscreen) {
         await setFull(true).catch(() => {});
@@ -1155,12 +1216,13 @@
       }
       const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < FINISHED;
       resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
-      if (request.video) nextVideo().then((v) => (following = v)).catch(() => {});
+      if (request.video) nextVideo().then((v) => (following = nextToPlay(v))).catch(() => {});
       // The title's length, to tell a debrid service's "downloading…" clip from it.
       api
         .meta(request.meta.type, request.meta.id)
         .then((m) => {
           runtimeMins = runtimeMinutes(m.runtime);
+          seasonless = !hasSeasons(m.videos ?? []);
           // The length may have come first and been judged without the runtime.
           if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"), true);
           else settleCredit();
@@ -1182,6 +1244,8 @@
         if (fullscreen) setFull(false).catch(() => {});
       }
       exiting = true;
+      document.removeEventListener("visibilitychange", hiding);
+      removeEventListener("pagehide", closing);
       tellDiscord(true);
       clearTimeout(watchdog);
       hideVideo();
@@ -1223,7 +1287,7 @@
   </div>
 {/snippet}
 
-<svelte:window onkeydown={onKey} onpointerdowncapture={onPointerDown} />
+<svelte:window onkeydown={onKey} onpointerdowncapture={onPointerDown} onpointerup={onPointerUp} onpointercancel={onPointerUp} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
@@ -1327,7 +1391,7 @@
         <div class="up-text">
           <small>{t("player.upNextIn", { n: upNext.secs })}</small>
           <b>
-            <span class="code">{t("episode.short", { s: upNext.video.season ?? 0, e: upNext.video.episode ?? 0 })}</span>
+            <span class="code">{epCode(upNext.video)}</span>
             {#if upNext.video.title}{upNext.video.title}{/if}
           </b>
           <div class="up-actions">
@@ -1379,7 +1443,7 @@
           {/if}
           <div class="spacer"></div>
           {#if following && !upNext}
-            <button class="pill" onclick={skipToNext} aria-label={t("player.nextEpisode")} title={t("detail.watchEpisode", { s: following.season ?? 0, e: following.episode ?? 0 })}>
+            <button class="pill" onclick={skipToNext} aria-label={t("player.nextEpisode")} title={seasonless ? t("detail.watchEpisodeOnly", { n: following.episode ?? "" }) : t("detail.watchEpisode", { s: following.season ?? 0, e: following.episode ?? 0 })}>
               <Icon name="next" size={18} /><span>{t("player.nextEpisode")}</span>
             </button>
           {/if}
@@ -1479,11 +1543,19 @@
     {/if}
   </div>
   <!-- Over the picture even with the controls hidden (as streaming apps do), above them when
-       they show (and not over the cast's panel or the audio's, whose buttons it would cover).
+       they show (and not over the cast's panel or the audio's and speed's menus, whose buttons
+       it would cover).
        Outside `.ui`, which fades and, on phones, lets taps through. -->
-  {#if skippable && menu !== "cast" && menu !== "tracks"}
+  {#if skippable && menu !== "cast" && menu !== "tracks" && menu !== "speed"}
     <button class="skip" class:raised={showUi} onclick={skipSegment} aria-keyshortcuts="S">
       {t(SKIP_LABEL[skippable.kind])}<Icon name="next" size={18} />
+    </button>
+  {/if}
+  <!-- A phone's controls have no volume. An iPhone starts a film muted when nobody touched the
+       page lately: this is how its sound comes on (a tap, which is what the browser wants). -->
+  {#if touchPlayer && muted && controls && !menu}
+    <button class="skip unmute" onclick={() => command("cycle", "mute")}>
+      <Icon name="mute" size={18} />{t("player.unmute")}
     </button>
   {/if}
 </div>
@@ -1815,6 +1887,14 @@
   }
   .player.mobile .skip.raised {
     bottom: calc(110px + var(--safe-bottom));
+  }
+  /* The corner under Back: both can show at once. */
+  .player.mobile .skip.unmute {
+    top: calc(76px + var(--safe-top));
+    bottom: auto;
+    right: auto;
+    left: max(14px, var(--safe-left));
+    padding: 0 20px 0 16px;
   }
 
   .up-next {

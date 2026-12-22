@@ -35,6 +35,18 @@ export function pastClip(limit: number, duration: number, playedSecs: number | n
 }
 
 /**
+ * Whether the place saved before is still worth more than where the film is: a source that only
+ * plays from its start began at `from` seconds instead of at `savedAt`, and saving would write
+ * its first seconds over the place. Until the person watched two minutes, went ahead as much, or
+ * passed the place. `from`: null until the source has shown where it starts.
+ */
+export function keepsSavedPlace(savedAt: number | undefined, from: number | null, now: number): boolean {
+  if (savedAt === undefined || now >= savedAt) return false;
+  const start = from ?? now;
+  return savedAt - start > 60 && now - start < 120;
+}
+
+/**
  * What the torrent engine says about the torrent being played: the peers connected now
  * (undefined until it has something to report) and the download speed as text. Null: no
  * torrent is live.

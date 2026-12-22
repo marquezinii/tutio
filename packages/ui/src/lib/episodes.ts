@@ -58,6 +58,15 @@ export function nextEpisode(videos: Video[], currentId: string): Video | undefin
 }
 
 /**
+ * The next episode as something to play: what the player offers, gathers sources for and starts
+ * by itself. One only announced is none of that (no add-on has it yet); it still waits in
+ * "Continue watching".
+ */
+export function nextToPlay(next: Video | null | undefined, now = Date.now()): Video | null {
+  return next && !upcoming(next, now) ? next : null;
+}
+
+/**
  * Where the title page's Watch starts: the first unseen episode after the last seen one
  * (someone who marked season 3 doesn't start over at S1 E1 because an early episode was never
  * marked), else the first unseen one; a finished series starts over at S1 E1 rather than at an

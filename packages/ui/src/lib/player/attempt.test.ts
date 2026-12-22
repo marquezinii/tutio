@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candidate, Stream } from "../types";
-import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "./attempt";
+import { candidateLabel, isPlaylist, keepsSavedPlace, liveStats, pastClip, progressRow, sourcesPage } from "./attempt";
 
 const stream = (over: Partial<Stream> = {}): Stream => ({ sources: [], subtitles: [], behaviorHints: { notWebReady: false }, ...over });
 const candidate = (over: Partial<Candidate> = {}): Candidate => ({ stream: stream(), addonUrl: "https://a/manifest.json", addonName: "Add-on", score: 0, resolution: 0, ...over });
@@ -104,6 +104,32 @@ describe("progressRow", () => {
     expect(row.poster).toBeNull();
     expect(row.background).toBe("https://b/1.jpg");
     expect(JSON.parse(row.stream ?? "")).toEqual(played);
+  });
+});
+
+describe("keepsSavedPlace", () => {
+  it("a_source_that_starts_over_leaves_the_place_saved_before", () => {
+    expect(keepsSavedPlace(2700, 0, 0.2)).toBe(true);
+    expect(keepsSavedPlace(2700, 0, 119)).toBe(true);
+    // Before it said where it starts, where it is now tells.
+    expect(keepsSavedPlace(2700, null, 0.2)).toBe(true);
+    expect(keepsSavedPlace(2700, null, 2700)).toBe(false);
+  });
+
+  it("until_the_person_watched_a_while_or_went_ahead", () => {
+    expect(keepsSavedPlace(2700, 0, 120)).toBe(false);
+    expect(keepsSavedPlace(2700, 0, 1500)).toBe(false);
+    // Past the place itself, however short the film.
+    expect(keepsSavedPlace(70, 0, 71)).toBe(false);
+  });
+
+  it("a_source_that_starts_about_there_saves_as_always", () => {
+    expect(keepsSavedPlace(2700, 2698, 2699)).toBe(false);
+    // mpv may land on the picture before the place.
+    expect(keepsSavedPlace(2700, 2645, 2646)).toBe(false);
+    // Going back afterwards is the person's choice.
+    expect(keepsSavedPlace(2700, 2698, 10)).toBe(false);
+    expect(keepsSavedPlace(undefined, 0, 5)).toBe(false);
   });
 });
 
