@@ -326,6 +326,8 @@ export interface ForYou {
   offline: boolean;
   /** No add-on that lists titles is on. */
   noCatalogs: boolean;
+  /** It went through a kids profile's filter (the interface may learn of the mark later). */
+  kids: boolean;
   blocked: KidsStatus["blocked"];
 }
 

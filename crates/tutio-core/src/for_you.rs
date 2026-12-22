@@ -108,6 +108,9 @@ pub struct ForYou {
     pub offline: bool,
     /// No add-on that lists titles is on: there is nowhere to take suggestions from.
     pub no_catalogs: bool,
+    /// It went through a kids profile's filter. The interface may still think otherwise for a
+    /// moment after a sync: what it keeps in memory goes by this.
+    pub kids: bool,
     /// A kids profile that can be shown nothing, and why (`KidsStatus::blocked`).
     pub blocked: Option<&'static str>,
 }
@@ -234,6 +237,7 @@ pub async fn answer(from: Sources<'_>, profile: i64) -> Result<ForYou> {
         stale,
         offline: false,
         no_catalogs: from.catalogs().is_empty(),
+        kids: status.kids,
         blocked: status.blocked,
     })
 }

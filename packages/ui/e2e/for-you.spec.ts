@@ -159,6 +159,41 @@ test("a kids profile nothing can be shown to has no adjust view either", async (
   await expect(page.getByRole("button", { name: "Show my suggestions" })).toHaveCount(0);
 });
 
+/** Another device put the kids mark on Bia (id 5), or took it off, and it just synced. */
+const markKids = (page: Page, kids: boolean) =>
+  page.evaluate((on) => dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 5, kids: on }] })), kids);
+
+test("a kids mark that arrives by sync takes the adult's titles off the screen", async ({ page }) => {
+  await open(page, { who: "Bia" });
+  await discover(page).click();
+  const crime = page.locator(".picks").getByRole("button", { name: /^Crime / });
+  const animation = page.locator(".picks").getByRole("button", { name: /^Animation / });
+  await expect(animation.first()).toBeVisible();
+  await expect(crime).toHaveCount(0);
+
+  await markKids(page, false);
+  await expect(crime.first()).toBeVisible();
+  // The kids page is still in memory: the same view stays, and must not keep these titles.
+  await markKids(page, true);
+  await expect(animation.first()).toBeVisible();
+  await expect(crime).toHaveCount(0);
+});
+
+test("a kids mark that arrives by sync takes a message about a title with it", async ({ page }) => {
+  await open(page, { who: "Bia" });
+  await markKids(page, false);
+  await discover(page).click();
+  for (const n of [1, 2, 3]) await page.getByRole("button", { name: `Crime Show ${n}`, exact: true }).click();
+  await page.getByRole("button", { name: "Show my suggestions" }).click();
+  await opening(page).getByRole("button", { name: /^Not interested in / }).click();
+  const message = page.getByText("won't be suggested again");
+  await expect(message).toBeVisible();
+  await markKids(page, true);
+  // At once, not when its time is up.
+  await expect(message).toHaveCount(0, { timeout: 2000 });
+  await expect(page.getByText(/Crime Show/)).toHaveCount(0);
+});
+
 test.describe("on a phone", () => {
   const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
   test.use(phone);

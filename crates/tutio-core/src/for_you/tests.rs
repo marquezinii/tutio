@@ -538,7 +538,7 @@ async fn a_kids_profile_only_sees_titles_for_children() {
     let tmdb = w.service();
     let from = w.from(&tmdb);
     let page = refresh(from, kid).await.unwrap();
-    assert_eq!(page.blocked, None);
+    assert_eq!((page.kids, page.blocked), (true, None));
     assert_eq!(
         page.page.known, 2,
         "two of the four series are for children"
@@ -648,7 +648,8 @@ async fn a_hidden_title_is_never_a_reason() {
 
     let store = &w.store;
     store.lock().unwrap().set_account_kids(kid, false).unwrap();
-    assert_eq!(answer(from, kid).await.unwrap().page.known, 6);
+    let page = answer(from, kid).await.unwrap();
+    assert_eq!((page.kids, page.page.known), (false, 6));
 }
 
 // ---- the titles to pick from ------------------------------------------------------------------

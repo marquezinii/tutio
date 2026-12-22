@@ -4,8 +4,7 @@
 import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { mockForYou } from "./mockForYou";
-import { mockCommand, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
-export { mockListen } from "./mockPlayer";
+import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
 import type {
   Addon,
   CalendarEpisode,
@@ -83,6 +82,20 @@ let pinPausedUntil = 0;
 const progress = new Map<string, Progress>();
 
 const isKids = () => !!profiles.find((p) => p.id === active)?.kids;
+
+/** The backend's events. There is no other device in the preview: a test sends what one changed
+ * as a DOM event, `mock:sync-changed` with the profiles' new fields. */
+export function mockListen(event: string, cb: (e: { event: string; id: number; payload: unknown }) => void): () => void {
+  if (event === "player") return playerListen(event, cb);
+  const heard = () => cb({ event, id: 0, payload: null });
+  window.addEventListener(`mock:${event}`, heard);
+  return () => window.removeEventListener(`mock:${event}`, heard);
+}
+if (typeof window !== "undefined")
+  window.addEventListener("mock:sync-changed", (e) => {
+    const changed = (e as CustomEvent<Partial<Profile>[] | null>).detail ?? [];
+    profiles = profiles.map((p) => ({ ...p, ...changed.find((c) => c.id === p.id) }));
+  });
 const blockedNow = () => (kidsBlocked && isKids() ? "resting" as const : null);
 
 // Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a

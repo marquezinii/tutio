@@ -21,13 +21,19 @@
 
   // One visit, one profile, as it is: another device can make it a kids profile (or no longer
   // one) with this page open, and what it may see changes.
-  const who = $derived(`${session.active}${isKids() ? "|kids" : ""}`);
+  const profile = $derived(session.active);
+  const kids = $derived(isKids());
   const visit = $derived(
-    new ForYouVisit({ forYou: api.forYou, mark: api.tasteMark, unmark: api.tasteUnmark }, who),
+    new ForYouVisit({ forYou: api.forYou, mark: api.tasteMark, unmark: api.tasteUnmark }, profile, kids),
   );
   $effect(() => {
     const mine = visit;
-    untrack(() => mine.open());
+    untrack(() => {
+      // Nothing said to the one before stays: a message names a title.
+      toast = null;
+      nothingToPick = false;
+      mine.open();
+    });
     // Another device's history, or other add-ons: read again when there was nothing to show.
     // A page being read doesn't move.
     const reread = () => {
@@ -153,12 +159,15 @@
         <h2>{view === "pick" ? t("forYou.coldTitle") : t("forYou.tuneTitle")}</h2>
         <p class="muted">{view === "pick" ? t("forYou.coldText") : t("forYou.likedText")} {t("forYou.private")}</p>
       </div>
-      <TastePicker
-        enough={view === "pick" ? PICKS : 0}
-        ondone={picked}
-        onerror={(text) => say(text)}
-        onempty={() => (nothingToPick = true)}
-      />
+      <!-- It reads its titles once: another visit, another picker, even with the same view. -->
+      {#key visit}
+        <TastePicker
+          enough={view === "pick" ? PICKS : 0}
+          ondone={picked}
+          onerror={(text) => say(text)}
+          onempty={() => (nothingToPick = true)}
+        />
+      {/key}
     {/if}
   </div>
 {:else if view === "page" && visit.best}

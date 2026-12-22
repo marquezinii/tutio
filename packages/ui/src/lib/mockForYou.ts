@@ -104,6 +104,7 @@ export function mockForYou(world: MockWorld) {
       stale: pool.length || knows === "cold" ? null : "never",
       offline: false,
       noCatalogs: false,
+      kids: world.isKids(),
       blocked: null,
     };
     if (knows === "cold") return page;

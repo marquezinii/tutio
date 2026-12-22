@@ -15,8 +15,9 @@ export interface ForYouBackend {
  * it, what was gathered before shows. */
 export const FRESH_WAIT_MS = 2500;
 
-/** The last page shown, per profile (and whether it was a kids profile then: what it may see
- * changes with that). Coming back from a title paints it at once, in place. */
+/** The last page shown, per profile and whether it was filtered for a kids one, as the answer
+ * itself says: right after a sync the backend knows of the kids mark before the interface.
+ * Coming back from a title paints it at once, in place. */
 const shown = new Map<string, ForYou>();
 /** Searches still out, by the same key: leaving and coming back doesn't start another. */
 const looking = new Map<string, Promise<ForYou>>();
@@ -44,6 +45,7 @@ export type View =
   /** Everything that fits was seen, saved or refused. */
   | "nothing";
 
+const keyOf = (profile: number, kids: boolean) => `${profile}${kids ? "|kids" : ""}`;
 const hasTitles = (p: ForYou) => p.best.length > 0 || p.rows.length > 0;
 
 /**
@@ -61,14 +63,16 @@ export class ForYouVisit {
   /** Titles refused on this visit: gone at once, back on undo. */
   #gone = $state.raw<ReadonlySet<string>>(new Set());
   #turn = 0;
+  readonly #who: string;
 
   constructor(
     private backend: ForYouBackend,
-    /** The profile, and whether it is a kids one (`shown`). */
-    private who: string,
+    private profile: number,
+    private kids: boolean,
     private waitMs = FRESH_WAIT_MS,
   ) {
-    this.page = this.#kept = shown.get(who) ?? null;
+    this.#who = keyOf(profile, kids);
+    this.page = this.#kept = shown.get(this.#who) ?? null;
   }
 
   /** What to show; `adjusting`: the person asked to change the picks and refusals. */
@@ -164,22 +168,22 @@ export class ForYouVisit {
   }
 
   #look(): Promise<ForYou> {
-    let out = looking.get(this.who);
+    let out = looking.get(this.#who);
     if (!out) {
       const mine = this.backend.forYou(true).finally(() => {
-        if (looking.get(this.who) === mine) looking.delete(this.who);
+        if (looking.get(this.#who) === mine) looking.delete(this.#who);
       });
       // Whoever waits hears of the failure; nobody waiting is no error either.
       mine.catch(() => {});
       out = mine;
-      looking.set(this.who, out);
+      looking.set(this.#who, out);
     }
     return out;
   }
 
   #show(page: ForYou) {
     this.page = this.#kept = page;
-    shown.set(this.who, page);
+    shown.set(keyOf(this.profile, page.kids), page);
   }
 
   /** "Not interested": off the page at once, and back if it couldn't be saved. */
@@ -191,7 +195,7 @@ export class ForYouVisit {
       this.#back(m.id);
       throw e;
     }
-    shown.delete(this.who);
+    shown.delete(this.#who);
   }
 
   async undo(metaId: string): Promise<void> {
