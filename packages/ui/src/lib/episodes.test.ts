@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { FINISHED, endOf, hasSeasons, nextEpisode, resumeEpisode, seasonEpisodes, seasonList, seasonOf, seriesEpisodes, sortEpisodes, upcoming } from "./episodes";
+import {
+  FINISHED,
+  LONG_SEASON,
+  endOf,
+  episodeWindow,
+  hasSeasons,
+  nextEpisode,
+  resumeEpisode,
+  seasonEpisodes,
+  seasonList,
+  seasonOf,
+  seasonSummaries,
+  seriesEpisodes,
+  sortEpisodes,
+  upcoming,
+} from "./episodes";
 import type { Video } from "./types";
 
 const ep = (season: number | null, episode: number | null): Video => ({ id: `tt1:${season}:${episode}`, season, episode });
@@ -70,6 +85,20 @@ describe("episodes", () => {
     expect(seasonList([])).toEqual([]);
   });
 
+  // The season box: every season in watching order, how long it is and how much of it is seen.
+  it("season_summaries_count_episodes_and_seen_ones", () => {
+    const videos = [ep(0, 1), ep(2, 1), ep(2, 2), ep(1, 2), ep(1, 1), ep(null, 3), ep(3, 1)];
+    const seen = new Set(["tt1:1:1", "tt1:1:2", "tt1:2:2", "tt1:9:9"]);
+    expect(seasonSummaries(videos, seen)).toEqual([
+      { season: 1, total: 2, seen: 2 },
+      { season: 2, total: 2, seen: 1 },
+      { season: 3, total: 1, seen: 0 },
+      { season: 0, total: 2, seen: 0 },
+    ]);
+    expect(seasonSummaries([ep(null, 1), ep(null, 2)], new Set())).toEqual([{ season: 0, total: 2, seen: 0 }]);
+    expect(seasonSummaries([], seen)).toEqual([]);
+  });
+
   it("the_episode_list_opens_where_the_person_is", () => {
     const videos = [ep(1, 1), ep(2, 1), ep(2, 2), ep(0, 1)];
     expect(seasonOf(videos, "tt1:2:2")).toBe(2);
@@ -85,6 +114,54 @@ describe("episodes", () => {
     expect(upcoming({ ...ep(1, 1), released: "2026-12-01T00:00:00.000Z" }, now)).toBe(false);
     expect(upcoming({ ...ep(1, 1), released: "not a date" }, now)).toBe(false);
     expect(upcoming(ep(1, 1), now)).toBe(false);
+  });
+});
+
+// The title page draws part of a long season; the rest is one button away.
+describe("episodeWindow", () => {
+  const season = (n: number) => Array.from({ length: n }, (_, i) => ep(1, i + 1));
+  const at = (n: number) => `tt1:1:${n}`;
+  /** The episode numbers in sight, first and last. */
+  const shown = (n: number, openedAt?: string | null, inSight?: (string | undefined)[]) => {
+    const { from, to } = episodeWindow(season(n), openedAt, inSight);
+    return [from + 1, to];
+  };
+
+  it("a_season_of_usual_length_shows_whole", () => {
+    expect(shown(8)).toEqual([1, 8]);
+    expect(shown(LONG_SEASON, at(12))).toEqual([1, LONG_SEASON]);
+    expect(episodeWindow([], null)).toEqual({ from: 0, to: 0 });
+  });
+
+  it("a_long_season_shows_its_first_episodes", () => {
+    expect(shown(24)).toEqual([1, 10]);
+    expect(shown(194, null)).toEqual([1, 10]);
+    // Episodes of other seasons change nothing.
+    expect(shown(24, "tt1:2:20", [undefined, "tt1:3:1"])).toEqual([1, 10]);
+  });
+
+  it("it_opens_where_the_person_is_with_the_episode_before", () => {
+    expect(shown(194, at(150))).toEqual([149, 158]);
+    expect(shown(24, at(9))).toEqual([8, 17]);
+  });
+
+  // Marking episodes moves the next one on: it comes into sight, and no row leaves.
+  it("what_comes_next_and_the_selected_one_stretch_it", () => {
+    expect(shown(24, null, [at(9)])).toEqual([1, 10]);
+    expect(shown(24, null, [at(11)])).toEqual([1, 11]);
+    expect(shown(194, at(150), [at(163)])).toEqual([149, 163]);
+    expect(shown(194, at(150), [at(20), at(151)])).toEqual([20, 158]);
+  });
+
+  it("the_end_of_a_season_still_fills_the_list", () => {
+    expect(shown(24, at(24))).toEqual([15, 24]);
+    expect(shown(194, at(193))).toEqual([185, 194]);
+  });
+
+  // "Show all 24 episodes" for two hidden rows would be a button in place of what it hides.
+  it("a_handful_is_never_hidden", () => {
+    expect(shown(24, at(4))).toEqual([1, 12]);
+    expect(shown(24, at(12))).toEqual([11, 24]);
   });
 });
 
