@@ -22,6 +22,28 @@ Cinemeta não trazem popularidade nem nota, só nome, ano e a posição na lista
   tem confiança, depois as fileiras na ordem de relevância, e um filtro Tudo / Filmes / Séries.
   Empate de verdade (Fargo, o filme e a série) mostra os dois no topo, não esconde um.
 
+**O que ficou diferente ao construir** (regra R-DESC-4):
+- **O texto digitado nunca vai ao TMDB.** O site diz que o TMDB recebe "o código do título e o
+  idioma"; mandar a busca (`/search/multi`) tornaria isso falso. O core pergunta pelo código dos
+  poucos títulos prováveis (até 4 filmes e 4 séries) e recebe popularidade, nome traduzido e nome
+  original. O custo: o TMDB ajuda a ordenar o que os add-ons acharam, mas não acha um título que
+  nenhum add-on mandou.
+- Popularidade de série no TMDB é inflada em relação a filme (cada episódio soma): dividida por 4
+  antes de comparar.
+- Com "Todos", cada catálogo é uma fileira horizontal; com um filtro ou um catálogo só, a grade
+  inteira.
+- **Medição** (`tests/search_eval`, respostas reais do Cinemeta de 2026-12-21). Os números da
+  regra foram escolhidos olhando 86 buscas, então acertar todas não prova nada. Em outras 63,
+  com o título esperado escrito antes de buscar e a regra já pronta (62 contam), o esperado vem
+  primeiro em **58 com o TMDB** e **46 sem ele** (aparece, sozinho ou ao lado de outro, em 56);
+  antes eram 31.
+- **O que ainda erra:** sem o TMDB, dois títulos de mesmo nome aparecem lado a lado com o mais novo
+  primeiro, e muitas vezes o famoso é o mais velho (Titanic, Joker). Nome em português que o
+  Cinemeta não reconhece ("ainda estou aqui") depende do nome traduzido do TMDB, que essa medição
+  não tinha.
+- **Não medido:** o TMDB de verdade. A popularidade usada é a cópia que o Cinemeta guarda, e os
+  nomes traduzidos das 86 buscas foram escritos à mão.
+
 ## 2. Temporadas: um seletor, não uma parede de botões
 
 **Hoje:** um botão por temporada, quebrando em várias linhas.
@@ -31,6 +53,24 @@ episódios cada uma tem e quanto já foi visto; na tela do celular, a mesma list
 uma temporada só, vira título, sem caixa. Temporada longa mostra os primeiros episódios (sempre
 incluindo o próximo a ver) e "Mostrar todos". O mesmo componente vale no painel de episódios do
 player. Teclado e leitor de tela completos.
+
+**Feito (2026-12-21), e o que mudou de ideia** (regra R-LIB-9, `SeasonPicker.svelte`):
+- **Longa = mais de 16 episódios, mostra 10.** Medido nas páginas de verdade: um episódio ocupa
+  uns 130 px, então 10 são duas telas. As temporadas comuns (Breaking Bad: 7 a 16) aparecem
+  inteiras; as de 20 e poucos (Grey's Anatomy) e as de novela e anime (One Piece: até 194) não.
+- **A parte mostrada começa onde a pessoa está, não sempre no episódio 1.** Quem está no 150 de
+  194 veria 150 linhas antes do próximo. Ela começa no episódio anterior ao próximo a ver; os de
+  antes ficam atrás de um "Mostrar todos" em cima, os de depois atrás de um embaixo. Marcar
+  episódios na página não tira linhas do lugar: só estica até o próximo.
+- **No player a lista cobre os episódios dentro do painel**, também no celular: uma caixa solta
+  seria cortada pela borda do painel, e uma folha de baixo não cabe com o celular deitado. O botão
+  tomou o lugar do título "Episódios". Esquerda e Direita nele continuam trocando de temporada.
+- **Clicar fora só fecha a caixa**: ela fica em cima dos episódios, e o clique tocaria um deles.
+- Fotos de episódio que o add-on anuncia e não tem (One Piece no Cinemeta) viram a caixa lisa, não
+  o ícone de imagem quebrada.
+- **Ficou:** no Android, Voltar com a lista de temporadas aberta no player fecha o painel inteiro
+  (quem ouve o Voltar é a página do player). "Marcar temporada como vista" marca também episódios
+  que ainda não saíram, como antes.
 
 ## 3. Som
 
@@ -48,6 +88,10 @@ salvo por versões antigas continua valendo. No navegador, só o que o CORS perm
 Entrega é o **estudo**: o que dá para fazer com dados reais, de onde vêm, licença, custo,
 privacidade, e uma proposta em fases com esboço de tela. Nada de código do produto nesta rodada.
 
+**Entregue:** [estudo](2026-12-21-xray-estudo.md). Recomenda "Elenco" no player, por filme e por
+episódio, com o TMDB, e não prometer "quem está em cena": não há dado aberto disso, as legendas dão
+pista fraca, e os termos do TMDB e a lei de dados barram reconhecer rostos.
+
 ## 5. Atualização no Windows
 
 **Hoje:** a primeira procura espera 45 s; com vídeo aberto o download não começa e só se olha de
@@ -58,6 +102,11 @@ quando o player precisa da rede; ao fechar com o download pela metade, a janela 
 resto termina por trás, com limite de tempo; pacote pronto que não instalou (Windows desligado,
 processo morto) entra na primeira chance seguinte. Nunca instala com vídeo aberto, nunca atrapalha
 abrir de novo. Só Windows: as regras do Android ficam como estão.
+
+**Como ficou:** a "primeira chance seguinte" de um pacote pronto é o próximo fechamento. Só na
+segunda abertura em que ele ainda espera a instalação vem antes da janela, porque leva de 7 a 12 s
+sem nada na tela. O resto do download termina no mesmo processo, sem janela, e não num programa
+auxiliar. Estudo, medidas e alternativas recusadas: `docs/atualizacao-windows.md`.
 
 ## 6. Descobrir
 

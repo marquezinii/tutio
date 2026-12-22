@@ -383,6 +383,54 @@ async fn a_backup_goes_out_as_a_download_and_comes_back() {
     );
 }
 
+/// A search answers with the title that stands out and its row first, though the add-on sends
+/// films first (R-DESC-4); an empty box asks nobody.
+#[tokio::test]
+async fn a_search_puts_the_series_typed_before_other_films() {
+    let server = MockServer::start().await;
+    let extra = json!([{"name": "search"}]);
+    for (at, body) in [
+        (
+            "/manifest.json",
+            json!({
+                "id": "org.example", "name": "Example", "version": "1.0.0",
+                "resources": ["catalog"], "types": ["movie", "series"],
+                "catalogs": [
+                    {"type": "movie", "id": "top", "extra": extra},
+                    {"type": "series", "id": "top", "extra": extra}
+                ]
+            }),
+        ),
+        (
+            "/catalog/movie/top/search=dark.json",
+            json!({"metas": [{"id": "tt1", "type": "movie", "name": "The Dark Knight"}]}),
+        ),
+        (
+            "/catalog/series/top/search=dark.json",
+            json!({"metas": [{"id": "tt3", "type": "series", "name": "Dark"}]}),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+    let (web, _) = web();
+    let url = format!("{}/manifest.json", server.uri());
+    call(&web, "addon_install", json!({"url": url}))
+        .await
+        .unwrap();
+    let got = call(&web, "search", json!({"query": "dark"}))
+        .await
+        .unwrap();
+    assert_eq!(got["top"][0]["id"], "tt3");
+    assert_eq!(got["rows"][0]["catalog"]["type"], "series");
+    assert_eq!(got["rows"][1]["catalog"]["type"], "movie");
+    let got = call(&web, "search", json!({"query": " "})).await.unwrap();
+    assert_eq!(got, json!({"top": [], "rows": []}));
+}
+
 async fn video_addon() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

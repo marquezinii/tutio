@@ -8,9 +8,10 @@ use futures::StreamExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tutio_core::aggregate::{self, AddonResult, CatalogRef, Outcome};
+use tutio_core::aggregate;
 use tutio_core::episodes::{self, Calendar};
 use tutio_core::for_you::{self, ForYou, Sources};
+use tutio_core::search::{self, SearchResults};
 use tutio_core::store::FollowedSeries;
 use tutio_core::tmdb_service::TitleRef;
 use tutio_core::types::{Meta, MetaPreview};
@@ -35,13 +36,6 @@ const CALENDAR_PARALLEL: usize = 3;
 pub(crate) struct CatalogPage {
     pub(crate) items: Vec<MetaPreview>,
     pub(crate) sent: usize,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SearchRow {
-    catalog: CatalogRef,
-    result: AddonResult<Vec<MetaPreview>>,
 }
 
 /// A title of a list, as the kids filter asks about it.
@@ -163,20 +157,12 @@ impl Web {
         self.cached(key, META_MAX_AGE, META_WAIT, fetch).await
     }
 
-    pub(crate) async fn search(&self, query: &str) -> Vec<SearchRow> {
-        let query = query.trim();
-        if query.is_empty() {
-            return Vec::new();
-        }
+    /// Every add-on that searches, the most relevant first, and the title that stands out
+    /// (R-DESC-4; the rules are `tutio_core::search`'s).
+    pub(crate) async fn search(&self, query: &str) -> SearchResults {
         let addons = self.enabled_addons();
-        let mut rows = Vec::new();
-        for (catalog, mut result) in aggregate::search(&self.client, &addons, query).await {
-            if let Outcome::Ok { data } = &mut result.outcome {
-                *data = self.kids_keep(std::mem::take(data), title_ref).await;
-            }
-            rows.push(SearchRow { catalog, result });
-        }
-        rows
+        let (tmdb, store) = (&self.tmdb, &self.store);
+        search::search(&self.client, &addons, tmdb, store, self.profile(), query).await
     }
 
     /// The "For you" page: from what the browser keeps, or asking for new titles first.

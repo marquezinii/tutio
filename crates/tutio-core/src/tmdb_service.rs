@@ -17,10 +17,12 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::kids::{self, Ratings};
+use crate::relevance::Known;
 use crate::rt::{self, Instant};
 use crate::store::Store;
 use crate::tmdb::{
-    self, CreditCandidate, Lang, Listed, Localized, Mix, Person, PersonCredit, Tmdb, Trailers,
+    self, CreditCandidate, Lang, Listed, Localized, Mix, Person, PersonCredit, Renown, Tmdb,
+    Trailers,
 };
 use crate::{Error, keys};
 
@@ -48,6 +50,11 @@ const NAME_MAX_AGE: i64 = 30 * 24 * 3600;
 /// How long a batch of titles waits for the ratings a kids profile needs. What isn't known by
 /// then is hidden this time and asked again next time (finished lookups keep their answers).
 const KIDS_DEADLINE: Duration = Duration::from_secs(4);
+/// How long a search waits to hear how well known its titles are: the results are already
+/// there, so past this they show in the order the names and the add-ons give.
+const RENOWN_DEADLINE: Duration = Duration::from_millis(700);
+/// How well known a title is changes within days around a premiere.
+const RENOWN_MAX_AGE: i64 = 2 * 24 * 3600;
 
 /// A title as the interface knows it, for asking TMDB about it.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -121,6 +128,9 @@ pub struct TmdbService {
     tmdb: Option<Tmdb>,
     gate: async_lock::Semaphore,
     breaker: Mutex<Breaker>,
+    /// Searches in a row that TMDB kept waiting for nothing: on a connection too slow for it,
+    /// search stops asking for a while. Apart from `breaker`, whose requests may take longer.
+    too_slow: Mutex<Breaker>,
 }
 
 impl std::fmt::Debug for TmdbService {
@@ -202,6 +212,7 @@ impl TmdbService {
             tmdb,
             gate: async_lock::Semaphore::new(PARALLEL),
             breaker: Mutex::default(),
+            too_slow: Mutex::default(),
         }
     }
 
@@ -777,6 +788,117 @@ impl TmdbService {
             .collect()
             .await
     }
+}
+
+/// How well known the titles of a search are ([`crate::relevance`] uses it).
+impl TmdbService {
+    /// What TMDB says about these titles, for ordering a search (R-DESC-4). Asked only with a
+    /// token in the build and "Titles and posters in your language" on, for a moment at most;
+    /// empty when it couldn't be asked or answered for less than half of them (half a picture
+    /// would put the wrong title first). What was answered is kept, so the next letter typed
+    /// finds it here.
+    pub async fn renown(&self, store: &Mutex<Store>, items: &[TitleRef]) -> Known {
+        let Some(tmdb) = self.tmdb.as_ref() else {
+            return Known::new();
+        };
+        let (locale, mut known, missing) = {
+            let st = store.lock().unwrap();
+            if !kids::tmdb_switch_on(st.setting(keys::UI).ok().flatten().as_deref()) {
+                return Known::new();
+            }
+            let language = st.setting(keys::LANGUAGE).ok().flatten();
+            let locale = language.unwrap_or_else(|| "en".to_owned());
+            let mut known = Known::new();
+            let mut missing = Vec::new();
+            for item in items {
+                match cached_renown(&st, &locale, item) {
+                    Some(r) => {
+                        known.insert((item.kind.clone(), item.id.clone()), r);
+                    }
+                    None => missing.push(item),
+                }
+            }
+            (locale, known, missing)
+        };
+        let now = Instant::now();
+        if !missing.is_empty() && self.allows() && self.too_slow.lock().unwrap().allows(now) {
+            let found = Mutex::new(Vec::new());
+            // Collected before they run: a closure the stream still holds would tie the whole
+            // future to one lifetime, which Tauri's commands can't take.
+            let asked: Vec<_> = missing
+                .into_iter()
+                .map(|item| {
+                    let (locale, found) = (&locale, &found);
+                    async move {
+                        if let Some(r) = self.renown_of(store, tmdb, item, locale).await {
+                            found.lock().unwrap().push((item, r));
+                        }
+                    }
+                })
+                .collect();
+            let work = futures::stream::iter(asked)
+                .buffer_unordered(PARALLEL)
+                .collect::<Vec<()>>();
+            let in_time = rt::timeout(RENOWN_DEADLINE, work).await.is_ok();
+            let found = found.into_inner().unwrap();
+            let mut too_slow = self.too_slow.lock().unwrap();
+            if in_time || !found.is_empty() {
+                too_slow.succeeded();
+            } else if too_slow.failed(Instant::now()) {
+                tracing::info!("TMDB is too slow for search: ordered without it for a while");
+            }
+            for (item, r) in found {
+                known.insert((item.kind.clone(), item.id.clone()), r);
+            }
+        }
+        if known.len() * 2 < items.len() {
+            return Known::new();
+        }
+        known
+    }
+
+    /// One title's renown, asked (`None`: TMDB couldn't be asked, or the id is one only the
+    /// add-on knows).
+    async fn renown_of(
+        &self,
+        store: &Mutex<Store>,
+        tmdb: &Tmdb,
+        item: &TitleRef,
+        locale: &str,
+    ) -> Option<Renown> {
+        let imdb = tmdb::imdb_id(Some(&item.id));
+        let id = known_id(&store.lock().unwrap(), item);
+        let _turn = self.gate.acquire().await;
+        if !self.allows() {
+            return None;
+        }
+        let renown = match (imdb, id) {
+            (Some(imdb), _) => {
+                let found = self.tally(tmdb.renown_by_imdb(&item.kind, &imdb, locale).await)?;
+                // The same answer the localized titles look up: they won't ask again.
+                if id.is_none() {
+                    let id = found.as_ref().map_or(0, |(id, _)| *id);
+                    put(store, &id_key(item), &id.to_string());
+                }
+                found.map(|(_, r)| r).unwrap_or_default()
+            }
+            (None, Some(Some(id))) => self.tally(tmdb.renown(&item.kind, id, locale).await)?,
+            _ => return None,
+        };
+        if let Ok(json) = serde_json::to_string(&renown) {
+            put(store, &renown_key(locale, item), &json);
+        }
+        Some(renown)
+    }
+}
+
+fn renown_key(locale: &str, item: &TitleRef) -> String {
+    format!("renown|{locale}|{}|{}", item.kind, item.id)
+}
+
+fn cached_renown(store: &Store, locale: &str, item: &TitleRef) -> Option<Renown> {
+    let (json, age) = store.cache_get(&renown_key(locale, item)).ok()??;
+    (age <= RENOWN_MAX_AGE).then(|| serde_json::from_str(&json).ok())?
 }
 
 #[cfg(test)]

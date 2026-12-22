@@ -8,6 +8,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 use tutio_core::Addon;
 use tutio_core::aggregate::{self, AddonResult, CatalogRef};
+use tutio_core::search::{self, SearchResults};
 use tutio_core::types::{Meta, MetaPreview, Stream};
 
 use super::{CmdResult, err};
@@ -220,26 +221,11 @@ pub async fn streams(
     Ok(count)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchRow {
-    catalog: CatalogRef,
-    result: AddonResult<Vec<MetaPreview>>,
-}
-
+/// Every add-on that searches, the most relevant first, and the title that stands out
+/// (R-DESC-4; the rules are `tutio_core::search`'s).
 #[tauri::command]
-pub async fn search(state: Shared<'_>, query: String) -> CmdResult<Vec<SearchRow>> {
-    let query = query.trim();
-    if query.is_empty() {
-        return Ok(Vec::new());
-    }
+pub async fn search(state: Shared<'_>, query: String) -> CmdResult<SearchResults> {
     let addons = state.enabled_addons().await;
-    let mut rows = Vec::new();
-    for (catalog, mut result) in aggregate::search(&state.client, &addons, query).await {
-        if let aggregate::Outcome::Ok { data } = &mut result.outcome {
-            *data = state.kids_keep(std::mem::take(data), title_ref).await;
-        }
-        rows.push(SearchRow { catalog, result });
-    }
-    Ok(rows)
+    let (tmdb, store) = (&state.tmdb, &state.store);
+    Ok(search::search(&state.client, &addons, tmdb, store, state.profile(), &query).await)
 }
