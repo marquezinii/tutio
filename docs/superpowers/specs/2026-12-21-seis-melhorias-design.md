@@ -84,6 +84,15 @@ corrigindo só o que é defeito (diálogo baixo no downmix, distorção acima de
 **modo de som** com o mesmo significado nos três: Original, Vozes mais claras, Noite. `normalize`
 salvo por versões antigas continua valendo. No navegador, só o que o CORS permite, sem fingir.
 
+**Como ficou** (números e como medir de novo em [`docs/som.md`](../../som.md), regra em R-PLAY-13):
+- A medição desmentiu uma suposição: o diálogo **não** some no downmix (muda menos de 0,5 dB). O
+  defeito era distorção, ao juntar 5.1 em estéreo e acima de 100%, e é só isso que o padrão corrige.
+- Em estéreo não há como separar a voz: ali "Vozes mais claras" só suaviza as cenas altas, e o texto
+  da opção diz isso.
+- `normalize` ligado virou Noite. O Android passou a ir até 130%, como o Windows.
+- Dolby/DTS direto para o receiver entrou no Windows como opção desligada por padrão.
+- No navegador os modos dependem de cada fonte: o player pergunta ao servidor e só então os mostra.
+
 ## 4. X-Ray: estudo
 
 Entrega é o **estudo**: o que dá para fazer com dados reais, de onde vêm, licença, custo,
