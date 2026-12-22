@@ -12,6 +12,7 @@ changes touch a single folder. This page tells you which one.
 | Screens, layout, texts, translations | `packages/ui` | `pnpm check`, `pnpm test:ui`, `pnpm ui:dev` |
 | How add-ons, catalogs, sources, the library or sync work | `crates/tutio-core` | `cargo test -p tutio-core` |
 | Which source automatic mode plays first | `crates/tutio-core/src/autopick` ([docs/autopick.md](docs/autopick.md)) | `cargo test -p tutio-core --test autopick_eval -- --nocapture` |
+| What a search shows first | `crates/tutio-core/src/relevance.rs` | `cargo test -p tutio-core --test search_eval -- --nocapture` |
 | Torrent streaming | `crates/tutio-stream` | `cargo test -p tutio-stream` |
 | Commands the UI calls, app state, background sync | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
 | Something only on Windows (video with libmpv, updater, installer, window) | `apps/desktop` | `pnpm dev` |

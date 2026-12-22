@@ -161,6 +161,11 @@ One horizontal strip on **Home**, made from a **Catalog** (or from **Continue wa
 **Library**); a person can hide rows.
 _Avoid_: shelf, carousel, lane, line
 
+**Top result** (melhor resultado):
+The one **Title** a search shows above its **Rows** because it is most likely what the person
+wants: two when a movie and a series answer equally well, none when nothing convinces.
+_Avoid_: best match, featured, hero
+
 **Highlight** (destaque):
 The large artwork at the top of **Home**, which moves through **Titles** from the **Rows**.
 _Avoid_: hero, banner
