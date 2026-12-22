@@ -1479,9 +1479,9 @@
     {/if}
   </div>
   <!-- Over the picture even with the controls hidden (as streaming apps do), above them when
-       they show (and not where the cast's panel comes down to). Outside `.ui`, which fades and,
-       on phones, lets taps through. -->
-  {#if skippable && menu !== "cast"}
+       they show (and not over the cast's panel or the audio's, whose buttons it would cover).
+       Outside `.ui`, which fades and, on phones, lets taps through. -->
+  {#if skippable && menu !== "cast" && menu !== "tracks"}
     <button class="skip" class:raised={showUi} onclick={skipSegment} aria-keyshortcuts="S">
       {t(SKIP_LABEL[skippable.kind])}<Icon name="next" size={18} />
     </button>
@@ -1980,7 +1980,7 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(180px, 1fr));
     gap: 6px;
-    min-width: 400px;
+    min-width: 424px;
     max-height: min(420px, calc(100vh - var(--topbar-h) - 160px));
   }
   .col {
