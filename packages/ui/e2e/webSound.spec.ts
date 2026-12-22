@@ -93,7 +93,12 @@ declare const harness: Harness;
 /** The player's module on a page of this site, with the worker's answers played by the test. */
 async function open(page: Page, prefs: object = {}) {
   asked = [];
-  await page.goto("/licenses.html").catch(() => {});
+  // A page of this site without the app: a text file of the dev server's, emptied. An address it
+  // doesn't know brings the whole app, whose worker takes the place of the test's whenever it
+  // loads after it, and a page made up with `route.fulfill` isn't let near the films' server
+  // (Chromium keeps the loopback address from it).
+  const start = await page.goto("/src/app.css");
+  expect(start?.headers()["content-type"]).toContain("text/css");
   await page.setContent("<button>here</button>");
   await page.evaluate(
     async ([modes, prefs]) => {
