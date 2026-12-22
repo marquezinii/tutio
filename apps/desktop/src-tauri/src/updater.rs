@@ -597,10 +597,13 @@ fn builder(app: &AppHandle) -> UpdaterBuilder {
 fn last_install(app: &AppHandle, dir: &Path) -> Option<LastInstall> {
     let attempt = installs::read_attempt(dir)?;
     let info = app.package_info();
+    let uninstaller = std::env::current_exe()
+        .ok()
+        .and_then(|exe| installs::uninstaller_version(exe.parent()?));
     Some(installs::last_install(
         &attempt,
         &info.version.to_string(),
-        installs::listed_version(&info.name).as_deref(),
+        uninstaller.as_deref(),
         installs::installer_running(&std::env::temp_dir(), &info.name, &attempt.version),
         now(),
     ))

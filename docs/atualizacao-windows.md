@@ -28,7 +28,7 @@ instalação com vídeo aberto.
 | Antivírus segurando o pacote ao instalar | Tentava só no fechamento seguinte | Até 3 tentativas, com 3 s entre elas |
 | Outro programa segurando um arquivo do Tutio | O instalador espera 30 s e desiste sem mudar nada | Igual; a próxima abertura percebe e o próximo fechamento tenta de novo |
 | Antivírus apaga o pacote pronto | Percebia na verificação seguinte, até 6 h depois | Percebe em até 1 min e baixa de novo, uma vez por uso |
-| Instalação cortada no meio | Ficava com o programa novo e peças velhas | Percebe ao abrir (a versão listada no Windows não bate) e conserta antes da janela |
+| Instalação cortada no meio, ou que não conseguiu trocar só o `Tutio.exe` | Ficava com peças de duas versões | Percebe ao abrir (o desinstalador, gravado logo depois do último arquivo, é de outra versão) e conserta antes da janela |
 | Duas versões em seguida | Baixava a mais nova na verificação seguinte | Igual. Fechar no meio do download da segunda instala a primeira se a segunda não couber no tempo |
 | Aberto por dias com um vídeo pausado | Nunca baixava | Baixa. Vídeo pausado com reserva cheia não precisa da rede. Instala ao fechar |
 
@@ -64,7 +64,7 @@ processos no banco de dados, nem instalador por baixo de uma janela nova.
 **Pacote que perdeu a vez** (`installs.rs`). Espera o próximo fechamento. Na segunda abertura em
 que ainda está esperando, instala antes da janela e abre a versão nova. Uma vez só por versão: se
 não der certo, volta a esperar o fechamento. Não instala já na primeira abertura porque a
-instalação leva de 7 a 12 s sem nada na tela (medido, abaixo). Cobrar isso de quem só desligou o
+instalação leva de 6 a 9 s sem nada na tela (medido, abaixo). Cobrar isso de quem só desligou o
 computador ontem é pior do que esperar um fechamento, que quase sempre vem.
 
 ## O que foi recusado
@@ -95,11 +95,34 @@ que só anota como foi chamado). O computador estava em uso, então os tempos s�
 | Processo morto a 4,4 MB | A abertura seguinte continuou dos 4,4 MB |
 | Pacote pronto e processo morto duas vezes | A primeira abertura foi normal; a segunda chamou o instalador em 1,5 s, com a opção de reabrir |
 | Abrir durante a instalação | O segundo Tutio saiu em 0,5 s e deixou o recado |
-| Instalação silenciosa (instalador de teste, mesmo tamanho) | 7,3 a 12,1 s |
 
-Não foi medido com um instalador real do Tutio nem com o Windows desligando de verdade. O conserto de
-uma instalação cortada no meio, a rede limitada e a falta de internet só têm testes de unidade ou
-leitura do código.
+### Com um instalador de verdade
+
+No mesmo dia, duas versões de um produto de teste ("TutioReviewTest", com pasta, chaves e servidor
+próprios) feitas com o mesmo instalador do Tutio. Cada caso foi conferido pelos arquivos trocados,
+pela versão do programa e pelo registro do Windows.
+
+| O quê | Resultado |
+|---|---|
+| Assistir, fechar no meio do download | Versão nova no lugar 17 s depois de fechar: 12 s baixando, 5 s instalando. A abertura seguinte já é a nova, com `lib\` trocada, e o filme toca |
+| Abrir durante a instalação | O segundo Tutio sai em menos de 0,3 s; a versão nova abre sozinha ao terminar, 1,5 a 6,5 s depois do clique |
+| Arquivo de `lib\` preso por outro programa | O instalador desiste em 32 s sem mudar nada; a versão antiga abre; o fechamento seguinte instala em 7 s |
+| Pacote que perdeu a vez, segunda abertura | 6,5 s do clique até a janela da versão nova (9 s com o computador ocupado) |
+| "Reiniciar e atualizar" nas Configurações | 6,8 s do botão até a janela da versão nova |
+| Instalador morto no meio | A abertura seguinte conserta: 7,3 s do clique até a janela |
+| Só o `Tutio.exe` ficou velho | A abertura seguinte conserta: 6,8 s do clique até a janela |
+
+Esse teste achou dois defeitos, corrigidos:
+
+- Em 1 de cerca de 35 instalações, o instalador trocou tudo menos o programa e disse que deu certo.
+  A causa não foi descoberta: repetir a situação não trouxe o erro de volta. Antes, o Tutio usaria
+  peças de duas versões até o fechamento seguinte; agora conserta ao abrir.
+- O sinal de "instalação cortada" era a versão listada no Windows. Ela pode ficar velha mesmo com
+  tudo instalado (visto num computador real), e cada atualização boa seria instalada de novo ao abrir.
+  O sinal agora é a versão do desinstalador.
+
+Não foi medido com o Windows desligando de verdade. A rede limitada e a falta de internet só têm
+testes de unidade ou leitura do código.
 
 ## O que ainda pode falhar
 
@@ -107,6 +130,8 @@ leitura do código.
   abrir mais, e quem não abre não se conserta. É preciso reinstalar pelo site.
 - Os recados entre o Tutio e o instalador dependem do instalador da versão nova. Valem a partir da
   segunda atualização que tiver este código.
+- Por cerca de 1 s, enquanto o `Tutio.exe` é gravado, o Windows se recusa a abrir o programa e quem
+  clica pode ver um erro do próprio Windows. Clicar de novo funciona.
 - O recado de reabrir é conferido no fim da instalação. Um clique nos últimos instantes pode ficar
   sem resposta; clicar de novo abre.
 

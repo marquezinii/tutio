@@ -38,9 +38,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 
 [target.'cfg(windows)'.dependencies]
 # Whether the connection is metered (a phone's hotspot): background downloads wait for another.
-# How much room the disk has for the package and the installer's copy of it. And which version
-# Windows lists for Tutio, to notice an install cut short.
-windows = { version = "0.62", features = ["Networking_Connectivity", "Win32_Storage_FileSystem", "Win32_System_Registry"] }
+# And how much room the disk has for the package and the installer's copy of it.
+windows = { version = "0.62", features = ["Networking_Connectivity", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 wiremock = "0.6.5"
