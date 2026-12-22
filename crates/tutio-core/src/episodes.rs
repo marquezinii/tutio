@@ -153,22 +153,34 @@ fn released(v: &Video) -> Option<i64> {
     date_secs(v.released.as_deref()?)
 }
 
+/// Whether something dated `at` came out after `since`. Midnight UTC is how add-ons write a day
+/// without an hour: it counts from that whole day on, or an episode dated tomorrow would be
+/// taken for an old one by who watches tonight west of Greenwich, where UTC is a day ahead.
+fn out_since(at: i64, since: i64) -> bool {
+    if at % DAY == 0 {
+        at.div_euclid(DAY) >= since.div_euclid(DAY)
+    } else {
+        at > since
+    }
+}
+
 /// The series has a **new episode** at `now`: one of its own (never an extra) that is out,
 /// isn't marked as seen, comes after the last one the profile watched (in watching order) and
 /// came out after the last time the profile watched or marked anything of it. A series only
 /// in the library (nothing watched yet) has none: its whole back catalogue would count. Neither
-/// does an old backlog: episodes out before the profile last watched are not new, just unseen.
+/// does an old backlog: episodes out before the profile last watched are not new, just unseen,
+/// and so are the ones that came out together with the last one watched.
 pub fn has_new_episode(series: &FollowedSeries, videos: &[Video], now: i64) -> bool {
     let Some(since) = series.last_activity else {
         return false;
     };
     let own = series_episodes(videos);
-    let after = own
-        .iter()
-        .rposition(|v| series.watched.contains(&v.id))
-        .map_or(0, |last| last + 1);
-    own[after..].iter().any(|v| {
-        !series.seen.contains(&v.id) && released(v).is_some_and(|at| at > since && at <= now)
+    let last = own.iter().rposition(|v| series.watched.contains(&v.id));
+    let with_last = last.and_then(|i| released(own[i]));
+    own[last.map_or(0, |i| i + 1)..].iter().any(|v| {
+        !series.seen.contains(&v.id)
+            && released(v)
+                .is_some_and(|at| out_since(at, since) && at <= now && Some(at) != with_last)
     })
 }
 
@@ -352,6 +364,54 @@ pub(crate) mod tests {
         k.seen.insert("k:1".into());
         k.last_activity = Some(NOW - 8 * DAY);
         assert!(has_new_episode(&k, &anime, NOW));
+    }
+
+    /// A bare day has no hour to compare with: watched on the evening of the 14th in Brazil
+    /// (already the 15th in UTC), the episode dated the 15th is still to come, and is new when
+    /// it does.
+    #[test]
+    fn an_episode_dated_with_only_a_day_is_new_from_that_day_on() {
+        let secs = |s: &str| crate::clock::date_secs(s).unwrap();
+        for released in ["2027-01-15", "2027-01-15T00:00:00.000Z"] {
+            let videos = vec![
+                video("tt1:1:1", Some(1), 1, Some("2027-01-08")),
+                video("tt1:1:2", Some(1), 2, Some(released)),
+            ];
+            let mut f = followed("tt1");
+            f.seen.insert("tt1:1:1".into());
+            f.watched.insert("tt1:1:1".into());
+            f.last_activity = Some(secs("2027-01-15T01:00:00Z"));
+            let now = secs("2027-01-15T22:00:00Z");
+            assert!(has_new_episode(&f, &videos, now), "{released}");
+            // Watched on a later day: it was out already, and left for later.
+            f.last_activity = Some(secs("2027-01-16T01:00:00Z"));
+            assert!(!has_new_episode(&f, &videos, now + 2 * DAY), "{released}");
+        }
+        // With an hour, the hour decides.
+        let timed = vec![
+            video("tt1:1:1", Some(1), 1, Some("2027-01-08T02:00:00Z")),
+            video("tt1:1:2", Some(1), 2, Some("2027-01-15T02:00:00Z")),
+        ];
+        let mut f = followed("tt1");
+        f.watched.insert("tt1:1:1".into());
+        f.last_activity = Some(secs("2027-01-15T03:00:00Z"));
+        assert!(!has_new_episode(&f, &timed, secs("2027-01-15T22:00:00Z")));
+        f.last_activity = Some(secs("2027-01-15T01:00:00Z"));
+        assert!(has_new_episode(&f, &timed, secs("2027-01-15T22:00:00Z")));
+    }
+
+    /// A season that came out whole in one day: after its first episode, the others are what
+    /// is left to watch, not news.
+    #[test]
+    fn a_season_out_in_one_day_is_not_new_once_begun() {
+        let videos: Vec<Video> = (1..=8)
+            .map(|e| video(&format!("tt1:1:{e}"), Some(1), e, Some("2027-01-15")))
+            .collect();
+        let mut f = followed("tt1");
+        f.watched.insert("tt1:1:1".into());
+        f.last_activity = crate::clock::date_secs("2027-01-15T20:00:00Z");
+        let now = crate::clock::date_secs("2027-01-16T20:00:00Z").unwrap();
+        assert!(!has_new_episode(&f, &videos, now));
     }
 
     /// A series watched further on than the newest dated episode, or whose episodes the
