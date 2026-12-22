@@ -225,8 +225,15 @@ abre sozinho. No picture-in-picture não aparece. Sem foto, vale a inicial, como
 ## 8. Decisões que são suas
 
 **Decidido em 2026-12-21:** X-1, fazer a fase 1 nesta rodada, depois que a frente Temporadas entrar
-na `dev`. X-2, X-3, X-4 e X-6 seguem o padrão da tabela, até ele dizer outra coisa. X-5 (logo do
-TMDB) continua em aberto.
+na `dev`, em **dois lugares**, a pedido do Felipe:
+
+- **Durante o filme, minimalista:** um botão discreto junto dos controles, que aparece e some com eles
+  e abre o painel. Por isso X-3 vira **só o botão**: nada de rostos soltos sobre o quadro na pausa.
+- **Na página do filme ou da série, na área da capa horizontal:** rosto, ator e personagem no lugar
+  dos até 4 nomes em texto de hoje (o "bônus barato" da seção 6 passa a fazer parte da fase 1).
+
+X-2, X-4 e X-6 seguem o padrão da tabela, até ele dizer outra coisa. X-5 (logo do TMDB) continua em
+aberto. Onde os esboços da seção 7 mostram rostos ao pausar, vale o que está aqui.
 
 | | Decisão | Meu padrão |
 |---|---|---|
