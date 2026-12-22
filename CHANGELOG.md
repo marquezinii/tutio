@@ -267,6 +267,8 @@ release is published; each GitHub release also lists every commit.
   supporters only ever get cosmetic extras.
 
 ### Fixes
+- On a phone held upright, Settings no longer runs past the edge of the screen, and the player's
+  full screen button (Tutio in the browser) is no longer cut off.
 - Phones: a trailer's window fits the screen with its Close button in view; the Lists button
   on a title's page looks like its neighbours, its menu stays on screen above the bottom bar,
   and Back closes it before leaving the page. Cast names are separated by a comma and a space.

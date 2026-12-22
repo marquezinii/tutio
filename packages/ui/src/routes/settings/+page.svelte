@@ -904,8 +904,9 @@
     scroll-margin-top: calc(var(--topbar-h) + 16px);
   }
   @media (max-width: 900px) {
+    /* minmax: no word or row of buttons, in any language, makes the page wider than the screen. */
     .layout {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     /* No room for a column: the sections become one line that stays under the top bar. */
     .side {
@@ -951,7 +952,10 @@
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    white-space: nowrap;
+    /* On two lines where the screen is narrow, as a player does. */
+    width: max-content;
+    max-width: 100%;
+    text-align: center;
     line-height: 1.25;
     padding: 2px 8px;
     text-shadow:
@@ -1330,7 +1334,16 @@
   }
   @media (max-width: 760px) {
     .grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .row.top {
+      flex-wrap: wrap;
+    }
+    .row .btn:not(.small) {
+      height: auto;
+      min-height: 44px;
+      padding-block: 8px;
+      white-space: normal;
     }
   }
 </style>

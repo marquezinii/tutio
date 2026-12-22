@@ -907,3 +907,37 @@ test("a device signs in with an emailed code and shows how to add another", asyn
   await expect(page.getByText("Anyone can change add-ons. The lock is switched on your account's page.")).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /change add-ons/ })).toHaveCount(0);
 });
+
+// The page hides what sticks out sideways, so nothing scrolls and a button can be cut off unseen.
+for (const locale of ["en-US", "pt-BR", "es-ES", "fr-FR", "de-DE"]) {
+  test.describe(`on a small phone held upright, ${locale}`, () => {
+    const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
+    test.use({ ...phone, viewport: { width: 360, height: 800 }, locale });
+
+    /** What sticks out of the screen's sides, as "name right-edge". */
+    const cutOff = (page: Page, within: string) =>
+      page.locator(within).evaluateAll((all) =>
+        all.flatMap((e) => {
+          const at = e.getBoundingClientRect();
+          return at.width && (at.right > innerWidth + 0.5 || at.left < -0.5) ? [`${e.getAttribute("aria-label") ?? e.textContent?.trim().slice(0, 40)} ${Math.round(at.right)}`] : [];
+        }),
+      );
+
+    test("Settings and the player's buttons fit the screen", async ({ page }) => {
+      await fixedCinemeta(page, false, true);
+      await page.goto("/?seed");
+      await page.getByRole("button", { name: /Felipe/ }).first().tap();
+      await page.locator('a[href="/settings"]').last().tap();
+      await expect(page.locator("#sync-pass")).toBeVisible();
+      expect(await cutOff(page, "main .sections *")).toEqual([]);
+
+      await page.locator('a[href="/"]').last().tap();
+      await page.locator('a.card[href="/detail/series/tt2001"]').first().tap();
+      await page.locator("main button.btn.primary").first().tap();
+      await expect(page).toHaveURL(/\/player/);
+      await expect(page.locator(".player .bar button").last()).toBeAttached();
+      await expect(page.locator(".player .bar .pill")).toBeAttached();
+      expect(await cutOff(page, ".player .ui button")).toEqual([]);
+    });
+  });
+}

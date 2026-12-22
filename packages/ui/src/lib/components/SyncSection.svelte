@@ -291,6 +291,7 @@
   }
   form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
     max-width: 380px;
   }
@@ -338,6 +339,7 @@
   }
   .row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
     margin-top: 12px;
@@ -348,6 +350,7 @@
     font-size: 13.5px;
   }
   .link {
+    text-align: start;
     color: var(--slate-2);
     font-size: 13.5px;
     text-decoration: underline;

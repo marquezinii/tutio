@@ -2131,6 +2131,15 @@
   /* A phone held upright (the browser's; the Android app turns sideways): the two columns take
      the screen's width, wherever the button is. */
   @media (max-width: 600px) {
+    /* The next episode's icon says enough (its name stays for screen readers): with the words the
+       last button, full screen, was off the screen. */
+    .bar .pill {
+      flex: 0 0 auto;
+      padding-inline: 12px;
+    }
+    .bar .pill span {
+      display: none;
+    }
     .player .menu.tracks,
     .player.mobile .menu.tracks {
       position: fixed;
