@@ -55,12 +55,22 @@ async function running(): Promise<AudioContext | null> {
   return ctx;
 }
 
+/** The calls below, one after the other. An element can be taken only once: of two at the same
+ * time, the second would cut the first one's way to the speakers and then fail. */
+let turn: Promise<unknown> = Promise.resolve();
+
 /**
  * Puts `shape` in force on `v`. True once its sound goes through here; false when the browser
  * doesn't let it yet (the film goes on as it was, with its own sound). `still`: whether `v` is
  * still what plays when everything is ready. Only for a source that may be taken.
  */
-export async function shapeSound(v: HTMLVideoElement, shape: SoundShape, still: () => boolean): Promise<boolean> {
+export function shapeSound(v: HTMLVideoElement, shape: SoundShape, still: () => boolean): Promise<boolean> {
+  const mine = turn.then(() => shapeNow(v, shape, still));
+  turn = mine.catch(() => {});
+  return mine;
+}
+
+async function shapeNow(v: HTMLVideoElement, shape: SoundShape, still: () => boolean): Promise<boolean> {
   if (taken === v && node) {
     node.port.postMessage(shape);
     if (context && context.state !== "running") context.resume().catch(() => {});
@@ -79,10 +89,11 @@ export async function shapeSound(v: HTMLVideoElement, shape: SoundShape, still: 
     processorOptions: { shape },
   });
   const gain = new GainNode(ctx, { gain: v.volume });
+  // From here on the element has no way to the speakers but this one.
+  const source = ctx.createMediaElementSource(v);
   node?.disconnect();
   volume?.disconnect();
-  // From here on the element has no way to the speakers but this one.
-  ctx.createMediaElementSource(v).connect(mine).connect(gain).connect(ctx.destination);
+  source.connect(mine).connect(gain).connect(ctx.destination);
   // The volume comes after the modes, or turning a film down would undo them.
   v.volume = 1;
   [node, volume, taken] = [mine, gain, v];

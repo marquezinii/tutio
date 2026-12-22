@@ -2,7 +2,7 @@
 // Jumping in the browser's player: where the page is told the film is, before anything plays
 // there. A source can break on the jump (one whose sound changes shape after its opening does,
 // in every Chromium), and the next one must start where the person went, not where they were.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlayerEvent, Stream } from "./types";
 import { webListen } from "./webEvents";
 import { playerWorker, webCommand, webPlay } from "./webPlayer";
@@ -12,16 +12,18 @@ await webListen<PlayerEvent>("player", (e) => void events.push(e.payload));
 const values = (name: string) => events.flatMap((e) => (e.type === "property" && e.name === name ? [e.value] : []));
 
 const ranges = (end: number) => ({ length: 1, start: () => 0, end: () => end });
+/** Safari, for a moment after it knows the film's length. */
+const NOT_SAID = { length: 0, start: () => 0, end: () => 0 };
 
 /** Plays a film of `duration` seconds whose server lets it be entered up to `seekable`. */
-async function play(o: { resumeAt?: number; duration?: number; seekable?: number } = {}) {
+async function play(o: { resumeAt?: number; duration?: number; seekable?: number | null } = {}) {
   const { resumeAt = null, duration = 6000 } = o;
-  const seekable = o.seekable ?? duration;
+  const seekable = o.seekable === undefined ? duration : o.seekable;
   await webPlay({ url: "https://films.example/a.mp4", behaviorHints: {} } as Stream, resumeAt, "movie", "tt1");
   const v = document.querySelector("video")!;
   const own = (name: string, value: unknown) => Object.defineProperty(v, name, { value, writable: true, configurable: true });
   own("duration", duration);
-  own("seekable", ranges(seekable));
+  own("seekable", seekable === null ? NOT_SAID : ranges(seekable));
   own("readyState", 4);
   own("currentTime", resumeAt ?? 0);
   v.dispatchEvent(new Event("loadedmetadata"));
@@ -63,6 +65,33 @@ describe("jumping in the browser's player", () => {
     events.length = 0;
     await play({ resumeAt: 1200 });
     await play({ seekable: 0 });
+    expect(values("seek-refused")).toEqual([]);
+  });
+});
+
+describe("a browser that says where a film can be entered only after its length", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("is given a moment before the source is passed over", async () => {
+    const v = await play({ resumeAt: 1200, seekable: null });
+    expect(values("seek-refused")).toEqual([]);
+    vi.advanceTimersByTime(500);
+    Object.defineProperty(v, "seekable", { value: ranges(6000), configurable: true });
+    vi.advanceTimersByTime(10_000);
+    expect(values("seek-refused")).toEqual([]);
+  });
+
+  it("and one that never says it plays only from the start", async () => {
+    await play({ resumeAt: 1200, seekable: null });
+    vi.advanceTimersByTime(10_000);
+    expect(values("seek-refused")).toEqual([true]);
+  });
+
+  it("the wait ends with the film it was about", async () => {
+    await play({ resumeAt: 1200, seekable: null });
+    await play();
+    vi.advanceTimersByTime(10_000);
     expect(values("seek-refused")).toEqual([]);
   });
 });
