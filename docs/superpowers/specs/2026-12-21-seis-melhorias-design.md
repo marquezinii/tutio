@@ -32,6 +32,24 @@ uma temporada só, vira título, sem caixa. Temporada longa mostra os primeiros 
 incluindo o próximo a ver) e "Mostrar todos". O mesmo componente vale no painel de episódios do
 player. Teclado e leitor de tela completos.
 
+**Feito (2026-12-21), e o que mudou de ideia** (regra R-LIB-9, `SeasonPicker.svelte`):
+- **Longa = mais de 16 episódios, mostra 10.** Medido nas páginas de verdade: um episódio ocupa
+  uns 130 px, então 10 são duas telas. As temporadas comuns (Breaking Bad: 7 a 16) aparecem
+  inteiras; as de 20 e poucos (Grey's Anatomy) e as de novela e anime (One Piece: até 194) não.
+- **A parte mostrada começa onde a pessoa está, não sempre no episódio 1.** Quem está no 150 de
+  194 veria 150 linhas antes do próximo. Ela começa no episódio anterior ao próximo a ver; os de
+  antes ficam atrás de um "Mostrar todos" em cima, os de depois atrás de um embaixo. Marcar
+  episódios na página não tira linhas do lugar: só estica até o próximo.
+- **No player a lista cobre os episódios dentro do painel**, também no celular: uma caixa solta
+  seria cortada pela borda do painel, e uma folha de baixo não cabe com o celular deitado. O botão
+  tomou o lugar do título "Episódios". Esquerda e Direita nele continuam trocando de temporada.
+- **Clicar fora só fecha a caixa**: ela fica em cima dos episódios, e o clique tocaria um deles.
+- Fotos de episódio que o add-on anuncia e não tem (One Piece no Cinemeta) viram a caixa lisa, não
+  o ícone de imagem quebrada.
+- **Ficou:** no Android, Voltar com a lista de temporadas aberta no player fecha o painel inteiro
+  (quem ouve o Voltar é a página do player). "Marcar temporada como vista" marca também episódios
+  que ainda não saíram, como antes.
+
 ## 3. Som
 
 **Hoje:** Windows entrega ao mpv com tudo no padrão, e "normalizar" é um `dynaudnorm`; Android
