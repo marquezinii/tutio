@@ -80,6 +80,10 @@ async function busy(button, line, work) {
     if (e instanceof AccountError && e.code === "reauth_needed") {
       return reauth(() => busy(button, line, work));
     }
+    if (e instanceof AccountError && e.code === "profile_gone") {
+      dashboard(errorText(e), true);
+      return undefined;
+    }
     say(line, errorText(e), true);
     return undefined;
   } finally {
@@ -281,7 +285,7 @@ function reauth(again) {
 
 // ---- signed in ----------------------------------------------------------------------------
 
-async function dashboard(flash = "") {
+async function dashboard(flash = "", bad = false) {
   heading(S.heading);
   // Reloading after a change keeps the page where it is; only the first load shows it is working.
   if (!app.querySelector(".profiles")) app.replaceChildren(h("p", { className: "muted loading", text: S.loading }));
@@ -294,7 +298,7 @@ async function dashboard(flash = "") {
     return;
   }
   const top = statusLine();
-  if (flash) say(top, flash);
+  if (flash) say(top, flash, bad);
   app.replaceChildren(top, whoSection(), profilesSection(house, top), familySection(house, top), accountSection(), usageSection(), deleteSection());
 }
 

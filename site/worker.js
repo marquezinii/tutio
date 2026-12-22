@@ -59,14 +59,15 @@ const ACCOUNT_PAGE = "https://app.tutio.online/account";
 /**
  * Where `/account` and its siblings send the visitor, keeping the language: the path's own
  * (`/conta` is Portuguese, `/en/account` English), else the browser's first choice between the
- * two by `Accept-Language` (with its q-values), else Portuguese, the site's own. Null for any
- * other path.
+ * two by `Accept-Language` (with its q-values), else English for one that only speaks others.
+ * Portuguese, the site's own, for one that says nothing. Null for any other path.
  */
 export function accountRedirect(path, acceptLanguage) {
   if (path === "/conta") return `${ACCOUNT_PAGE}?lang=pt-BR`;
   if (path === "/en/account") return `${ACCOUNT_PAGE}?lang=en`;
   if (path !== "/account") return null;
   let best = { lang: "pt-BR", q: -1 };
+  let others = false;
   for (const part of String(acceptLanguage ?? "").split(",")) {
     const [tag, ...params] = part.trim().toLowerCase().split(";");
     const qParam = params.map((p) => p.trim()).find((p) => p.startsWith("q="));
@@ -74,7 +75,9 @@ export function accountRedirect(path, acceptLanguage) {
     if (!Number.isFinite(q) || q <= 0) continue;
     const lang = tag.startsWith("pt") ? "pt-BR" : tag.startsWith("en") ? "en" : null;
     if (lang && q > best.q) best = { lang, q };
+    if (!lang && tag && tag !== "*") others = true;
   }
+  if (best.q < 0 && others) best.lang = "en";
   return `${ACCOUNT_PAGE}?lang=${best.lang}`;
 }
 

@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { modal } from "#lib/a11y.ts";
+  import { accountPage } from "#lib/accountPage.ts";
   import { closeOnBack } from "#lib/back.ts";
   import { goto } from "$app/navigation";
   import { AWAY_MS, api, inWeb, listen } from "#lib/api.ts";
-  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { errorText, locale, t } from "#lib/i18n/index.svelte.ts";
   import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
   import { closeOnboarding, onboarding } from "#lib/onboarding.svelte.ts";
   import { neighbour, position, settle, setupSteps, type SetupFacts, type Step, type StepId } from "#lib/onboardingSteps.ts";
@@ -24,8 +25,6 @@
    * skippable; what is already done turns into a quick confirmation (lib/onboardingSteps.ts).
    * Shown once per device (E-1) and again from Settings › Profiles.
    */
-
-  const ACCOUNT_PAGE = "https://tutio.online/account";
 
   // Until the first read lands: nothing known plays, no server, so step 1 leads with the ways in.
   const unknown: SetupFacts = { plays: null, profiles: session.profiles.length, syncAvailable: false, signedIn: false };
@@ -317,7 +316,7 @@
             <!-- The family's own choices live in the account on the site (opens in the browser). -->
             <p class="site">
               {t("onboarding.accountSite")}
-              <a href={ACCOUNT_PAGE} target="_blank" rel="noreferrer">{t("onboarding.accountSiteLink")}</a>
+              <a href={accountPage(locale())} target="_blank" rel="noreferrer">{t("onboarding.accountSiteLink")}</a>
             </p>
           {/if}
         </div>

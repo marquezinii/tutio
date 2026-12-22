@@ -142,6 +142,9 @@ jobs:
               - apps/android/src-tauri/src/lib.rs
               - crates/tutio-core/src/sound.json
               - crates/tutio-core/tests/sound-cases.json
+              # What the browser flows serve as it is (packages/ui/e2e/web.ts, account-page.spec.ts).
+              - apps/web/worker.js
+              - site/app/src/**
             desktop:
               - *shared
               - .node-version

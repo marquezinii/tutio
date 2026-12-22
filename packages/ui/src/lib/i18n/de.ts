@@ -332,6 +332,8 @@ export default {
   "sync.signOut": "Abmelden",
   "sync.signOutHint": "Beim Abmelden werden die Profile, die Mediathek, der Fortschritt und die Gesehen-Markierungen dieses Kontos von diesem Gerät entfernt. In deinem Konto bleiben sie erhalten.",
   "sync.confirmSignOut": "Auf diesem Gerät abmelden",
+  "sync.signOutUnsentWeb":
+    "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, gehen sie verloren. Um sie zu behalten, wähle vorher „Backup exportieren“ in den Einstellungen.",
   "sync.signOutUnsent":
     "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, bleiben sie nur in einem Backup auf diesem Gerät, das „Backup wiederherstellen“ in den Einstellungen zurückholt.",
   "sync.signOutAnyway": "Trotzdem abmelden",

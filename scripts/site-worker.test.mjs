@@ -278,7 +278,10 @@ test("the account paths redirect to the app host keeping the language", async ()
     ["/account", "fr-FR,fr;q=0.9,en;q=0.5,pt;q=0.4", "en"],
     ["/account", "de-DE, pt;q=0.7, en;q=0.6", "pt-BR"],
     ["/account", "en;q=0, pt;q=0.1", "pt-BR"],
-    ["/account", "fr", "pt-BR"],
+    // Neither of the two: English is the one more of them read.
+    ["/account", "fr", "en"],
+    ["/account", "es-ES,es;q=0.9", "en"],
+    ["/account", "*", "pt-BR"],
     ["/account", undefined, "pt-BR"],
   ];
   for (const [path, lang, want] of cases) {

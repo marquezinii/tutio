@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api } from "#lib/api.ts";
+  import { api, inWeb } from "#lib/api.ts";
   import { errorText, t, timeAgo } from "#lib/i18n/index.svelte.ts";
   import { loadProfiles } from "#lib/session.svelte.ts";
   import type { SyncInfo } from "#lib/types.ts";
@@ -200,7 +200,7 @@
     {#if leaving}
       <p class="muted small" role="alert">
         {#if leaving === "unsent" && info.needsSignIn}{t("sync.signOutRefused")}{/if}
-        {leaving === "unsent" ? t("sync.signOutUnsent") : t("sync.signOutHint")}
+        {leaving === "unsent" ? t(inWeb ? "sync.signOutUnsentWeb" : "sync.signOutUnsent") : t("sync.signOutHint")}
       </p>
     {/if}
     <div class="row">

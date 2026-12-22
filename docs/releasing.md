@@ -35,7 +35,9 @@
   with the release builds' server and keys and keeps them as the `app-tutio-online` artifact
   for 7 days. To put a new build live: `gh run download <run id> -n app-tutio-online -D
   site/app/dist` (an empty folder), then from `site/`, `pnpm wrangler deploy --config
-  app/wrangler.jsonc`, and check with `curl -I` that `/`, `/library` and `/account` each carry
+  app/wrangler.jsonc`, and check with `curl -I` that `/_app/immutable/none.js` is a 404 with
+  `no-store` (`site/app/worker.js`; a page open since before the deploy asks for files that are
+  gone) and that `/`, `/library` and `/account` each carry
   one `Content-Security-Policy` (the app's on the first two, the account page's on the last).
   To build it locally instead: `node apps/web/build.mjs`, then `node site/app/build.mjs --web`,
   with the same variables as the app builds plus `CC_`/`AR_wasm32_unknown_unknown` and

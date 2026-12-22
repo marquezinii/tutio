@@ -332,6 +332,8 @@ export default {
   "sync.signOut": "Cerrar sesión",
   "sync.signOutHint": "Al cerrar sesión, los perfiles, la biblioteca, el progreso y las marcas de visto de esta cuenta se quitan de este dispositivo. Siguen en tu cuenta.",
   "sync.confirmSignOut": "Cerrar sesión en este dispositivo",
+  "sync.signOutUnsentWeb":
+    "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, se pierden. Para conservarlos, elige antes “Exportar copia de seguridad” en Ajustes.",
   "sync.signOutUnsent":
     "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, quedan solo en una copia de seguridad en este dispositivo, que “Restaurar copia de seguridad” en Ajustes recupera.",
   "sync.signOutAnyway": "Cerrar sesión igualmente",

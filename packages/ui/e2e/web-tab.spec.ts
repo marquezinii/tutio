@@ -176,3 +176,19 @@ test.describe("in the browser's own language", () => {
     await expect(page.getByRole("heading", { name: "O Tutio não conseguiu abrir" })).toBeVisible();
   });
 });
+
+// The browser keeps no safety backup (R-SYNC-14): the warning says so, and how to make one.
+test("signing out with changes the account doesn't have says they would be lost", async ({ context, page }) => {
+  const core = await webVersion(context);
+  core.answers.sync_status = { available: true, email: "ana@example.com", lastSync: 1, error: null, needsSignIn: false };
+  core.answers.sync_sign_out = () => {
+    throw "sync_unsent";
+  };
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out of this device" }).click();
+  const warning = page.getByText("Some changes haven't reached your account yet");
+  await expect(warning).toContainText("they are lost");
+  await expect(warning).toContainText("Export backup");
+  await expect(warning).not.toContainText("Restore backup");
+});

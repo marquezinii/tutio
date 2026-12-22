@@ -1043,7 +1043,10 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         // The report reads as the confirmation screen expects it.
         assert_eq!(
             serde_json::to_value(&reports[0]).unwrap(),
-            serde_json::json!({"name": "Ana", "library": 1, "progress": 0, "watched": 0, "lists": 0})
+            serde_json::json!({
+                "name": "Ana", "library": 1, "progress": 0, "watched": 0,
+                "lists": 0, "listsLeftOut": 0,
+            })
         );
     }
 

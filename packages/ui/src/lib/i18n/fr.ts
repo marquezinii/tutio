@@ -332,6 +332,8 @@ export default {
   "sync.signOut": "Se déconnecter",
   "sync.signOutHint": "En vous déconnectant, les profils, la bibliothèque, la progression et les titres vus de ce compte quittent cet appareil. Ils restent dans votre compte.",
   "sync.confirmSignOut": "Se déconnecter de cet appareil",
+  "sync.signOutUnsentWeb":
+    "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles sont perdues. Pour les garder, choisissez d'abord « Exporter une sauvegarde » dans les Réglages.",
   "sync.signOutUnsent":
     "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles ne resteront que dans une sauvegarde sur cet appareil, que « Restaurer une sauvegarde » dans les Réglages récupère.",
   "sync.signOutAnyway": "Se déconnecter quand même",

@@ -1,16 +1,16 @@
 <script lang="ts">
+  import { accountPage } from "#lib/accountPage.ts";
   import { api } from "#lib/api.ts";
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
   import Icon from "./Icon.svelte";
 
   // PINs and kids profiles are set on the account's web page, never in the app (the app only
   // enforces them). Without an account they don't exist: shown only while signed in to one.
-  const ACCOUNT_PAGE = "https://tutio.online/account";
 </script>
 
 <p class="manage">
   <span>{t("account.manageText")}</span>
-  <button class="btn small" onclick={() => api.openLink(ACCOUNT_PAGE)}><Icon name="external" size={16} />{t("account.manageLink")}</button>
+  <button class="btn small" onclick={() => api.openLink(accountPage(locale()))}><Icon name="external" size={16} />{t("account.manageLink")}</button>
 </p>
 
 <style>

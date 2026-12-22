@@ -220,5 +220,6 @@ export function pickLang(search, languages) {
     if (tag.startsWith("pt")) return "pt-BR";
     if (tag.startsWith("en")) return "en";
   }
-  return "pt-BR";
+  // One that only speaks others is likelier to read English; one that says nothing gets the site's.
+  return languages?.length ? "en" : "pt-BR";
 }

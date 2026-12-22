@@ -207,6 +207,41 @@ test("both languages have the same texts and placeholders", async () => {
   for (const [k, v] of Object.entries(STRINGS.en)) assert.deepEqual(holes(v), holes(STRINGS["pt-BR"][k]), k);
 });
 
+test("the page speaks the language asked for, else the browser's, else English", async () => {
+  const { pickLang } = await import("../site/app/src/strings.mjs");
+  assert.equal(pickLang("?lang=en", ["pt-BR"]), "en");
+  assert.equal(pickLang("?lang=pt-BR", ["en"]), "pt-BR");
+  assert.equal(pickLang("", ["pt-PT", "en"]), "pt-BR");
+  assert.equal(pickLang("", ["fr-FR", "pt"]), "pt-BR", "the first of the two the browser speaks");
+  assert.equal(pickLang("?lang=xx", ["es-ES", "de"]), "en");
+  assert.equal(pickLang("", []), "pt-BR", "a browser that says nothing gets the site's own");
+});
+
+test("a missing file of the app is a 404 nobody keeps, never the app's page", async () => {
+  const { default: worker } = await import("../site/app/worker.js");
+  const asked = [];
+  const env = { ASSETS: { fetch: async (r) => (asked.push(new URL(r.url).pathname), new Response("<html>", { headers: { "Content-Type": "text/html" } })) } };
+  for (const path of ["/_app/immutable/chunks/old.js", "/_app/version.json", "/pkg/tutio_web_bg.wasm", "/avatars/s/a99.webp"]) {
+    const res = await worker.fetch(new Request(`https://app.tutio.online${path}`), env);
+    assert.equal(res.status, 404, path);
+    assert.equal(res.headers.get("Cache-Control"), "no-store", path);
+    assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow");
+    assert.equal(res.headers.get("X-Content-Type-Options"), "nosniff");
+  }
+  assert.deepEqual(asked, []);
+  // The app's own addresses still open it: a title's id may well have a dot in it.
+  for (const path of ["/library", "/detail/movie/tt1", "/detail/series/some.id"]) {
+    assert.equal((await worker.fetch(new Request(`https://app.tutio.online${path}`), env)).status, 200, path);
+  }
+  assert.equal(asked.length, 3);
+  // Files that exist never reach it (no invocation spent on them): only what isn't there does.
+  const config = JSON.parse(read("site/app/wrangler.jsonc").replace(/^\s*\/\/.*$/gm, ""));
+  assert.equal(config.main, "./worker.js");
+  assert.equal(config.assets.binding, "ASSETS");
+  assert.equal(config.assets.run_worker_first, undefined);
+  assert.equal(config.observability.logs.invocation_logs, false);
+});
+
 test("the kids mark never goes on the main profile", async () => {
   const { acc, server } = account({
     "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
@@ -512,4 +547,7 @@ test("ci runs these checks when a file they read changes", () => {
   const globs = ciFilter("tooling");
   const missing = read.filter((p) => !globs.some((g) => globMatches(g, p)));
   assert.deepEqual(missing, [], `the tooling filter misses ${missing.join(", ")}`);
+  // The interface's flows open the page too (packages/ui/e2e).
+  const ui = ciFilter("ui");
+  for (const p of ["site/app/src/ui.mjs", "apps/web/worker.js"]) assert.ok(ui.some((g) => globMatches(g, p)), `the ui filter misses ${p}`);
 });

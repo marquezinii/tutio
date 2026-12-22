@@ -340,6 +340,8 @@ export const en = {
   "sync.signOut": "Sign out",
   "sync.signOutHint": "Signing out removes this account's profiles, library, progress and seen marks from this device. They stay in your account.",
   "sync.confirmSignOut": "Sign out of this device",
+  "sync.signOutUnsentWeb":
+    "Some changes haven't reached your account yet (no connection?). If you sign out now, they are lost. To keep them, choose “Export backup” in Settings first.",
   "sync.signOutUnsent":
     "Some changes haven't reached your account yet (no connection?). If you sign out now, they stay only in a backup on this device, which “Restore backup” in Settings brings back.",
   "sync.signOutAnyway": "Sign out anyway",

@@ -332,6 +332,8 @@ export default {
   "sync.signOut": "Sair",
   "sync.signOutHint": "Ao sair, os perfis, a biblioteca, o progresso e as marcas de visto desta conta saem deste aparelho. Eles continuam na sua conta.",
   "sync.confirmSignOut": "Sair deste aparelho",
+  "sync.signOutUnsentWeb":
+    "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas se perdem. Para guardá-las, escolha antes “Exportar backup” em Ajustes.",
   "sync.signOutUnsent":
     "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas ficam só numa cópia de segurança neste aparelho, que “Restaurar backup” em Ajustes traz de volta.",
   "sync.signOutAnyway": "Sair mesmo assim",
