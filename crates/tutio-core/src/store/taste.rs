@@ -230,8 +230,9 @@ impl Store {
         Ok(())
     }
 
-    /// The newest saved page of a title, whichever add-ons it came from (JSON of `Meta`).
-    pub fn cached_title_page(&self, kind: &str, meta_id: &str) -> Result<Option<String>> {
+    /// The newest saved page of a title, whichever add-ons it came from (JSON of `Meta`), when
+    /// it is newer than what is known about the title ([`Store::title_facts`]).
+    pub fn unread_title_page(&self, kind: &str, meta_id: &str) -> Result<Option<String>> {
         // A range over the key's index: ids may hold LIKE's wildcards.
         let from = format!("meta|{kind}|{meta_id}|");
         let to = format!("meta|{kind}|{meta_id}}}");
@@ -239,8 +240,10 @@ impl Store {
             .conn
             .query_row(
                 "SELECT value FROM cache WHERE key >= ?1 AND key < ?2
+                   AND fetched_at > COALESCE(
+                     (SELECT fetched_at FROM title_facts WHERE meta_id = ?3), -1)
                  ORDER BY fetched_at DESC LIMIT 1",
-                [from, to],
+                [from.as_str(), to.as_str(), meta_id],
                 |r| r.get(0),
             )
             .optional()?)
@@ -476,9 +479,16 @@ mod tests {
             .unwrap();
         s.cache_put("meta|movie|tt11|https://a", "another").unwrap();
         assert_eq!(
-            s.cached_title_page("movie", "tt1").unwrap().as_deref(),
+            s.unread_title_page("movie", "tt1").unwrap().as_deref(),
             Some("new")
         );
-        assert!(s.cached_title_page("series", "tt1").unwrap().is_none());
+        assert!(s.unread_title_page("series", "tt1").unwrap().is_none());
+        // Read into what is known: only a newer one is worth reading.
+        s.put_title_facts("tt1", &Facts::default()).unwrap();
+        assert!(s.unread_title_page("movie", "tt1").unwrap().is_none());
+        s.conn
+            .execute("UPDATE title_facts SET fetched_at = 6", [])
+            .unwrap();
+        assert!(s.unread_title_page("movie", "tt1").unwrap().is_some());
     }
 }

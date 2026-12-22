@@ -96,10 +96,11 @@ pub enum Reason {
         /// Episodes watched, for "you watched 12 episodes of …".
         episodes: u32,
     },
-    /// "With Pedro Pascal", and the liked titles they are in.
+    /// "With Pedro Pascal" or "Directed by Greta Gerwig", and the liked titles they are in.
     #[serde(rename_all = "camelCase")]
     Person {
         name: String,
+        /// They direct what is suggested, rather than act in it.
         directs: bool,
         titles: Vec<Named>,
     },
@@ -356,26 +357,31 @@ fn reason_for(
     if let Some(e) = after {
         return Some((title_reason(e), shared(&e.facts, facts)));
     }
-    // Someone from two titles they liked.
-    let person = facts
-        .director
-        .iter()
-        .chain(&facts.cast)
-        .filter_map(|n| taste.person(n))
-        .filter(|p| p.titles.len() >= 2)
-        .max_by(|a, b| a.liked.total_cmp(&b.liked));
-    if let Some(p) = person {
-        return Some((person_reason(p, evidence), Vec::new()));
+    // Someone from two titles they liked, for what they do in this one (both: what the profile
+    // knows them for).
+    let directors = facts.director.iter().map(|n| (n, true));
+    let cast = facts.cast.iter().map(|n| (n, false));
+    let person = directors
+        .chain(cast)
+        .filter_map(|(n, directs)| Some((taste.person(n)?, directs)))
+        .filter(|(p, _)| p.titles.len() >= 2)
+        .max_by(|(a, x), (b, y)| {
+            a.liked
+                .total_cmp(&b.liked)
+                .then((*x == a.directs).cmp(&(*y == b.directs)))
+        });
+    if let Some((p, directs)) = person {
+        return Some((person_reason(p, directs, evidence), Vec::new()));
     }
     let (i, like) = s.nearest?;
     let e = &evidence[i];
     (like >= ALIKE && watched(&e)).then(|| (title_reason(e), shared(&e.facts, facts)))
 }
 
-fn person_reason(p: &super::Person, evidence: &[Evidence]) -> Reason {
+fn person_reason(p: &super::Person, directs: bool, evidence: &[Evidence]) -> Reason {
     Reason::Person {
         name: p.name.clone(),
-        directs: p.directs,
+        directs,
         titles: p
             .titles
             .iter()
@@ -481,19 +487,16 @@ fn ideas<'e>(evidence: &'e [Evidence], taste: &'e Taste) -> Vec<Idea<'e>> {
     }
     for p in taste.top_people().into_iter().take(4) {
         out.push(Idea {
-            reason: person_reason(p, evidence),
+            reason: person_reason(p, p.directs, evidence),
             seed: None,
             strength: 0.45 + 0.2 * p.liked.min(3.0),
             basis: p.titles.iter().map(|&i| evidence[i].id.as_str()).collect(),
             min: 3,
+            // "With" is not said of what they only direct, nor the other way round.
             belongs: Box::new(move |s| {
                 let f = &s.c.facts;
-                let there = if p.directs {
-                    f.director.contains(&p.name)
-                } else {
-                    f.cast.contains(&p.name) || f.director.contains(&p.name)
-                };
-                there.then_some(0.5)
+                let there = if p.directs { &f.director } else { &f.cast };
+                there.contains(&p.name).then_some(0.5)
             }),
         });
     }

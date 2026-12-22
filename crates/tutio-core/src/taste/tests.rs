@@ -650,6 +650,72 @@ fn too_little_to_go_by_says_so() {
     );
 }
 
+/// "Directed by" is said of what they directed and "With" of what they are in, whatever the
+/// profile knows them for.
+#[test]
+fn a_person_is_credited_for_what_they_did_in_each_title() {
+    let credited = |director: &[&str], cast: &[&str], genre: &str| Facts {
+        director: director.iter().map(|n| (*n).to_owned()).collect(),
+        cast: cast.iter().map(|n| (*n).to_owned()).collect(),
+        ..facts(&[genre], 2015)
+    };
+    let who = "Greta Gerwig";
+    for directs in [true, false] {
+        let theirs = |genre: &str| {
+            if directs {
+                credited(&[who], &["Somebody"], genre)
+            } else {
+                credited(&["Somebody"], &[who], genre)
+            }
+        };
+        let known = HashMap::from([
+            ("a".to_owned(), theirs("War")),
+            ("b".to_owned(), theirs("Musical")),
+        ]);
+        let history = [
+            movie("a").seen_at("", days(1)),
+            movie("b").seen_at("", days(9)),
+        ];
+        let mut all = Vec::new();
+        for i in 0..4 {
+            let directed = credited(&[who], &["Else"], "Western");
+            let acted = credited(&["Else"], &[who], "Western");
+            all.push(candidate(&format!("directed{i}"), "movie", directed, 0.5));
+            all.push(candidate(&format!("acted{i}"), "movie", acted, 0.5));
+        }
+        // Both: what the profile knows them for.
+        all.push(candidate(
+            "both",
+            "movie",
+            credited(&[who], &[who], "Western"),
+            0.5,
+        ));
+        let page = page_of(&history, &known, &all);
+        let said = |reason: &Reason| match reason {
+            Reason::Person { directs, .. } => *directs,
+            other => panic!("{other:?}"),
+        };
+        assert!(!page.best.is_empty());
+        for b in &page.best {
+            let truth = match b.meta.id.as_str() {
+                "both" => directs,
+                id => id.starts_with("directed"),
+            };
+            assert_eq!(said(&b.reason), truth, "{}", b.meta.id);
+        }
+        let row = &page.rows[0];
+        assert_eq!(said(&row.reason), directs);
+        let other = if directs { "acted" } else { "directed" };
+        for m in &row.items {
+            assert!(
+                !m.id.starts_with(other),
+                "{} in a row that says {directs}",
+                m.id
+            );
+        }
+    }
+}
+
 /// A profile whose titles nobody could tell anything about has no taste to go by.
 #[test]
 fn titles_without_facts_say_nothing() {

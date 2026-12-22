@@ -328,6 +328,13 @@ pub struct Meta {
         skip_serializing_if = "Option::is_none"
     )]
     pub country: Option<String>,
+    /// The day it came out or will, as the add-on writes it (Cinemeta's lists have it too).
+    #[serde(
+        default,
+        deserialize_with = "text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub released: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

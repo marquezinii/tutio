@@ -222,6 +222,7 @@ pub(crate) mod tests {
             videos,
             trailer_streams: Vec::new(),
             country: None,
+            released: None,
         }
     }
 

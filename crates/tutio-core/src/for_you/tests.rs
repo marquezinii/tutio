@@ -1,6 +1,9 @@
 //! The two steps of the "For you" page against a fake add-on and a fake TMDB (its answers have
 //! the shapes of TMDB's public documentation; the real service was not asked).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -297,6 +300,216 @@ async fn an_unknown_title_does_not_keep_the_page_stale() {
     assert_eq!(answer(from, P).await.unwrap().stale, None);
 }
 
+/// Nor does one whose page says nothing about taste: no genre, no cast, no director.
+#[tokio::test]
+async fn a_title_whose_page_says_nothing_does_not_keep_the_page_stale() {
+    let w = World::new()
+        .await
+        .with_catalogs()
+        .await
+        .with_pages()
+        .await
+        .watched();
+    Mock::given(path("/meta/series/tt9500.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "meta": {
+            "id": "tt9500", "type": "series", "name": "Bare", "country": "Japan"
+        }})))
+        .mount(&w.addon)
+        .await;
+    w.watch("tt9500", 8, 0);
+    let none = TmdbService::new(None);
+    let from = w.from(&none);
+    // Asked, then already known: neither asks for the page again at every visit.
+    for _ in 0..2 {
+        refresh(from, P).await.unwrap();
+        assert_eq!(answer(from, P).await.unwrap().stale, None);
+    }
+    assert_eq!(w.asked("/meta/series/tt9500").await, 1);
+}
+
+impl World {
+    /// As if everything kept so far were `secs` older.
+    fn age(&self, secs: i64) {
+        let store = self.store.lock().unwrap();
+        for table in ["cache", "title_facts", "taste_pool"] {
+            let sql = format!("UPDATE {table} SET fetched_at = fetched_at - ?1");
+            store.conn.execute(&sql, [secs]).unwrap();
+        }
+    }
+
+    /// What the profile's evidence says is known about `id`.
+    async fn known_about(&self, id: &str) -> Evidence {
+        let none = TmdbService::new(None);
+        let reading = self.from(&none).read(self.who).await.unwrap();
+        reading.evidence.into_iter().find(|e| e.id == id).unwrap()
+    }
+
+    /// Keeps `meta` as the title page of `id`, as the title page and the calendar do.
+    fn save_page(&self, id: &str, meta: &Value) {
+        let key = format!("meta|series|{id}|https://a");
+        let store = self.store.lock().unwrap();
+        store.cache_put(&key, &meta.to_string()).unwrap();
+    }
+}
+
+fn with_episodes(mut meta: Value, n: usize) -> Value {
+    let id = meta["id"].as_str().unwrap().to_owned();
+    meta["videos"] = (1..=n)
+        .map(|e| json!({ "id": format!("{id}:1:{e}"), "season": 1, "episode": e }))
+        .collect();
+    meta
+}
+
+/// A series watched to its end that got a new season isn't finished any more: what is known of
+/// it is read again from the newer page this device has, keeping what that page doesn't say.
+#[tokio::test]
+async fn a_newer_title_page_is_read_again() {
+    let w = World::new()
+        .await
+        .with_catalogs()
+        .await
+        .with_pages()
+        .await
+        .watched();
+    let none = TmdbService::new(None);
+    let from = w.from(&none);
+    refresh(from, P).await.unwrap();
+    assert_eq!(w.known_about("tt9000").await.how, How::Watched, "all of it");
+    w.age(DAY);
+    let mut page = with_episodes(item("tt9000", "series", &["Crime"], 2015), 16);
+    page.as_object_mut().unwrap().remove("country");
+    w.save_page("tt9000", &page);
+    refresh(from, P).await.unwrap();
+    let now_known = w.known_about("tt9000").await;
+    assert_eq!(
+        (now_known.how, now_known.facts.episodes),
+        (How::Episodes, 16)
+    );
+    assert_eq!(now_known.facts.genres, ["Crime"]);
+    assert_eq!(now_known.facts.origin.as_deref(), Some("en"), "kept");
+    assert_eq!(
+        w.asked("/meta/series/tt9000").await,
+        1,
+        "read here, not asked"
+    );
+}
+
+/// Pages saved by older versions leave out where a title was made: half of what is known about
+/// it would be missing for good, so its add-on is asked instead.
+#[tokio::test]
+async fn a_page_without_its_country_is_not_learnt_from() {
+    let w = World::new()
+        .await
+        .with_catalogs()
+        .await
+        .with_pages()
+        .await
+        .watched();
+    let mut page = item("tt9000", "series", &["Comedy"], 2015);
+    page.as_object_mut().unwrap().remove("country");
+    w.save_page("tt9000", &page);
+    let none = TmdbService::new(None);
+    refresh(w.from(&none), P).await.unwrap();
+    let known = w.known_about("tt9000").await.facts;
+    assert_eq!(known.origin.as_deref(), Some("en"));
+    assert_eq!(known.genres, ["Crime", "Drama", "Mystery"]);
+}
+
+/// An add-on taken off takes its titles with it at the next refresh, even when somebody else
+/// doesn't answer; the page asks again as soon as the list of add-ons changes, not when it is
+/// only put in another order.
+#[tokio::test]
+async fn suggestions_of_a_removed_add_on_go() {
+    let mut w = World::new()
+        .await
+        .with_catalogs()
+        .await
+        .with_pages()
+        .await
+        .watched();
+    // Another add-on, with ids of its own.
+    let other = MockServer::start().await;
+    let manifest = json!({
+        "id": "other", "version": "1.0.0", "name": "Other", "types": ["series"],
+        "resources": ["catalog"], "catalogs": [{ "type": "series", "id": "x", "name": "X",
+            "extra": [{ "name": "genre", "options": ["Crime"] }] }]
+    });
+    Mock::given(path("/manifest.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(manifest))
+        .mount(&other)
+        .await;
+    let theirs: Vec<Value> = (0..20)
+        .map(|i| {
+            item(
+                &format!("tt77{i:02}"),
+                "series",
+                &["Crime", "Mystery"],
+                2014,
+            )
+        })
+        .collect();
+    Mock::given(path_regex("^/catalog/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "metas": theirs })))
+        .mount(&other)
+        .await;
+    w.addons.push(w.client.install(&other.uri()).await.unwrap());
+    let none = TmdbService::new(None);
+    let has_theirs = |page: &ForYou| ids(page).iter().any(|id| id.starts_with("tt77"));
+    assert!(has_theirs(&refresh(w.from(&none), P).await.unwrap()));
+    w.addons.reverse();
+    assert_eq!(answer(w.from(&none), P).await.unwrap().stale, None);
+
+    w.addons.remove(0);
+    let stale = answer(w.from(&none), P).await.unwrap().stale;
+    assert_eq!(stale, Some(Stale::Taste));
+    // One of the catalogs left is down.
+    Mock::given(path_regex("^/catalog/movie/.*genre=Crime"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&w.addon)
+        .await;
+    let page = refresh(w.from(&none), P).await.unwrap();
+    assert!(!ids(&page).is_empty() && !has_theirs(&page));
+
+    // With no add-on left there is nobody to ask, and nothing of theirs to show.
+    w.addons.clear();
+    let page = refresh(w.from(&none), P).await.unwrap();
+    assert!(ids(&page).is_empty() && page.no_catalogs);
+    assert_eq!((page.stale, page.offline), (None, false));
+}
+
+/// A film the add-on dates in the future isn't out, though it is this year's.
+#[tokio::test]
+async fn a_title_that_is_not_out_yet_is_not_suggested() {
+    let w = World::new().await.with_pages().await.watched();
+    let date = |days: i64| crate::clock::iso_from_secs(now() + days * DAY);
+    let year = this_year();
+    let mut metas: Vec<Value> = (0..12)
+        .map(|i| {
+            item(
+                &format!("tt11{i:02}"),
+                "series",
+                &["Crime", "Mystery"],
+                year,
+            )
+        })
+        .collect();
+    metas[0]["released"] = json!(date(3));
+    metas[1]["released"] = json!(date(-3));
+    metas[2]["released"] = Value::Null;
+    Mock::given(path_regex("^/catalog/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "metas": metas })))
+        .mount(&w.addon)
+        .await;
+    let none = TmdbService::new(None);
+    let from = w.from(&none);
+    refresh(from, P).await.unwrap();
+    let kept = from.pool(P).unwrap().0.candidates;
+    let has = |id: &str| kept.iter().any(|c| c.meta.id == id);
+    assert!(!has("tt1100"), "out in three days");
+    assert!(has("tt1101") && has("tt1102"), "out, or nobody says");
+}
+
 /// Title pages this device already has are read before asking.
 #[tokio::test]
 async fn saved_title_pages_are_enough() {
@@ -410,6 +623,57 @@ async fn tmdbs_recommendations_come_with_their_reason() {
     assert_eq!(w.tmdb.received_requests().await.unwrap().len(), before);
 }
 
+/// What somebody did in each of their titles is what TMDB credits them with there, not what the
+/// profile knows them for.
+#[tokio::test]
+async fn a_directors_films_say_what_they_did_in_each() {
+    let w = World::new().await.with_catalogs().await.watched();
+    for i in 0..4 {
+        let id = format!("tt900{i}");
+        let mut page = item(&id, "series", &["Crime", "Drama"], 2015);
+        page["director"] = json!(["Di Rector"]);
+        w.save_page(&id, &page);
+    }
+    let w = w.with_tmdb().await;
+    let theirs = |id: u64, extra: Value| {
+        let mut credit = json!({
+            "id": id, "media_type": "movie", "title": format!("Film {id}"), "genre_ids": [80],
+            "release_date": "2016-05-01", "vote_count": 5000
+        });
+        let more = extra.as_object().unwrap().clone();
+        credit.as_object_mut().unwrap().extend(more);
+        credit
+    };
+    w.tmdb_get(
+        "/search/person",
+        json!({ "results": [{ "id": 5, "name": "Di Rector" }] }),
+    )
+    .await;
+    w.tmdb_get(
+        "/person/5/combined_credits",
+        json!({
+            "cast": [theirs(51, json!({ "character": "A man" })), theirs(53, json!({ "character": "" }))],
+            "crew": [theirs(52, json!({ "job": "Director" })), theirs(53, json!({ "job": "Director" }))],
+        }),
+    )
+    .await;
+    for id in 51..=53 {
+        let body = json!({ "imdb_id": format!("tt00{id}") });
+        w.tmdb_get(&format!("/movie/{id}/external_ids"), body).await;
+    }
+    let tmdb = w.service();
+    let from = w.from(&tmdb);
+    refresh(from, P).await.unwrap();
+    let kept = from.pool(P).unwrap().0.candidates;
+    let credits = |id: &str| {
+        let f = &kept.iter().find(|c| c.meta.id == id).expect(id).facts;
+        (!f.director.is_empty(), !f.cast.is_empty())
+    };
+    assert_eq!(credits("tt0051"), (false, true), "only acts in it");
+    assert_eq!(credits("tt0052"), (true, false));
+    assert_eq!(credits("tt0053"), (true, true));
+}
+
 /// "Titles and posters in your language" off means TMDB hears nothing, this included.
 #[tokio::test]
 async fn with_the_switch_off_tmdb_is_not_asked() {
@@ -449,6 +713,27 @@ async fn tmdb_down_costs_only_its_part() {
     let tmdb = w.service();
     let page = refresh(w.from(&tmdb), P).await.unwrap();
     assert!(!page.offline && !page.page.rows.is_empty());
+}
+
+/// TMDB has no anime of its own: a favourite of that kind is no question to it, so it can't
+/// pass for an answer when nobody gives one.
+#[tokio::test]
+async fn a_kind_tmdb_does_not_have_is_not_asked_about() {
+    let w = World::new().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&w.tmdb)
+        .await;
+    for id in ["kitsu:1", "kitsu:2"] {
+        w.says(id, Opinion::Like);
+        let store = w.store.lock().unwrap();
+        let sql = "UPDATE taste_marks SET meta_type = 'anime'";
+        store.conn.execute(sql, []).unwrap();
+    }
+    let tmdb = w.service();
+    let page = refresh(w.from(&tmdb), P).await.unwrap();
+    assert!(page.offline);
+    assert_eq!(page.stale, Some(Stale::Never), "asked again next time");
 }
 
 /// The titles rated for everybody by [`World::rated`].
@@ -741,6 +1026,55 @@ async fn picking_a_few_titles_is_enough_to_start() {
     for m in crime {
         assert!(!ids(&page).contains(&m.id.as_str()), "picked already");
     }
+}
+
+/// A list most catalogs didn't answer for is shown, but not kept for the week: the next visit
+/// asks again. A pick from it still says what the card said.
+#[tokio::test]
+async fn a_poor_list_to_pick_from_is_not_kept() {
+    let w = World::new().await;
+    // While set, only the lists without a genre answer.
+    let down = Arc::new(AtomicBool::new(true));
+    let is_down = down.clone();
+    Mock::given(path_regex("^/catalog/"))
+        .respond_with(move |req: &Request| {
+            if is_down.load(Ordering::SeqCst) && req.url.path().contains("genre=") {
+                ResponseTemplate::new(500)
+            } else {
+                catalog_answer(req)
+            }
+        })
+        .mount(&w.addon)
+        .await;
+    let none = TmdbService::new(None);
+    let from = w.from(&none);
+    let poor = starters(from, P).await.unwrap();
+    assert!(!poor.is_empty());
+    assert!(!poor.iter().any(|m| m.genres.contains(&"Crime".to_owned())));
+    let pick = &poor[0];
+    let mark = TasteMark {
+        meta_id: pick.id.clone(),
+        meta_type: pick.kind.clone(),
+        name: pick.name.clone(),
+        poster: None,
+        opinion: Opinion::Like,
+        marked_at: 0,
+    };
+    {
+        let store = w.store.lock().unwrap();
+        say(&store, P, &mark).unwrap();
+        assert!(store.title_facts().unwrap().contains_key(&pick.id));
+    }
+    down.store(false, Ordering::SeqCst);
+    let full = starters(from, P).await.unwrap();
+    assert!(full.iter().any(|m| m.genres.contains(&"Crime".to_owned())));
+    let asked = w.asked("/catalog").await;
+    starters(from, P).await.unwrap();
+    assert_eq!(w.asked("/catalog").await, asked, "this one is kept");
+    // A week later, most of them down again: the full list still serves.
+    w.age(STARTERS_MAX_AGE + 1);
+    down.store(true, Ordering::SeqCst);
+    assert_eq!(starters(from, P).await.unwrap(), full);
 }
 
 #[tokio::test]

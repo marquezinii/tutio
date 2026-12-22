@@ -1290,7 +1290,8 @@ impl Tmdb {
     }
 
     /// The titles someone acts in, directed or created, best known first, with TMDB's kind of
-    /// each. Shows where people are themselves are left out, as on the person's page.
+    /// each: one entry per title, with the `character` when they are in it and the `job` when they
+    /// are behind it. Shows where people are themselves are left out, as on the person's page.
     pub async fn filmography(&self, person: u64) -> Result<Vec<(String, Listed)>> {
         let credits: ListedCredits = self
             .get(
@@ -1306,15 +1307,23 @@ impl Tmdb {
             .crew
             .into_iter()
             .filter(|c| matches!(c.job.as_deref(), Some("Director" | "Creator")));
-        let mut seen = std::collections::HashSet::new();
-        let mut all: Vec<(String, Listed)> = roles
+        let mut all: Vec<(String, Listed)> = Vec::new();
+        for c in roles
             .chain(made)
             .filter(|c| !c.adult && !c.genre_ids.iter().any(|g| NOT_A_ROLE.contains(g)))
-            .filter_map(|c| {
-                let media = c.media_type.clone().filter(|m| m == "movie" || m == "tv")?;
-                seen.insert((media.clone(), c.id)).then_some((media, c))
-            })
-            .collect();
+        {
+            let Some(media) = c.media_type.clone().filter(|m| m == "movie" || m == "tv") else {
+                continue;
+            };
+            match all.iter_mut().find(|(m, l)| *m == media && l.id == c.id) {
+                // In it and behind it, or twice behind it: one title that says so.
+                Some((_, l)) if l.job.as_deref() != Some("Director") => {
+                    l.job = c.job.or(l.job.take())
+                }
+                Some(_) => {}
+                None => all.push((media, c)),
+            }
+        }
         all.sort_by_key(|(_, c)| std::cmp::Reverse(c.vote_count));
         all.truncate(MAX_FILMOGRAPHY);
         Ok(all)

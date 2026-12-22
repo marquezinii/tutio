@@ -22,7 +22,7 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use crate::aggregate::{self, DiscoverCatalog};
-use crate::clock::now;
+use crate::clock::{date_secs, now};
 use crate::error::Result;
 use crate::rt;
 use crate::store::{Store, TasteMark};
@@ -79,8 +79,11 @@ pub struct Pool {
     candidates: Vec<Candidate>,
     /// The profile's titles they were gathered around.
     seeds: Vec<String>,
-    /// Titles of the history whose page nobody had: not a reason to ask again at every visit.
+    /// Titles of the history whose page nobody had, or says nothing about taste: not a reason
+    /// to ask again at every visit.
     unknown: Vec<String>,
+    /// The add-ons that were on ([`Sources::addon_list`]): what one gave goes with it.
+    addons: Vec<String>,
     /// Gathered while the profile was a kids profile.
     kids: bool,
 }
@@ -91,7 +94,8 @@ pub struct Pool {
 pub enum Stale {
     /// Nothing was gathered for this profile yet.
     Never,
-    /// The profile liked something since that nothing was gathered around.
+    /// The profile liked something since that nothing was gathered around, or the add-ons
+    /// aren't the same any more.
     Taste,
     /// It is a day old.
     Age,
@@ -171,6 +175,17 @@ impl Sources<'_> {
     fn catalogs(&self) -> Vec<DiscoverCatalog> {
         aggregate::discover_catalogs(self.addons)
     }
+
+    /// Which add-ons are on, whatever their order: another order takes nobody's titles away.
+    fn addon_list(&self) -> Vec<String> {
+        let mut list: Vec<String> = self
+            .addons
+            .iter()
+            .map(|a| a.transport_url.clone())
+            .collect();
+        list.sort_unstable();
+        list
+    }
 }
 
 /// What a profile already has something to do with.
@@ -188,8 +203,8 @@ fn known_to(reading: &Reading) -> Known {
     known
 }
 
-/// Whether what was gathered still answers for the taste as it is now.
-fn staleness(reading: &Reading, pool: Option<&(Pool, i64)>) -> Option<Stale> {
+/// Whether what was gathered still answers for the taste and the add-ons as they are now.
+fn staleness(reading: &Reading, pool: Option<&(Pool, i64)>, addons: &[String]) -> Option<Stale> {
     let Some((pool, age)) = pool else {
         return Some(Stale::Never);
     };
@@ -203,7 +218,7 @@ fn staleness(reading: &Reading, pool: Option<&(Pool, i64)>) -> Option<Stale> {
         .filter(|e| e.liked())
         .take(10)
         .any(|e| e.facts.is_empty() && !has(&pool.unknown, &e.id));
-    if new_seed || unread {
+    if new_seed || unread || pool.addons != addons {
         Some(Stale::Taste)
     } else if *age > MAX_AGE {
         Some(Stale::Age)
@@ -242,7 +257,7 @@ async fn answer_once(from: Sources<'_>, profile: i64) -> Result<Option<ForYou>> 
     let pool = from
         .pool(profile)
         .filter(|(pool, _)| pool.kids == reading.kids);
-    let stale = staleness(&reading, pool.as_ref());
+    let stale = staleness(&reading, pool.as_ref(), &from.addon_list());
     let candidates = pool.map(|(p, _)| p.candidates).unwrap_or_default();
     let candidates = from
         .tmdb
@@ -282,7 +297,7 @@ pub async fn refresh(from: Sources<'_>, profile: i64) -> Result<ForYou> {
     if reading.taste.known < suggest::COLD_BELOW {
         // Nothing to look for yet: the page asks for a few titles first ([`starters`]).
         let mut page = answer(from, profile).await?;
-        page.offline = learnt.asked > 0 && learnt.unknown.len() == learnt.asked;
+        page.offline = learnt.asked > 0 && learnt.answered == 0;
         return Ok(page);
     }
     let kids = reading.kids;
@@ -309,15 +324,20 @@ pub async fn refresh(from: Sources<'_>, profile: i64) -> Result<ForYou> {
     let mut all = Merged::default();
     all.extend(listed.candidates);
     all.extend(suggested.candidates);
-    if answered < asked
-        && let Some((old, _)) = from.pool(profile).filter(|(p, _)| p.kids == kids)
-    {
-        // Somebody didn't answer: what they gave last time still stands.
-        all.extend(old.candidates);
+    let addons = from.addon_list();
+    let old = from
+        .pool(profile)
+        .map(|(p, _)| p)
+        .filter(|p| p.kids == kids);
+    let others = old.as_ref().is_some_and(|p| p.addons != addons);
+    if answered < asked && !others {
+        // Somebody didn't answer: what they gave last time still stands. Not with other add-ons:
+        // nobody knows which title came from the one that is gone.
+        all.extend(old.map(|p| p.candidates).unwrap_or_default());
     }
     // Gathered for a kids profile that no longer is one (or the other way round): not kept, so
-    // the next answer asks for its own.
-    if answered > 0 && from.is_kids(profile) == kids {
+    // the next answer asks for its own. The last add-on gone leaves nobody to ask, and nothing.
+    if (answered > 0 || asked == 0 && others) && from.is_kids(profile) == kids {
         let candidates = suggest::best_of(
             all.0,
             &reading.evidence,
@@ -329,6 +349,7 @@ pub async fn refresh(from: Sources<'_>, profile: i64) -> Result<ForYou> {
             candidates,
             seeds: seeds.iter().map(|e| e.id.clone()).collect(),
             unknown: learnt.unknown,
+            addons,
             kids,
         };
         let json = serde_json::to_string(&pool)?;
@@ -369,15 +390,24 @@ pub async fn starters(from: Sources<'_>, profile: i64) -> Result<Vec<MetaPreview
             let found = from_catalogs(from, &catalogs, &asks, &Known::default()).await;
             let mut all = Merged::default();
             all.extend(found.candidates);
-            if all.0.is_empty() {
-                kept.map(|(list, _)| list).unwrap_or_default()
-            } else {
-                // As the catalogs gave it: the kids filter runs on the way out, never before
-                // this, so what is kept is the same whatever the mark does meanwhile.
-                if let Ok(json) = serde_json::to_string(&all.0) {
-                    let _ = from.store.lock().unwrap().cache_put(&key, &json);
+            let most = found.answered * 2 > found.asked && !all.0.is_empty();
+            match kept {
+                Some((list, _)) if !most => list,
+                _ => {
+                    // As the catalogs gave it: the kids filter runs on the way out, never before
+                    // this, so what is kept is the same whatever the mark does meanwhile. A list
+                    // most catalogs are missing from is kept apart: a pick is looked up there
+                    // ([`remember`]), but the next visit asks for a better one.
+                    let key = if most {
+                        key
+                    } else {
+                        format!("starters|poor|{key}")
+                    };
+                    if let Ok(json) = serde_json::to_string(&all.0) {
+                        let _ = from.store.lock().unwrap().cache_put(&key, &json);
+                    }
+                    all.0
                 }
-                all.0
             }
         }
     };
@@ -454,45 +484,65 @@ fn remember(store: &Store, profile: i64, id: &str) -> Result<()> {
     }
 }
 
-/// What [`learn`] asked for, and the titles nobody could tell anything about.
+/// What [`learn`] asked for, how much of it was answered, and the titles nobody could tell
+/// anything about.
 struct Learnt {
     asked: usize,
+    answered: usize,
     unknown: Vec<String>,
 }
 
 /// Reads what isn't known yet about the profile's strongest titles: from the title pages this
-/// device keeps, then from the add-ons.
+/// device keeps, then from the add-ons. A page saved since a title was read is read again: a
+/// series that was finished may have a new season.
 async fn learn(from: Sources<'_>, profile: i64) -> Result<Learnt> {
+    let mut unknown = Vec::new();
     let missing: Vec<(String, String)> = {
         let store = from.store.lock().unwrap();
         let history = store.taste_history(profile)?;
         let facts = store.title_facts()?;
         let mut missing = Vec::new();
         for e in taste::weigh(&history, |id| facts.get(id), now()) {
-            if facts.contains_key(&e.id) {
-                continue;
-            }
             let page = store
-                .cached_title_page(&e.kind, &e.id)?
+                .unread_title_page(&e.kind, &e.id)?
                 .and_then(|json| serde_json::from_str::<Meta>(&json).ok());
-            match page {
-                Some(meta) => store.put_title_facts(&e.id, &Facts::of(&meta))?,
-                None => missing.push((e.kind, e.id)),
+            let known = facts.get(&e.id);
+            let read = match (known, page) {
+                (Some(old), Some(page)) => {
+                    let mut new = Facts::of(&page);
+                    new.fill(old);
+                    Some(new)
+                }
+                (Some(_), None) => None,
+                // Older versions saved pages without their country: read from one, it would be
+                // missing for good.
+                (None, Some(page)) if page.country.is_some() => Some(Facts::of(&page)),
+                (None, _) => {
+                    missing.push((e.kind, e.id));
+                    continue;
+                }
+            };
+            if let Some(new) = &read {
+                store.put_title_facts(&e.id, new)?;
+            }
+            if read.as_ref().or(known).is_some_and(Facts::is_empty) {
+                unknown.push(e.id);
             }
         }
         missing
     };
     let asked: Vec<(String, String)> = missing.into_iter().take(PAGES).collect();
-    let told = Mutex::new(HashSet::new());
+    // Who answered, and whether the page says something about taste.
+    let told = Mutex::new(HashMap::new());
     let work = futures::stream::iter(asked.clone())
         .map(|(kind, id)| {
             let told = &told;
             async move {
                 let page = aggregate::first_meta(from.client, from.addons, &kind, &id).await;
                 if let Ok(meta) = page {
-                    let store = from.store.lock().unwrap();
-                    let _ = store.put_title_facts(&id, &Facts::of(&meta));
-                    told.lock().unwrap().insert(id);
+                    let facts = Facts::of(&meta);
+                    let _ = from.store.lock().unwrap().put_title_facts(&id, &facts);
+                    told.lock().unwrap().insert(id, !facts.is_empty());
                 }
             }
         })
@@ -500,13 +550,13 @@ async fn learn(from: Sources<'_>, profile: i64) -> Result<Learnt> {
         .collect::<Vec<()>>();
     let _ = rt::timeout(PAGES_DEADLINE, work).await;
     let told = told.into_inner().unwrap();
+    let count = asked.len();
+    let ids = asked.into_iter().map(|(_, id)| id);
+    unknown.extend(ids.filter(|id| told.get(id) != Some(&true)));
     Ok(Learnt {
-        asked: asked.len(),
-        unknown: asked
-            .into_iter()
-            .map(|(_, id)| id)
-            .filter(|id| !told.contains(id))
-            .collect(),
+        asked: count,
+        answered: told.len(),
+        unknown,
     })
 }
 
@@ -730,6 +780,10 @@ async fn from_catalogs(
                 next.push(("skip", sent.to_string()));
                 metas.extend(ask(next).await.unwrap_or_default());
             }
+            // Dated in the future: nothing to watch yet. Without a date, nobody says it isn't out.
+            let today = now();
+            let out = |m: &Meta| m.released.as_deref().and_then(date_secs) <= Some(today);
+            metas.retain(out);
             Some(listed(metas, genre.as_deref()))
         }
     };
@@ -748,7 +802,7 @@ async fn from_catalogs(
 /// A title of TMDB's lists as a candidate, still under TMDB's id.
 fn suggested(media: &str, l: &Listed, after: Option<&str>, today: i64) -> Option<Candidate> {
     // Not out yet, or without a date: nothing to watch.
-    if crate::clock::date_secs(l.released()?)? > today {
+    if date_secs(l.released()?)? > today {
         return None;
     }
     let mut meta = l.preview(media, &format!("tmdb:{media}:{}", l.id))?;
@@ -812,10 +866,13 @@ async fn from_tmdb(
 ) -> Gathered {
     let today = now();
     let (tmdb, store) = (from.tmdb, from.store);
-    let after = futures::future::join_all(seeds.iter().map(|e| async move {
+    // Not about a kind TMDB doesn't have (an add-on's "anime"): it would never answer.
+    let seeds = seeds
+        .iter()
+        .filter_map(|e| Some((e, crate::tmdb::media(&e.kind)?)));
+    let after = futures::future::join_all(seeds.map(|(e, media)| async move {
         let title = TitleRef::new(&e.kind, &e.id, None);
         let list = tmdb.recommended(store, &title).await?;
-        let media = crate::tmdb::media(&e.kind)?;
         let found = list
             .iter()
             .filter_map(|l| suggested(media, l, Some(&e.id), today));
@@ -835,10 +892,11 @@ async fn from_tmdb(
         let list = tmdb.titles_with(store, &p.name, &title).await?;
         let found = list.iter().filter_map(|(media, l)| {
             let mut c = suggested(media, l, None, today)?;
-            // Known for sure: it comes from their own credits.
-            if p.directs {
+            // Known for sure: it comes from their own credits, and is what they did in this one.
+            if l.job.as_deref() == Some("Director") {
                 c.facts.director = vec![p.name.clone()];
-            } else {
+            }
+            if l.job.is_none() || l.character.is_some() {
                 c.facts.cast = vec![p.name.clone()];
             }
             Some(c)
