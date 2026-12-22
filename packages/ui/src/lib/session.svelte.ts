@@ -5,13 +5,19 @@ import { pinAnswer, type PinAnswer } from "./pin";
 import { askPin, closePin } from "./pin.svelte";
 import type { Profile } from "./types";
 
+/** Which profile "who's watching?" was answered with (its uid), for as long as the page lives. */
+const CHOSEN_KEY = "tutio.profileChosen";
+
 /** Who is using the app right now. Shared by the top bar, the profile gate and pages. */
-export const session = $state<{ profiles: Profile[]; active: number; ready: boolean; chosen: boolean }>({
+export const session = $state<{ profiles: Profile[]; active: number; ready: boolean; chosen: boolean; next: string }>({
   profiles: [],
   active: 1,
   ready: false,
-  // Ask "who's watching?" once per launch when there is more than one profile.
-  chosen: typeof sessionStorage !== "undefined" && sessionStorage.getItem("tutio.profileChosen") === "1",
+  // Ask "who's watching?" once per launch when there is more than one profile. A page opened
+  // again keeps the answer while the profile is the one it was about (`loadProfiles`).
+  chosen: typeof sessionStorage !== "undefined" && sessionStorage.getItem(CHOSEN_KEY) !== null,
+  // Where choosing somebody on "who's watching?" leads.
+  next: "/",
 });
 
 /** Profiles a device keeps: the backend's MAX_PROFILES (crates/tutio-core/src/store/mod.rs);
@@ -42,6 +48,9 @@ export async function loadProfiles() {
     // A lone profile is already "chosen": adding a second one mid-session must not throw
     // the person out to "who's watching?". The question comes back on the next launch.
     if (profiles.length <= 1) markChosen();
+    // The backend went on as another profile by itself: the one in use was deleted, or signing
+    // in replaced it with the account's first one. Nobody chose that one, and it may have a PIN.
+    else if (session.chosen && sessionStorage.getItem(CHOSEN_KEY) !== activeKey()) askWhoIsWatching();
   } finally {
     // Never leave the app blank: pages work with the default profile if this fails.
     session.ready = true;
@@ -87,13 +96,19 @@ export async function switchProfile(id: number): Promise<boolean> {
   return true;
 }
 
-/** "Switch profile" on phones: back to "who's watching?", as Netflix does. */
-export function askWhoIsWatching() {
+/** Back to "who's watching?", as "Switch profile" does on phones; whoever is chosen lands on
+ * `next`. */
+export function askWhoIsWatching(next = "/") {
   session.chosen = false;
-  sessionStorage.removeItem("tutio.profileChosen");
+  session.next = next;
+  sessionStorage.removeItem(CHOSEN_KEY);
 }
 
-export function markChosen() {
+/** What tells the profile in use from the others, also once the database starts over. */
+const activeKey = () => activeProfile()?.uid || String(session.active);
+
+function markChosen() {
   session.chosen = true;
-  sessionStorage.setItem("tutio.profileChosen", "1");
+  session.next = "/";
+  sessionStorage.setItem(CHOSEN_KEY, activeKey());
 }

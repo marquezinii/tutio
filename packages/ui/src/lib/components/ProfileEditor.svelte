@@ -36,8 +36,12 @@
   let draftAvatar = $state<string>(profile?.avatar ?? suggestAvatar());
   let error = $state<string | null>(null);
   let armed = $state(false);
+  // One click, one profile: a second one before the answer would create it twice.
+  let busy = $state(false);
 
   async function save() {
+    if (busy) return;
+    busy = true;
     error = null;
     try {
       if (!profile) await api.createProfile(draftName, draftColor, draftAvatar);
@@ -46,22 +50,27 @@
       onclose();
     } catch (e) {
       error = errorText(e);
+    } finally {
+      busy = false;
     }
   }
 
   async function remove() {
-    if (!profile) return;
+    if (!profile || busy) return;
     // First click arms, second click deletes: no blocking dialog.
     if (!armed) {
       armed = true;
       return;
     }
+    busy = true;
     try {
       await api.deleteProfile(profile.id);
       await loadProfiles();
       onclose();
     } catch (e) {
       error = errorText(e);
+    } finally {
+      busy = false;
     }
   }
 </script>
@@ -100,12 +109,12 @@
 
     {#if error}<p class="err">{error}</p>{/if}
     <div class="row">
-      <button class="btn primary" onclick={save} disabled={!draftName.trim()}>
+      <button class="btn primary" onclick={save} disabled={busy || !draftName.trim()}>
         {profile ? t("common.save") : t("settings.createProfile")}
       </button>
       <button class="btn" onclick={onclose}>{t("common.cancel")}</button>
       {#if profile && canDelete}
-        <button class="btn danger" class:armed onclick={remove}>
+        <button class="btn danger" class:armed onclick={remove} disabled={busy}>
           <Icon name="trash" size={16} />{armed ? t("settings.confirmDelete", { name: profile.name }) : t("settings.deleteProfile")}
         </button>
       {/if}

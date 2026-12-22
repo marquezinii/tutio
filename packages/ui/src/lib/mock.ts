@@ -65,8 +65,11 @@ const fresh = typeof location !== "undefined" && new URLSearchParams(location.se
 const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
 // `?kidsblocked`: TMDB can't tell the ratings now, so a kids profile is shown nothing.
 const kidsBlocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("kidsblocked");
+// `?family`: the account signed in to already has the family's profiles, the first one locked.
+// They take the place of the fresh device's own, as the backend's first sync does.
+const family = typeof location !== "undefined" && new URLSearchParams(location.search).has("family");
 let profiles: Profile[] = fresh
-  ? [{ id: 1, uid: "a", name: "Principal", color: "#8CA0C8", avatar: null, position: 0 }]
+  ? [{ id: 1, uid: "own", name: "Principal", color: "#8CA0C8", avatar: null, position: 0 }]
   : [
       { id: 1, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0 },
       { id: 2, uid: "b", name: "Ana", color: "#C88CB4", avatar: "a14", position: 1 },
@@ -138,6 +141,13 @@ const desktopOnly = (cmd: string) => async (): Promise<never> => {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const signIn = (email: string): SyncInfo => {
   settings.set("mock.email", email);
+  if (family) {
+    profiles = [
+      { id: 2, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0, locked: true },
+      { id: 3, uid: "b", name: "Ana", color: "#C88CB4", avatar: "a14", position: 1 },
+    ];
+    active = 2;
+  }
   return { available: true, email, lastSync: Math.floor(Date.now() / 1000), error: null, needsSignIn: false };
 };
 const checkCode = (code: string) => {
@@ -319,7 +329,10 @@ const handlers: Handlers = {
     profiles = profiles.map((p) => (p.id === id ? { ...p, name, color, avatar } : p));
   },
   profile_delete: ({ id }) => {
+    // The backend's rules, short (crates/tutio-core/src/store/household.rs, profiles.rs).
+    if (id === profiles[0].id) throw new Error("main_only");
     profiles = profiles.filter((p) => p.id !== id);
+    if (active === id) active = profiles[0].id;
   },
   // The backend's PIN rule, short: 1234 opens the locked profile, five wrong ones pause it.
   kids_status: () => ({ kids: isKids(), blocked: blockedNow() }),

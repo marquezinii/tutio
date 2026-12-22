@@ -139,9 +139,10 @@
     // The account may bring profiles from another device: then "who's watching?" follows. A
     // fresh install already counted itself as chosen (it had one profile), so ask again here.
     const ask = signedInHere && session.profiles.length > 1;
+    const next = openAddons ? "/addons" : "/";
     closeOnboarding();
-    if (ask) askWhoIsWatching();
-    goto(openAddons ? "/addons" : "/");
+    if (ask) askWhoIsWatching(next);
+    goto(next);
   }
 
   async function signedIn() {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
   import { goto } from "$app/navigation";
-  import { MAX_PROFILES, isKids, markChosen, session, switchProfile } from "#lib/session.svelte.ts";
+  import { MAX_PROFILES, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { modal } from "#lib/a11y.ts";
   import Avatar from "./Avatar.svelte";
@@ -11,27 +11,28 @@
 
   let failed = $state(false);
 
-  async function pick(id: number) {
+  /** Opens Tutio as profile `id`, asking its PIN when it has one. False: still here. */
+  async function open(id: number): Promise<boolean> {
     failed = false;
     try {
-      // Gave up on a locked profile's PIN: still here, pick again.
-      if (!(await switchProfile(id))) return;
+      // Gave up on a locked profile's PIN: pick again.
+      return await switchProfile(id);
     } catch {
       // The list is fresh again (switchProfile reloads it): pick from what is left.
       failed = true;
-      return;
+      return false;
     }
-    goto("/", { replace: true });
   }
 
-  function manage() {
-    markChosen();
-    goto("/settings#perfis");
+  async function pick(id: number) {
+    // Read first: choosing somebody clears it. Add-ons are not for a kids profile.
+    const next = session.next;
+    if (await open(id)) goto(isKids() ? "/" : next, { replace: true });
   }
 
-  function add() {
-    markChosen();
-    goto("/settings?new=1#perfis");
+  /** Settings opens as the profile in use, which nobody chose yet: its PIN is asked too. */
+  async function manage(page: string) {
+    if (await open(session.active)) goto(page);
   }
 </script>
 
@@ -51,14 +52,14 @@
     {/each}
     {#if session.profiles.length < MAX_PROFILES && !isKids()}
       <li style:--i={session.profiles.length}>
-        <button class="add" onclick={add}>
+        <button class="add" onclick={() => manage("/settings?new=1#perfis")}>
           <span class="plus" style:width="{size}px" style:height="{size}px"><Icon name="plus" size={Math.round(size / 3)} /></span>
           <span>{t("settings.addProfile")}</span>
         </button>
       </li>
     {/if}
   </ul>
-  <button class="btn" onclick={manage}>{t("profile.manage")}</button>
+  <button class="btn" onclick={() => manage("/settings#perfis")}>{t("profile.manage")}</button>
 </div>
 
 <style>

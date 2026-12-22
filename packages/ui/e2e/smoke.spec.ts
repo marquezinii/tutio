@@ -845,6 +845,67 @@ test("a locked profile opens only with its PIN", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Who's watching?" })).toHaveCount(0);
 });
 
+// "Manage profiles" and "Add profile" open Settings as the profile last used: its PIN first.
+test("who's watching never opens a locked profile without its PIN", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/?seed");
+  const gate = page.getByRole("dialog", { name: "Who's watching?" });
+  const prompt = page.getByRole("dialog", { name: "Enter Clarissa's PIN" });
+  await gate.getByRole("button", { name: /Clarissa/ }).click();
+  await prompt.getByLabel("PIN").fill("1234");
+  await prompt.getByRole("button", { name: "Open" }).click();
+  await page.getByRole("link", { name: /Switch profile/ }).click();
+  for (const name of ["Manage profiles", "Add profile"]) {
+    await gate.getByRole("button", { name }).click();
+    await expect(prompt).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(gate).toBeVisible();
+  }
+  await gate.getByRole("button", { name: "Manage profiles" }).click();
+  await prompt.getByLabel("PIN").fill("1234");
+  await prompt.getByRole("button", { name: "Open" }).click();
+  await expect(gate).toHaveCount(0);
+  await expect(page).toHaveURL(/settings/);
+});
+
+test("creating a profile with a double click makes one", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: "Add profile" }).click();
+  await page.getByLabel("Name").fill("Twice");
+  // Both clicks land before the first answer comes back.
+  await page.getByRole("button", { name: "Create profile" }).evaluate((b: HTMLButtonElement) => (b.click(), b.click()));
+  await expect(page.locator("ul.profiles li", { hasText: "Twice" })).toHaveCount(1);
+});
+
+// A profile somebody didn't choose is never just opened (R-PROF-4, R-PROF-9).
+test("signing in from Settings asks who is watching", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?fresh&family");
+  await page.getByRole("button", { name: "Skip setup" }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByLabel("Email").fill("family@example.com");
+  await page.getByLabel("Password", { exact: true }).fill("a long password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const gate = page.getByRole("dialog", { name: "Who's watching?" });
+  await gate.getByRole("button", { name: /Felipe/ }).click();
+  await expect(page.getByRole("dialog", { name: "Enter Felipe's PIN" })).toBeVisible();
+});
+
+test("deleting the profile in use asks who is watching", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  const gate = page.getByRole("dialog", { name: "Who's watching?" });
+  await gate.getByRole("button", { name: /Ana/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const own = page.locator("ul.profiles li", { hasText: "Ana" });
+  await own.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: "Erase Ana and their data" }).click();
+  await expect(gate).toBeVisible();
+});
+
 // A kids profile (marked on the account's page) keeps to watching: no add-ons in the menu,
 // nothing to add or change in Settings, and it is said why.
 test("a kids profile has nothing to manage", async ({ page }) => {

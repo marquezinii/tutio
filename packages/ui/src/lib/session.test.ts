@@ -45,7 +45,38 @@ describe("loadProfiles", () => {
     profiles.mockResolvedValue({ profiles: [profile(1, null)], active: 1 });
     await loadProfiles();
     expect(session.chosen).toBe(true);
-    expect(stored.get("tutio.profileChosen")).toBe("1");
+    expect(stored.get("tutio.profileChosen")).toBe("uid-1");
+  });
+
+  it("another_profile_in_use_than_the_one_chosen_asks_again", async () => {
+    // Signing in replaced the device's own profile, or the one in use was deleted: the backend
+    // goes on as the first one, whose PIN nobody was asked (R-PROF-9).
+    profiles.mockResolvedValue({ profiles: [profile(1, null)], active: 1 });
+    await loadProfiles();
+    profiles.mockResolvedValue({ profiles: [{ ...profile(2, null), locked: true }, profile(3, null)], active: 2 });
+    await loadProfiles();
+    expect(session.chosen).toBe(false);
+    expect(stored.has("tutio.profileChosen")).toBe(false);
+  });
+
+  it("a_second_profile_doesnt_ask_who_is_watching_mid_session", async () => {
+    profiles.mockResolvedValue({ profiles: [profile(1, null)], active: 1 });
+    await loadProfiles();
+    profiles.mockResolvedValue({ profiles: [profile(1, null), profile(2, null)], active: 1 });
+    await loadProfiles();
+    expect(session.chosen).toBe(true);
+  });
+
+  it("a_page_opened_again_keeps_the_choice_only_for_the_same_profile", async () => {
+    session.chosen = true;
+    stored.set("tutio.profileChosen", "uid-2");
+    profiles.mockResolvedValue({ profiles: [profile(1, null), profile(2, null)], active: 2 });
+    await loadProfiles();
+    expect(session.chosen).toBe(true);
+    // Another tab went on as someone else meanwhile.
+    profiles.mockResolvedValue({ profiles: [profile(1, null), profile(2, null)], active: 1 });
+    await loadProfiles();
+    expect(session.chosen).toBe(false);
   });
 
   it("a_profile_without_uid_draws_from_its_id", async () => {
@@ -65,12 +96,13 @@ describe("loadProfiles", () => {
 
 describe("switchProfile", () => {
   it("switches_and_marks_the_choice", async () => {
+    session.profiles = [profile(1, null), profile(3, null)];
     switchProfileApi.mockResolvedValue(undefined);
     await switchProfile(3);
     expect(switchProfileApi).toHaveBeenCalledWith(3, null);
     expect(session.active).toBe(3);
     expect(session.chosen).toBe(true);
-    expect(stored.get("tutio.profileChosen")).toBe("1");
+    expect(stored.get("tutio.profileChosen")).toBe("uid-3");
   });
 
   it("a_failed_switch_reloads_the_list_rethrows_and_keeps_the_current_profile", async () => {
@@ -155,8 +187,12 @@ describe("a locked profile", () => {
 
 it("asking_who_is_watching_forgets_the_choice", () => {
   session.chosen = true;
-  stored.set("tutio.profileChosen", "1");
+  stored.set("tutio.profileChosen", "uid-1");
   askWhoIsWatching();
   expect(session.chosen).toBe(false);
+  expect(session.next).toBe("/");
   expect(stored.has("tutio.profileChosen")).toBe(false);
+  // The first-launch guide goes on to Add-ons once someone is chosen.
+  askWhoIsWatching("/addons");
+  expect(session.next).toBe("/addons");
 });

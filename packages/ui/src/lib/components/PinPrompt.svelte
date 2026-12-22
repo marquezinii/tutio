@@ -21,6 +21,11 @@
     pin = "";
     busy = false;
   });
+  // This has been here since the app opened: a pause counts from the answer, not from then.
+  $effect.pre(() => {
+    void pinPrompt.at;
+    now = Date.now();
+  });
 
   $effect(() => {
     if (!waitLeft) return;
