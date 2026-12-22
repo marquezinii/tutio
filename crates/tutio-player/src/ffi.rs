@@ -31,6 +31,7 @@ const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
 const EVENT_PLAYBACK_RESTART: c_int = 21;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
+const EVENT_HOOK: c_int = 25;
 
 /// The end-file reason (client.h) that comes with an error code.
 const END_FILE_REASON_ERROR: c_int = 4;
@@ -59,6 +60,12 @@ struct EventEndFile {
     playlist_insert_num_entries: c_int,
 }
 
+#[repr(C)]
+struct EventHook {
+    name: *const c_char,
+    id: u64,
+}
+
 type CreateFn = unsafe extern "C" fn() -> *mut RawHandle;
 type InitializeFn = unsafe extern "C" fn(*mut RawHandle) -> c_int;
 type TerminateDestroyFn = unsafe extern "C" fn(*mut RawHandle);
@@ -68,6 +75,9 @@ type GetStringFn = unsafe extern "C" fn(*mut RawHandle, *const c_char) -> *mut c
 type FreeFn = unsafe extern "C" fn(*mut c_void);
 type ObserveFn = unsafe extern "C" fn(*mut RawHandle, u64, *const c_char, c_int) -> c_int;
 type WaitEventFn = unsafe extern "C" fn(*mut RawHandle, f64) -> *mut Event;
+type WakeupFn = unsafe extern "C" fn(*mut RawHandle);
+type HookAddFn = unsafe extern "C" fn(*mut RawHandle, u64, *const c_char, c_int) -> c_int;
+type HookContinueFn = unsafe extern "C" fn(*mut RawHandle, u64) -> c_int;
 type ErrorStringFn = unsafe extern "C" fn(c_int) -> *const c_char;
 
 pub struct Api {
@@ -82,6 +92,9 @@ pub struct Api {
     pub free: FreeFn,
     pub observe_property: ObserveFn,
     pub wait_event: WaitEventFn,
+    pub wakeup: WakeupFn,
+    pub hook_add: HookAddFn,
+    pub hook_continue: HookContinueFn,
     error_string: ErrorStringFn,
     // Keeps the function pointers above valid; must be dropped last.
     _lib: Library,
@@ -127,6 +140,9 @@ impl Api {
             free: sym!("mpv_free"),
             observe_property: sym!("mpv_observe_property"),
             wait_event: sym!("mpv_wait_event"),
+            wakeup: sym!("mpv_wakeup"),
+            hook_add: sym!("mpv_hook_add"),
+            hook_continue: sym!("mpv_hook_continue"),
             error_string: sym!("mpv_error_string"),
             _lib: lib,
         })
@@ -150,6 +166,15 @@ fn end_reason(code: c_int) -> &'static str {
         5 => "redirect",
         _ => "unknown",
     }
+}
+
+/// The id of a hook mpv waits in until it is told to go on (`mpv_hook_continue`).
+pub fn hook_id(event: &Event) -> Option<u64> {
+    if event.event_id != EVENT_HOOK || event.data.is_null() {
+        return None;
+    }
+    // SAFETY: for HOOK, `data` points to an mpv_event_hook.
+    Some(unsafe { &*(event.data as *const EventHook) }.id)
 }
 
 /// Translate a raw mpv event into a [`PlayerEvent`]. Uninteresting events map to `None`.

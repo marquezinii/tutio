@@ -35,3 +35,7 @@ debug = false
 # SQLite is C: unoptimised it makes debug builds and tests several times slower at sync.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# Its sound tests measure minutes of audio sample by sample: 90 s unoptimised, 33 s like this.
+[profile.dev.package.tutio-player]
+opt-level = 2

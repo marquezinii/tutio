@@ -60,6 +60,7 @@ pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
         PlayerOptions {
             wid,
             config_dir: app.path().app_config_dir().ok().map(|d| d.join("mpv")),
+            ..PlayerOptions::default()
         },
         move |event| {
             let _ = emitter.emit("player", &event);
