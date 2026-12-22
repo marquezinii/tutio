@@ -227,7 +227,17 @@ fn history_body(service: Service, items: &[(Target, i64)]) -> Value {
                 .into_iter()
                 .map(|(number, episodes)| json!({ "number": number, "episodes": episodes }))
                 .collect();
-            json!({ "ids": id.ids(service), "seasons": seasons })
+            let mut show = json!({ "ids": id.ids(service), "seasons": seasons });
+            // Whose numbers these are, for SIMKL to find the right title of an anime it splits
+            // (it changes nothing for the other series).
+            if service == Service::Simkl {
+                let numbering = match id {
+                    Id::Imdb(_) => "use_tvdb_anime_seasons",
+                    Id::Tmdb(_) => "use_tmdb_seasons",
+                };
+                show[numbering] = json!(true);
+            }
+            show
         })
         .collect();
     json!({ "movies": movies, "shows": shows })
@@ -473,8 +483,9 @@ impl Answer {
         match self.status {
             200..=299 | 409 => Outcome::Done,
             401 | 403 => Outcome::Unauthorized,
-            408 | 429 | 500..=599 => Outcome::Retry,
-            _ => Outcome::Refused,
+            400 | 404 | 422 => Outcome::Refused,
+            // Down or busy, or it turns the app or the account away for now (412, 420, 423).
+            _ => Outcome::Retry,
         }
     }
 }
@@ -506,7 +517,7 @@ pub enum Outcome {
     Done,
     /// The token is no good: refresh it, or connect again.
     Unauthorized,
-    /// The service is down or busy: try again later.
+    /// The service is down, busy or not taking this account's changes now: try again later.
     Retry,
     /// It will never take this (an id it doesn't know, a stop under 1%).
     Refused,
@@ -567,12 +578,17 @@ pub struct Trackers {
     /// Held while a token is refreshed: Trakt hands out a new refresh token each time, and on
     /// SIMKL each refresh ends the access token before it; two at once would undo each other.
     refreshing: futures::lock::Mutex<()>,
+    /// Held while a service's waiting marks are sent: two at once would send the same ones, and
+    /// Trakt counts each as another viewing.
+    sending: [futures::lock::Mutex<()>; Service::ALL.len()],
 }
 
 /// Seconds before an access token runs out from which it is renewed.
 const RENEW_BEFORE: i64 = 24 * 3600;
 /// Seen marks sent in one request.
 const MARKS_PER_REQUEST: usize = 100;
+/// How long a watched stop has to reach the service before the mark kept in its place may go.
+const STOP_HAS: i64 = 60;
 
 impl Trackers {
     pub fn new(trakt: Option<Trakt>, simkl: Option<Simkl>) -> Self {
@@ -580,6 +596,7 @@ impl Trackers {
             trakt,
             simkl,
             refreshing: futures::lock::Mutex::new(()),
+            sending: Default::default(),
         }
     }
 
@@ -840,8 +857,9 @@ impl Trackers {
     }
 
     /// Tell every service `profile` connected what the player did with `video_id`. A stop that
-    /// counts as watched and couldn't be sent waits in the queue as a seen mark, dated now; the
-    /// rest is dropped when it fails (C-7). Never fails: playing goes on whatever happens.
+    /// counts as watched is first kept in the queue as a seen mark, dated now, which goes when
+    /// the service has taken the stop: closing the app halfway loses nothing. The rest is
+    /// dropped when it fails (C-7). Never fails: playing goes on whatever happens.
     pub async fn scrobble(
         &self,
         store: &Mutex<Store>,
@@ -855,6 +873,14 @@ impl Trackers {
             return;
         };
         let services = self.connected(store, profile).unwrap_or_default();
+        let watched = what == Scrobble::Stop && fraction >= SCROBBLE_AT;
+        if watched && let Ok(s) = lock(store) {
+            for service in &services {
+                let (service, at) = (service.as_str(), now());
+                let _ =
+                    s.hold_tracker_mark(profile, service, video_id, meta_type, at, at + STOP_HAS);
+            }
+        }
         for service in services {
             let body = target.scrobble_body(service, fraction);
             let sent = self
@@ -881,12 +907,13 @@ impl Trackers {
                 })
                 .await;
             let taken = matches!(sent, Ok(Some(Outcome::Done | Outcome::Refused)));
-            if !taken
-                && what == Scrobble::Stop
-                && fraction >= SCROBBLE_AT
-                && let Ok(s) = lock(store)
-            {
-                let _ = s.queue_tracker_mark(profile, service.as_str(), video_id, meta_type, now());
+            if watched && let Ok(s) = lock(store) {
+                let mark = [video_id.to_owned()];
+                let _ = if taken {
+                    s.tracker_marks_done(profile, service.as_str(), &mark)
+                } else {
+                    s.tracker_marks_failed(profile, service.as_str(), &mark, 0, false)
+                };
             }
             if let Err(e) = sent {
                 tracing::debug!(service = service.as_str(), error = %e, "scrobble not sent");
@@ -930,6 +957,7 @@ impl Trackers {
     /// Send the seen marks waiting for `service`. Ones it refuses for good leave the queue;
     /// ones it can't take now wait longer after each try.
     pub async fn flush(&self, store: &Mutex<Store>, profile: i64, service: Service) -> Result<()> {
+        let _turn = self.sending[service as usize].lock().await;
         loop {
             let due =
                 lock(store)?.due_tracker_marks(profile, service.as_str(), MARKS_PER_REQUEST)?;
@@ -996,9 +1024,10 @@ impl Trackers {
         let Some(mut token) = self.token(store, profile, service).await? else {
             return Err(Error::Invalid("tracker_not_connected".into()));
         };
-        let last = lock(store)?
-            .tracker_account(profile, service.as_str())?
-            .and_then(|a| a.imported_at.and(a.activity));
+        let account = lock(store)?.tracker_account(profile, service.as_str())?;
+        let connected_at = account.as_ref().map(|a| a.connected_at);
+        let left_out = account.as_ref().map_or(0, |a| a.left_out);
+        let last = account.and_then(|a| a.imported_at.and(a.activity));
         let mut activity = self.activity(service, &token).await;
         if let Err(Error::Status(_, 401)) = activity {
             token = self
@@ -1023,12 +1052,23 @@ impl Trackers {
                 self.simkl
                     .as_ref()
                     .ok_or_else(Self::unavailable)?
-                    .remote(&token)
+                    .remote(&token, last.as_deref())
                     .await?
             }
         };
         let s = lock(store)?;
-        let counts = apply_remote(&s, profile, &remote)?;
+        // Disconnected, signed out or made a kids profile while the history was on its way.
+        let still = s
+            .tracker_account(profile, service.as_str())?
+            .map(|a| a.connected_at);
+        if still.is_none() || still != connected_at || !s.may_connect_services(profile)? {
+            return Err(Error::Invalid("tracker_not_connected".into()));
+        }
+        let mut counts = apply_remote(&s, profile, &remote)?;
+        // SIMKL told only what changed: what it kept before is still there.
+        if service == Service::Simkl && last.is_some() {
+            counts.left_out += usize::try_from(left_out).unwrap_or(0);
+        }
         s.tracker_imported(
             profile,
             service.as_str(),

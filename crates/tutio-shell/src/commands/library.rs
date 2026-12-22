@@ -254,14 +254,14 @@ pub fn watched_set(
         .into_iter()
         .map(|w| SeenMark { marked_at: 0, ..w })
         .collect();
-    state
+    let new = state
         .store
         .lock()
         .unwrap()
         .set_seen_marks(p, &items, seen)
         .map_err(err)?;
-    if seen {
-        super::trackers::after_marked_seen(&app, p, items);
+    if !new.is_empty() {
+        super::trackers::after_marked_seen(&app, p, new);
     }
     Ok(())
 }

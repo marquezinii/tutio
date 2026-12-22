@@ -782,6 +782,7 @@ export default {
   "services.codeIntro": "Em outro aparelho ou no navegador, abra {url} e digite este código:",
   "services.openSite": "Abrir o {service}",
   "services.waiting": "Esperando o código…",
+  "services.retrying": "{service} não respondeu. Tentando de novo…",
   "services.expired": "O código venceu. Tente de novo.",
   "services.denied": "O {service} recusou a conexão.",
   "services.done": "{service} conectado. Seu histórico de lá está chegando.",

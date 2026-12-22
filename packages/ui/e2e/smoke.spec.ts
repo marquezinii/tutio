@@ -425,6 +425,9 @@ test("settings connect Trakt with a code, show who is connected, and disconnect"
   await expect(trakt.getByText("5055CC52")).toBeVisible();
   await expect(trakt.getByText("https://trakt.tv/activate")).toBeVisible();
   await expect(trakt.getByRole("button", { name: "Open Trakt" })).toBeVisible();
+  // The first question fails (on a phone, the network can go while the browser is in front):
+  // it says so and asks again.
+  await expect(trakt.getByText("Trying again")).toBeVisible();
   // The mock approves on its second poll.
   await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
   await expect(trakt.getByText("5055CC52")).toHaveCount(0);

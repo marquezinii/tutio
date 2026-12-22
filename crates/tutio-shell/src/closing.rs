@@ -177,7 +177,11 @@ pub(crate) fn leave(app: &AppHandle) -> bool {
 async fn run(app: &AppHandle, ticket: u64) {
     let closed = || app.state::<Life>().closing(ticket);
     drop_player(app).await;
-    tokio::join!(crate::upload(app), crate::stop_torrents(app));
+    tokio::join!(
+        crate::upload(app),
+        crate::stop_torrents(app),
+        crate::commands::trackers::sent(app)
+    );
     if !app.state::<Life>().save(ticket) {
         return;
     }

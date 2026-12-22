@@ -221,7 +221,10 @@ impl Trakt {
                 at,
             });
         }
-        let shows = self.get_all("/sync/watched/shows", token).await?;
+        // `extended=progress`: without it Trakt leaves the seasons out since mid-2026.
+        let shows = self
+            .get_all("/sync/watched/shows?extended=progress", token)
+            .await?;
         for s in &shows {
             let show = &s["show"];
             let Some(id) = Id::from_remote(&show["ids"]) else {

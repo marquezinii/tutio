@@ -229,15 +229,19 @@ impl Simkl {
     }
 
     /// Everything watched (movies completed, every series' and anime's episodes with their
-    /// dates) and every paused video. SIMKL's paused videos come without a length.
-    pub async fn remote(&self, token: &str) -> Result<Remote> {
+    /// dates) and every paused video. SIMKL's paused videos come without a length. `since`: the
+    /// marker of the last import, after which only what changed is asked for (the whole library
+    /// only once, by SIMKL's rules).
+    pub async fn remote(&self, token: &str, since: Option<&str>) -> Result<Remote> {
         let mut remote = Remote::default();
-        let all = self
-            .get_ok(
-                "/sync/all-items?extended=full&episode_watched_at=yes&include_all_episodes=yes",
-                token,
-            )
-            .await?;
+        let mut path = String::from(
+            "/sync/all-items?extended=full,full_anime_seasons,full_seasons_tmdb\
+             &episode_watched_at=yes&include_all_episodes=yes",
+        );
+        if let Some(since) = since {
+            path.push_str(&format!("&date_from={}", encode(since)));
+        }
+        let all = self.get_ok(&path, token).await?;
         for m in all["movies"].as_array().into_iter().flatten() {
             let movie = &m["movie"];
             if m["status"].as_str() != Some("completed") {
@@ -254,32 +258,35 @@ impl Simkl {
                 at,
             });
         }
-        let series = all["shows"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .chain(all["anime"].as_array().into_iter().flatten());
-        for s in series {
+        let list = |kind: &str| all[kind].as_array().into_iter().flatten();
+        let series = list("shows")
+            .map(|s| (s, false))
+            .chain(list("anime").map(|s| (s, true)));
+        for (s, anime) in series {
             let show = &s["show"];
             let Some(id) = Id::from_remote(&show["ids"]) else {
                 continue;
             };
             let fallback = date(&s["last_watched_at"]);
             for season in s["seasons"].as_array().into_iter().flatten() {
-                let Some(number) = season["number"].as_u64() else {
-                    continue;
-                };
                 for e in season["episodes"].as_array().into_iter().flatten() {
-                    let (Some(episode), Some(at)) =
-                        (e["number"].as_u64(), date(&e["watched_at"]).or(fallback))
-                    else {
+                    let own = (&season["number"], &e["number"]);
+                    let mapped = match id {
+                        Id::Imdb(_) => &e["tvdb"],
+                        Id::Tmdb(_) => &e["tmdb"],
+                    };
+                    let mapped = (&mapped["season"], &mapped["episode"]);
+                    let (Some((number, episode)), Some(at)) = (
+                        numbers(own, mapped, anime),
+                        date(&e["watched_at"]).or(fallback),
+                    ) else {
                         continue;
                     };
                     remote.watched.push(RemoteWatch {
                         target: Target::Episode {
                             show: id.clone(),
-                            season: number as u32,
-                            number: episode as u32,
+                            season: number,
+                            number: episode,
                         },
                         name: title(show),
                         at,
@@ -302,23 +309,30 @@ impl Simkl {
                     (Target::Movie(id), title(movie))
                 }
                 Some("episode") => {
+                    let episode = &p["episode"];
                     let show = if p["show"].is_object() {
                         &p["show"]
                     } else {
                         &p["anime"]
                     };
-                    let episode = &p["episode"];
-                    let (Some(id), Some(season), Some(number)) = (
-                        Id::from_remote(&show["ids"]),
-                        episode["season"].as_u64(),
-                        episode["number"].as_u64(),
-                    ) else {
+                    let Some(id) = Id::from_remote(&show["ids"]) else {
+                        continue;
+                    };
+                    let own = (&episode["season"], &episode["number"]);
+                    // Only an anime's episode has these; TMDB's numbers it doesn't bring.
+                    let tvdb = (&episode["tvdb_season"], &episode["tvdb_number"]);
+                    let anime = p["anime"].is_object() || !tvdb.0.is_null();
+                    let mapped = match id {
+                        Id::Imdb(_) => tvdb,
+                        Id::Tmdb(_) => (&Value::Null, &Value::Null),
+                    };
+                    let Some((season, number)) = numbers(own, mapped, anime) else {
                         continue;
                     };
                     let target = Target::Episode {
                         show: id,
-                        season: season as u32,
-                        number: number as u32,
+                        season,
+                        number,
                     };
                     (target, title(show))
                 }
@@ -334,6 +348,20 @@ impl Simkl {
         }
         Ok(remote)
     }
+}
+
+/// An episode's season and number as the add-ons count them for the title's id (TVDB's for
+/// IMDb's, TMDB's for its own). SIMKL splits an anime into titles that each start at 1 and says
+/// where an episode belongs apart (`mapped`): one it can't place is left out, as its own numbers
+/// would mark another episode.
+fn numbers(own: (&Value, &Value), mapped: (&Value, &Value), anime: bool) -> Option<(u32, u32)> {
+    let read = |(season, number): (&Value, &Value)| {
+        Some((
+            u32::try_from(season.as_u64()?).ok()?,
+            u32::try_from(number.as_u64()?).ok()?,
+        ))
+    };
+    read(mapped).or_else(|| if anime { None } else { read(own) })
 }
 
 fn encode(v: &str) -> percent_encoding::PercentEncode<'_> {

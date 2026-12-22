@@ -351,7 +351,7 @@ pub async fn wind_down(app: &AppHandle) {
     let Some(state) = app.try_state::<state::AppState>() else {
         return;
     };
-    upload(app).await;
+    tokio::join!(upload(app), commands::trackers::sent(app));
     // As `player_stop` does: a play still connecting gives up instead of loading a stream
     // from the engine stopped below.
     let player = {
@@ -444,12 +444,15 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
         // By the wall clock, looked at every minute, as the update loop does.
         let mut next = std::time::SystemTime::now();
         loop {
-            let due = next <= std::time::SystemTime::now();
-            if !due || QUITTING.load(Ordering::SeqCst) || !on_screen(&app, in_foreground).await {
+            if QUITTING.load(Ordering::SeqCst) || !on_screen(&app, in_foreground).await {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 continue;
             }
-            next = std::time::SystemTime::now() + TRACKERS_EVERY;
+            // The marks whose turn has come go every minute; the history comes in every few hours.
+            let import = next <= std::time::SystemTime::now();
+            if import {
+                next = std::time::SystemTime::now() + TRACKERS_EVERY;
+            }
             let state = app.state::<state::AppState>();
             let accounts = state.store.lock().unwrap().tracker_accounts();
             for (profile, account) in accounts.unwrap_or_default() {
@@ -460,6 +463,9 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
                     continue;
                 }
                 let _ = state.trackers.flush(&state.store, profile, service).await;
+                if !import {
+                    continue;
+                }
                 if let Err(e) = state
                     .trackers
                     .import(&state.store, profile, service, false)
@@ -468,6 +474,7 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
                     tracing::debug!(service = service.as_str(), error = %e, "import failed");
                 }
             }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         }
     });
 }

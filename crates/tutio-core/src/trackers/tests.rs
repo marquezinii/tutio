@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 use wiremock::matchers::{
     body_json, body_string, body_string_contains, header, method, path, query_param,
+    query_param_is_missing,
 };
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -609,6 +610,8 @@ async fn trakt_history_and_positions_come_in() {
         .await;
     Mock::given(method("GET"))
         .and(path("/sync/watched/shows"))
+        // Without it Trakt leaves the seasons out, and no episode would come in.
+        .and(query_param("extended", "progress"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
             {"show": {"title": "Breaking Bad", "ids": {"imdb": "tt0903747", "tmdb": 1396}},
              "seasons": [{"number": 1, "episodes": [
@@ -788,8 +791,9 @@ async fn simkl_history_and_positions_come_in() {
         .await;
     Mock::given(method("GET"))
         .and(path("/sync/all-items"))
-        .and(query_param("extended", "full"))
+        .and(query_param("extended", "full,full_anime_seasons,full_seasons_tmdb"))
         .and(query_param("episode_watched_at", "yes"))
+        .and(query_param_is_missing("date_from"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "movies": [
                 {"status": "completed", "last_watched_at": "2026-11-01T20:00:00Z",
@@ -805,7 +809,18 @@ async fn simkl_history_and_positions_come_in() {
             ],
             "anime": [
                 {"status": "completed", "show": {"title": "Frieren", "ids": {"mal": "52991"}},
-                 "seasons": [{"number": 1, "episodes": [{"number": 1, "watched_at": "2026-11-02T20:00:00Z"}]}]}
+                 "seasons": [{"number": 1, "episodes": [{"number": 1, "watched_at": "2026-11-02T20:00:00Z"}]}]},
+                // A title of its own on SIMKL, numbered from 1: the series' season 3 from
+                // episode 13 on for the add-ons. An episode it can't place stays there.
+                {"status": "completed", "show": {"title": "AOT 3 part 2", "ids": {"imdb": "tt2560140", "tmdb": "1429"}},
+                 "mapped_tvdb_seasons": [3],
+                 "seasons": [{"number": 1, "episodes": [
+                    {"number": 1, "watched_at": "2026-11-02T20:00:00Z", "tvdb": {"season": 3, "episode": 13}},
+                    {"number": 2, "watched_at": "2026-11-02T20:00:00Z"}]}]},
+                {"status": "completed", "show": {"title": "Only TMDB", "ids": {"tmdb": "77"}},
+                 "seasons": [{"number": 1, "episodes": [
+                    {"number": 5, "watched_at": "2026-11-02T20:00:00Z",
+                     "tvdb": {"season": 2, "episode": 5}, "tmdb": {"season": 1, "episode": 17}}]}]}
             ]
         })))
         .mount(&f.server)
@@ -815,17 +830,20 @@ async fn simkl_history_and_positions_come_in() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
             {"id": 1, "progress": 42.0, "paused_at": "2026-11-05T20:00:00Z", "type": "episode",
              "episode": {"season": 1, "number": 3},
-             "show": {"title": "Stranger Things", "ids": {"imdb": "tt4574334"}}}
+             "show": {"title": "Stranger Things", "ids": {"imdb": "tt4574334"}}},
+            {"id": 2, "progress": 30.0, "paused_at": "2026-11-05T20:00:00Z", "type": "episode",
+             "episode": {"season": 1, "number": 2, "tvdb_season": 3, "tvdb_number": 14},
+             "anime": {"title": "AOT 3 part 2", "ids": {"imdb": "tt2560140"}}}
         ])))
         .mount(&f.server)
         .await;
-    // A position for that episode is already here: SIMKL's percentage takes its length.
-    {
+    // A position for those episodes is already here: SIMKL's percentage takes its length.
+    for id in ["tt4574334:1:3", "tt2560140:3:14"] {
         let s = f.store.lock().unwrap();
         s.save_progress(
             P,
             &Progress {
-                video_id: "tt4574334:1:3".into(),
+                video_id: id.into(),
                 meta_id: "tt4574334".into(),
                 meta_type: "series".into(),
                 name: "Stranger Things".into(),
@@ -844,24 +862,259 @@ async fn simkl_history_and_positions_come_in() {
         .import(&f.store, P, Service::Simkl, false)
         .await
         .unwrap();
-    // Parasite, S1E1 and S1E2 (dated by the series' last watch); the anime has no id they share.
+    // Parasite, S1E1 and S1E2 (dated by the series' last watch) and the two anime episodes;
+    // Frieren has no id they share.
     assert_eq!(
         counts,
         ImportCounts {
-            watched: 3,
-            progress: 1,
+            watched: 5,
+            progress: 2,
             left_out: 0
         }
     );
     let s = f.store.lock().unwrap();
+    assert_eq!(
+        s.seen_marks_for(P, "tt2560140").unwrap(),
+        ["tt2560140:3:13"]
+    );
+    assert_eq!(s.seen_marks_for(P, "tmdb:77").unwrap(), ["tmdb:77:1:17"]);
     let p = s.progress(P, "tt4574334:1:3").unwrap().unwrap();
     assert_eq!((p.position_secs, p.duration_secs), (1260.0, 3000.0));
+    let anime = s.progress(P, "tt2560140:3:14").unwrap().unwrap();
+    assert_eq!(anime.position_secs, 900.0);
     assert_eq!(
         p.poster.as_deref(),
         Some("p.jpg"),
         "what is known here stays"
     );
     assert!(s.seen_marks_for(P, "tt2").unwrap().is_empty());
+}
+
+/// SIMKL asks for its whole library once: from then on only what changed since the last import
+/// is read, "Import now" included. What an earlier one left there still counts.
+#[tokio::test]
+async fn simkl_is_asked_only_for_what_changed_since() {
+    let f = fake().await;
+    f.connect(Service::Simkl, None);
+    f.store
+        .lock()
+        .unwrap()
+        .tracker_imported(P, "simkl", now(), Some("2026-12-01T10:00:00+00:00"), 3)
+        .unwrap();
+    Mock::given(method("GET"))
+        .and(path("/sync/activities"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"all": "2026-12-02T10:00:00Z"})),
+        )
+        .mount(&f.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sync/all-items"))
+        .and(query_param("date_from", "2026-12-01T10:00:00+00:00"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "movies": [{"status": "completed", "last_watched_at": "2026-12-01T20:00:00Z",
+                        "movie": {"title": "Parasite", "ids": {"imdb": "tt6751668"}}}]
+        })))
+        .expect(1)
+        .mount(&f.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sync/playback"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&f.server)
+        .await;
+    let counts = f.trackers.import(&f.store, P, Service::Simkl, true).await;
+    assert_eq!(counts.unwrap().watched, 1);
+    let account = f.account(Service::Simkl);
+    assert_eq!(account.activity.as_deref(), Some("2026-12-02T10:00:00Z"));
+    assert_eq!(account.left_out, 3);
+}
+
+/// Episodes go to SIMKL in the numbering their id has here: TVDB's for an IMDb id, TMDB's for
+/// a TMDB one. It then finds the right title of an anime it splits (a no-op for other series).
+#[test]
+fn simkl_is_told_whose_numbers_the_episodes_have() {
+    let items = [
+        (Target::parse("tt2560140:3:13", "series").unwrap(), 0),
+        (Target::parse("tmdb:1429:3:13", "series").unwrap(), 0),
+    ];
+    let shows = &history_body(Service::Simkl, &items)["shows"];
+    assert_eq!(shows[0]["use_tvdb_anime_seasons"], json!(true));
+    assert!(shows[0].get("use_tmdb_seasons").is_none());
+    assert_eq!(shows[1]["use_tmdb_seasons"], json!(true));
+    assert!(shows[1].get("use_tvdb_anime_seasons").is_none());
+}
+
+/// Stopped between the services' 80% and the 92% that ends a video here: the services have it
+/// as watched, and it stays in "Continue watching" here (R-TRK-4).
+#[test]
+fn an_import_does_not_finish_what_was_left_near_the_end_here() {
+    let s = Store::open_in_memory().unwrap();
+    let left = now() - 7200;
+    let row = |id: &str, position: f64| Progress {
+        video_id: id.into(),
+        meta_id: id.into(),
+        meta_type: "movie".into(),
+        name: "One".into(),
+        poster: None,
+        background: None,
+        position_secs: position,
+        duration_secs: 100.0,
+        updated_at: left,
+        stream: None,
+    };
+    for (id, position) in [("tt1", 85.0), ("tt2", 85.0), ("tt3", 30.0)] {
+        s.save_progress(P, &row(id, position)).unwrap();
+    }
+    let watch = |id: &str, at: i64| RemoteWatch {
+        target: Target::Movie(imdb(id)),
+        name: "One".into(),
+        at,
+    };
+    let remote = Remote {
+        watched: vec![
+            // Its own stop, as the service dated it.
+            watch("tt1", left + 5),
+            // Finished an hour later on another device, and one hardly started here.
+            watch("tt2", left + 3600),
+            watch("tt3", left + 5),
+        ],
+        playback: vec![],
+    };
+    assert_eq!(apply_remote(&s, P, &remote).unwrap().watched, 2);
+    let still: Vec<String> = s
+        .continue_watching(P, 10)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.video_id)
+        .collect();
+    assert_eq!(still, ["tt1"]);
+}
+
+/// A stop that counts as watched is kept before it is sent: closing the app halfway through
+/// loses nothing, for any of the services. While it is on its way nothing else sends it too.
+#[tokio::test]
+async fn a_watched_stop_waits_in_the_queue_while_it_is_sent() {
+    let f = fake().await;
+    f.connect(Service::Trakt, None);
+    f.connect(Service::Simkl, None);
+    let slow = Mock::given(method("POST"))
+        .and(path("/scrobble/stop"))
+        .respond_with(ResponseTemplate::new(201).set_delay(Duration::from_secs(20)))
+        .mount_as_scoped(&f.server)
+        .await;
+    let sending = f
+        .trackers
+        .scrobble(&f.store, P, "tt1", "movie", 0.95, Scrobble::Stop);
+    let cut = tokio::time::timeout(Duration::from_millis(300), sending).await;
+    assert!(cut.is_err(), "still on its way");
+    for service in Service::ALL {
+        assert_eq!(f.queued(service), 1);
+        f.trackers.flush(&f.store, P, service).await.unwrap();
+    }
+    assert!(f.bodies("/sync/history").await.is_empty());
+    drop(slow);
+    Mock::given(method("POST"))
+        .and(path("/scrobble/stop"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&f.server)
+        .await;
+    f.trackers
+        .scrobble(&f.store, P, "tt1", "movie", 0.95, Scrobble::Stop)
+        .await;
+    assert_eq!(f.queued(Service::Trakt) + f.queued(Service::Simkl), 0);
+}
+
+/// Two quick clicks: the queue goes out once.
+#[tokio::test]
+async fn two_flushes_at_once_send_each_mark_once() {
+    let f = fake().await;
+    f.connect(Service::Trakt, None);
+    Mock::given(method("POST"))
+        .and(path("/sync/history"))
+        .respond_with(ResponseTemplate::new(201).set_delay(Duration::from_millis(100)))
+        .mount(&f.server)
+        .await;
+    let (one, two) = ([mark("tt1", "movie")], [mark("tt2", "movie")]);
+    futures::join!(
+        f.trackers.mark_seen(&f.store, P, &one),
+        f.trackers.mark_seen(&f.store, P, &two)
+    );
+    let sent: usize = f
+        .bodies("/sync/history")
+        .await
+        .iter()
+        .map(|b| b["movies"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(sent, 2);
+}
+
+/// Only a refusal of the marks themselves drops them: an app or an account the service turns
+/// away for now (412, 420, 423) keeps them for later.
+#[tokio::test]
+async fn an_account_the_service_turns_away_keeps_its_marks() {
+    for (status, kept) in [(412, 1), (420, 1), (423, 1), (400, 0), (404, 0), (422, 0)] {
+        let f = fake().await;
+        f.connect(Service::Trakt, None);
+        Mock::given(method("POST"))
+            .and(path("/sync/history"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&f.server)
+            .await;
+        f.trackers
+            .mark_seen(&f.store, P, &[mark("tt1", "movie")])
+            .await;
+        assert_eq!(f.queued(Service::Trakt), kept, "{status}");
+    }
+}
+
+/// Disconnected (or signed out) while its history was on the way: none of it is written.
+#[tokio::test]
+async fn an_import_of_a_connection_that_ended_writes_nothing() {
+    let f = fake().await;
+    f.connect(Service::Trakt, None);
+    Mock::given(method("GET"))
+        .and(path("/sync/last_activities"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"all": "x"})))
+        .mount(&f.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sync/watched/movies"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(300))
+                .set_body_json(json!([{"last_watched_at": "2026-11-01T20:00:00.000Z",
+                    "movie": {"title": "Heat", "ids": {"imdb": "tt0113277"}}}])),
+        )
+        .mount(&f.server)
+        .await;
+    for at in ["/sync/watched/shows", "/sync/playback"] {
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&f.server)
+            .await;
+    }
+    let (imported, _) = futures::join!(
+        f.trackers.import(&f.store, P, Service::Trakt, true),
+        async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            f.store
+                .lock()
+                .unwrap()
+                .disconnect_tracker(P, "trakt")
+                .unwrap();
+        }
+    );
+    assert!(matches!(imported, Err(Error::Invalid(c)) if c == "tracker_not_connected"));
+    assert!(
+        f.store
+            .lock()
+            .unwrap()
+            .seen_marks_for(P, "tt0113277")
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// SIMKL's access token is renewed straight with SIMKL (no secret); its refresh token doesn't

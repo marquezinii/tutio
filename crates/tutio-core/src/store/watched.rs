@@ -55,16 +55,33 @@ impl Store {
 
     /// Set or clear several marks (an episode and the ones before it) as one change: all of
     /// them or none, so a failure can't leave some saved while the screen puts them all back.
-    pub fn set_seen_marks(&self, profile: i64, items: &[SeenMark], seen: bool) -> Result<()> {
+    /// Answers the marks that weren't here before: what the connected services are told
+    /// (R-TRK-3).
+    pub fn set_seen_marks(
+        &self,
+        profile: i64,
+        items: &[SeenMark],
+        seen: bool,
+    ) -> Result<Vec<SeenMark>> {
         self.atomically(|| {
+            let mut new = Vec::new();
             for item in items {
                 if seen {
+                    let here: bool = self.conn.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM watched
+                                        WHERE profile_id = ?1 AND item_id = ?2)",
+                        params![profile, item.item_id],
+                        |r| r.get(0),
+                    )?;
+                    if !here {
+                        new.push(item.clone());
+                    }
                     self.mark_seen(profile, item)?;
                 } else {
                     self.unmark_seen(profile, &item.item_id)?;
                 }
             }
-            Ok(())
+            Ok(new)
         })
     }
 
@@ -100,6 +117,24 @@ mod tests {
     use super::*;
     use crate::store::Progress;
     use crate::store::tests::{P, progress};
+
+    /// Marking a season tells the services only about the episodes it marked: they count every
+    /// one they are sent as another viewing (R-TRK-3).
+    #[test]
+    fn marking_seen_says_which_marks_are_new() {
+        let s = Store::open_in_memory().unwrap();
+        s.set_seen_marks(P, &[mark("tt1:1:1")], true).unwrap();
+        let new = s
+            .set_seen_marks(P, &[mark("tt1:1:1"), mark("tt1:1:2")], true)
+            .unwrap();
+        let new: Vec<&str> = new.iter().map(|m| m.item_id.as_str()).collect();
+        assert_eq!(new, ["tt1:1:2"]);
+        assert!(
+            s.set_seen_marks(P, &[mark("tt1:1:1")], false)
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     /// A mark for an episode of "tt1", dated when it is saved.
     fn mark(id: &str) -> SeenMark {

@@ -407,6 +407,7 @@ impl Web {
             .unwrap()
             .set_seen_marks(self.profile(), &items, seen)
             .map_err(err)
+            .map(|_| ())
     }
 
     // ---- settings -------------------------------------------------------------------------

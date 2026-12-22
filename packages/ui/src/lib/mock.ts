@@ -494,10 +494,9 @@ const handlers: Handlers = {
     const key = trackerKey(service);
     const polls = trackerPolls.get(key);
     if (polls === undefined) return "expired";
-    if (polls < 1) {
-      trackerPolls.set(key, polls + 1);
-      return "pending";
-    }
+    trackerPolls.set(key, polls + 1);
+    if (polls === 0) throw new Error("network_offline");
+    if (polls === 1) return "pending";
     trackerPolls.delete(key);
     trackers.set(key, { user: TRACKER_USERS[service] ?? null, needsReconnect: false, importedAt: Math.floor(Date.now() / 1000), leftOut: 0 });
     return "connected";

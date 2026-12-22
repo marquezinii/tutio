@@ -15,6 +15,8 @@
     shown = services.length > 0;
   });
   let connecting = $state<{ service: string; code: ConnectCode } | null>(null);
+  // The last question got no answer: asked again until the code runs out.
+  let retrying = $state(false);
   let busy = $state<string | null>(null);
   let message = $state<{ service: string; text: string; error?: boolean } | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -37,6 +39,7 @@
   function stop() {
     clearTimeout(timer);
     connecting = null;
+    retrying = false;
   }
 
   async function connect(service: string) {
@@ -54,7 +57,8 @@
     }
   }
 
-  /** Ask every `every` seconds whether the code was typed, until it runs out at `until`. */
+  /** Ask every `every` seconds whether the code was typed, until it runs out at `until`. No answer
+   * is not the end of it: on a phone the network can go while the browser is in front. */
   function poll(service: string, every: number, until: number) {
     timer = setTimeout(async () => {
       if (connecting?.service !== service) return;
@@ -65,6 +69,7 @@
       try {
         const state = await api.trackerPoll(service);
         if (connecting?.service !== service) return;
+        retrying = false;
         if (state === "pending") poll(service, every, until);
         else if (state === "slowDown") poll(service, every + 5, until);
         else if (state === "connected") {
@@ -72,8 +77,10 @@
           message = { service, text: t("services.done", { service: name(service) }) };
           await refresh();
         } else cancel(state === "denied" ? t("services.denied", { service: name(service) }) : t("services.expired"), true);
-      } catch (e) {
-        cancel(errorText(e), true);
+      } catch {
+        if (connecting?.service !== service) return;
+        retrying = true;
+        poll(service, every, until);
       }
     }, every * 1000);
   }
@@ -167,7 +174,9 @@
                 <button class="btn small" onclick={() => connecting && api.openLink(connecting.code.verificationUrl).catch(() => {})}>
                   <Icon name="external" size={16} />{t("services.openSite", { service: name(s.service) })}
                 </button>
-                <span class="muted small">{t("services.waiting")}</span>
+                <span class="muted small">
+                  {retrying ? t("services.retrying", { service: name(s.service) }) : t("services.waiting")}
+                </span>
               </div>
             </div>
           {/if}

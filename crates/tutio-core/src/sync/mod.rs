@@ -131,6 +131,19 @@ fn pending_key(user: &str) -> String {
 }
 
 impl Store {
+    /// Forget sent deletions older than the server keeps them (see the 20261216 migration).
+    /// Not the seen marks of a profile connected to Trakt or SIMKL: they keep the history for
+    /// good, and the next import would bring back what the person took off here.
+    fn drop_old_tombstones(&self) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM tombstones WHERE dirty = 0 AND deleted_at < ?1
+               AND NOT (kind = 'watched' AND EXISTS (SELECT 1 FROM tracker_accounts a
+                        WHERE a.profile_id = tombstones.profile_id))",
+            [now() - TOMBSTONE_DAYS * 86_400],
+        )?;
+        Ok(())
+    }
+
     /// Land one pull: every table, the cursors and the "joined" mark, in one transaction (it
     /// lands whole or not at all, and SQLite writes it in one go instead of once per row).
     pub fn apply_pull(
@@ -466,11 +479,7 @@ pub async fn sync_once(
     report.pushed = done.len();
     let st = store.lock().unwrap();
     st.mark_pushed(&done)?;
-    // Sent deletions older than the server keeps them (see the 20261216 migration).
-    st.conn.execute(
-        "DELETE FROM tombstones WHERE dirty = 0 AND deleted_at < ?1",
-        [now() - TOMBSTONE_DAYS * 86_400],
-    )?;
+    st.drop_old_tombstones()?;
     Ok(SyncOutcome {
         report,
         install: st.pending_addons(&session.user_id)?,
@@ -482,6 +491,40 @@ pub async fn sync_once(
 mod tests {
     use super::*;
     use crate::store::{Progress, SEEDED_PROFILE};
+
+    /// Trakt and SIMKL never forget: the mark a person took off here comes back with an import
+    /// unless its deletion is still known, however old (R-TRK-4).
+    #[test]
+    fn old_deletions_go_except_seen_marks_of_a_connected_profile() {
+        let s = Store::open_in_memory().unwrap();
+        let other = s.create_profile("Bia", "#000", None).unwrap().id;
+        s.connect_tracker(SEEDED_PROFILE, "trakt", "t", None, None, None)
+            .unwrap();
+        let old = now() - (TOMBSTONE_DAYS + 1) * 86_400;
+        for (profile, kind) in [
+            (SEEDED_PROFILE, "watched"),
+            (SEEDED_PROFILE, "library"),
+            (other, "watched"),
+        ] {
+            s.conn
+                .execute(
+                    "INSERT INTO tombstones (profile_id, kind, item_key, deleted_at, dirty)
+                     VALUES (?1, ?2, 'tt1', ?3, 0)",
+                    rusqlite::params![profile, kind, old],
+                )
+                .unwrap();
+        }
+        s.drop_old_tombstones().unwrap();
+        let left: Vec<(i64, String)> = s
+            .conn
+            .prepare("SELECT profile_id, kind FROM tombstones")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(left, [(SEEDED_PROFILE, "watched".to_owned())]);
+    }
 
     /// A position in an episode of "tt1", with a source that must never leave the device.
     pub(super) fn progress(video: &str, pos: f64, at: i64) -> Progress {

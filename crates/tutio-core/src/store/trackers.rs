@@ -8,6 +8,7 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{FINISHED_AT, Progress, SeenMark, Store, now};
 use crate::error::Result;
+use crate::trackers::SCROBBLE_AT;
 
 /// The most seen marks waiting for one service of one profile: past it the oldest go. A device
 /// offline for months must not grow the database without end.
@@ -17,6 +18,12 @@ pub const MAX_QUEUED_MARKS: i64 = 1000;
 /// R-SYNC-10): a long history stops coming in before the account fills, so what the household
 /// watches from then on still syncs.
 pub const IMPORT_HEADROOM: usize = 2000;
+
+/// How much later than the position saved here a service may date the stop that saved it (the
+/// clocks differ, and a stop can wait to be sent)...
+const SAME_STOP_AFTER: i64 = 600;
+/// ...and how much earlier: some date a viewing from its start.
+const SAME_STOP_BEFORE: i64 = 24 * 3600;
 
 /// What importing one seen mark or position did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,13 +231,29 @@ impl Store {
         meta_type: &str,
         watched_at: i64,
     ) -> Result<()> {
+        self.hold_tracker_mark(profile, service, item_id, meta_type, watched_at, 0)
+    }
+
+    /// [`Store::queue_tracker_mark`], left alone until `until` (Unix seconds): the player's own
+    /// stop is on its way to the service, and only counts if that gets lost.
+    pub fn hold_tracker_mark(
+        &self,
+        profile: i64,
+        service: &str,
+        item_id: &str,
+        meta_type: &str,
+        watched_at: i64,
+        until: i64,
+    ) -> Result<()> {
         self.atomically(|| {
             self.conn.execute(
-                "INSERT INTO tracker_queue (profile_id, service, item_id, meta_type, watched_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO tracker_queue
+                   (profile_id, service, item_id, meta_type, watched_at, next_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(profile_id, service, item_id) DO UPDATE SET
-                   watched_at = MIN(watched_at, excluded.watched_at)",
-                params![profile, service, item_id, meta_type, watched_at],
+                   watched_at = MIN(watched_at, excluded.watched_at),
+                   next_at = MAX(next_at, excluded.next_at)",
+                params![profile, service, item_id, meta_type, watched_at, until],
             )?;
             self.conn.execute(
                 "DELETE FROM tracker_queue WHERE profile_id = ?1 AND service = ?2
@@ -320,6 +343,9 @@ impl Store {
     /// this profile has no mark for the video yet, dated when it was watched there; an existing
     /// mark is left as it is (no new date, nothing sent to the sync server again). A mark
     /// removed here after it was watched there stays removed: unmarking is the newer choice.
+    /// Neither does a video stopped here near its end (the services count it from
+    /// [`SCROBBLE_AT`], this app from [`FINISHED_AT`]): its own stop coming back would take it
+    /// off "Continue watching".
     /// Without `room` nothing is written: the answer is `NoRoom` where a mark would have been
     /// added.
     pub fn import_seen_mark(&self, profile: i64, mark: &SeenMark, room: bool) -> Result<Imported> {
@@ -331,7 +357,23 @@ impl Store {
                 params![profile, mark.item_id, at],
                 |r| r.get(0),
             )?;
-            if removed_after {
+            let left_near_the_end: bool = self.conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM progress WHERE profile_id = ?1 AND video_id = ?2
+                   AND duration_secs > 0 AND position_secs >= duration_secs * ?3
+                   AND position_secs < duration_secs * ?4 AND ?5 BETWEEN updated_at - ?6
+                   AND updated_at + ?7)",
+                params![
+                    profile,
+                    mark.item_id,
+                    SCROBBLE_AT,
+                    FINISHED_AT,
+                    at,
+                    SAME_STOP_BEFORE,
+                    SAME_STOP_AFTER
+                ],
+                |r| r.get(0),
+            )?;
+            if removed_after || left_near_the_end {
                 return Ok(Imported::Skipped);
             }
             if !room {

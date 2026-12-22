@@ -791,6 +791,7 @@ export const en = {
   "services.codeIntro": "On another device or in your browser, open {url} and type this code:",
   "services.openSite": "Open {service}",
   "services.waiting": "Waiting for the code…",
+  "services.retrying": "No answer from {service}. Trying again…",
   "services.expired": "The code expired. Try again.",
   "services.denied": "{service} said no to the connection.",
   "services.done": "{service} connected. Your history there is coming in.",

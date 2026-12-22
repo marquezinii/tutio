@@ -55,6 +55,8 @@ pub struct AppState {
     pub pin_turn: Mutex<()>,
     /// Trakt and SIMKL (each `None` inside when the build has no client id for it).
     pub trackers: Arc<tutio_core::trackers::Trackers>,
+    /// Read-held while the player's news is on its way to them: closing waits on it for a moment.
+    pub tracker_sends: Arc<tokio::sync::RwLock<()>>,
     /// What the services were last told about the player (`tutio_core::trackers::Scrobbler`).
     pub scrobbler: Mutex<tutio_core::trackers::Scrobbler>,
     /// Connections waiting for the person to type their code: the code to poll with, for the
@@ -159,6 +161,7 @@ impl AppState {
             sources: Default::default(),
             pin_turn: Default::default(),
             trackers,
+            tracker_sends: Arc::default(),
             scrobbler: Default::default(),
             connecting: Default::default(),
             new_player,
@@ -505,6 +508,7 @@ impl AppState {
             sources: Default::default(),
             pin_turn: Default::default(),
             trackers: Arc::new(tutio_core::trackers::Trackers::new(None, None)),
+            tracker_sends: Arc::default(),
             scrobbler: Default::default(),
             connecting: Default::default(),
             new_player: Box::new(|_| anyhow::bail!("no player in tests")),

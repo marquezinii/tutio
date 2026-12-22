@@ -202,13 +202,24 @@ pub fn after_progress_save(
         return;
     };
     let (app, video_id, meta_type) = (app.clone(), video_id.to_owned(), meta_type.to_owned());
+    // Taken before the task starts, so a closing app sees it (see `sent`).
+    let on_its_way = state.tracker_sends.clone().try_read_owned();
     tauri::async_runtime::spawn(async move {
+        let _on_its_way = on_its_way;
         let state = app.state::<AppState>();
         state
             .trackers
             .scrobble(&state.store, profile, &video_id, &meta_type, fraction, what)
             .await;
     });
+}
+
+/// The app is closing: what the player just said has a moment to reach the services (a token
+/// being renewed too: Trakt's old one is already spent by then). A watched stop that doesn't
+/// make it waits in the queue for the next start.
+pub(crate) async fn sent(app: &AppHandle) {
+    let sends = app.state::<AppState>().tracker_sends.clone();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(8), sends.write()).await;
 }
 
 /// Videos marked seen by hand go to the services as watched, in the background.
