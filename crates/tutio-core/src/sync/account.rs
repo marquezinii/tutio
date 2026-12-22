@@ -62,6 +62,7 @@ impl Store {
             "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
              DELETE FROM list_items; DELETE FROM lists;
              DELETE FROM tombstones; DELETE FROM tracker_queue; DELETE FROM tracker_accounts;
+             DELETE FROM taste_marks; DELETE FROM taste_pool; DELETE FROM title_facts;
              DELETE FROM profiles;",
         )?;
         tx.execute(
@@ -150,6 +151,11 @@ impl Store {
                     params![tid, src],
                 )?;
             }
+            // What it said on the Discover page is only here: it goes along too.
+            self.conn.execute(
+                "UPDATE OR IGNORE taste_marks SET profile_id = ?1 WHERE profile_id = ?2",
+                params![tid, src],
+            )?;
             self.conn.execute(
                 "UPDATE OR IGNORE tombstones SET profile_id = ?1 WHERE profile_id = ?2",
                 params![tid, src],
