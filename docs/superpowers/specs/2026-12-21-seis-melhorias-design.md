@@ -48,6 +48,10 @@ salvo por versões antigas continua valendo. No navegador, só o que o CORS perm
 Entrega é o **estudo**: o que dá para fazer com dados reais, de onde vêm, licença, custo,
 privacidade, e uma proposta em fases com esboço de tela. Nada de código do produto nesta rodada.
 
+**Entregue:** [estudo](2026-12-21-xray-estudo.md). Recomenda "Elenco" no player, por filme e por
+episódio, com o TMDB, e não prometer "quem está em cena": não há dado aberto disso, as legendas dão
+pista fraca, e os termos do TMDB e a lei de dados barram reconhecer rostos.
+
 ## 5. Atualização no Windows
 
 **Hoje:** a primeira procura espera 45 s; com vídeo aberto o download não começa e só se olha de
