@@ -101,6 +101,9 @@ const INTRO_NAMES: &[&str] = &[
     "générique de début",
     "generique de debut",
 ];
+/// The names above that also go to the scene before the opening: in a file that names its
+/// opening otherwise ("OP"), that is what they are.
+const OPENING_OR_SCENE: &[&str] = &["intro", "introduction"];
 const RECAP_NAMES: &[&str] = &[
     "recap",
     "previously",
@@ -230,26 +233,40 @@ fn believable(kind: SkipKind, start: f64, end: f64, duration: f64) -> bool {
 }
 
 /// The parts the file's own chapters name. A chapter runs to the next one (the last to the end);
-/// one chapter alone says nothing; neighbours of one kind (the credits, then the preview) are
-/// one part.
+/// one chapter alone says nothing; the credits and the preview after them are one part. "Intro"
+/// next to an "OP" is the scene before it, and no part at all.
 pub fn from_chapters(chapters: &[Chapter], duration: f64) -> Vec<Segment> {
     if !duration.is_finite() || duration <= 0.0 || chapters.len() < 2 {
         return Vec::new();
     }
     let mut sorted: Vec<&Chapter> = chapters.iter().filter(|c| c.time.is_finite()).collect();
     sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let either = |c: &Chapter| {
+        let name = c.title.as_deref().map(normalize);
+        name.is_some_and(|n| OPENING_OR_SCENE.contains(&n.as_str()))
+    };
+    let kind_of = |c: &Chapter| c.title.as_deref().and_then(chapter_kind);
+    let names_its_opening = sorted
+        .iter()
+        .any(|c| kind_of(c).is_some_and(|(k, _)| k == SkipKind::Intro) && !either(c));
     let mut out: Vec<Segment> = Vec::new();
     for (i, c) in sorted.iter().enumerate() {
-        let Some((kind, preview)) = c.title.as_deref().and_then(chapter_kind) else {
+        let Some((kind, preview)) = kind_of(c) else {
             continue;
         };
-        if preview && c.time < duration / 2.0 {
+        if preview && c.time < duration / 2.0 || names_its_opening && either(c) {
             continue;
         }
         let start = c.time.max(0.0);
         let end = sorted.get(i + 1).map_or(duration, |n| n.time).min(duration);
         match out.last_mut() {
-            Some(last) if last.kind == kind && (start - last.end).abs() <= 1.0 => last.end = end,
+            Some(last)
+                if kind == SkipKind::Credits
+                    && last.kind == kind
+                    && (start - last.end).abs() <= 1.0 =>
+            {
+                last.end = end;
+            }
             _ => out.push(Segment { kind, start, end }),
         }
     }
@@ -761,6 +778,48 @@ mod tests {
         assert_eq!(
             from_chapters(&untitled, d),
             vec![seg(SkipKind::Recap, 10.0, 70.0)]
+        );
+    }
+
+    /// In a file that names its opening, "Intro" is the scene before it: part of the episode.
+    #[test]
+    fn the_scene_before_the_opening_is_never_skipped() {
+        let d = 1440.0;
+        for opening in ["OP", "Opening", "Opening Credits", "Abertura"] {
+            let chapters = [
+                ch("Intro", 0.0),
+                ch(opening, 95.0),
+                ch("Part A", 185.0),
+                ch("Ending", 1320.0),
+            ];
+            assert_eq!(
+                from_chapters(&chapters, d),
+                vec![
+                    seg(SkipKind::Intro, 95.0, 185.0),
+                    seg(SkipKind::Credits, 1320.0, 1440.0),
+                ],
+                "{opening}"
+            );
+        }
+        // Also with something between the two.
+        let apart = [
+            ch("Introduction", 0.0),
+            ch("Recap", 60.0),
+            ch("OP", 120.0),
+            ch("Part A", 210.0),
+        ];
+        assert_eq!(
+            from_chapters(&apart, d),
+            vec![
+                seg(SkipKind::Recap, 60.0, 120.0),
+                seg(SkipKind::Intro, 120.0, 210.0),
+            ]
+        );
+        // With no other name for it, "Intro" is the opening.
+        let alone = [ch("Story", 0.0), ch("Intro", 60.0), ch("Story", 150.0)];
+        assert_eq!(
+            from_chapters(&alone, d),
+            vec![seg(SkipKind::Intro, 60.0, 150.0)]
         );
     }
 
