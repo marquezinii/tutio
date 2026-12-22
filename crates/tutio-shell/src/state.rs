@@ -215,6 +215,7 @@ impl AppState {
         });
     }
 
+    /// The profile in use. Whoever holds this lock and the store's takes the store's first.
     pub fn profile(&self) -> i64 {
         *self.profile.lock().unwrap()
     }
@@ -228,9 +229,10 @@ impl AppState {
     /// After a sync the active profile may be gone: the first one takes its place
     /// (`Store::replace_missing_profile`). Returns true when it switched.
     pub fn ensure_active_profile(&self) -> bool {
+        // The store before the profile, as in the commands that hold both.
+        let store = self.store.lock().unwrap();
         let mut active = self.profile.lock().unwrap();
-        let replaced = self.store.lock().unwrap().replace_missing_profile(*active);
-        match replaced {
+        match store.replace_missing_profile(*active) {
             Ok(Some(first)) => {
                 *active = first;
                 true
@@ -521,6 +523,21 @@ mod tests {
     use super::AppState;
     use tutio_core::Store;
     use tutio_core::keys::{FAMILY_LOCK, MAIN_PROFILE};
+
+    /// The store first, then the profile in use, everywhere: a sync ending while the page lists
+    /// the profiles used to take them the other way round, and the app froze.
+    #[test]
+    fn the_profile_is_never_held_while_waiting_for_the_store() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let store = state.store.lock().unwrap();
+        std::thread::scope(|s| {
+            let sync = s.spawn(|| state.ensure_active_profile());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(state.profile.try_lock().is_ok());
+            drop(store);
+            assert!(!sync.join().unwrap());
+        });
+    }
 
     /// Stopping the engine forgets the torrent that was playing on it: the next play of the
     /// same hash runs on a new engine, and closing the old one's would delete it there.

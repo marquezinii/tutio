@@ -131,6 +131,9 @@ pub(crate) struct Desk {
     kind: Kind,
     dials: Vec<Dial>,
     direct: String,
+    /// Values changed since the filters were put in: mpv holds them only until it builds the
+    /// filters again.
+    adjusted: bool,
     /// The filters just put in are still listening.
     listening: bool,
     /// A file is open, and the output took its sound.
@@ -154,6 +157,7 @@ impl Default for Desk {
             kind: Kind::Untouched,
             dials: Vec::new(),
             direct: String::new(),
+            adjusted: false,
             listening: false,
             open: false,
             heard: false,
@@ -280,6 +284,15 @@ impl Desk {
         self.settle(true)
     }
 
+    /// mpv is building the filters again (a seek, another audio track), from the option as it was
+    /// last written: the values changed since go there too.
+    pub(crate) fn rebuilt(&mut self) -> Vec<Change> {
+        if !std::mem::take(&mut self.adjusted) {
+            return Vec::new();
+        }
+        vec![Change::Filters(self.filters())]
+    }
+
     /// The filters in place with their values, for when mpv refused to change one of them.
     pub(crate) fn filters(&self) -> String {
         chain(&self.kind, &self.dials)
@@ -321,6 +334,7 @@ impl Desk {
         let dials = dials(&self.kind, &self.sound, ceiling, !self.listening);
         if changed {
             self.dials = dials;
+            self.adjusted = false;
             out.push(Change::Filters(self.filters()));
             return out;
         }
@@ -334,6 +348,7 @@ impl Desk {
             }
         }
         moved.sort_by_key(|(louder, _)| *louder);
+        self.adjusted |= !moved.is_empty();
         self.dials = dials;
         out.extend(moved.into_iter().map(|(_, d)| Change::Dial(d)));
         out
@@ -549,6 +564,23 @@ mod tests {
     /// The entry of `track-list` for a file about to play.
     fn track(codec: &str, channels: u64, layout: &str) -> Value {
         json!({"type": "audio", "codec": codec, "demux-channel-count": channels, "demux-channels": layout})
+    }
+
+    #[test]
+    fn values_changed_since_go_in_again_when_mpv_builds_the_filters_again() {
+        let mut d = Desk::default();
+        d.set_sound(voices());
+        d.open(&track("aac", 2, "stereo"));
+        assert_eq!(d.rebuilt(), [], "as they were put in");
+        let night = Sound {
+            ceiling_db: -12.0,
+            ..voices()
+        };
+        assert!(matches!(d.set_sound(night)[..], [Change::Dial(_)]));
+        let again = d.rebuilt();
+        let af = filters(&again).expect("the filters with their values now");
+        assert!(af.contains("limit=0.251189"), "{af}");
+        assert_eq!(d.rebuilt(), [], "once is enough");
     }
 
     fn filters(changes: &[Change]) -> Option<&str> {

@@ -29,6 +29,7 @@ const EVENT_NONE: c_int = 0;
 const EVENT_SHUTDOWN: c_int = 1;
 const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
+const EVENT_SEEK: c_int = 20;
 const EVENT_PLAYBACK_RESTART: c_int = 21;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
 const EVENT_HOOK: c_int = 25;
@@ -175,6 +176,11 @@ pub fn hook_id(event: &Event) -> Option<u64> {
     }
     // SAFETY: for HOOK, `data` points to an mpv_event_hook.
     Some(unsafe { &*(event.data as *const EventHook) }.id)
+}
+
+/// Whether playback is jumping somewhere else, before any sound from there.
+pub fn is_seek(event: &Event) -> bool {
+    event.event_id == EVENT_SEEK
 }
 
 /// Translate a raw mpv event into a [`PlayerEvent`]. Uninteresting events map to `None`.

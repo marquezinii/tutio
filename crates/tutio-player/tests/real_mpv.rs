@@ -295,6 +295,75 @@ fn dolby_goes_out_undecoded_only_while_nothing_touches_the_sound() {
     let _ = std::fs::remove_file(file);
 }
 
+/// The same silence in a Matroska file, which says "six channels" and not which ones, as the
+/// episodes of a series come.
+fn episode(name: &str) -> PathBuf {
+    /// One EBML element: its id, its size in eight bytes, its content.
+    fn element(id: u32, content: &[u8]) -> Vec<u8> {
+        let mut out: Vec<u8> = id
+            .to_be_bytes()
+            .into_iter()
+            .skip_while(|b| *b == 0)
+            .collect();
+        out.extend(((1u64 << 56) | content.len() as u64).to_be_bytes());
+        out.extend(content);
+        out
+    }
+    let frame = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/silence.ac3")).unwrap();
+    let head = [
+        element(0x4282, b"matroska"),
+        element(0x4287, &[4]),
+        element(0x4285, &[2]),
+    ];
+    let audio = [element(0xB5, &48000f32.to_be_bytes()), element(0x9F, &[6])];
+    let track = [
+        element(0xD7, &[1]),
+        element(0x73C5, &[1]),
+        element(0x83, &[2]),
+        element(0x86, b"A_AC3"),
+        element(0xE1, &audio.concat()),
+    ];
+    // A frame is 32 ms; 20 s of them.
+    let blocks: Vec<u8> = (0..625u16)
+        .flat_map(|i| {
+            let [hi, lo] = (i * 32).to_be_bytes();
+            element(0xA3, &[&[0x81, hi, lo, 0x80], frame.as_slice()].concat())
+        })
+        .collect();
+    let segment = [
+        element(
+            0x1549_A966,
+            &element(0x2A_D7B1, &1_000_000u32.to_be_bytes()),
+        ),
+        element(0x1654_AE6B, &element(0xAE, &track.concat())),
+        element(0x1F43_B675, &[element(0xE7, &[0]), blocks].concat()),
+    ];
+    let file = [
+        element(0x1A45_DFA3, &head.concat()),
+        element(0x1853_8067, &segment.concat()),
+    ];
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.mkv"));
+    std::fs::write(&path, file.concat()).unwrap();
+    path
+}
+
+/// The second episode decodes to the same 5.1 as the first, so mpv has nothing new to say of it:
+/// its voices still have to be found and lifted.
+#[test]
+fn every_surround_episode_has_its_voices_apart() {
+    let Some((p, rx)) = player() else { return };
+    p.set_property("ao-null-channel-layouts", "stereo").unwrap();
+    for name in ["episode-1", "episode-2", "episode-3"] {
+        let file = episode(name);
+        p.load(file.to_str().unwrap(), None).unwrap();
+        wait_for(&rx, 10, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
+        wait_for_position(&rx, 1.0);
+        let af = p.get_property("af").unwrap().unwrap_or_default();
+        assert!(af.contains("volume@voice"), "{name}: {af}");
+        let _ = std::fs::remove_file(file);
+    }
+}
+
 /// Speakers that take no Dolby: the film must go on, decoded. mpv alone would stand still at its
 /// first frame. Needs a sound card (it hears only silence) that refuses the stream, as the ones
 /// built into a PC do: `cargo test -p tutio-player --test real_mpv -- --ignored`.

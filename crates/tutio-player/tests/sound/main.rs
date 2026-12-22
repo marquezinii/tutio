@@ -83,6 +83,18 @@ impl Studio {
     }
 
     fn with(speakers: &str, options: PlayerOptions) -> Self {
+        let studio = Self::fresh(speakers, options);
+        // The first surround film tells the player how many speakers there are.
+        let silence = Sound {
+            rate: 48000,
+            channels: vec![vec![0.0; 24000]; 6],
+        };
+        studio.record(&Clip::new(&silence, false).0);
+        studio
+    }
+
+    /// A player that knows nothing of the speakers yet.
+    fn fresh(speakers: &str, options: PlayerOptions) -> Self {
         let dll = PathBuf::from(REPO).join("apps/desktop/src-tauri/lib/libmpv-2.dll");
         assert!(
             dll.exists(),
@@ -114,12 +126,6 @@ impl Studio {
                 .set_property(k, v)
                 .unwrap_or_else(|e| panic!("{k}={v}: {e}"));
         }
-        // The first surround film tells the player how many speakers there are.
-        let silence = Sound {
-            rate: 48000,
-            channels: vec![vec![0.0; 24000]; 6],
-        };
-        studio.record(&Clip::new(&silence, false).0);
         studio
     }
 
@@ -752,6 +758,73 @@ fn changes_during_playback_leave_no_gap() {
         );
         assert!(past < 1.5, "{name}: a jump of {past:.1} dB");
     }
+}
+
+/// mpv builds the filters again from the option on every seek and forgets the values it was given
+/// since: a mode picked mid-film, or a volume moved past 100 %, must still be there after one.
+#[test]
+fn a_mode_picked_mid_film_is_still_there_after_a_seek() {
+    let tone: Vec<f32> = (0..48000 * 20)
+        .map(|i| (0.9 * (2.0 * PI * 500.0 * f64::from(i) / 48000.0).sin()) as f32)
+        .collect();
+    let file = |channels: usize| {
+        let sound = Sound {
+            rate: 48000,
+            channels: vec![tone.clone(); channels],
+        };
+        Clip::new(&sound, false)
+    };
+    let tail = |out: &Sound| out.between(out.seconds() - 4.0, out.seconds()).loudness();
+    for channels in [2, 6] {
+        let file = file(channels);
+        let studio = Studio::new("stereo");
+        studio.player.set_sound(mode("night"));
+        let night = tail(&studio.record(&file.0));
+        for from in ["voices", "original"] {
+            studio.player.set_sound(mode(from));
+            // Paused, so the seek comes after the change and most of the film after the seek.
+            studio.player.set_property("pause", "yes").unwrap();
+            studio.player.load(file.0.to_str().unwrap(), None).unwrap();
+            studio.wait("start", |e| *e == PlayerEvent::PlaybackRestart);
+            std::thread::sleep(Duration::from_millis(400));
+            studio.player.set_sound(mode("night"));
+            std::thread::sleep(Duration::from_millis(400));
+            studio.player.command(&["seek", "10", "absolute"]).unwrap();
+            studio.wait("restart", |e| *e == PlayerEvent::PlaybackRestart);
+            studio.player.set_property("pause", "no").unwrap();
+            let after = tail(&studio.end());
+            assert!(
+                (after - night).abs() < 0.5,
+                "{channels} channels, from {from}: {after:.1} LUFS after the seek, not {night:.1}"
+            );
+        }
+    }
+}
+
+/// A stereo episode or trailer first, then the film in 5.1, the output open all along: mpv says
+/// nothing new about it, and the film still has to be folded without distorting.
+#[test]
+fn a_surround_film_after_a_stereo_one_does_not_distort() {
+    // At four times real time: the player finds out while the film goes on, as it does in the app.
+    let film = |layout: &str| {
+        format!(
+            "av://lavfi:sine=frequency=500:sample_rate=48000:duration=8,volume=17dB,pan={layout},arealtime=speed=4"
+        )
+    };
+    let stereo = film("stereo|c0=c0|c1=c0");
+    let surround = film("5.1|FL=c0|FR=c0|FC=c0|LFE=c0|BL=c0|BR=c0");
+    let studio = Studio::fresh("stereo", PlayerOptions::default());
+    studio.player.set_property("gapless-audio", "weak").unwrap();
+    studio.play(Path::new(&stereo));
+    studio.wait("end", |e| {
+        matches!(e, PlayerEvent::Property { name, value } if name == "eof-reached" && *value == true)
+    });
+    studio.play(Path::new(&surround));
+    studio.wait("the film", |e| *e == PlayerEvent::PlaybackRestart);
+    let out = studio.end();
+    // The film's own part, past the moment it takes to find out.
+    let film = out.between(out.seconds() - 3.0, out.seconds());
+    assert_eq!(film.over(), 0, "peak {:.1} dBTP", film.true_peak());
 }
 
 /// The reference the other two players are held to: tones in, levels out, in every mode.

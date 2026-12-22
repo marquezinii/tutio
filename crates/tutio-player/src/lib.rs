@@ -166,6 +166,17 @@ impl Inner {
         json("audio-out-params").is_none().then_some(stream)
     }
 
+    /// The sound as decoded and as the output took it, asked for: mpv reports them only when they
+    /// change, and a film whose sound is like the last one's changes nothing.
+    fn sound_now(&self) {
+        for name in ["audio-params", "audio-out-params"] {
+            let now = self.get_property(name).ok().flatten();
+            if let Some(now) = now.and_then(|json| serde_json::from_str(&json).ok()) {
+                self.desk(|d| d.hear(name, &now));
+            }
+        }
+    }
+
     /// Asks the desk something and carries out what it answers. A filter mpv refuses is logged:
     /// the film goes on with the sound it had.
     fn desk(&self, ask: impl FnOnce(&mut Desk) -> Vec<Change>) {
@@ -319,7 +330,7 @@ impl Player {
         let events = Arc::clone(&inner);
         thread::Builder::new()
             .name("tutio-mpv-events".into())
-            .spawn(move || event_loop(events, on_event))
+            .spawn(move || event_loop(events, !options.plain_sound, on_event))
             .expect("spawning the mpv event thread");
 
         Ok(Self {
@@ -389,7 +400,8 @@ impl Player {
 /// How often to look whether the output took an undecoded stream, until it opens.
 const LOOK: Duration = Duration::from_millis(150);
 
-fn event_loop(inner: Arc<Inner>, mut on_event: impl FnMut(PlayerEvent)) {
+/// `shapes`: whether the sound is this player's to look after (`PlayerOptions::plain_sound`).
+fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEvent)) {
     // Positions arrive once per frame; the UI gets a few a second (see `pace`).
     let mut pacer = pace::Pacer::default();
     // While an undecoded stream may be on its way to the output: when to look whether it was
@@ -424,7 +436,13 @@ fn event_loop(inner: Arc<Inner>, mut on_event: impl FnMut(PlayerEvent)) {
             // SAFETY: valid handle and the id mpv just gave.
             unsafe { (inner.api.hook_continue)(inner.handle.0, id) };
         }
+        if ffi::is_seek(event) {
+            inner.desk(Desk::rebuilt);
+        }
         let mut decoded = ffi::decode_event(&inner.api, event);
+        if shapes && decoded == Some(PlayerEvent::PlaybackRestart) {
+            inner.sound_now();
+        }
         if matches!(decoded, Some(PlayerEvent::EndFile { .. })) {
             inner.desk(Desk::close);
         }
@@ -432,6 +450,9 @@ fn event_loop(inner: Arc<Inner>, mut on_event: impl FnMut(PlayerEvent)) {
         let now = Instant::now();
         if let Some(PlayerEvent::Property { name, value }) = &decoded {
             inner.desk(|d| d.hear(name, value));
+            if name == "aid" {
+                inner.desk(Desk::rebuilt);
+            }
             if OBSERVED_SOUND.iter().any(|(n, _)| n == name) {
                 decoded = None;
             }
