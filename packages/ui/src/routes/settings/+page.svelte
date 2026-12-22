@@ -417,12 +417,14 @@
             <b>{p.name}</b>
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
-          {#if p.id !== session.active}
-            <button class="btn small" onclick={() => switchProfile(p.id).then((done) => done && loadAccess(), () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
-          {/if}
-          {#if mayEdit(p.id)}
-            <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
-          {/if}
+          <div class="p-actions">
+            {#if p.id !== session.active}
+              <button class="btn small" onclick={() => switchProfile(p.id).then((done) => done && loadAccess(), () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
+            {/if}
+            {#if mayEdit(p.id)}
+              <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
+            {/if}
+          </div>
         </li>
       {/each}
     </ul>
@@ -1138,6 +1140,10 @@
     display: flex;
     flex-direction: column;
   }
+  .p-actions {
+    display: flex;
+    gap: 14px;
+  }
   .p-name b {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1338,6 +1344,19 @@
     }
     .row.top {
       flex-wrap: wrap;
+    }
+    /* The buttons go under the name when there isn't room for both. */
+    .profiles li {
+      flex-wrap: wrap;
+      row-gap: 8px;
+    }
+    .p-name {
+      flex-basis: 96px;
+    }
+    .p-actions {
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-left: auto;
     }
     .row .btn:not(.small) {
       height: auto;
