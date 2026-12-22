@@ -22,14 +22,17 @@ pub(crate) fn pick_file(files: &[(String, u64)], hint: &FileHint) -> Option<usiz
     {
         return Some(i);
     }
-    if let Some((season, episode)) = hint.episode
-        && let Some(i) = largest(files, |n| {
-            is_video(n) && names_episode(&base(n), season, episode)
-        })
-    {
-        return Some(i);
-    }
-    pick_video_file(files)
+    let called = |names: &dyn Fn(&str) -> bool| largest(files, |n| is_video(n) && names(&base(n)));
+    let episode = hint.episode.and_then(|(season, e)| {
+        let found = called(&|n| names_episode(n, season, e));
+        if season.is_some() {
+            return found;
+        }
+        found
+            .or_else(|| called(&|n| numbers_episode(n, e, true)))
+            .or_else(|| called(&|n| numbers_episode(n, e, false)))
+    });
+    episode.or_else(|| pick_video_file(files))
 }
 
 pub(crate) fn is_video(name: &str) -> bool {
@@ -40,8 +43,8 @@ pub(crate) fn is_video(name: &str) -> bool {
 }
 
 /// Whether a (lowercase) file name carries this episode: `s01e02`, `s1.e2`, `1x02`, and files
-/// holding several episodes (`s01e02e03`, `s01e02-e03`, `s01e02-03`).
-fn names_episode(name: &str, season: u32, episode: u32) -> bool {
+/// holding several episodes (`s01e02e03`, `s01e02-e03`, `s01e02-03`). Of any season without one.
+fn names_episode(name: &str, season: Option<u32>, episode: u32) -> bool {
     let b = name.as_bytes();
     let starts_word = |i: usize| i == 0 || !b[i - 1].is_ascii_alphanumeric();
     (0..b.len()).any(|i| {
@@ -49,6 +52,59 @@ fn names_episode(name: &str, season: u32, episode: u32) -> bool {
             && (season_and_episodes_at(name, i, season, episode)
                 || season_x_episode_at(name, i, season, episode))
     })
+}
+
+/// Whether a (lowercase) file name carries this number without a season, the way anime is
+/// released: `ep02`, `episode 2`, ` - 02`, ` - 02v2` (`said`), or else the number standing alone,
+/// which may also be part of the show's name.
+fn numbers_episode(name: &str, episode: u32, said: bool) -> bool {
+    let b = name.as_bytes();
+    (0..b.len()).any(|i| {
+        if !b[i].is_ascii_digit() || i > 0 && b[i - 1].is_ascii_digit() {
+            return false;
+        }
+        let Some((number, mut end)) = number_at(name, i) else {
+            return false;
+        };
+        // A second version of the file: `02v2`.
+        if name[end..].starts_with('v')
+            && let Some((_, v_end)) = number_at(name, end + 1)
+        {
+            end = v_end;
+        }
+        if number != episode || !ends_word(b, end) || !is_whole(name, i, end) {
+            return false;
+        }
+        let before = &name[..i];
+        if !said {
+            return i == 0 || !b[i - 1].is_ascii_alphanumeric();
+        }
+        let word = |s: &str| {
+            let start = s
+                .trim_end_matches(|c: char| c.is_ascii_alphanumeric())
+                .len();
+            s[start..].to_owned()
+        };
+        before.ends_with("- ")
+            || before.ends_with("-_")
+            || word(before) == "e"
+            || matches!(
+                word(before.trim_end_matches([' ', '.', '_'])).as_str(),
+                "ep" | "episode"
+            )
+    })
+}
+
+/// Not half of `5.1` (the sound) or `12.5` (an extra), nor the 10 of `10-bit`.
+fn is_whole(name: &str, start: usize, end: usize) -> bool {
+    let b = name.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    let has_tenths = b.get(end) == Some(&b'.') && digit(end + 1) && ends_word(b, end + 2);
+    let is_tenths = end - start == 1 && start >= 2 && b[start - 1] == b'.' && digit(start - 2);
+    let bits = name[end..]
+        .trim_start_matches([' ', '-'])
+        .starts_with("bit");
+    !has_tenths && !is_tenths && !bits
 }
 
 /// A run of 1 to 4 digits starting at `from`: its value and where it ends.
@@ -69,7 +125,7 @@ fn ends_word(b: &[u8], i: usize) -> bool {
 
 /// `sNNeNN` at `at`, with an optional separator before the e, naming `episode` there or among
 /// the episodes that follow in the same file.
-fn season_and_episodes_at(name: &str, at: usize, season: u32, episode: u32) -> bool {
+fn season_and_episodes_at(name: &str, at: usize, season: Option<u32>, episode: u32) -> bool {
     let b = name.as_bytes();
     if b[at] != b's' {
         return false;
@@ -80,7 +136,7 @@ fn season_and_episodes_at(name: &str, at: usize, season: u32, episode: u32) -> b
     if e_at < b.len() && matches!(b[e_at], b'.' | b' ' | b'_' | b'-') {
         e_at += 1;
     }
-    if s != season || e_at >= b.len() || b[e_at] != b'e' {
+    if season.is_some_and(|wanted| wanted != s) || e_at >= b.len() || b[e_at] != b'e' {
         return false;
     }
     let mut from = e_at + 1;
@@ -106,13 +162,13 @@ fn season_and_episodes_at(name: &str, at: usize, season: u32, episode: u32) -> b
     false
 }
 
-/// `NxNN` at `at`.
-fn season_x_episode_at(name: &str, at: usize, season: u32, episode: u32) -> bool {
+/// `NxNN` at `at`; of any season, but not a picture's size (`1920x1080`).
+fn season_x_episode_at(name: &str, at: usize, season: Option<u32>, episode: u32) -> bool {
     let b = name.as_bytes();
     let Some((s, x_at)) = number_at(name, at) else {
         return false;
     };
-    s == season
+    season.map_or(s < 100, |wanted| wanted == s)
         && x_at < b.len()
         && b[x_at] == b'x'
         && number_at(name, x_at + 1).is_some_and(|(e, end)| e == episode && ends_word(b, end))
@@ -147,7 +203,7 @@ mod tests {
         ];
         let ep = |s, e| FileHint {
             name: None,
-            episode: Some((s, e)),
+            episode: Some((Some(s), e)),
         };
         assert_eq!(pick_file(&pack, &ep(1, 2)), Some(1));
         assert_eq!(pick_file(&pack, &ep(1, 1)), Some(0));
@@ -156,24 +212,24 @@ mod tests {
         assert_eq!(pick_file(&pack, &ep(2, 1)), Some(2));
         let named = FileHint {
             name: Some("show.s01e02.1080p.MKV".into()),
-            episode: Some((1, 1)),
+            episode: Some((Some(1), 1)),
         };
         assert_eq!(pick_file(&pack, &named), Some(1));
-        assert!(names_episode("show - 1x02 - title.mkv", 1, 2));
-        assert!(names_episode("show.s1.e2.mkv", 1, 2));
-        assert!(!names_episode("show.s01e021.mkv", 1, 2));
-        assert!(!names_episode("show.s01e12.mkv", 1, 2));
-        assert!(!names_episode("1080x720.mkv", 1080, 72));
-        assert!(!names_episode("seasons01e02.mkv", 1, 2));
+        assert!(names_episode("show - 1x02 - title.mkv", Some(1), 2));
+        assert!(names_episode("show.s1.e2.mkv", Some(1), 2));
+        assert!(!names_episode("show.s01e021.mkv", Some(1), 2));
+        assert!(!names_episode("show.s01e12.mkv", Some(1), 2));
+        assert!(!names_episode("1080x720.mkv", Some(1080), 72));
+        assert!(!names_episode("seasons01e02.mkv", Some(1), 2));
         // One file, two episodes: either one finds it.
-        assert!(names_episode("show.s01e02e03.mkv", 1, 2));
-        assert!(names_episode("show.s01e02e03.mkv", 1, 3));
-        assert!(names_episode("show.s01e02-e03.mkv", 1, 3));
-        assert!(names_episode("show.s01e02-03.1080p.mkv", 1, 3));
-        assert!(!names_episode("show.s01e02e03.mkv", 1, 4));
+        assert!(names_episode("show.s01e02e03.mkv", Some(1), 2));
+        assert!(names_episode("show.s01e02e03.mkv", Some(1), 3));
+        assert!(names_episode("show.s01e02-e03.mkv", Some(1), 3));
+        assert!(names_episode("show.s01e02-03.1080p.mkv", Some(1), 3));
+        assert!(!names_episode("show.s01e02e03.mkv", Some(1), 4));
         // A quality after a dash is not an episode.
-        assert!(names_episode("show.s01e02-1080p.mkv", 1, 2));
-        assert!(!names_episode("show.s01e02-1080p.mkv", 1, 1080));
+        assert!(names_episode("show.s01e02-1080p.mkv", Some(1), 2));
+        assert!(!names_episode("show.s01e02-1080p.mkv", Some(1), 1080));
     }
 
     #[test]
@@ -194,7 +250,7 @@ mod tests {
             "show 2x05 1x02.mkv",
             "s02.1x02.mkv",
         ] {
-            assert!(names_episode(name, 1, 2), "{name}");
+            assert!(names_episode(name, Some(1), 2), "{name}");
         }
         for name in [
             "",
@@ -215,20 +271,20 @@ mod tests {
             "show.1x02a.mkv",
             "show.1x.mkv",
         ] {
-            assert!(!names_episode(name, 1, 2), "{name}");
+            assert!(!names_episode(name, Some(1), 2), "{name}");
         }
         // Any episode of a longer run, and specials (season 0).
-        assert!(names_episode("show.s01e02e03e04.mkv", 1, 4));
-        assert!(names_episode("show.s01e02-e03-e04.mkv", 1, 4));
-        assert!(names_episode("show.s01e02-03-04.mkv", 1, 4));
-        assert!(names_episode("show.s00e01.mkv", 0, 1));
+        assert!(names_episode("show.s01e02e03e04.mkv", Some(1), 4));
+        assert!(names_episode("show.s01e02-e03-e04.mkv", Some(1), 4));
+        assert!(names_episode("show.s01e02-03-04.mkv", Some(1), 4));
+        assert!(names_episode("show.s00e01.mkv", Some(0), 1));
     }
 
     #[test]
     fn the_episode_is_the_largest_video_naming_it_in_its_own_name() {
         let ep = FileHint {
             name: None,
-            episode: Some((1, 2)),
+            episode: Some((Some(1), 2)),
         };
         let files = |list: &[(&str, u64)]| -> Vec<(String, u64)> {
             list.iter().map(|(n, len)| (n.to_string(), *len)).collect()
@@ -247,7 +303,7 @@ mod tests {
         // A name the torrent doesn't have falls back to the episode; a path names its file.
         let named = |name: &str| FileHint {
             name: Some(name.into()),
-            episode: Some((1, 2)),
+            episode: Some((Some(1), 2)),
         };
         assert_eq!(pick_file(&pack, &named("other.mkv")), Some(2));
         assert_eq!(pick_file(&pack, &named("x/show.s01e01.mkv")), Some(0));
@@ -260,6 +316,79 @@ mod tests {
             Some(1)
         );
         assert_eq!(pick_file(&[], &ep), None);
+    }
+
+    /// Anime is numbered without seasons, and its releases write the number in their own ways.
+    /// The largest file is always another episode here.
+    #[test]
+    fn an_episode_without_a_season_is_found_by_its_number() {
+        let pick = |names: &[&str], episode: u32| {
+            let files: Vec<(String, u64)> = names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (format!("Pack 1-28/{n}"), 100 + i as u64))
+                .collect();
+            let hint = FileHint {
+                name: None,
+                episode: Some((None, episode)),
+            };
+            pick_file(&files, &hint).map(|i| names[i].to_owned())
+        };
+        for pack in [
+            [
+                "[SubsPlease] Sousou no Frieren - 02 (1080p) [A1B2C3D4].mkv",
+                "[SubsPlease] Sousou no Frieren - 12 (1080p) [0212AAAA].mkv",
+                "[SubsPlease] Sousou no Frieren - 28v2 (1080p) [12345678].mkv",
+            ],
+            [
+                "Show.S01E02.1080p.x264.mkv",
+                "Show.S01E12.1080p.x264.mkv",
+                "Show.S01E28.1080p.x264.mkv",
+            ],
+            ["Show EP02.mkv", "Show EP12.mkv", "Show EP28.mkv"],
+            [
+                "Show Episode 2 [10bit].mkv",
+                "Show Episode 12 [10bit].mkv",
+                "Show Episode 28 [10bit].mkv",
+            ],
+            ["show 1x02.mkv", "show 1x12.mkv", "show 1x28.mkv"],
+            [
+                "[Group]_Show_02_[1080p].mkv",
+                "[Group]_Show_12_[1080p].mkv",
+                "[Group]_Show_28_[1080p].mkv",
+            ],
+            ["02.mkv", "12.mkv", "28.mkv"],
+        ] {
+            assert_eq!(pick(&pack, 2).as_deref(), Some(pack[0]));
+            assert_eq!(pick(&pack, 12).as_deref(), Some(pack[1]));
+            assert_eq!(pick(&pack, 28).as_deref(), Some(pack[2]));
+            // Not in the pack: the largest video, as before.
+            assert_eq!(pick(&pack, 7).as_deref(), Some(pack[2]));
+        }
+        // The number in the show's own name, or in the video's codec, is no episode.
+        let named = [
+            "Mob Psycho 100 - 05.mkv",
+            "Mob Psycho 100 - 06.mkv",
+            "Mob Psycho 100 - 100.x264.mkv",
+            "Mob Psycho 100 - 07.x264.mkv",
+        ];
+        assert_eq!(pick(&named, 5).as_deref(), Some(named[0]));
+        assert_eq!(pick(&named, 100).as_deref(), Some(named[2]));
+        assert_eq!(
+            pick(&["a - 264.x264.mkv", "a - 1.x264.mkv"], 264).as_deref(),
+            Some("a - 264.x264.mkv")
+        );
+    }
+
+    #[test]
+    fn numbers_that_are_no_episode() {
+        let lone = |name: &str, e| numbers_episode(name, e, false);
+        assert!(lone("show 05 aac 5.1.mkv", 5));
+        assert!(!lone("show 07 aac 5.1.mkv", 5) && !lone("show 07 aac 5.1.mkv", 1));
+        assert!(!lone("show 05 [10-bit].mkv", 10) && lone("show 10 [10-bit].mkv", 10));
+        assert!(!numbers_episode("show - 12.5.mkv", 12, true));
+        assert!(lone("show.12.1080p.mkv", 12) && !lone("show.12.1080p.mkv", 1080));
+        assert!(!names_episode("one piece [1920x1080].mkv", None, 1080));
     }
 
     #[test]

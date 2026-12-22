@@ -333,6 +333,24 @@ pub fn episode_of(id: &str) -> Option<(u32, u32)> {
     (season <= 100).then_some((season, episode))
 }
 
+/// Which file of a pack an episode is, by its id: the season, when the id has one, and the
+/// episode. `kitsu:1376:12` is episode 12 of the show 1376: read as a season, no file would be
+/// it and the largest one would play.
+pub fn episode_in_pack(id: &str) -> Option<(Option<u32>, u32)> {
+    let parts: Vec<&str> = id.split(':').collect();
+    let [.., season, episode] = parts.as_slice() else {
+        return None;
+    };
+    let episode = episode.parse().ok()?;
+    match parts.len() {
+        // `tmdb:1399:1:2`: the show, then the season.
+        4.. => Some((Some(season.parse().ok()?), episode)),
+        3 if parts[0].starts_with("tt") => Some((Some(season.parse().ok()?), episode)),
+        3 => Some((None, episode)),
+        _ => None,
+    }
+}
+
 /// One addon's streams, with its place in the person's addon order.
 #[derive(Debug, Clone)]
 pub struct Found {
@@ -1420,6 +1438,18 @@ mod tests {
             let got: Vec<_> = spread(pool).into_iter().map(|c| c.stream.url).collect();
             assert_eq!(got, expected);
         }
+    }
+
+    #[test]
+    fn a_packs_file_is_found_by_season_only_when_the_id_has_one() {
+        assert_eq!(episode_in_pack("tt0944947:1:2"), Some((Some(1), 2)));
+        assert_eq!(episode_in_pack("tmdb:1399:1:10"), Some((Some(1), 10)));
+        assert_eq!(episode_in_pack("kitsu:1376:12"), Some((None, 12)));
+        assert_eq!(episode_in_pack("mal:20:5"), Some((None, 5)));
+        assert_eq!(episode_in_pack("tt0111161"), None);
+        assert_eq!(episode_in_pack("kitsu:12"), None, "a film");
+        assert_eq!(episode_in_pack("tt1:x:5"), None);
+        assert_eq!(episode_in_pack("kitsu:1376:x"), None);
     }
 
     #[test]

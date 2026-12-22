@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+use tutio_core::autopick::episode_in_pack;
 use tutio_core::types::{Stream, StreamSource};
 use tutio_stream::{FileHint, TorrentSource};
 
@@ -122,7 +123,7 @@ pub async fn play(
     // new one is ready, so the next episode of the same pack carries on with the same torrent.
     let hint = FileHint {
         name: stream.behavior_hints.filename.clone(),
-        episode: request.video_id.as_deref().and_then(season_episode),
+        episode: request.video_id.as_deref().and_then(episode_in_pack),
     };
 
     let (url, info_hash, file_name) = match stream.source() {
@@ -317,18 +318,9 @@ pub fn torrent_stats(state: Shared<'_>) -> Option<serde_json::Value> {
     state.running_engine()?.stats(&hash)
 }
 
-/// Season and episode from a Stremio video id (`tt0944947:1:2`).
-fn season_episode(video_id: &str) -> Option<(u32, u32)> {
-    let mut parts = video_id.rsplitn(3, ':');
-    let episode = parts.next()?.parse().ok()?;
-    let season = parts.next()?.parse().ok()?;
-    parts.next()?;
-    Some((season, episode))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{header_fields, season_episode};
+    use super::header_fields;
 
     #[test]
     fn header_list_for_mpv_escapes_commas() {
@@ -341,13 +333,5 @@ mod tests {
             r"Authorization: Bearer k,Referer: https://a.b/?x=1\,2"
         );
         assert_eq!(header_fields(&[]), "");
-    }
-
-    #[test]
-    fn reads_season_and_episode_from_the_video_id() {
-        assert_eq!(season_episode("tt0944947:1:2"), Some((1, 2)));
-        assert_eq!(season_episode("kitsu:1376:12"), Some((1376, 12)));
-        assert_eq!(season_episode("tt0111161"), None);
-        assert_eq!(season_episode("kitsu:12"), None);
     }
 }

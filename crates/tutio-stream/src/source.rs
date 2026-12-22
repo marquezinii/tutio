@@ -97,8 +97,8 @@ fn magnet_param<'a>(magnet: &'a str, key: &str) -> Option<&'a str> {
 pub struct FileHint {
     /// `behaviorHints.filename` from the add-on.
     pub name: Option<String>,
-    /// Season and episode being played.
-    pub episode: Option<(u32, u32)>,
+    /// Season and episode being played; no season for shows numbered without them (anime).
+    pub episode: Option<(Option<u32>, u32)>,
 }
 
 fn encode_query_value(s: &str) -> String {
