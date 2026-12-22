@@ -191,6 +191,36 @@ fn a_title_from_several_addons_is_one_top_result() {
     );
 }
 
+/// Two films can share a name and a year: the one that stands out is the one shown, not the
+/// other one that happens to come first, in its own row or in another add-on's.
+#[test]
+fn the_top_result_is_never_its_namesake() {
+    let film = |id: &str| title("movie", id, "Pinocchio", "2022");
+    let k = known(&[("movie", "tt1", 2.0, &[]), ("movie", "tt2", 90.0, &[])]);
+    let one = vec![row("one", "movie", Some(vec![film("tt1"), film("tt2")]))];
+    assert_eq!(ids(&arrange("pinocchio", one, &k).0), ["tt2"]);
+
+    let poster = |mut m: MetaPreview, from: &str| {
+        m.poster = Some(from.into());
+        m
+    };
+    let two = vec![
+        row(
+            "one",
+            "movie",
+            Some(vec![poster(film("tt1"), "one"), poster(film("tt2"), "one")]),
+        ),
+        row("two", "movie", Some(vec![poster(film("tt2"), "two")])),
+    ];
+    let (top, _) = arrange("pinocchio", two, &k);
+    assert_eq!(ids(&top), ["tt2"]);
+    assert_eq!(
+        top[0].poster.as_deref(),
+        Some("one"),
+        "still as the first add-on sends it"
+    );
+}
+
 /// Namesakes of the same kind are different titles, but only one can stand out: two on top
 /// always are a film and something else.
 #[test]

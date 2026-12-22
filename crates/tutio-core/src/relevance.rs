@@ -486,6 +486,22 @@ fn stand_out<'a>(query: &str, entries: &[Entry<'a>], measured: bool) -> Vec<Entr
     }
 }
 
+/// `t` as the first add-on that has it (in the person's order) sends it. Two films can share a
+/// name and a year, so in its own row only `t` itself is it, and in another the one with its id
+/// comes before a namesake.
+fn first_copy<'a>(t: &Entry<'a>, entries: &[Entry<'a>]) -> Entry<'a> {
+    let is_it = |e: &&Entry| {
+        if e.row == t.row {
+            e.at == t.at
+        } else {
+            same_title(e.meta, t.meta)
+        }
+    };
+    let first = entries.iter().find(is_it).unwrap_or(t);
+    let mut same_row = entries.iter().filter(|e| e.row == first.row).filter(is_it);
+    *same_row.find(|e| e.meta.id == t.meta.id).unwrap_or(first)
+}
+
 /// Puts what a person most likely wants first: the top result (none, one, or a film and a series
 /// that tie) and the rows in the order of their best title. The rows themselves stay as their
 /// add-ons sent them; rows with nothing in them go last.
@@ -499,10 +515,7 @@ pub fn arrange(
     // person's order) has it.
     let top: Vec<MetaPreview> = stand_out(query, &entries, !known.is_empty())
         .iter()
-        .map(|t| {
-            let first = entries.iter().find(|e| same_title(e.meta, t.meta));
-            first.unwrap_or(t).meta.clone()
-        })
+        .map(|t| first_copy(t, &entries).meta.clone())
         .collect();
     let best = |row: usize| {
         let of_row = entries.iter().filter(|e| e.row == row);
