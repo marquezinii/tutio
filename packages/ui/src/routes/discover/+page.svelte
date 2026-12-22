@@ -1,6 +1,13 @@
+<script lang="ts" module>
+  import { lastView } from "#lib/lastView.ts";
+
+  type Choice = { type: string; catalog: string; genre: string };
+  const left = lastView<{ catalogs: DiscoverCatalog[] | null; choice: Choice; items: MetaPreview[]; done: boolean; offset: number }>();
+</script>
+
 <script lang="ts">
   import { untrack } from "svelte";
-  import { goto } from "$app/navigation";
+  import { beforeNavigate, goto } from "$app/navigation";
   import { page } from "$app/state";
   import { api } from "#lib/api.ts";
   import { catalogName, exploreKey, typeRank } from "#lib/catalogs.ts";
@@ -10,23 +17,25 @@
   import { genreLabel } from "#lib/genres.ts";
   import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { isKids } from "#lib/session.svelte.ts";
   import type { DiscoverCatalog, MetaPreview } from "#lib/types.ts";
 
   const SAVED = "tutio.discover";
-  type Choice = { type: string; catalog: string; genre: string };
 
-  let catalogs = $state<DiscoverCatalog[] | null>(null);
-  let choice = $state<Choice>({ type: "movie", catalog: "", genre: "" });
-  let items = $state<MetaPreview[]>([]);
+  const back = left.back();
+  let catalogs = $state<DiscoverCatalog[] | null>(back?.catalogs ?? null);
+  let choice = $state<Choice>(back?.choice ?? { type: "movie", catalog: "", genre: "" });
+  let items = $state<MetaPreview[]>(back?.items ?? []);
   let loading = $state(false);
-  let done = $state(false);
+  let done = $state(back?.done ?? false);
   let failed = $state(false);
   let sentinel = $state<HTMLElement | undefined>();
   // Bumped on every new selection so late pages from an old one are dropped.
   let generation = 0;
   // Items the add-on has sent so far, repeats included (the backend keeps them so this
   // count matches the add-on's own): the next page's `skip`.
-  let offset = 0;
+  let offset = back?.offset ?? 0;
+  beforeNavigate(() => left.keep({ catalogs, choice, items, done, offset }));
   // Pages in a row a kids profile saw none of (see loadMore).
   let hiddenPages = 0;
 
@@ -61,8 +70,10 @@
         catalogs = [];
       });
   }
+  // Back from a title: the list, the choice and the pages already read are all here.
+  let returning = back?.catalogs != null;
   $effect(() => {
-    loadList();
+    if (!returning) loadList();
   });
 
   // A required genre (years in "New") always needs a value: default to the first option.
@@ -78,6 +89,10 @@
     if (!c) return;
     // Everything below only reacts to the selection, not to the grid it fills.
     untrack(() => {
+      if (returning) {
+        returning = false;
+        return;
+      }
       sessionStorage.setItem(SAVED, saved);
       // Back from a title returns to this choice, not to the one a "See all" link carried: the
       // link's address leaves the history (a shallow goto would keep it in page.url).
@@ -194,8 +209,10 @@
   {:else if catalogs.length === 0}
     <div class="empty">
       <h2>{t("discover.none")}</h2>
-      <p class="muted">{t("discover.noneText")}</p>
-      <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
+      {#if !isKids()}
+        <p class="muted">{t("discover.noneText")}</p>
+        <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
+      {/if}
     </div>
   {:else}
     {#if forType.length > 1}

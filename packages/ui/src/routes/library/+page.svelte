@@ -1,28 +1,41 @@
+<script lang="ts" module>
+  import { lastView } from "#lib/lastView.ts";
+
+  const left = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; filter: string; query: string }>();
+</script>
+
 <script lang="ts">
+  import { beforeNavigate } from "$app/navigation";
   import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
   import { api } from "#lib/api.ts";
   import { typeRank } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
+  import { shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
+  import { localized, request } from "#lib/localize.svelte.ts";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import type { CustomList, LibraryItem } from "#lib/types.ts";
 
-  type Sort = "recent" | "oldest" | "name";
   const SORT_KEY = "tutio.librarySort";
+  // More than this many titles keep the add-ons' names for finding and sorting: asking for them all
+  // would keep the rest of the app waiting.
+  const MAX_NAMES = 500;
   const SORTS: Sort[] = ["recent", "oldest", "name"];
 
-  let items = $state<LibraryItem[] | null>(null);
-  let filter = $state("all");
-  let query = $state("");
+  const back = left.back();
+  let items = $state<LibraryItem[] | null>(back?.items ?? null);
+  let filter = $state(back?.filter ?? "all");
+  let query = $state(back?.query ?? "");
   let sort = $state<Sort>(
     typeof localStorage !== "undefined" && SORTS.includes(localStorage.getItem(SORT_KEY) as Sort)
       ? (localStorage.getItem(SORT_KEY) as Sort)
       : "recent",
   );
   // The library, or one of the profile's own lists (R-LIB-8): `source` is that list's uid.
-  let lists = $state<CustomList[]>([]);
-  let source = $state<string | null>(null);
+  let lists = $state<CustomList[]>(back?.lists ?? []);
+  let source = $state<string | null>(back?.source ?? null);
+  beforeNavigate(() => left.keep({ items, lists, source, filter, query }));
   const current = $derived(lists.find((l) => l.uid === source) ?? null);
   let naming = $state<"new" | "rename" | null>(null);
   let draft = $state("");
@@ -43,15 +56,18 @@
   $effect(() => {
     refreshNewEpisodes().catch(() => {});
   });
+  // Back from a title: what was there stays on screen while it is read again.
+  let returning = back !== null;
   $effect(() => {
     const from = source;
-    items = null;
+    if (!returning) items = null;
+    returning = false;
     (from ? api.listItems(from) : api.library())
       .then((l) => {
         if (source === from) items = l;
       })
       .catch(() => {
-        if (source === from) items = [];
+        if (source === from) items ??= [];
       });
   });
 
@@ -103,14 +119,12 @@
 
   // One chip per kind actually in the library (add-ons bring anime, channels…), movies first.
   const kinds = $derived([...new Set((items ?? []).map((i) => i.metaType))].sort((a, b) => typeRank(a) - typeRank(b)));
-  const collator = $derived(new Intl.Collator(locale(), { sensitivity: "base", numeric: true }));
-  const shown = $derived.by(() => {
-    const q = query.trim().toLocaleLowerCase();
-    const list = (items ?? []).filter(
-      (i) => (filter === "all" || i.metaType === filter) && (!q || i.name.toLocaleLowerCase().includes(q)),
-    );
-    if (sort === "name") return list.sort((a, b) => collator.compare(a.name, b.name));
-    return list.sort((a, b) => (sort === "oldest" ? a.addedAt - b.addedAt : b.addedAt - a.addedAt));
+  const titled = (i: LibraryItem) => ({ type: i.metaType, id: i.metaId });
+  const nameOf = (i: LibraryItem) => localized(titled(i))?.name ?? i.name;
+  const shown = $derived(shownTitles(items ?? [], { kind: filter, query, sort, nameOf, locale: locale() }));
+  // The cards ask for their names as they come into view; finding and sorting need them all.
+  $effect(() => {
+    if (items && items.length <= MAX_NAMES && (query.trim() || sort === "name")) request(...items.map(titled));
   });
 
   function setSort(e: Event) {

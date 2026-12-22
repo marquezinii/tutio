@@ -1,9 +1,24 @@
 <script lang="ts" module>
+  import { lastView } from "#lib/lastView.ts";
+
+  const left = lastView<{
+    catalogs: CatalogRef[] | null;
+    offered: number;
+    discovered: DiscoverCatalog[];
+    resume: Progress[];
+    saved: LibraryItem[];
+    featured: MetaPreview[] | null;
+    importHint: boolean;
+    noSources: boolean;
+    sourcesHintDismissed: boolean;
+    kidsBlocked: KidsStatus["blocked"];
+  }>();
   // Report the launch time once, the first time Home has settled its hero (or that it has none).
   let reported = false;
 </script>
 
 <script lang="ts">
+  import { beforeNavigate } from "$app/navigation";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { api, listen } from "#lib/api.ts";
   import { rowKey } from "#lib/catalogs.ts";
@@ -22,30 +37,34 @@
   import { ui } from "#lib/ui.svelte.ts";
   import { isKids } from "#lib/session.svelte.ts";
 
-  let catalogs = $state<CatalogRef[] | null>(null);
+  const back = left.back();
+  let catalogs = $state<CatalogRef[] | null>(back?.catalogs ?? null);
   // Rows the add-ons offer before the person hid some: none at all means "install one".
-  let offered = $state(0);
-  let discovered = $state<DiscoverCatalog[]>([]);
+  let offered = $state(back?.offered ?? 0);
+  let discovered = $state<DiscoverCatalog[]>(back?.discovered ?? []);
   const year = String(new Date().getFullYear());
   // Rebuilt when settings (genres, releases) or the language change.
   const rows = $derived(buildRows(catalogs ?? [], discovered, ui, year));
-  let resume = $state<Progress[]>([]);
+  let resume = $state<Progress[]>(back?.resume ?? []);
   // The library as a row of posters, newest first.
-  let saved = $state<LibraryItem[]>([]);
+  let saved = $state<LibraryItem[]>(back?.saved ?? []);
   const savedMetas = $derived(
     saved.map((i): MetaPreview => ({ id: i.metaId, type: i.metaType, name: i.name, poster: i.poster, genres: [] })),
   );
   // The hero's titles. `null`: still looking (placeholder); `[]`: none of the rows has wide
   // artwork (or they failed), so there's no hero and the rows start at the top.
-  let featured = $state<MetaPreview[] | null>(null);
-  let importHint = $state(false);
+  let featured = $state<MetaPreview[] | null>(back?.featured ?? null);
+  let importHint = $state(back?.importHint ?? false);
   // None of the add-ons gives videos (a first launch brings only catalogs and subtitles): the
   // rows fill with posters, but Watch would find nothing. Said up front, with the way out.
-  let noSources = $state(false);
-  let sourcesHintDismissed = $state(false);
+  let noSources = $state(back?.noSources ?? false);
+  let sourcesHintDismissed = $state(back?.sourcesHintDismissed ?? false);
   let pageY = $state(0);
   // A kids profile that can be shown nothing (no TMDB, the switch off, TMDB resting): said why.
-  let kidsBlocked = $state<KidsStatus["blocked"]>(null);
+  let kidsBlocked = $state<KidsStatus["blocked"]>(back?.kidsBlocked ?? null);
+  beforeNavigate(() =>
+    left.keep({ catalogs, offered, discovered, resume, saved, featured, importHint, noSources, sourcesHintDismissed, kidsBlocked }),
+  );
   const kids = $derived(isKids());
 
   const newestFirst = (l: LibraryItem[]) => [...l].sort((a, b) => b.addedAt - a.addedAt).slice(0, 30);

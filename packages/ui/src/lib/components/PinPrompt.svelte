@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
   import { modal } from "#lib/a11y.ts";
+  import { closeOnBack } from "#lib/back.ts";
   import { pinInput, pinReady } from "#lib/pin.ts";
   import { answerPin, pinPrompt } from "#lib/pin.svelte.ts";
   import Avatar from "./Avatar.svelte";
@@ -12,6 +13,9 @@
   let now = $state(Date.now());
 
   const profile = $derived(pinPrompt.profile);
+  $effect(() => {
+    if (profile) return closeOnBack(() => answerPin(null));
+  });
   const note = $derived(pinPrompt.note);
   const waitLeft = $derived(note?.kind === "wait" ? Math.max(0, Math.ceil((pinPrompt.at + note.seconds * 1000 - now) / 1000)) : 0);
 

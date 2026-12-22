@@ -3,9 +3,8 @@
   // form; when YouTube refuses one (embedding switched off, removed, not in this country) the
   // next trailer plays, and when none can, the trailer opens on YouTube instead. Ends, Esc,
   // the close button, a click beside it or the phone's Back: back to the page.
-  import { onBackButtonPress } from "@tauri-apps/api/app";
-  import { api, inTauri } from "#lib/api.ts";
-  import { isAndroid } from "#lib/platform.ts";
+  import { api } from "#lib/api.ts";
+  import { closeOnBack } from "#lib/back.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { modal } from "#lib/a11y.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
@@ -68,15 +67,8 @@
 
   $effect(() => () => clearInterval(asking));
 
-  // The phone's Back closes the trailer, not the title's page. While this listens the app no
-  // longer goes back by itself, so it goes with the trailer.
-  $effect(() => {
-    if (!inTauri || !isAndroid) return;
-    const back = onBackButtonPress(() => onclose()).catch(() => null);
-    return () => {
-      back.then((l) => l?.unregister()).catch(() => {});
-    };
-  });
+  // The phone's Back closes the trailer, not the title's page.
+  $effect(() => closeOnBack(() => onclose()));
 </script>
 
 <svelte:window onmessage={onMessage} />

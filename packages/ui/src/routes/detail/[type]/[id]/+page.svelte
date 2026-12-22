@@ -30,6 +30,7 @@
   import Icon from "#lib/components/Icon.svelte";
   import TrailerPlayer from "#lib/components/TrailerPlayer.svelte";
   import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "#lib/playback.svelte.ts";
+  import { isKids } from "#lib/session.svelte.ts";
   import { tick, untrack } from "svelte";
   import type { CastMember, DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
 
@@ -679,7 +680,7 @@
             {:else if streamCount === 0}
               <div class="empty">
                 <p role="status">{sourcesFailed ? t("detail.sourcesFailed") : t("detail.noSources")}</p>
-                <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
+                {#if !isKids()}<a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>{/if}
               </div>
             {/if}
           {/if}
@@ -846,6 +847,7 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 12px;
     margin-top: 26px;
   }
@@ -1384,7 +1386,7 @@
     line-clamp: 4;
   }
   :global(html.mobile) .actions {
-    flex-direction: column;
+    flex-flow: column nowrap;
     gap: 18px;
     margin-top: 20px;
   }

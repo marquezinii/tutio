@@ -163,6 +163,16 @@ test("a kids profile nothing can be shown to has no adjust view either", async (
 const markKids = (page: Page, kids: boolean) =>
   page.evaluate((on) => dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 5, kids: on }] })), kids);
 
+test("a kids profile isn't sent to the add-ons it can't manage", async ({ page }) => {
+  await open(page, { who: "Bia", at: "/?seed&nosource" });
+  await page.route(/\/meta\/movie\//, (route) => route.fulfill({ json: { meta: titles("movie").at(-1) } }));
+  await page.locator('.rows > .slot a[href*="/movie/"]').first().click();
+  await expect(page).toHaveURL(/\/detail\//);
+  await page.getByRole("button", { name: "Pick a source myself" }).click();
+  await expect(page.getByText("None of your installed add-ons has sources for this title.")).toBeVisible();
+  await expect(page.locator('main a[href="/addons"]')).toHaveCount(0);
+});
+
 test("a kids mark that arrives by sync takes the adult's titles off the screen", async ({ page }) => {
   await open(page, { who: "Bia" });
   await discover(page).click();

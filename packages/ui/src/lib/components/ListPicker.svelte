@@ -1,8 +1,7 @@
 <script lang="ts">
   import { t, errorTextOr } from "#lib/i18n/index.svelte.ts";
-  import { api, inTauri } from "#lib/api.ts";
-  import { isAndroid } from "#lib/platform.ts";
-  import { onBackButtonPress } from "@tauri-apps/api/app";
+  import { api } from "#lib/api.ts";
+  import { closeOnBack } from "#lib/back.ts";
   import type { CustomList, MetaPreview } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
 
@@ -70,11 +69,7 @@
 
   // The phone's Back closes the open picker, not the title's page (as the trailer does).
   $effect(() => {
-    if (!open || !inTauri || !isAndroid) return;
-    const back = onBackButtonPress(() => (open = false)).catch(() => null);
-    return () => {
-      back.then((l) => l?.unregister()).catch(() => {});
-    };
+    if (open) return closeOnBack(() => (open = false));
   });
 
   // Kept on screen: opens upwards when the space below is taken (a phone's bottom bar, the
@@ -96,7 +91,13 @@
     shift = Math.min(0, window.innerWidth - 8 - (trigger.left + w));
   });
 
-  // Closes on Escape and on a click outside.
+  // Closes on Escape (the button that opened it has the focus at first) and on a click outside.
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !open) return;
+    e.preventDefault();
+    open = false;
+    root?.querySelector("button")?.focus();
+  }
   $effect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
@@ -107,14 +108,14 @@
   });
 </script>
 
-<div class="picker" bind:this={root}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="picker" bind:this={root} onkeydown={onKey}>
   <button class="btn glass" aria-expanded={open} aria-controls="list-picker" onclick={toggleOpen}>
     <Icon name="library" size={18} />
     <span>{t("lists.button")}</span>
   </button>
   {#if open}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div id="list-picker" class="panel" class:up bind:this={panel} style:translate="{shift}px 0" onkeydown={(e) => e.key === "Escape" && (open = false)}>
+    <div id="list-picker" class="panel" class:up bind:this={panel} style:translate="{shift}px 0">
       <b>{t("lists.pickerTitle")}</b>
       {#if lists === null}
         <p class="muted small">…</p>

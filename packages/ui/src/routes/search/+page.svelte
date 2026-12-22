@@ -23,7 +23,7 @@
   import TopResult from "#lib/components/TopResult.svelte";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { kindsOf, ofKind, toAnswer } from "#lib/searchView.ts";
-  import { session, viewer } from "#lib/session.svelte.ts";
+  import { isKids, session, viewer } from "#lib/session.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
 
   if (memo.who !== viewer()) Object.assign(memo, { who: viewer(), ...blank });
@@ -88,7 +88,13 @@
     results.querySelectorAll(".scroll-x").forEach((el, i) => el.scrollTo({ left: memo.scrolls[i] ?? 0, behavior: "instant" }));
     results.querySelector<HTMLElement>(`a[href="${CSS.escape(memo.opened)}"]`)?.focus({ preventScroll: true });
   });
+  // Left before its answer came, or even before it was asked for: asked now.
+  $effect(() => {
+    untrack(() => typed && memo.answer?.query !== query.trim() && run());
+    return () => clearTimeout(timer);
+  });
   beforeNavigate(() => {
+    memo.query = query;
     memo.scrolls = [...results.querySelectorAll(".scroll-x")].map((el) => el.scrollLeft);
   });
   function open(e: MouseEvent) {
@@ -204,7 +210,7 @@
       <p class="muted hint">
         {answer.state === "nobody" ? t("search.noSearch") : answer.state === "failed" ? t("search.failed") : t("search.none", { q: answer.query })}
       </p>
-      {#if answer.state === "nobody"}
+      {#if answer.state === "nobody" && !isKids()}
         <a class="btn" href="/addons">{t("detail.manageAddons")}</a>
       {:else if answer.state === "failed"}
         <button class="btn" onclick={() => run(true)}>{t("common.retry")}</button>

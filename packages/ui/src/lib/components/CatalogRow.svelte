@@ -1,8 +1,15 @@
+<script lang="ts" module>
+  // Rows that had nothing to show, by what they ask for: built again (going back to Home) they
+  // keep no place until they are asked again, or the page would be longer than it was left.
+  const cameEmpty = new Set<string>();
+</script>
+
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
   import { api } from "#lib/api.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import type { CatalogRef, MetaPreview } from "#lib/types.ts";
+  import { untrack } from "svelte";
   import PosterCard from "./PosterCard.svelte";
   import RankCard from "./RankCard.svelte";
   import { request } from "#lib/localize.svelte.ts";
@@ -41,6 +48,8 @@
   // near the screen: a home has dozens of rows, most never scrolled to. Until then an empty slot
   // keeps the row's place.
   let mounted = $state(false);
+  const asked = $derived([catalog.transportUrl, catalog.type, catalog.id, genre, ranked, from].join("|"));
+  const flat = untrack(() => cameEmpty.has(asked));
   let sentinel: HTMLElement;
 
   function load() {
@@ -50,6 +59,8 @@
         // Some add-ons list a title twice: the row shows it once.
         const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);
         items = ranked ? once.slice(0, 10) : once.slice(from);
+        if (items.length) cameEmpty.delete(asked);
+        else cameEmpty.add(asked);
         // The cards in view ask anyway; asking for the first ones together saves calls.
         request(...items.slice(0, 14));
       })
@@ -73,7 +84,7 @@
   });
 </script>
 
-<div class="slot" class:mounted class:ranked bind:this={sentinel}>
+<div class="slot" class:mounted class:ranked class:flat bind:this={sentinel}>
   {#if mounted && !(items && items.length === 0)}
     <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined}>
       {#if items}
@@ -101,8 +112,15 @@
     height: calc(var(--poster-w) * 1.5 + 89px);
     margin-bottom: 40px;
   }
+  .slot.ranked {
+    --shelf-h: calc(var(--poster-w) * 1.5 + 59px);
+  }
   .slot.ranked:not(.mounted) {
     height: calc(var(--poster-w) * 1.5 + 59px);
+  }
+  .slot.flat:not(.mounted) {
+    height: 0;
+    margin: 0;
   }
   .ph {
     width: var(--poster-w);
@@ -123,6 +141,10 @@
     margin-top: 12px;
     border-radius: 6px;
     background: var(--ink-2);
+  }
+  /* A ranked row has no names under its posters: the page would jump as it fills. */
+  .ph.ranked span {
+    display: none;
   }
   .err {
     height: calc(var(--poster-w) * 1.5);

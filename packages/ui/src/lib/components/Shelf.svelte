@@ -61,9 +61,15 @@
 <style>
   .shelf {
     margin-bottom: 40px;
-    /* Off-screen rows skip layout and paint entirely. */
+    /* Off-screen rows skip layout and paint entirely. Until one is seen it counts as this tall
+       (header, poster and its name; see CatalogRow's empty slot): a wrong guess moves the page
+       under whoever goes back to it. */
     content-visibility: auto;
-    contain-intrinsic-size: auto 340px;
+    contain-intrinsic-block-size: auto var(--shelf-h, calc(var(--poster-w) * 1.5 + 89px));
+  }
+  /* Wide pictures, as tall as a poster is wide, with their names over them. */
+  .shelf.tall {
+    --shelf-h: calc(var(--poster-w) + 59px);
   }
   h2 {
     display: flex;

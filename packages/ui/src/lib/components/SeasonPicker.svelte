@@ -3,13 +3,11 @@
   // of them with how long each is and how much of it is seen. With a single season (or an add-on
   // that numbers none) it is only the heading.
   import { tick } from "svelte";
-  import { onBackButtonPress } from "@tauri-apps/api/app";
   import { menuKey, modal } from "#lib/a11y.ts";
-  import { inTauri } from "#lib/api.ts";
+  import { closeOnBack } from "#lib/back.ts";
   import type { SeasonSummary } from "#lib/episodes.ts";
   import { t, tn } from "#lib/i18n/index.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
-  import { isAndroid } from "#lib/platform.ts";
   import Icon from "./Icon.svelte";
 
   let {
@@ -105,11 +103,7 @@
   // The phone's Back closes the sheet, not the title's page (as the list picker does). In the
   // player, Back belongs to the player, which asks the panel around this one (`close`).
   $effect(() => {
-    if (!open || cover || !inTauri || !isAndroid) return;
-    const back = onBackButtonPress(() => close()).catch(() => null);
-    return () => {
-      back.then((l) => l?.unregister()).catch(() => {});
-    };
+    if (open && !cover) return closeOnBack(() => close());
   });
 </script>
 

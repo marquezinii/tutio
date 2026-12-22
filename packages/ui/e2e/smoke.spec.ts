@@ -1,4 +1,4 @@
-import { devices, expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Locator, type Page } from "@playwright/test";
 
 // A small, fixed Cinemeta: the mock backend reads its catalogs and titles from there.
 // Posters only, unless `wide`: then the titles also have the artwork the home hero shows.
@@ -638,6 +638,93 @@ for (const touch of [false, true]) {
     await expect(page.getByRole("button", { name: "Series", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(card).toBeFocused();
     await expect.poll(() => page.evaluate((y) => Math.abs(scrollY - y), left)).toBeLessThan(3);
+  });
+}
+
+// The same for the other pages of titles: their rows and lists are there at once, so the page is
+// long enough to go back to where it was.
+test("going back to Home, Explore and the Library finds the place", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 300 });
+  await openHome(page);
+  const openAndReturn = async (card: Locator) => {
+    await card.scrollIntoViewIfNeeded();
+    await expect(card).toBeVisible();
+    // Where the page is as the card is pressed: the click may scroll it out from under the bar.
+    await card.evaluate((el) => el.addEventListener("click", () => sessionStorage.setItem("test.left", String(scrollY)), { once: true }));
+    await card.click();
+    const left = Number(await page.evaluate(() => sessionStorage.getItem("test.left")));
+    expect(left).toBeGreaterThan(100);
+    await expect(page).toHaveURL(/\/detail\//);
+    await expect(page.locator("h1").first()).toBeVisible();
+    await page.goBack();
+    await expect(page).not.toHaveURL(/\/detail\//);
+    // At once and for good: not after the lists were asked for again.
+    await expect.poll(() => page.evaluate((y) => Math.abs(scrollY - y), left)).toBeLessThan(3);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate((y) => Math.abs(scrollY - y), left)).toBeLessThan(3);
+  };
+  const row = page.locator(".rows > .slot").filter({ has: page.getByRole("heading", { name: "Top 10 series" }) });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await openAndReturn(row.locator("a.card").first());
+
+  await page.getByRole("link", { name: "Discover", exact: true }).first().click();
+  await page.getByRole("navigation", { name: "Discover" }).getByRole("link", { name: "Explore" }).click();
+  await page.getByRole("group", { name: "Type" }).getByRole("button", { name: "Series" }).click();
+  await openAndReturn(page.locator(".poster-grid").getByRole("link", { name: /Show 8/ }));
+  await expect(page.getByRole("group", { name: "Type" }).getByRole("button", { name: "Series" })).toHaveAttribute("aria-pressed", "true");
+
+  // A list of the profile's own stays the one shown.
+  await page.locator(".poster-grid a.card").first().click();
+  await page.getByRole("button", { name: "Lists", exact: true }).click();
+  await page.getByRole("textbox", { name: "New list" }).fill("Weekend");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("checkbox", { name: "Weekend" })).toBeChecked();
+  await page.getByRole("link", { name: "Library" }).first().click();
+  await page.getByRole("group", { name: "Library and lists" }).getByRole("button", { name: "Weekend" }).click();
+  await page.locator(".poster-grid a.card").first().click();
+  await expect(page).toHaveURL(/\/detail\//);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Weekend", level: 1 })).toBeVisible();
+  await expect(page.locator(".poster-grid a.card")).toHaveCount(1);
+});
+
+test("leaving a search before its answer doesn't leave it waiting for good", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Search" }).first().click();
+  // Left with the letters just typed, before anything was asked.
+  await page.getByRole("textbox", { name: "Search" }).fill("show 3");
+  await page.getByRole("link", { name: "Library" }).first().click();
+  await expect(page.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("textbox", { name: "Search" })).toHaveValue("show 3");
+  await expect(topResult(page)).toBeVisible();
+});
+
+test("Escape closes the lists right after opening them", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  const lists = page.getByRole("button", { name: "Lists", exact: true });
+  await lists.click();
+  await expect(page.getByText("No lists yet")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("No lists yet")).toHaveCount(0);
+  await expect(lists).toBeFocused();
+});
+
+for (const locale of ["en-US", "pt-BR", "es-ES", "fr-FR", "de-DE"]) {
+  test.describe(`in a narrow window, ${locale}`, () => {
+    test.use({ viewport: { width: 760, height: 700 }, locale });
+    test("every button of a title's page can be reached", async ({ page }) => {
+      await fixedCinemeta(page, false, true);
+      await page.goto("/?seed");
+      await page.getByRole("button", { name: /Felipe/ }).first().click();
+      await page.locator('.rows > .slot a.card[href*="/series/"]').first().click();
+      await expect(page.locator(".actions .btn").first()).toBeVisible();
+      const out = await page.locator(".actions .btn").evaluateAll((all) =>
+        all.map((e) => ({ name: e.textContent?.trim(), right: e.getBoundingClientRect().right })).filter((b) => b.right > innerWidth),
+      );
+      expect(out).toEqual([]);
+    });
   });
 }
 

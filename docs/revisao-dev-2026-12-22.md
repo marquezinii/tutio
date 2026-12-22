@@ -48,10 +48,10 @@ iPhone/Safari, instalador real do Windows, placa de som real, Trakt/SIMKL/Discor
 | # | Estado | Problema | Onde | Origem | Conferência | Correção |
 |---|---|---|---|---|---|---|
 | 2.1 | ✔ `c1b76c2` | O primeiro login apaga em silêncio os gostos do Descobrir e a conexão com Trakt/SIMKL. E quem entra com um perfil de mesmo nome ("Leo") cai no primeiro perfil da conta, não no seu | `sync/account.rs:37-51,155-179` | novo | conferido (três revisores) | mover `tracker_accounts` e `tracker_queue` na junção (`UPDATE OR IGNORE`); num aparelho novo, levar `taste_marks` e a conexão para o perfil principal antes de apagar o padrão; o perfil ativo segue o alvo da junção |
-| 2.2 | ⬜ | O site diz que trocar a senha mantém os aparelhos conectados; o Supabase encerra as outras sessões | `site/app/src/strings.mjs:39,145` | novo | revisor (código do Supabase) | texto: "os outros aparelhos vão pedir para entrar de novo; nada neles se perde" |
-| 2.3 | ⬜ | Backup restaurado não muda a tela; mexer em qualquer opção depois sobrescreve o que voltou | `lib/restore.ts:9`, `lib/ui.svelte.ts`, `lib/playerPrefs.svelte.ts` | antigo | conferido | recarregar aparência, player, fontes, início e idioma depois de importar |
-| 2.4 | ⬜ | Ajustes continua dizendo "qualquer um pode mudar os addons" depois de ligar a trava no site; a nota da conta em Perfis também não acompanha entrar e sair | `routes/settings/+page.svelte:188`, `AccountManageNote.svelte:12` | novo | conferido | `loadAccess()` em `sync-changed` e quando a sessão muda; passar o estado da conta para a nota |
-| 2.5 | ⬜ | Perfil marcado como infantil com o app aberto continua mostrando pôsteres adultos até trocar de página | `routes/+layout.svelte:258`, memória da busca | novo | reproduzido pelo revisor | chave da página = perfil + marca infantil; idem na memória da busca |
+| 2.2 | ✔ `a60a6ef` | O site diz que trocar a senha mantém os aparelhos conectados; o Supabase encerra as outras sessões | `site/app/src/strings.mjs:39,145` | novo | revisor (código do Supabase) | texto: "os outros aparelhos vão pedir para entrar de novo; nada neles se perde" |
+| 2.3 | ✔ `a60a6ef` | Backup restaurado não muda a tela; mexer em qualquer opção depois sobrescreve o que voltou | `lib/restore.ts:9`, `lib/ui.svelte.ts`, `lib/playerPrefs.svelte.ts` | antigo | conferido | recarregar aparência, player, fontes, início e idioma depois de importar |
+| 2.4 | ✔ `a60a6ef` | Ajustes continua dizendo "qualquer um pode mudar os addons" depois de ligar a trava no site; a nota da conta em Perfis também não acompanha entrar e sair | `routes/settings/+page.svelte:188`, `AccountManageNote.svelte:12` | novo | conferido | `loadAccess()` em `sync-changed` e quando a sessão muda; passar o estado da conta para a nota |
+| 2.5 | ✔ `a60a6ef` | Perfil marcado como infantil com o app aberto continua mostrando pôsteres adultos até trocar de página | `routes/+layout.svelte:258`, memória da busca | novo | reproduzido pelo revisor | chave da página = perfil + marca infantil; idem na memória da busca |
 
 ### Trakt e SIMKL
 
@@ -121,8 +121,8 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 |---|---|---|---|---|---|---|
 | 4.1 | ⬜ | Perfil infantil ou com PIN apagado e depois revivido por outro aparelho volta sem restrição | `20261220010000_kids_profiles.sql`, `sync/apply.rs:88` | novo | revisor | manter `kids` e `pin` na linha apagada (migração nova; deploy manual) |
 | 4.2 | ⬜ | Uma linha recusada pelo servidor segura as outras do mesmo lote; texto com NUL nunca sobe | `sync/rest.rs:106`, `sync/mod.rs:413` | antigo | conferido em parte | dividir o lote recusado e segurar só a linha culpada; tirar `\0` em `fit_for_cloud` |
-| 4.3 | ⬜ | Restaurar backup deixa listas de fora sem avisar quando não cabem | `store/backup.rs:82,94` | novo | revisor | contar em `MergeCounts` e dizer na mensagem |
-| 4.4 | ⬜ | Restaurar backup não cita os addons que falharam | `lib/restore.ts:12` | antigo | conferido | citar `addonsFailed` e manter a mensagem |
+| 4.3 | ✔ `a60a6ef` | Restaurar backup deixa listas de fora sem avisar quando não cabem | `store/backup.rs:82,94` | novo | revisor | contar em `MergeCounts` e dizer na mensagem |
+| 4.4 | ✔ `a60a6ef` | Restaurar backup não cita os addons que falharam | `lib/restore.ts:12` | antigo | conferido | citar `addonsFailed` e manter a mensagem |
 | 4.5 | ✔ `9cd32f8` | A pausa do PIN mostra primeiro um tempo absurdo ("7230 s") | `PinPrompt.svelte:12` | novo | conferido | `now = Date.now()` quando chega resposta |
 | 4.6 | ✔ `9cd32f8` | Escolher o perfil depois do guia leva ao Início e não a Addons | `Welcome.svelte:141`, `ProfileGate.svelte:24` | novo | conferido | a tela de perfis fica no endereço em que está quando o guia mandou |
 | 4.7 | ⬜ | Voltar do Android não fecha o guia reaberto nem o PIN | `Welcome.svelte:188`, `PinPrompt.svelte:42` | novo | revisor | `onBackButtonPress` enquanto abertos |

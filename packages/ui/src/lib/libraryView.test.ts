@@ -1,0 +1,26 @@
+import { expect, it } from "vitest";
+import { shownTitles } from "./libraryView";
+import type { LibraryItem } from "./types";
+
+const item = (metaId: string, name: string, addedAt: number, metaType = "movie"): LibraryItem => ({ metaId, metaType, name, addedAt, poster: null }) as LibraryItem;
+const items = [item("tt1", "The Godfather", 1), item("tt2", "Jaws", 2), item("tt3", "Dark", 3, "series")];
+// As the cards show them in Portuguese; the last one has no name of its own there.
+const inPortuguese: Record<string, string> = { tt1: "O Poderoso Chefão", tt2: "Tubarão" };
+const nameOf = (i: LibraryItem) => inPortuguese[i.metaId] ?? i.name;
+const ids = (view: Partial<Parameters<typeof shownTitles>[1]>) =>
+  shownTitles(items, { kind: "all", query: "", sort: "recent", nameOf, locale: "pt-BR", ...view }).map((i) => i.metaId);
+
+it("finds_a_title_by_the_name_shown_and_by_the_add_ons", () => {
+  expect(ids({ query: "poderoso" })).toEqual(["tt1"]);
+  expect(ids({ query: "godfather" })).toEqual(["tt1"]);
+  expect(ids({ query: " TUBA " })).toEqual(["tt2"]);
+});
+
+it("sorts_from_a_to_z_by_the_name_shown", () => {
+  expect(ids({ sort: "name" })).toEqual(["tt3", "tt1", "tt2"]);
+});
+
+it("keeps_the_date_order_and_the_kind_picked", () => {
+  expect(ids({})).toEqual(["tt3", "tt2", "tt1"]);
+  expect(ids({ sort: "oldest", kind: "movie" })).toEqual(["tt1", "tt2"]);
+});

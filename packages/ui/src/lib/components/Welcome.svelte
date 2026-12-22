@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { modal } from "#lib/a11y.ts";
+  import { closeOnBack } from "#lib/back.ts";
   import { goto } from "$app/navigation";
   import { AWAY_MS, api, inWeb, listen } from "#lib/api.ts";
   import { errorText, t } from "#lib/i18n/index.svelte.ts";
@@ -105,6 +106,12 @@
       offAddons.then((f) => f());
       offSync.then((f) => f());
     };
+  });
+
+  // Opened again from Settings, the phone's Back closes it as Esc does. The first one stays until
+  // it is finished or skipped: Back leaves the app, as on its first screen.
+  $effect(() => {
+    if (!onboarding.first) return closeOnBack(closeOnboarding);
   });
 
   // A new step, or back to a step's choices: the button pressed is gone, so focus goes to the
