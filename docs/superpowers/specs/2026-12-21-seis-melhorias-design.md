@@ -22,6 +22,28 @@ Cinemeta não trazem popularidade nem nota, só nome, ano e a posição na lista
   tem confiança, depois as fileiras na ordem de relevância, e um filtro Tudo / Filmes / Séries.
   Empate de verdade (Fargo, o filme e a série) mostra os dois no topo, não esconde um.
 
+**O que ficou diferente ao construir** (regra R-DESC-4):
+- **O texto digitado nunca vai ao TMDB.** O site diz que o TMDB recebe "o código do título e o
+  idioma"; mandar a busca (`/search/multi`) tornaria isso falso. O core pergunta pelo código dos
+  poucos títulos prováveis (até 4 filmes e 4 séries) e recebe popularidade, nome traduzido e nome
+  original. O custo: o TMDB ajuda a ordenar o que os add-ons acharam, mas não acha um título que
+  nenhum add-on mandou.
+- Popularidade de série no TMDB é inflada em relação a filme (cada episódio soma): dividida por 4
+  antes de comparar.
+- Com "Todos", cada catálogo é uma fileira horizontal; com um filtro ou um catálogo só, a grade
+  inteira.
+- **Medição** (`tests/search_eval`, respostas reais do Cinemeta de 2026-12-21). Os números da
+  regra foram escolhidos olhando 86 buscas, então acertar todas não prova nada. Em outras 63,
+  com o título esperado escrito antes de buscar e a regra já pronta (62 contam), o esperado vem
+  primeiro em **58 com o TMDB** e **46 sem ele** (aparece, sozinho ou ao lado de outro, em 56);
+  antes eram 31.
+- **O que ainda erra:** sem o TMDB, dois títulos de mesmo nome aparecem lado a lado com o mais novo
+  primeiro, e muitas vezes o famoso é o mais velho (Titanic, Joker). Nome em português que o
+  Cinemeta não reconhece ("ainda estou aqui") depende do nome traduzido do TMDB, que essa medição
+  não tinha.
+- **Não medido:** o TMDB de verdade. A popularidade usada é a cópia que o Cinemeta guarda, e os
+  nomes traduzidos das 86 buscas foram escritos à mão.
+
 ## 2. Temporadas: um seletor, não uma parede de botões
 
 **Hoje:** um botão por temporada, quebrando em várias linhas.
