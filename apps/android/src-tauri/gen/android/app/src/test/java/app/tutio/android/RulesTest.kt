@@ -80,6 +80,16 @@ class RulesTest {
     assertNull(target(0.0, percent = 50.0, duration = null))
   }
 
+  @Test
+  fun play_needs_a_film_on_screen() {
+    assertTrue(MediaRules.plays(asked = true, onScreen = true, videoOpen = true))
+    assertFalse(MediaRules.plays(asked = false, onScreen = true, videoOpen = true))
+    // Nothing starts behind another app.
+    assertFalse(MediaRules.plays(asked = true, onScreen = false, videoOpen = true))
+    // The small window's button after the film ended: nothing to play.
+    assertFalse(MediaRules.plays(asked = true, onScreen = true, videoOpen = false))
+  }
+
   private val min = 60 * 1000L
 
   @Test
@@ -112,6 +122,15 @@ class RulesTest {
     assertTrue(PipRules.enterFromLeaveHint(26))
     assertTrue(PipRules.enterFromLeaveHint(30))
     assertFalse(PipRules.enterFromLeaveHint(31))
+  }
+
+  @Test
+  fun the_window_closes_with_the_player_screen() {
+    assertTrue(PipRules.closesWindow(inPip = true, playerOpen = false))
+    // The next episode opens its player screen in the window.
+    assertFalse(PipRules.closesWindow(inPip = true, playerOpen = true))
+    // Left at full screen: the app stays in front.
+    assertFalse(PipRules.closesWindow(inPip = false, playerOpen = false))
   }
 
   @Test

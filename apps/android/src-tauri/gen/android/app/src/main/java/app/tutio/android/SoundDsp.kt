@@ -212,21 +212,21 @@ internal class SoundDsp(val rate: Int, val channels: Int, val folds: Boolean) {
     private fun fold(x: FloatArray, y: DoubleArray) {
       y[0] = x[0].toDouble()
       y[1] = x[1].toDouble()
-      val first = when (channels) {
+      var c = when (channels) {
         3 -> return
         4 -> 2
         5 -> 3
+        7 -> 5 // FL FR FC LFE BC SL SR, as FLAC and ffmpeg (DTS, TrueHD) have 6.1
         else -> 4 // after the centre and the LFE
       }
-      var c = first
       while (c + 1 < channels) {
         y[0] += x[c] * HALF
         y[1] += x[c + 1] * HALF
         c += 2
       }
-      if (c < channels) {
-        y[0] += x[c] * HALF * HALF
-        y[1] += x[c] * HALF * HALF
+      if (channels == 7) {
+        y[0] += x[4] * HALF * HALF
+        y[1] += x[4] * HALF * HALF
       }
     }
 

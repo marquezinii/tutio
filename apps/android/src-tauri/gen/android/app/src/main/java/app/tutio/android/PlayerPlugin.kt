@@ -189,6 +189,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   override fun onResume(activity: AppCompatActivity) {
     this.activity = activity
+    // The old activity's onDestroy cleared it, and load() doesn't run again for a new one.
+    current = this
   }
 
   private fun attach(webView: WebView) {
@@ -691,7 +693,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private fun setPlaying(on: Boolean) {
     val p = player ?: return
     resumeOnGain = false
-    val go = on && onScreen()
+    val go = MediaRules.plays(on, onScreen(), url != null)
     if (go) readyToPlay()
     p.playWhenReady = go
   }
@@ -992,7 +994,12 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     if (on) {
       property("brightness", currentBrightness())
       property("pip-available", pipSupported())
+      // The small window may have closed with no player page there to hear it: the page would
+      // start as if still in it, with no controls and no error shown.
+      property("pip", inPip)
     }
+    // As the window's own X does: the app goes behind, on the page the player was opened from.
+    if (PipRules.closesWindow(inPip, playerOpen = on)) activity.moveTaskToBack(true)
     invoke.resolve()
   }
 
@@ -1043,6 +1050,13 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     resumeOnGain = false
     player?.let { if (it.playWhenReady) it.playWhenReady = false }
     main.removeCallbacks(ticker)
+  }
+
+  // The small window is back after the phone was locked: Android stopped the activity (onStop
+  // took the window for closed) and shows it again without resuming it. Its play button works
+  // again; the film stays paused.
+  override fun onRestart(activity: AppCompatActivity) {
+    if (pipNow()) pipChanged(true)
   }
 
   // Back in front: the film stays paused (the person presses play), as on leaving.

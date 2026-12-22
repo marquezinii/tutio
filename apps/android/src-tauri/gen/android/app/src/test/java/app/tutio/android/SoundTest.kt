@@ -169,6 +169,33 @@ class SoundTest {
     assertFalse("7.1.4", SoundRules.folds(12, spatialized = false, routeChannels = 2))
   }
 
+  /** Each channel alone, folded: how loud it is on the left and on the right (dB; null: silent). */
+  @Test
+  fun the_surrounds_are_folded_to_their_own_side() {
+    val layouts = mapOf(
+      6 to "FL FR FC LFE SL SR",
+      7 to "FL FR FC LFE BC SL SR",
+      8 to "FL FR FC LFE BL BR SL SR",
+    )
+    for ((channels, layout) in layouts) layout.split(" ").forEachIndexed { at, name ->
+      val film = pcm(RATE / 2, channels) { i, c -> if (c == at) sine(i, 1000.0, -20.0) else 0.0 }
+      val out = play(settled(SoundShape(), channels = channels, folds = true), film) { SoundAsk() }
+      val heard = listOf(out, out.copyOfRange(1, out.size - 1)).map { level(it, 2, RATE / 4, RATE / 4 + 4800) + 20 }
+      val (left, right) = when (name) {
+        "FL" -> 0.0 to null
+        "FR" -> null to 0.0
+        "FC" -> -3.0 to -3.0
+        "BC" -> -6.0 to -6.0
+        "SL", "BL" -> -3.0 to null
+        "SR", "BR" -> null to -3.0
+        else -> null to null
+      }
+      for ((got, want) in heard.zip(listOf(left, right))) {
+        if (want == null) assertTrue("$channels $name: $got", got < -60) else assertEquals("$channels $name", want, got, 0.1)
+      }
+    }
+  }
+
   @Test
   fun the_player_itself_stops_at_100() {
     assertEquals(1f, SoundRules.playerVolume(130.0, muted = false, ducked = false))

@@ -68,6 +68,10 @@ internal object MediaRules {
     }
     return (if (duration != null) target.coerceAtMost(duration) else target).coerceAtLeast(0)
   }
+
+  /** Whether a play asked for starts the film: it has to be on screen (full or in the small
+   * window), and there has to be one: the window's button outlives a film that ended there. */
+  fun plays(asked: Boolean, onScreen: Boolean, videoOpen: Boolean) = asked && onScreen && videoOpen
 }
 
 /** Picture-in-picture (the film in a small window over other apps): plain numbers, no Android. */
@@ -91,6 +95,11 @@ internal object PipRules {
   /** Below Android 12 the app enters itself from onUserLeaveHint; from 12 the system does
    * (auto-enter), and entering again from the hint would be a second, clashing transition. */
   fun enterFromLeaveHint(sdk: Int) = sdk < AUTO_ENTER_SDK
+
+  /** The player screen closed while in the small window (the film ended there, with nothing
+   * after it): only a black window would be left, so it closes too. Asked as the screen closes,
+   * not at every stop: the film also stops between two sources, and goes on in the window. */
+  fun closesWindow(inPip: Boolean, playerOpen: Boolean) = inPip && !playerOpen
 
   /** The window's shape for a [width]×[height] picture with pixels [pixelRatio] wide, as a
    * fraction in thousandths, within Android's limits; null while the size is unknown. */

@@ -62,7 +62,7 @@ internal class SubtitleShift {
     ): Renderer? = base.createSecondaryRenderer(renderer, handler, video, audio, text, metadata)
   }
 
-  private inner class Shifted(renderer: Renderer) : ForwardingRenderer(renderer) {
+  inner class Shifted(renderer: Renderer) : ForwardingRenderer(renderer) {
     override fun enable(
       configuration: RendererConfiguration,
       formats: Array<out Format>,
@@ -86,5 +86,11 @@ internal class SubtitleShift {
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) =
       super.render(positionUs - us, elapsedRealtimeUs)
+
+    // Media3 tells its text renderer where the film ends, so a line that lasts past it doesn't
+    // keep the player from ending, but only a renderer that is a TextRenderer itself, which this
+    // one isn't. Every line read is enough: the picture and the sound decide the end, and lines
+    // still show until then.
+    override fun isEnded() = super.isEnded() || (isCurrentStreamFinal && hasReadStreamToEnd())
   }
 }
