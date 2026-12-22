@@ -46,8 +46,9 @@ player. Teclado e leitor de tela completos.
 - **Clicar fora só fecha a caixa**: ela fica em cima dos episódios, e o clique tocaria um deles.
 - Fotos de episódio que o add-on anuncia e não tem (One Piece no Cinemeta) viram a caixa lisa, não
   o ícone de imagem quebrada.
-- **Ficou:** no Android, Voltar com a lista de temporadas aberta no player fecha o painel inteiro
-  (quem ouve o Voltar é a página do player). "Marcar temporada como vista" marca também episódios
+- No Android, Voltar com a lista de temporadas aberta no player fechava o painel inteiro; resolvido
+  com o painel do elenco (seção 4), que precisava do mesmo "voltar um passo".
+- **Ficou:** "Marcar temporada como vista" marca também episódios
   que ainda não saíram, como antes.
 
 ## 3. Som
@@ -69,6 +70,9 @@ privacidade, e uma proposta em fases com esboço de tela. Nada de código do pro
 **Entregue:** [estudo](2026-12-21-xray-estudo.md). Recomenda "Elenco" no player, por filme e por
 episódio, com o TMDB, e não prometer "quem está em cena": não há dado aberto disso, as legendas dão
 pista fraca, e os termos do TMDB e a lei de dados barram reconhecer rostos.
+
+**Fase 1 aprovada e feita no mesmo dia:** o elenco no player e na página do título (regra R-DESC-6).
+O que ela acabou sendo está no fim da seção 6 do estudo.
 
 ## 5. Atualização no Windows
 
