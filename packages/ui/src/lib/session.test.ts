@@ -12,7 +12,7 @@ vi.stubGlobal("sessionStorage", {
   removeItem: (k: string) => void stored.delete(k),
 });
 
-const { session, loadProfiles, switchProfile, askWhoIsWatching, activeProfile } = await import("./session.svelte");
+const { session, loadProfiles, switchProfile, askWhoIsWatching, activeProfile, gateNeeded } = await import("./session.svelte");
 const { pinPrompt, answerPin } = await import("./pin.svelte");
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -57,6 +57,25 @@ describe("loadProfiles", () => {
     await loadProfiles();
     expect(session.chosen).toBe(false);
     expect(stored.has("tutio.profileChosen")).toBe(false);
+  });
+
+  it("a_locked_profile_left_alone_is_still_asked_for", async () => {
+    const main = { ...profile(1, null), locked: true };
+    // The teenager deleted their own profile: only the main one is left.
+    session.chosen = true;
+    stored.set("tutio.profileChosen", "uid-2");
+    profiles.mockResolvedValue({ profiles: [main], active: 1 });
+    await loadProfiles();
+    expect(session.chosen).toBe(false);
+    expect(gateNeeded()).toBe(true);
+    // Its PIN typed: open, and it stays so when the list is read again.
+    switchProfileApi.mockResolvedValue(undefined);
+    const done = switchProfile(1);
+    await tick();
+    answerPin("1234");
+    expect(await done).toBe(true);
+    await loadProfiles();
+    expect(gateNeeded()).toBe(false);
   });
 
   it("a_second_profile_doesnt_ask_who_is_watching_mid_session", async () => {

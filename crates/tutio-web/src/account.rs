@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
-use tutio_core::sync::{Cloud, Joining, Session, SyncReport, SyncStatus};
+use tutio_core::sync::{Cloud, Joining, Session, SigningOut, SyncReport, SyncStatus};
 use tutio_core::{Store, clock, keys, rt};
 
 use crate::{Web, arg, err};
@@ -273,22 +273,54 @@ impl Web {
     /// Signing out of the browser (R-SYNC-14): what wasn't sent goes first (`sync_unsent` when
     /// that fails, unless `force`), then the session ends on the server and this browser's
     /// database is emptied for good: profiles, library, history and add-on addresses (some carry
-    /// personal keys) leave with the account, which keeps them. The app's language stays.
+    /// personal keys) leave with the account, which keeps them. The app's language stays. When
+    /// the account was deleted (or the person says so, `keep`) everything stays instead, without
+    /// an account (`Store::signing_out`): then the answer is true.
     pub(crate) async fn sync_sign_out(
         self: &Rc<Self>,
         default_name: Option<String>,
         force: Option<bool>,
-    ) -> Result<(), String> {
+        keep: Option<bool>,
+    ) -> Result<bool, String> {
         self.check_manage_device()?;
-        if self.session.lock().unwrap().is_none() {
-            return Ok(());
-        }
-        let sent = rt::timeout(SIGN_OUT_SEND, self.run_sync()).await;
-        if !matches!(sent, Ok(Ok(_))) && force != Some(true) {
-            return Err("sync_unsent".into());
+        let Some(session) = self.session.lock().unwrap().clone() else {
+            return Ok(false);
+        };
+        let keep = keep == Some(true);
+        let cloud = self.cloud.lock().unwrap().clone();
+        let gone = match &cloud {
+            Some(c) => c.account_gone(self.client.http(), &session).await,
+            None => false,
+        };
+        let mut refused = false;
+        if !gone {
+            let sent = rt::timeout(SIGN_OUT_SEND, self.run_sync()).await;
+            if !matches!(sent, Ok(Ok(_))) {
+                if !keep && force != Some(true) {
+                    return Err("sync_unsent".into());
+                }
+                refused = self.status.lock().unwrap().needs_sign_in;
+            }
         }
         let _guard = self.sync_lock.lock().await;
-        let cloud = self.cloud.lock().unwrap().clone();
+        let what = self
+            .store
+            .lock()
+            .unwrap()
+            .signing_out(self.profile(), gone, refused, keep)
+            .map_err(err)?;
+        if what == SigningOut::Keep {
+            let store = self.store.lock().unwrap();
+            store
+                .forget_deleted_account(&session.user_id)
+                .map_err(err)?;
+            tutio_core::sync::save_session(&store, None);
+            drop(store);
+            *self.session.lock().unwrap() = None;
+            *self.status.lock().unwrap() = SyncStatus::default();
+            self.host.emit("sync-changed");
+            return Ok(true);
+        }
         let session = self.session.lock().unwrap().clone();
         if let (Some(c), Some(s)) = (cloud, session) {
             c.sign_out(self.client.http(), &s).await;
@@ -328,7 +360,7 @@ impl Web {
         self.offer_default_addons();
         self.host.emit("addons-changed");
         self.host.emit("sync-changed");
-        Ok(())
+        Ok(false)
     }
 
     /// Closes the database, empties it for good and opens a fresh one in its place.

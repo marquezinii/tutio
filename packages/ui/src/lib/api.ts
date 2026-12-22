@@ -149,8 +149,10 @@ export const api = {
   syncSignInCode: (email: string, code: string) => invoke("sync_sign_in_code", { email, code, locale: locale() }),
   syncResetPassword: (email: string, code: string, password: string) =>
     invoke("sync_reset_password", { email, code, password, locale: locale() }),
-  /** `defaultName`: the profile left on the device. Throws `sync_unsent` unless `force`. */
-  syncSignOut: (defaultName: string, force = false) => invoke("sync_sign_out", { defaultName, force }),
+  /** `defaultName`: the profile left on the device. Throws `sync_unsent` unless `force`. `keep`: the
+   * account was deleted, so what is here stays (R-SYNC-6). True when it did. */
+  syncSignOut: (defaultName: string, { force = false, keep = false } = {}) =>
+    invoke("sync_sign_out", { defaultName, force, keep }),
   syncNow: () => invoke("sync_now"),
   syncConfigure: (url: string, key: string) => invoke("sync_configure", { url, key }),
   appReady: (stage: string) => invoke("app_ready", { stage }).catch(() => {}),

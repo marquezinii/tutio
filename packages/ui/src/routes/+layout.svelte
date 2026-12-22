@@ -15,7 +15,7 @@
   import WebNotice from "#lib/components/WebNotice.svelte";
   import { CONTACT } from "#lib/feedback.ts";
   import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "#lib/i18n/index.svelte.ts";
-  import { loadProfiles, session } from "#lib/session.svelte.ts";
+  import { gateNeeded, loadProfiles, session } from "#lib/session.svelte.ts";
   import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
   import { loadSourcePrefs } from "#lib/playback.svelte.ts";
   import { noticeDue, syncNotice, watchUpdates } from "#lib/updater.svelte.ts";
@@ -211,7 +211,7 @@
     locale();
     void syncNotice();
   });
-  const showGate = $derived(ready && session.profiles.length > 1 && !session.chosen);
+  const showGate = $derived(ready && gateNeeded());
 
   // Quick cross-fade between pages (View Transitions API, GPU-composited).
   onNavigate((navigation) => {

@@ -333,6 +333,10 @@ export default {
   "sync.signOutUnsent":
     "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles ne resteront que dans une sauvegarde sur cet appareil, que « Restaurer une sauvegarde » dans les Réglages récupère.",
   "sync.signOutAnyway": "Se déconnecter quand même",
+  "sync.signOutRefused":
+    "Votre compte n'accepte plus cet appareil. Si vous avez supprimé le compte, gardez ce qui est ici : c'est peut-être la dernière copie. Si vous avez seulement changé le mot de passe, reconnectez-vous ci-dessus et rien n'est perdu.",
+  "sync.keepHere": "Tout garder sur cet appareil",
+  "sync.kept": "Déconnexion faite : tout ce qui était sur cet appareil a été gardé.",
   "sync.selfHost": "Utiliser mon propre serveur",
   "sync.selfHostText": "Reliez Tutio à votre propre projet Supabase (URL et clé publique). Laissez vide pour le serveur par défaut.",
   "sync.serverUrl": "URL du serveur",

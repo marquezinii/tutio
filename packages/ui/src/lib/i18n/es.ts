@@ -333,6 +333,10 @@ export default {
   "sync.signOutUnsent":
     "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, quedan solo en una copia de seguridad en este dispositivo, que “Restaurar copia de seguridad” en Ajustes recupera.",
   "sync.signOutAnyway": "Cerrar sesión igualmente",
+  "sync.signOutRefused":
+    "Tu cuenta ya no acepta este dispositivo. Si eliminaste la cuenta, conserva lo que hay aquí: puede ser la última copia. Si solo cambiaste la contraseña, vuelve a iniciar sesión arriba y no se pierde nada.",
+  "sync.keepHere": "Conservar todo en este dispositivo",
+  "sync.kept": "Cerraste sesión y se conservó todo lo que había en este dispositivo.",
   "sync.selfHost": "Usar mi propio servidor",
   "sync.selfHostText": "Apunta Tutio a tu propio proyecto de Supabase (URL y clave pública). Déjalo vacío para usar el predeterminado.",
   "sync.serverUrl": "URL del servidor",

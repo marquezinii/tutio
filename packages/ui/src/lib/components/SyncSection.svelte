@@ -23,6 +23,8 @@
   let error = $state<string | null>(null);
   // Sign out: first click explains what leaves the device; "unsent" when changes didn't upload.
   let leaving = $state<"ask" | "unsent" | null>(null);
+  // Signed out of a deleted account: what was here stayed.
+  let kept = $state(false);
   let showServer = $state(false);
   let serverUrl = $state("");
   // Kept after saving: changing only the address doesn't mean typing the key again.
@@ -103,7 +105,7 @@
     }
   }
 
-  async function signOut() {
+  async function signOut(keep = false) {
     if (!leaving) {
       leaving = "ask";
       return;
@@ -111,7 +113,7 @@
     busy = true;
     error = null;
     try {
-      await api.syncSignOut(t("profile.default"), leaving === "unsent");
+      kept = await api.syncSignOut(t("profile.default"), { force: !keep && leaving === "unsent", keep });
       leaving = null;
       await loadProfiles();
     } catch (err) {
@@ -196,10 +198,16 @@
       <p class="muted small">{t("invite.stepNote")}</p>
     </details>
     {#if leaving}
-      <p class="muted small" role="alert">{leaving === "unsent" ? t("sync.signOutUnsent") : t("sync.signOutHint")}</p>
+      <p class="muted small" role="alert">
+        {#if leaving === "unsent" && info.needsSignIn}{t("sync.signOutRefused")}{/if}
+        {leaving === "unsent" ? t("sync.signOutUnsent") : t("sync.signOutHint")}
+      </p>
     {/if}
     <div class="row">
-      <button class="btn small" class:armed={!!leaving} onclick={signOut} disabled={busy}>
+      {#if leaving === "unsent" && info.needsSignIn}
+        <button class="btn small" onclick={() => signOut(true)} disabled={busy}>{t("sync.keepHere")}</button>
+      {/if}
+      <button class="btn small" class:armed={!!leaving} onclick={() => signOut()} disabled={busy}>
         {leaving === "unsent" ? t("sync.signOutAnyway") : leaving ? t("sync.confirmSignOut") : t("sync.signOut")}
       </button>
       {#if leaving}<button class="btn small" onclick={() => (leaving = null)}>{t("common.cancel")}</button>{/if}
@@ -224,6 +232,7 @@
   {:else if info && mode === "code"}
     <CodeSignIn bind:email ondone={signedIn} oncancel={() => show("signIn")} />
   {:else if info}
+    {#if kept}<p class="muted small" role="status">{t("sync.kept")}</p>{/if}
     <form onsubmit={submit}>
       <label for="sync-email">{t("sync.email")}</label>
       <input id="sync-email" class="field" type="email" autocomplete="username" bind:value={email} required />

@@ -316,26 +316,58 @@ pub async fn sync_now(app: AppHandle) -> CmdResult<tutio_core::sync::SyncReport>
 /// Stop syncing on this device, like signing out of Netflix or Stremio: the account's profiles,
 /// library and history leave the device (the account keeps them), so the next account to sign
 /// in here starts clean. Pending changes are sent first; when that fails the call returns
-/// `sync_unsent` and the UI asks before calling again with `force`.
+/// `sync_unsent` and the UI asks before calling again with `force`. When the account was deleted
+/// (or the person says so, `keep`) everything stays here instead, without an account
+/// (`Store::signing_out`): then the answer is true.
 #[tauri::command]
 pub async fn sync_sign_out(
     app: AppHandle,
     state: Shared<'_>,
     default_name: Option<String>,
     force: Option<bool>,
-) -> CmdResult<()> {
+    keep: Option<bool>,
+) -> CmdResult<bool> {
     // Signing out leaves a fresh, unlimited profile: not a kids profile's way out.
     state.check_manage_device()?;
-    if state.sync_session.lock().unwrap().is_none() {
-        return Ok(());
-    }
-    let sent = tokio::time::timeout(std::time::Duration::from_secs(15), run_sync(&app)).await;
-    let unsent = !matches!(sent, Ok(Ok(_)));
-    if unsent && force != Some(true) {
-        return Err("sync_unsent".into());
+    let Some(session) = state.sync_session.lock().unwrap().clone() else {
+        return Ok(false);
+    };
+    let keep = keep == Some(true);
+    let cloud = state.cloud.lock().unwrap().clone();
+    let gone = match &cloud {
+        Some(c) => c.account_gone(state.client.http(), &session).await,
+        None => false,
+    };
+    let (mut unsent, mut refused) = (false, false);
+    if !gone {
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(15), run_sync(&app)).await;
+        unsent = !matches!(sent, Ok(Ok(_)));
+        if unsent && !keep && force != Some(true) {
+            return Err("sync_unsent".into());
+        }
+        refused = unsent && state.sync_status.lock().unwrap().needs_sign_in;
     }
     // No other sync may run while the account's data is being removed.
     let _guard = state.sync_lock.lock().await;
+    let active = state.profile();
+    let what = state
+        .store
+        .lock()
+        .unwrap()
+        .signing_out(active, gone, refused, keep)
+        .map_err(err)?;
+    if what == tutio_core::sync::SigningOut::Keep {
+        state
+            .store
+            .lock()
+            .unwrap()
+            .forget_deleted_account(&session.user_id)
+            .map_err(err)?;
+        save_session(&state, None);
+        *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
+        let _ = app.emit("sync-changed", ());
+        return Ok(true);
+    }
     // Everything below leaves the device: keep a full copy in the app's folder first, which
     // "Restore backup" can bring back. Even a sync that went through can leave rows here only
     // (profiles past the account's cap and their history, rows too big for the server). With
@@ -355,7 +387,6 @@ pub async fn sync_sign_out(
         Err(e) if unsent => return Err(format!("sync_backup_failed: {e}")),
         Err(e) => tracing::warn!(error = %e, "could not save a backup before signing out"),
     }
-    let cloud = state.cloud.lock().unwrap().clone();
     let session = state.sync_session.lock().unwrap().clone();
     if let (Some(c), Some(s)) = (cloud, session) {
         c.sign_out(state.client.http(), &s).await;
@@ -379,7 +410,7 @@ pub async fn sync_sign_out(
     let _ = state.reload_addons().await;
     let _ = app.emit("addons-changed", ());
     let _ = app.emit("sync-changed", ());
-    Ok(())
+    Ok(false)
 }
 
 /// Point sync at a self-hosted Supabase: both the address and the key, or both empty to go

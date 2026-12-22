@@ -893,6 +893,21 @@ test("signing in from Settings asks who is watching", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Enter Felipe's PIN" })).toBeVisible();
 });
 
+// The account was deleted on its page hours ago: this device may hold the last copy (R-SYNC-6).
+test("signing out of an account that refuses this device can keep what is here", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed&refused");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out of this device" }).click();
+  await expect(page.getByText("it may be the last copy")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out anyway" })).toBeVisible();
+  await page.getByRole("button", { name: "Keep everything on this device" }).click();
+  await expect(page.getByText("everything on this device was kept")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+});
+
 test("deleting the profile in use asks who is watching", async ({ page }) => {
   await fixedCinemeta(page);
   await page.goto("/?seed");

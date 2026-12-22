@@ -333,6 +333,10 @@ export default {
   "sync.signOutUnsent":
     "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, bleiben sie nur in einem Backup auf diesem Gerät, das „Backup wiederherstellen“ in den Einstellungen zurückholt.",
   "sync.signOutAnyway": "Trotzdem abmelden",
+  "sync.signOutRefused":
+    "Dein Konto akzeptiert dieses Gerät nicht mehr. Wenn du das Konto gelöscht hast, behalte, was hier ist: Es könnte die letzte Kopie sein. Wenn du nur das Passwort geändert hast, melde dich oben erneut an, dann geht nichts verloren.",
+  "sync.keepHere": "Alles auf diesem Gerät behalten",
+  "sync.kept": "Du bist abgemeldet, und alles auf diesem Gerät wurde behalten.",
   "sync.selfHost": "Eigenen Server verwenden",
   "sync.selfHostText": "Verbinde Tutio mit deinem eigenen Supabase-Projekt (URL und öffentlicher Schlüssel). Leer lassen für den Standard.",
   "sync.serverUrl": "Server-URL",

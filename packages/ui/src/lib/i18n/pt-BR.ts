@@ -333,6 +333,10 @@ export default {
   "sync.signOutUnsent":
     "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas ficam só numa cópia de segurança neste aparelho, que “Restaurar backup” em Ajustes traz de volta.",
   "sync.signOutAnyway": "Sair mesmo assim",
+  "sync.signOutRefused":
+    "Sua conta não aceita mais este aparelho. Se você excluiu a conta, mantenha o que está aqui: pode ser a última cópia. Se só trocou a senha, entre de novo acima e nada se perde.",
+  "sync.keepHere": "Manter tudo neste aparelho",
+  "sync.kept": "Você saiu da conta, e tudo o que estava neste aparelho foi mantido.",
   "sync.selfHost": "Usar meu próprio servidor",
   "sync.selfHostText": "Aponte o Tutio para o seu projeto Supabase (URL e chave pública). Deixe vazio para usar o padrão.",
   "sync.serverUrl": "URL do servidor",

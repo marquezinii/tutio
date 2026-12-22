@@ -110,6 +110,45 @@ pub fn joining(previous_user: Option<&str>, user: &str) -> Joining {
     }
 }
 
+/// What signing out does with the data on this device.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SigningOut {
+    /// It leaves with the account, which keeps it (`Store::forget_account`).
+    Erase,
+    /// The account is gone and this may be the last copy: it stays, without an account
+    /// (`Store::forget_deleted_account`).
+    Keep,
+}
+
+impl Store {
+    /// R-SYNC-5, R-SYNC-6. `gone`: the server says the account was deleted
+    /// (`Cloud::account_gone`); `refused`: it no longer takes this device's session, which a
+    /// deleted account and a changed password look alike in; `keep`: the person asked to keep
+    /// what is here. That is the main profile's to ask: without the account no profile has a
+    /// PIN any more.
+    pub fn signing_out(
+        &self,
+        active: i64,
+        gone: bool,
+        refused: bool,
+        keep: bool,
+    ) -> Result<SigningOut> {
+        if gone {
+            return Ok(SigningOut::Keep);
+        }
+        if !keep {
+            return Ok(SigningOut::Erase);
+        }
+        if !refused {
+            return Err(Error::Invalid("sync_failed".into()));
+        }
+        if !self.may_manage_account(active)? {
+            return Err(Error::Invalid("main_only".into()));
+        }
+        Ok(SigningOut::Keep)
+    }
+}
+
 /// The last sync outcome, as Settings shows it.
 #[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -206,6 +245,27 @@ mod tests {
         assert_eq!(joining(None, "u1"), Joining::New);
         assert_eq!(joining(Some("u1"), "u1"), Joining::Again);
         assert_eq!(joining(Some("u1"), "u2"), Joining::Other);
+    }
+
+    /// R-SYNC-5, R-SYNC-6: with the account gone, this device has the last copy. When the server
+    /// only refuses the session, the person says which it is, and only the main profile may:
+    /// keeping the data drops the PINs, which come from the account.
+    #[test]
+    fn what_signing_out_does_with_the_data() {
+        let st = Store::open_in_memory().unwrap();
+        let main = st.main_profile_id().unwrap().unwrap();
+        let teen = st.create_profile("Teen", "#fff", None).unwrap().id;
+        let out = |active, gone, refused, keep| {
+            st.signing_out(active, gone, refused, keep)
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(out(teen, true, false, false), Ok(SigningOut::Keep), "gone");
+        assert_eq!(out(main, false, false, false), Ok(SigningOut::Erase));
+        assert_eq!(out(main, false, true, false), Ok(SigningOut::Erase));
+        assert_eq!(out(main, false, true, true), Ok(SigningOut::Keep));
+        assert_eq!(out(teen, false, true, true), Err("main_only".into()));
+        // The account answers: its data is there, and nothing is erased by a request to keep it.
+        assert_eq!(out(main, false, false, true), Err("sync_failed".into()));
     }
 
     fn url_of(url: &str) -> std::result::Result<Option<String>, &'static str> {

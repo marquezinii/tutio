@@ -371,3 +371,46 @@ async fn deleting_the_account_reports_a_refusal_by_status() {
     assert!(matches!(e, Error::Status(_, 401)), "{e}");
     assert!(e.is_auth_failure());
 }
+
+/// Signing out asks whether the account still exists: only the server saying so counts as gone,
+/// since the device's data is then the last copy (R-SYNC-6).
+#[tokio::test]
+async fn only_a_clear_answer_means_the_account_is_gone() {
+    let fresh = Session {
+        expires_at: unix_now() + 3600,
+        ..session()
+    };
+    for (status, body, gone) in [
+        (
+            403,
+            json!({"code": 403, "error_code": "user_not_found"}),
+            true,
+        ),
+        (200, json!({"id": "u1"}), false),
+        (
+            403,
+            json!({"code": 403, "error_code": "session_not_found"}),
+            false,
+        ),
+        (500, json!({}), false),
+    ] {
+        let s = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/auth/v1/user"))
+            .and(header("apikey", "anon"))
+            .and(header("authorization", "Bearer old"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(&body))
+            .expect(1)
+            .mount(&s)
+            .await;
+        assert_eq!(
+            cloud(&s).account_gone(&http(), &fresh).await,
+            gone,
+            "{body}"
+        );
+    }
+    // A token past its time can't ask, and no answer is no proof.
+    let s = MockServer::start().await;
+    assert!(!cloud(&s).account_gone(&http(), &session()).await);
+    assert!(s.received_requests().await.unwrap().is_empty());
+}

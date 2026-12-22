@@ -71,12 +71,14 @@ describe("arguments sent to the backend", () => {
     await api.syncConfirmSignUp("a@b.c", "123456", "pw");
     await api.syncResetPassword("a@b.c", "123456", "pw");
     await api.syncSignOut("Me");
+    await api.syncSignOut("Me", { keep: true });
     expect(calls()).toEqual([
       ["sync_sign_in", { email: "a@b.c", password: "pw", locale: "en" }],
       ["sync_sign_up", { email: "a@b.c", password: "pw", locale: "en" }],
       ["sync_confirm_sign_up", { email: "a@b.c", code: "123456", password: "pw", locale: "en" }],
       ["sync_reset_password", { email: "a@b.c", code: "123456", password: "pw", locale: "en" }],
-      ["sync_sign_out", { defaultName: "Me", force: false }],
+      ["sync_sign_out", { defaultName: "Me", force: false, keep: false }],
+      ["sync_sign_out", { defaultName: "Me", force: false, keep: true }],
     ]);
   });
 

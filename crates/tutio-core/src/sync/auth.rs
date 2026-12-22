@@ -412,6 +412,29 @@ impl Cloud {
             .await;
     }
 
+    /// Whether the server says this session's account no longer exists: it was deleted on its web
+    /// page. Asked with the access token as it is, which outlives the account by up to an hour;
+    /// once it has run out the server only refuses the session, as after a password change, and
+    /// can't tell. Anything but its clear answer is a no.
+    pub async fn account_gone(&self, http: &reqwest::Client, s: &Session) -> bool {
+        if s.expires_at <= now() {
+            return false;
+        }
+        let res = http
+            .get(self.endpoint("auth/v1/user"))
+            .header("apikey", &self.anon_key)
+            .bearer_auth(&s.access_token)
+            .limited()
+            .send()
+            .await;
+        let Ok(res) = res else { return false };
+        if res.status().is_success() {
+            return false;
+        }
+        let body = res.text().await.unwrap_or_default();
+        matches!(auth_error(&body), Error::Invalid(code) if code == "user_not_found")
+    }
+
     /// Permanently delete the account and everything stored for it in the cloud.
     pub async fn delete_account(&self, http: &reqwest::Client, s: &Session) -> Result<()> {
         let url = self.endpoint("rest/v1/rpc/delete_my_account");

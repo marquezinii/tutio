@@ -341,6 +341,10 @@ export const en = {
   "sync.signOutUnsent":
     "Some changes haven't reached your account yet (no connection?). If you sign out now, they stay only in a backup on this device, which “Restore backup” in Settings brings back.",
   "sync.signOutAnyway": "Sign out anyway",
+  "sync.signOutRefused":
+    "Your account no longer accepts this device. If you deleted the account, keep what is here: it may be the last copy. If you only changed the password, sign in again above and nothing is lost.",
+  "sync.keepHere": "Keep everything on this device",
+  "sync.kept": "You're signed out, and everything on this device was kept.",
   "sync.selfHost": "Use my own server",
   "sync.selfHostText": "Point Tutio at your own Supabase project (URL and public key). Leave empty to use the default.",
   "sync.serverUrl": "Server URL",

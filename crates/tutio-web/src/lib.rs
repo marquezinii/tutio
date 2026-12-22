@@ -397,7 +397,7 @@ impl Web {
             "sync_reset_password" => ok(self.sync_reset_password(a).await?),
             "sync_now" => ok(self.run_sync().await?),
             "sync_sign_out" => ok(self
-                .sync_sign_out(arg(a, "defaultName")?, arg(a, "force")?)
+                .sync_sign_out(arg(a, "defaultName")?, arg(a, "force")?, arg(a, "keep")?)
                 .await?),
             "sync_configure" => ok(self
                 .sync_configure(&arg::<String>(a, "url")?, &arg::<String>(a, "key")?)

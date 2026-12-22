@@ -367,6 +367,101 @@ async fn signing_out_empties_the_browser() {
     );
 }
 
+/// Signed in to `server` with one title in the library.
+async fn signed_in_with_a_title(server: &MockServer) -> (Rc<Web>, Page) {
+    let (web, page) = web_with(Config {
+        server: Some((server.uri(), "anon".into())),
+        ..Config::default()
+    });
+    call(
+        &web,
+        "sync_sign_in",
+        json!({"email": "ana@example.com", "password": "secret123", "locale": null}),
+    )
+    .await
+    .unwrap();
+    web.store
+        .lock()
+        .unwrap()
+        .add_to_library(web.profile(), "tt1", "movie", "One", None)
+        .unwrap();
+    (web, page)
+}
+
+fn titles(web: &Rc<Web>) -> usize {
+    let st = web.store.lock().unwrap();
+    st.library(web.profile()).unwrap().len()
+}
+
+/// The account was deleted on its web page, which says to sign out on each device to go on
+/// without one: nothing here is erased (R-SYNC-6).
+#[tokio::test]
+async fn signing_out_of_a_deleted_account_keeps_everything() {
+    let server = sync_server().await;
+    Mock::given(method("GET"))
+        .and(path("/auth/v1/user"))
+        .respond_with(
+            ResponseTemplate::new(403).set_body_json(json!({"error_code": "user_not_found"})),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let (web, page) = signed_in_with_a_title(&server).await;
+    let kept = call(&web, "sync_sign_out", json!({"defaultName": "Eu"})).await;
+    assert_eq!(kept, Ok(json!(true)));
+    assert_eq!(titles(&web), 1);
+    assert!(web.session.lock().unwrap().is_none());
+    // Gone from the database too: opening the page again doesn't sign back in.
+    assert!(tutio_core::sync::saved_session(&web.store.lock().unwrap()).is_none());
+    assert!(page.heard("sync-changed"));
+}
+
+/// Hours after the deletion the server only refuses the session, as it does after a password
+/// change: the person says it is deleted, from the main profile (its PIN guards the others).
+#[tokio::test]
+async fn a_refused_session_may_keep_what_is_here() {
+    let server = sync_server().await;
+    let (web, _) = signed_in_with_a_title(&server).await;
+    server.reset().await;
+    Mock::given(path("/auth/v1/token"))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .set_body_json(json!({"error_code": "refresh_token_not_found"})),
+        )
+        .mount(&server)
+        .await;
+    web.session.lock().unwrap().as_mut().unwrap().expires_at = 0;
+    let out = |keep: bool| {
+        call(
+            &web,
+            "sync_sign_out",
+            json!({"defaultName": "Eu", "keep": keep}),
+        )
+    };
+    assert_eq!(out(false).await, Err("sync_unsent".into()));
+    let status = call(&web, "sync_status", json!({})).await.unwrap();
+    assert_eq!(status["needsSignIn"], true);
+
+    let main = web.profile();
+    let teen = call(
+        &web,
+        "profile_create",
+        json!({ "name": "Teen", "color": "#fff", "avatar": null }),
+    )
+    .await
+    .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    *web.profile.lock().unwrap() = teen;
+    assert_eq!(out(true).await, Err("main_only".into()));
+    assert!(web.session.lock().unwrap().is_some());
+
+    *web.profile.lock().unwrap() = main;
+    assert_eq!(out(true).await, Ok(json!(true)));
+    assert_eq!(titles(&web), 1);
+    assert!(web.session.lock().unwrap().is_none());
+}
+
 /// Without a server in the build or in Settings, the account says so instead of failing.
 #[tokio::test]
 async fn without_a_server_sync_is_unavailable() {

@@ -320,6 +320,15 @@ const MIGRATIONS: &[&str] = &[
         fetched_at INTEGER NOT NULL
     );
 "#,
+    // v20: the account's profiles and settings are read from the start once more. Up to v14 a
+    // device read profiles without the PIN and the kids mark (v15, v16) and moved its cursor
+    // past them, so one set on the account's page before the update never got here. Moved back,
+    // not removed: without a cursor the next sync would count as the first and join the
+    // account's profiles by name again (`sync_once`).
+    r#"
+    UPDATE settings SET value = '1970-01-02T00:00:00+00:00'
+    WHERE key LIKE 'sync.cursor.%.profiles' OR key LIKE 'sync.cursor.%.settings';
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).
@@ -662,6 +671,33 @@ mod tests {
             .unwrap();
         let s = Store::init(conn, None).unwrap();
         assert_eq!(s.profiles().unwrap()[0].position, 1000);
+    }
+
+    /// Up to v14 a device read the account's profiles without their PIN and kids mark, and its
+    /// cursor moved past those rows: they are read again, or the marks would never get here.
+    #[test]
+    fn an_updated_device_reads_the_accounts_profiles_and_settings_again() {
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 14);
+        conn.execute_batch(
+            "INSERT INTO settings (key, value) VALUES
+               ('sync.cursor.me.profiles', '2026-12-20T10:00:00+00:00'),
+               ('sync.cursor.me.settings', '2026-12-20T10:00:00+00:00'),
+               ('sync.cursor.me.library', '2026-12-20T10:00:00+00:00');",
+        )
+        .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        let cursor = |table| s.setting(&crate::keys::cursor("me", table)).unwrap();
+        for table in ["profiles", "settings"] {
+            let again = cursor(table).expect("a cursor gone would join the account again");
+            // Before any account existed, and still not the start, which means "never synced".
+            assert!(
+                again.as_str() < "2000-01-01" && again != crate::sync::EPOCH,
+                "{table}: {again}"
+            );
+        }
+        // Whole libraries are not fetched again for it.
+        assert_eq!(cursor("library").unwrap(), "2026-12-20T10:00:00+00:00");
     }
 
     /// A synced household's order belongs to the account: local ids differ between devices.

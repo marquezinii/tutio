@@ -65,6 +65,10 @@ const fresh = typeof location !== "undefined" && new URLSearchParams(location.se
 const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
 // `?kidsblocked`: TMDB can't tell the ratings now, so a kids profile is shown nothing.
 const kidsBlocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("kidsblocked");
+// `?refused`: signed in to an account whose server no longer takes this device's session, as after
+// deleting the account (or changing its password) somewhere else.
+const refused = typeof location !== "undefined" && new URLSearchParams(location.search).has("refused");
+if (refused) settings.set("mock.email", "ana@example.com");
 // `?family`: the account signed in to already has the family's profiles, the first one locked.
 // They take the place of the fresh device's own, as the backend's first sync does.
 const family = typeof location !== "undefined" && new URLSearchParams(location.search).has("family");
@@ -431,8 +435,8 @@ const handlers: Handlers = {
     available: true,
     email: settings.get("mock.email") ?? null,
     lastSync: null,
-    error: null,
-    needsSignIn: false,
+    error: refused ? "session_not_found" : null,
+    needsSignIn: refused && settings.has("mock.email"),
   }),
   // A code "arrives" by email: 123456.
   sync_sign_up: () => null,
@@ -451,8 +455,10 @@ const handlers: Handlers = {
     checkCode(code);
     return signIn(email);
   },
-  sync_sign_out: () => {
+  sync_sign_out: ({ force, keep }) => {
+    if (refused && !force && !keep) throw new Error("sync_unsent");
     settings.delete("mock.email");
+    return !!keep;
   },
   sync_now: () => ({ pulled: 0, pushed: 0 }),
   sync_configure: desktopOnly("sync_configure"),

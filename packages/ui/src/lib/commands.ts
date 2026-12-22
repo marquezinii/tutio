@@ -237,7 +237,7 @@ export type Commands = {
   sync_request_reset: Cmd<{ email: string }, void>;
   sync_reset_password: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
   sync_now: Cmd<None, { pulled: number; pushed: number }>;
-  sync_sign_out: Cmd<{ defaultName: string | null; force: boolean | null }, void>;
+  sync_sign_out: Cmd<{ defaultName: string | null; force: boolean | null; keep: boolean | null }, boolean>;
   sync_configure: Cmd<{ url: string; key: string }, SyncInfo>;
   trackers_status: Cmd<None, TrackerInfo[]>;
   tracker_connect: Cmd<{ service: string }, ConnectCode>;

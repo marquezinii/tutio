@@ -19,8 +19,8 @@ mod wire;
 
 pub use auth::SignUp;
 pub use device::{
-    Cycle, Joining, SyncStatus, cloud_config, custom_server, joining, run_cycle, save_session,
-    saved_session,
+    Cycle, Joining, SigningOut, SyncStatus, cloud_config, custom_server, joining, run_cycle,
+    save_session, saved_session,
 };
 pub use wire::{
     ACCOUNT_PREFIX, AddonChanges, AddonRow, Cloud, LibraryRow, ListItemRow, ListRow, Outbox,
@@ -222,6 +222,8 @@ impl Store {
         // Deletions made for that account. Add-on removals stay: they also keep a removed
         // stock add-on from being installed again at launch.
         tx.execute("DELETE FROM tombstones WHERE kind <> 'addon'", [])?;
+        // The family lock is that account's too (`family_locked`).
+        tx.execute("DELETE FROM settings WHERE key = ?1", [keys::FAMILY_LOCK])?;
         let keys = TABLES
             .iter()
             .map(|t| cursor_key(user_id, t))
@@ -290,6 +292,9 @@ pub struct SyncOutcome {
     pub push_error: Option<Error>,
 }
 
+/// The cursor of a table never pulled: with it (and no "joined" mark) a sync is the first one.
+pub(crate) const EPOCH: &str = "1970-01-01T00:00:00+00:00";
+
 /// Run one pull-then-push cycle. The store lock is only held between network calls.
 pub async fn sync_once(
     http: &reqwest::Client,
@@ -298,7 +303,7 @@ pub async fn sync_once(
     store: &Mutex<Store>,
 ) -> Result<SyncOutcome> {
     let mut report = SyncReport::default();
-    let epoch = "1970-01-01T00:00:00+00:00".to_owned();
+    let epoch = EPOCH.to_owned();
     let cursor = |table: &str| -> String {
         store
             .lock()
@@ -824,8 +829,11 @@ mod tests {
         st.set_setting(&cursor_key("x", "library"), "2026-12-17T10:00:00+00:00")
             .unwrap();
         st.set_setting("sync.joined.x", "1").unwrap();
+        st.set_setting(keys::FAMILY_LOCK, "1").unwrap();
 
         st.forget_deleted_account("x").unwrap();
+        // The lock was that account's: the next one says its own.
+        assert!(st.setting(keys::FAMILY_LOCK).unwrap().is_none());
         assert!(st.setting(&cursor_key("x", "library")).unwrap().is_none());
         assert!(st.setting("sync.joined.x").unwrap().is_none());
         assert_eq!(st.profiles().unwrap().len(), 3, "local data stays");

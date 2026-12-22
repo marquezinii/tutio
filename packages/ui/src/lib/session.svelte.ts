@@ -47,7 +47,7 @@ export async function loadProfiles() {
     if (wasKids !== isKids()) cacheClear();
     // A lone profile is already "chosen": adding a second one mid-session must not throw
     // the person out to "who's watching?". The question comes back on the next launch.
-    if (profiles.length <= 1) markChosen();
+    if (profiles.length <= 1 && !activeProfile()?.locked) markChosen();
     // The backend went on as another profile by itself: the one in use was deleted, or signing
     // in replaced it with the account's first one. Nobody chose that one, and it may have a PIN.
     else if (session.chosen && sessionStorage.getItem(CHOSEN_KEY) !== activeKey()) askWhoIsWatching();
@@ -102,6 +102,11 @@ export function askWhoIsWatching(next = "/") {
   session.chosen = false;
   session.next = next;
   sessionStorage.removeItem(CHOSEN_KEY);
+}
+
+/** "Who's watching?" is still to be answered: there is a choice to make, or a PIN to ask. */
+export function gateNeeded(): boolean {
+  return !session.chosen && (session.profiles.length > 1 || !!activeProfile()?.locked);
 }
 
 /** What tells the profile in use from the others, also once the database starts over. */
