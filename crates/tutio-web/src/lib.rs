@@ -136,9 +136,9 @@ pub const COMMANDS: &[&str] = &[
 ];
 
 /// Commands of the worker's own, which the interface's map doesn't name: the page's background
-/// sync, what this browser decodes, and the subtitles as WebVTT for its `<video>`
-/// (`packages/ui/src/lib/web.svelte.ts`, `webPlayer.ts`).
-pub const WORKER_COMMANDS: &[&str] = &["sync_background", "web_caps", "web_subtitles"];
+/// sync, what this browser decodes, the subtitles as WebVTT for its `<video>`, and what a sound
+/// mode does (`packages/ui/src/lib/web.svelte.ts`, `webPlayer.ts`).
+pub const WORKER_COMMANDS: &[&str] = &["sync_background", "web_caps", "web_subtitles", "web_sound"];
 
 /// The app state of one browser: one database, one profile in use, one account.
 pub struct Web {
@@ -267,6 +267,11 @@ impl Web {
                 ok(())
             }
             "web_subtitles" => ok(self.web_subtitles(a).await?),
+            "web_sound" => {
+                let mode: String = arg(a, "mode")?;
+                let mode = tutio_core::sound::SoundMode::parse(&mode);
+                ok(mode.ok_or("player_command_refused")?.shape())
+            }
             "search" => ok(self.search(&arg::<String>(a, "query")?).await),
             "calendar" => ok(self.calendar().await?),
             "localize" => {

@@ -128,7 +128,8 @@ jobs:
               - pnpm-lock.yaml
               - pnpm-workspace.yaml
             # The Rust lib.rs files below hold the command lists packages/ui/src/lib/commands.test.ts
-            # compares (scripts/architecture.test.mjs checks they stay here).
+            # compares, and the core's sound files what its sound modes are checked against
+            # (scripts/architecture.test.mjs checks they stay here).
             ui:
               - .github/workflows/ci.yml
               - .node-version
@@ -139,6 +140,8 @@ jobs:
               - crates/tutio-shell/src/lib.rs
               - apps/desktop/src-tauri/src/lib.rs
               - apps/android/src-tauri/src/lib.rs
+              - crates/tutio-core/src/sound.json
+              - crates/tutio-core/tests/sound-cases.json
             desktop:
               - *shared
               - .node-version

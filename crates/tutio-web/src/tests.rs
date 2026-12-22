@@ -75,6 +75,16 @@ async fn every_listed_command_is_answered() {
     assert_eq!(unknown, Err("web_unsupported: play".into()));
 }
 
+/// The page picks a sound mode by name and gets the core's numbers for it; nothing else is a mode.
+#[tokio::test]
+async fn a_sound_mode_is_a_name_and_the_core_has_its_numbers() {
+    let (web, _) = web();
+    let night = call(&web, "web_sound", json!({"mode": "night"})).await;
+    assert_eq!(night.unwrap()["ceilingDb"], -12.0);
+    let made_up = call(&web, "web_sound", json!({"mode": "lavfi=[volume=9]"})).await;
+    assert_eq!(made_up, Err("player_command_refused".into()));
+}
+
 /// The library, Continue watching and seen marks keep the active profile's, as in the apps.
 #[tokio::test]
 async fn the_library_and_history_belong_to_the_active_profile() {

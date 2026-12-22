@@ -5,10 +5,14 @@
 // labels didn't name) ends with an error and the player moves on, as with any broken source.
 //
 // Subtitles come from the worker already as WebVTT (`web_subtitles`) and go on as text tracks.
-// HLS plays natively where the browser can (Safari), else through hls.js, loaded only then.
-// The `<video>` carries no `crossorigin`: video hosts rarely send CORS headers.
+// HLS plays natively where the browser can (Safari, newer Chromium), else through hls.js, loaded
+// only then. The `<video>` carries no `crossorigin`: video hosts rarely send CORS headers. Only a
+// sound mode changes that, and only for a host that turned out to send them (`Way`, webSound.ts).
+import { soundMode } from "./player/sound";
+import type { SoundShape } from "./player/soundDsp";
+import type { PlaybackInfo, PlayerEvent, SoundMode, Stream } from "./types";
 import { emitWeb } from "./webEvents";
-import type { PlaybackInfo, PlayerEvent, Stream } from "./types";
+import { allowsCors, isTaken, releaseSound, setTakenVolume, shapeSound, soundCapable, wakeSound } from "./webSound";
 
 type Ask = (cmd: string, args: unknown) => Promise<unknown>;
 type Hls = import("hls.js").default;
@@ -42,11 +46,134 @@ let shownPicture = false;
 /** Where this title was asked to start (0: its beginning). */
 let startAt = 0;
 
+// ---- sound modes ------------------------------------------------------------------------
+let mode: SoundMode = "original";
+/** How a film gets to the `<video>`: as any address does, with `crossorigin`, or fed by hls.js.
+ * Only in the last two does the browser let its sound be shaped. */
+type Way = "plain" | "cors" | "hls";
+let url = "";
+let way: Way = "plain";
+/** The way this film's sound could be shaped, once known to work. Null: the page offers no mode. */
+let shaped: Way | null = null;
+/** The same film is being loaded another way: until it is there, the page hears nothing of it. */
+let swapping = false;
+/** The volume, 0 to 1: a taken element plays at 1 and the volume comes after the modes. */
+let level = 1;
+
+function offerSound(by: Way | null) {
+  shaped = by;
+  prop("sound-available", by !== null);
+}
+
+const playsHls = (v: HTMLVideoElement) => v.canPlayType("application/vnd.apple.mpegurl") !== "";
+const feedsHls = () => typeof MediaSource !== "undefined" && MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"');
+
+/** Asks the film's server whether its sound may be shaped, and answers the way for it. HLS only
+ * through hls.js: what a browser's own HLS hands over differs (in Safari, silence). */
+async function wayToShape(): Promise<Way | null> {
+  if (!soundCapable() || (isPlaylist(url) && !feedsHls())) return null;
+  return (await allowsCors(url)) ? (isPlaylist(url) ? "hls" : "cors") : null;
+}
+
+function setLevel(to: number) {
+  level = to;
+  if (!video) return;
+  if (!isTaken(video)) video.volume = to;
+  else {
+    setTakenVolume(video.muted ? 0 : to);
+    prop("volume", Math.round(to * 100));
+  }
+}
+
+/** Puts the mode in force on what plays. False: this browser doesn't let it now (no click on the
+ * page yet), and the film goes on with its own sound. */
+async function applySound(mine: number): Promise<boolean> {
+  const v = video;
+  if (!v || way === "plain" || way !== shaped || (mode === "original" && !isTaken(v))) return true;
+  const shape = (await ask("web_sound", { mode })) as SoundShape;
+  if (mine !== generation) return true;
+  // Not if the film fell back to its plain way meanwhile: that would silence it.
+  const done = await shapeSound(v, shape, () => mine === generation && video === v && way === shaped);
+  if (done && mine === generation) setTakenVolume(v.muted ? 0 : level);
+  return done;
+}
+
+/** Another mode while a film plays. */
+async function setMode(to: SoundMode) {
+  // The core knows the modes: a wrong one is refused here, before anything changes.
+  await ask("web_sound", { mode: to });
+  const was = mode;
+  mode = to;
+  const v = video;
+  if (!v) return;
+  if (shaped && way !== shaped && to !== "original") await swap(v, shaped, generation);
+  if (!(await applySound(generation))) {
+    mode = was;
+    throw "sound_unavailable";
+  }
+}
+
+/** Loads the film by `how`, from `at` seconds. */
+async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
+  way = how;
+  hls?.destroy();
+  hls = null;
+  if (how === "cors") v.crossOrigin = "anonymous";
+  else v.removeAttribute("crossorigin");
+  if (how !== "hls") {
+    v.src = url;
+    if (at) v.currentTime = at;
+    return;
+  }
+  const Hls = (await import("hls.js")).default;
+  if (mine !== generation) throw "cancelled";
+  if (!Hls.isSupported()) throw "no_playable_source";
+  // No worker: the page's CSP allows workers from this host only, not from blob: addresses.
+  const h = new Hls({ enableWorker: false, startPosition: at || -1 });
+  h.on(Hls.Events.ERROR, (_e, data) => {
+    if (data.fatal && mine === generation && hls === h) broke(v, data.details);
+  });
+  h.loadSource(url);
+  h.attachMedia(v);
+  hls = h;
+}
+
+/** The same film another way, at the same moment. For the page nothing was loaded anew. */
+async function swap(v: HTMLVideoElement, to: Way, mine: number) {
+  // A live stream goes on from its edge.
+  const at = Number.isFinite(v.duration) ? v.currentTime : 0;
+  const [paused, speed] = [v.paused, v.playbackRate];
+  swapping = true;
+  const loaded = new Promise((done) => v.addEventListener("loadedmetadata", done, { once: true }));
+  await load(v, to, at, mine);
+  await loaded;
+  if (mine !== generation) return;
+  swapping = false;
+  v.playbackRate = speed;
+  if (!paused) start(v, mine);
+}
+
+/** The film stopped with an error. When only the way for its sound did (a server that allowed
+ * the question and then not the film), it goes on as any other: the film matters more. */
+function broke(old: HTMLVideoElement, error: string) {
+  if (way === "plain" || (isPlaylist(url) && !playsHls(old))) {
+    swapping = false;
+    emit({ type: "endFile", reason: "error", error });
+    return;
+  }
+  const at = shownPicture ? old.currentTime : startAt;
+  const [paused, speed] = [shownPicture && old.paused, old.playbackRate];
+  offerSound(null);
+  const v = isTaken(old) ? replaceElement(old) : old;
+  load(v, "plain", at, generation);
+  v.playbackRate = speed;
+  // During a swap the page still waits for its end, which starts the film.
+  if (!swapping && !paused) start(v, generation);
+}
+
 /** Whether this browser plays HLS: natively, or with Media Source Extensions (hls.js). */
 export function hlsPlayable(): boolean {
-  const v = document.createElement("video");
-  if (v.canPlayType("application/vnd.apple.mpegurl")) return true;
-  return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"');
+  return playsHls(document.createElement("video")) || feedsHls();
 }
 
 /** What this browser's `<video>` decodes (`tutio_core::autopick::BrowserCaps`). */
@@ -77,13 +204,13 @@ function element(): HTMLVideoElement {
     background: "#000",
     objectFit: "contain",
   });
-  const mine = () => v.dataset.generation === String(generation);
+  const mine = () => !swapping && v.dataset.generation === String(generation);
   v.addEventListener("loadedmetadata", () => {
     if (!mine()) return;
     emit({ type: "fileLoaded" });
     prop("duration", Number.isFinite(v.duration) ? v.duration : 0);
     prop("track-list", trackList());
-    prop("volume", Math.round(v.volume * 100));
+    prop("volume", Math.round(level * 100));
     prop("mute", v.muted);
     prop("pip-available", !!document.pictureInPictureEnabled);
     // Asked to start in the middle of a file whose server only sends it whole: it would start
@@ -100,6 +227,7 @@ function element(): HTMLVideoElement {
   v.addEventListener("playing", () => {
     if (!mine()) return;
     prop("paused-for-cache", false);
+    if (!shownPicture) probeSound(v);
     // The first picture, and every restart after a seek (mpv's playback-restart).
     shownPicture = true;
     emit({ type: "playbackRestart" });
@@ -107,11 +235,19 @@ function element(): HTMLVideoElement {
   v.addEventListener("seeked", () => mine() && shownPicture && emit({ type: "playbackRestart" }));
   v.addEventListener("waiting", () => mine() && prop("paused-for-cache", true));
   v.addEventListener("pause", () => mine() && !v.ended && prop("pause", true));
-  v.addEventListener("play", () => mine() && prop("pause", false));
+  v.addEventListener("play", () => {
+    if (!mine()) return;
+    prop("pause", false);
+    wakeSound(v);
+  });
   v.addEventListener("volumechange", () => {
     if (!mine()) return;
-    prop("volume", Math.round(v.volume * 100));
+    if (isTaken(v)) setTakenVolume(v.muted ? 0 : level);
+    else level = v.volume;
+    prop("volume", Math.round(level * 100));
     prop("mute", v.muted);
+    // Unmuted by a click: the first one on this page may be what the sound mode waited for.
+    if (!v.muted && !isTaken(v)) applySound(generation).catch(() => {});
   });
   v.addEventListener("ended", () => {
     if (!mine()) return;
@@ -129,13 +265,38 @@ function element(): HTMLVideoElement {
     }
   });
   v.addEventListener("error", () => {
-    if (!mine() || !v.error) return;
-    emit({ type: "endFile", reason: "error", error: mediaError(v.error) });
+    if (v.dataset.generation === String(generation) && v.error) broke(v, mediaError(v.error));
   });
   v.addEventListener("enterpictureinpicture", () => prop("pip", true));
   v.addEventListener("leavepictureinpicture", () => prop("pip", false));
   document.body.prepend(v);
   video = v;
+  return v;
+}
+
+/** Once a film plays in the original mode: whether the modes could be offered for it. Asked only
+ * now, so it never delays the picture. (With a mode chosen it was asked before loading.) */
+async function probeSound(v: HTMLVideoElement) {
+  // Taking its sound means loading it again: not where that would start the film over.
+  if (way !== "plain" || shaped || mode !== "original" || !canJump(v)) return;
+  const mine = generation;
+  const by = await wayToShape();
+  if (by && mine === generation && way === "plain") offerSound(by);
+}
+
+/** A `<video>` whose sound was taken can only play what may be taken: a new one in its place. */
+function replaceElement(old: HTMLVideoElement): HTMLVideoElement {
+  const muted = old.muted;
+  releaseSound(old);
+  // Whatever it still says is about nothing the page plays.
+  old.dataset.generation = "";
+  old.remove();
+  video = null;
+  const v = element();
+  v.dataset.generation = String(generation);
+  v.append(...subs.map((s) => s.track));
+  v.volume = level;
+  v.muted = muted;
   return v;
 }
 
@@ -196,6 +357,7 @@ function unload(v: HTMLVideoElement) {
   subs = [];
   atEnd = false;
   shownPicture = false;
+  swapping = false;
   v.removeAttribute("src");
   v.load();
 }
@@ -231,40 +393,39 @@ function styleCues(p: Record<string, unknown>) {
 
 /** Starts `stream`, at `resumeAt` seconds; the title's events follow as "player" events. */
 export async function webPlay(stream: Stream, resumeAt: number | null, kind: string | null, videoId: string | null): Promise<PlaybackInfo> {
-  const url = stream.url ?? "";
-  if (!url) throw "no_playable_source";
-  const v = element();
+  if (!stream.url) throw "no_playable_source";
+  let v = element();
   unload(v);
   const mine = ++generation;
+  url = stream.url;
   v.dataset.generation = String(mine);
+  offerSound(null);
   startAt = resumeAt ?? 0;
   const p = await prefs();
+  if (mine !== generation) throw "cancelled";
   styleCues(p);
+  mode = soundMode(p);
+  let how: Way = isPlaylist(url) && !playsHls(v) ? "hls" : "plain";
+  if (how === "hls") offerSound(soundCapable() ? how : null);
+  else if (mode !== "original") {
+    const by = await wayToShape();
+    if (mine !== generation) throw "cancelled";
+    if (by) offerSound((how = by));
+  }
+  if (how === "plain" && isTaken(v)) v = replaceElement(v);
   // The starting volume applies once per session, like the apps; after that the one set in the
   // player carries on.
   if (!startingVolumeSet && typeof p.volume === "number") {
     startingVolumeSet = true;
-    v.volume = Math.min(100, Math.max(0, p.volume)) / 100;
+    setLevel(Math.min(100, Math.max(0, p.volume)) / 100);
   }
-  if (isPlaylist(url) && !v.canPlayType("application/vnd.apple.mpegurl")) {
-    const Hls = (await import("hls.js")).default;
-    if (mine !== generation) throw "cancelled";
-    if (!Hls.isSupported()) throw "no_playable_source";
-    // No worker: the page's CSP allows workers from this host only, not from blob: addresses.
-    const h = new Hls({ enableWorker: false, startPosition: resumeAt ?? -1 });
-    h.on(Hls.Events.ERROR, (_e, data) => {
-      if (data.fatal && mine === generation) emit({ type: "endFile", reason: "error", error: data.details });
-    });
-    h.loadSource(url);
-    h.attachMedia(v);
-    hls = h;
-  } else {
-    v.src = url;
-    if (resumeAt) v.currentTime = resumeAt;
-  }
-  start(v, mine);
+  await load(v, how, startAt, mine);
+  // Before the first sound, so the film doesn't start in one mode and go on in another.
+  await applySound(mine).catch(() => {});
+  if (mine !== generation) throw "cancelled";
+  start(element(), mine);
   addSubtitles(stream, kind, videoId, mine);
-  return { url, fileName: stream.behaviorHints.filename ?? null };
+  return { url: stream.url, fileName: stream.behaviorHints.filename ?? null };
 }
 
 /** Plays; where the browser refuses sound before a click on this page, plays muted instead (the
@@ -355,7 +516,10 @@ export async function webSet(name: string, value: string) {
       v.muted = value === "true" || value === "yes";
       break;
     case "volume":
-      v.volume = Math.min(100, Math.max(0, Number(value))) / 100;
+      setLevel(Math.min(100, Math.max(0, Number(value))) / 100);
+      break;
+    case "sound-mode":
+      await setMode(value as SoundMode);
       break;
     case "speed":
       v.playbackRate = Number(value) || 1;
