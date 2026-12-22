@@ -6,6 +6,7 @@ import {
   episodeWindow,
   hasSeasons,
   nextEpisode,
+  nextToPlay,
   resumeEpisode,
   seasonEpisodes,
   seasonList,
@@ -37,6 +38,19 @@ describe("episodes", () => {
     expect(nextEpisode([ep(1, 1), ep(1, 2)], "tt1:1:2")).toBeUndefined();
     expect(nextEpisode([ep(1, 1)], "unknown")).toBeUndefined();
     expect(FINISHED).toBe(0.92);
+  });
+
+  // The weekly case: "Continue watching" waits for it, the player has nothing to start yet.
+  it("a_next_episode_not_out_yet_is_nothing_to_play", () => {
+    const now = Date.parse("2026-12-20T12:00:00Z");
+    const soon = { ...ep(1, 2), released: "2026-12-27T00:00:00.000Z" };
+    expect(nextEpisode([ep(1, 1), soon], "tt1:1:1")).toBe(soon);
+    expect(nextToPlay(soon, now)).toBeNull();
+    expect(nextToPlay(soon, Date.parse("2026-12-27T00:00:01Z"))).toBe(soon);
+    // No date given: it plays.
+    expect(nextToPlay(ep(1, 2), now)).toEqual(ep(1, 2));
+    expect(nextToPlay(null, now)).toBeNull();
+    expect(nextToPlay(undefined, now)).toBeNull();
   });
 
   // Some anime add-ons list episodes without seasons (kitsu ids): they still follow each other.

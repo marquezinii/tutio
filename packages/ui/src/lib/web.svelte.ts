@@ -6,6 +6,7 @@
 //
 // One tab owns the database at a time (a Web Lock in the worker). A second tab shows "open in
 // another tab" with a button that takes it over: the first tab then lets go and says the same.
+import { setLocale, systemLocale } from "./i18n/index.svelte";
 import type { ArgsOf, CommandName, RetOf, UpdateStatus } from "./commands";
 import { emitWeb } from "./webEvents";
 import { measureCaps, playerWorker, webCommand, webPlay, webSet, webStop } from "./webPlayer";
@@ -19,6 +20,8 @@ export const inWeb = import.meta.env.VITE_TUTIO_WEB === "1";
 export const web = $state({
   status: "starting" as "starting" | "ready" | "elsewhere" | "failed",
   error: "",
+  /** Failed because the database kept here doesn't open: starting over is a way out (`startOver`). */
+  broken: false,
 });
 
 const NO_UPDATES: UpdateStatus = {
@@ -50,7 +53,10 @@ const LOCAL: Local = {
   discord_presence: () => {},
   torrent_stats: () => null,
   // The video plays in the page itself (webPlayer.ts).
-  play: ({ request }) => webPlay(request.stream, request.resumeAt, request.kind, request.videoId),
+  play: ({ request }) => {
+    keepData();
+    return webPlay(request.stream, request.resumeAt, request.kind, request.videoId);
+  },
   player_command: ({ args }) => webCommand(args),
   player_set: ({ name, value }) => webSet(name, value),
   player_stop: () => webStop(),
@@ -75,14 +81,9 @@ type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
 let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Map<number, Pending>();
-let opened!: Promise<void>;
 let markOpened!: () => void;
+const opened = new Promise<void>((resolve) => (markOpened = resolve));
 const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("tutio-owner") : null;
-
-function resetOpened() {
-  opened = new Promise((resolve) => (markOpened = resolve));
-}
-resetOpened();
 
 /** Rejects what is waiting on a worker that is going away. */
 function dropPending(reason: string) {
@@ -102,11 +103,10 @@ function boot(take: boolean) {
         startBackgroundSync();
         return;
       case "busy":
-        web.status = "elsewhere";
+        noDatabase("elsewhere");
         return;
       case "failed":
-        web.status = "failed";
-        web.error = String(data.error ?? "");
+        noDatabase("failed", String(data.error ?? ""), !!data.database);
         return;
       case "event":
         emitWeb(data.name, data.payload ? JSON.parse(data.payload) : undefined);
@@ -121,24 +121,84 @@ function boot(take: boolean) {
     }
   };
   worker.onerror = (e) => {
-    web.status = "failed";
-    web.error = e.message || "worker";
+    noDatabase("failed", e.message || "worker");
   };
   worker.postMessage({ type: "start", take });
 }
 
-function started() {
-  if (!worker && typeof Worker !== "undefined") boot(false);
+/** Why this tab has no database, for the notice (WebNotice.svelte). */
+async function noDatabase(status: "elsewhere" | "failed", error = "", database = false) {
+  // The language chosen in Settings is in the database too: until it was read, the browser's own.
+  if (web.status === "starting") await setLocale(systemLocale()).catch(() => {});
+  const broken = database && (await databaseKept());
+  Object.assign(web, { status, error, broken });
 }
 
-/** Takes Tutio over from the tab that has it open. */
+/** Set by "Use here", for the page that opens next. */
+const TAKE = "tutio.take";
+
+function started() {
+  if (worker || typeof Worker === "undefined") return;
+  let take = false;
+  try {
+    take = sessionStorage.getItem(TAKE) !== null;
+    sessionStorage.removeItem(TAKE);
+  } catch {
+    // A browser that keeps nothing for the page: the worker finds out and says so.
+  }
+  if (take) channel?.postMessage("take");
+  boot(take);
+}
+
+/**
+ * Takes Tutio over from the tab that has it open. The page opens again to do it: what this one
+ * holds (the profile, the lists, a film and its place) is from before the other tab's turn.
+ */
 export function useHere() {
-  channel?.postMessage("take");
+  sessionStorage.setItem(TAKE, "1");
+  location.reload();
+}
+
+/** Where the core keeps the database in the browser's private storage: its pool's default folder
+ * (crates/tutio-web/src/wasm.rs). */
+const DATABASE = ".opfs-sahpool";
+
+/** Whether a database was ever kept here (never, where the browser keeps nothing: a private window). */
+async function databaseKept(): Promise<boolean> {
+  try {
+    await (await navigator.storage.getDirectory()).getDirectoryHandle(DATABASE);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Erases the database that doesn't open, and opens the page as on a first visit. Not when another
+ * tab opened it after all (the worker's lock, apps/web/worker.js).
+ */
+export async function startOver() {
   worker?.terminate();
   worker = null;
-  dropPending("web_elsewhere");
-  web.status = "starting";
-  boot(true);
+  await navigator.locks.request("tutio-database", { ifAvailable: true }, async (lock) => {
+    // The worker's file handles can outlive it for a moment.
+    for (let attempt = 1; lock && attempt <= 20 && (await databaseKept()); attempt++) {
+      const root = await navigator.storage.getDirectory();
+      await root.removeEntry(DATABASE, { recursive: true }).catch(() => new Promise((r) => setTimeout(r, 150)));
+    }
+  });
+  location.reload();
+}
+
+let askedToKeep = false;
+/**
+ * Asks the browser not to clear the database by itself when space runs short. With the first film
+ * and not before: by then there is something to lose, and Firefox puts the question to the person.
+ */
+function keepData() {
+  if (askedToKeep) return;
+  askedToKeep = true;
+  navigator.storage?.persist?.().catch(() => {});
 }
 
 // Another tab took Tutio over: let go of the database and say so.
@@ -148,12 +208,10 @@ if (channel) {
     worker.terminate();
     worker = null;
     dropPending("web_elsewhere");
-    resetOpened();
     web.status = "elsewhere";
   };
 }
 
-/** Sends one command to the worker once it has the database. */
 /**
  * A call for the worker. The arguments travel as JSON text, which the core reads as it is:
  * screens often hold them in `$state`, whose proxies a `postMessage` can't copy (it throws
@@ -163,7 +221,10 @@ export function callMessage(id: number, cmd: string, args: unknown) {
   return { type: "call" as const, id, cmd, args: JSON.stringify(args ?? {}) };
 }
 
+/** Sends one command to the worker once it has the database. While another tab has it, refused:
+ * kept for later, it would write over what that tab did, and a new worker could take it back. */
 async function send(cmd: string, args: unknown): Promise<unknown> {
+  if (web.status === "elsewhere") throw "web_elsewhere";
   started();
   await opened;
   const w = worker;

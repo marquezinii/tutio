@@ -212,6 +212,26 @@ test("the volume and mute still work with a mode on, and don't undo it", async (
   await expectLevel(page, expected("night"));
 });
 
+// Turning the volume or the sound on while the film loads asks for the mode a second time: the
+// second taking used to cut the first one's way to the speakers, for this film and the next ones.
+test("asked for the mode twice at once, the film is heard, in the last mode asked", async ({ page }) => {
+  await open(page);
+  const taken = await page.evaluate(
+    async ([url, voices, night]) => {
+      const path = "/src/lib/webSound.ts";
+      const sound = (await import(/* @vite-ignore */ path)) as typeof import("../src/lib/webSound");
+      const v = Object.assign(document.createElement("video"), { crossOrigin: "anonymous", src: url });
+      document.body.append(v);
+      const both = await Promise.allSettled([sound.shapeSound(v, voices, () => true), sound.shapeSound(v, night, () => true)]);
+      await v.play();
+      return both.map((r) => (r.status === "fulfilled" ? r.value : String(r.reason)));
+    },
+    [`${at}/open.wav`, MODES.voices, MODES.night] as const,
+  );
+  expect(taken).toEqual([true, true]);
+  await expectLevel(page, expected("night"));
+});
+
 test("a film whose server doesn't allow it plays as it is, and no mode is offered", async ({ page }) => {
   await open(page, { soundMode: "night" });
   await play(page, "/closed.wav");

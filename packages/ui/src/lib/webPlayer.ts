@@ -38,6 +38,10 @@ let hls: Hls | null = null;
 /** Bumped by every play and stop: a late answer about an older title is dropped. */
 let generation = 0;
 let subs: { track: HTMLTrackElement; lang: string; title: string; url: string }[] = [];
+/** Which of them is on, counted from 1 (0: none). */
+let subOn = 0;
+/** The subtitles' delay for the title playing, in seconds. */
+let subDelay = 0;
 /** Each cue's own times, before a subtitle delay moved it. */
 const cueTimes = new WeakMap<VTTCue, [number, number]>();
 let startingVolumeSet = false;
@@ -52,6 +56,8 @@ let mode: SoundMode = "original";
  * Only in the last two does the browser let its sound be shaped. */
 type Way = "plain" | "cors" | "hls";
 let url = "";
+/** The film is an HLS playlist: its address says so, or it turned out to be one (`secretPlaylist`). */
+let playlist = false;
 let way: Way = "plain";
 /** The way this film's sound could be shaped, once known to work. Null: the page offers no mode. */
 let shaped: Way | null = null;
@@ -71,8 +77,8 @@ const feedsHls = () => typeof MediaSource !== "undefined" && MediaSource.isTypeS
 /** Asks the film's server whether its sound may be shaped, and answers the way for it. HLS only
  * through hls.js: what a browser's own HLS hands over differs (in Safari, silence). */
 async function wayToShape(): Promise<Way | null> {
-  if (!soundCapable() || (isPlaylist(url) && !feedsHls())) return null;
-  return (await allowsCors(url)) ? (isPlaylist(url) ? "hls" : "cors") : null;
+  if (!soundCapable() || (playlist && !feedsHls())) return null;
+  return (await allowsCors(url)) ? (playlist ? "hls" : "cors") : null;
 }
 
 function setLevel(to: number) {
@@ -159,7 +165,7 @@ async function swap(v: HTMLVideoElement, to: Way, mine: number) {
 /** The film stopped with an error. When only the way for its sound did (a server that allowed
  * the question and then not the film), it goes on as any other: the film matters more. */
 function broke(old: HTMLVideoElement, error: string) {
-  if (way === "plain" || (isPlaylist(url) && !playsHls(old))) {
+  if (way === "plain" || (playlist && !playsHls(old))) {
     swapping = false;
     emit({ type: "endFile", reason: "error", error });
     return;
@@ -172,6 +178,40 @@ function broke(old: HTMLVideoElement, error: string) {
   v.playbackRate = speed;
   // During a swap the page still waits for its end, which starts the film.
   if (!swapping && !paused) start(v, generation);
+}
+
+/**
+ * A file this browser can't make out: a playlist whose address doesn't end in `.m3u8` (a link
+ * through an add-on's own server), where the browser has no HLS of its own? Its first bytes tell;
+ * hls.js then plays it. Anything else is the broken source it looked like.
+ */
+async function secretPlaylist(v: HTMLVideoElement, error: string) {
+  const mine = generation;
+  const found = !playlist && !shownPicture && feedsHls() && (await opensAsPlaylist(url));
+  if (mine !== generation) return;
+  if (!found) return broke(v, error);
+  playlist = true;
+  offerSound(soundCapable() ? "hls" : null);
+  await load(v, "hls", startAt, mine).catch(() => {});
+  await applySound(mine).catch(() => {});
+  if (mine === generation) start(v, mine);
+}
+
+/** Whether what `url` gives starts as an HLS playlist does, as far as its server lets the page read. */
+async function opensAsPlaylist(url: string): Promise<boolean> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 5000);
+  try {
+    const r = await fetch(url, { credentials: "omit", signal: stop.signal });
+    const first = r.ok ? await r.body?.getReader().read() : undefined;
+    return new TextDecoder().decode(first?.value?.subarray(0, 16)).startsWith("#EXTM3U");
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    // Any other file would go on coming whole.
+    stop.abort();
+  }
 }
 
 /** Whether this browser plays HLS: natively, or with Media Source Extensions (hls.js). */
@@ -218,7 +258,7 @@ function element(): HTMLVideoElement {
     prop("pip-available", !!document.pictureInPictureEnabled);
     // Asked to start in the middle of a file whose server only sends it whole: it would start
     // over. The page decides (the next source, in automatic mode).
-    if (startAt && !canJump(v)) prop("seek-refused", true);
+    if (startAt) checkStart(v, generation);
   });
   v.addEventListener("durationchange", () => mine() && Number.isFinite(v.duration) && prop("duration", v.duration));
   v.addEventListener("timeupdate", () => {
@@ -265,10 +305,15 @@ function element(): HTMLVideoElement {
     if (atEnd && v.currentTime < v.duration - 0.5) {
       atEnd = false;
       prop("eof-reached", false);
+      // Back from the end means "keep watching", but the browser paused there (and the page
+      // wasn't told: at the end nothing else is meant by it).
+      v.addEventListener("seeked", () => mine() && start(v, generation), { once: true });
     }
   });
   v.addEventListener("error", () => {
-    if (v.dataset.generation === String(generation) && v.error) broke(v, mediaError(v.error));
+    if (v.dataset.generation !== String(generation) || !v.error) return;
+    if (way === "plain" && v.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) secretPlaylist(v, mediaError(v.error));
+    else broke(v, mediaError(v.error));
   });
   v.addEventListener("enterpictureinpicture", () => prop("pip", true));
   v.addEventListener("leavepictureinpicture", () => prop("pip", false));
@@ -308,6 +353,15 @@ function replaceElement(old: HTMLVideoElement): HTMLVideoElement {
 function canJump(v: HTMLVideoElement): boolean {
   if (hls || !Number.isFinite(v.duration)) return true;
   return v.seekable.length > 0 && v.seekable.end(v.seekable.length - 1) > 0;
+}
+
+/** Says so when the film can't start where it was asked to. A browser may know the film's length
+ * a moment before where it can be entered (Safari: nothing at all, `seekable` empty): it gets that
+ * moment, or resuming would pass over every source. */
+function checkStart(v: HTMLVideoElement, mine: number, waited = 0) {
+  if (mine !== generation || canJump(v)) return;
+  if (v.seekable.length > 0 || waited >= 2000) prop("seek-refused", true);
+  else setTimeout(() => checkStart(v, mine, waited + 100), 100);
 }
 
 function bufferedEnd(v: HTMLVideoElement): number {
@@ -358,6 +412,8 @@ function unload(v: HTMLVideoElement) {
     URL.revokeObjectURL(s.url);
   }
   subs = [];
+  subOn = 0;
+  subDelay = 0;
   atEnd = false;
   shownPicture = false;
   swapping = false;
@@ -401,6 +457,7 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
   unload(v);
   const mine = ++generation;
   url = stream.url;
+  playlist = isPlaylist(url);
   v.dataset.generation = String(mine);
   offerSound(null);
   startAt = resumeAt ?? 0;
@@ -408,7 +465,7 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
   if (mine !== generation) throw "cancelled";
   styleCues(p);
   mode = soundMode(p);
-  let how: Way = isPlaylist(url) && !playsHls(v) ? "hls" : "plain";
+  let how: Way = playlist && !playsHls(v) ? "hls" : "plain";
   if (how === "hls") offerSound(soundCapable() ? how : null);
   else if (mode !== "original") {
     const by = await wayToShape();
@@ -459,26 +516,41 @@ async function addSubtitles(stream: Stream, kind: string | null, videoId: string
     track.label = s.title;
     track.srclang = s.lang.slice(0, 3);
     track.src = url;
+    // A browser reads a subtitle's lines only once it is switched on.
+    track.addEventListener("load", applySubDelay);
     v.append(track);
     subs.push({ track, lang: s.lang, title: s.title, url });
   }
-  // All hidden first (a browser may show the default one by itself), then the chosen one on.
-  for (const s of subs) s.track.track.mode = "disabled";
-  const chosen = list.findIndex((s) => s.select);
-  if (chosen >= 0) subs[chosen].track.track.mode = "showing";
+  showSub(list.findIndex((s) => s.select) + 1);
+  // Right after new tracks come the browser picks by itself: Chromium puts a second one on over
+  // ours, Safari switches ours off. Ours is put back, for that moment only: a later change can be
+  // the person's, in the system's own full-screen player.
+  const until = performance.now() + 1000;
+  v.textTracks.addEventListener("change", function again() {
+    if (mine !== generation || performance.now() > until) v.textTracks.removeEventListener("change", again);
+    else showSub(subOn);
+  });
   prop("track-list", trackList());
 }
 
-/** Moves every cue of every subtitle by `delay` seconds from where it was written. */
-function applySubDelay(delay: number) {
+/** Puts one subtitle on and the others off. */
+function showSub(id: number) {
+  subOn = id;
+  subs.forEach((s, i) => (s.track.track.mode = i + 1 === id ? "showing" : "disabled"));
+  applySubDelay();
+}
+
+/** Moves every cue there is (of the subtitles that were on so far) by the delay, from where it
+ * was written. */
+function applySubDelay() {
   for (const s of subs) {
     const cues = s.track.track.cues;
     if (!cues) continue;
     for (const cue of Array.from(cues) as VTTCue[]) {
       const own = cueTimes.get(cue) ?? [cue.startTime, cue.endTime];
       cueTimes.set(cue, own);
-      cue.startTime = Math.max(0, own[0] + delay);
-      cue.endTime = Math.max(0, own[1] + delay);
+      cue.startTime = Math.max(0, own[0] + subDelay);
+      cue.endTime = Math.max(0, own[1] + subDelay);
     }
   }
 }
@@ -489,6 +561,8 @@ export function webCommand(args: string[]) {
   if (!v) return;
   const [cmd, a, how] = args;
   if (cmd === "cycle" && a === "pause") {
+    // At its end a film is only paused for the browser, where "play" means from the beginning.
+    if (v.ended) return;
     if (v.paused) start(v, generation);
     else v.pause();
   } else if (cmd === "cycle" && a === "mute") v.muted = !v.muted;
@@ -528,13 +602,13 @@ export async function webSet(name: string, value: string) {
       v.playbackRate = Number(value) || 1;
       break;
     case "sid": {
-      const id = value === "no" ? 0 : Number(value);
-      subs.forEach((s, i) => (s.track.track.mode = i + 1 === id ? "showing" : "disabled"));
+      showSub(value === "no" ? 0 : Number(value));
       prop("track-list", trackList());
       break;
     }
     case "sub-delay":
-      applySubDelay(Number(value) || 0);
+      subDelay = Number(value) || 0;
+      applySubDelay();
       break;
     case "pip":
       if (value === "true" || value === "yes") {
@@ -555,8 +629,10 @@ export function webFullscreenVideo() {
   (video as IosVideo | null)?.webkitEnterFullscreen?.();
 }
 
-/** Stops whatever plays (leaving the player, or before the next source). */
+/** Stops whatever plays (leaving the player, or before the next source). Leaving is when "where I
+ * stopped" matters most to other devices: it is sent now, as the apps do. */
 export function webStop() {
   generation++;
   if (video) unload(video);
+  ask("sync_background", {}).catch(() => {});
 }

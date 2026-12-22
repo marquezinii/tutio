@@ -3,7 +3,8 @@
 // (packages/ui/src/lib/web.ts) talks to it with messages:
 //   page → worker  {type: "start", take}            open the database (take: wait for another tab to let go)
 //                  {type: "call", id, cmd, args}    run one command (args: JSON text)
-//   worker → page  {type: "ready"} | {type: "busy"} | {type: "failed", error}
+//   worker → page  {type: "ready"} | {type: "busy"}
+//                  {type: "failed", error, database}    (database: it is there and doesn't open)
 //                  {type: "result", id, ok, value | error}
 //                  {type: "event", name, payload}    sync-changed, addons-changed, streams (payload: JSON text)
 // One tab owns the database at a time: the worker holds a Web Lock for as long as it lives
@@ -11,19 +12,19 @@
 import init, { call, start } from "./pkg/tutio_web.js";
 
 const LOCK = "tutio-database";
+/** The files are still in somebody's hands: for a moment, not broken. */
+const HELD = /NoModificationAllowed|InvalidState|access handle/i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Opens the database. Right after a reload or a tab letting go, the old worker's file handles
  * can outlive it for a moment (NoModificationAllowedError): try again a few times. */
 async function open() {
-  await init();
   for (let attempt = 1; ; attempt++) {
     try {
       await start((name, payload) => postMessage({ type: "event", name, payload }));
       return;
     } catch (e) {
-      const busy = /NoModificationAllowed|InvalidState|access handle/i.test(String(e));
-      if (!busy || attempt >= 20) throw e;
+      if (!HELD.test(String(e)) || attempt >= 20) throw e;
       await sleep(150 * attempt);
     }
   }
@@ -35,10 +36,13 @@ function begin(take) {
       postMessage({ type: "busy" });
       return;
     }
+    let loaded = false;
     try {
+      await init();
+      loaded = true;
       await open();
     } catch (e) {
-      postMessage({ type: "failed", error: String(e) });
+      postMessage({ type: "failed", error: String(e), database: loaded && !HELD.test(String(e)) });
       return;
     }
     postMessage({ type: "ready" });
