@@ -80,6 +80,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 | | |
 |---|---|
 | **Automatic sources** | Ranks sources by the quality you prefer (up to 1080p by default, 4K or data saver), seeders, your language and each add-on's track record; skips failures by itself |
+| **For you** | Suggestions from what each profile watches, and why each one is there ("Because you finished Dark"). Worked out on your device; "Not interested" changes them at once |
 | **Explore** | The whole catalog of your add-ons (Cinemeta brings the IMDb catalog of movies and series) by popularity, release year or rating, filtered by genre, with endless scrolling and sharp posters |
 | **Manual mode** | Prefer choosing? Every source, grouped by add-on, one click away |
 | **Profiles** | Up to 8, each with its own library, progress and seen marks; 42 built-in illustrated avatars, people of every look |

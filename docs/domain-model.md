@@ -46,6 +46,7 @@ Without an account, the device is the household: the same entities, nothing leav
 | Seen mark | (profile, video id), where a movie's or a whole series' video id is the title id | |
 | Account setting | Its key (`account.*`) | |
 | Connected service | (profile, service: `trakt` or `simkl`), this device only (C-1) | Its seen marks waiting to be sent are keyed (profile, service, video id). A video goes out or comes in only with an IMDb or TMDB id (`trackers::Target`, C-5) |
+| Opinion of a title (Discover) | (profile, title id), this device only | The newest one counts; a title has one opinion at a time. Backups match profiles by name, like everything else in them |
 | Source record | Add-on address and kind (`autopick::addon_key`), and each source's own key (`autopick::source_key`) | Never leaves the device |
 
 ## Invariants and who enforces them
@@ -75,6 +76,8 @@ client could break. `core` = `crates/tutio-core/src`.
 | A service's history joins a profile's (union); a mark removed here after the date there stays removed; a position follows the newer side; nothing is ever deleted on the service | R-TRK-3, R-TRK-4 | `core/store/trackers.rs` `import_seen_mark`, `import_progress` | — |
 | An import from a service leaves the account 2,000 rows under the sync caps for seen marks and positions (every profile together), newest first | R-TRK-4 | `core/trackers/mod.rs` `apply_remote`; `core/store/trackers.rs` `import_budget` | `MAX_CLOUD_SEEN_MARKS`, `MAX_CLOUD_PROGRESS` equal the server's `watched_cap`, `progress_cap` (`scripts/model.test.mjs`) |
 | A kids profile connects no service and sends nothing | R-TRK-6 | `core/store/household.rs` `may_connect_services`, asked by `core/trackers/mod.rs` on connecting, each send and each import | The interface hides the section (the backend lists no service) |
+| What a profile said in Discover, its taste and the titles gathered for it never sync, and go with the profile and with the account; only the opinions go into a backup | R-DESC-7, R-DESC-9 | `core/store/taste.rs` (own tables, no sync columns); `core/store/profiles.rs` `erase_profile`; `core/sync/account.rs` `forget_account` | — |
+| A reason in Discover is a fact of the profile's history, and for a kids profile names only titles it may see | R-DESC-6, R-DESC-9 | `core/taste/suggest.rs` `page`; `core/for_you.rs` `Sources::read`; checked by `tests/taste_eval` | — |
 | Continue watching shows at most 20 cards | R-LIB-4 | `Store::CONTINUE_WATCHING_CARDS` | — |
 | Rows the server would refuse are fitted, not lost | — | `core/sync/outbox.rs` `fit_for_cloud` | The server's column checks |
 
@@ -103,6 +106,8 @@ the concept doesn't exist in that layer.
 | Deletion marker | `Store::tombstone` | `tombstones` (`kind`: `profile`, `addon`, `library`, `progress`, `watched`) | the row itself with `deleted = true` | — |
 | Connected service | `trackers::Service`, `TrackerAccount`, `TrackerInfo` (interface) | `tracker_accounts` (`profile_id`, `service`) | — (never) | — (never) |
 | Seen mark waiting for a service | `QueuedMark`, `queue_tracker_mark` | `tracker_queue` (`profile_id`, `service`, `item_id`) | — (never) | — (never) |
+| Opinion of a title | `TasteMark`, `Opinion` | `taste_marks` (`opinion`: `like`, `no`) | — (never) | `profiles[].taste` |
+| Titles gathered to suggest, what is known of the history's titles | `for_you::Pool`, `taste::Facts` | `taste_pool`, `title_facts` (both emptied with the cache) | — (never) | — (never) |
 | Device setting | `keys::*` without a prefix | `settings` | — | `settings` |
 | Device secret | `keys::is_device_secret` (`sync.*`, `active_profile`) | `settings` | — | — (never) |
 
