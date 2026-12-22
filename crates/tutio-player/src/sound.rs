@@ -16,7 +16,7 @@ use serde_json::Value;
 
 /// Turns loud passages down past a level, then the whole up (ffmpeg's `acompressor`).
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Squeeze {
     pub threshold_db: f64,
     pub ratio: f64,
@@ -29,7 +29,7 @@ pub struct Squeeze {
 /// How to shape the sound. The numbers come from the app (`tutio_core::sound`, as JSON with
 /// these names); the default changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Sound {
     /// The centre channel's gain, where a surround film keeps its voices.
     pub voice_db: f64,

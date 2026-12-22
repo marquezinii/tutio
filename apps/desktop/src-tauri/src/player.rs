@@ -11,7 +11,14 @@ struct Mpv(tutio_player::Player);
 
 impl tutio_shell::Player for Mpv {
     fn set_property(&self, name: &str, value: &str) -> anyhow::Result<()> {
-        Ok(self.0.set_property(name, value)?)
+        match name {
+            // Not mpv's: what shapes the sound (`tutio_core::sound`'s numbers) and whether a
+            // receiver gets Dolby and DTS undecoded. The player builds the filters itself.
+            "sound" => self.0.set_sound(serde_json::from_str(value)?),
+            "passthrough" => self.0.set_passthrough(value == "yes"),
+            _ => self.0.set_property(name, value)?,
+        }
+        Ok(())
     }
 
     fn command(&self, args: &[&str]) -> anyhow::Result<()> {

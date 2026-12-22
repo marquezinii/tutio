@@ -4,10 +4,20 @@ use super::subtitles::subs_choice;
 use crate::state::Shared;
 use tutio_core::keys;
 use tutio_core::player_prefs::PlayerPrefs;
+use tutio_core::sound::SoundMode;
 use tutio_core::subtitles::{self, default_langs};
 
 pub(crate) fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
     PlayerPrefs::read(&state.store.lock().unwrap())
+}
+
+/// Puts a sound mode in force, for what plays now and everything after it. The players get its
+/// numbers, not its name: what a mode is stays in `tutio_core::sound`.
+pub(super) fn set_sound(
+    player: &crate::player::SharedPlayer,
+    mode: SoundMode,
+) -> anyhow::Result<()> {
+    player.set_property("sound", &serde_json::to_string(&mode.shape())?)
 }
 
 /// Whether this session already started a title at the volume chosen in Settings.
@@ -21,6 +31,7 @@ pub(super) fn apply_player_prefs(
     file_name: Option<&str>,
 ) {
     let prefs = player_prefs(state);
+    let sound = prefs.sound();
     let language = state.setting(keys::LANGUAGE).unwrap_or_default();
     let set = |k: &str, v: &str| {
         if let Err(e) = player.set_property(k, v) {
@@ -120,12 +131,16 @@ pub(super) fn apply_player_prefs(
     {
         set("volume", &v.min(130).to_string());
     }
+    if let Err(e) = set_sound(player, sound) {
+        tracing::warn!(error = %e, "could not apply the sound mode");
+    }
+    // Windows only: the Android player and the browser have no such property.
     set(
-        "af",
-        if prefs.normalize == Some(true) {
-            "lavfi=[dynaudnorm=f=150:g=15:p=0.6]"
+        "passthrough",
+        if prefs.passthrough == Some(true) {
+            "yes"
         } else {
-            ""
+            "no"
         },
     );
 }
