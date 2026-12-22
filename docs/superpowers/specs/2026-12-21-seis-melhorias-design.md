@@ -81,6 +81,11 @@ resto termina por trás, com limite de tempo; pacote pronto que não instalou (W
 processo morto) entra na primeira chance seguinte. Nunca instala com vídeo aberto, nunca atrapalha
 abrir de novo. Só Windows: as regras do Android ficam como estão.
 
+**Como ficou:** a "primeira chance seguinte" de um pacote pronto é o próximo fechamento. Só na
+segunda abertura em que ele ainda espera a instalação vem antes da janela, porque leva de 7 a 12 s
+sem nada na tela. O resto do download termina no mesmo processo, sem janela, e não num programa
+auxiliar. Estudo, medidas e alternativas recusadas: `docs/atualizacao-windows.md`.
+
 ## 6. Descobrir
 
 **Hoje:** "Explorar" navega catálogos por tipo, lista e gênero; nada olha para o gosto.

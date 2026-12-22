@@ -224,8 +224,8 @@ Desenho: `docs/superpowers/specs/2026-12-20-lote-c-integracoes-design.md` (decis
 | R-SET-3 | Exportar/restaurar em JSON **soma** ao que existe. Nunca entram no arquivo: a sessão da conta, o PIN e a marca de perfil infantil (são da conta; o hash entregaria o PIN a quem tivesse o arquivo), o perfil ativo, as escolhas de legenda de cada perfil (usam ids deste aparelho) e o perfil principal (aponta para um `uid`, que o arquivo não leva). Num aparelho novo, o principal restaurado é o primeiro da lista do arquivo, como já era no aparelho de origem (a tela não escolhe outro) | `core/keys.rs` `travels_in_backup`, `restored_from_backup`; `core/import.rs` `read_backup`, `backup_people` |
 | R-SET-4 | Fileiras da Home: cada tipo de fileira tem o seu interruptor (Continuar, biblioteca, Top 10, lançamentos, gêneros) e cada lista dos add-ons o seu. Uma lista escondida não dá fileira nenhuma: sem a "Popular" de filmes não há Top 10 de filmes nem fileiras de gênero de filmes, que são essa mesma lista por gênero. Os lançamentos vêm de outra lista e só seguem o interruptor deles | `ui/lib/homeRows.ts` `buildRows`; `ui/routes/settings/+page.svelte` |
 | R-SET-5 | **Configuração guiada**: só na primeira abertura do aparelho (a mesma regra de antes, E-1; o espectador nunca a vê sem pedir) e de novo por Ajustes › Perfis. Três passos no máximo, todos puláveis, sem beco sem saída. O que já está feito vira confirmação rápida e o passo sem nada a fazer some: algo já toca → o passo 1 confirma; mais de um perfil → o passo 2 confirma; já conectado → o passo 3 confirma; sem servidor de conta e sem conta → não há passo 3. Os passos são recalculados depois de cada ação (entrar, importar, restaurar) e quando addons ou o sync chegam; avançar é sempre um toque da pessoa. Terminar ou pular grava `welcome_done` | `ui/lib/onboardingSteps.ts` `setupSteps`, `settle`, `neighbour`; `ui/lib/components/Welcome.svelte` `replan`, `finish`; `ui/lib/onboarding.svelte.ts` |
-| R-UPD-1 | A primeira verificação de atualização espera 45 s; depois, a cada **6 h** pelo relógio de parede, só em primeiro plano. Falhou: tenta de novo em 15 min, dobrando até 6 h | `shell/update.rs` `FIRST_CHECK`, `RECHECK`, `RETRY` |
-| R-UPD-2 | A atualização baixa e é verificada (assinatura) em segundo plano e instala quando ninguém está usando: no desktop ao fechar, no Android ao ir para o fundo. Nunca no meio de um vídeo | `shell/update.rs` |
+| R-UPD-1 | A primeira verificação de atualização vem 2 s depois de abrir no Windows e 45 s no Android; depois, a cada **6 h** pelo relógio de parede, só em primeiro plano. Falhou: tenta de novo em 1 min (Windows) ou 15 min (Android), dobrando até 6 h. Sem internet ou em rede limitada, o Windows olha de novo a cada 1 min | `shell/update.rs` `Schedule`, `RECHECK`; `desktop/updater.rs` `FIRST_CHECK`, `RETRY`, `HELD` |
+| R-UPD-2 | A atualização baixa e é verificada (assinatura) em segundo plano e instala quando ninguém está usando: no desktop ao fechar, no Android ao ir para o fundo. Nunca instala no meio de um vídeo. No Windows ela baixa também durante o vídeo, que tem sempre a vez: para com menos de 10 s guardados e volta com 20 s. Fechou no meio do download: a janela some e o resto termina sem ela, em até 3 min. Pacote pronto que ficou sem instalar por duas aberturas entra antes da janela, uma vez (`docs/atualizacao-windows.md`) | `shell/update.rs`; `shell/closing.rs`; `desktop/pace.rs`, `desktop/installs.rs` |
 | R-UPD-3 | Só quando o Android não deixa instalar sozinho o app avisa: notificação ao sair e, depois de alguns dias, um aviso na home | `shell/update.rs`; `ui/lib/updater.svelte.ts` |
 
 ## 3. Máquinas de estado
@@ -299,7 +299,7 @@ Onde: `core/sync/mod.rs`, `shell/commands/sync.rs`, `ui/lib/components/SyncSecti
 
 ```
 ocioso ──hora da verificação──► verificando ──nada novo──► em dia ──► ocioso
-                                    │  └──erro──► nova tentativa em 15 min (dobrando)
+                                    │  └──erro──► nova tentativa em 1 min no Windows, 15 min no Android (dobrando)
                                     ▼
                                 baixando (progresso %) ──verificado──► pronta
                                                                         │ ninguém usando
@@ -307,6 +307,11 @@ ocioso ──hora da verificação──► verificando ──nada novo──►
                                                                     instalando
                     (Android sem permissão/bloqueado: "pronta" + motivo, aviso na home)
 ```
+No Windows, fechar a janela verificando ou baixando não interrompe: o processo segue sem janela
+até "pronta" e instala, ou desiste (3 min, 15 s sem receber nada, ou linha lenta demais) e a
+próxima abertura continua de onde parou. Abrir de novo nesse meio tempo volta ao estado em que
+estava, com uma janela nova.
+
 Motivos de "pronta, mas não instala sozinha" (`blocked`): falta a permissão de instalar
 (`permission`, ou `autoblocker` no Samsung), política do aparelho (`restricted`), o Android pede
 um toque (`confirm`), a instalação falhou e pode ser tentada de novo (`retry`), falta espaço

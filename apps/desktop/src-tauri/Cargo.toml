@@ -27,7 +27,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 anyhow = "1.0.105"
-tokio = { version = "1.54.1", features = ["fs", "macros", "rt"] }
+tokio = { version = "1.54.1", features = ["fs", "macros", "rt", "sync", "time"] }
 tracing = "0.1.44"
 serde_json = "1"
 # Which build an interrupted install was for, compared with the running one.
@@ -38,8 +38,11 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 
 [target.'cfg(windows)'.dependencies]
 # Whether the connection is metered (a phone's hotspot): background downloads wait for another.
-# And how much room the disk has for the package and the installer's copy of it.
-windows = { version = "0.62", features = ["Networking_Connectivity", "Win32_Storage_FileSystem"] }
+# How much room the disk has for the package and the installer's copy of it. And which version
+# Windows lists for Tutio, to notice an install cut short.
+windows = { version = "0.62", features = ["Networking_Connectivity", "Win32_Storage_FileSystem", "Win32_System_Registry"] }
 
 [dev-dependencies]
 wiremock = "0.6.5"
+# The download's tests run a file server of their own, and the pace's a clock they move.
+tokio = { version = "1.54.1", features = ["io-util", "net", "test-util"] }

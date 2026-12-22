@@ -4,20 +4,28 @@
 //! installer runs quietly (`installMode: quiet` = NSIS `/S /UPDATE`, per-user install: no UAC,
 //! no window, shortcuts left as they are) and does not reopen the app; next time Tutio opens, it
 //! is the new version. `scripts/desktop-updater-config.test.mjs` keeps the config that way.
+//! Every way a run can end, and what becomes of the update then: `docs/atualizacao-windows.md`.
 //!
-//! The download waits while a video plays (it would compete with the stream), on a metered
-//! connection (a phone's hotspot) and when the disk has no room for it, unless the person
-//! pressed "Check for updates" (the disk still has to have room). A download cut short
-//! continues where it stopped (`download.rs`).
+//! Soon, because a run may be short (a film opened at once, watched a little, Tutio closed):
+//! - The feed is asked seconds after launch ([`FIRST_CHECK`]), and again minutes after a
+//!   failure ([`RETRY`]).
+//! - The download runs beside a video, slowly and only on what the video can spare
+//!   (`pace.rs`), and at full speed the moment it ends.
+//! - Tutio closed in the middle of it: the window goes, the process finishes it out of sight
+//!   within [`AFTER_CLOSE`] (`tutio_shell`'s `closing`) and installs. A line too slow for that
+//!   stops it, and the next run goes on where it stopped (`download.rs`).
+//! - A package that was ready and never got its chance (Windows shut down, Tutio killed) waits
+//!   for the next close; when that one doesn't come either, it installs as Tutio opens
+//!   (`installs.rs`, [`launch_plugin`]).
 //!
-//! What is kept in `<cache>/updates`:
+//! It still waits on a metered connection (a phone's hotspot), unless the person pressed "Check
+//! for updates", and when the disk has no room for it.
+//!
+//! What is kept in `<cache>/updates`, besides the notes of `installs.rs`:
 //! - `tutio-<version>.pkg`: the package, checked against the release's signature (a half
 //!   download sits beside it as `.part`, with the signature it belongs to in `.part.sig`).
 //! - `release.json`: the feed entry it came from (signature included), so the next run can
 //!   install it on close even if it never reaches the feed (offline, closed within a minute).
-//! - `attempt.json`: written right before the installer starts; still there on the next run
-//!   with an older version means the install didn't go through. After [`MAX_ATTEMPTS`] of the
-//!   same version Tutio stops trying by itself (Settings offers "Restart and update").
 //! - `rejected.json`: a release whose package failed its signature check, and how often. After
 //!   [`MAX_BAD_DOWNLOADS`] it isn't downloaded again by itself: the release is broken (or not
 //!   ours), and the next one is awaited.
@@ -26,18 +34,43 @@
 //! removes it (the process exits right after starting it); the next launch sweeps them.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri::plugin::TauriPlugin;
+use tauri::{AppHandle, Manager, Wry};
+use tauri_plugin_updater::{Update, UpdaterBuilder, UpdaterExt};
+use tokio::sync::watch;
+use tokio::time::Instant;
 use tutio_shell::BoxFuture;
-use tutio_shell::update::{Progress, RECHECK, Staged, Updater};
+use tutio_shell::update::{AfterClose, Progress, RECHECK, Schedule, Staged, Updater};
 
 use crate::download;
+use crate::installs::{self, LastInstall, Launch};
+use crate::pace::{self, Pace, Turn};
+
+/// The first look comes this soon after launch: a question of a few KB, once the window is up.
+const FIRST_CHECK: Duration = Duration::from_secs(2);
+/// The first look after a failed one, doubling up to six hours.
+const RETRY: Duration = Duration::from_secs(60);
+/// Held back (a metered connection, no connection at all): looked at again this often. The
+/// feed isn't asked again for it.
+const HELD: Duration = Duration::from_secs(60);
+/// While Tutio is this fresh, the download leaves most of the line to the home page.
+const SETTLED_AFTER: Duration = Duration::from_secs(10);
+/// How long a closed Tutio may go on to finish a download. Three minutes bring the whole
+/// package (some 38 MB) over 2 Mbit/s; less than that is left for the next run.
+const AFTER_CLOSE: AfterClose = AfterClose {
+    limit: Duration::from_secs(180),
+    stall: Duration::from_secs(15),
+};
+/// How often a running download makes sure the connection isn't a metered one by now.
+const METERED_EVERY: Duration = Duration::from_secs(15);
+/// Packages that vanished from the disk in one run before Tutio stops fetching them again.
+const MAX_LOST: u32 = 1;
 
 /// Asking the feed is small: a dead connection should fail fast and retry later.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -47,7 +80,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 const RELEASE_FILE: &str = "release.json";
-const ATTEMPT_FILE: &str = "attempt.json";
 const REJECTED_FILE: &str = "rejected.json";
 
 /// Downloads of one release that failed the signature check before Tutio stops fetching it by
@@ -57,30 +89,14 @@ const MAX_BAD_DOWNLOADS: u32 = 2;
 /// replaces the installed files; Windows needs room too).
 const SPACE_MARGIN: u64 = 128 * 1024 * 1024;
 
-/// Quiet installs of one version that didn't go through before Tutio stops starting the
-/// installer by itself at every close (an antivirus or a locked file that keeps it failing).
-const MAX_ATTEMPTS: u32 = 3;
-/// An install started this recently may still be running: Tutio was closed and opened again
-/// at once. Not a failure yet, and no second installer on top of it.
-const INSTALL_GRACE_SECS: i64 = 180;
-/// The plugin's installer copies in %TEMP% are swept once this old (one may still be running).
-const TEMP_MIN_AGE: Duration = Duration::from_secs(10 * 60);
-
 /// A verified package on disk and the release it belongs to (its signature, for the second
 /// check right before installing).
 #[derive(Clone)]
 struct Package {
     update: Update,
     file: PathBuf,
-}
-
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
-struct Attempt {
-    version: String,
-    count: u32,
-    /// Unix seconds of the last start (0 in notes from older builds).
-    #[serde(default)]
-    at: i64,
+    /// This very version, to put right an install that was cut short.
+    repair: bool,
 }
 
 /// A release whose package failed its signature check (see [`MAX_BAD_DOWNLOADS`]).
@@ -98,24 +114,29 @@ struct Held {
     since: SystemTime,
 }
 
-/// What became of the install an earlier run started.
-#[derive(Debug, PartialEq)]
-enum LastInstall {
-    /// This is that version, or a newer one installed some other way since.
-    Done,
-    /// Started moments ago: the installer may still be at work.
-    Running,
-    Failed,
-}
-
-#[derive(Default)]
 pub struct DesktopUpdater {
     staged: Mutex<Option<Package>>,
-    /// The feed's answer while its download waits (a video, a metered connection): the looks
-    /// every few minutes until it may go ahead don't ask the feed again (tutio.online counts
-    /// feed requests as a rough number of installed copies).
+    /// The feed's answer while its download waits (a metered connection): the looks every
+    /// minute until it may go ahead don't ask the feed again (tutio.online counts feed
+    /// requests as a rough number of installed copies).
     held: Mutex<Option<Held>>,
     client: OnceLock<reqwest::Client>,
+    /// When Tutio counts as opened (see [`SETTLED_AFTER`]).
+    settled: Instant,
+    /// Ready packages that vanished from the disk in this run.
+    lost: AtomicU32,
+}
+
+impl Default for DesktopUpdater {
+    fn default() -> Self {
+        Self {
+            staged: Mutex::default(),
+            held: Mutex::default(),
+            client: OnceLock::new(),
+            settled: Instant::now() + SETTLED_AFTER,
+            lost: AtomicU32::new(0),
+        }
+    }
 }
 
 impl DesktopUpdater {
@@ -133,7 +154,12 @@ impl DesktopUpdater {
         let name = app.package_info().name.clone();
         let temp = std::env::temp_dir();
         let swept = tokio::task::spawn_blocking(move || {
-            sweep_installer_copies(&temp, &name, TEMP_MIN_AGE, SystemTime::now())
+            installs::sweep_installer_copies(
+                &temp,
+                &name,
+                installs::TEMP_MIN_AGE,
+                SystemTime::now(),
+            )
         })
         .await
         .unwrap_or(0);
@@ -141,39 +167,34 @@ impl DesktopUpdater {
             tracing::info!(swept, "removed installer copies left by earlier updates");
         }
         let dir = updates_dir(app).ok()?;
-        let current = app.package_info().version.to_string();
+        let last = last_install(app, &dir);
         let mut problem = None;
-        if let Some(attempt) = read_json::<Attempt>(&dir.join(ATTEMPT_FILE)).await {
-            match last_install(&attempt, &current, now()) {
-                LastInstall::Done => {
-                    tokio::fs::remove_dir_all(&dir).await.ok();
-                    return None;
-                }
-                LastInstall::Running => {
-                    tracing::info!(version = %attempt.version, "an update may still be installing");
-                }
-                LastInstall::Failed => {
-                    tracing::warn!(version = %attempt.version, count = attempt.count, "last update did not install");
-                    problem = Some("update_install_failed".to_owned());
-                }
+        match last {
+            Some(LastInstall::Done) => {
+                installs::clean_after_install(&dir, &app.package_info().version.to_string());
+                return None;
             }
+            Some(LastInstall::Running) => {
+                tracing::info!("an update may still be installing");
+            }
+            Some(LastInstall::Failed | LastInstall::CutShort) => {
+                tracing::warn!(?last, "the last update did not install");
+                problem = Some("update_install_failed".to_owned());
+            }
+            None => {}
         }
-        let raw = read_json::<serde_json::Value>(&dir.join(RELEASE_FILE)).await?;
-        // `None` once this app is as new as the release (installed by hand meanwhile).
-        let update = app.updater().ok()?.restore_update(raw).ok()??;
-        let file = dir.join(package_name(&update.version));
-        let bytes = tokio::fs::read(&file).await.ok()?;
-        if update.verify(&bytes).is_err() {
-            tokio::fs::remove_file(&file).await.ok();
+        let package = waiting_package(app, &dir, last)?;
+        if checks_out(&package.update, &package.file).await == Some(false) {
+            tokio::fs::remove_file(&package.file).await.ok();
             return problem;
         }
-        self.set_staged(Some(Package { update, file }));
+        self.set_staged(Some(package));
         problem
     }
 
     /// Asks the feed for a build newer than this one.
     async fn ask_feed(&self, app: &AppHandle) -> anyhow::Result<Option<Update>> {
-        app.updater_builder()
+        builder(app)
             .timeout(CHECK_TIMEOUT)
             .configure_client(|c| {
                 c.connect_timeout(CONNECT_TIMEOUT)
@@ -200,9 +221,21 @@ impl DesktopUpdater {
         let since = held.as_ref().map_or(now, |h| h.since);
         let found = match held {
             Some(h) => Some(h.update),
-            None => self.ask_feed(app).await?,
+            None => match self.ask_feed(app).await {
+                Ok(found) => found,
+                // Nothing was asked: no failure to back off from, only a line to wait for.
+                Err(e) if offline().await => {
+                    tracing::debug!(error = %format!("{e:#}"), "no connection");
+                    anyhow::bail!("update_offline");
+                }
+                Err(e) => return Err(e),
+            },
         };
         let Some(update) = found else {
+            // The version this is, but only half of it: still to be put right.
+            if let Some(repair) = self.staged().filter(|p| p.repair) {
+                return Ok(Some(repair.update.version));
+            }
             // Up to date: whatever an earlier version left to install is spent.
             self.set_staged(None);
             tokio::fs::remove_dir_all(&dir).await.ok();
@@ -223,28 +256,22 @@ impl DesktopUpdater {
         let file = dir.join(package_name(&version));
         // Downloaded by an earlier run (Tutio was closed before it could install, or the
         // install didn't go through): reused when it still checks out, no second download.
-        let reused = match tokio::fs::read(&file).await {
-            Ok(bytes) => update.verify(&bytes).is_ok(),
-            Err(_) => false,
-        };
+        let reused = checks_out(&update, &file).await == Some(true);
         if !reused {
-            // Tens of MB nobody asked for: not in the middle of a film (the stream needs the
-            // line) and not on a metered connection. The person's own check goes ahead.
-            let wait = if manual {
-                None
-            } else if watching(app).await {
-                Some("update_watching")
-            } else if metered().await {
-                Some("update_metered")
+            // Tens of MB nobody asked for: not on a metered connection. The person's own check
+            // goes ahead.
+            let got = if !manual && metered().await {
+                Err(anyhow::anyhow!("update_metered"))
             } else {
-                None
+                self.download(app, &dir, &file, &update, manual, progress)
+                    .await
             };
-            if let Some(why) = wait {
-                *self.held.lock().unwrap() = Some(Held { update, since });
-                anyhow::bail!(why);
+            if let Err(e) = got {
+                if e.to_string() == "update_metered" {
+                    *self.held.lock().unwrap() = Some(Held { update, since });
+                }
+                return Err(e);
             }
-            self.download(app, &dir, &file, &update, manual, progress)
-                .await?;
         }
         let release = serde_json::to_vec(&update.raw_json)?;
         write_atomically(&dir, &dir.join(RELEASE_FILE), &release).await?;
@@ -252,13 +279,16 @@ impl DesktopUpdater {
         self.set_staged(Some(Package {
             update,
             file: file.clone(),
+            repair: false,
         }));
         remove_other_packages(&dir, &file).await;
         Ok(Some(version))
     }
 
-    /// Downloads the package to `file` (continuing a download cut short) and checks it against
-    /// the release's signature. A release whose package keeps failing that check is set aside.
+    /// Downloads the package to `file` (continuing a download cut short), at the pace a video
+    /// leaves it, and checks it against the release's signature. A release whose package keeps
+    /// failing that check is set aside. Stops with `update_metered` when the connection becomes
+    /// one that counts, unless `manual`.
     async fn download(
         &self,
         app: &AppHandle,
@@ -280,22 +310,38 @@ impl DesktopUpdater {
         let cache = disk(dir);
         let temp = disk(&std::env::temp_dir());
         let room = move |total: u64, left: u64| has_room(&cache, &temp, left, total);
-        let got = download::fetch(
+        // The first turn is known before the first byte: a video that is opening right now
+        // already has the line to itself.
+        let turns = watch::channel(pace::turn(Turn::Full, pace::scene(app, self.settled).await)).0;
+        let fetching = download::fetch(
             self.client(app)?,
             update.download_url.as_str(),
             file,
             &update.signature,
             room,
+            Pace::new(turns.subscribe()),
             progress,
-        )
-        .await;
+        );
+        let got = tokio::select! {
+            got = fetching => got,
+            never = pace::follow(app, self.settled, turns) => match never {},
+            () = becomes_metered(), if !manual => anyhow::bail!("update_metered"),
+        };
         let fetched = match got {
             Ok(fetched) => fetched,
             Err(e) if download::is_no_space(&e) => anyhow::bail!("update_space: {e:#}"),
             Err(e) => return Err(e.context("update_download")),
         };
-        let bytes = tokio::fs::read(file).await.context("update_download")?;
-        if let Err(e) = update.verify(&bytes) {
+        let bad = {
+            let (update, file) = (update.clone(), file.to_owned());
+            tokio::task::spawn_blocking(move || {
+                let bytes = std::fs::read(file)?;
+                anyhow::Ok(update.verify(&bytes).err())
+            })
+            .await?
+            .context("update_download")?
+        };
+        if let Some(e) = bad {
             tokio::fs::remove_file(file).await.ok();
             // Partly from a leftover: more likely damaged here (a power cut) than a broken
             // release. Not counted against the release; the next look downloads it whole.
@@ -349,24 +395,6 @@ impl DesktopUpdater {
             .context("update_download")?;
         Ok(self.client.get_or_init(|| client))
     }
-
-    /// Checks the package again (the file could have changed on disk since) and starts the
-    /// installer. On Windows this ends the process.
-    fn install(&self, app: &AppHandle, restart: bool) -> anyhow::Result<()> {
-        let staged = self.staged().context("no_pending_update")?;
-        let bytes = std::fs::read(&staged.file).context("update_missing")?;
-        if let Ok(dir) = updates_dir(app) {
-            note_attempt(&dir, &staged.update.version, now());
-        }
-        staged
-            .update
-            .restart_after_install(restart)
-            .install(bytes)
-            .context("update_install")?;
-        // Only reached where installing doesn't end the process (not Windows): it is done.
-        self.set_staged(None);
-        Ok(())
-    }
 }
 
 impl Updater for DesktopUpdater {
@@ -399,11 +427,10 @@ impl Updater for DesktopUpdater {
                 return Some(Staged::default());
             }
             let version = package.update.version;
-            let attempt = match updates_dir(app) {
-                Ok(dir) => read_json::<Attempt>(&dir.join(ATTEMPT_FILE)).await,
-                Err(_) => None,
-            };
-            let blocked = gave_up(attempt.as_ref(), &version).then(|| "retry".to_owned());
+            let attempt = updates_dir(app)
+                .ok()
+                .and_then(|dir| installs::read_attempt(&dir));
+            let blocked = installs::gave_up(attempt.as_ref(), &version).then(|| "retry".to_owned());
             Some(Staged {
                 ready: Some(version),
                 blocked,
@@ -414,73 +441,225 @@ impl Updater for DesktopUpdater {
     /// "Restart and update" in Settings: save and let go of everything, then install and reopen.
     fn apply<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
+            let package = self.staged().context("no_pending_update")?;
             // An installer started moments ago (Tutio closed and reopened at once) may still be
             // at work: a second one on top of it would race it.
-            if let Some(package) = self.staged()
-                && read_attempt(app).is_some_and(|a| {
-                    a.version == package.update.version && started_recently(&a, now())
-                })
-            {
+            if installing(app, &package.update.version) {
                 anyhow::bail!("update_installing");
             }
             tutio_shell::wind_down(app).await;
-            self.install(app, true)?;
+            install(app, &package, true)?;
             // Windows never gets here (the installer took over); elsewhere the new files are
             // in place and the app has to start again.
             app.restart();
         })
     }
 
-    fn on_exit(&self, app: &AppHandle) {
-        let Some(package) = self.staged() else {
-            return;
-        };
-        let attempt = read_attempt(app);
-        if !installs_on_exit(attempt.as_ref(), &package.update.version, now()) {
-            tracing::info!(version = %package.update.version, "not installing the update by itself this time");
-            return;
+    fn schedule(&self) -> Schedule {
+        Schedule {
+            first: FIRST_CHECK,
+            retry: RETRY,
+            held: HELD,
         }
-        tracing::info!("installing the update as Tutio closes");
-        if let Err(e) = self.install(app, false) {
-            // Not fatal: the next run finds the package again and retries at its exit.
+    }
+
+    fn after_close(&self) -> Option<AfterClose> {
+        Some(AFTER_CLOSE)
+    }
+
+    /// An antivirus that takes the package once will take it again: fetched again only once.
+    fn lost(&self, _app: &AppHandle) -> bool {
+        let gone = self.staged().is_some_and(|p| !p.file.exists());
+        if !gone {
+            return false;
+        }
+        self.set_staged(None);
+        tracing::warn!("the update that was ready is gone from the disk");
+        self.lost.fetch_add(1, Ordering::SeqCst) < MAX_LOST
+    }
+
+    fn on_exit(&self, app: &AppHandle) -> bool {
+        let Some(package) = self.staged() else {
+            return false;
+        };
+        let version = &package.update.version;
+        let Ok(dir) = updates_dir(app) else {
+            return false;
+        };
+        let tried = installs::read_attempt(&dir);
+        if installs::gave_up(tried.as_ref(), version) || installing(app, version) {
+            tracing::info!(%version, "not installing the update by itself this time");
+            return false;
+        }
+        tracing::info!(%version, "installing the update as Tutio closes");
+        let Err(e) = install(app, &package, false) else {
+            return false;
+        };
+        // Not fatal: tried again in a moment, and by the next run at its close.
+        tracing::warn!(error = %format!("{e:#}"), "update did not install");
+        let _ = std::fs::remove_file(dir.join(installs::REOPEN_FILE));
+        true
+    }
+
+    fn open_after_install(&self, app: &AppHandle) {
+        if let Ok(dir) = updates_dir(app) {
+            ask_to_reopen(&dir);
+        }
+    }
+}
+
+/// What an earlier run left, looked at before the window opens (and before anything touches the
+/// database). Registered after the single-instance plugin, so only one Tutio does this, and
+/// after the updater's, which it uses.
+pub fn launch_plugin() -> TauriPlugin<Wry> {
+    tauri::plugin::Builder::new("tutio-launch")
+        .setup(|app, _| {
+            launch(app);
+            Ok(())
+        })
+        .build()
+}
+
+fn launch(app: &AppHandle) {
+    let Ok(dir) = updates_dir(app) else { return };
+    // Every ordinary launch: nothing to look at.
+    if !dir.exists() {
+        return;
+    }
+    // Opened by the installer as it ends: whatever became of it, Tutio opens now.
+    let by_installer = std::env::args().any(|arg| arg == installs::AFTER_UPDATE);
+    let last = last_install(app, &dir);
+    let attempt = installs::read_attempt(&dir);
+    let package = waiting_package(app, &dir, last);
+    let ready = package.as_ref().map(|p| p.update.version.as_str());
+    let launches = match ready {
+        Some(version) if attempt.as_ref().is_none_or(|a| a.version != version) => {
+            installs::note_waiting(&dir)
+        }
+        _ => 0,
+    };
+    let plan = if by_installer {
+        Launch::Open
+    } else {
+        installs::at_launch(last, attempt.as_ref(), ready, launches)
+    };
+    if plan == Launch::MakeRoom {
+        tracing::info!("an update is installing: it opens Tutio when it is done");
+        ask_to_reopen(&dir);
+        // Unless it just ended, and nobody would.
+        if attempt.is_some_and(|a| installing(app, &a.version)) {
+            app.cleanup_before_exit();
+            std::process::exit(0);
+        }
+    }
+    let _ = std::fs::remove_file(dir.join(installs::REOPEN_FILE));
+    if plan == Launch::Install
+        && let Some(package) = package
+    {
+        tracing::info!(version = %package.update.version, ?last, "installing the update before Tutio opens");
+        // Ends the process; the installer opens the new version.
+        if let Err(e) = install(app, &package, true) {
             tracing::warn!(error = %format!("{e:#}"), "update did not install");
+        }
+    }
+}
+
+/// Checks the package again (the file could have changed on disk since) and starts the
+/// installer. On Windows this ends the process.
+fn install(app: &AppHandle, package: &Package, restart: bool) -> anyhow::Result<()> {
+    let bytes = std::fs::read(&package.file).context("update_missing")?;
+    if let Ok(dir) = updates_dir(app) {
+        installs::note_attempt(&dir, &package.update.version, now());
+    }
+    package
+        .update
+        .clone()
+        .restart_after_install(restart)
+        .install(bytes)
+        .context("update_install")
+}
+
+/// Tells the installer at work to open Tutio when it ends (`installer/hooks.nsh`).
+fn ask_to_reopen(dir: &Path) {
+    if let Err(e) = std::fs::write(dir.join(installs::REOPEN_FILE), b"") {
+        tracing::warn!(error = %e, "Tutio won't open by itself after the update");
+    }
+}
+
+/// The plugin's builder, for everything here. Its default lets go of the app's resources, the
+/// single-instance lock among them, right before the installer starts: a Tutio opened in that
+/// instant would run beside this one. The process ends at once anyway.
+fn builder(app: &AppHandle) -> UpdaterBuilder {
+    app.updater_builder().on_before_exit(|| {})
+}
+
+/// What became of the install an earlier run started (`None`: it started none).
+fn last_install(app: &AppHandle, dir: &Path) -> Option<LastInstall> {
+    let attempt = installs::read_attempt(dir)?;
+    let info = app.package_info();
+    Some(installs::last_install(
+        &attempt,
+        &info.version.to_string(),
+        installs::listed_version(&info.name).as_deref(),
+        installs::installer_running(&std::env::temp_dir(), &info.name, &attempt.version),
+        now(),
+    ))
+}
+
+/// The installer of `version` is at work right now.
+fn installing(app: &AppHandle, version: &str) -> bool {
+    let attempt = updates_dir(app)
+        .ok()
+        .and_then(|dir| installs::read_attempt(&dir));
+    let running =
+        installs::installer_running(&std::env::temp_dir(), &app.package_info().name, version);
+    installs::installing(attempt.as_ref(), version, running, now())
+}
+
+/// The package an earlier run left ready, if it is newer than this app (or this very version,
+/// when its install was cut short). Its file is there, not checked yet.
+fn waiting_package(app: &AppHandle, dir: &Path, last: Option<LastInstall>) -> Option<Package> {
+    let repair = last == Some(LastInstall::CutShort);
+    let raw = std::fs::read(dir.join(RELEASE_FILE)).ok()?;
+    let raw = serde_json::from_slice::<serde_json::Value>(&raw).ok()?;
+    let mut builder = builder(app);
+    if repair {
+        builder = builder.version_comparator(|current, release| release.version >= current);
+    }
+    // `None` once this app is as new as the release (installed by hand meanwhile).
+    let update = builder.build().ok()?.restore_update(raw).ok()??;
+    let file = dir.join(package_name(&update.version));
+    file.exists().then_some(Package {
+        update,
+        file,
+        repair,
+    })
+}
+
+/// Whether the package at `file` carries the release's signature (`None`: no file to read). On
+/// a blocking thread: it reads and hashes tens of MB, maybe beside a film.
+async fn checks_out(update: &Update, file: &Path) -> Option<bool> {
+    let (update, file) = (update.clone(), file.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(file).ok()?;
+        Some(update.verify(&bytes).is_ok())
+    })
+    .await
+    .ok()?
+}
+
+/// Returns once the connection is a metered one.
+async fn becomes_metered() {
+    loop {
+        tokio::time::sleep(METERED_EVERY).await;
+        if metered().await {
+            return;
         }
     }
 }
 
 fn updates_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
     Ok(app.path().app_cache_dir()?.join("updates"))
-}
-
-/// The note of the last install started (synchronous: also read as the process ends).
-fn read_attempt(app: &AppHandle) -> Option<Attempt> {
-    let bytes = std::fs::read(updates_dir(app).ok()?.join(ATTEMPT_FILE)).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-/// A video is open (playing or paused) or a torrent feeds it.
-async fn watching(app: &AppHandle) -> bool {
-    let Some(state) = app.try_state::<tutio_shell::state::AppState>() else {
-        return false;
-    };
-    if state.active_torrent.lock().unwrap().is_some() {
-        return true;
-    }
-    let player = state.player.lock().unwrap().clone();
-    let Some(player) = player else {
-        return false;
-    };
-    // libmpv answers synchronously: on a blocking thread, so a busy player only delays this
-    // look, never one of the runtime's workers.
-    let asked = tokio::task::spawn_blocking(move || {
-        tauri::async_runtime::block_on(player.get("idle-active"))
-    });
-    match tokio::time::timeout(Duration::from_secs(2), asked).await {
-        Ok(Ok(Ok(Some(idle)))) => idle == "no",
-        // A player too busy to answer is most likely opening or playing a stream.
-        Err(_) => true,
-        _ => false,
-    }
 }
 
 /// Windows counts the connection by the megabyte (marked metered, roaming, over its limit).
@@ -510,28 +689,23 @@ fn connection_is_metered() -> anyhow::Result<bool> {
     Ok(false)
 }
 
-/// What became of `attempt`, for this app at version `current`.
-fn last_install(attempt: &Attempt, current: &str, now: i64) -> LastInstall {
-    let done = match (
-        semver::Version::parse(&attempt.version),
-        semver::Version::parse(current),
-    ) {
-        (Ok(tried), Ok(running)) => running >= tried,
-        // A note nobody can read is no failure to report.
-        (Err(_), _) => true,
-        (Ok(_), Err(_)) => attempt.version == current,
-    };
-    if done {
-        LastInstall::Done
-    } else if started_recently(attempt, now) {
-        LastInstall::Running
-    } else {
-        LastInstall::Failed
+/// Windows has no connection at all. Only asked after a look failed: some networks work without
+/// Windows knowing it.
+async fn offline() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Networking::Connectivity::NetworkInformation;
+        let asked = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio::task::spawn_blocking(|| {
+                NetworkInformation::GetInternetConnectionProfile().is_err()
+            }),
+        )
+        .await;
+        matches!(asked, Ok(Ok(true)))
     }
-}
-
-fn started_recently(attempt: &Attempt, now: i64) -> bool {
-    (0..INSTALL_GRACE_SECS).contains(&now.saturating_sub(attempt.at))
+    #[cfg(not(windows))]
+    false
 }
 
 /// Whether a held feed answer from `since` still stands for a background look at `now`.
@@ -618,17 +792,6 @@ fn free_space(_path: &Path) -> Option<u64> {
     None
 }
 
-/// Quiet installs of `version` kept failing: it waits for the person's "Restart and update".
-fn gave_up(attempt: Option<&Attempt>, version: &str) -> bool {
-    attempt.is_some_and(|a| a.version == version && a.count >= MAX_ATTEMPTS)
-}
-
-/// Whether the ready `version` installs by itself as Tutio closes.
-fn installs_on_exit(attempt: Option<&Attempt>, version: &str, now: i64) -> bool {
-    let same = attempt.filter(|a| a.version == version);
-    !gave_up(same, version) && !same.is_some_and(|a| started_recently(a, now))
-}
-
 /// One file per version, so a package never passes for another release's.
 fn package_name(version: &str) -> String {
     let safe: String = version
@@ -647,25 +810,6 @@ fn package_name(version: &str) -> String {
 async fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     let bytes = tokio::fs::read(path).await.ok()?;
     serde_json::from_slice(&bytes).ok()
-}
-
-/// Counts installs started for `version` (synchronous: the process may end right after).
-fn note_attempt(dir: &Path, version: &str, now: i64) {
-    let path = dir.join(ATTEMPT_FILE);
-    let count = std::fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Attempt>(&b).ok())
-        .filter(|a| a.version == version)
-        .map_or(0, |a| a.count);
-    let attempt = Attempt {
-        version: version.to_owned(),
-        count: count.saturating_add(1),
-        at: now,
-    };
-    if let Ok(json) = serde_json::to_vec(&attempt) {
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(path, json);
-    }
 }
 
 /// Written whole or not at all: a crash halfway leaves a `.part`, never a short file, and a
@@ -692,49 +836,20 @@ async fn remove_other_packages(dir: &Path, keep: &Path) {
     };
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
-        let note = path
-            .file_name()
-            .is_some_and(|n| n == RELEASE_FILE || n == ATTEMPT_FILE || n == REJECTED_FILE);
+        let note = path.file_name().is_some_and(|n| {
+            [
+                RELEASE_FILE,
+                REJECTED_FILE,
+                installs::ATTEMPT_FILE,
+                installs::WAITING_FILE,
+            ]
+            .iter()
+            .any(|note| n == *note)
+        });
         if path != keep && !note {
             tokio::fs::remove_file(path).await.ok();
         }
     }
-}
-
-/// Removes the installer copies tauri-plugin-updater leaves in `temp`
-/// (`<app>-<version>-updater-<random>`, about 45 MB each), once older than `min_age`. Only
-/// folders named exactly so: nothing else in %TEMP% is touched. Returns how many went.
-fn sweep_installer_copies(temp: &Path, app: &str, min_age: Duration, now: SystemTime) -> usize {
-    let Ok(entries) = std::fs::read_dir(temp) else {
-        return 0;
-    };
-    let prefix = format!("{app}-");
-    let mut swept = 0;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        let ours = name
-            .strip_prefix(&prefix)
-            .and_then(|rest| rest.rsplit_once("-updater-"))
-            .is_some_and(|(version, _)| semver::Version::parse(version).is_ok());
-        if !ours {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else { continue };
-        // Not through a link, and not one an installer may still be running from.
-        if !meta.is_dir() || meta.file_type().is_symlink() {
-            continue;
-        }
-        let old_enough = meta
-            .modified()
-            .ok()
-            .and_then(|m| now.duration_since(m).ok())
-            .is_some_and(|age| age >= min_age);
-        if old_enough && std::fs::remove_dir_all(entry.path()).is_ok() {
-            swept += 1;
-        }
-    }
-    swept
 }
 
 fn now() -> i64 {
@@ -750,14 +865,6 @@ mod tests {
 
     fn temp(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("tutio-desk-upd-{name}-{}", std::process::id()))
-    }
-
-    fn attempt(version: &str, count: u32, at: i64) -> Attempt {
-        Attempt {
-            version: version.into(),
-            count,
-            at,
-        }
     }
 
     #[test]
@@ -802,90 +909,6 @@ mod tests {
         assert!(write_atomically(&dir, &target, b"new").await.is_err());
         assert!(!target.with_extension("part").exists());
         std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn attempts_count_per_version_and_note_when() {
-        let dir = temp("attempts");
-        note_attempt(&dir, "1.2.2026", 100);
-        note_attempt(&dir, "1.2.2026", 200);
-        let a: Attempt =
-            serde_json::from_slice(&std::fs::read(dir.join(ATTEMPT_FILE)).unwrap()).unwrap();
-        assert_eq!(a, attempt("1.2.2026", 2, 200));
-        note_attempt(&dir, "1.3.2026", 300);
-        let a: Attempt =
-            serde_json::from_slice(&std::fs::read(dir.join(ATTEMPT_FILE)).unwrap()).unwrap();
-        assert_eq!(a, attempt("1.3.2026", 1, 300));
-        std::fs::remove_dir_all(dir).ok();
-    }
-
-    #[test]
-    fn notes_from_older_builds_still_read() {
-        let a: Attempt = serde_json::from_str(r#"{"version":"1.2.2026","count":1}"#).unwrap();
-        assert_eq!(a, attempt("1.2.2026", 1, 0));
-    }
-
-    #[test]
-    fn the_last_install_went_through_when_this_build_is_as_new_or_newer() {
-        let now = 1_000_000;
-        let tried = attempt("1.200.2026", 1, now - 3600);
-        assert_eq!(last_install(&tried, "1.200.2026", now), LastInstall::Done);
-        // Installed by hand from tutio.online meanwhile: no "didn't install" for that.
-        assert_eq!(last_install(&tried, "1.250.2026", now), LastInstall::Done);
-        assert_eq!(last_install(&tried, "1.100.2026", now), LastInstall::Failed);
-        // Builds compare as numbers, not as text.
-        let tried = attempt("1.99.2026", 1, now - 3600);
-        assert_eq!(last_install(&tried, "1.100.2026", now), LastInstall::Done);
-        // A note nobody can read is no failure.
-        let junk = attempt("not a version", 1, now - 3600);
-        assert_eq!(last_install(&junk, "1.100.2026", now), LastInstall::Done);
-    }
-
-    #[test]
-    fn an_install_started_moments_ago_may_still_be_running() {
-        let now = 1_000_000;
-        let tried = attempt("1.200.2026", 1, now - 30);
-        assert_eq!(
-            last_install(&tried, "1.100.2026", now),
-            LastInstall::Running
-        );
-        let tried = attempt("1.200.2026", 1, now - INSTALL_GRACE_SECS);
-        assert_eq!(last_install(&tried, "1.100.2026", now), LastInstall::Failed);
-        // A damaged note can't overflow the arithmetic.
-        let tried = attempt("1.200.2026", 1, i64::MIN);
-        assert_eq!(last_install(&tried, "1.100.2026", now), LastInstall::Failed);
-        // A clock put back doesn't make an old attempt look fresh.
-        let tried = attempt("1.200.2026", 1, now + 3600);
-        assert_eq!(last_install(&tried, "1.100.2026", now), LastInstall::Failed);
-    }
-
-    #[test]
-    fn quiet_installs_stop_after_a_few_failures_of_the_same_version() {
-        let now = 1_000_000;
-        let v = "1.200.2026";
-        assert!(installs_on_exit(None, v, now));
-        assert!(installs_on_exit(Some(&attempt(v, 1, now - 3600)), v, now));
-        assert!(installs_on_exit(
-            Some(&attempt(v, MAX_ATTEMPTS - 1, now - 3600)),
-            v,
-            now
-        ));
-        assert!(!installs_on_exit(
-            Some(&attempt(v, MAX_ATTEMPTS, now - 3600)),
-            v,
-            now
-        ));
-        assert!(gave_up(Some(&attempt(v, MAX_ATTEMPTS, 0)), v));
-        // A newer release starts its own count.
-        let newer = "1.300.2026";
-        assert!(installs_on_exit(
-            Some(&attempt(v, MAX_ATTEMPTS, now - 3600)),
-            newer,
-            now
-        ));
-        assert!(!gave_up(Some(&attempt(v, MAX_ATTEMPTS, 0)), newer));
-        // No second installer on top of one that may still be running.
-        assert!(!installs_on_exit(Some(&attempt(v, 1, now - 10)), v, now));
     }
 
     #[test]
@@ -982,45 +1005,5 @@ mod tests {
             Ok(metered) => println!("metered: {metered}"),
             Err(e) => println!("no connection profile: {e}"),
         }
-    }
-
-    #[test]
-    fn only_the_plugins_old_installer_copies_are_swept() {
-        let root = temp("sweep");
-        let ours = root.join("Tutio-1.200.2026-updater-AbC123");
-        let fresh = root.join("Tutio-1.201.2026-updater-XyZ789");
-        let others = [
-            root.join("Tutio-notes"),
-            root.join("Other-1.0.0-updater-abc"),
-            root.join("Tutio-x.y-updater-abc"),
-            root.join("tutio-desk-upd-sweep"),
-        ];
-        std::fs::create_dir_all(&ours).unwrap();
-        std::fs::write(ours.join("Tutio-1.200.2026-installer.exe"), b"MZ").unwrap();
-        for dir in &others {
-            std::fs::create_dir_all(dir).unwrap();
-        }
-        // A file with the right name is not a folder the plugin made.
-        std::fs::write(root.join("Tutio-1.0.0-updater-file"), b"x").unwrap();
-        let later = SystemTime::now() + Duration::from_secs(3600);
-        std::fs::create_dir_all(&fresh).unwrap();
-
-        // Everything here is new: nothing is old enough yet.
-        assert_eq!(
-            sweep_installer_copies(&root, "Tutio", TEMP_MIN_AGE, SystemTime::now()),
-            0
-        );
-        assert!(ours.exists() && fresh.exists());
-
-        assert_eq!(
-            sweep_installer_copies(&root, "Tutio", TEMP_MIN_AGE, later),
-            2
-        );
-        assert!(!ours.exists() && !fresh.exists());
-        for dir in &others {
-            assert!(dir.exists(), "{} was removed", dir.display());
-        }
-        assert!(root.join("Tutio-1.0.0-updater-file").exists());
-        std::fs::remove_dir_all(root).ok();
     }
 }

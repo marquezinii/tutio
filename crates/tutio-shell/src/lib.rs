@@ -3,6 +3,7 @@
 //! what differs on its platform, in a [`Platform`]: the video player, its updater, its own
 //! commands and its plugins.
 
+mod closing;
 pub mod commands;
 pub mod player;
 pub mod state;
@@ -15,6 +16,7 @@ use std::time::Instant;
 use tauri::ipc::Invoke;
 use tauri::{AppHandle, Manager, Wry};
 
+pub use closing::open_again;
 pub use player::{BoxFuture, NewPlayer, Player, SharedPlayer};
 /// Discord's "Watching" rules, for the desktop app (which reaches the core only through here).
 pub use tutio_core::presence;
@@ -245,6 +247,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         .plugin(tauri_plugin_opener::init())
         .manage(commands::app::StartFailure::default())
         .manage(update::Updates::new(updater))
+        .manage(closing::Life::default())
         .setup(move |app| {
             on_start(app.handle());
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");
@@ -284,18 +287,37 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         .build(context)
         .unwrap_or_else(|e| fatal_start(&e))
         .run(|app, event| match event {
-            tauri::RunEvent::ExitRequested { .. } => {
-                EXIT_REQUESTED.store(true, Ordering::SeqCst);
+            tauri::RunEvent::ExitRequested { code, api, .. } => {
+                let stays = match code {
+                    // The last window closed: the desktop goes on without one until everything
+                    // is saved and an update is in (`closing`), and then asks for its own exit.
+                    None => closing::begin(app),
+                    // That exit, unless Tutio was opened again while it was on its way.
+                    Some(0) if closing::outlives_window(app) => !closing::leave(app),
+                    Some(_) => false,
+                };
+                if stays {
+                    api.prevent_exit();
+                } else {
+                    EXIT_REQUESTED.store(true, Ordering::SeqCst);
+                }
             }
             tauri::RunEvent::Exit => {
-                // No app state when the start failed: nothing to save.
-                if app.try_state::<state::AppState>().is_some() {
+                // No app state when the start failed: nothing to save. Saved already when the
+                // app went on after its last window.
+                if app.try_state::<state::AppState>().is_some()
+                    && !app.state::<closing::Life>().saved()
+                {
                     tauri::async_runtime::block_on(wind_down(app));
                 }
                 // Last: a ready update installs now, as Tutio closes (it may end the
                 // process). Never while Windows shuts down: the installer would be killed
-                // halfway through copying files.
-                if EXIT_REQUESTED.load(Ordering::SeqCst) && !session_ending() {
+                // halfway through copying files. `closing` did it where the app outlives its
+                // window.
+                if EXIT_REQUESTED.load(Ordering::SeqCst)
+                    && !session_ending()
+                    && !closing::outlives_window(app)
+                {
                     app.state::<update::Updates>().on_exit(app);
                 }
             }
@@ -304,7 +326,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
 }
 
 /// Windows is shutting down or signing out.
-fn session_ending() -> bool {
+pub(crate) fn session_ending() -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
@@ -323,9 +345,25 @@ pub async fn wind_down(app: &AppHandle) {
     let Some(state) = app.try_state::<state::AppState>() else {
         return;
     };
-    // Last chance to upload where the person stopped watching (bounded wait). Skipped when
-    // the token needs refreshing: cutting a refresh short at the deadline could leave a
-    // consumed token saved and sign the person out.
+    upload(app).await;
+    // As `player_stop` does: a play still connecting gives up instead of loading a stream
+    // from the engine stopped below.
+    let player = {
+        let _turn = state.play_lock.lock().unwrap();
+        state.play_gen.fetch_add(1, Ordering::SeqCst);
+        state.player.lock().unwrap().clone()
+    };
+    if let Some(player) = player {
+        let _ = player.command(&["stop"]);
+    }
+    stop_torrents(app).await;
+}
+
+/// Last chance to upload where the person stopped watching (bounded wait). Skipped when the
+/// token needs refreshing: cutting a refresh short at the deadline could leave a consumed token
+/// saved and sign the person out.
+async fn upload(app: &AppHandle) {
+    let state = app.state::<state::AppState>();
     let signed_in = state
         .sync_session
         .lock()
@@ -341,18 +379,12 @@ pub async fn wind_down(app: &AppHandle) {
     }
     // A sync already running (the background one) gets a moment to finish its round trip.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), state.sync_lock.lock()).await;
-    // As `player_stop` does: a play still connecting gives up instead of loading a stream
-    // from the engine stopped below.
-    let player = {
-        let _turn = state.play_lock.lock().unwrap();
-        state.play_gen.fetch_add(1, Ordering::SeqCst);
-        state.player.lock().unwrap().clone()
-    };
-    if let Some(player) = player {
-        let _ = player.command(&["stop"]);
-    }
-    // Tutio streams, it does not archive: drop torrents and their cache. Bounded: a stuck
-    // shutdown must not leave an invisible process behind (and the update never installed).
+}
+
+/// Tutio streams, it does not archive: drops torrents and their cache. Bounded: a stuck shutdown
+/// must not leave an invisible process behind (and the update never installed).
+async fn stop_torrents(app: &AppHandle) {
+    let state = app.state::<state::AppState>();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(15), state.stop_engine()).await;
 }
 
@@ -434,28 +466,27 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
     });
 }
 
-/// Looks for updates in the background: a while after launch, then every few hours (sooner
-/// after a failure). Only while the app is on screen: a phone in someone's pocket shouldn't
-/// download anything.
+/// Looks for updates in the background: some time after launch, then every few hours, sooner
+/// after a failure (each platform's [`update::Schedule`]). Only while the app is on screen: a
+/// phone in someone's pocket shouldn't download anything.
 fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>) {
     if !app.state::<update::Updates>().enabled() {
         return;
     }
     tauri::async_runtime::spawn(async move {
+        let schedule = app.state::<update::Updates>().schedule();
         app.state::<update::Updates>().start(&app).await;
-        tokio::time::sleep(update::FIRST_CHECK).await;
+        tokio::time::sleep(schedule.first).await;
         let mut failures = 0u32;
         // By the wall clock, looked at every minute: a sleeping phone stops the monotonic one,
         // and an app reopened after days should look at once, not hours later.
         let mut next = std::time::SystemTime::now();
         loop {
-            // Still waiting; a clock put back (set wrong at boot, then corrected) shortens it.
-            if let Ok(left) = next.duration_since(std::time::SystemTime::now()) {
-                if left <= update::RECHECK {
-                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                    continue;
-                }
-                next = std::time::SystemTime::now();
+            if update::still_to_come(next, std::time::SystemTime::now())
+                && !app.state::<update::Updates>().lost(&app)
+            {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                continue;
             }
             if !on_screen(&app, in_foreground).await {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -465,13 +496,13 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
             let wait = match status.error.as_deref() {
                 None => {
                     failures = 0;
-                    update::next_check(0)
+                    update::next_check(&schedule, 0)
                 }
                 // Held back (mobile data, a video playing): nothing failed, look again soon.
-                Some("update_metered" | "update_watching") => update::RETRY,
+                Some(error) if update::held_back(error) => schedule.held,
                 Some(_) => {
                     failures = failures.saturating_add(1);
-                    update::next_check(failures)
+                    update::next_check(&schedule, failures)
                 }
             };
             next = std::time::SystemTime::now() + wait;
