@@ -1,0 +1,93 @@
+# Seis melhorias: busca, temporadas, som, X-Ray, atualização e Descobrir
+
+Pedido do mantenedor em 2026-12-21, para fazer direto (sem rodada de perguntas). Este documento
+guarda o que foi decidido antes de construir e as fronteiras entre as frentes. Cada frente
+acrescenta aqui, na sua seção, o que descobriu e o que mudou de ideia.
+
+## 1. Busca: o que a pessoa quer vem primeiro
+
+**Hoje:** uma fileira por catálogo, na ordem dos add-ons, e o Cinemeta lista filmes antes de
+séries. "breaking bad" mostra "El Camino" e filmes soltos antes da série. As respostas do
+Cinemeta não trazem popularidade nem nota, só nome, ano e a posição na lista.
+
+**Decisão:**
+- Uma regra no core (`tutio_core`, com testes) dá uma nota de relevância a cada resultado em
+  relação ao que foi digitado e ordena as fileiras pela melhor nota, sem ordem fixa de tipo.
+- Sinais: o nome (igual, começa com, palavras inteiras, sem acento nem pontuação nem artigo), a
+  posição que o add-on deu, e a popularidade do TMDB quando dá para perguntar (token no build e
+  "Títulos e capas no seu idioma" ligado: o mesmo interruptor de sempre). O TMDB também resolve o
+  nome traduzido ("la casa de papel" → Money Heist). Ele nunca segura a busca: tempo curto e, sem
+  resposta, valem os outros sinais.
+- Tela: um destaque **"Melhor resultado"** (arte larga, tipo, ano, Assistir/abrir) quando a regra
+  tem confiança, depois as fileiras na ordem de relevância, e um filtro Tudo / Filmes / Séries.
+  Empate de verdade (Fargo, o filme e a série) mostra os dois no topo, não esconde um.
+
+## 2. Temporadas: um seletor, não uma parede de botões
+
+**Hoje:** um botão por temporada, quebrando em várias linhas.
+
+**Decisão:** um botão só ("Temporada 2 ▾") que abre uma caixa com as temporadas, quantos
+episódios cada uma tem e quanto já foi visto; na tela do celular, a mesma lista sobe de baixo. Com
+uma temporada só, vira título, sem caixa. Temporada longa mostra os primeiros episódios (sempre
+incluindo o próximo a ver) e "Mostrar todos". O mesmo componente vale no painel de episódios do
+player. Teclado e leitor de tela completos.
+
+## 3. Som
+
+**Hoje:** Windows entrega ao mpv com tudo no padrão, e "normalizar" é um `dynaudnorm`; Android
+ignora volume acima de 100% e "normalizar"; o navegador não trata nada.
+
+**Decisão:** medir antes de mexer (loudness EBU R128, pico real, diálogo contra efeitos no downmix
+de 5.1 para estéreo) e guardar a medição como teste repetível. O padrão continua fiel ao arquivo,
+corrigindo só o que é defeito (diálogo baixo no downmix, distorção acima de 100%). Por cima, um
+**modo de som** com o mesmo significado nos três: Original, Vozes mais claras, Noite. `normalize`
+salvo por versões antigas continua valendo. No navegador, só o que o CORS permite, sem fingir.
+
+## 4. X-Ray: estudo
+
+Entrega é o **estudo**: o que dá para fazer com dados reais, de onde vêm, licença, custo,
+privacidade, e uma proposta em fases com esboço de tela. Nada de código do produto nesta rodada.
+
+## 5. Atualização no Windows
+
+**Hoje:** a primeira procura espera 45 s; com vídeo aberto o download não começa e só se olha de
+novo em 15 min. Quem abre, vai direto ao filme e fecha nunca se atualiza.
+
+**Decisão:** procurar logo ao abrir; baixar também durante o vídeo, devagar e cedendo a vez
+quando o player precisa da rede; ao fechar com o download pela metade, a janela some na hora e o
+resto termina por trás, com limite de tempo; pacote pronto que não instalou (Windows desligado,
+processo morto) entra na primeira chance seguinte. Nunca instala com vídeo aberto, nunca atrapalha
+abrir de novo. Só Windows: as regras do Android ficam como estão.
+
+## 6. Descobrir
+
+**Hoje:** "Explorar" navega catálogos por tipo, lista e gênero; nada olha para o gosto.
+
+**Decisão:** o menu ganha **Descobrir**, com duas abas: **Para você** (nova, `/for-you`) e
+**Explorar** (a de hoje, `/discover`, endereços iguais).
+- O gosto é calculado **no aparelho**, por perfil, com o que já está guardado: terminou,
+  abandonou cedo, quantos episódios, biblioteca, listas, há quanto tempo. Nada é enviado como
+  perfil a ninguém.
+- Cada fileira diz o motivo com um fato verdadeiro ("Porque você terminou Dark", "Com Pedro
+  Pascal"), nunca um rótulo genérico. Não repete o que já foi visto nem o que já está na
+  biblioteca, varia, e "Não tenho interesse" muda o resultado.
+- Fontes: recomendações do TMDB quando dá para perguntar; sem ele, os catálogos dos add-ons por
+  gênero, ordenados pelo gosto.
+- Sem histórico: a pessoa escolhe alguns títulos de que gosta e a página já funciona.
+- Um teste com perfis de mentira prova que ganha de "os mais populares".
+
+## Fronteiras
+
+| Frente | Dona de |
+|---|---|
+| Busca | `routes/search`, regra de relevância no core, comando `search` (shell e web) |
+| Temporadas | `routes/detail`, `EpisodesPanel.svelte`, o seletor novo |
+| Som | `tutio-player`, `playback/prefs.rs`, `player_prefs.rs`, plugin de vídeo do Android, `webPlayer.ts`, a parte de som de Ajustes e do player |
+| X-Ray | só o documento do estudo |
+| Atualização | `apps/desktop` (`updater.rs`, `download.rs`), `shell/update.rs` e o laço em `shell/lib.rs` |
+| Descobrir | `/for-you`, `TitleBar`/`BottomNav`, o módulo de gosto no core |
+
+Compartilhados, com mudanças mínimas: `i18n/*.ts`, `commands.ts`, `mock.ts`, `tmdb.rs`,
+`tmdb_service.rs`, `docs/product/jornadas-regras-estados.md`, `GLOSSARY.md`.
+
+Fora desta rodada: migração no Supabase, deploy, release.
