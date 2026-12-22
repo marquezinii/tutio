@@ -131,7 +131,10 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
   // No worker: the page's CSP allows workers from this host only, not from blob: addresses.
   const h = new Hls({ enableWorker: false, startPosition: at || -1 });
   h.on(Hls.Events.ERROR, (_e, data) => {
-    if (data.fatal && mine === generation && hls === h) broke(v, data.details);
+    if (mine !== generation || hls !== h) return;
+    // A piece that can't be had is asked for again for half a minute, longer than the page waits
+    // for a source. Not when the browser can play the film by itself: at the first no, it does.
+    if (data.fatal || (v.readyState === 0 && playsHls(v))) broke(v, data.details);
   });
   h.loadSource(url);
   h.attachMedia(v);
