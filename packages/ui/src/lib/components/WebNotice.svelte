@@ -2,9 +2,12 @@
   // Tutio in a browser: what shows instead of the app when this tab can't have it (another tab
   // has it open, the browser won't keep a database) or is taking long to get it.
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { useHere, web } from "#lib/web.svelte.ts";
+  import { startOver, useHere, web } from "#lib/web.svelte.ts";
 
   let { kind }: { kind: "elsewhere" | "failed" | "slow" } = $props();
+  const broken = $derived(kind === "failed" && web.broken);
+  // First click arms, second click erases (as deleting a profile does).
+  let armed = $state(false);
 </script>
 
 <main class="web-notice" role={kind === "failed" ? "alert" : "status"}>
@@ -15,10 +18,15 @@
     <button class="btn primary" onclick={useHere}>{t("web.useHere")}</button>
   {:else}
     <h1>{kind === "slow" ? t("web.slowTitle") : t("start.failed")}</h1>
-    <p>{kind === "slow" ? t("web.slowText") : t("web.failedText")}</p>
+    <p>{kind === "slow" ? t("web.slowText") : broken ? t("web.brokenText") : t("web.failedText")}</p>
     <div class="ways">
       <button class="btn primary" onclick={() => location.reload()}>{t("web.reload")}</button>
       <a class="btn" href="https://tutio.online/">{t("web.getApp")}</a>
+      {#if broken}
+        <button class="btn danger" class:armed onclick={() => (armed ? startOver() : (armed = true))}>
+          {armed ? t("web.startOverSure") : t("web.startOver")}
+        </button>
+      {/if}
     </div>
     {#if kind === "failed" && web.error}
       <!-- For a report, not for reading: closed until asked for. -->
@@ -58,6 +66,11 @@
     flex-wrap: wrap;
     justify-content: center;
     gap: 10px;
+  }
+  .btn.danger.armed,
+  .btn.danger:hover {
+    background: rgba(240, 122, 122, 0.2);
+    color: var(--danger);
   }
   details {
     max-width: min(640px, 100%);
