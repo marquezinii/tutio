@@ -46,7 +46,8 @@
   const count = (s: SeasonSummary) =>
     s.seen && !allSeen(s) ? t("detail.seasonSeen", { seen: s.seen, n: s.total }) : tn("detail.episodeCount", s.total);
 
-  function close() {
+  /** Closes the list; the keyboard goes back to its button. */
+  export function close() {
     open = false;
     button?.focus({ preventScroll: true });
   }
@@ -102,7 +103,7 @@
   }
 
   // The phone's Back closes the sheet, not the title's page (as the list picker does). In the
-  // player, Back belongs to the player.
+  // player, Back belongs to the player, which asks the panel around this one (`close`).
   $effect(() => {
     if (!open || cover || !inTauri || !isAndroid) return;
     const back = onBackButtonPress(() => close()).catch(() => null);
