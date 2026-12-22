@@ -237,6 +237,8 @@ pub fn open_again(app: &AppHandle) {
     match app.state::<Life>().open() {
         Opened::Focus => {
             if let Some(window) = app.webview_windows().values().next() {
+                // Android's windows have no such thing (and it never gets here).
+                #[cfg(not(target_os = "android"))]
                 let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_focus();
