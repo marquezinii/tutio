@@ -16,11 +16,12 @@
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
   import type { Playback } from "#lib/commands.ts";
   import { FINISHED, endOf, nextEpisode } from "#lib/episodes.ts";
-  import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
+  import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { candidateLabel, isPlaylist, liveStats, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { countdown } from "#lib/player/countdown.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
+  import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
   import { focusIn, menuKey } from "#lib/a11y.ts";
   import { isAndroid } from "#lib/platform.ts";
@@ -31,7 +32,7 @@
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, playback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
-  import type { Candidate, Chapter, PlayerEvent, SkipSegment, Video } from "#lib/types.ts";
+  import type { Candidate, Chapter, PlayerEvent, SkipSegment, SoundMode, Video } from "#lib/types.ts";
 
   interface Track {
     id: number;
@@ -43,7 +44,7 @@
 
   const request = playback.request;
   // mpv can go past the file's own level; a <video> can't.
-  const MAX_VOLUME = inWeb ? 100 : 130;
+  const MAX_VOLUME = maxVolume(inWeb);
   // No window outside the app (the browser preview): full screen is the page's own then.
   const win = inTauri ? getCurrentWindow() : null;
   // Android: the player plugin turns the screen landscape and hides the system bars.
@@ -99,7 +100,7 @@
     const menuEl = e.currentTarget as HTMLElement;
     // Audio | Subtitles: Left/Right go to the other column (its choice, else its first item).
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-      const groups = [...menuEl.querySelectorAll<HTMLElement>('[role="group"]')];
+      const groups = [...menuEl.querySelectorAll<HTMLElement>(".col")];
       const at = groups.findIndex((g) => g.contains(document.activeElement));
       const to = groups[at + (e.key === "ArrowLeft" ? -1 : 1)];
       e.preventDefault();
@@ -139,6 +140,10 @@
   let audioDelay = $state(0);
   // Nor does a browser: a <video> plays its sound as it comes.
   const audioDelayOffered = !isAndroid && !inWeb;
+  // How films sound: a preference, changed here for this film and the next ones. The browser can
+  // only shape the sound of some sources and says so for each ("sound-available").
+  const sound = $derived(soundMode(playerPrefs));
+  let soundOffered = $state(!inWeb);
   // Android: the film in a small window over other apps (PlayerPlugin.kt). Nothing of the page
   // shows there (the app hides the WebView); its menus close and its controls rest.
   let pip = $state(engine.pip);
@@ -597,6 +602,13 @@
             // Android: playing during a phone or WhatsApp call, through the call's speaker.
             if (e.value === true) flash("volume", t("player.callAudio"), 4000);
             break;
+          case "sound-available":
+            soundOffered = e.value === true;
+            break;
+          case "passthrough-refused":
+            // Windows: this device didn't take Dolby or DTS as they are; the film goes on decoded.
+            if (e.value === true) flash("volume", t("sound.passthroughRefused"), 4000);
+            break;
           case "track-list":
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];
             lastSub = tracks.find((tr) => tr.type === "sub" && tr.selected)?.id ?? lastSub;
@@ -749,6 +761,17 @@
       if (speed === v) speed = was;
     });
     flash("speed", `${v}×`);
+  }
+
+  /** Another sound mode, at once. The panel stays open: modes are compared by ear. */
+  function setSound(mode: SoundMode) {
+    const was = sound;
+    if (mode === was) return;
+    const choose = (m: SoundMode) => savePlayerPrefs(soundPatch(m)).catch(() => {});
+    choose(mode);
+    sendToPlayer(api.playerSet("sound-mode", mode), playerFailed, false, () => {
+      if (sound === mode) choose(was);
+    });
   }
 
   function stepSpeed(dir: -1 | 1) {
@@ -953,7 +976,7 @@
       sendToPlayer(api.playerSet("brightness", brightness.toFixed(2)), playerFailed, true);
       flash("star", `${Math.round(brightness * 100)}%`);
     } else {
-      const v = Math.round(Math.min(100, Math.max(0, drag.base + delta * 100)));
+      const v = Math.round(Math.min(dragCeiling(drag.base, MAX_VOLUME), Math.max(0, drag.base + delta * 100)));
       // Not ahead of the player here: its own report moves the slider once a step lands.
       sendToPlayer(api.playerSet("volume", v), playerFailed, true);
       flash(v === 0 ? "mute" : "volume", `${v}%`);
@@ -1345,16 +1368,30 @@
             {#if menu === "tracks"}
               <div class="menu tracks" role="menu" aria-label={t("player.audioSubs")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>
                 <!-- A browser never says which audio a file has: no column that could only say "none". -->
-                {#if !inWeb || audioTracks.length}
-                <div class="col" role="group" aria-labelledby="menu-audio">
-                  <p class="col-head" id="menu-audio" role="none">{t("player.audio")}</p>
-                  {#each audioTracks as tr (tr.id)}
-                    <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("aid", tr.id)}>
-                      <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
-                    </button>
-                  {:else}
-                    <p class="empty" role="none">{t("player.noTracks")}</p>
-                  {/each}
+                {#if !inWeb || audioTracks.length || soundOffered}
+                <div class="col" role="none">
+                  {#if !inWeb || audioTracks.length}
+                    <div role="group" aria-labelledby="menu-audio">
+                      <p class="col-head" id="menu-audio" role="none">{t("player.audio")}</p>
+                      {#each audioTracks as tr (tr.id)}
+                        <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("aid", tr.id)}>
+                          <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
+                        </button>
+                      {:else}
+                        <p class="empty" role="none">{t("player.noTracks")}</p>
+                      {/each}
+                    </div>
+                  {/if}
+                  {#if soundOffered}
+                    <div class="sync" role="group" aria-labelledby="menu-sound">
+                      <p class="col-head" id="menu-sound" role="none">{t("sound.title")}</p>
+                      {#each SOUND_MODES as [mode, name, hint] (mode)}
+                        <button role="menuitemradio" aria-checked={sound === mode} title={t(hint)} onclick={() => setSound(mode)}>
+                          <span class="tick"><Icon name="check" size={16} /></span>{t(name)}
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
                   {#if audioDelayOffered && audioTracks.length}
                     {@render delayStepper("audio", audioDelay)}
                   {/if}
@@ -1903,6 +1940,7 @@
     grid-template-columns: repeat(2, minmax(180px, 1fr));
     gap: 6px;
     min-width: 400px;
+    max-height: min(420px, calc(100vh - var(--topbar-h) - 160px));
   }
   .col {
     min-width: 0;
@@ -1952,13 +1990,15 @@
     opacity: 1;
   }
   /* Sync: a compact row under the tracks, apart from them by a line. */
-  .sync {
+  .sync:not(:first-child) {
     margin-top: 6px;
     padding-top: 2px;
     border-top: 1px solid var(--line);
   }
   .stepper {
     display: flex;
+    /* "Zurücksetzen" next to the buttons is wider than its column. */
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
     padding: 0 4px 4px;
@@ -2039,6 +2079,26 @@
   }
   .player.mobile .menu.tracks {
     min-width: min(400px, calc(100vw - 32px));
+  }
+  /* A finger's size. */
+  .player.mobile .menu button {
+    min-height: 44px;
+  }
+  .player.mobile .menu .stepper button:not(.reset) {
+    width: 44px;
+  }
+  /* A phone held upright (the browser's; the Android app turns sideways): the two columns take
+     the screen's width, wherever the button is. */
+  @media (max-width: 600px) {
+    .player .menu.tracks,
+    .player.mobile .menu.tracks {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      bottom: calc(72px + var(--safe-bottom));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      min-width: 0;
+    }
   }
 
   /* Picture-in-picture: the film alone (the app hides the WebView too; this keeps the page from

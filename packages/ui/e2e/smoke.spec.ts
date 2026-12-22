@@ -371,6 +371,36 @@ test("settings change the subtitle size", async ({ page }) => {
 });
 
 // Off by default, switched on and kept (the browser preview stands in for the desktop app).
+test("a sound mode chosen while watching stays for the next titles and shows in settings", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  const menu = page.getByRole("menu", { name: "Audio & subtitles" });
+  const modes = menu.getByRole("group", { name: "Sound" });
+  await expect(modes.getByRole("menuitemradio", { name: "Original" })).toHaveAttribute("aria-checked", "true");
+  // By keyboard, too: the modes follow the audio tracks in the same column.
+  await modes.getByRole("menuitemradio", { name: "Original" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(modes.getByRole("menuitemradio", { name: "Clearer voices" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  // The menu stays open: modes are compared by ear.
+  await expect(modes.getByRole("menuitemradio", { name: "Clearer voices" })).toHaveAttribute("aria-checked", "true");
+  await expect(menu).toBeVisible();
+  // Out of the player (Esc closes the menu first), then to Settings.
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const sound = page.getByRole("combobox", { name: "Sound" });
+  await expect(sound).toHaveValue("voices");
+  await expect(sound).toHaveAccessibleDescription(/voices forward/);
+  await sound.selectOption("Night");
+  await expect(sound).toHaveAccessibleDescription(/Whispers/);
+  await expect(page.getByRole("slider", { name: "Starting volume" })).toHaveAttribute("max", "130");
+});
+
 test("settings switch Discord's \"Watching\" on and keep it", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();

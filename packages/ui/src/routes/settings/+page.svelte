@@ -27,11 +27,11 @@
   import { feedbackMailto, osLabel } from "#lib/feedback.ts";
   import { LANG_CHOICES, isKnownLang, langValue, withFallback } from "#lib/langChoices.ts";
   import { describeUpdate } from "#lib/updateLine.ts";
-  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
+  import { SOUND_MODES, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
+  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SoundMode, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
   import type { MessageKey } from "#lib/i18n/en.ts";
 
-  // mpv amplifies up to 130 %; Android's player stops at 100 %.
-  const MAX_VOLUME = isAndroid || inWeb ? 100 : 130;
+  const MAX_VOLUME = maxVolume(inWeb);
 
   let version = $state("");
   // Only the version, the platform and the system's name: nothing about the person.
@@ -100,6 +100,12 @@
 
   async function setPref<K extends keyof PlayerPrefs>(k: K, v: PlayerPrefs[K]) {
     prefs[k] = v;
+    await savePrefs();
+  }
+
+  const sound = $derived(soundMode(prefs));
+  async function setSound(e: Event) {
+    Object.assign(prefs, soundPatch((e.currentTarget as HTMLSelectElement).value as SoundMode));
     await savePrefs();
   }
 
@@ -554,9 +560,9 @@
         </label>
       {/if}
 
-      <!-- Android always plays full screen, its player has no volume normaliser, chooses the
-           decoder itself and can't go past 100 %: those options would do nothing there. The
-           same goes for a browser's <video>, whose full screen also needs a click. -->
+      <!-- Android always plays full screen, chooses the decoder itself and what a receiver gets:
+           those options would do nothing there. The same goes for a browser's <video>, whose
+           full screen also needs a click. -->
       {#if !isAndroid && !inWeb}
         <span class="grid-label">{t("settings.startFullscreen")}</span>
         <label class="switch">
@@ -577,12 +583,20 @@
         <span>{Math.min(prefs.volume ?? 100, MAX_VOLUME)}%</span>
       </div>
 
+      <label for="soundmode">{t("sound.title")}</label>
+      <div class="explained">
+        <select id="soundmode" class="field select" value={sound} onchange={setSound} aria-describedby="soundmode-hint">
+          {#each SOUND_MODES as [mode, name] (mode)}<option value={mode}>{t(name)}</option>{/each}
+        </select>
+        <span class="hint" id="soundmode-hint">{t(SOUND_MODES.find(([m]) => m === sound)![2])}{#if inWeb}{" "}{t("sound.webHint")}{/if}</span>
+      </div>
+
       {#if !isAndroid && !inWeb}
-        <span class="grid-label">{t("settings.normalize")}</span>
+        <span class="grid-label">{t("sound.passthrough")}</span>
         <label class="switch">
-          <input type="checkbox" checked={prefs.normalize ?? false} onchange={(e) => setPref("normalize", e.currentTarget.checked)} aria-label={t("settings.normalize")} />
+          <input type="checkbox" checked={prefs.passthrough ?? false} onchange={(e) => setPref("passthrough", e.currentTarget.checked)} aria-label={t("sound.passthrough")} />
           <span class="track" aria-hidden="true"></span>
-          <span class="hint">{t("settings.normalizeHint")}</span>
+          <span class="hint">{t("sound.passthroughHint")}</span>
         </label>
 
         <span class="grid-label">{t("settings.hwdec")}</span>
@@ -1184,6 +1198,11 @@
   }
   .grid .field {
     width: min(360px, 100%);
+  }
+  /* A choice with what the chosen one does under it. */
+  .explained {
+    display: grid;
+    gap: 6px;
   }
   .range {
     display: flex;

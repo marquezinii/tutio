@@ -144,5 +144,9 @@ export function mockSet(name: string, value: string) {
       state.sid = value === "no" ? "no" : Number(value);
       prop("track-list", tracks());
       break;
+    // Nothing to report: the sound has no state of its own to show (the page keeps the mode).
+    case "sound-mode":
+      if (!["original", "voices", "night"].includes(value)) throw "player_command_refused";
+      break;
   }
 }
