@@ -1,6 +1,6 @@
 # Estudo: algo como o X-Ray do Prime Video no Tutio
 
-Data: 2026-12-21 · Status: estudo, para o Felipe decidir (seção 8) · Nada de código do produto aqui.
+Data: 2026-12-21 · Status: fase 1 aprovada pelo Felipe em 2026-12-21 (seção 8) · Nada de código do produto aqui.
 Contexto: seção 4 de [seis melhorias](2026-12-21-seis-melhorias-design.md).
 
 ## 1. Recomendação
@@ -223,6 +223,10 @@ Com o vídeo tocando, os rostos somem e fica só a palavra "Elenco", que aparece
 abre sozinho. No picture-in-picture não aparece. Sem foto, vale a inicial, como na página da pessoa.
 
 ## 8. Decisões que são suas
+
+**Decidido em 2026-12-21:** X-1, fazer a fase 1 nesta rodada, depois que a frente Temporadas entrar
+na `dev`. X-2, X-3, X-4 e X-6 seguem o padrão da tabela, até ele dizer outra coisa. X-5 (logo do
+TMDB) continua em aberto.
 
 | | Decisão | Meu padrão |
 |---|---|---|
