@@ -47,8 +47,8 @@ release is published; each GitHub release also lists every commit.
 - Opening Tutio again on Windows brings the open window forward instead of starting a second
   copy.
 - Windows: updates no longer leave a copy of the installer (about 45 MB) in the temporary folder
-  each time; the ones already there are cleaned up. A new version doesn't download while you're
-  watching or on a metered connection (a phone's hotspot), unless you check for updates. An
+  each time; the ones already there are cleaned up. A new version doesn't download on a metered
+  connection (a phone's hotspot), unless you check for updates. An
   install that keeps failing stops retrying at every close after three tries, and Settings
   offers "Restart and update" instead. Installing a newer version by hand no longer shows "the
   last update didn't install", and neither does reopening Tutio while an update is still
@@ -59,6 +59,12 @@ release is published; each GitHub release also lists every commit.
 - Windows: an update no longer half-installs when another program (a virus scan, a backup)
   holds one of Tutio's files open: it waits for the file, and if it stays in use, the update
   stops before changing anything and is tried again the next time you close Tutio.
+- Windows: updates now reach whoever opens Tutio, goes straight to a film and closes it. Tutio
+  looks for a new version two seconds after opening, downloads it while you watch (the film
+  always goes first: the download waits whenever the video has little saved up), and when you
+  close halfway through, the window goes away and the rest finishes without it, for up to three
+  minutes. An update that was ready the last two times you opened Tutio and found no moment to
+  install goes in before the window, once; one left half in place repairs itself.
 
 ### In the browser
 - **Tutio in the browser, at app.tutio.online.** The same Tutio with nothing to install: your
@@ -72,6 +78,19 @@ release is published; each GitHub release also lists every commit.
   can be added to the home screen.
 
 ### Watching
+- **Sound without distortion, and sound modes.** A surround film on two speakers no longer
+  distorts in loud scenes, nor does a volume above 100 %, which Android now has too (up to
+  130 %). *Clearer voices* brings voices forward and holds back music and effects; *Night*
+  brings whispers up and explosions down. *Original* leaves the film as it was mixed. Choose in
+  the player, next to the audio tracks, or in Settings › Playback; "Even out the volume" became
+  Night. In the browser the modes work with the sources that allow it.
+- Windows: Dolby and DTS can go straight to a receiver or soundbar that decodes them (Settings
+  › Playback, off by default). A device that refuses them gets the sound decoded, and Tutio
+  says so.
+- The cast, with faces and characters, on the title's page and during the film: a button at the
+  top of the player opens it, guests of the episode first, and choosing someone shows who they
+  are without closing the film. Nothing opens by itself, since a character's name can give the
+  story away. Needs "Titles and posters in your language" on.
 - A title's page has a Trailer button: the trailer plays right there, inside Tutio, on Windows
   and Android (Back closes it). It comes dubbed or subtitled in your language when TMDB has one,
   and titles whose add-on has no trailer now get one too (with "Titles and posters in your
@@ -193,6 +212,17 @@ release is published; each GitHub release also lists every commit.
   turns into a quick confirmation. Settings › Profiles › "Set up again" opens it any time.
 
 ### Add-ons and browsing
+- **Discover starts with For you**: suggestions from what each profile watches, each with its
+  reason ("Because you finished Dark", "With Pedro Pascal"). Never something already seen,
+  started or saved; "Not interested" changes the page at once, and Adjust shows your choices.
+  With nothing watched yet, picking three titles is enough. Your taste is worked out on the
+  device and stays there. Explore, with the whole catalog, is next to it.
+- Search puts the title you meant first: "breaking bad" opens with the series, large, one
+  click from its page. Accents, punctuation and small typing mistakes don't get in the way,
+  and the same title from several add-ons shows once at the top.
+- A title's seasons are in one button that opens the list, with how many episodes each has and
+  how many you've seen, instead of a button per season. The page opens on the season you're
+  in, and long seasons show the episodes around the next one, with the rest a click away.
 - When none of your add-ons gives videos yet (as on a first launch, which brings only catalogs
   and subtitles), the home says so and offers Import and Add-ons, instead of letting Watch fail.
   Watching a title no add-on has a source for now offers Manage add-ons.
