@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::{
     AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, ListData, MergeCounts, ProfileData, Progress,
-    SeenMark, Store, now, sane_date,
+    SeenMark, Store, TasteMark, now, sane_date,
 };
 use crate::error::Result;
 
@@ -57,6 +57,14 @@ impl Store {
             };
             self.mark_seen(profile, &w)?;
             counts.watched += 1;
+        }
+        // What was said on the Discover page: the newer opinion of a title stays.
+        for mark in &data.taste {
+            let mark = TasteMark {
+                marked_at: sane_date(mark.marked_at),
+                ..mark.clone()
+            };
+            self.merge_taste_mark(profile, &mark)?;
         }
         // Lists join one of the same name, else a new one (while the profile has room).
         for list in &data.lists {
@@ -115,6 +123,7 @@ impl Store {
                         })
                     })
                     .collect::<Result<_>>()?,
+                taste: self.taste_marks(p.id)?,
             });
         }
         let mut settings = BTreeMap::new();

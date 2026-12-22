@@ -41,8 +41,11 @@ impl Store {
         Ok(())
     }
 
-    /// Forget every cached catalog and title page (they are fetched again on demand).
+    /// Forget every cached catalog and title page (they are fetched again on demand), and what
+    /// the Discover page gathered from them. What a profile said there stays.
     pub fn cache_clear(&self) -> Result<usize> {
+        self.conn
+            .execute_batch("DELETE FROM taste_pool; DELETE FROM title_facts;")?;
         Ok(self.conn.execute("DELETE FROM cache", [])?)
     }
 

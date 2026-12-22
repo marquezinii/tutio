@@ -22,8 +22,8 @@ use crate::relevance::Known;
 use crate::rt::{self, Instant};
 use crate::store::Store;
 use crate::tmdb::{
-    self, CastMember, CastOf, CreditCandidate, EpisodeRef, Lang, Localized, Person, PersonCredit,
-    Renown, SeasonCast, TitleCast, Tmdb, Trailers,
+    self, CastMember, CastOf, CreditCandidate, EpisodeRef, Lang, Listed, Localized, Mix, Person,
+    PersonCredit, Renown, SeasonCast, TitleCast, Tmdb, Trailers,
 };
 use crate::{Error, keys};
 
@@ -780,6 +780,117 @@ impl TmdbService {
                 .filter_map(|(x, ok)| ok.then_some(x))
                 .collect(),
         }
+    }
+}
+
+// ---- suggestions (the Discover page, R-DESC-5) ------------------------------------------------
+
+/// What TMDB recommends after a title, and its lists by genre, are kept a week.
+const SUGGESTIONS_MAX_AGE: i64 = 7 * 24 * 3600;
+
+impl TmdbService {
+    /// Whether TMDB may be asked for suggestions now: the build has a token, "Titles and posters
+    /// in your language" is on (the one switch for asking TMDB anything) and it isn't resting.
+    pub fn may_suggest(&self, store: &Mutex<Store>) -> bool {
+        let ui = store.lock().unwrap().setting(keys::UI).ok().flatten();
+        self.available() && kids::tmdb_switch_on(ui.as_deref()) && self.allows()
+    }
+
+    /// The answer kept under `key`, else asked (and kept). `None`: it couldn't be asked.
+    async fn kept_a_week<T, F>(&self, store: &Mutex<Store>, key: &str, ask: F) -> Option<T>
+    where
+        T: Serialize + serde::de::DeserializeOwned + Default,
+        F: Future<Output = crate::Result<T>>,
+    {
+        let cached = store.lock().unwrap().cache_get(key).ok().flatten();
+        if let Some((json, age)) = cached
+            && age <= SUGGESTIONS_MAX_AGE
+            && let Ok(found) = serde_json::from_str(&json)
+        {
+            return Some(found);
+        }
+        let _turn = self.gate.acquire().await;
+        if !self.allows() {
+            return None;
+        }
+        let found = self.tally(ask.await)?;
+        if let Ok(json) = serde_json::to_string(&found) {
+            put(store, key, &json);
+        }
+        Some(found)
+    }
+
+    /// What TMDB recommends after `item`. It learns that title's id, and nothing else.
+    pub async fn recommended(&self, store: &Mutex<Store>, item: &TitleRef) -> Option<Vec<Listed>> {
+        let tmdb = self.tmdb.as_ref()?;
+        let media = tmdb::media(&item.kind)?;
+        let id = {
+            let _turn = self.gate.acquire().await;
+            if !self.allows() {
+                return None;
+            }
+            self.resolve_id(store, tmdb, item).await?
+        };
+        let Some(id) = id else {
+            return Some(Vec::new());
+        };
+        let key = format!("recs|{media}|{id}");
+        self.kept_a_week(store, &key, tmdb.recommendations(&item.kind, id))
+            .await
+    }
+
+    /// The best known titles of a mix of genres, decade and language.
+    pub async fn mixed(&self, store: &Mutex<Store>, mix: &Mix) -> Option<Vec<Listed>> {
+        let tmdb = self.tmdb.as_ref()?;
+        let key = format!(
+            "mix|{}|{:?}|{}|{}",
+            mix.kind,
+            mix.genres,
+            mix.decade.unwrap_or(0),
+            mix.language.as_deref().unwrap_or("")
+        );
+        self.kept_a_week(store, &key, tmdb.discover(mix)).await
+    }
+
+    /// The titles of `name`, as credited on `title`, with TMDB's kind of each.
+    pub async fn titles_with(
+        &self,
+        store: &Mutex<Store>,
+        name: &str,
+        title: &TitleRef,
+    ) -> Option<Vec<(String, Listed)>> {
+        let tmdb = self.tmdb.as_ref()?;
+        let id = self.person_id(store, tmdb, name, title).await?;
+        self.kept_a_week(store, &format!("films|{id}"), tmdb.filmography(id))
+            .await
+    }
+
+    /// The IMDb id of each of TMDB's titles (its kind and number), in order; `None` for one that
+    /// has none, or that couldn't be asked now. Kept for good once known.
+    pub async fn imdb_ids(
+        &self,
+        store: &Mutex<Store>,
+        titles: Vec<(&'static str, u64)>,
+    ) -> Vec<Option<String>> {
+        let Some(tmdb) = self.tmdb.as_ref() else {
+            return vec![None; titles.len()];
+        };
+        let titles: Vec<CreditCandidate> = titles
+            .into_iter()
+            .map(|(media, tmdb_id)| CreditCandidate {
+                media,
+                tmdb_id,
+                name: String::new(),
+                poster: None,
+                year: None,
+            })
+            .collect();
+        futures::stream::iter(titles)
+            .map(|title| self.with_imdb(store, tmdb, title))
+            .buffered(PARALLEL)
+            .map(|found| found.flatten().map(|credit| credit.id))
+            .collect()
+            .await
     }
 }
 

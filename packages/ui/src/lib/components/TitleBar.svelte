@@ -5,6 +5,7 @@
   import { goto } from "$app/navigation";
   import { inTauri, inWeb } from "#lib/api.ts";
   import { layout } from "#lib/layout.svelte.ts";
+  import { inSection } from "#lib/nav.ts";
   import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { menuKey } from "#lib/a11y.ts";
   import Avatar from "./Avatar.svelte";
@@ -22,7 +23,8 @@
   // A kids profile has no add-ons to manage (R-PROF-10).
   const nav = $derived([
     { href: "/", label: () => t("nav.home") },
-    { href: "/discover", label: () => t("nav.discover") },
+    // Opens "For you"; "Explore" is its other half, a switch away.
+    { href: "/for-you", label: () => t("nav.discover") },
     { href: "/library", label: () => t("nav.library") },
     ...(isKids() ? [] : [{ href: "/addons", label: () => t("nav.addons") }]),
   ]);
@@ -60,8 +62,7 @@
     }
   }
 
-  const isActive = (href: string) =>
-    href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href);
+  const isActive = (href: string) => inSection(page.url.pathname, href);
 </script>
 
 <!-- Bare, it stays usable under Welcome and "who's watching?": the window has no other frame. -->

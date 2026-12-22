@@ -3,8 +3,8 @@
 // and reviewed with real artwork. Never bundled in production builds.
 import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
-import { mockCommand, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
-export { mockListen } from "./mockPlayer";
+import { mockForYou } from "./mockForYou";
+import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
 import type {
   Addon,
   CalendarEpisode,
@@ -63,6 +63,8 @@ const settings = new Map<string, string>();
 const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
 // `?fullhistory`: the connected services' history is longer than the account's sync room (R-TRK-4).
 const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
+// `?kidsblocked`: TMDB can't tell the ratings now, so a kids profile is shown nothing.
+const kidsBlocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("kidsblocked");
 let profiles: Profile[] = fresh
   ? [{ id: 1, uid: "a", name: "Principal", color: "#8CA0C8", avatar: null, position: 0 }]
   : [
@@ -80,6 +82,21 @@ let pinPausedUntil = 0;
 const progress = new Map<string, Progress>();
 
 const isKids = () => !!profiles.find((p) => p.id === active)?.kids;
+
+/** The backend's events. There is no other device in the preview: a test sends what one changed
+ * as a DOM event, `mock:sync-changed` with the profiles' new fields. */
+export function mockListen(event: string, cb: (e: { event: string; id: number; payload: unknown }) => void): () => void {
+  if (event === "player") return playerListen(event, cb);
+  const heard = () => cb({ event, id: 0, payload: null });
+  window.addEventListener(`mock:${event}`, heard);
+  return () => window.removeEventListener(`mock:${event}`, heard);
+}
+if (typeof window !== "undefined")
+  window.addEventListener("mock:sync-changed", (e) => {
+    const changed = (e as CustomEvent<Partial<Profile>[] | null>).detail ?? [];
+    profiles = profiles.map((p) => ({ ...p, ...changed.find((c) => c.id === p.id) }));
+  });
+const blockedNow = () => (kidsBlocked && isKids() ? "resting" as const : null);
 
 // Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a
 // connection asks for its code to be "typed" by polling twice (the first poll is pending).
@@ -130,6 +147,22 @@ const imported = async (): Promise<ImportReport> => {
   await wait(900);
   return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86 }], addonsAdded: 7, addonsFailed: ["exemplo.com"] };
 };
+
+// "For you" (mockForYou.ts), over the same Cinemeta lists and this preview's library.
+const taste = mockForYou({
+  profile: () => active,
+  isKids,
+  blocked: blockedNow,
+  forKids,
+  known: () => new Set([...library.keys(), ...watched, ...[...progress.values()].map((p) => p.metaId)]),
+  list: async (type, genre) => {
+    const extra = genre ? `/genre=${encodeURIComponent(genre)}` : "";
+    const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top${extra}.json`);
+    return r.metas.map(normalize);
+  },
+  hasCatalogs: async () => (await loadAddons()).some((a) => a.manifest.catalogs.length > 0),
+  returning: () => withSources,
+});
 
 type Handlers = { [K in CommandName]: (args: ArgsOf<K>) => Promise<RetOf<K>> | RetOf<K> };
 
@@ -196,6 +229,7 @@ const handlers: Handlers = {
   // No TMDB token in the preview: the add-on's own trailers.
   trailers: () => null,
   title_cast: ({ title, episode }) => mockCast(title, episode),
+  ...taste,
   // A stand-in person: the preview's filmography is Cinemeta's most popular titles.
   person: async ({ name }) => {
     const top = await Promise.all(
@@ -288,7 +322,7 @@ const handlers: Handlers = {
     profiles = profiles.filter((p) => p.id !== id);
   },
   // The backend's PIN rule, short: 1234 opens the locked profile, five wrong ones pause it.
-  kids_status: () => ({ kids: isKids(), blocked: null }),
+  kids_status: () => ({ kids: isKids(), blocked: blockedNow() }),
   profile_switch: ({ id, pin }) => {
     if (profiles.find((p) => p.id === id)?.locked) {
       if (Date.now() < pinPausedUntil) throw new Error(`pin_wait:${Math.ceil((pinPausedUntil - Date.now()) / 1000)}`);

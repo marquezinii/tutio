@@ -16,6 +16,7 @@ mod pin;
 mod profiles;
 mod progress;
 mod settings;
+mod taste;
 mod trackers;
 mod watched;
 
@@ -26,12 +27,13 @@ pub use lists::{MAX_LIST_ITEMS, MAX_LIST_NAME, MAX_LISTS, list_name};
 pub(crate) use lists::{is_list_uid, item_key};
 pub use model::{
     AddonEntry, BACKUP_FORMAT, Backup, CustomList, FINISHED_AT, LibraryItem, ListData, MergeCounts,
-    Profile, ProfileData, Progress, SeenMark,
+    Profile, ProfileData, Progress, SeenMark, TasteMark,
 };
 pub use pin::{
     PIN_ITERATIONS, PIN_TRIES, PinRefusal, PinTries, hash_pin, is_pin, is_pin_hash, switch_profile,
     verify_pin,
 };
+pub use taste::MAX_TASTE_MARKS;
 pub use trackers::{
     IMPORT_HEADROOM, Imported, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount,
 };

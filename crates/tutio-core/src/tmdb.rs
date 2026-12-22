@@ -1129,6 +1129,198 @@ impl Tmdb {
     }
 }
 
+// ---- suggestions (the Discover page, R-DESC-5) ------------------------------------------------
+
+/// Wide artwork behind the page's best match.
+#[cfg(not(target_os = "android"))]
+const BACKDROP: &str = "https://image.tmdb.org/t/p/w1280";
+#[cfg(target_os = "android")]
+const BACKDROP: &str = "https://image.tmdb.org/t/p/w780";
+
+/// Titles read of a person's filmography, best known first.
+const MAX_FILMOGRAPHY: usize = 40;
+
+/// A title in one of TMDB's lists: recommendations, "discover", a person's credits.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Listed {
+    pub id: u64,
+    /// Movies.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Series.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub genre_ids: Vec<u32>,
+    #[serde(default)]
+    pub original_language: Option<String>,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub first_air_date: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub vote_count: u64,
+    #[serde(default, deserialize_with = "or_default")]
+    pub adult: bool,
+    /// `movie` or `tv`, in lists that mix them.
+    #[serde(default)]
+    pub media_type: Option<String>,
+    /// In a person's credits: the role, or the job behind the camera.
+    #[serde(default)]
+    pub character: Option<String>,
+    #[serde(default)]
+    pub job: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ListedPage {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    results: Vec<Listed>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ListedCredits {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    cast: Vec<Listed>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    crew: Vec<Listed>,
+}
+
+impl Listed {
+    /// The day it came out, as TMDB writes it (`2017-12-01`).
+    pub fn released(&self) -> Option<&str> {
+        let date = |d: &'_ Option<String>| d.as_deref().is_some_and(|d| !d.is_empty());
+        if date(&self.release_date) {
+            self.release_date.as_deref()
+        } else {
+            self.first_air_date.as_deref().filter(|d| !d.is_empty())
+        }
+    }
+
+    /// The title as the add-ons describe theirs, known by `id`. TMDB's own score is left out:
+    /// the cards show IMDb's; so are its genres, which are numbers here.
+    pub fn preview(&self, media: &str, id: &str) -> Option<crate::types::MetaPreview> {
+        let art = |path: &Option<String>, base: &str| {
+            path.as_deref()
+                .filter(|p| p.starts_with('/'))
+                .map(|p| format!("{base}{p}"))
+        };
+        Some(crate::types::MetaPreview {
+            id: id.to_owned(),
+            kind: if media == "tv" { "series" } else { "movie" }.to_owned(),
+            name: clean(self.title.as_deref().or(self.name.as_deref()))?,
+            poster: art(&self.poster_path, POSTER),
+            poster_shape: None,
+            background: art(&self.backdrop_path, BACKDROP),
+            logo: None,
+            description: clean(self.overview.as_deref()),
+            release_info: self.released().and_then(|d| d.get(..4)).map(str::to_owned),
+            imdb_rating: None,
+            genres: Vec::new(),
+            moviedb_id: Some(self.id.to_string()),
+        })
+    }
+}
+
+/// What to ask TMDB's "discover" for: a kind of title, its genres, a decade, a language.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mix {
+    /// `movie` or `series`.
+    pub kind: String,
+    /// TMDB's numbers; a title must have all of them.
+    pub genres: Vec<u32>,
+    /// Its first year (2010).
+    pub decade: Option<u16>,
+    /// ISO 639-1.
+    pub language: Option<String>,
+}
+
+impl Tmdb {
+    /// What TMDB recommends after a title.
+    pub async fn recommendations(&self, kind: &str, id: u64) -> Result<Vec<Listed>> {
+        let Some(media) = media(kind) else {
+            return Ok(Vec::new());
+        };
+        let page: ListedPage = self
+            .get(
+                &format!("/{media}/{id}/recommendations"),
+                &[("language", "en-US")],
+            )
+            .await?;
+        Ok(page.results.into_iter().filter(|l| !l.adult).collect())
+    }
+
+    /// The best known titles of a mix.
+    pub async fn discover(&self, mix: &Mix) -> Result<Vec<Listed>> {
+        let Some(media) = media(&mix.kind) else {
+            return Ok(Vec::new());
+        };
+        let genres: Vec<String> = mix.genres.iter().map(u32::to_string).collect();
+        let genres = genres.join(",");
+        let (from, to) = match media {
+            "movie" => ("primary_release_date.gte", "primary_release_date.lte"),
+            _ => ("first_air_date.gte", "first_air_date.lte"),
+        };
+        let years = mix
+            .decade
+            .map(|d| (format!("{d}-01-01"), format!("{}-12-31", d + 9)));
+        let mut query = vec![
+            ("language", "en-US"),
+            ("include_adult", "false"),
+            ("sort_by", "vote_count.desc"),
+        ];
+        if !genres.is_empty() {
+            query.push(("with_genres", genres.as_str()));
+        }
+        if let Some((first, last)) = &years {
+            query.push((from, first.as_str()));
+            query.push((to, last.as_str()));
+        }
+        if let Some(language) = &mix.language {
+            query.push(("with_original_language", language.as_str()));
+        }
+        let page: ListedPage = self.get(&format!("/discover/{media}"), &query).await?;
+        Ok(page.results.into_iter().filter(|l| !l.adult).collect())
+    }
+
+    /// The titles someone acts in, directed or created, best known first, with TMDB's kind of
+    /// each. Shows where people are themselves are left out, as on the person's page.
+    pub async fn filmography(&self, person: u64) -> Result<Vec<(String, Listed)>> {
+        let credits: ListedCredits = self
+            .get(
+                &format!("/person/{person}/combined_credits"),
+                &[("language", "en-US")],
+            )
+            .await?;
+        let roles = credits
+            .cast
+            .into_iter()
+            .filter(|c| !as_themselves(c.character.as_deref()));
+        let made = credits
+            .crew
+            .into_iter()
+            .filter(|c| matches!(c.job.as_deref(), Some("Director" | "Creator")));
+        let mut seen = std::collections::HashSet::new();
+        let mut all: Vec<(String, Listed)> = roles
+            .chain(made)
+            .filter(|c| !c.adult && !c.genre_ids.iter().any(|g| NOT_A_ROLE.contains(g)))
+            .filter_map(|c| {
+                let media = c.media_type.clone().filter(|m| m == "movie" || m == "tv")?;
+                seen.insert((media.clone(), c.id)).then_some((media, c))
+            })
+            .collect();
+        all.sort_by_key(|(_, c)| std::cmp::Reverse(c.vote_count));
+        all.truncate(MAX_FILMOGRAPHY);
+        Ok(all)
+    }
+}
+
 // ---- how well known a title is (search) ------------------------------------------------------
 
 /// What Search asks about a title, to put first the one most people mean.
@@ -1986,5 +2178,98 @@ mod tests {
         // Its three Brazilian trailers (dubbed and subtitled), never Portugal's.
         assert!(!t.local.is_empty(), "no Brazilian trailer");
         assert!(!t.other.is_empty(), "no English trailer");
+    }
+
+    /// Real faces and characters, for a whole series and for one season with its episodes'
+    /// guests: also that a season answers with its credits in the same request.
+    #[tokio::test]
+    #[ignore]
+    async fn live_the_cast_of_a_series_and_of_its_first_season() {
+        let token = std::env::var("TUTIO_TMDB_TOKEN").expect("set TUTIO_TMDB_TOKEN");
+        let tmdb = Tmdb::new(reqwest::Client::new(), &token).unwrap();
+        let id = tmdb
+            .find("series", "tt0903747")
+            .await
+            .unwrap()
+            .expect("Breaking Bad is known to TMDB");
+        let season = pick_season(&tmdb.season(id, 1).await.unwrap());
+        let whole = pick_cast(&tmdb.credits("series", id).await.unwrap());
+        for cast in [&season.cast, &whole] {
+            let lead = cast
+                .iter()
+                .find(|m| m.name == "Bryan Cranston")
+                .expect("the lead is in the cast");
+            println!("{lead:#?}");
+            assert!(
+                lead.character
+                    .as_deref()
+                    .is_some_and(|c| c.contains("Walter White"))
+            );
+            assert!(lead.photo.is_some(), "no photo");
+        }
+        assert!(season.has_guests(1), "no guests in the first episode");
+    }
+
+    /// What orders a search: how well known a title is, with its names.
+    #[tokio::test]
+    #[ignore]
+    async fn live_how_well_known_a_series_is() {
+        let token = std::env::var("TUTIO_TMDB_TOKEN").expect("set TUTIO_TMDB_TOKEN");
+        let tmdb = Tmdb::new(reqwest::Client::new(), &token).unwrap();
+        let (_, renown) = tmdb
+            .renown_by_imdb("series", "tt0903747", "pt-BR")
+            .await
+            .unwrap()
+            .expect("known to TMDB");
+        println!("{renown:#?}");
+        assert!(renown.popularity > 0.0);
+        assert!(renown.names.iter().any(|n| n == "Breaking Bad"));
+    }
+
+    /// What Discover asks: titles like one, a list by genre and decade or language, and a
+    /// person's titles.
+    #[tokio::test]
+    #[ignore]
+    async fn live_what_discover_asks() {
+        let token = std::env::var("TUTIO_TMDB_TOKEN").expect("set TUTIO_TMDB_TOKEN");
+        let tmdb = Tmdb::new(reqwest::Client::new(), &token).unwrap();
+        let id = tmdb.find("series", "tt0903747").await.unwrap();
+        let id = id.expect("Breaking Bad is known to TMDB");
+        let named = |l: &Listed| l.id > 0 && (l.title.is_some() || l.name.is_some());
+
+        let alike = tmdb.recommendations("series", id).await.unwrap();
+        assert!(!alike.is_empty() && alike.iter().all(named));
+        assert!(alike.iter().any(|l| !l.genre_ids.is_empty()));
+
+        let horror_of_the_80s = Mix {
+            kind: "movie".into(),
+            genres: vec![27],
+            decade: Some(1980),
+            language: None,
+        };
+        let list = tmdb.discover(&horror_of_the_80s).await.unwrap();
+        println!("{:#?}", list.first());
+        assert!(!list.is_empty() && list.iter().all(named));
+        assert!(list.iter().all(|l| l.genre_ids.contains(&27)));
+        let year = |l: &Listed| l.release_date.clone().unwrap_or_default();
+        assert!(list.iter().all(|l| year(l).starts_with("198")));
+
+        let in_korean = Mix {
+            kind: "series".into(),
+            genres: vec![],
+            decade: None,
+            language: Some("ko".into()),
+        };
+        let list = tmdb.discover(&in_korean).await.unwrap();
+        assert!(!list.is_empty());
+        assert!(
+            list.iter()
+                .all(|l| l.original_language.as_deref() == Some("ko"))
+        );
+
+        let cast = pick_cast(&tmdb.credits("series", id).await.unwrap());
+        let lead = cast.iter().find(|m| m.name == "Bryan Cranston").unwrap();
+        let theirs = tmdb.filmography(lead.id).await.unwrap();
+        assert!(theirs.iter().any(|(media, l)| media == "tv" && l.id == id));
     }
 }

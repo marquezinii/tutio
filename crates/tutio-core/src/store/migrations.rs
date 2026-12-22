@@ -293,6 +293,33 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (profile_id, service, item_id)
     );
 "#,
+    // v19: the Discover page (`store/taste.rs`). What a profile said about titles there
+    // (`taste_marks`), the titles gathered to suggest from (`taste_pool`), and what is known
+    // about the titles of its history (`title_facts`), which taste is worked out from. On this
+    // device only: never synced; the marks are the profile's own choices, so they go into
+    // backups, the other two are fetched again.
+    r#"
+    CREATE TABLE taste_marks (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        meta_id    TEXT NOT NULL,
+        meta_type  TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        poster     TEXT,
+        opinion    TEXT NOT NULL,
+        marked_at  INTEGER NOT NULL,
+        PRIMARY KEY (profile_id, meta_id)
+    );
+    CREATE TABLE taste_pool (
+        profile_id INTEGER PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        value      TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+    );
+    CREATE TABLE title_facts (
+        meta_id    TEXT PRIMARY KEY,
+        value      TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+    );
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).

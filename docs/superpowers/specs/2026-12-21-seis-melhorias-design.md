@@ -138,6 +138,19 @@ auxiliar. Estudo, medidas e alternativas recusadas: `docs/atualizacao-windows.md
 - Sem histórico: a pessoa escolhe alguns títulos de que gosta e a página já funciona.
 - Um teste com perfis de mentira prova que ganha de "os mais populares".
 
+**O que ficou diferente ao construir** (regras R-DESC-5 e R-DESC-7 a R-DESC-10, [descobrir.md](../../descobrir.md)):
+- **Medição** (`tests/taste_eval`, 1.304 títulos reais): dos 20 primeiros títulos, a pessoa gosta de
+  **50 %** em média, contra 27 % de "só o gênero favorito" e 12 % de "os mais populares".
+- A página abre com **uma** sugestão grande e o motivo dela, não com mais uma parede de fileiras.
+- **Histórico importado** chega todo com a mesma data. Contado como se fosse de hoje, ele afogava o
+  que a pessoa vê de verdade; agora a data não vale e o conjunto tem um teto.
+- As opiniões ("não tenho interesse" e os títulos escolhidos) ficam no aparelho e vão no backup,
+  mas não sincronizam: isso pede uma migração no Supabase, fora desta rodada.
+- **Perfil infantil:** o filtro vale também para os títulos em que o gosto se baseia, então um
+  motivo nunca cita um título escondido, e para as opiniões em "Ajustar".
+- "Explorar" em alemão virou "Stöbern": "Entdecken" agora é a seção inteira.
+- **Não testado:** o TMDB de verdade (não há token nesta máquina).
+
 ## Fronteiras
 
 | Frente | Dona de |

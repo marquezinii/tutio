@@ -321,6 +321,13 @@ pub struct Meta {
     pub videos: Vec<Video>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub trailer_streams: Vec<Stream>,
+    /// Where it was made, as the add-on writes it ("South Korea", "Germany, United States").
+    #[serde(
+        default,
+        deserialize_with = "text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub country: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -471,6 +478,14 @@ pub struct Subtitle {
 pub(crate) struct CatalogResponse {
     #[serde(default, deserialize_with = "lenient_vec")]
     pub metas: Vec<MetaPreview>,
+}
+
+/// A catalog read with everything its items say (cast, country, episodes), for add-ons that send
+/// whole titles in their lists as Cinemeta does.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct FullCatalogResponse {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub metas: Vec<Meta>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -80,6 +80,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 | | |
 |---|---|
 | **Automatic sources** | Ranks sources by the quality you prefer (up to 1080p by default, 4K or data saver), seeders, your language and each add-on's track record; skips failures by itself |
+| **For you** | Suggestions from what each profile watches, and why each one is there ("Because you finished Dark"). Worked out on your device; "Not interested" changes them at once |
 | **Explore** | The whole catalog of your add-ons (Cinemeta brings the IMDb catalog of movies and series) by popularity, release year or rating, filtered by genre, with endless scrolling and sharp posters |
 | **Manual mode** | Prefer choosing? Every source, grouped by add-on, one click away |
 | **Profiles** | Up to 8, each with its own library, progress and seen marks; 42 built-in illustrated avatars, people of every look |
@@ -150,7 +151,9 @@ open movies from the Blender Foundation (CC-BY).
 - The app has no analytics, no ads and no third-party trackers. The update check is counted
   per day and platform, nothing else (no IP, no device). Names, posters and trailers in your
   language, and the cast, come from TMDB, which gets the title's code and the language (and, like any
-  website, your device's request); you can turn that off. (The website, tutio.online, counts visits with Cloudflare Web Analytics, which sets
+  website, your device's request); you can turn that off. Each profile's taste, for the suggestions in
+  Discover, is worked out on the device and never sent: TMDB gets the codes of a few titles it liked,
+  and genres and people to look for, under the same switch. (The website, tutio.online, counts visits with Cloudflare Web Analytics, which sets
   no cookies.)
 
 ## Building from source

@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tutio_core::aggregate;
 use tutio_core::episodes::{self, Calendar};
+use tutio_core::for_you::{self, ForYou, Sources};
 use tutio_core::search::{self, SearchResults};
 use tutio_core::store::FollowedSeries;
 use tutio_core::tmdb_service::TitleRef;
@@ -162,6 +163,33 @@ impl Web {
         let addons = self.enabled_addons();
         let (tmdb, store) = (&self.tmdb, &self.store);
         search::search(&self.client, &addons, tmdb, store, self.profile(), query).await
+    }
+
+    /// The "For you" page: from what the browser keeps, or asking for new titles first.
+    pub(crate) async fn for_you(&self, refresh: bool) -> Result<ForYou, String> {
+        let (addons, profile) = (self.enabled_addons(), self.profile());
+        let from = self.suggestion_sources(&addons);
+        if refresh {
+            for_you::refresh(from, profile).await.map_err(err)
+        } else {
+            for_you::answer(from, profile).await.map_err(err)
+        }
+    }
+
+    pub(crate) async fn taste_starters(&self) -> Result<Vec<MetaPreview>, String> {
+        let (addons, profile) = (self.enabled_addons(), self.profile());
+        for_you::starters(self.suggestion_sources(&addons), profile)
+            .await
+            .map_err(err)
+    }
+
+    fn suggestion_sources<'a>(&'a self, addons: &'a [Addon]) -> Sources<'a> {
+        Sources {
+            store: &self.store,
+            client: &self.client,
+            addons,
+            tmdb: &self.tmdb,
+        }
     }
 
     /// The followed series' episodes of the last week and the next month (R-DESC-1).

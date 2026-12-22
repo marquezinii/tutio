@@ -101,7 +101,8 @@ flowchart TB
   `Store::retire_older_copies`; TMDB as the apps ask it (the gate, the breaker, the cache keys,
   localized titles, trailers, the cast, people and the kids filter) is `tmdb_service.rs`; what a
   search shows first is `relevance.rs` (pure: no network, no database), and `search.rs` gathers what it
-  needs; a device's side
+  needs; what a profile likes and what to suggest is `taste/` (pure as well), and `for_you.rs`
+  gathers for it ([descobrir.md](descobrir.md)); a device's side
   of sync (which server, the saved session, what a sign-in means for the data here, one full
   cycle) is `sync/device.rs`. What still lives in commands: the player's property mapping
   (mpv vocabulary, allowed to stay in the shell), sign-out (`sync_sign_out`: its safety copy is
