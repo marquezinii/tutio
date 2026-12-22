@@ -149,7 +149,7 @@ open movies from the Blender Foundation (CC-BY).
   directly (never through tutio.online), and the connection stays on that device only.
 - The app has no analytics, no ads and no third-party trackers. The update check is counted
   per day and platform, nothing else (no IP, no device). Names, posters and trailers in your
-  language come from TMDB, which gets the title's code and the language (and, like any
+  language, and the cast, come from TMDB, which gets the title's code and the language (and, like any
   website, your device's request); you can turn that off. (The website, tutio.online, counts visits with Cloudflare Web Analytics, which sets
   no cookies.)
 

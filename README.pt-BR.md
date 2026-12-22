@@ -143,7 +143,7 @@ usam filmes abertos da Blender Foundation (CC-BY).
 - Apague sua conta na nuvem em Ajustes quando quiser; isso apaga tudo que estava guardado nela.
 - O app não tem analytics, anúncios nem rastreadores de terceiros. A verificação de atualização é
   contada por dia e por plataforma, e só isso (sem IP, sem aparelho). Nomes, capas e trailers no
-  seu idioma vêm do TMDB, que recebe o código do título e o idioma (e, como qualquer site, o
+  seu idioma, e o elenco, vêm do TMDB, que recebe o código do título e o idioma (e, como qualquer site, o
   pedido do seu aparelho); dá para desligar. (O site,
   tutio.online, conta visitas com o Cloudflare Web Analytics, que não usa cookies.)
 

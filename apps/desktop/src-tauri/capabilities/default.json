@@ -53,6 +53,7 @@
     "allow-localize",
     "allow-localize-available",
     "allow-trailers",
+    "allow-title-cast",
     "allow-person",
     "allow-meta",
     "allow-open-link",

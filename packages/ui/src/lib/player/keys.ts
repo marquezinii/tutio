@@ -38,7 +38,7 @@ export interface KeyLike {
 export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | null {
   // Ctrl+F, Alt+←… belong to the system and the window, not to the player.
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
-  // An open menu (tracks, speed, episodes) owns the keyboard: typing a digit while picking an
+  // An open menu (tracks, speed, episodes, cast) owns the keyboard: typing a digit while picking an
   // episode must not jump the film, nor M mute it. Esc closes the menu.
   if (ctx.menuOpen) return e.key === "Escape" ? { kind: "closeMenu" } : null;
   // 1…9 jump to 10%…90% of the title, 0 back to the start (as on YouTube).
