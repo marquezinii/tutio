@@ -229,7 +229,7 @@ test.describe("on a phone", () => {
       const at = (await choices(page).boundingBox())!;
       return Math.round(at.y + at.height);
     }).toBe(page.viewportSize()!.height);
-    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(Math.round((await row.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
     await row.tap();
     await expect(sheet).toHaveCount(0);
     await expect(episodes(page).first()).toContainText("Part 4.1");

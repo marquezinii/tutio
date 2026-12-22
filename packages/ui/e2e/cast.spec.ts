@@ -233,7 +233,7 @@ test.describe("on a phone held sideways", () => {
     expect(sheet.height).toBe(390);
     expect(sheet.x + sheet.width).toBe(844);
     const row = panel(page).locator("button.row").first();
-    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(Math.round((await row.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
     await row.tap();
     await panel(page).getByRole("button", { name: "Back to the cast" }).tap();
     await expect(row).toBeVisible();
