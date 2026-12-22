@@ -14,6 +14,8 @@
     id: page.url.searchParams.get("id") ?? "",
     tmdbId: page.url.searchParams.get("tmdb"),
   });
+  /** TMDB's id for them, when the title's cast gave it: no search by name. */
+  const personId = $derived(Number(page.url.searchParams.get("person")) || null);
 
   /** undefined: loading; null: nothing to show now. */
   let person = $state<Person | null | undefined>(undefined);
@@ -27,7 +29,7 @@
     photoFailed = false;
     open = false;
     api
-      .person(name, title, locale())
+      .person(name, title, locale(), personId)
       .then((p) => (person = p))
       .catch(() => (person = null));
   }

@@ -14,6 +14,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
+  import { castOfVideo, peopleOn } from "#lib/cast.ts";
   import type { Playback } from "#lib/commands.ts";
   import { FINISHED, endOf, nextEpisode } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
@@ -28,11 +29,12 @@
   import { touchPlayer } from "#lib/layout.svelte.ts";
   import { webFullscreenVideo, webVideoGoesFull } from "#lib/webPlayer.ts";
   import Icon from "#lib/components/Icon.svelte";
+  import CastPanel from "#lib/components/CastPanel.svelte";
   import EpisodesPanel from "#lib/components/EpisodesPanel.svelte";
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, playback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
-  import type { Candidate, Chapter, PlayerEvent, SkipSegment, SoundMode, Video } from "#lib/types.ts";
+  import type { Candidate, Chapter, PlayerEvent, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
 
   interface Track {
     id: number;
@@ -83,8 +85,9 @@
   let tracks = $state<Track[]>([]);
   let showUi = $state(true);
   // "episodes": the series' seasons and episodes, to go back one or skip ahead.
+  // "cast": who is in it, from the button at the top.
   // "tracks": audio and subtitles side by side, in one panel.
-  type Menu = "tracks" | "speed" | "episodes";
+  type Menu = "tracks" | "speed" | "episodes" | "cast";
   let menu = $state<Menu | null>(null);
   // The button that opened the menu: Esc gives it focus back.
   let menuOpener: HTMLElement | null = null;
@@ -95,6 +98,13 @@
   function closeMenu() {
     menu = null;
     menuOpener?.focus();
+  }
+  // The episodes' or the cast's panel, when open: it may have something open of its own (the
+  // seasons, a person's card).
+  let panel = $state<{ back: () => boolean }>();
+  /** One step back in what is open, for Esc and Android's Back: inside the panel, then the menu. */
+  function stepBack() {
+    if (!panel?.back()) closeMenu();
   }
   function onMenuKey(e: KeyboardEvent) {
     const menuEl = e.currentTarget as HTMLElement;
@@ -461,6 +471,17 @@
   $effect(() => {
     if (!controls) menu = null;
   });
+
+  // Who is in it (R-DESC-6): asked once the picture is on screen, so it never holds the film
+  // back. Until there is somebody to show, or when there is nobody, no button.
+  let cast = $state.raw<TitleCast | null>(null);
+  let castAsked = false;
+  $effect(() => {
+    if (!controls || castAsked || !request || !peopleOn()) return;
+    castAsked = true;
+    castOfVideo(request.meta, request.video).then((found) => (cast = found));
+  });
+
   function showVideo() {
     pictureArrived();
     if (status !== "error") status = "playing";
@@ -1069,7 +1090,7 @@
         toggleFullscreen();
         break;
       case "closeMenu":
-        closeMenu();
+        stepBack();
         break;
       case "back":
         exit();
@@ -1085,12 +1106,12 @@
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
     const unclose = win && !isAndroid ? win.onCloseRequested(async () => saveProgress(true, "stopped")) : Promise.resolve(() => {});
-    // Android's Back button, like Esc: an open menu closes first, the "up next" card goes away
+    // Android's Back button, like Esc: an open menu goes first (a step at a time), the "up next" card goes away
     // (the film stays), and only then is the player left. While this listens, the app no
     // longer goes back by itself, so it must be removed when the page goes.
     const unback = inTauri && isAndroid
       ? onBackButtonPress(() => {
-          if (menu) closeMenu();
+          if (menu) stepBack();
           else if (upNext) resumeAfterEnd();
           else exit();
         }).catch(() => null)
@@ -1239,6 +1260,17 @@
           {/if}
         </div>
       {/if}
+      <!-- Opposite Back, not in the bar below: a phone's bar is already full. -->
+      {#if controls && request && cast}
+        <div class="menu-wrap cast">
+          <button class="ctl tip-end tip-below" onclick={(e) => toggleMenu("cast", e)} aria-label={t("detail.cast")} data-tip={t("detail.cast")} aria-haspopup="dialog" aria-expanded={menu === "cast"}>
+            <Icon name="people" />
+          </button>
+          {#if menu === "cast"}
+            <CastPanel {cast} title={request.meta} onclose={closeMenu} bind:this={panel} />
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -1357,7 +1389,7 @@
                 <Icon name="episodes" />
               </button>
               {#if menu === "episodes"}
-                <EpisodesPanel type={request.meta.type} metaId={request.meta.id} current={request.videoId} onpick={pickEpisode} onclose={closeMenu} />
+                <EpisodesPanel type={request.meta.type} metaId={request.meta.id} current={request.videoId} onpick={pickEpisode} onclose={closeMenu} bind:this={panel} />
               {/if}
             </div>
           {/if}
@@ -1447,8 +1479,9 @@
     {/if}
   </div>
   <!-- Over the picture even with the controls hidden (as streaming apps do), above them when
-       they show. Outside `.ui`, which fades and, on phones, lets taps through. -->
-  {#if skippable}
+       they show (and not where the cast's panel comes down to). Outside `.ui`, which fades and,
+       on phones, lets taps through. -->
+  {#if skippable && menu !== "cast"}
     <button class="skip" class:raised={showUi} onclick={skipSegment} aria-keyshortcuts="S">
       {t(SKIP_LABEL[skippable.kind])}<Icon name="next" size={18} />
     </button>
@@ -1631,6 +1664,10 @@
     left: auto;
     right: 0;
     transform: translateY(4px);
+  }
+  [data-tip].tip-below::after {
+    top: calc(100% + 6px);
+    bottom: auto;
   }
   [data-tip]:hover::after,
   [data-tip]:focus-visible::after {
@@ -1916,6 +1953,10 @@
   /* ---- menus ----------------------------------------------------------------------- */
   .menu-wrap {
     position: relative;
+  }
+  .menu-wrap.cast {
+    flex: 0 0 auto;
+    margin-left: auto;
   }
   .menu {
     position: absolute;
