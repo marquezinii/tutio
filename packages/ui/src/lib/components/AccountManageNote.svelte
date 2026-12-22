@@ -4,24 +4,14 @@
   import Icon from "./Icon.svelte";
 
   // PINs and kids profiles are set on the account's web page, never in the app (the app only
-  // enforces them). Without an account they don't exist, so nothing is shown.
+  // enforces them). Without an account they don't exist: shown only while signed in to one.
   const ACCOUNT_PAGE = "https://tutio.online/account";
-
-  let signedIn = $state(false);
-  $effect(() => {
-    api.syncStatus().then(
-      (s) => (signedIn = !!s.email),
-      () => {},
-    );
-  });
 </script>
 
-{#if signedIn}
-  <p class="manage">
-    <span>{t("account.manageText")}</span>
-    <button class="btn small" onclick={() => api.openLink(ACCOUNT_PAGE)}><Icon name="external" size={16} />{t("account.manageLink")}</button>
-  </p>
-{/if}
+<p class="manage">
+  <span>{t("account.manageText")}</span>
+  <button class="btn small" onclick={() => api.openLink(ACCOUNT_PAGE)}><Icon name="external" size={16} />{t("account.manageLink")}</button>
+</p>
 
 <style>
   .manage {

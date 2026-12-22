@@ -36,7 +36,7 @@ export const STRINGS = {
     newPassword: "Nova senha",
     newPasswordHint: "Pelo menos 8 caracteres.",
     savePassword: "Salvar nova senha",
-    passwordSaved: "Senha trocada. Os aparelhos continuam conectados.",
+    passwordSaved: "Senha trocada. Os outros aparelhos vão pedir para entrar de novo; nada neles se perde.",
     cancel: "Cancelar",
     // Profiles
     profilesTitle: "Perfis e controle dos pais",
@@ -142,7 +142,7 @@ export const STRINGS = {
     newPassword: "New password",
     newPasswordHint: "At least 8 characters.",
     savePassword: "Save new password",
-    passwordSaved: "Password changed. Your devices stay signed in.",
+    passwordSaved: "Password changed. Your other devices will ask you to sign in again; nothing on them is lost.",
     cancel: "Cancel",
     profilesTitle: "Profiles and parental controls",
     profilesLead: "A PIN asks for 4 to 6 digits before the profile opens. A kids profile sees only children's titles and can't change add-ons or other profiles. Devices get the change on their next sync.",

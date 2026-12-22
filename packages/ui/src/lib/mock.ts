@@ -103,6 +103,12 @@ if (typeof window !== "undefined")
     const changed = (e as CustomEvent<Partial<Profile>[] | null>).detail ?? [];
     profiles = profiles.map((p) => ({ ...p, ...changed.find((c) => c.id === p.id) }));
   });
+// `mock:family-lock` (detail: on or off): the lock was switched on the account's page.
+if (typeof window !== "undefined")
+  window.addEventListener("mock:family-lock", (e) => {
+    settings.set("account.addons_locked", (e as CustomEvent<boolean>).detail ? "1" : "0");
+    window.dispatchEvent(new CustomEvent("mock:sync-changed"));
+  });
 const blockedNow = () => (kidsBlocked && isKids() ? "resting" as const : null);
 
 // Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a
@@ -159,7 +165,7 @@ const checkCode = (code: string) => {
 };
 const imported = async (): Promise<ImportReport> => {
   await wait(900);
-  return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86 }], addonsAdded: 7, addonsFailed: ["exemplo.com"] };
+  return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86, lists: 0, listsLeftOut: 0 }], addonsAdded: 7, addonsFailed: ["exemplo.com"] };
 };
 
 // "For you" (mockForYou.ts), over the same Cinemeta lists and this preview's library.

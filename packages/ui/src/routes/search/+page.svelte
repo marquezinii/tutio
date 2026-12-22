@@ -5,7 +5,7 @@
   // the results, the kind picked, how far each row was scrolled and the card that was opened.
   // Per profile, so the next person doesn't find the last one's search.
   const blank = { query: "", answer: null as Answer | null, kind: "", scrolls: [] as number[], opened: "" };
-  const memo = { profile: 0, ...blank };
+  const memo = { who: "", ...blank };
   // A search still on its way when the page was left must not land on a newer one.
   let seq = 0;
 </script>
@@ -23,10 +23,10 @@
   import TopResult from "#lib/components/TopResult.svelte";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { kindsOf, ofKind, toAnswer } from "#lib/searchView.ts";
-  import { session } from "#lib/session.svelte.ts";
+  import { session, viewer } from "#lib/session.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
 
-  if (memo.profile !== session.active) Object.assign(memo, { profile: session.active, ...blank });
+  if (memo.who !== viewer()) Object.assign(memo, { who: viewer(), ...blank });
   // Back from a title (not a link to Search): the page goes on where it was.
   const returning = untrack(() => navigating.type === "popstate") && memo.opened !== "";
 

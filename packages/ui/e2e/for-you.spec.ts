@@ -43,11 +43,11 @@ async function open(page: Page, { who = "Felipe", at = "/?seed", touch = false }
             type,
             id: "top",
             name: "Popular",
-            extra: [{ name: "genre", options: ["Crime", "Animation"] }],
+            extra: [{ name: "search" }, { name: "genre", options: ["Crime", "Animation"] }],
           })),
         },
       });
-    const list = path.match(/\/catalog\/(movie|series)\/[^/]+?(?:\/genre=([^/]+))?\.json$/);
+    const list = path.match(/\/catalog\/(movie|series)\/[^/]+?(?:\/genre=([^/]+)|\/search=[^/]+)?\.json$/);
     if (list) {
       if (net.down) return route.abort();
       const all = titles(list[1]);
@@ -176,6 +176,28 @@ test("a kids mark that arrives by sync takes the adult's titles off the screen",
   // The kids page is still in memory: the same view stays, and must not keep these titles.
   await markKids(page, true);
   await expect(animation.first()).toBeVisible();
+  await expect(crime).toHaveCount(0);
+});
+
+test("a kids mark that arrives by sync takes the adult's titles off Explore and Search too", async ({ page }) => {
+  await open(page, { who: "Bia" });
+  await discover(page).click();
+  await page.getByRole("link", { name: "Explore" }).click();
+  await expect(page).toHaveURL(/\/discover/);
+  const crime = page.locator("main").getByText(/^Crime (Film|Show) 1$/);
+  const animation = page.locator("main").getByText(/^Animation (Film|Show) 1$/);
+  await expect(animation.first()).toBeVisible();
+  await markKids(page, false);
+  await expect(crime.first()).toBeVisible();
+  await markKids(page, true);
+  await expect(animation.first()).toBeVisible();
+  await expect(crime).toHaveCount(0);
+
+  await markKids(page, false);
+  await page.getByRole("link", { name: "Search" }).first().click();
+  await page.locator("main input").fill("film");
+  await expect(crime.first()).toBeVisible();
+  await markKids(page, true);
   await expect(crime).toHaveCount(0);
 });
 

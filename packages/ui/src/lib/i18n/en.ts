@@ -240,6 +240,8 @@ export const en = {
   "settings.backupSaved": "Backup saved to {path}",
   "settings.backupFailed": "Couldn't save the backup: {error}",
   "settings.backupRestored": "Backup restored: {profiles}, {addons}",
+  "settings.listsLeftOut.one": "{n} list didn't come back whole: the profile has no room for more lists or titles in them.",
+  "settings.listsLeftOut.other": "{n} lists didn't come back whole: the profile has no room for more lists or titles in them.",
   "count.profiles.one": "{n} profile",
   "count.profiles.other": "{n} profiles",
   "count.addons.one": "{n} add-on",

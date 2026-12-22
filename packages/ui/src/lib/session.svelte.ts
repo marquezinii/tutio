@@ -36,6 +36,12 @@ export function isKids(): boolean {
   return !!activeProfile()?.kids;
 }
 
+/** Who the pages show their titles to: the profile in use, as it is now. A kids mark put on it
+ * (or taken off) on the account's page makes it another viewer. */
+export function viewer(): string {
+  return `${session.active}${isKids() ? " kids" : ""}`;
+}
+
 export async function loadProfiles() {
   try {
     const { profiles, active } = await api.profiles();

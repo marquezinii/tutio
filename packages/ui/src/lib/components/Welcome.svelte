@@ -160,7 +160,7 @@
     restoring = true;
     note = null;
     try {
-      note = await restoreBackup(file);
+      note = (await restoreBackup(file)).text;
       await replan();
     } catch (err) {
       note = errorText(err);

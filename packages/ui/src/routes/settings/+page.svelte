@@ -2,7 +2,7 @@
   import AccountManageNote from "#lib/components/AccountManageNote.svelte";
   import { switchLanguage } from "#lib/language.ts";
   import { getVersion } from "@tauri-apps/api/app";
-  import { AWAY_MS, api, inTauri, inWeb } from "#lib/api.ts";
+  import { AWAY_MS, api, inTauri, inWeb, listen } from "#lib/api.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { catalogName, rowKey } from "#lib/catalogs.ts";
   import { loadHiddenRows, toggleHomeRow } from "#lib/homePrefs.ts";
@@ -175,23 +175,36 @@
       .then((v) => (version = v))
       .catch(() => {});
     loadPlayerPrefs().catch(() => {});
-    api.setting(ANISKIP_KEY).then((v) => (aniskip = v !== "0")).catch(() => {});
     if (!isAndroid) {
       api.discordAvailable().then((ok) => (discordOffered = ok)).catch(() => {});
       api.setting(DISCORD_KEY).then((v) => (discord = v === "1")).catch(() => {});
     }
+    loadSaved();
+    refreshUpdates();
+  });
+
+  // What only this page keeps a copy of; a restored backup may have changed it.
+  function loadSaved() {
+    api.setting(ANISKIP_KEY).then((v) => (aniskip = v !== "0")).catch(() => {});
     loadHiddenRows()
       .then((h) => (hidden = h))
       .catch(() => {});
     api.board().then((b) => (catalogs = b)).catch(() => {});
-    refreshUpdates();
-    loadAccess();
-  });
+  }
 
-  // Who may change what: reloaded when the profile in use changes here.
+  // Who may change what: read again when the profile in use changes here, on signing in or out,
+  // and when a sync brings the lock switched on the account's page.
   function loadAccess() {
     api.addonsAccess().then((a) => (access = a)).catch(() => {});
   }
+  $effect(() => {
+    void signedIn;
+    loadAccess();
+  });
+  $effect(() => {
+    const off = listen("sync-changed", loadAccess);
+    return () => void off.then((f) => f());
+  });
 
   async function setSourceMode(mode: SourceMode) {
     prefs.sourceMode = mode;
@@ -344,14 +357,21 @@
     }
   }
 
+  // What a restore left out: it names add-ons to install by hand, so it stays on screen.
+  let leftOut = $state<string | null>(null);
+
   async function importBackup(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
     backupBusy = true;
+    leftOut = null;
     try {
-      flash(await restoreBackup(file));
+      const { text, complete } = await restoreBackup(file);
+      if (complete) flash(text);
+      else leftOut = text;
+      loadSaved();
     } catch (err) {
       flash(errorText(err));
     } finally {
@@ -407,7 +427,7 @@
       <h2>{t("settings.profiles")}</h2>
       <p>{t("settings.profilesText", { max: MAX_PROFILES })}</p>
     </header>
-    <AccountManageNote />
+    {#if signedIn}<AccountManageNote />{/if}
     {#if kids}<p class="small kidsnote">{t("kids.note")}</p>{/if}
     <ul class="profiles">
       {#each session.profiles as p (p.id)}
@@ -799,6 +819,7 @@
         />
       </label>
     </div>
+    <div role="status">{#if leftOut}<p class="small">{leftOut}</p>{/if}</div>
     <div class="maint">
       <div>
         <b>{t("settings.clearCache")}</b>

@@ -234,6 +234,8 @@ export default {
   "settings.backupSaved": "Backup salvo em {path}",
   "settings.backupFailed": "Não foi possível salvar o backup: {error}",
   "settings.backupRestored": "Backup restaurado: {profiles}, {addons}",
+  "settings.listsLeftOut.one": "{n} lista não coube inteira: o perfil não tem espaço para mais listas ou títulos nelas.",
+  "settings.listsLeftOut.other": "{n} listas não couberam inteiras: o perfil não tem espaço para mais listas ou títulos nelas.",
   "count.profiles.one": "{n} perfil",
   "count.profiles.other": "{n} perfis",
   "count.addons.one": "{n} addon",
