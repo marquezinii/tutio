@@ -110,6 +110,9 @@ dependencies {
     // match the rustls-platform-verifier-android version in Cargo.lock.
     implementation("org.rustls:rustls-platform-verifier:0.2.0")
     testImplementation("junit:junit:4.13.2")
+    // Reads the sound modes' numbers and reference levels in SoundTest. The version the app
+    // already gets through Tauri (pinned below); org.json is only a stub on the plain JVM.
+    testImplementation("com.fasterxml.jackson.core:jackson-databind:2.13.5")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
