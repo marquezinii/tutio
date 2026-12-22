@@ -2179,4 +2179,50 @@ mod tests {
         assert!(!t.local.is_empty(), "no Brazilian trailer");
         assert!(!t.other.is_empty(), "no English trailer");
     }
+
+    /// Real faces and characters, for a whole series and for one season with its episodes'
+    /// guests: also that a season answers with its credits in the same request.
+    #[tokio::test]
+    #[ignore]
+    async fn live_the_cast_of_a_series_and_of_its_first_season() {
+        let token = std::env::var("TUTIO_TMDB_TOKEN").expect("set TUTIO_TMDB_TOKEN");
+        let tmdb = Tmdb::new(reqwest::Client::new(), &token).unwrap();
+        let id = tmdb
+            .find("series", "tt0903747")
+            .await
+            .unwrap()
+            .expect("Breaking Bad is known to TMDB");
+        let season = pick_season(&tmdb.season(id, 1).await.unwrap());
+        let whole = pick_cast(&tmdb.credits("series", id).await.unwrap());
+        for cast in [&season.cast, &whole] {
+            let lead = cast
+                .iter()
+                .find(|m| m.name == "Bryan Cranston")
+                .expect("the lead is in the cast");
+            println!("{lead:#?}");
+            assert!(
+                lead.character
+                    .as_deref()
+                    .is_some_and(|c| c.contains("Walter White"))
+            );
+            assert!(lead.photo.is_some(), "no photo");
+        }
+        assert!(season.has_guests(1), "no guests in the first episode");
+    }
+
+    /// What orders a search: how well known a title is, with its names.
+    #[tokio::test]
+    #[ignore]
+    async fn live_how_well_known_a_series_is() {
+        let token = std::env::var("TUTIO_TMDB_TOKEN").expect("set TUTIO_TMDB_TOKEN");
+        let tmdb = Tmdb::new(reqwest::Client::new(), &token).unwrap();
+        let (_, renown) = tmdb
+            .renown_by_imdb("series", "tt0903747", "pt-BR")
+            .await
+            .unwrap()
+            .expect("known to TMDB");
+        println!("{renown:#?}");
+        assert!(renown.popularity > 0.0);
+        assert!(renown.names.iter().any(|n| n == "Breaking Bad"));
+    }
 }
