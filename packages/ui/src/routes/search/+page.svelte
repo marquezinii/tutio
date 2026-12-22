@@ -1,34 +1,51 @@
 <script lang="ts" module>
-  import type { CatalogRef, MetaPreview } from "#lib/types.ts";
+  import type { Answer } from "#lib/searchView.ts";
 
-  // Kept at module level so coming back from a title keeps the query and results; per profile,
-  // so the next person doesn't find the last one's search.
-  const memo = { profile: 0, query: "", rows: [] as { catalog: CatalogRef; items: MetaPreview[] }[], searched: false, failed: false, nobody: false };
+  // Kept at module level so coming back from a title finds the search as it was left: the words,
+  // the results, the kind picked, how far each row was scrolled and the card that was opened.
+  // Per profile, so the next person doesn't find the last one's search.
+  const blank = { query: "", answer: null as Answer | null, kind: "", scrolls: [] as number[], opened: "" };
+  const memo = { profile: 0, ...blank };
+  // A search still on its way when the page was left must not land on a newer one.
+  let seq = 0;
 </script>
 
 <script lang="ts">
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { untrack } from "svelte";
+  import { beforeNavigate } from "$app/navigation";
+  import { navigating } from "$app/state";
+  import { t, tn } from "#lib/i18n/index.svelte.ts";
   import { api } from "#lib/api.ts";
-  import { rowKey } from "#lib/catalogs.ts";
   import { loadTrending } from "#lib/trending.ts";
-  import { outcome } from "#lib/outcome.ts";
   import Icon from "#lib/components/Icon.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
+  import Shelf from "#lib/components/Shelf.svelte";
+  import TopResult from "#lib/components/TopResult.svelte";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { kindsOf, ofKind, toAnswer } from "#lib/searchView.ts";
   import { session } from "#lib/session.svelte.ts";
+  import type { MetaPreview } from "#lib/types.ts";
 
-  if (memo.profile !== session.active) Object.assign(memo, { profile: session.active, query: "", rows: [], searched: false, failed: false, nobody: false });
+  if (memo.profile !== session.active) Object.assign(memo, { profile: session.active, ...blank });
+  // Back from a title (not a link to Search): the page goes on where it was.
+  const returning = untrack(() => navigating.type === "popstate") && memo.opened !== "";
+
   let query = $state(memo.query);
-  let rows = $state(memo.rows);
+  // Raw: an answer is only ever replaced whole. It stays on screen while the next one is asked
+  // for, so the page doesn't empty and fill at every letter.
+  let answer = $state.raw(memo.answer);
+  let picked = $state(memo.kind);
   let busy = $state(false);
-  let searched = $state(memo.searched);
-  // Every add-on failed (or the search itself did): not the same as "nothing found".
-  let failed = $state(memo.failed);
-  // No add-on has a catalog that searches: nothing was asked, so "check the spelling" is wrong.
-  let nobody = $state(memo.nobody);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let seq = 0;
   let input: HTMLInputElement;
+  let results: HTMLElement;
+
+  const typed = $derived(query.trim() !== "");
+  const kinds = $derived(answer ? kindsOf(answer.rows) : []);
+  const view = $derived(answer && ofKind(answer, picked));
+  // Every kind at a glance: one line per row. One list only (or one kind picked): all of it.
+  const lines = $derived(!!view && view.kind === "" && view.rows.length > 1);
+  const count = $derived(view?.rows.reduce((n, r) => n + r.items.length, 0) ?? 0);
 
   // Recent searches on this device, per profile (newest first), offered while the box is empty.
   const recentKey = () => `tutio.recentSearches.${session.active}`;
@@ -62,9 +79,24 @@
   }
 
   $effect(() => {
-    input.focus();
-    input.select();
+    if (!returning) {
+      input.focus();
+      input.select();
+      return;
+    }
+    // On a phone the keyboard stays down, and nobody has to find the card again.
+    results.querySelectorAll(".scroll-x").forEach((el, i) => el.scrollTo({ left: memo.scrolls[i] ?? 0, behavior: "instant" }));
+    results.querySelector<HTMLElement>(`a[href="${CSS.escape(memo.opened)}"]`)?.focus({ preventScroll: true });
   });
+  beforeNavigate(() => {
+    memo.scrolls = [...results.querySelectorAll(".scroll-x")].map((el) => el.scrollLeft);
+  });
+  function open(e: MouseEvent) {
+    const link = (e.target as Element).closest?.("a");
+    if (!link) return;
+    memo.opened = link.getAttribute("href") ?? "";
+    remember(query);
+  }
 
   // What's popular, shown while the box is empty (cached: read again after add-on changes).
   let trending = $state<MetaPreview[]>([]);
@@ -77,7 +109,13 @@
 
   function onInput() {
     clearTimeout(timer);
-    timer = setTimeout(run, 300); // debounce typing
+    // An emptied box shows the suggestions at once; typing waits for a pause.
+    if (!typed) run();
+    else timer = setTimeout(run, 300);
+  }
+
+  function pick(kind: string) {
+    picked = memo.kind = kind;
   }
 
   async function run(deliberate = false) {
@@ -85,26 +123,23 @@
     const mine = ++seq;
     memo.query = query;
     if (!q) {
-      rows = memo.rows = [];
+      answer = memo.answer = null;
       busy = false;
-      searched = memo.searched = false;
+      // The next search starts from everything again.
+      pick("");
       return;
     }
     busy = true;
-    const res = await api.search(q).catch(() => null);
+    const got = toAnswer(q, await api.search(q).catch(() => null));
     if (mine !== seq) return; // a newer search started meanwhile
-    failed = memo.failed = res === null || outcome(res.map((r) => r.result)) === "failed";
-    nobody = memo.nobody = res !== null && res.length === 0;
-    rows = memo.rows = (res ?? [])
-      .filter((r) => r.result.status === "ok" && r.result.data.length > 0)
-      .map((r) => ({ catalog: r.catalog, items: r.result.status === "ok" ? r.result.data : [] }));
+    answer = memo.answer = got;
     busy = false;
-    searched = memo.searched = true;
-    if (deliberate && rows.length) remember(q);
+    if (deliberate && got.state === "found") remember(q);
   }
 
   function clear() {
     query = "";
+    clearTimeout(timer);
     run();
     input.focus();
   }
@@ -135,57 +170,106 @@
     {/if}
   </div>
 
-  {#if !searched && !busy && !query.trim() && recent.length}
-    <section class="recent" aria-label={t("search.recent")}>
-      <h2 class="recent-title">
-        {t("search.recent")}
-        <button class="link" onclick={() => forget()}>{t("search.clearRecent")}</button>
-      </h2>
-      <ul>
-        {#each recent as q (q)}
-          <li>
-            <button class="chip" onclick={() => searchFor(q)}><Icon name="history" size={15} />{q}</button>
-            <button class="icon-btn mini" onclick={() => forget(q)} aria-label={t("search.forget", { q })}><Icon name="close" size={14} /></button>
-          </li>
-        {/each}
-      </ul>
-    </section>
-  {:else if !searched && !busy}
-    <p class="muted hint">{t("search.hint")}</p>
-  {:else if searched && !busy && rows.length === 0}
+  {#if !typed}
+    {#if recent.length}
+      <section class="recent" aria-label={t("search.recent")}>
+        <h2 class="recent-title">
+          {t("search.recent")}
+          <button class="link" onclick={() => forget()}>{t("search.clearRecent")}</button>
+        </h2>
+        <ul>
+          {#each recent as q (q)}
+            <li>
+              <button class="chip" onclick={() => searchFor(q)}><Icon name="history" size={15} />{q}</button>
+              <button class="icon-btn mini" onclick={() => forget(q)} aria-label={t("search.forget", { q })}><Icon name="close" size={14} /></button>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {:else}
+      <p class="muted hint">{t("search.hint")}</p>
+    {/if}
+    {#if trending.length}
+      <section class="trending" aria-label={t("search.trending")}>
+        <h2>{t("search.trending")}</h2>
+        <div class="poster-grid">
+          {#each trending as meta, i (`${meta.id}:${i}`)}
+            <PosterCard {meta} />
+          {/each}
+        </div>
+      </section>
+    {/if}
+  {:else if answer && answer.state !== "found"}
     <div class="empty" role="status">
-      <p class="muted hint">{nobody ? t("search.noSearch") : failed ? t("search.failed") : t("search.none", { q: query.trim() })}</p>
-      {#if nobody}
+      <p class="muted hint">
+        {answer.state === "nobody" ? t("search.noSearch") : answer.state === "failed" ? t("search.failed") : t("search.none", { q: answer.query })}
+      </p>
+      {#if answer.state === "nobody"}
         <a class="btn" href="/addons">{t("detail.manageAddons")}</a>
-      {:else if failed}
+      {:else if answer.state === "failed"}
         <button class="btn" onclick={() => run(true)}>{t("common.retry")}</button>
       {/if}
     </div>
+  {:else if !answer}
+    <!-- The first answer lands where these stand, so nothing jumps when it does. -->
+    <div class="waiting" aria-hidden="true">
+      <div class="ph-title"></div>
+      <div class="ph-top skeleton"></div>
+      <div class="ph-title"></div>
+      <div class="ph-line">
+        {#each Array(9) as _, i (i)}<div class="ph skeleton"></div>{/each}
+      </div>
+    </div>
   {/if}
 
-  {#if !searched && !busy && !query.trim() && trending.length}
-    <section class="trending" aria-label={t("search.trending")}>
-      <h2>{t("search.trending")}</h2>
-      <div class="poster-grid">
-        {#each trending as meta, i (`${meta.id}:${i}`)}
-          <PosterCard {meta} />
-        {/each}
-      </div>
-    </section>
-  {/if}
+  <!-- Said once an answer settles; the messages above speak for themselves. -->
+  <p class="said" role="status">{typed && !busy && answer?.state === "found" ? tn("search.found", count, { q: answer.query }) : ""}</p>
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="results" onclick={(e) => (e.target as Element).closest?.("a") && remember(query)}>
-  {#each rows as r, i (`${rowKey(r.catalog)}|${i}`)}
-    <section>
-      <h2>{typeLabel(r.catalog.type)}<span class="note">{r.catalog.addonName}</span></h2>
-      <div class="poster-grid">
-        {#each r.items as meta, i (`${meta.id}:${i}`)}
-          <PosterCard {meta} />
-        {/each}
-      </div>
-    </section>
-  {/each}
+  <div class="results" bind:this={results} onclick={open}>
+    {#if typed && view && view.rows.length}
+      {#if kinds.length > 1}
+        <div class="tabs" role="group" aria-label={t("discover.type")}>
+          {#each ["", ...kinds] as kind (kind)}
+            <button aria-pressed={view.kind === kind} class:active={view.kind === kind} onclick={() => pick(kind)}>
+              {kind ? typeLabel(kind) : t("discover.all")}
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if view.top.length}
+        <section class="best">
+          <h2>{tn("search.top", view.top.length)}</h2>
+          <div class="tops" class:two={view.top.length > 1}>
+            {#each view.top as meta (`${meta.type}|${meta.id}`)}
+              <TopResult {meta} alone={view.top.length === 1} />
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      {#each view.rows as r (r.key)}
+        {#if lines}
+          <div class="line">
+            <Shelf title={typeLabel(r.catalog.type)} note={r.catalog.addonName}>
+              {#each r.items as meta (meta.id)}
+                <PosterCard {meta} />
+              {/each}
+            </Shelf>
+          </div>
+        {:else}
+          <section class="list">
+            <h2>{typeLabel(r.catalog.type)}<span class="note">{r.catalog.addonName}</span></h2>
+            <div class="poster-grid">
+              {#each r.items as meta (meta.id)}
+                <PosterCard {meta} />
+              {/each}
+            </div>
+          </section>
+        {/if}
+      {/each}
+    {/if}
   </div>
 </div>
 
@@ -251,11 +335,111 @@
     font-size: 15px;
     max-width: 60ch;
   }
-  section {
-    margin-top: 40px;
+  .list {
+    margin-top: 34px;
   }
   .trending {
     margin-top: 34px;
+  }
+  /* Heard, not seen. */
+  .said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* The kind of title is a switch, as on Explore. */
+  .tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 22px;
+    padding: 4px;
+    border-radius: 22px;
+    background: var(--ink-2);
+  }
+  .tabs button {
+    padding: 8px 16px;
+    border-radius: 999px;
+    color: var(--slate-2);
+    font-weight: 650;
+    white-space: nowrap;
+    transition:
+      background var(--t-fast),
+      color var(--t-fast);
+  }
+  .tabs button:hover {
+    color: var(--snow);
+  }
+  .tabs button.active {
+    background: var(--snow);
+    color: var(--ink);
+  }
+  :global(html.mobile) .tabs {
+    display: flex;
+    margin-top: 16px;
+    border-radius: 26px;
+  }
+  :global(html.mobile) .tabs button {
+    flex: 1 0 auto;
+    min-height: 44px;
+  }
+  .best,
+  .waiting {
+    margin-top: 26px;
+  }
+  .best h2 {
+    margin-bottom: 14px;
+  }
+  .tops {
+    display: grid;
+    gap: 16px;
+  }
+  .tops.two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :global(html.mobile) .tops.two {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  /* A row runs to the window's edges, past the page's own margin. */
+  .line {
+    margin: 32px calc(-1 * var(--gutter)) 0;
+  }
+  .line :global(.shelf) {
+    margin-bottom: 0;
+    /* Few rows, and coming back to this page scrolls to where it was: their real height counts
+       from the start. */
+    content-visibility: visible;
+  }
+  .ph-title {
+    width: 180px;
+    height: 24px;
+    border-radius: 8px;
+    background: var(--ink-2);
+  }
+  .ph-top {
+    height: clamp(220px, 34vh, 300px);
+    margin: 16px 0 34px;
+    border-radius: var(--radius-l);
+  }
+  :global(html.mobile) .ph-top {
+    height: clamp(190px, 54vw, 260px);
+    border-radius: var(--radius-m);
+  }
+  .ph-line {
+    display: flex;
+    gap: 14px;
+    margin-top: 18px;
+    overflow: hidden;
+  }
+  .ph {
+    flex: 0 0 var(--poster-w);
+    aspect-ratio: 2 / 3;
+    border-radius: var(--radius-m);
   }
   .recent {
     margin-top: 28px;

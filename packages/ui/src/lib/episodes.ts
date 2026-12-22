@@ -82,6 +82,55 @@ export function seasonList(videos: Video[]): number[] {
   return [...new Set(videos.map((v) => v.season ?? 0))].sort((a, b) => seasonRank(a) - seasonRank(b));
 }
 
+export interface SeasonSummary {
+  /** 0: the extras, or every episode when the add-on numbers no seasons. */
+  season: number;
+  /** How many episodes it has. */
+  total: number;
+  /** How many of them are seen. */
+  seen: number;
+}
+
+/** What the season picker says of each season, in watching order. */
+export function seasonSummaries(videos: Video[], seen: Set<string>): SeasonSummary[] {
+  return seasonList(videos).map((season) => {
+    const own = videos.filter((v) => (v.season ?? 0) === season);
+    return { season, total: own.length, seen: own.filter((v) => seen.has(v.id)).length };
+  });
+}
+
+/** Up to here a season shows whole on the title page (about three screens of a phone). */
+export const LONG_SEASON = 16;
+/** How many episodes of a longer one show at first. */
+const LONG_SEASON_SHOWS = 10;
+/** Fewer than this left out at either end are shown too: a button would save nothing. */
+const WORTH_HIDING = 5;
+
+/**
+ * The part of a season the title page draws before "Show all": `episodes.slice(from, to)`.
+ * A long season (a soap opera, One Piece) starts at the episode before `openedAt`, where the
+ * person was as the page opened, or at its first when that is in another season. It stretches
+ * as far as it takes to have every episode of `inSight` too (the one to watch next by now, the
+ * one selected).
+ */
+export function episodeWindow(
+  episodes: Video[],
+  openedAt: string | null | undefined,
+  inSight: (string | null | undefined)[] = [],
+): { from: number; to: number } {
+  const n = episodes.length;
+  if (n <= LONG_SEASON) return { from: 0, to: n };
+  const index = (id: string | null | undefined) => episodes.findIndex((v) => v.id === id);
+  // Near the end of the season there is less than a list's worth left: it starts earlier.
+  const start = Math.max(0, Math.min(index(openedAt) - 1, n - LONG_SEASON_SHOWS));
+  const also = inSight.map(index).filter((i) => i >= 0);
+  let from = Math.min(start, ...also);
+  let to = Math.max(start + LONG_SEASON_SHOWS, ...also.map((i) => i + 1));
+  if (from < WORTH_HIDING) from = 0;
+  if (n - to < WORTH_HIDING) to = n;
+  return { from, to };
+}
+
 /** The season an episode list opens on: the one of the episode playing, else the first. */
 export function seasonOf(videos: Video[], currentId: string): number | null {
   const at = videos.find((v) => v.id === currentId);

@@ -219,8 +219,9 @@ check only move forward. So a broken release is fixed by releasing again:
    changed, and every installed copy updates to it.
 3. If the broken build can't update itself any more, say so in the release notes and on the
    site: people reinstall from tutio.online/download. Updates are silent, so this is the case
-   when it crashes or hangs in its first 45 s (the first check), or, on Windows, when it never
-   closes cleanly (the update installs as Tutio closes).
+   when it crashes or hangs before its first check (2 s after it opens on Windows, 45 s on
+   Android). A Windows build that looks but never closes cleanly still updates: a package left
+   waiting installs as Tutio opens, the second time it is found (`docs/atualizacao-windows.md`).
 
 Marking an older release as **Latest** on GitHub only changes what new downloads get (the site's
 download links and new installs). Apps already on the broken version stay there until a newer
