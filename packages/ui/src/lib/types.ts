@@ -253,6 +253,66 @@ export interface CatalogPage {
   sent: number;
 }
 
+/** Why a title is suggested: a fact of the profile (the core's `taste/suggest.rs`), put into
+ * words by `reasonText` (lib/forYou.svelte.ts). */
+export type Reason =
+  | {
+      why: "title";
+      how: "finished" | "watched" | "episodes" | "liked";
+      id: string;
+      type: string;
+      name: string;
+      poster: string | null;
+      /** Episodes watched, for a series left open. */
+      episodes: number;
+    }
+  | { why: "person"; name: string; directs: boolean; titles: { id: string; type: string; name: string }[] }
+  | { why: "genre"; genre: string; type: string; decade: number | null; finished: boolean; count: number }
+  | { why: "origin"; language: string; count: number }
+  | { why: "popular" };
+
+export interface Match {
+  meta: MetaPreview;
+  reason: Reason;
+  /** Genres it has in common with the reason's title. */
+  shares: string[];
+}
+
+export interface SuggestionRow {
+  reason: Reason;
+  shares: string[];
+  items: MetaPreview[];
+}
+
+/** The "For you" page of the profile in use (the core's `for_you.rs`). */
+export interface ForYou {
+  /** How much it has to go by: too little (pick a few titles first), a little, enough. */
+  knows: "cold" | "thin" | "enough";
+  /** Titles the profile likes that it goes by. */
+  known: number;
+  /** The best match, then the ones that take its place when it is refused. */
+  best: Match[];
+  rows: SuggestionRow[];
+  /** Worth asking for new titles: nothing gathered yet, a new favourite, or a day old. */
+  stale: "never" | "taste" | "age" | null;
+  /** Asked, and nobody answered: what shows is what was kept. */
+  offline: boolean;
+  /** No add-on that lists titles is on. */
+  noCatalogs: boolean;
+  blocked: KidsStatus["blocked"];
+}
+
+/** What a profile said about a title on the Discover page. */
+export interface TasteMark {
+  metaId: string;
+  metaType: string;
+  name: string;
+  poster?: string | null;
+  opinion: "like" | "notInterested";
+  /** Unix seconds; 0 when saving means now. */
+  markedAt: number;
+}
+
 /** The profile in use is a kids profile; `blocked` says why it can be shown nothing (the
  * core's `tmdb_service.rs`): no TMDB in this build, "Titles and posters in your language" off, or
  * TMDB resting after failures. */

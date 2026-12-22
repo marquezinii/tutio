@@ -28,6 +28,8 @@ use futures::future::LocalBoxFuture;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tutio_core::for_you;
+use tutio_core::store::TasteMark;
 use tutio_core::sync::{Cloud, Session, SyncStatus};
 use tutio_core::tmdb_service::{TitleRef, TmdbService};
 use tutio_core::{Addon, AddonClient, Store};
@@ -88,6 +90,11 @@ pub const COMMANDS: &[&str] = &[
     "localize_available",
     "trailers",
     "person",
+    "for_you",
+    "taste_starters",
+    "taste_marks",
+    "taste_mark",
+    "taste_unmark",
     "profiles_list",
     "profile_create",
     "profile_update",
@@ -288,6 +295,28 @@ impl Web {
                     .tmdb
                     .person(&self.store, profile, &name, &title, &locale)
                     .await)
+            }
+            // For you (R-DESC-5 to R-DESC-9).
+            "for_you" => ok(self.for_you(arg(a, "refresh")?).await?),
+            "taste_starters" => ok(self.taste_starters().await?),
+            "taste_marks" => {
+                let profile = self.profile();
+                ok(self
+                    .store
+                    .lock()
+                    .unwrap()
+                    .taste_marks(profile)
+                    .map_err(err)?)
+            }
+            "taste_mark" => {
+                let (mark, profile): (TasteMark, i64) = (arg(a, "mark")?, self.profile());
+                let store = self.store.lock().unwrap();
+                ok(for_you::say(&store, profile, &mark).map_err(err)?)
+            }
+            "taste_unmark" => {
+                let (id, profile): (String, i64) = (arg(a, "metaId")?, self.profile());
+                let store = self.store.lock().unwrap();
+                ok(store.clear_taste_mark(profile, &id).map_err(err)?)
             }
             // Profiles.
             "profiles_list" => ok(self.profiles_list()?),

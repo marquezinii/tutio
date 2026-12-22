@@ -5,6 +5,7 @@ pub mod app;
 pub mod backup;
 pub mod browse;
 pub mod calendar;
+pub mod for_you;
 pub mod library;
 pub mod localize;
 pub mod people;

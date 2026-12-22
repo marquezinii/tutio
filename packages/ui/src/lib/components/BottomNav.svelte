@@ -1,19 +1,19 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { inSection } from "#lib/nav.ts";
   import Icon from "./Icon.svelte";
   import { updateNeedsPerson } from "#lib/updater.svelte.ts";
 
   /** Phone navigation: five destinations within thumb reach (Android app). */
   const items = [
     { href: "/", icon: "home", label: () => t("nav.home") },
-    { href: "/discover", icon: "compass", label: () => t("nav.discover") },
+    { href: "/for-you", icon: "compass", label: () => t("nav.discover") },
     { href: "/search", icon: "search", label: () => t("nav.search") },
     { href: "/library", icon: "library", label: () => t("nav.library") },
     { href: "/settings", icon: "settings", label: () => t("nav.settings") },
   ];
-  const isActive = (href: string) =>
-    href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href);
+  const isActive = (href: string) => inSection(page.url.pathname, href);
 </script>
 
 <nav class="bottom" aria-label={t("nav.main")}>

@@ -17,6 +17,7 @@ import type {
   MetaPreview,
   Progress,
   Stream,
+  TasteMark,
 } from "./types";
 
 /** True inside the desktop app; false when the UI is opened in a plain browser (dev preview). */
@@ -243,6 +244,15 @@ export const api = {
   trailers: (item: LocalizeItem, locale: string) => invoke("trailers", { item, locale }),
   /** `name`'s page as credited on `title` (TMDB): null when it can't be had now. */
   person: (name: string, title: LocalizeItem, locale: string) => invoke("person", { name, title, locale }),
+  /** The "For you" page: from this device at once, or (`refresh`) asking for new titles. */
+  forYou: (refresh: boolean) => invoke("for_you", { refresh }),
+  tasteStarters: () => invoke("taste_starters"),
+  tasteMarks: () => invoke("taste_marks"),
+  tasteMark: (m: MetaPreview, opinion: TasteMark["opinion"]) =>
+    invoke("taste_mark", {
+      mark: { metaId: m.id, metaType: m.type, name: m.name, poster: m.poster ?? null, opinion, markedAt: 0 },
+    }),
+  tasteUnmark: (metaId: string) => invoke("taste_unmark", { metaId }),
 
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),

@@ -75,6 +75,45 @@ async fn every_listed_command_is_answered() {
     assert_eq!(unknown, Err("web_unsupported: play".into()));
 }
 
+/// "For you" answers from the browser alone, and what is said there is the active profile's.
+#[tokio::test]
+async fn for_you_answers_and_keeps_opinions_per_profile() {
+    let (web, _) = web();
+    let page = call(&web, "for_you", json!({ "refresh": false }))
+        .await
+        .unwrap();
+    assert_eq!(page["knows"], "cold");
+    assert_eq!(page["stale"], "never");
+    let mark = json!({ "mark": {
+        "metaId": "tt1", "metaType": "movie", "name": "One", "opinion": "notInterested"
+    }});
+    call(&web, "taste_mark", mark).await.unwrap();
+    let marks = call(&web, "taste_marks", json!({})).await.unwrap();
+    assert_eq!(marks[0]["opinion"], "notInterested");
+    assert!(marks[0]["markedAt"].as_i64().unwrap() > 0, "dated here");
+
+    let other = call(
+        &web,
+        "profile_create",
+        json!({ "name": "Ana", "color": "#fff", "avatar": null }),
+    )
+    .await
+    .unwrap();
+    call(&web, "profile_switch", json!({ "id": other["id"] }))
+        .await
+        .unwrap();
+    let hers = call(&web, "taste_marks", json!({})).await.unwrap();
+    assert_eq!(hers, json!([]));
+    call(&web, "profile_switch", json!({ "id": 1 }))
+        .await
+        .unwrap();
+    call(&web, "taste_unmark", json!({ "metaId": "tt1" }))
+        .await
+        .unwrap();
+    let marks = call(&web, "taste_marks", json!({})).await.unwrap();
+    assert_eq!(marks, json!([]));
+}
+
 /// The library, Continue watching and seen marks keep the active profile's, as in the apps.
 #[tokio::test]
 async fn the_library_and_history_belong_to_the_active_profile() {

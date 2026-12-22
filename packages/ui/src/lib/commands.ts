@@ -22,6 +22,7 @@ import type {
   Localized,
   Meta,
   MetaPreview,
+  ForYou,
   Person,
   PlaybackInfo,
   Chapter,
@@ -31,6 +32,7 @@ import type {
   SeenMark,
   Stream,
   SyncInfo,
+  TasteMark,
   Trailers,
 } from "./types";
 
@@ -170,6 +172,11 @@ export type Commands = {
   localize_available: Cmd<None, boolean>;
   trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;
   person: Cmd<{ name: string; title: LocalizeItem; locale: string }, Person | null>;
+  for_you: Cmd<{ refresh: boolean }, ForYou>;
+  taste_starters: Cmd<None, MetaPreview[]>;
+  taste_marks: Cmd<None, TasteMark[]>;
+  taste_mark: Cmd<{ mark: TasteMark }, void>;
+  taste_unmark: Cmd<{ metaId: string }, void>;
   profiles_list: Cmd<None, { profiles: Profile[]; active: number }>;
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
@@ -282,6 +289,11 @@ const names: { [K in CommandName]: true } = {
   localize_available: true,
   trailers: true,
   person: true,
+  for_you: true,
+  taste_starters: true,
+  taste_marks: true,
+  taste_mark: true,
+  taste_unmark: true,
   profiles_list: true,
   profile_create: true,
   profile_update: true,

@@ -3,6 +3,7 @@
 // and reviewed with real artwork. Never bundled in production builds.
 import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
+import { mockForYou } from "./mockForYou";
 import { mockCommand, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
 export { mockListen } from "./mockPlayer";
 import type {
@@ -129,6 +130,21 @@ const imported = async (): Promise<ImportReport> => {
   return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86 }], addonsAdded: 7, addonsFailed: ["exemplo.com"] };
 };
 
+// "For you" (mockForYou.ts), over the same Cinemeta lists and this preview's library.
+const taste = mockForYou({
+  profile: () => active,
+  isKids,
+  forKids,
+  known: () => new Set([...library.keys(), ...watched, ...[...progress.values()].map((p) => p.metaId)]),
+  list: async (type, genre) => {
+    const extra = genre ? `/genre=${encodeURIComponent(genre)}` : "";
+    const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top${extra}.json`);
+    return r.metas.map(normalize);
+  },
+  hasCatalogs: async () => (await loadAddons()).some((a) => a.manifest.catalogs.length > 0),
+  returning: () => withSources,
+});
+
 type Handlers = { [K in CommandName]: (args: ArgsOf<K>) => Promise<RetOf<K>> | RetOf<K> };
 
 const handlers: Handlers = {
@@ -193,6 +209,7 @@ const handlers: Handlers = {
   localize_available: () => true,
   // No TMDB token in the preview: the add-on's own trailers.
   trailers: () => null,
+  ...taste,
   // A stand-in person: the preview's filmography is Cinemeta's most popular titles.
   person: async ({ name }) => {
     const top = await Promise.all(
