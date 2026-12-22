@@ -9,6 +9,12 @@
 
 ## Pending
 
+- **The site's privacy text goes out together with the next release from `dev`** (2026-12-21
+  round: cast, search order, Discover). It is written in `site/build.mjs`, not deployed: with
+  this round the app asks TMDB for more than a title's code (liked titles, genres and people for
+  Discover, a person's name), and the policy live today says otherwise. `node site/build.mjs`,
+  then `pnpm wrangler deploy` in `site/`, with the maintainer's OK. The web app needs a new build
+  too (see "Tutio in the browser" below) to get the round.
 - **The 2026-12-20 round is deployed (2026-12-20); `dev` may go to `main` when a release is
   wanted.** Done, in order: `supabase db push` (production at `20261220020000`: profile PINs,
   kids profiles, lists), `functions deploy tutio-signup` (its preflight names

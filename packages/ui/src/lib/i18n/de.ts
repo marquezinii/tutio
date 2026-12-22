@@ -481,6 +481,7 @@ export default {
   "forYou.coldTitle": "Wähle ein paar Titel, die dir gefallen",
   "forYou.coldText": "Drei reichen für den Anfang. Danach zählt, was du schaust.",
   "forYou.private": "Dein Geschmack wird auf diesem Gerät berechnet und bleibt hier.",
+  "forYou.privateTmdb": "Dein Geschmack wird auf diesem Gerät berechnet. Um Ähnliches zu finden, bekommt TMDB nur einige Titel, Genres und Personen.",
   "forYou.show": "Vorschläge anzeigen",
   "forYou.toGo.one": "Noch {n} auswählen",
   "forYou.toGo.other": "Noch {n} auswählen",

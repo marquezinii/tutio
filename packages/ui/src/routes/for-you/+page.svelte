@@ -5,6 +5,7 @@
   import { api, listen } from "#lib/api.ts";
   import BestMatch from "#lib/components/BestMatch.svelte";
   import DiscoverHead from "#lib/components/DiscoverHead.svelte";
+  import { peopleOn } from "#lib/cast.ts";
   import Icon from "#lib/components/Icon.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import SuggestionCard from "#lib/components/SuggestionCard.svelte";
@@ -57,6 +58,8 @@
   // The titles to pick from couldn't be read either.
   let nothingToPick = $state(false);
   const view = $derived(visit.view(tuning));
+  // What leaves the device for this page: nothing but what TMDB is asked, when it may be.
+  const privacy = $derived(peopleOn() ? t("forYou.privateTmdb") : t("forYou.private"));
 
   // The titles reasons name, in the app's language as their cards are.
   const bare = (x: { id: string; type: string; name: string }): MetaPreview => ({
@@ -157,7 +160,7 @@
     {:else}
       <div class="intro">
         <h2>{view === "pick" ? t("forYou.coldTitle") : t("forYou.tuneTitle")}</h2>
-        <p class="muted">{view === "pick" ? t("forYou.coldText") : t("forYou.likedText")} {t("forYou.private")}</p>
+        <p class="muted">{view === "pick" ? t("forYou.coldText") : t("forYou.likedText")} {privacy}</p>
       </div>
       <!-- It reads its titles once: another visit, another picker, even with the same view. -->
       {#key visit}
@@ -196,7 +199,7 @@
         {/each}
       </Shelf>
     {/each}
-    <p class="muted end">{t("forYou.private")}</p>
+    <p class="muted end">{privacy}</p>
   </div>
 {:else}
   <div class="page">

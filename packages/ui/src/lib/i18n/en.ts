@@ -490,6 +490,7 @@ export const en = {
   "forYou.coldTitle": "Pick a few titles you like",
   "forYou.coldText": "Three are enough to start. After that, what you watch does the rest.",
   "forYou.private": "Your taste is worked out on this device and stays here.",
+  "forYou.privateTmdb": "Your taste is worked out on this device. To find more like it, TMDB gets only a few titles, genres and people.",
   "forYou.show": "Show my suggestions",
   "forYou.toGo.one": "Pick {n} more",
   "forYou.toGo.other": "Pick {n} more",
