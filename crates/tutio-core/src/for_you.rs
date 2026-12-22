@@ -1,4 +1,4 @@
-//! The Discover page's "For you" (R-DESC-4 to R-DESC-8): gathers the titles a profile's taste is
+//! The Discover page's "For you" (R-DESC-5 to R-DESC-9): gathers the titles a profile's taste is
 //! worked out from and the ones it could like, and asks [`crate::taste`] for the page. Every app
 //! (`tutio-shell`, `tutio-web`) calls these functions; the rules are here and there.
 //!
@@ -25,7 +25,7 @@ use crate::aggregate::{self, DiscoverCatalog};
 use crate::clock::now;
 use crate::error::Result;
 use crate::rt;
-use crate::store::Store;
+use crate::store::{Store, TasteMark};
 use crate::taste::suggest::{self, Candidate, Known, Page};
 use crate::taste::{self, Evidence, Facts, Opinion, Taste, TitleHistory, genres};
 use crate::tmdb::{Listed, Mix};
@@ -371,9 +371,16 @@ pub async fn starters(from: Sources<'_>, profile: i64) -> Result<Vec<MetaPreview
     Ok(list)
 }
 
+/// Records what the profile says about a title (R-DESC-7): the page drops it, or goes by it,
+/// from the next answer on.
+pub fn say(store: &Store, profile: i64, mark: &TasteMark) -> Result<()> {
+    remember(store, profile, &mark.meta_id)?;
+    store.set_taste_mark(profile, mark)
+}
+
 /// Remembers what was gathered about `id` before the page drops it: "not interested" pushes
 /// similar titles down, and a pick counts, only when it is known what the title is like.
-pub fn remember(store: &Store, profile: i64, id: &str) -> Result<()> {
+fn remember(store: &Store, profile: i64, id: &str) -> Result<()> {
     if store.title_facts()?.contains_key(id) {
         return Ok(());
     }
@@ -427,15 +434,15 @@ async fn learn(from: Sources<'_>, profile: i64) -> Result<Learnt> {
     };
     let asked: Vec<(String, String)> = missing.into_iter().take(PAGES).collect();
     let told = Mutex::new(HashSet::new());
-    let work = futures::stream::iter(&asked)
+    let work = futures::stream::iter(asked.clone())
         .map(|(kind, id)| {
             let told = &told;
             async move {
-                let page = aggregate::first_meta(from.client, from.addons, kind, id).await;
+                let page = aggregate::first_meta(from.client, from.addons, &kind, &id).await;
                 if let Ok(meta) = page {
                     let store = from.store.lock().unwrap();
-                    let _ = store.put_title_facts(id, &Facts::of(&meta));
-                    told.lock().unwrap().insert(id.clone());
+                    let _ = store.put_title_facts(&id, &Facts::of(&meta));
+                    told.lock().unwrap().insert(id);
                 }
             }
         })

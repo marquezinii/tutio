@@ -7,10 +7,20 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::*;
 use crate::keys;
-use crate::store::{SeenMark, TasteMark};
+use crate::store::SeenMark;
 use crate::taste::How;
 use crate::taste::suggest::{Knows, Reason};
 use crate::tmdb::Tmdb;
+
+/// Tauri runs its commands on any thread: a future that borrows across `await` in the wrong way
+/// compiles here and in the browser, and only breaks the apps.
+#[allow(dead_code)]
+fn the_apps_can_run_them(from: Sources<'_>) {
+    fn sent<T: Send>(_: T) {}
+    sent(answer(from, P));
+    sent(refresh(from, P));
+    sent(starters(from, P));
+}
 
 const P: i64 = 1;
 const DAY: i64 = 24 * 3600;
@@ -229,7 +239,6 @@ async fn what_was_just_said_counts_at_once() {
     let gone = page.page.best[0].meta.clone();
     {
         let store = w.store.lock().unwrap();
-        remember(&store, P, &gone.id).unwrap();
         let mark = TasteMark {
             meta_id: gone.id.clone(),
             meta_type: gone.kind.clone(),
@@ -238,7 +247,7 @@ async fn what_was_just_said_counts_at_once() {
             opinion: Opinion::NotInterested,
             marked_at: 0,
         };
-        store.set_taste_mark(P, &mark).unwrap();
+        say(&store, P, &mark).unwrap();
         assert!(store.title_facts().unwrap().contains_key(&gone.id));
     }
     let after = answer(from, P).await.unwrap();
@@ -549,7 +558,6 @@ async fn picking_a_few_titles_is_enough_to_start() {
         .collect();
     for m in &crime {
         let store = w.store.lock().unwrap();
-        remember(&store, P, &m.id).unwrap();
         let mark = TasteMark {
             meta_id: m.id.clone(),
             meta_type: m.kind.clone(),
@@ -558,7 +566,7 @@ async fn picking_a_few_titles_is_enough_to_start() {
             opinion: Opinion::Like,
             marked_at: 0,
         };
-        store.set_taste_mark(P, &mark).unwrap();
+        say(&store, P, &mark).unwrap();
     }
     let page = refresh(from, P).await.unwrap();
     assert_eq!((page.page.knows, page.page.known), (Knows::Thin, 3));

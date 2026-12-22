@@ -863,7 +863,7 @@ impl Tmdb {
     }
 }
 
-// ---- suggestions (the Discover page, R-DESC-4) ------------------------------------------------
+// ---- suggestions (the Discover page, R-DESC-5) ------------------------------------------------
 
 /// Wide artwork behind the page's best match.
 #[cfg(not(target_os = "android"))]

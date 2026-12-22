@@ -668,7 +668,7 @@ impl TmdbService {
     }
 }
 
-// ---- suggestions (the Discover page, R-DESC-4) ------------------------------------------------
+// ---- suggestions (the Discover page, R-DESC-5) ------------------------------------------------
 
 /// What TMDB recommends after a title, and its lists by genre, are kept a week.
 const SUGGESTIONS_MAX_AGE: i64 = 7 * 24 * 3600;
@@ -760,17 +760,18 @@ impl TmdbService {
         let Some(tmdb) = self.tmdb.as_ref() else {
             return vec![None; titles.len()];
         };
-        futures::stream::iter(titles)
-            .map(|(media, tmdb_id)| {
-                let title = CreditCandidate {
-                    media,
-                    tmdb_id,
-                    name: String::new(),
-                    poster: None,
-                    year: None,
-                };
-                self.with_imdb(store, tmdb, title)
+        let titles: Vec<CreditCandidate> = titles
+            .into_iter()
+            .map(|(media, tmdb_id)| CreditCandidate {
+                media,
+                tmdb_id,
+                name: String::new(),
+                poster: None,
+                year: None,
             })
+            .collect();
+        futures::stream::iter(titles)
+            .map(|title| self.with_imdb(store, tmdb, title))
             .buffered(PARALLEL)
             .map(|found| found.flatten().map(|credit| credit.id))
             .collect()

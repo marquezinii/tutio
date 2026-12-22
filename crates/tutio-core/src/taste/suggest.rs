@@ -1,5 +1,5 @@
 //! The "For you" page out of a [`Taste`] and the titles at hand: what is left out, the order,
-//! the rows, and the reason each one gives (R-DESC-4 to R-DESC-6). Pure, like the rest of
+//! the rows, and the reason each one gives (R-DESC-5 to R-DESC-7). Pure, like the rest of
 //! `taste`.
 //!
 //! A reason is a fact of this profile, checked here before it is said: a title it really
@@ -71,6 +71,15 @@ impl Candidate {
     }
 }
 
+/// One of the profile's titles, by name.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Named {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub name: String,
+}
+
 /// Why something is suggested: a fact of the profile the interface puts into words.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "why")]
@@ -92,7 +101,7 @@ pub enum Reason {
     Person {
         name: String,
         directs: bool,
-        titles: Vec<String>,
+        titles: Vec<Named>,
     },
     /// "Crime series from the 2010s, like the ones you finish".
     #[serde(rename_all = "camelCase")]
@@ -371,7 +380,11 @@ fn person_reason(p: &super::Person, evidence: &[Evidence]) -> Reason {
             .titles
             .iter()
             .take(3)
-            .map(|&i| evidence[i].name.clone())
+            .map(|&i| Named {
+                id: evidence[i].id.clone(),
+                kind: evidence[i].kind.clone(),
+                name: evidence[i].name.clone(),
+            })
             .collect(),
     }
 }
@@ -727,6 +740,12 @@ pub fn page(
             shares,
             items: items.into_iter().map(|s| s.c.meta.clone()).collect(),
         });
+    }
+    // Right under the opening, another reason: the same words twice would read as one row.
+    if let [first, second, ..] = page.rows.as_mut_slice()
+        && page.best.first().is_some_and(|b| b.reason == first.reason)
+    {
+        std::mem::swap(first, second);
     }
     if knows == Knows::Thin {
         let popular: Vec<(&Scored<'_>, f64)> = scored

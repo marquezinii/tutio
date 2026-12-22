@@ -1,4 +1,4 @@
-//! A profile's taste, worked out on the device from what the profile did (R-DESC-4). Pure: it
+//! A profile's taste, worked out on the device from what the profile did (R-DESC-5). Pure: it
 //! reads what the store kept (`store/taste.rs`) and what is known about each title, and turns
 //! them into weights; `suggest` ranks titles and builds the page with them. No network, no
 //! database and no clock in here: `crate::for_you` brings those in.

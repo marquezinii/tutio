@@ -287,7 +287,7 @@ fn check(reason: &Reason, evidence: &[Evidence], titles: &[&Title]) {
         } => {
             assert!(said.len() >= 2);
             for t in said {
-                let e = evidence.iter().find(|e| e.name == *t).expect("theirs");
+                let e = evidence.iter().find(|e| e.id == t.id).expect("theirs");
                 assert!(e.liked());
                 assert!(e.facts.cast.contains(name) || e.facts.director.contains(name));
             }
@@ -420,7 +420,10 @@ fn pages_to_read() {
 fn say(reason: &Reason) -> String {
     match reason {
         Reason::Title { how, name, .. } => format!("{how:?} {name}"),
-        Reason::Person { name, titles, .. } => format!("With {name}: {}", titles.join(", ")),
+        Reason::Person { name, titles, .. } => {
+            let titles: Vec<&str> = titles.iter().map(|t| t.name.as_str()).collect();
+            format!("With {name}: {}", titles.join(", "))
+        }
         Reason::Genre {
             genre,
             kind,

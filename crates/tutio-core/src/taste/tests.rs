@@ -472,6 +472,38 @@ fn the_page_is_about_what_they_watch() {
 }
 
 /// Every reason holds when checked against the history it names.
+/// Two titles watched, each with its own lookalikes: one of the two rows says what the opening
+/// just said, and it isn't the first.
+#[test]
+fn the_first_row_does_not_repeat_the_opening() {
+    for best in ["Crime", "Animation"] {
+        let mut known = HashMap::new();
+        let mut history = Vec::new();
+        let mut all = Vec::new();
+        for (at, genres) in [["Crime", "Mystery"], ["Animation", "Family"]]
+            .iter()
+            .enumerate()
+        {
+            let id = format!("{at}");
+            known.insert(id.clone(), facts(genres, 2015));
+            history.push(movie(&id).seen_at("", days(3)));
+            for i in 0..12u16 {
+                let fame = if genres[0] == best && i == 0 {
+                    1.0
+                } else {
+                    0.5
+                };
+                let id = format!("{}{i}", genres[0]);
+                all.push(candidate(&id, "movie", facts(genres, 2015), fame));
+            }
+        }
+        let page = page_of(&history, &known, &all);
+        assert!(page.rows.len() > 1, "{best}: {:?}", page.rows);
+        assert_ne!(page.rows[0].reason, page.best[0].reason, "{best}");
+        assert!(page.rows.iter().any(|r| r.reason == page.best[0].reason));
+    }
+}
+
 #[test]
 fn reasons_are_facts() {
     let (history, known) = crime_fan();
