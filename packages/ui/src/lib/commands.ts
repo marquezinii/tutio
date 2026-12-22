@@ -14,6 +14,7 @@ import type {
   CatalogRef,
   CustomList,
   DiscoverCatalog,
+  EpisodeRef,
   ImportPreview,
   ImportReport,
   KidsStatus,
@@ -31,6 +32,7 @@ import type {
   SeenMark,
   Stream,
   SyncInfo,
+  TitleCast,
   Trailers,
 } from "./types";
 
@@ -169,7 +171,8 @@ export type Commands = {
   localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
   localize_available: Cmd<None, boolean>;
   trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;
-  person: Cmd<{ name: string; title: LocalizeItem; locale: string }, Person | null>;
+  title_cast: Cmd<{ title: LocalizeItem; episode: EpisodeRef | null }, TitleCast | null>;
+  person: Cmd<{ name: string; personId: number | null; title: LocalizeItem; locale: string }, Person | null>;
   profiles_list: Cmd<None, { profiles: Profile[]; active: number }>;
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
@@ -281,6 +284,7 @@ const names: { [K in CommandName]: true } = {
   localize: true,
   localize_available: true,
   trailers: true,
+  title_cast: true,
   person: true,
   profiles_list: true,
   profile_create: true,

@@ -13,6 +13,7 @@ import type {
   SeenMark,
   AddonResult,
   CatalogRef,
+  EpisodeRef,
   LocalizeItem,
   MetaPreview,
   Progress,
@@ -241,8 +242,14 @@ export const api = {
   localize: (items: LocalizeItem[], locale: string) => invoke("localize", { items, locale }),
   localizeAvailable: () => invoke("localize_available"),
   trailers: (item: LocalizeItem, locale: string) => invoke("trailers", { item, locale }),
-  /** `name`'s page as credited on `title` (TMDB): null when it can't be had now. */
-  person: (name: string, title: LocalizeItem, locale: string) => invoke("person", { name, title, locale }),
+  /** Who is in `title`, or in one episode of it (TMDB): null when there is nobody to show. */
+  titleCast: (title: LocalizeItem, episode: EpisodeRef | null = null) => invoke("title_cast", { title, episode }),
+  /**
+   * `name`'s page as credited on `title` (TMDB): null when it can't be had now. `personId`:
+   * TMDB's id for them, when the cast gave it.
+   */
+  person: (name: string, title: LocalizeItem, locale: string, personId: number | null = null) =>
+    invoke("person", { name, personId, title, locale }),
 
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),
