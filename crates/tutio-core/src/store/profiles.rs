@@ -198,12 +198,14 @@ impl Store {
     /// deletion: the caller did both, is applying a deletion the account already has, or merged
     /// the profile into another one.
     pub(crate) fn erase_profile(&self, id: i64) -> Result<()> {
-        // Its connections to Trakt and SIMKL too (this device's only, C-1).
-        for table in
-            PER_PROFILE_TABLES
-                .iter()
-                .chain(&["tombstones", "tracker_queue", "tracker_accounts"])
-        {
+        // Its connections to Trakt and SIMKL (this device's only, C-1) and its taste too.
+        for table in PER_PROFILE_TABLES.iter().chain(&[
+            "tombstones",
+            "tracker_queue",
+            "tracker_accounts",
+            "taste_marks",
+            "taste_pool",
+        ]) {
             self.conn
                 .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;
         }

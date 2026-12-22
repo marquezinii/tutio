@@ -180,9 +180,37 @@ _Avoid_: best match, featured, hero
 The large artwork at the top of **Home**, which moves through **Titles** from the **Rows**.
 _Avoid_: hero, banner
 
+**Discover** (Descobrir):
+The menu's entry to finding something new, with two halves: **For you** and **Explore**.
+_Avoid_: recommendations, browse
+
+**For you** (Para você):
+The half of **Discover** that suggests **Titles** by the **Profile**'s **Taste**, each group with
+its **Reason**.
+_Avoid_: recommended, personalized feed
+
 **Explore** (Explorar):
-The page for browsing each **Catalog** by genre, beyond what **Home** shows.
-_Avoid_: discover, browse
+The half of **Discover** for browsing each **Catalog** by genre, beyond what **Home** shows.
+_Avoid_: discover (the whole), browse
+
+**Taste** (gosto):
+What a **Profile** tends to like (genres, people, period, kind, language), worked out on the
+device from what it watched, saved, picked and refused. Never stored as such, never sent.
+_Avoid_: preferences (those are settings), profile, algorithm
+
+**Reason** (motivo):
+The true fact of a **Profile**'s history that a suggestion is there for: "Because you finished
+Dark".
+_Avoid_: explanation, label
+
+**Best match** (melhor opção):
+The one **Title** that opens **For you**. A search's first answer is its **Top result**.
+_Avoid_: hero, featured, highlight
+
+**Opinion** (opinião):
+What a **Profile** said about a **Title** in **Discover**, by hand: **Not interested** (não tenho
+interesse) or that it likes it (one of its **Picks**, escolhas).
+_Avoid_: rating, vote, dislike
 
 ## Playing
 

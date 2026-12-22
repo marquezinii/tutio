@@ -4,6 +4,7 @@
   import { page } from "$app/state";
   import { api } from "#lib/api.ts";
   import { catalogName, exploreKey, typeRank } from "#lib/catalogs.ts";
+  import DiscoverHead from "#lib/components/DiscoverHead.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import ScrollRow from "#lib/components/ScrollRow.svelte";
   import { genreLabel } from "#lib/genres.ts";
@@ -169,8 +170,7 @@
 <svelte:head><title>{t("discover.title")} | Tutio</title></svelte:head>
 
 <div class="page">
-  <div class="head">
-    <h1 class="page-title">{t("discover.title")}</h1>
+  <DiscoverHead current="/discover">
     {#if types.length > 1}
       <div class="tabs" role="group" aria-label={t("discover.type")}>
         {#each types as type, i (`${type}:${i}`)}
@@ -180,7 +180,7 @@
         {/each}
       </div>
     {/if}
-  </div>
+  </DiscoverHead>
 
   {#if catalogs === null}
     <div class="poster-grid">
@@ -252,16 +252,6 @@
 </div>
 
 <style>
-  .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px 24px;
-    margin-bottom: 18px;
-  }
-  .head .page-title {
-    margin: 0;
-  }
   /* Three levels, three looks: the kind is a switch, its lists are words, the genres chips. */
   .tabs {
     display: inline-flex;

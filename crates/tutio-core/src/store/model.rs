@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::taste::Opinion;
+
 /// One person's space in a household: their own library, progress and seen marks.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -110,6 +112,22 @@ pub struct SeenMark {
     pub marked_at: i64,
 }
 
+/// What a profile said about a title on the Discover page: one it likes, or "not interested".
+/// Kept on this device (no sync) and in backups.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TasteMark {
+    pub meta_id: String,
+    pub meta_type: String,
+    pub name: String,
+    #[serde(default)]
+    pub poster: Option<String>,
+    pub opinion: Opinion,
+    /// Unix seconds. `0` means "now" when saving.
+    #[serde(default)]
+    pub marked_at: i64,
+}
+
 /// One profile's personal data, as moved by import, export and backups.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -132,6 +150,10 @@ pub struct ProfileData {
     /// The profile's own lists. Absent in backups from before they existed.
     #[serde(default)]
     pub lists: Vec<ListData>,
+    /// What the profile said about titles on the Discover page. Absent in backups from before
+    /// it existed, and when it said nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taste: Vec<TasteMark>,
 }
 
 /// An add-on as a backup lists it: its address and whether it was switched on.

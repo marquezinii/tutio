@@ -779,7 +779,7 @@ test.describe("on an iPhone's browser", () => {
 
   test("every section is one tap away and nothing is wider than the screen", async ({ page }) => {
     await openHome(page);
-    for (const name of ["Explore", "Search", "Library", "Settings", "Home"]) {
+    for (const name of ["Discover", "Search", "Library", "Settings", "Home"]) {
       const link = page.getByRole("link", { name, exact: true }).last();
       await expect(link).toBeInViewport({ ratio: 1 });
       await link.tap();

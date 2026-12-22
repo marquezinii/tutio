@@ -46,6 +46,10 @@
     calendar: "M4 6h16v14H4zM4 10.5h16M8.5 3.5v5M15.5 3.5v5",
     // Opens outside Tutio (the browser, YouTube's app).
     external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
+    // Not interested: an eye crossed out.
+    hide: "M4 4l16 16M10.3 6.2A9 9 0 0 1 12 6c4.7 0 8 4 9 6a14 14 0 0 1-2.4 3.2M6.6 7.8C4.8 9 3.6 10.8 3 12c1 2 4.3 6 9 6 1.6 0 3-.4 4.2-1.1M10 10a2.8 2.8 0 0 0 4 4",
+    // Adjust: two sliders.
+    tune: "M4 8h7M17 8h3M14 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM4 16h3M13 16h7M10 13.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z",
     lock: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",
     info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 7.5v.5",
     left: "M14.5 5.5 8 12l6.5 6.5",

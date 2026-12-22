@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::error::{Error, Result};
 use crate::types::{
-    CatalogResponse, Manifest, ManifestResource, Meta, MetaPreview, MetaResponse, Stream,
-    StreamsResponse, Subtitle, SubtitlesResponse,
+    CatalogResponse, FullCatalogResponse, Manifest, ManifestResource, Meta, MetaPreview,
+    MetaResponse, Stream, StreamsResponse, Subtitle, SubtitlesResponse,
 };
 
 /// The default metadata addon. Tutio ships with metadata only, never with stream sources.
@@ -293,6 +293,23 @@ impl AddonClient {
                     crate::error::redact(&addon.transport_url)
                 )))
             })
+    }
+
+    /// A catalog with everything its items say (cast, country, episodes), for the Discover page's
+    /// taste. One time limit for the whole answer: it is asked of many catalogs at once.
+    pub async fn catalog_full(
+        &self,
+        addon: &Addon,
+        kind: &str,
+        id: &str,
+        extra: &[(&str, &str)],
+        limit: Duration,
+    ) -> Result<Vec<Meta>> {
+        let url = addon.resource_url("catalog", kind, id, extra);
+        Ok(self
+            .get_json_within::<FullCatalogResponse>(&url, Some(limit))
+            .await?
+            .metas)
     }
 
     pub async fn meta(&self, addon: &Addon, kind: &str, id: &str) -> Result<Meta> {
