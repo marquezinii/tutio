@@ -129,6 +129,14 @@ export interface SearchRow {
   result: AddonResult<MetaPreview[]>;
 }
 
+/** A search (crates/tutio-core/src/search.rs), in the order to show it. */
+export interface SearchResults {
+  /** The title that stands out: none, one, or a film and a series that answer equally well. */
+  top: MetaPreview[];
+  /** One per catalog asked, the most relevant first (also the ones that failed or found nothing). */
+  rows: SearchRow[];
+}
+
 export interface Insets {
   top: number;
   bottom: number;
@@ -167,7 +175,7 @@ export type Commands = {
   source_stats_clear: Cmd<None, void>;
   streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
   calendar: Cmd<None, Calendar>;
-  search: Cmd<{ query: string }, SearchRow[]>;
+  search: Cmd<{ query: string }, SearchResults>;
   localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
   localize_available: Cmd<None, boolean>;
   trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;

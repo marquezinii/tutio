@@ -1129,6 +1129,99 @@ impl Tmdb {
     }
 }
 
+// ---- how well known a title is (search) ------------------------------------------------------
+
+/// What Search asks about a title, to put first the one most people mean.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Renown {
+    /// TMDB's popularity (0: TMDB doesn't know the title).
+    pub popularity: f64,
+    /// Its name in the app's language and its original one: "la casa de papel" is Money Heist.
+    pub names: Vec<String>,
+}
+
+/// A title in one of TMDB's lists, or its own page, as far as [`Renown`] needs.
+#[derive(Debug, Default, Deserialize)]
+struct RenownItem {
+    id: u64,
+    #[serde(default, deserialize_with = "or_default")]
+    popularity: f64,
+    /// Movies.
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    original_title: Option<String>,
+    /// Series.
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    original_name: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RenownFound {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    movie_results: Vec<RenownItem>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    tv_results: Vec<RenownItem>,
+}
+
+impl From<RenownItem> for Renown {
+    fn from(i: RenownItem) -> Self {
+        let mut names: Vec<String> = Vec::new();
+        for name in [i.title, i.name, i.original_title, i.original_name] {
+            if let Some(name) = clean(name.as_deref())
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+        Renown {
+            popularity: i.popularity,
+            names,
+        }
+    }
+}
+
+impl Tmdb {
+    /// How well known the title with this IMDb id (`tt…`) is, and TMDB's id for it. TMDB gets
+    /// the title's code and the language, like for its translated name: never what was typed.
+    /// `None` when TMDB doesn't know the title.
+    pub async fn renown_by_imdb(
+        &self,
+        kind: &str,
+        imdb: &str,
+        locale: &str,
+    ) -> Result<Option<(u64, Renown)>> {
+        let (Some(media), Some(imdb)) = (media(kind), imdb_id(Some(imdb))) else {
+            return Ok(None);
+        };
+        let found: RenownFound = self
+            .get(
+                &format!("/find/{imdb}"),
+                &[("external_source", "imdb_id"), ("language", locale)],
+            )
+            .await?;
+        let list = if media == "movie" {
+            found.movie_results
+        } else {
+            found.tv_results
+        };
+        Ok(list.into_iter().next().map(|i| (i.id, i.into())))
+    }
+
+    /// The same for TMDB's own id, as add-ons that use TMDB's ids send it.
+    pub async fn renown(&self, kind: &str, id: u64, locale: &str) -> Result<Renown> {
+        let Some(media) = media(kind) else {
+            return Ok(Renown::default());
+        };
+        let item: RenownItem = self
+            .get(&format!("/{media}/{id}"), &[("language", locale)])
+            .await?;
+        Ok(item.into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

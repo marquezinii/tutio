@@ -548,6 +548,104 @@ test("a search that fails offers to try again", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 
+/** Opens Search and types `q`, waiting for its results. */
+async function search(page: Page, q: string) {
+  await page.getByRole("link", { name: "Search" }).locator("visible=true").first().click();
+  await page.getByRole("textbox", { name: "Search" }).fill(q);
+  await expect(page.getByRole("status").filter({ hasText: `“${q}”` })).toBeAttached();
+}
+const topResult = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { name: /^Top results?$/ }) });
+
+// The series that was typed is the top result and its row comes first, though the add-on sends
+// films first (R-DESC-4).
+test("search puts the title that was typed on top and its row first", async ({ page }) => {
+  await openHome(page);
+  await search(page, "show 3");
+  await expect(topResult(page).getByRole("link")).toHaveCount(1);
+  await expect(topResult(page).getByRole("link", { name: /Show 3.*Series.*2024/ })).toBeVisible();
+  await expect(page.locator(".results h2")).toHaveText([/Top result/, /Series/, /Movies/]);
+  // Nothing by that name: rows only.
+  await search(page, "zzz");
+  await expect(topResult(page)).toHaveCount(0);
+  await expect(page.locator(".results h2")).toHaveText([/Movies/, /Series/]);
+});
+
+test("search shows one kind of title when asked, also while the words change", async ({ page }) => {
+  await openHome(page);
+  await search(page, "show 3");
+  const kinds = page.getByRole("group", { name: "Type" });
+  await kinds.getByRole("button", { name: "Movies" }).click();
+  await expect(page.locator(".results h2")).toHaveText([/Movies/]);
+  await search(page, "film 2");
+  await expect(kinds.getByRole("button", { name: "Movies" })).toHaveAttribute("aria-pressed", "true");
+  await expect(topResult(page).getByRole("link", { name: /Film 2/ })).toBeVisible();
+  // An emptied box starts over.
+  await page.getByRole("button", { name: "Clear" }).first().click();
+  await expect(page.getByRole("textbox", { name: "Search" })).toBeFocused();
+  await search(page, "film 2");
+  await expect(kinds.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+});
+
+// Back from a title the search is as it was left: words, kind, scroll, and the card that was
+// opened has the focus (not the box: on a phone that would bring the keyboard up).
+for (const touch of [false, true]) {
+  test(`going back to a search finds it as it was left${touch ? " on a phone" : ""}`, async ({ page }) => {
+    await page.setViewportSize(touch ? { width: 390, height: 500 } : { width: 1280, height: 420 });
+    await openHome(page);
+    await search(page, "show 3");
+    await page.getByRole("group", { name: "Type" }).getByRole("button", { name: "Series" }).click();
+    const card = page.locator(".list").getByRole("link", { name: /Show 8/ });
+    await card.scrollIntoViewIfNeeded();
+    const left = await page.evaluate(() => scrollY);
+    expect(left).toBeGreaterThan(50);
+    await card.click();
+    await expect(page.getByRole("heading", { name: "Show 8", level: 1 })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("textbox", { name: "Search" })).toHaveValue("show 3");
+    await expect(page.getByRole("button", { name: "Series", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(card).toBeFocused();
+    await expect.poll(() => page.evaluate((y) => Math.abs(scrollY - y), left)).toBeLessThan(3);
+  });
+}
+
+test("a row scrolled sideways in a search is where it was after going back", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await search(page, "show 3");
+  const row = page.locator(".results .scroll-x").first();
+  await row.evaluate((el) => el.scrollTo({ left: 400, behavior: "instant" }));
+  const left = await row.evaluate((el) => el.scrollLeft);
+  expect(left).toBeGreaterThan(200);
+  await row.getByRole("link").nth(4).click();
+  await expect(page.getByRole("heading", { name: "Show 5", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(row.getByRole("link").nth(4)).toBeFocused();
+  await expect.poll(() => row.evaluate((el, x) => Math.abs(el.scrollLeft - x), left)).toBeLessThan(3);
+});
+
+// The results stay while the next ones are on their way: nothing blinks or jumps at each letter.
+test("typing on keeps the results on screen until the next ones arrive", async ({ page }) => {
+  await openHome(page);
+  await search(page, "show");
+  const row = page.locator(".results .shelf").first();
+  const before = await row.boundingBox();
+  const poster = await page.locator(".results a.card").first().elementHandle();
+  // The next answer is held back until the page was looked at.
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(/\/catalog\/.*search=show%201/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.getByRole("textbox", { name: "Search" }).fill("show 1");
+  await expect(page.locator(".box.busy")).toBeVisible();
+  expect(await row.boundingBox()).toEqual(before);
+  answer();
+  await expect(page.getByRole("status").filter({ hasText: "“show 1”" })).toBeAttached();
+  expect(await poster!.evaluate((el) => el.isConnected)).toBe(true);
+  expect(await row.boundingBox()).toEqual(before);
+});
+
 // The page offers only what the backend allows: another profile can't edit the main one,
 // and the family lock's switch is the main profile's alone.
 test("settings offer another profile no edit of the main one", async ({ page }) => {

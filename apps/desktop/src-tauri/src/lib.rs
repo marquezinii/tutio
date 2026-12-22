@@ -3,26 +3,26 @@
 
 mod discord;
 mod download;
+mod installs;
 mod minimized;
+mod pace;
 mod player;
 mod updater;
 
-use tauri::Manager;
+use tauri::{Window, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tutio_shell::init_logging();
     let builder = tauri::Builder::default()
-        // First, so a second copy quits before anything else starts.
+        // First, so a second copy quits before anything else starts. Also when this one has no
+        // window any more and is only finishing an update.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.webview_windows().values().next() {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            tutio_shell::open_again(app);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .on_window_event(minimized::on_window_event);
+        .plugin(updater::launch_plugin())
+        .on_window_event(on_window_event);
     tutio_shell::run(
         builder,
         tauri::generate_context!(),
@@ -38,4 +38,12 @@ pub fn run() {
             in_foreground: tutio_shell::always_in_foreground,
         },
     );
+}
+
+fn on_window_event(window: &Window, event: &WindowEvent) {
+    minimized::on_window_event(window, event);
+    // The page that would say so is gone, and the process may stay a while for an update.
+    if matches!(event, WindowEvent::Destroyed) {
+        discord::discord_presence(tauri::Manager::app_handle(window).clone(), None);
+    }
 }

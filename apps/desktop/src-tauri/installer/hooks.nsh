@@ -11,7 +11,14 @@
 ; 2. Then wait (up to 30 s) until every file in lib\ can be written. If one stays locked, stop
 ;    the update there, with nothing changed: Tutio still starts as the old version, sees the
 ;    update didn't go through, and tries again later. When the person asked for it ("Restart
-;    and update", `/R`), the old Tutio opens again instead of nothing.
+;    and update", `/R`), or wants Tutio open (3), the old Tutio opens again instead of nothing.
+;
+; And after everything is in place:
+; 3. Tutio opened by the person while this works would lock the files being replaced: that copy
+;    only leaves a note, `reopen`, and ends (src/installs.rs). Whoever finds the note opens
+;    Tutio when done. The app clears it at its next start: nothing is deleted here.
+;
+; `--after-update` tells that Tutio the installer is ending: it opens, whatever its notes say.
 
 !include LogicLib.nsh
 
@@ -57,7 +64,8 @@
           ClearErrors
           ${GetOptions} $CMDLINE "/R" $R1
           ${IfNot} ${Errors}
-            nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+          ${OrIf} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\updates\reopen"
+            nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "--after-update"
             Pop $R1 ; its result, so the registers below come back as they were
           ${EndIf}
           Pop $R4
@@ -77,5 +85,15 @@
     Pop $R2
     Pop $R1
     Pop $R0
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  ${If} $UpdateMode = 1
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\updates\reopen"
+    Push $R1
+    nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "--after-update"
+    Pop $R1 ; its result
+    Pop $R1
   ${EndIf}
 !macroend
