@@ -120,6 +120,8 @@ struct Reading {
     history: Vec<TitleHistory>,
     evidence: Vec<Evidence>,
     taste: Taste,
+    /// The evidence went through a kids profile's filter.
+    kids: bool,
 }
 
 /// Good to a day around New Year, which is all it is used for.
@@ -142,7 +144,8 @@ impl Sources<'_> {
             let evidence = taste::weigh(&history, |id| facts.get(id), now());
             (history, evidence)
         };
-        if self.is_kids(profile) {
+        let kids = self.is_kids(profile);
+        if kids {
             evidence.truncate(EVIDENCE_KIDS);
             evidence = self
                 .tmdb
@@ -156,6 +159,7 @@ impl Sources<'_> {
             history,
             evidence,
             taste,
+            kids,
         })
     }
 
@@ -211,12 +215,33 @@ fn staleness(reading: &Reading, pool: Option<&(Pool, i64)>) -> Option<Stale> {
 /// The page from what this device has, without asking anybody for titles (a kids profile's
 /// filter may still ask TMDB for a rating it doesn't have).
 pub async fn answer(from: Sources<'_>, profile: i64) -> Result<ForYou> {
+    // A sync can put the kids mark on or take it off while a rating is waited for: half of the
+    // page would be filtered and the other half not. It is made again, once.
+    for _ in 0..2 {
+        if let Some(page) = answer_once(from, profile).await? {
+            return Ok(page);
+        }
+    }
+    // Changed again meanwhile: nothing to show, and the page asks again.
     let status = from.tmdb.kids_status(from.store, profile);
+    Ok(ForYou {
+        page: suggest::page(&[], &Taste::read(&[]), &[], &Known::default(), this_year()),
+        stale: Some(Stale::Never),
+        offline: false,
+        no_catalogs: from.catalogs().is_empty(),
+        kids: status.kids,
+        blocked: status.blocked,
+    })
+}
+
+/// `None`: the kids mark changed before the page was ready.
+async fn answer_once(from: Sources<'_>, profile: i64) -> Result<Option<ForYou>> {
+    let blocked = from.tmdb.kids_status(from.store, profile).blocked;
     let reading = from.read(profile).await?;
     // Gathered before the kids mark was put on or taken off: not this profile's any more.
     let pool = from
         .pool(profile)
-        .filter(|(pool, _)| pool.kids == status.kids);
+        .filter(|(pool, _)| pool.kids == reading.kids);
     let stale = staleness(&reading, pool.as_ref());
     let candidates = pool.map(|(p, _)| p.candidates).unwrap_or_default();
     let candidates = from
@@ -225,6 +250,9 @@ pub async fn answer(from: Sources<'_>, profile: i64) -> Result<ForYou> {
             TitleRef::new(&c.meta.kind, &c.meta.id, c.meta.moviedb_id.as_deref())
         })
         .await;
+    if from.is_kids(profile) != reading.kids {
+        return Ok(None);
+    }
     let page = suggest::page(
         &reading.evidence,
         &reading.taste,
@@ -232,14 +260,14 @@ pub async fn answer(from: Sources<'_>, profile: i64) -> Result<ForYou> {
         &known_to(&reading),
         this_year(),
     );
-    Ok(ForYou {
+    Ok(Some(ForYou {
         page,
         stale,
         offline: false,
         no_catalogs: from.catalogs().is_empty(),
-        kids: status.kids,
-        blocked: status.blocked,
-    })
+        kids: reading.kids,
+        blocked,
+    }))
 }
 
 /// Learns what is missing about the profile's titles, gathers new ones that fit its taste,
@@ -257,7 +285,7 @@ pub async fn refresh(from: Sources<'_>, profile: i64) -> Result<ForYou> {
         page.offline = learnt.asked > 0 && learnt.unknown.len() == learnt.asked;
         return Ok(page);
     }
-    let kids = from.is_kids(profile);
+    let kids = reading.kids;
     let known = known_to(&reading);
     let with_tmdb = from.tmdb.may_suggest(from.store);
     let seeds = suggest::seeds(&reading.evidence, &reading.taste, SEEDS);
@@ -287,7 +315,9 @@ pub async fn refresh(from: Sources<'_>, profile: i64) -> Result<ForYou> {
         // Somebody didn't answer: what they gave last time still stands.
         all.extend(old.candidates);
     }
-    if answered > 0 {
+    // Gathered for a kids profile that no longer is one (or the other way round): not kept, so
+    // the next answer asks for its own.
+    if answered > 0 && from.is_kids(profile) == kids {
         let candidates = suggest::best_of(
             all.0,
             &reading.evidence,
@@ -309,7 +339,7 @@ pub async fn refresh(from: Sources<'_>, profile: i64) -> Result<ForYou> {
     }
     let mut page = answer(from, profile).await?;
     page.offline = asked > 0 && answered == 0;
-    if page.stale == Some(Stale::Taste) && answered > 0 {
+    if page.stale == Some(Stale::Taste) && answered > 0 && page.kids == kids {
         // Just gathered: what is still missing waits for the next visit.
         page.stale = None;
     }
@@ -342,6 +372,8 @@ pub async fn starters(from: Sources<'_>, profile: i64) -> Result<Vec<MetaPreview
             if all.0.is_empty() {
                 kept.map(|(list, _)| list).unwrap_or_default()
             } else {
+                // As the catalogs gave it: the kids filter runs on the way out, never before
+                // this, so what is kept is the same whatever the mark does meanwhile.
                 if let Ok(json) = serde_json::to_string(&all.0) {
                     let _ = from.store.lock().unwrap().cache_put(&key, &json);
                 }

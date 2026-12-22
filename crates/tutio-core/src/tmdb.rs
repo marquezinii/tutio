@@ -2225,4 +2225,51 @@ mod tests {
         assert!(renown.popularity > 0.0);
         assert!(renown.names.iter().any(|n| n == "Breaking Bad"));
     }
+
+    /// What Discover asks: titles like one, a list by genre and decade or language, and a
+    /// person's titles.
+    #[tokio::test]
+    #[ignore]
+    async fn live_what_discover_asks() {
+        let token = std::env::var("TUTIO_TMDB_TOKEN").expect("set TUTIO_TMDB_TOKEN");
+        let tmdb = Tmdb::new(reqwest::Client::new(), &token).unwrap();
+        let id = tmdb.find("series", "tt0903747").await.unwrap();
+        let id = id.expect("Breaking Bad is known to TMDB");
+        let named = |l: &Listed| l.id > 0 && (l.title.is_some() || l.name.is_some());
+
+        let alike = tmdb.recommendations("series", id).await.unwrap();
+        assert!(!alike.is_empty() && alike.iter().all(named));
+        assert!(alike.iter().any(|l| !l.genre_ids.is_empty()));
+
+        let horror_of_the_80s = Mix {
+            kind: "movie".into(),
+            genres: vec![27],
+            decade: Some(1980),
+            language: None,
+        };
+        let list = tmdb.discover(&horror_of_the_80s).await.unwrap();
+        println!("{:#?}", list.first());
+        assert!(!list.is_empty() && list.iter().all(named));
+        assert!(list.iter().all(|l| l.genre_ids.contains(&27)));
+        let year = |l: &Listed| l.release_date.clone().unwrap_or_default();
+        assert!(list.iter().all(|l| year(l).starts_with("198")));
+
+        let in_korean = Mix {
+            kind: "series".into(),
+            genres: vec![],
+            decade: None,
+            language: Some("ko".into()),
+        };
+        let list = tmdb.discover(&in_korean).await.unwrap();
+        assert!(!list.is_empty());
+        assert!(
+            list.iter()
+                .all(|l| l.original_language.as_deref() == Some("ko"))
+        );
+
+        let cast = pick_cast(&tmdb.credits("series", id).await.unwrap());
+        let lead = cast.iter().find(|m| m.name == "Bryan Cranston").unwrap();
+        let theirs = tmdb.filmography(lead.id).await.unwrap();
+        assert!(theirs.iter().any(|(media, l)| media == "tv" && l.id == id));
+    }
 }

@@ -292,9 +292,9 @@ jobs:
           TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
         run: |
           if [ -z "$TUTIO_TMDB_TOKEN" ]; then echo "no TMDB token: skipped"; exit 0; fi
-          # Must run exactly these four tests: a filter that matches nothing would pass silently.
+          # Must run exactly these five tests: a filter that matches nothing would pass silently.
           cargo test -p tutio-core --lib tmdb::tests::live_ -- --ignored --nocapture | tee tmdb.log
-          grep -q "test result: ok. 4 passed" tmdb.log
+          grep -q "test result: ok. 5 passed" tmdb.log
 
   # The core also builds for browsers, for the web version
   # (docs/superpowers/specs/2026-12-20-tutio-no-navegador-design.md): it must build and lint for

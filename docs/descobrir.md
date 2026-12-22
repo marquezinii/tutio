@@ -57,8 +57,8 @@ Atualize a tabela aqui e os pisos em `tests/taste_eval/main.rs`.
 
 - **As pessoas são inventadas.** O gosto delas segue gêneros, elenco, época e país; o de gente de
   verdade é mais estranho.
-- **O TMDB ficou de fora.** As recomendações dele foram testadas só contra respostas de mentira no
-  formato da documentação, nunca contra o serviço real.
+- **O TMDB ficou de fora.** O teste não mede o que as recomendações dele acrescentam. O formato das
+  respostas reais é conferido à parte, na CI, que tem o token (`live_what_discover_asks`).
 - **Quem segue um ator depende do TMDB.** Nenhum add-on lista títulos por pessoa, então sem o TMDB
   essa fileira só aparece se os catálogos trouxerem o elenco.
 - Sem o TMDB, o idioma de um título é deduzido do país.

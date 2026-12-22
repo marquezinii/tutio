@@ -652,6 +652,52 @@ async fn a_hidden_title_is_never_a_reason() {
     assert_eq!((page.kids, page.page.known), (false, 6));
 }
 
+/// The kids mark comes off by sync while TMDB is still telling a rating: the page is all of one
+/// kind, never what is known filtered and what is suggested not, under the kids label.
+#[tokio::test]
+async fn a_kids_mark_that_changes_halfway_makes_the_page_again() {
+    let mut w = World::new().await.with_catalogs().await.rated().await;
+    let kid = {
+        let store = w.store.lock().unwrap();
+        let kid = store.create_profile("Kid", "#fff", None).unwrap().id;
+        store.set_account_kids(kid, true).unwrap();
+        kid
+    };
+    w.who = kid;
+    for id in ["tt9100", "tt9101", "tt9102", "tt9104"] {
+        w.says(id, Opinion::Like);
+    }
+    let tmdb = w.service();
+    let from = w.from(&tmdb);
+    assert!(!ids(&refresh(from, kid).await.unwrap()).is_empty());
+
+    // One more title, whose rating takes a while to come.
+    w.says("tt9106", Opinion::Like);
+    let slow = ResponseTemplate::new(200)
+        .set_body_json(json!({ "tv_results": [{ "id": 9106 }] }))
+        .set_delay(Duration::from_millis(400));
+    Mock::given(path("/find/tt9106"))
+        .respond_with(slow)
+        .with_priority(1)
+        .mount(&w.tmdb)
+        .await;
+    let (page, ()) = tokio::join!(answer(from, kid), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        w.store
+            .lock()
+            .unwrap()
+            .set_account_kids(kid, false)
+            .unwrap();
+    });
+    let page = page.unwrap();
+    assert!(!page.kids, "the adult's page, and it says so");
+    assert_eq!(
+        page.page.known, 5,
+        "by all it said, not by what a kid may see"
+    );
+    assert_eq!(page, answer(from, kid).await.unwrap());
+}
+
 // ---- the titles to pick from ------------------------------------------------------------------
 
 #[tokio::test]
