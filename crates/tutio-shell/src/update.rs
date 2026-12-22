@@ -1,9 +1,10 @@
 //! Silent self-updates, the part every app shares: when to look, what to tell Settings, and
 //! when a ready update may install. A newer build is found, downloaded and checked in the
 //! background, and installs at a moment nobody is using Tutio (on the desktop when it closes,
-//! finishing the download out of sight if it has to; on Android when it goes to the background). Only when Android won't let it install without
-//! the person (older Android, the install switch off) does Tutio say so: a notification when
-//! the app is left, and after a few days a small notice on the home page.
+//! finishing the download out of sight if it has to; on Android when it goes to the
+//! background). Only when Android won't let it install without the person (older Android, the
+//! install switch off) does Tutio say so: a notification when the app is left, and after a few
+//! days a small notice on the home page.
 //!
 //! Each app brings the platform half as an [`Updater`]: where the feed is, how a package is
 //! verified and kept, and how it gets installed.
