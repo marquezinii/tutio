@@ -1,7 +1,7 @@
 //! What became of the installs Tutio started, and what that means for this run. The installer
 //! works with Tutio closed and tells nobody how it went, so everything is read from what it
-//! leaves behind: this app's version, the version Windows lists for Tutio (the installer writes
-//! it last, after every file), and whether the installer's copy in %TEMP% is still running.
+//! leaves behind: this app's version, the uninstaller's (the installer writes it right after the
+//! last file it copies), and whether the installer's copy in %TEMP% is still running.
 //!
 //! Notes in `<cache>/updates`:
 //! - `attempt.json`: written right before the installer starts; still there on the next run
@@ -63,8 +63,8 @@ pub enum LastInstall {
     Done,
     /// The installer is at work right now.
     Running,
-    /// This is that version, but the installer never got to the end (Windows shut down on it):
-    /// a file may be missing its new version, or half of it.
+    /// Half of that version: the installer never got to the end (Windows shut down on it), or
+    /// it did but left this old Tutio.exe in place (it skips a file it can't replace).
     CutShort,
     Failed,
 }
@@ -103,32 +103,33 @@ pub fn at_launch(
     if now { Launch::Install } else { Launch::Open }
 }
 
-/// What became of `attempt`, for this app at version `current`. `listed`: the version Windows
-/// lists for Tutio (`None`: not installed by the installer, or unknown); `running`: that
-/// installer is at work.
+/// What became of `attempt`, for this app at version `current`. `uninstaller`: the version of
+/// the uninstaller beside it (`None`: not installed by the installer, or unknown); `running`:
+/// that installer is at work.
 pub fn last_install(
     attempt: &Attempt,
     current: &str,
-    listed: Option<&str>,
+    uninstaller: Option<&str>,
     running: bool,
     now: i64,
 ) -> LastInstall {
     let version = |v: &str| semver::Version::parse(v).ok();
-    let (done, finished) = match (version(&attempt.version), version(current)) {
+    let (replaced, copied) = match (version(&attempt.version), version(current)) {
+        // A newer one than tried was installed some other way.
+        (Some(tried), Some(current)) if current > tried => return LastInstall::Done,
         (Some(tried), Some(current)) => (
-            current >= tried,
-            // A newer one than tried was installed some other way.
-            current > tried || listed.and_then(version).is_none_or(|l| l >= tried),
+            current == tried,
+            uninstaller.and_then(version).map(|u| u >= tried),
         ),
         // A note nobody can read is no failure to report.
-        (None, _) => (true, true),
-        (Some(_), None) => (attempt.version == current, true),
+        (None, _) => return LastInstall::Done,
+        (Some(_), None) => (attempt.version == current, None),
     };
-    if done && finished {
+    if replaced && copied != Some(false) {
         LastInstall::Done
     } else if running && started_recently(attempt, now) {
         LastInstall::Running
-    } else if done {
+    } else if replaced || copied == Some(true) {
         LastInstall::CutShort
     } else {
         LastInstall::Failed
@@ -245,42 +246,34 @@ pub fn installer_running(temp: &Path, app: &str, version: &str) -> bool {
         })
 }
 
-/// The version Windows lists for the installed `product` (Settings › Apps).
-#[cfg(windows)]
-pub fn listed_version(product: &str) -> Option<String> {
-    let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{product}");
-    registry_text(&key, "DisplayVersion")
+/// The version of the uninstaller in `dir`, the folder Tutio is installed in. The installer
+/// writes it right after the last file it copies, so it tells whether they all got there. (The
+/// version Windows lists for Tutio is no such sign: an entry was found that still named the
+/// first version ever installed, several good updates later.)
+pub fn uninstaller_version(dir: &Path) -> Option<String> {
+    // Read as a plain file: Windows' own version calls keep it from being replaced meanwhile.
+    file_version(&std::fs::read(dir.join("uninstall.exe")).ok()?)
 }
 
-#[cfg(not(windows))]
-pub fn listed_version(_product: &str) -> Option<String> {
-    None
-}
-
-/// A text value of this user's registry. Only ever read.
-#[cfg(windows)]
-fn registry_text(key: &str, value: &str) -> Option<String> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-    use windows::core::HSTRING;
-    let mut buf = [0u16; 128];
-    let mut size = size_of_val(&buf) as u32;
-    // SAFETY: NUL-terminated names, and a buffer whose size in bytes is passed with it; the
-    // call ends the text with a NUL or fails.
-    unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from(key),
-            &HSTRING::from(value),
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-    }
-    .ok()
-    .ok()?;
-    let len = buf.iter().position(|&c| c == 0)?;
-    Some(String::from_utf16_lossy(&buf[..len]))
+/// The `FileVersion` text in a program's version resource: UTF-16, the name, its NUL, zeros up
+/// to a multiple of four bytes, the value, its NUL.
+fn file_version(exe: &[u8]) -> Option<String> {
+    let name: Vec<u8> = "FileVersion\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let at = exe.windows(name.len()).position(|w| w == name)? + name.len();
+    let value: Vec<u16> = exe[at..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&unit| u16::from_le_bytes(unit))
+        .skip_while(|&c| c == 0)
+        .take_while(|&c| c != 0)
+        // Longer than any version: this is something else.
+        .take(64)
+        .collect();
+    String::from_utf16(&value).ok().filter(|v| !v.is_empty())
 }
 
 /// Removes the installer copies tauri-plugin-updater leaves in `temp`
@@ -380,8 +373,14 @@ mod tests {
 
     #[test]
     fn an_installer_at_work_is_neither_done_nor_failed() {
-        let running = |at: i64, current: &str, listed: Option<&str>| {
-            last_install(&attempt("1.200.2026", 1, at), current, listed, true, NOW)
+        let running = |at: i64, current: &str, uninstaller: Option<&str>| {
+            last_install(
+                &attempt("1.200.2026", 1, at),
+                current,
+                uninstaller,
+                true,
+                NOW,
+            )
         };
         let old = Some("1.100.2026");
         assert_eq!(running(NOW - 30, "1.100.2026", old), LastInstall::Running);
@@ -403,11 +402,11 @@ mod tests {
     }
 
     /// Windows shut down on the installer: Tutio.exe is new, libmpv may be half written, and
-    /// the version Windows lists (written last) is still the old one.
+    /// the uninstaller (written after them) is still the old one.
     #[test]
     fn an_install_cut_short_is_noticed() {
         let tried = attempt("1.200.2026", 1, NOW - HOUR);
-        let last = |current, listed| last_install(&tried, current, listed, false, NOW);
+        let last = |current, uninstaller| last_install(&tried, current, uninstaller, false, NOW);
         let old = Some("1.100.2026");
         assert_eq!(last("1.200.2026", old), LastInstall::CutShort);
         assert_eq!(last("1.200.2026", Some("1.200.2026")), LastInstall::Done);
@@ -416,6 +415,17 @@ mod tests {
         assert_eq!(last("1.200.2026", Some("?")), LastInstall::Done);
         // A newer one than the one tried: it came some other way.
         assert_eq!(last("1.300.2026", old), LastInstall::Done);
+        // The other half: everything is new but this Tutio.exe, which the installer had to skip.
+        assert_eq!(
+            last("1.100.2026", Some("1.200.2026")),
+            LastInstall::CutShort
+        );
+        assert_eq!(
+            last("1.100.2026", old),
+            LastInstall::Failed,
+            "nothing changed"
+        );
+        assert_eq!(last("1.100.2026", None), LastInstall::Failed);
     }
 
     #[test]
@@ -547,14 +557,31 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
-    /// Read only: a value every Windows user has, one nobody has, and a program nobody has.
-    #[cfg(windows)]
+    /// The bytes around the version as the installer writes them, padding included.
     #[test]
-    fn windows_says_which_version_it_lists() {
-        assert_eq!(listed_version("Tutio that nobody installed"), None);
-        assert_eq!(registry_text("Environment", "tutio-no-such-value"), None);
-        let locale = registry_text(r"Control Panel\International", "LocaleName");
-        assert!(locale.is_some_and(|l| !l.is_empty()));
+    fn the_uninstaller_says_which_version_it_came_with() {
+        let utf16 =
+            |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let exe = |version: &str| {
+            let mut bytes = b"MZ, the program itself.".to_vec();
+            bytes.extend(utf16("6\u{b}\u{1}FileVersion\0\0"));
+            bytes.extend(utf16(version));
+            bytes.extend(utf16("\0\0p&\u{1}LegalCopyright\0"));
+            bytes
+        };
+        assert_eq!(
+            file_version(&exe("1.200.2026")).as_deref(),
+            Some("1.200.2026")
+        );
+        assert_eq!(file_version(b"no version here"), None);
+        assert_eq!(file_version(&utf16("FileVersion\0")), None, "cut off");
+
+        let dir = temp("uninstaller");
+        assert_eq!(uninstaller_version(&dir), None, "a build nobody installed");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("uninstall.exe"), exe("1.1035063.2026")).unwrap();
+        assert_eq!(uninstaller_version(&dir).as_deref(), Some("1.1035063.2026"));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
