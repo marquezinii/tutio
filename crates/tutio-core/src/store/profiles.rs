@@ -24,18 +24,17 @@ impl Store {
     }
 
     /// After a sync the profile in use (`active`) may be gone (merged into the account's copy,
-    /// or deleted on another device): the first profile takes its place and is saved as the
-    /// active one. `Some(id)` when that happened.
+    /// or deleted on another device): the one it was merged into (saved as active then), or the
+    /// first profile, takes its place and is saved as the active one. `Some(id)` when that
+    /// happened.
     pub fn replace_missing_profile(&self, active: i64) -> Result<Option<i64>> {
         let profiles = self.profiles()?;
-        if profiles.iter().any(|p| p.id == active) {
+        if profiles.is_empty() || profiles.iter().any(|p| p.id == active) {
             return Ok(None);
         }
-        let Some(first) = profiles.first() else {
-            return Ok(None);
-        };
-        self.set_setting(crate::keys::ACTIVE_PROFILE, &first.id.to_string())?;
-        Ok(Some(first.id))
+        let next = self.starting_profile()?;
+        self.set_setting(crate::keys::ACTIVE_PROFILE, &next.to_string())?;
+        Ok(Some(next))
     }
 
     pub fn profiles(&self) -> Result<Vec<Profile>> {

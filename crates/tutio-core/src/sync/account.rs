@@ -1,7 +1,7 @@
 //! Joining and leaving an account: uploading a device's whole state, adopting or merging
 //! profiles on first sign-in, and forgetting the account on sign-out.
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use super::ProfileRow;
 use crate::error::Result;
@@ -100,6 +100,26 @@ impl Store {
         Ok(())
     }
 
+    /// A profile of this device goes on as one of the account's: what is only here goes along
+    /// (its connections to Trakt and SIMKL, its taste), and so does whoever is using it. Where
+    /// `to` has its own already, that one stays.
+    fn continue_profile_as(&self, from: i64, to: i64) -> Result<()> {
+        for sql in [
+            "UPDATE OR IGNORE tracker_accounts SET profile_id = ?1 WHERE profile_id = ?2",
+            // Not the marks of a connection that didn't move: `to` has another person's.
+            "UPDATE OR IGNORE tracker_queue SET profile_id = ?1 WHERE profile_id = ?2
+               AND NOT EXISTS (SELECT 1 FROM tracker_accounts a
+                               WHERE a.profile_id = ?2 AND a.service = tracker_queue.service)",
+            "UPDATE OR IGNORE taste_marks SET profile_id = ?1 WHERE profile_id = ?2",
+        ] {
+            self.conn.execute(sql, params![to, from])?;
+        }
+        if self.starting_profile()? == from {
+            self.set_setting(keys::ACTIVE_PROFILE, &to.to_string())?;
+        }
+        Ok(())
+    }
+
     /// First sign-in on a device that already has history: a local profile named like one of
     /// the account's (both "Ana") becomes that profile, keeping the newest copy of each item.
     pub(super) fn merge_same_name_profiles(&self, remote: &[ProfileRow]) -> Result<()> {
@@ -151,32 +171,43 @@ impl Store {
                     params![tid, src],
                 )?;
             }
-            // What it said on the Discover page is only here: it goes along too.
-            self.conn.execute(
-                "UPDATE OR IGNORE taste_marks SET profile_id = ?1 WHERE profile_id = ?2",
-                params![tid, src],
-            )?;
             self.conn.execute(
                 "UPDATE OR IGNORE tombstones SET profile_id = ?1 WHERE profile_id = ?2",
                 params![tid, src],
             )?;
+            self.continue_profile_as(src, tid)?;
             // What didn't move, because the target already had it, goes with the local profile.
             self.erase_profile(src)?;
         }
         Ok(())
     }
 
-    /// Drop the empty default profile once the account's profiles have arrived.
+    /// Drop the empty default profile once the account's profiles and settings have arrived: it
+    /// goes on as the account's main profile.
     pub(super) fn drop_pristine_default(&self, default_uid: &str) -> Result<()> {
-        if self.profiles()?.len() < 2 {
-            return Ok(());
-        }
         // Once the account has it, it is one of the account's profiles: leave it.
-        self.conn.execute(
-            "DELETE FROM profiles WHERE uid = ?1 AND in_cloud = 0",
-            [default_uid],
-        )?;
-        Ok(())
+        let default = self
+            .conn
+            .query_row(
+                "SELECT id FROM profiles WHERE uid = ?1 AND in_cloud = 0",
+                [default_uid],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?;
+        let Some(default) = default else {
+            return Ok(());
+        };
+        let named = self.setting(keys::MAIN_PROFILE)?;
+        let all = self.profiles()?;
+        let theirs = || all.iter().filter(|p| p.id != default);
+        let Some(main) = theirs()
+            .find(|p| Some(&p.uid) == named.as_ref())
+            .or_else(|| theirs().next())
+        else {
+            return Ok(());
+        };
+        self.continue_profile_as(default, main.id)?;
+        self.erase_profile(default)
     }
 }
 
@@ -295,6 +326,86 @@ mod tests {
         device.mark_pushed(&out).unwrap();
         assert!(device.outbox().unwrap().profiles.is_empty());
         assert_eq!(device.profiles().unwrap().len(), 10);
+    }
+
+    /// The account's profiles, "Ana" and "Leo", with Leo the main one.
+    fn ana_and_leo() -> crate::sync::Outbox {
+        let account = Store::open_in_memory().unwrap();
+        account
+            .update_profile(SEEDED_PROFILE, "Ana", "#8CA0C8", None)
+            .unwrap();
+        let leo = account.create_profile("Leo", "#8CA0C8", None).unwrap();
+        account.set_setting(keys::MAIN_PROFILE, &leo.uid).unwrap();
+        account.outbox().unwrap()
+    }
+
+    /// What a device can hold and never syncs: a connection with a mark still to send, and what
+    /// was said on the Discover page.
+    fn connect_and_like(s: &Store, profile: i64, user: &str) {
+        s.connect_tracker(profile, "trakt", user, None, None, Some(user))
+            .unwrap();
+        s.queue_tracker_mark(profile, "trakt", &format!("tt-{user}"), "movie", 5)
+            .unwrap();
+        let mark = crate::store::TasteMark {
+            meta_id: "tt7".into(),
+            meta_type: "movie".into(),
+            name: "Seven".into(),
+            poster: None,
+            opinion: crate::taste::Opinion::Like,
+            marked_at: 5,
+        };
+        s.set_taste_mark(profile, &mark).unwrap();
+    }
+
+    fn profile_named(s: &Store, name: &str) -> i64 {
+        let all = s.profiles().unwrap();
+        all.iter().find(|p| p.name == name).unwrap().id
+    }
+
+    #[test]
+    fn a_fresh_device_hands_its_taste_and_connections_to_the_main_profile() {
+        let s = Store::open_in_memory().unwrap();
+        connect_and_like(&s, SEEDED_PROFILE, "me");
+        s.apply_pull("u", &ana_and_leo(), &Default::default(), true)
+            .unwrap();
+        assert_eq!(s.profiles().unwrap().len(), 2, "the default one is gone");
+        let leo = profile_named(&s, "Leo");
+        let accounts = s.tracker_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].0, leo);
+        assert_eq!(s.queued_tracker_marks(leo, "trakt").unwrap(), 1);
+        assert_eq!(s.taste_marks(leo).unwrap().len(), 1);
+        // Whoever used the default profile goes on as the main one.
+        assert_eq!(
+            s.replace_missing_profile(SEEDED_PROFILE).unwrap(),
+            Some(leo)
+        );
+    }
+
+    #[test]
+    fn a_merged_profile_keeps_its_connection_and_stays_the_one_in_use() {
+        let s = Store::open_in_memory().unwrap();
+        let mine = s.create_profile("ana", "#fff", None).unwrap().id;
+        s.set_setting(keys::ACTIVE_PROFILE, &mine.to_string())
+            .unwrap();
+        connect_and_like(&s, mine, "me");
+        // A second one of the same name, with another Trakt account: one of them stays, and
+        // nothing of the other's is sent to it.
+        let twin = s.create_profile("ANA", "#fff", None).unwrap().id;
+        connect_and_like(&s, twin, "twin");
+        s.apply_pull("u", &ana_and_leo(), &Default::default(), true)
+            .unwrap();
+        let ana = profile_named(&s, "Ana");
+        assert!(ana != mine && ana != twin);
+        let accounts = s.tracker_accounts().unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].0, ana);
+        assert_eq!(accounts[0].1.username.as_deref(), Some("me"));
+        let queued = s.due_tracker_marks(ana, "trakt", 10).unwrap();
+        let ids: Vec<&str> = queued.iter().map(|m| m.item_id.as_str()).collect();
+        assert_eq!(ids, ["tt-me"]);
+        assert_eq!(s.taste_marks(ana).unwrap().len(), 1);
+        assert_eq!(s.replace_missing_profile(mine).unwrap(), Some(ana));
     }
 
     #[test]

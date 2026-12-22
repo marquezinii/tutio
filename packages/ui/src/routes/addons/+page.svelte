@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorText, t } from "#lib/i18n/index.svelte.ts";
-  import { api } from "#lib/api.ts";
+  import { api, listen } from "#lib/api.ts";
   import { CINEMETA } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
   import { typeLabel } from "#lib/playback.svelte.ts";
@@ -23,9 +23,16 @@
       .addons()
       .then((a) => ((addons = a), (loaded = true)))
       .catch((e) => (error = String(e)));
+  const loadAccess = () => api.addonsAccess().then((a) => (access = a)).catch(() => {});
   $effect(() => {
     load();
-    api.addonsAccess().then((a) => (access = a)).catch(() => {});
+    loadAccess();
+    // Add-ons installed on another device, and the lock switched on the account's page.
+    const off = listen("sync-changed", () => {
+      load();
+      loadAccess();
+    });
+    return () => void off.then((f) => f());
   });
 
   async function attempt(work: () => Promise<unknown>) {

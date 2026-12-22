@@ -15,7 +15,7 @@
   import WebNotice from "#lib/components/WebNotice.svelte";
   import { CONTACT } from "#lib/feedback.ts";
   import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "#lib/i18n/index.svelte.ts";
-  import { gateNeeded, loadProfiles, session } from "#lib/session.svelte.ts";
+  import { gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
   import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
   import { loadSourcePrefs } from "#lib/playback.svelte.ts";
   import { noticeDue, syncNotice, watchUpdates } from "#lib/updater.svelte.ts";
@@ -253,9 +253,10 @@
   {:else if showGate}
     <ProfileGate />
   {:else}
-    <!-- Keyed by profile so every page reloads its data after a switch. -->
+    <!-- Keyed by who is watching so every page reloads its data after a switch, and when a sync
+         makes the profile in use a kids one (or no longer). -->
     {@const notice = phone && page.url.pathname === "/" && noticeDue()}
-    {#key session.active}
+    {#key viewer()}
       <!-- Room below the last row for the update notice, which floats over the page. -->
       <main class:with-notice={notice}>
         {@render children()}

@@ -367,7 +367,8 @@ export interface ImportPreview {
 }
 
 export interface ImportReport {
-  profiles: { name: string; library: number; progress: number; watched: number }[];
+  /** `lists`: titles put in lists; `listsLeftOut`: lists there was no room for, or not whole. */
+  profiles: { name: string; library: number; progress: number; watched: number; lists: number; listsLeftOut: number }[];
   addonsAdded: number;
   addonsFailed: string[];
 }

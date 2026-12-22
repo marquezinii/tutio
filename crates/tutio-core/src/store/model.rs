@@ -194,6 +194,8 @@ pub struct MergeCounts {
     pub watched: usize,
     /// Titles put in lists.
     pub lists: usize,
+    /// Lists there was no room for, or not for all their titles (R-LIB-8).
+    pub lists_left_out: usize,
 }
 
 #[cfg(test)]

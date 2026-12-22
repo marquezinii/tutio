@@ -987,6 +987,27 @@ test("a device signs in with an emailed code and shows how to add another", asyn
   await expect(page.getByRole("checkbox", { name: /change add-ons/ })).toHaveCount(0);
 });
 
+test("Settings follows the account: the family lock, and signing in and out", async ({ page }) => {
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const manage = page.locator("#perfis").getByRole("button", { name: "Manage on tutio.online" });
+  await page.locator("#sync").getByLabel("Email").fill("family@example.com");
+  await page.locator("#sync-pass").fill("a good password");
+  await expect(manage).toHaveCount(0);
+  await page.locator("#sync").getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(manage).toBeVisible();
+  const open = page.getByText("Anyone can change add-ons. The lock is switched on your account's page.");
+  await expect(open).toBeVisible();
+  // Switched on the account's page, and it just synced.
+  await page.evaluate(() => dispatchEvent(new CustomEvent("mock:family-lock", { detail: true })));
+  await expect(open).toHaveCount(0);
+  await expect(page.locator("#perfis .lockinfo")).toBeVisible();
+  await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
+  await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
+  await expect(manage).toHaveCount(0);
+});
+
 // The page hides what sticks out sideways, so nothing scrolls and a button can be cut off unseen.
 for (const locale of ["en-US", "pt-BR", "es-ES", "fr-FR", "de-DE"]) {
   test.describe(`on a small phone held upright, ${locale}`, () => {

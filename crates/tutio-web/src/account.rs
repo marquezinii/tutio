@@ -95,8 +95,9 @@ impl Web {
             Ok(cycle) => {
                 let _ = self.reload_addons();
                 let switched = {
+                    let store = self.store.lock().unwrap();
                     let mut active = self.profile.lock().unwrap();
-                    match self.store.lock().unwrap().replace_missing_profile(*active) {
+                    match store.replace_missing_profile(*active) {
                         Ok(Some(first)) => {
                             *active = first;
                             true

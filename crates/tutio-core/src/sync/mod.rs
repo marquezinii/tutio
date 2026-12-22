@@ -163,9 +163,7 @@ impl Store {
             None
         };
         pulled += self.apply_profiles(&rows.profiles)?;
-        if let Some(uid) = pristine_uid {
-            self.drop_pristine_default(&uid)?;
-        } else if first_sync {
+        if first_sync && pristine_uid.is_none() {
             self.merge_same_name_profiles(&rows.profiles)?;
         }
         // As the account holds them: a row under another spelling is retired once its add-on
@@ -178,6 +176,10 @@ impl Store {
         pulled += self.apply_settings(&rows.settings)?;
         pulled += self.apply_lists(&rows.lists)?;
         pulled += self.apply_list_items(&rows.list_items)?;
+        // Which profile is the main one is in the settings.
+        if let Some(uid) = pristine_uid {
+            self.drop_pristine_default(&uid)?;
+        }
         self.settle_main_profile()?;
         for (table, c) in TABLES.iter().zip(cursors) {
             if let Some(c) = c {

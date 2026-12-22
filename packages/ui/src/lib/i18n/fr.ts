@@ -234,6 +234,8 @@ export default {
   "settings.backupSaved": "Sauvegarde enregistrée dans {path}",
   "settings.backupFailed": "Impossible d'enregistrer la sauvegarde : {error}",
   "settings.backupRestored": "Sauvegarde restaurée : {profiles}, {addons}",
+  "settings.listsLeftOut.one": "{n} liste n'a pas pu être reprise en entier : le profil n'a plus de place pour d'autres listes ou titres.",
+  "settings.listsLeftOut.other": "{n} listes n'ont pas pu être reprises en entier : le profil n'a plus de place pour d'autres listes ou titres.",
   "count.profiles.one": "{n} profil",
   "count.profiles.other": "{n} profils",
   "count.addons.one": "{n} extension",

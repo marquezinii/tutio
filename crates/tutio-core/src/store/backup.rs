@@ -79,7 +79,10 @@ impl Store {
                 Some(l) => l.uid,
                 None => match self.create_list(profile, &name) {
                     Ok(l) => l.uid,
-                    Err(crate::error::Error::Invalid(_)) => continue,
+                    Err(crate::error::Error::Invalid(_)) => {
+                        counts.lists_left_out += 1;
+                        continue;
+                    }
                     Err(e) => return Err(e),
                 },
             };
@@ -91,7 +94,10 @@ impl Store {
                 match self.add_to_list(profile, &uid, &item) {
                     Ok(()) => counts.lists += 1,
                     // Full: the rest of the file's titles wait for room.
-                    Err(crate::error::Error::Invalid(_)) => break,
+                    Err(crate::error::Error::Invalid(_)) => {
+                        counts.lists_left_out += 1;
+                        break;
+                    }
                     Err(e) => return Err(e),
                 }
             }
@@ -326,8 +332,26 @@ mod tests {
         assert_eq!(got.unwrap().avatar.as_deref(), Some("a03"));
     }
 
-    /// A backup carries no PIN (R-SET-3): PINs belong to the account and its web page, and a
-    /// file people pass around would hand anyone the hash, which gives the PIN away in seconds.
+    /// Lists there is no room for (R-LIB-8) are told, not dropped in silence.
+    #[test]
+    fn lists_that_do_not_fit_are_counted() {
+        use crate::store::MAX_LISTS;
+        let s = Store::open_in_memory().unwrap();
+        for i in 0..MAX_LISTS {
+            s.create_list(P, &format!("L{i}")).unwrap();
+        }
+        let list = |name: &str| ListData {
+            name: name.into(),
+            items: vec![],
+        };
+        let data = ProfileData {
+            lists: vec![list("L3"), list("One more"), list("And another")],
+            ..Default::default()
+        };
+        let counts = s.merge_profile_data(P, &data).unwrap();
+        assert_eq!((counts.lists, counts.lists_left_out), (0, 2));
+    }
+
     #[test]
     fn lists_travel_in_a_backup_and_merge_by_name() {
         let s = Store::open_in_memory().unwrap();
@@ -358,6 +382,8 @@ mod tests {
         assert!(old.lists.is_empty());
     }
 
+    /// A backup carries no PIN (R-SET-3): PINs belong to the account and its web page, and a
+    /// file people pass around would hand anyone the hash, which gives the PIN away in seconds.
     #[test]
     fn a_backup_carries_no_pin_nor_kids_mark() {
         let s = Store::open_in_memory().unwrap();
