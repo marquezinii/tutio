@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { layout } from "./layout.svelte";
 import { settledStore } from "./prefs";
 
 export type PosterSize = "small" | "medium" | "large";
@@ -53,10 +54,14 @@ const POSTER_W_PHONE: Record<PosterSize, string> = {
 function apply() {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  const sizes = root.classList.contains("mobile") ? POSTER_W_PHONE : POSTER_W;
+  const sizes = layout.mobile ? POSTER_W_PHONE : POSTER_W;
   root.style.setProperty("--poster-w", sizes[ui.posterSize] ?? sizes.medium);
   root.classList.toggle("reduce-motion", ui.reduceMotion);
 }
+
+// A browser's window made narrow or wide changes the arrangement on the spot, and the posters'
+// size with it (layout.svelte.ts, imported above, hears the window first).
+if (typeof window !== "undefined") addEventListener("resize", apply);
 
 // Nothing is saved before the saved copy was read: one change would reset all the others.
 const store = settledStore<Partial<UiPrefs>>(
