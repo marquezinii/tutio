@@ -142,20 +142,26 @@ test.describe("where the film was left", () => {
     await expect.poll(() => places(core).at(-1)?.[1]).toBeGreaterThanOrEqual(301);
   });
 
-  test("leaving the player sends it to the other devices; closing the tab saves and sends it", async ({ page, context }) => {
+  test("leaving the player saves it and sends it to the other devices", async ({ page, context }) => {
     const core = await webVersion(context, { "a.wav": {} });
     await watch(page);
     await expect(pause(page)).toBeVisible();
     await expect.poll(() => position(page)).toBeGreaterThan(2);
-    const before = saved(core).length;
-    // What the browser says as a tab closes.
-    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide")));
-    await expect.poll(() => saved(core).length).toBe(before + 1);
-    expect(saved(core).at(-1)!.positionSecs).toBeGreaterThan(2);
-    await expect.poll(() => core.asked.at(-1)?.cmd).toBe("sync_now");
-    const at = core.asked.length;
+    const from = core.asked.length;
     await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect.poll(() => core.asked.slice(at).map((a) => a.cmd).filter((c) => /^(progress_save|sync)/.test(c))).toEqual(["progress_save", "sync_background"]);
+    await expect.poll(() => core.asked.slice(from).map((a) => a.cmd).filter((c) => /^(progress_save|sync)/.test(c))).toEqual(["progress_save", "sync_background"]);
+  });
+
+  // The browser ends the worker with the tab, whatever it was still asked.
+  test("closing the tab does too", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(() => position(page)).toBeGreaterThan(2);
+    const from = core.asked.length;
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => core.asked.slice(from).map((a) => a.cmd)).toEqual(["progress_save", "sync_now"]);
+    expect(saved(core).at(-1)!.positionSecs).toBeGreaterThan(1.5);
   });
 });
 

@@ -1155,7 +1155,7 @@
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
     const unclose = win && !isAndroid ? win.onCloseRequested(async () => saveProgress(true, "stopped")) : Promise.resolve(() => {});
     // A browser's tab waits for nobody: the place is saved as it goes out of sight (a phone may
-    // end it there), and as it closes, when the worker still gets to it, sent too.
+    // end it there), and as it closes, sent too, if there is still time.
     const hiding = () => {
       if (document.hidden) saveProgress(true);
     };
@@ -1163,9 +1163,16 @@
       saveProgress(true, "stopped");
       api.syncNow().catch(() => {});
     };
+    // The worker goes with the tab: without this moment (60 ms were enough) it never got to the
+    // save. A listener of its own, because what `closing` asked for leaves once that one is over.
+    const lastMoment = () => {
+      const until = performance.now() + 100;
+      while (performance.now() < until);
+    };
     if (inWeb) {
       document.addEventListener("visibilitychange", hiding);
       addEventListener("pagehide", closing);
+      addEventListener("pagehide", lastMoment);
     }
     // Android's Back button, like Esc: an open menu goes first (a step at a time), the "up next" card goes away
     // (the film stays), and only then is the player left. While this listens, the app no
@@ -1246,6 +1253,7 @@
       exiting = true;
       document.removeEventListener("visibilitychange", hiding);
       removeEventListener("pagehide", closing);
+      removeEventListener("pagehide", lastMoment);
       tellDiscord(true);
       clearTimeout(watchdog);
       hideVideo();
