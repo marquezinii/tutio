@@ -9,6 +9,9 @@
 
 ## Pending
 
+- **One Supabase migration waits for the maintainer's OK**: `20261222000000` (a deleted profile
+  keeps its PIN and kids mark, so one brought back by another device comes back locked). `pnpm
+  supabase db push`, before or after the release: every version works with and without it.
 - **The site's privacy text goes out together with the next release from `dev`** (2026-12-21
   round: cast, search order, Discover). It is written in `site/build.mjs`, not deployed: with
   this round the app asks TMDB for more than a title's code (liked titles, genres and people for

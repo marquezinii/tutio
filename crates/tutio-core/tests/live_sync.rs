@@ -1229,6 +1229,31 @@ async fn a_pin_and_kids_mark_set_on_the_web_page_reach_devices_and_survive_their
                 .any(|p| p.uid == kid.uid && p.locked && p.kids)
         );
 
+        // Deleted on one device, then brought back by another that hadn't heard of it: its PIN
+        // and kids mark come back with it.
+        let old_shape = |deleted: bool, later: i64| {
+            serde_json::json!([{
+                "uid": kid.uid, "name": "Old app", "color": "#8CA0C8", "avatar": null,
+                "position": 1, "updated_at": row["updated_at"].as_i64().unwrap() + later,
+                "deleted": deleted,
+            }])
+        };
+        for (deleted, later) in [(true, 5), (false, 10)] {
+            let res = http
+                .post(format!("{}/rest/v1/profiles", cloud.url))
+                .header("apikey", &cloud.anon_key)
+                .bearer_auth(&session.access_token)
+                .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                .json(&old_shape(deleted, later))
+                .send()
+                .await
+                .expect("push");
+            assert!(res.status().is_success());
+        }
+        let back = server_profile(&http, &cloud, &session, &kid.uid).await;
+        assert_eq!(back["pin"], VECTOR, "still locked");
+        assert_eq!(back["kids"], true, "still a kids profile");
+
         // Removed on the web page: unlocked everywhere.
         web_page_sets(
             &http,

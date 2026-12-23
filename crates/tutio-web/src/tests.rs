@@ -367,6 +367,70 @@ async fn signing_out_empties_the_browser() {
     );
 }
 
+/// An answer that was on its way when the person signed out belongs to the account that left:
+/// its add-ons' addresses (some with personal keys) don't land in the database that comes after.
+#[tokio::test]
+async fn an_answer_that_comes_after_signing_out_is_not_kept() {
+    let sync = sync_server().await;
+    let addons = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/manifest.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "org.example", "name": "Example", "version": "1.0.0",
+            "resources": ["catalog", "meta"], "types": ["movie"],
+            "catalogs": [{"type": "movie", "id": "top", "name": "Top"}]
+        })))
+        .mount(&addons)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/(catalog|meta)/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_millis(400))
+                .set_body_json(json!({
+                    "metas": [{"id": "tt9", "type": "movie", "name": "Nine"}],
+                    "meta": {"id": "tt9", "type": "movie", "name": "Nine"}
+                })),
+        )
+        .mount(&addons)
+        .await;
+    let (web, page) = signed_in_with_a_title(&sync).await;
+    let url = format!("{}/manifest.json", addons.uri());
+    call(&web, "addon_install", json!({"url": url}))
+        .await
+        .unwrap();
+    let catalog =
+        json!({"transportUrl": url, "kind": "movie", "id": "top", "skip": null, "genre": null});
+    // An old copy, shown at once and asked for again behind it.
+    let old = web.enabled_addons();
+    web.store.lock().unwrap().cache_put("old", "1").unwrap();
+    let client = web.client.clone();
+    let again = async move {
+        let page = client.catalog(&old[0], "movie", "top", &[]).await;
+        page.map(|p| p.len()).map_err(|e| e.to_string())
+    };
+    let shown = web
+        .cached("old".into(), -1, std::time::Duration::ZERO, again)
+        .await;
+    assert_eq!(shown, Ok(1));
+    let behind: Vec<_> = page.tasks.borrow_mut().drain(..).collect();
+    assert_eq!(behind.len(), 1);
+    let leave = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let args = json!({"defaultName": "Eu", "force": true});
+        call(&web, "sync_sign_out", args).await.unwrap();
+    };
+    let (catalog, meta, ..) = tokio::join!(
+        call(&web, "catalog_page", catalog),
+        // Reads the library's title pages, and keeps what they say by itself.
+        call(&web, "for_you", json!({"refresh": true})),
+        futures::future::join_all(behind),
+        leave
+    );
+    assert!(catalog.is_ok() && meta.is_ok());
+    assert_eq!(web.store.lock().unwrap().cache_clear().unwrap(), 0);
+}
+
 /// Signed in to `server` with one title in the library.
 async fn signed_in_with_a_title(server: &MockServer) -> (Rc<Web>, Page) {
     let (web, page) = web_with(Config {

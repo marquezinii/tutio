@@ -12,21 +12,22 @@ use super::{
 use crate::error::Result;
 use crate::store::{MAX_PROFILES, Store};
 
-/// Cut `s` to at most `max` characters (the server counts characters, not bytes).
+/// Cut `s` to at most `max` characters (the server counts characters, not bytes), without the
+/// NULs Postgres takes in no text.
 fn clip(s: &mut String, max: usize) {
+    s.retain(|c| c != '\0');
     if let Some((i, _)) = s.char_indices().nth(max) {
         s.truncate(i);
     }
 }
 
 fn fits(s: &str, max: usize) -> bool {
-    s.chars().count() <= max
+    s.chars().count() <= max && !s.contains('\0')
 }
 
-/// Keep every row within the server's column limits (supabase/migrations). One row the
-/// server rejects fails its whole batch, so the table would never sync again. Texts are
-/// shortened, links too long to be useful are dropped, and rows whose key itself is too long
-/// stay on this device only.
+/// Keep every row within the server's column limits (supabase/migrations): one it refuses stays
+/// here, and costs its batch a few more requests at every sync. Texts are shortened, links too
+/// long to be useful are dropped, and rows whose key itself doesn't fit stay on this device only.
 fn fit_for_cloud(out: &mut Outbox) {
     let link = |l: &mut Option<String>| {
         if l.as_deref().is_some_and(|v| !fits(v, 1000)) {
@@ -567,6 +568,26 @@ mod tests {
     use crate::store::SEEDED_PROFILE;
     use crate::sync::now;
     use crate::sync::tests::progress;
+
+    /// Postgres has no NUL in a text: one in a name kept the row (and its batch) here for good.
+    #[test]
+    fn a_nul_never_goes_up() {
+        let s = Store::open_in_memory().unwrap();
+        s.add_to_library(1, "tt1", "movie", "A\0lien", Some("https://x/\0.jpg"))
+            .unwrap();
+        // In a key, cutting it out would name another title: that one stays here.
+        s.add_to_library(1, "tt\0two", "movie", "Two", None)
+            .unwrap();
+        let out = s.outbox().unwrap();
+        assert_eq!(out.library.len(), 1);
+        assert_eq!(out.library[0].name, "Alien");
+        assert_eq!(out.library[0].poster, None);
+        assert!(
+            !serde_json::to_string(&out.library)
+                .unwrap()
+                .contains("\\u0000")
+        );
+    }
 
     #[test]
     fn outbox_holds_changes_until_pushed_and_never_streams() {

@@ -102,7 +102,7 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 3.6 | ✔ `62bd16f` | Fechar a aba perde os últimos segundos e não sincroniza onde parou | `lib/webPlayer.ts:559`, `routes/+layout.svelte:173` | média | revisor | sincronizar em `webStop`; salvar e sincronizar em `pagehide` |
 | 3.7 | ✔ `62bd16f` | Clique ou espaço durante "A seguir" recomeça o episódio terminado do zero | `player/+page.svelte:132`, `webPlayer.ts:491` | média | reproduzido pelo revisor | pausar/tocar não faz nada com `v.ended` |
 | 3.8 | ✔ `f5f536c` | Um clique durante "Carregando" faz esperar 20 s e culpar a fonte | `player/+page.svelte:139,310` | média | reproduzido pelo revisor | ignorar pausar/tocar antes da primeira imagem |
-| 3.9 | ⬜ | Arquivo de versão antiga que falta é respondido como HTML e guardado por um ano | `site/app/build.mjs:111`, `site/app/wrangler.jsonc` | média | reproduzido (dois revisores); estrago duradouro a confirmar | 404 sem cache para o que falta em `/_app/` |
+| 3.9 | ✔ `ff83050` | Arquivo de versão antiga que falta é respondido como HTML e guardado por um ano | `site/app/build.mjs:111`, `site/app/wrangler.jsonc` | média | reproduzido (dois revisores); estrago duradouro a confirmar | 404 sem cache para o que falta em `/_app/` |
 | 3.10 | ✔ `62bd16f` | Atraso de legenda não vale para a legenda escolhida depois | `webPlayer.ts:473,531` | baixa | revisor | lembrar o atraso e aplicar quando a faixa carrega ou liga |
 | 3.11 | ✔ `62bd16f` | Voltar depois do fim deixa o filme parado com o botão dizendo que toca | `webPlayer.ts:240,261` | baixa | reproduzido pelo revisor | nesse salto, voltar a tocar ou avisar `pause: true` |
 | 3.12 | ✔ `62bd16f` | HLS sem `.m3u8` no endereço falha fora do Safari | `webPlayer.ts:344`, `autopick/browser.rs:72` | baixa | revisor | o core diz que é HLS, ou nova tentativa com hls.js depois de erro de formato |
@@ -132,7 +132,7 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 4.11 | ✔ `ffb0174` | Importação que termina depois de desconectar ou sair ainda grava | `trackers/mod.rs:1014` | novo | revisor | reler a conexão sob o mesmo bloqueio e parar se mudou |
 | 4.12 | ✔ `ffb0174` | O que foi desmarcado volta como visto depois de 180 dias | `store/trackers.rs:328`, `sync/mod.rs:466` | novo | revisor | guardar as marcas de exclusão de "visto" enquanto houver serviço conectado |
 | 4.13 | ✔ `ffb0174` | "Visto" que falhou espera até 6 h em vez de 1 min | `shell/lib.rs:436`, `trackers/mod.rs:1062` | novo | revisor | conferir a fila vencida no laço de um minuto |
-| 4.14 | ⬜ | "Assistindo" não volta se o Discord reinicia no meio do filme | `discord.rs:174` | novo | revisor | reenviar o mesmo aviso de tempos em tempos |
+| 4.14 | ✔ `66d6461` | "Assistindo" não volta se o Discord reinicia no meio do filme | `discord.rs:174` | novo | revisor | reenviar o mesmo aviso de tempos em tempos |
 | 4.15 | ✔ `f5f536c` | O botão de pular abertura cobre parte do menu de velocidade | `player/+page.svelte:1484` | novo | reproduzido pelo revisor | esconder também com o menu de velocidade aberto |
 | 4.16 | ✔ `f5f536c` | "S0 E5" no player em séries sem temporada | `player/+page.svelte:227,1330` | antigo | revisor | "Episódio N" quando a série não tem temporadas |
 | 4.17 | ✔ `0c422a0` | "Pular abertura" engole a cena inicial quando há capítulos "Intro" e "OP" | `core/src/skip.rs` `from_chapters` | novo | revisor | juntar vizinhos só nos créditos; ignorar "Intro" ao lado de um nome de abertura |
@@ -153,12 +153,14 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 4.32 | ✔ `132ea70` | Esc não fecha "Listas" logo ao abrir | `ListPicker.svelte:117` | novo | reproduzido pelo revisor | `onkeydown` no `.picker` |
 | 4.33 | ✔ `412e6f2` | Marcas de "novo episódio" podem faltar ou trocar ao mudar de perfil | `newEpisodes.svelte.ts:26`, `calendar/+page.svelte:18` | novo | a confirmar | promessa por perfil; a página guarda o perfil de quem pediu |
 | 4.34 | ✔ `2f62a6e` | Página de pessoa pode quebrar com créditos repetidos | `person/+page.svelte:109`, `tmdb_service.rs:427` | novo | a confirmar | tirar repetidos por tipo e código depois do IMDb |
-| 4.35 | ⬜ | Quem usa em espanhol, francês ou alemão cai na conta em português | `site/worker.js`, `AccountManageNote.svelte:8`, `Welcome.svelte:27` | novo | conferido | os apps abrem `/conta` ou `/en/account`; inglês quando o navegador só fala outra língua |
-| 4.36 | ⬜ | "A lista foi atualizada" sem atualizar, na página da conta | `site/app/src/ui.mjs` `busy()` | novo | revisor | em `profile_gone`, recarregar o painel com a mensagem |
+| 4.35 | ✔ `ff83050` | Quem usa em espanhol, francês ou alemão cai na conta em português | `site/worker.js`, `AccountManageNote.svelte:8`, `Welcome.svelte:27` | novo | conferido | os apps abrem `/conta` ou `/en/account`; inglês quando o navegador só fala outra língua |
+| 4.36 | ✔ `ff83050` | "A lista foi atualizada" sem atualizar, na página da conta | `site/app/src/ui.mjs` `busy()` | novo | revisor | em `profile_gone`, recarregar o painel com a mensagem |
 | 4.37 | ⬜ | A política promete avisar antes de mudança importante e nada avisa | `site/build.mjs` | novo | revisor | decisão do Felipe: aviso único no app, ou mudar a promessa |
-| 4.38 | ⬜ | A política omite o código de login por e-mail e o que os addons recebem do histórico; o prazo de dois dias dos IPs depende de um novo cadastro | `site/build.mjs:418,498`, R-DESC-10 | novo / antigo | revisor | completar os textos e a regra; suavizar o prazo ou agendar a limpeza |
+| 4.38 | ✔ `ff83050` | A política omite o código de login por e-mail e o que os addons recebem do histórico; o prazo de dois dias dos IPs depende de um novo cadastro | `site/build.mjs:418,498`, R-DESC-10 | novo / antigo | revisor | completar os textos e a regra; suavizar o prazo ou agendar a limpeza |
 | 4.39 | ⬜ | Botão Sponsor aponta para conta sem página de patrocínio; `ko-fi.com/tutio` a confirmar | `.github/FUNDING.yml` | novo | conferido (Sponsors) | tirar a linha `github:` até a página existir; Felipe confirma o Ko-fi |
 | 4.40 | ⬜ | Os dados de teste da interface escondem falhas: entrar na conta não traz perfis nem avisa, importar backup só falha, trocar e apagar perfil não seguem as regras | `lib/mock.ts` | novo | revisor | aproximar do Rust o que cada correção tocar |
+| 4.41 | ✔ `0393993` | O próximo episódio (ou outro título) pode abrir parado no primeiro quadro: no fim do arquivo o mpv se pausa, e se pausava de novo entre o "tocar" e o "abrir" do Tutio | `tutio-player/src/lib.rs` `load`, `play.rs:196` | antigo | reproduzido | tocar depois de abrir **Achado** porque um teste de som travava com o computador ocupado |
+| 4.42 | ⬜ | Primeira entrada na conta num aparelho novo: o perfil em uso virava o primeiro da lista em vez do principal, conforme a ordem dos códigos dos perfis | `sync/mod.rs` `apply_pull` | novo | reproduzido | guardar quem usa o aparelho antes de os perfis da conta chegarem |
 
 ## 5. O que está são
 
@@ -179,4 +181,5 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 4. Versão web e página da conta, do artefato do CI, já com 1.4, 2.2 e a seção 3 corrigidos. O texto de
    1.4 vai junto ou depois da versão, não antes: ele manda escolher "manter tudo neste aparelho", que só
    a versão nova oferece.
-5. Supabase: nada pendente.
+5. Supabase: a migração `20261222000000` (perfil excluído mantém PIN e marca infantil, 4.1), com `pnpm
+   supabase db push`. Pode ir antes ou depois da versão: todas funcionam com e sem ela.

@@ -336,7 +336,11 @@ mod tests {
             .unwrap();
         let leo = account.create_profile("Leo", "#8CA0C8", None).unwrap();
         account.set_setting(keys::MAIN_PROFILE, &leo.uid).unwrap();
-        account.outbox().unwrap()
+        let mut rows = account.outbox().unwrap();
+        // First of the list on every device, also ahead of the profile it started with.
+        let ana = rows.profiles.iter_mut().find(|p| p.name == "Ana").unwrap();
+        ana.uid = "0".into();
+        rows
     }
 
     /// What a device can hold and never syncs: a connection with a mark still to send, and what

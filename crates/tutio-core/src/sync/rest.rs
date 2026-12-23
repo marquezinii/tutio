@@ -1,5 +1,7 @@
 //! The synced tables over PostgREST: keyset-paged pulls since a cursor and batched upserts.
 
+use std::ops::Range;
+
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -92,46 +94,122 @@ impl Cloud {
         Ok((all, last))
     }
 
+    /// Sends `rows` in batches. A batch refused because of what is in it is sent again in halves,
+    /// until the rows at fault are alone: one bad row holds back itself, not its table.
     pub(super) async fn push<T: Serialize>(
         &self,
         http: &reqwest::Client,
         s: &Session,
         table: &str,
         rows: &[T],
-    ) -> Result<()> {
-        if rows.is_empty() {
-            return Ok(());
-        }
-        let url = self.endpoint(&format!("rest/v1/{table}"));
-        for chunk in rows.chunks(PUSH_BATCH) {
-            let res = http
-                .post(&url)
-                .header("apikey", &self.anon_key)
-                .header("Prefer", "resolution=merge-duplicates,return=minimal")
-                .bearer_auth(&s.access_token)
-                .json(chunk)
-                .limited()
-                .send()
-                .await
-                .map_err(|e| Error::http(url.clone(), e))?;
-            if !res.status().is_success() {
-                let code = res.status().as_u16();
-                let body = res.text().await.unwrap_or_default();
-                tracing::warn!(table, code, %body, "sync push failed");
-                // The account's row cap (supabase/migrations): a code the app can explain.
-                if body.contains("row limit reached") {
-                    return Err(Error::Invalid("sync_full".into()));
+    ) -> Pushed {
+        let mut out = Pushed {
+            taken: vec![false; rows.len()],
+            error: None,
+            stopped: false,
+        };
+        let mut splits = MAX_SPLITS;
+        // The next one last.
+        let mut waiting: Vec<Range<usize>> = (0..rows.len())
+            .step_by(PUSH_BATCH)
+            .map(|at| at..rows.len().min(at + PUSH_BATCH))
+            .rev()
+            .collect();
+        while let Some(batch) = waiting.pop() {
+            match self.push_batch(http, s, table, &rows[batch.clone()]).await {
+                Ok(()) => out.taken[batch].fill(true),
+                Err(Refusal::Row(e)) => {
+                    out.error.get_or_insert(e);
+                    if batch.len() > 1 && splits > 0 {
+                        splits -= 1;
+                        let middle = batch.start + batch.len() / 2;
+                        waiting.push(middle..batch.end);
+                        waiting.push(batch.start..middle);
+                    }
                 }
-                // The whole server near its storage quota (20261219020000): new rows wait,
-                // deletions still go up.
-                if body.contains("server storage full") {
-                    return Err(Error::Invalid("sync_server_full".into()));
+                Err(Refusal::Push(e)) => {
+                    out.error.get_or_insert(e);
+                    out.stopped = true;
+                    break;
                 }
-                return Err(Error::Status(url.clone(), code));
             }
         }
-        Ok(())
+        out
     }
+
+    async fn push_batch<T: Serialize>(
+        &self,
+        http: &reqwest::Client,
+        s: &Session,
+        table: &str,
+        rows: &[T],
+    ) -> std::result::Result<(), Refusal> {
+        let url = self.endpoint(&format!("rest/v1/{table}"));
+        let res = http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
+            .bearer_auth(&s.access_token)
+            .json(rows)
+            .limited()
+            .send()
+            .await
+            .map_err(|e| Refusal::Push(Error::http(url.clone(), e)))?;
+        if res.status().is_success() {
+            return Ok(());
+        }
+        let code = res.status().as_u16();
+        let body = res.text().await.unwrap_or_default();
+        tracing::warn!(table, code, rows = rows.len(), %body, "sync push failed");
+        // The account's row cap (supabase/migrations): a code the app can explain.
+        if body.contains("row limit reached") {
+            return Err(Refusal::Push(Error::Invalid("sync_full".into())));
+        }
+        // The whole server near its storage quota (20261219020000): new rows wait,
+        // deletions still go up.
+        if body.contains("server storage full") {
+            return Err(Refusal::Push(Error::Invalid("sync_server_full".into())));
+        }
+        let error = Error::Status(url, code);
+        Err(if is_about_a_row(code, &body) {
+            Refusal::Row(error)
+        } else {
+            Refusal::Push(error)
+        })
+    }
+}
+
+/// How many times one push may cut a refused batch in two: finds a few bad rows among
+/// thousands, and never asks for each of a table the server takes nothing of.
+const MAX_SPLITS: usize = 64;
+
+/// What became of a push.
+pub(super) struct Pushed {
+    /// For each row, in the order they were given, whether the server has it now.
+    pub taken: Vec<bool>,
+    /// The first refusal.
+    pub error: Option<Error>,
+    /// It ended there, whatever was left (no connection, a full account).
+    pub stopped: bool,
+}
+
+/// Why the server didn't take a batch.
+enum Refusal {
+    /// Something in one of its rows.
+    Row(Error),
+    /// Nothing to do with which rows they are: any other would be refused too.
+    Push(Error),
+}
+
+/// Whether a refusal is about what a row holds: Postgres' error classes for a value it can't
+/// take (22), a constraint (23) and one key twice in a batch (21), or a batch too big.
+fn is_about_a_row(status: u16, body: &str) -> bool {
+    let sqlstate = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| Some(v.get("code")?.as_str()?.to_owned()));
+    status == 413
+        || sqlstate
+            .is_some_and(|c| c.len() == 5 && ["21", "22", "23"].iter().any(|k| c.starts_with(k)))
 }
 
 #[cfg(test)]

@@ -155,6 +155,12 @@ impl Store {
     ) -> Result<usize> {
         let mut pulled = 0;
         let tx = self.conn.unchecked_transaction()?;
+        // Who is using this device, while its own profiles are the only ones here: with the
+        // account's in the list, its first one may be another person's.
+        if first_sync && self.setting(keys::ACTIVE_PROFILE)?.is_none() {
+            let using = self.starting_profile()?;
+            self.set_setting(keys::ACTIVE_PROFILE, &using.to_string())?;
+        }
         // First sign-in on this device: a fresh install adopts the account's profiles instead
         // of adding an empty one, and a used one merges same-name profiles (no duplicates).
         let pristine_uid = if first_sync && !rows.profiles.is_empty() && self.is_pristine()? {
@@ -421,7 +427,7 @@ pub async fn sync_once(
     }
 
     // 2. push
-    // Each table on its own: one rejected batch must not stop the others from syncing.
+    // Each table on its own: one that is refused must not stop the others from syncing.
     let mut out = {
         let st = store.lock().unwrap();
         st.prune_finished_progress()?;
@@ -438,12 +444,17 @@ pub async fn sync_once(
                 .into_iter()
                 .partition(|r| r.deleted);
             for rows in [gone, live] {
-                match cloud.push(http, session, $table, &rows).await {
-                    Ok(()) => done.$field.extend(rows),
-                    Err(e) => {
-                        failure.get_or_insert(e);
-                        break;
-                    }
+                let pushed = cloud.push(http, session, $table, &rows).await;
+                let taken = rows
+                    .into_iter()
+                    .zip(pushed.taken)
+                    .filter(|(_, taken)| *taken);
+                done.$field.extend(taken.map(|(row, _)| row));
+                if let Some(e) = pushed.error {
+                    failure.get_or_insert(e);
+                }
+                if pushed.stopped {
+                    break;
                 }
             }
         };
@@ -453,7 +464,8 @@ pub async fn sync_once(
         // The account may lack this push's new profiles. Their rows would land under a
         // profile other devices don't have: skipped there while their cursors move past, so
         // never seen once the profile arrives. They stay marked here until it goes up.
-        let known = store.lock().unwrap().cloud_profile_uids()?;
+        let mut known = store.lock().unwrap().cloud_profile_uids()?;
+        known.extend(done.profiles.iter().map(|p| p.uid.clone()));
         out.library.retain(|r| known.contains(&r.profile_uid));
         out.progress.retain(|r| known.contains(&r.profile_uid));
         out.watched.retain(|r| known.contains(&r.profile_uid));
@@ -472,11 +484,12 @@ pub async fn sync_once(
     push!(lists, "lists");
     push!(list_items, "list_items");
     // Settings are never deleted, only changed.
-    match cloud.push(http, session, "settings", &out.settings).await {
-        Ok(()) => done.settings = out.settings,
-        Err(e) => {
-            failure.get_or_insert(e);
-        }
+    let pushed = cloud.push(http, session, "settings", &out.settings).await;
+    let taken = out.settings.into_iter().zip(pushed.taken);
+    done.settings
+        .extend(taken.filter(|(_, taken)| *taken).map(|(row, _)| row));
+    if let Some(e) = pushed.error {
+        failure.get_or_insert(e);
     }
     report.pushed = done.len();
     let st = store.lock().unwrap();
@@ -962,6 +975,134 @@ mod tests {
         let left = store.lock().unwrap().outbox().unwrap().library;
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].meta_id, "tt2");
+    }
+
+    /// One row the server won't take holds back itself, not the rest of its batch.
+    #[tokio::test]
+    async fn a_refused_row_waits_alone() {
+        use serde_json::Value;
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .mount(&server)
+            .await;
+        let taken: std::sync::Arc<Mutex<Vec<String>>> = Default::default();
+        let asked: std::sync::Arc<Mutex<usize>> = Default::default();
+        let (log, count) = (taken.clone(), asked.clone());
+        Mock::given(method("POST"))
+            .respond_with(move |req: &Request| {
+                let rows: Vec<Value> = serde_json::from_slice(&req.body).unwrap();
+                if !req.url.path().ends_with("/library") {
+                    return ResponseTemplate::new(201);
+                }
+                *count.lock().unwrap() += 1;
+                if rows
+                    .iter()
+                    .any(|r| r["meta_id"] == "tt77" || r["meta_id"] == "tt250")
+                {
+                    return ResponseTemplate::new(400).set_body_string(
+                        r#"{"code":"23514","message":"new row violates check constraint"}"#,
+                    );
+                }
+                let ids = rows
+                    .iter()
+                    .map(|r| r["meta_id"].as_str().unwrap().to_owned());
+                log.lock().unwrap().extend(ids);
+                ResponseTemplate::new(201)
+            })
+            .mount(&server)
+            .await;
+        let (cloud, session) = cloud_at(&server.uri());
+        let st = Store::open_in_memory().unwrap();
+        for i in 0..300 {
+            st.add_to_library(SEEDED_PROFILE, &format!("tt{i}"), "movie", "A", None)
+                .unwrap();
+        }
+        let store = Mutex::new(st);
+        let http = reqwest::Client::new();
+        let done = sync_once(&http, &cloud, &session, &store).await.unwrap();
+        assert!(done.push_error.is_some(), "it is still said");
+        assert_eq!(taken.lock().unwrap().len(), 298);
+        let left = |store: &Mutex<Store>| {
+            let rows = store.lock().unwrap().outbox().unwrap().library;
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.meta_id).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(left(&store), ["tt250", "tt77"]);
+        // The next sync asks about those two and nothing else.
+        *asked.lock().unwrap() = 0;
+        sync_once(&http, &cloud, &session, &store).await.unwrap();
+        assert!(*asked.lock().unwrap() <= 3);
+        assert_eq!(left(&store), ["tt250", "tt77"]);
+    }
+
+    /// A refusal that isn't about a row (a server without a column, one that is down, a full
+    /// account) is not looked for among them: the table waits, at one request a sync.
+    #[tokio::test]
+    async fn a_refusal_of_the_whole_table_is_asked_once() {
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
+        for (code, body) in [
+            (
+                400,
+                r#"{"code":"PGRST204","message":"Could not find the 'x' column"}"#,
+            ),
+            (
+                400,
+                r#"{"code":"P0001","message":"row limit reached for library"}"#,
+            ),
+            (400, r#"{"code":"P0001","message":"server storage full"}"#),
+            (403, r#"{"code":"42501","message":"permission denied"}"#),
+            (500, ""),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+                .mount(&server)
+                .await;
+            let asked: std::sync::Arc<Mutex<usize>> = Default::default();
+            let count = asked.clone();
+            Mock::given(method("POST"))
+                .respond_with(move |req: &Request| {
+                    if !req.url.path().ends_with("/library") {
+                        return ResponseTemplate::new(201);
+                    }
+                    *count.lock().unwrap() += 1;
+                    ResponseTemplate::new(code).set_body_string(body)
+                })
+                .mount(&server)
+                .await;
+            let (cloud, session) = cloud_at(&server.uri());
+            let st = Store::open_in_memory().unwrap();
+            for i in 0..20 {
+                st.add_to_library(SEEDED_PROFILE, &format!("tt{i}"), "movie", "A", None)
+                    .unwrap();
+            }
+            let store = Mutex::new(st);
+            let done = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+                .await
+                .unwrap();
+            assert!(done.push_error.is_some());
+            assert_eq!(*asked.lock().unwrap(), 1, "{code} {body}");
+            assert_eq!(store.lock().unwrap().outbox().unwrap().library.len(), 20);
+        }
+    }
+
+    /// The sync server at `url`, signed in.
+    fn cloud_at(url: &str) -> (Cloud, Session) {
+        let cloud = Cloud {
+            url: url.into(),
+            anon_key: "anon".into(),
+        };
+        let session = Session {
+            access_token: "t".into(),
+            refresh_token: "r".into(),
+            expires_at: i64::MAX / 2,
+            user_id: "u".into(),
+            email: String::new(),
+        };
+        (cloud, session)
     }
 
     /// A server from before the lists tables answers 404 for them: the sync still lands

@@ -21,6 +21,7 @@ mod tests;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Mutex;
 
@@ -152,6 +153,9 @@ pub const WORKER_COMMANDS: &[&str] = &["sync_background", "web_caps", "web_subti
 /// The app state of one browser: one database, one profile in use, one account.
 pub struct Web {
     pub(crate) store: Mutex<Store>,
+    /// How many databases came before this one (signing out starts an empty one): an answer
+    /// asked for in an earlier one is not kept in it.
+    pub(crate) era: Cell<u32>,
     pub(crate) client: AddonClient,
     /// Every installed add-on in user order, including disabled ones.
     pub(crate) addons: Mutex<Vec<Addon>>,
@@ -211,6 +215,7 @@ impl Web {
         );
         Ok(Rc::new(Self {
             store: Mutex::new(store),
+            era: Cell::new(0),
             client,
             addons: Mutex::new(addons),
             profile: Mutex::new(profile),
@@ -243,6 +248,17 @@ impl Web {
     /// One command, as the interface calls it: its name and its arguments object. The answer
     /// is JSON, or the error text the interface reads (`kids_profile`, `sync_unsent`...).
     pub async fn call(self: &Rc<Self>, cmd: &str, args: Value) -> Result<Value, String> {
+        let era = self.era.get();
+        let answer = self.run(cmd, args).await;
+        // It waited for an add-on while the person signed out, and may have kept what came: the
+        // add-ons' addresses, some with personal keys, belong to the account that left.
+        if era != self.era.get() {
+            let _ = self.store.lock().unwrap().cache_clear();
+        }
+        answer
+    }
+
+    async fn run(self: &Rc<Self>, cmd: &str, args: Value) -> Result<Value, String> {
         let a = &args;
         match cmd {
             // Add-ons.

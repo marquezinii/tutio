@@ -371,6 +371,7 @@ impl Web {
         drop(old);
         let fresh = self.host.fresh_store()?;
         *self.store.lock().unwrap() = fresh;
+        self.era.set(self.era.get() + 1);
         Ok(())
     }
 

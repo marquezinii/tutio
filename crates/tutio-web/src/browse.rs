@@ -44,7 +44,7 @@ impl Web {
     /// Serves the last good answer at once and refreshes it in the background when it is older
     /// than `max_age` seconds; fetches before answering only when nothing is cached yet. With a
     /// `wait`, an old copy is served only once the refresh took longer than that.
-    async fn cached<T, F>(
+    pub(crate) async fn cached<T, F>(
         self: &Rc<Self>,
         key: String,
         max_age: i64,
@@ -62,10 +62,14 @@ impl Web {
             if age > max_age {
                 let (tx, rx) = futures::channel::oneshot::channel();
                 let web = self.clone();
+                let era = self.era.get();
                 // The task saves the answer itself: past the wait it keeps running on its own.
                 self.host.spawn(Box::pin(async move {
                     let Ok(fresh) = fetch.await else { return };
-                    if let Ok(json) = serde_json::to_string(&fresh) {
+                    // Not in the database of whoever came after a sign-out.
+                    if era == web.era.get()
+                        && let Ok(json) = serde_json::to_string(&fresh)
+                    {
                         let _ = web.store.lock().unwrap().cache_put(&key, &json);
                     }
                     let _ = tx.send(fresh);
