@@ -20,6 +20,9 @@ use tutio_shell::state::AppState;
 
 /// How long after a failed connection Discord is looked for again.
 const RETRY: Duration = Duration::from_secs(20);
+/// How often what is on is told again: a Discord that restarted lost it, and only telling it
+/// finds out that the connection is gone.
+const REFRESH: Duration = Duration::from_secs(60);
 
 /// The app's ID in Discord's Developer Portal, baked in at build time; the same variable at run
 /// time wins (to try one without rebuilding). Missing: the feature isn't offered.
@@ -82,24 +85,25 @@ fn send(id: String, wanted: Option<Presence>) {
 }
 
 /// The IPC thread: waits for what to show, keeping only the newest when several came at once,
-/// and looks for Discord again every [`RETRY`] while something waits to be shown.
+/// and looks for Discord again every [`RETRY`] while something waits to be shown, and every
+/// [`REFRESH`] while it is.
 fn run<S: Read + Write>(
     rx: Receiver<Option<Presence>>,
     mut courier: Courier<S, impl ConnectFn<S>>,
 ) {
-    let mut wanted = None;
-    let mut waiting = false;
+    let mut wanted: Option<Presence> = None;
+    let mut delivered = true;
     loop {
-        let message = if waiting {
-            match rx.recv_timeout(RETRY) {
-                Ok(m) => Some(m),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        } else {
+        let message = if delivered && wanted.is_none() {
             match rx.recv() {
                 Ok(m) => Some(m),
                 Err(_) => return,
+            }
+        } else {
+            match rx.recv_timeout(if delivered { REFRESH } else { RETRY }) {
+                Ok(m) => Some(m),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
             }
         };
         if let Some(m) = message {
@@ -108,7 +112,7 @@ fn run<S: Read + Write>(
                 wanted = m;
             }
         }
-        waiting = !courier.deliver(wanted.as_ref(), Instant::now());
+        delivered = courier.deliver(wanted.as_ref(), Instant::now());
     }
 }
 
@@ -121,6 +125,8 @@ struct Courier<S, C> {
     link: Option<Ipc<S>>,
     /// What Discord shows from us (nothing once the connection is gone: Discord clears it).
     shown: Option<Presence>,
+    /// When it was last told what to show.
+    told: Option<Instant>,
     /// No connection attempt before this.
     next_try: Option<Instant>,
     /// Discord couldn't be reached and the log said so: said once until it comes back.
@@ -135,6 +141,7 @@ impl<S: Read + Write, C: ConnectFn<S>> Courier<S, C> {
             connect,
             link: None,
             shown: None,
+            told: None,
             next_try: None,
             unreachable: false,
             refused: false,
@@ -171,9 +178,11 @@ impl<S: Read + Write, C: ConnectFn<S>> Courier<S, C> {
                 }
             }
         }
-        if !presence::worth_sending(self.shown.as_ref(), wanted) {
+        let old = self.told.is_none_or(|t| now >= t + REFRESH);
+        if !presence::worth_sending(self.shown.as_ref(), wanted) && !(old && wanted.is_some()) {
             return true;
         }
+        self.told = Some(now);
         let link = self.link.as_mut().expect("connected above");
         match link.set_activity(wanted.map(activity)) {
             Ok(()) => {
@@ -602,6 +611,35 @@ mod tests {
             courier.deliver(None, t0 + RETRY),
             "nothing to clear once gone"
         );
+    }
+
+    /// Discord restarted in the middle of a film: nothing new to say for an hour, and yet the
+    /// film has to come back to the profile.
+    #[test]
+    fn what_is_on_is_told_again_so_a_restarted_discord_shows_it() {
+        let old = Fake::default();
+        old.ready().ok(1);
+        let new = Fake::default();
+        new.ready().ok(1);
+        let clients = Rc::new(RefCell::new(vec![new.clone(), old.clone()]));
+        let mut courier = Courier::new(move || {
+            let next = clients.borrow_mut().pop();
+            let next = next.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+            Ipc::handshake(next, "1")
+        });
+        let (p, t0) = (watching(), Instant::now());
+        assert!(courier.deliver(Some(&p), t0));
+        assert!(courier.deliver(Some(&p), t0 + REFRESH / 2));
+        assert_eq!(old.sent().len(), 2, "not at every look");
+        // Discord quit: found out by telling it again, and looked for from then on.
+        assert!(!courier.deliver(Some(&p), t0 + REFRESH));
+        assert!(courier.deliver(Some(&p), t0 + REFRESH + RETRY));
+        assert_eq!(new.sent().len(), 2, "handshake and the film");
+        // Nothing on: nothing to tell again.
+        new.ok(2);
+        assert!(courier.deliver(None, t0 + REFRESH + RETRY));
+        assert!(courier.deliver(None, t0 + 5 * REFRESH));
+        assert_eq!(new.sent().len(), 3);
     }
 
     #[test]
