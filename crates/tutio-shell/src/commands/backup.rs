@@ -120,7 +120,7 @@ pub async fn backup_export(app: AppHandle, state: Shared<'_>) -> CmdResult<Strin
         .or_else(|_| app.path().document_dir())
         .map_err(err)?;
     let path = dir.join(name);
-    std::fs::write(&path, json).map_err(err)?;
+    tokio::fs::write(&path, json).await.map_err(err)?;
     Ok(path.display().to_string())
 }
 
@@ -138,7 +138,10 @@ pub fn save_safety_copy(dir: &Path, backup: &Backup) -> anyhow::Result<PathBuf> 
     // Written whole and then renamed: a copy cut short must not pass for a good one.
     let partial = path.with_extension("json.tmp");
     std::fs::write(&partial, serde_json::to_vec_pretty(backup)?)?;
-    std::fs::rename(&partial, &path)?;
+    if let Err(e) = std::fs::rename(&partial, &path) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(e.into());
+    }
     prune_safety_copies(dir);
     Ok(path)
 }

@@ -38,6 +38,8 @@ pub enum PlayerError {
     },
     #[error("argument contains a NUL byte")]
     Nul(#[from] std::ffi::NulError),
+    #[error("could not start mpv event thread: {0}")]
+    Thread(#[from] std::io::Error),
 }
 
 pub type Result<T, E = PlayerError> = std::result::Result<T, E>;
@@ -227,6 +229,8 @@ impl Drop for QuitGuard {
         // Ask mpv to shut down; the event thread sees SHUTDOWN, stops polling and
         // releases its reference, which destroys the handle safely.
         let _ = command_inner(&self.0, &["quit"]);
+        // SAFETY: valid handle; wakes `mpv_wait_event` promptly if blocked without a timeout.
+        unsafe { (self.0.api.wakeup)(self.0.handle.0) };
     }
 }
 
@@ -328,8 +332,7 @@ impl Player {
         let events = Arc::clone(&inner);
         thread::Builder::new()
             .name("tutio-mpv-events".into())
-            .spawn(move || event_loop(events, !options.plain_sound, on_event))
-            .expect("spawning the mpv event thread");
+            .spawn(move || event_loop(events, !options.plain_sound, on_event))?;
 
         Ok(Self {
             _quit_on_drop: Arc::new(QuitGuard(Arc::clone(&inner))),
@@ -344,7 +347,7 @@ impl Player {
 
     /// Start playing `url`, optionally resuming at `start_secs`.
     pub fn load(&self, url: &str, start_secs: Option<f64>) -> Result<()> {
-        match start_secs.filter(|s| *s > 1.0) {
+        match start_secs.filter(|s| s.is_finite() && *s > 1.0) {
             Some(start) => {
                 let opt = format!("start={start:.3}");
                 self.command(&["loadfile", url, "replace", "0", &opt])?;
@@ -361,7 +364,14 @@ impl Player {
         // Above 100 % the limiter must be there before the volume is, and leave after it.
         if name == "volume"
             && let Ok(volume) = value.parse::<f64>()
+            && volume.is_finite()
         {
+            let prev = self
+                .inner
+                .desk
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .volume();
             let up = |d: &mut Desk| {
                 if volume > d.volume() {
                     d.set_volume(volume)
@@ -371,7 +381,11 @@ impl Player {
             };
             self.inner.desk(up);
             let done = self.inner.set_property(name, value);
-            self.inner.desk(|d| d.set_volume(volume));
+            if done.is_ok() {
+                self.inner.desk(|d| d.set_volume(volume));
+            } else if volume > prev {
+                self.inner.desk(|d| d.set_volume(prev));
+            }
             return done;
         }
         self.inner.set_property(name, value)
@@ -425,7 +439,11 @@ fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEv
             .map_or(-1.0, |left| left.as_secs_f64());
         // SAFETY: only this thread waits on events; the returned pointer is valid
         // until the next mpv_wait_event call.
-        let event = unsafe { &*(inner.api.wait_event)(inner.handle.0, timeout) };
+        let raw = unsafe { (inner.api.wait_event)(inner.handle.0, timeout) };
+        if raw.is_null() {
+            break;
+        }
+        let event = unsafe { &*raw };
         if let Some(id) = ffi::hook_id(event) {
             let track = inner.get_property("current-tracks/audio").ok().flatten();
             let track = track.and_then(|t| serde_json::from_str(&t).ok());
@@ -472,6 +490,7 @@ fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEv
             refused = stream;
         }
         if act_at.is_some_and(|at| at <= now) {
+            act_at = None;
             inner.desk(Desk::heard);
         }
         let out = match decoded {

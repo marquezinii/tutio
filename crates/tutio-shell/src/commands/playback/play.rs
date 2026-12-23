@@ -177,22 +177,43 @@ pub async fn play(
                 .collect();
             (!parts.is_empty()).then(|| parts.join(" "))
         });
-    apply_player_prefs(&state, &player, name.as_deref());
-    {
-        // Still the current attempt? Checked together with the load, under the lock a stop
-        // also takes, so a stop can't land in between and leave this video playing after it.
+    let load_result: Result<(), String> = {
+        // Still the current attempt? Checked together with prefs and load, under the lock a
+        // stop also takes, so neither a stale attempt overwrites a newer title's prefs nor a
+        // stop lands in between and leaves this video playing after it.
         // (A newer play swaps in its own torrent and releases this one.)
         let _turn = state.play_lock.lock().unwrap();
         if state.play_gen.load(Ordering::SeqCst) != generation {
-            return Err("cancelled".into());
+            Err("cancelled".into())
+        } else {
+            apply_player_prefs(&state, &player, name.as_deref());
+            // The add-on's headers (often a debrid key) go with this file only. Set under the
+            // lock: they are cleared under it too once the file is open (see below).
+            player
+                .set_property("http-header-fields", &header_fields(&video_headers))
+                .map_err(err)
+                .and_then(|()| {
+                    // Plays from the start, also when the last title was left paused.
+                    let loaded = player.load(&url, request.resume_at).map_err(err);
+                    if loaded.is_err() && !video_headers.is_empty() {
+                        let _ = player.set_property("http-header-fields", "");
+                    }
+                    loaded
+                })
         }
-        // The add-on's headers (often a debrid key) go with this file only. Set under the
-        // lock: they are cleared under it too once the file is open (see below).
-        player
-            .set_property("http-header-fields", &header_fields(&video_headers))
-            .map_err(err)?;
-        // Plays from the start, also when the last title was left paused.
-        player.load(&url, request.resume_at).map_err(err)?;
+    };
+    if let Err(e) = load_result {
+        // Release any torrent this failed/cancelled attempt placed in `active_torrent`.
+        let to_release = {
+            let mut active = state.active_torrent.lock().unwrap();
+            if state.play_gen.load(Ordering::SeqCst) == generation && *active == info_hash {
+                active.take()
+            } else {
+                None
+            }
+        };
+        close_torrent(&state, to_release).await;
+        return Err(e);
     }
     // Subtitles go on once the new file is loaded: `loadfile` returns before that, and a
     // `sub-add` sent right away lands on the file being replaced and is lost with it.
@@ -209,24 +230,31 @@ pub async fn play(
         })
         .collect();
     let addon_query = request.kind.zip(request.video_id);
-    if !stream_subs.is_empty() || addon_query.is_some() {
+    let has_headers = !video_headers.is_empty();
+    if has_headers || !stream_subs.is_empty() || addon_query.is_some() {
         let handle = app.clone();
         let loaded_url = url.clone();
         tauri::async_runtime::spawn(async move {
             let state = handle.state::<crate::state::AppState>();
-            if !wait_until_loaded(&state, &player, generation, &loaded_url).await {
+            let loaded = wait_until_loaded(&state, &player, generation, &loaded_url).await;
+            // The video is open with its headers and keeps them (or timed out trying):
+            // nothing else the player fetches from now on may carry them.
+            if has_headers {
+                let _turn = state.play_lock.lock().unwrap();
+                if state.play_gen.load(Ordering::SeqCst) == generation {
+                    let _ = player.set_property("http-header-fields", "");
+                }
+            }
+            if !loaded || (stream_subs.is_empty() && addon_query.is_none()) {
                 return;
             }
-            // The video is open with its headers and keeps them; nothing else the player
-            // fetches from now on may carry them.
-            {
-                let _turn = state.play_lock.lock().unwrap();
-                if state.play_gen.load(Ordering::SeqCst) != generation {
-                    return;
-                }
-                let _ = player.set_property("http-header-fields", "");
-            }
-            let Some(dir) = fresh_dir(&handle, generation) else {
+            let dir_handle = handle.clone();
+            let Some(dir) =
+                tauri::async_runtime::spawn_blocking(move || fresh_dir(&dir_handle, generation))
+                    .await
+                    .ok()
+                    .flatten()
+            else {
                 return;
             };
             let mut pending = stream_subs;

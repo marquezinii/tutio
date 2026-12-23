@@ -344,7 +344,13 @@ pub async fn wind_down(app: &AppHandle) {
         state.player.lock().unwrap().clone()
     };
     if let Some(player) = player {
-        let _ = player.command(&["stop"]);
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = player.command(&["stop"]);
+            }),
+        )
+        .await;
     }
     stop_torrents(app).await;
 }
@@ -440,6 +446,9 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
             let state = app.state::<state::AppState>();
             let accounts = state.store.lock().unwrap().tracker_accounts();
             for (profile, account) in accounts.unwrap_or_default() {
+                if QUITTING.load(Ordering::SeqCst) {
+                    break;
+                }
                 let Some(service) = tutio_core::trackers::Service::parse(&account.service) else {
                     continue;
                 };
@@ -482,7 +491,7 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 continue;
             }
-            if !on_screen(&app, in_foreground).await {
+            if QUITTING.load(Ordering::SeqCst) || !on_screen(&app, in_foreground).await {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 continue;
             }

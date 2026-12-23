@@ -519,6 +519,9 @@ impl Updates {
         else {
             anyhow::bail!("update_busy");
         };
+        if self.tracker.status().ready.is_none() {
+            anyhow::bail!("no_pending_update");
+        }
         let result = self.updater.apply(app).await;
         // Still here on Android (installs in the background), or the install didn't start.
         crate::resume_after_wind_down();
