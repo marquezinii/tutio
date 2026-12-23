@@ -39,7 +39,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 [target.'cfg(windows)'.dependencies]
 # Whether the connection is metered (a phone's hotspot): background downloads wait for another.
 # And how much room the disk has for the package and the installer's copy of it.
-windows = { version = "0.62", features = ["Networking_Connectivity", "Win32_Storage_FileSystem"] }
+windows = { version = "0.101", features = ["Networking_Connectivity", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 wiremock = "0.6.5"

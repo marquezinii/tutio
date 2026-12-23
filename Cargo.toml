@@ -39,3 +39,11 @@ opt-level = 3
 # Its sound tests measure minutes of audio sample by sample: 90 s unoptimised, 33 s like this.
 [profile.dev.package.tutio-player]
 opt-level = 2
+
+# librqbit-utp 0.7.0, the newest release, still asks for ringbuf 0.4, which has
+# RUSTSEC-2026-0293 (double free when an element's Drop panics in Consumer::skip/clear).
+# The uTP fix is on upstream main, in the commit that moves it to ringbuf 0.5.2; it is not
+# in a release yet. The crate's ring buffer holds bytes and the API it uses is unchanged.
+# Remove this patch when a published librqbit-utp depends on ringbuf >= 0.5.2.
+[patch.crates-io]
+librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp", rev = "f119a999657d66fe2c2322613428241ce8a69f23" }
