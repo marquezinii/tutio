@@ -23,7 +23,7 @@
     "hls.js": "1.7.5"
   },
   "devDependencies": {
-    "@playwright/test": "1.64.1",
+    "@playwright/test": "1.66.1",
     "@sveltejs/adapter-static": "^4.0.2",
     "@sveltejs/kit": "^3.6.0",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
