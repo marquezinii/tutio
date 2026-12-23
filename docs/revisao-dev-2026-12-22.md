@@ -18,8 +18,8 @@ fora (dito no item) · ✖ não era problema (dito no item).
 
 ## Situação (2026-12-22, fim do dia)
 
-101 itens (97 da revisão e 4 achados ao corrigir, 4.41 a 4.44): 99 corrigidos na `dev` e 2 que não eram
-problema. Nenhum em aberto. Nada foi publicado.
+103 itens (97 da revisão e 6 achados ao corrigir e testar, 4.41 a 4.46): 100 corrigidos na `dev`,
+2 que não eram problema e 1 limitação pequena que fica (4.46). Nenhum em aberto. Nada foi publicado.
 
 ## Checagens
 
@@ -179,7 +179,7 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 4.42 | ✔ `3baf6d4` | Primeira entrada na conta num aparelho novo: o perfil em uso virava o primeiro da lista em vez do principal, conforme a ordem dos códigos dos perfis | `sync/mod.rs` `apply_pull` | novo | reproduzido | guardar quem usa o aparelho antes de os perfis da conta chegarem |
 | 4.43 | ✔ `a69e799` | Tocar num título e logo em seguida em Início (ou voltar) deixava a tela presa na página do título, com o endereço da outra | `routes/+layout.svelte` `onNavigate` | novo (visto no CI) | reproduzido, sempre | a página só é desenhada se a navegação ainda for a atual |
 | 4.44 | ✔ `a69e799` | Num celular lento, voltar para Início parava uma tela mais abaixo, em cerca de 1 a cada 3 vezes: complemento do 2.20 | `routes/+layout.svelte` | novo (visto no CI) | reproduzido (processador 4x mais lento) | desligar a "âncora de rolagem" do navegador na página para a qual se volta |
-| 4.45 | ⬜ | Android: quando o sistema muda o próprio visual (modo de navegação, cores do papel de parede), a tela do Tutio era recriada: o filme se perdia e a janelinha mostrava Início | `AndroidManifest.xml` | antigo, completa o 2.17 | reproduzido no emulador | `assetsPaths` em `configChanges`: o app não é mais recriado |
+| 4.45 | ✔ `1a28045` | Android: quando o sistema muda o próprio visual (modo de navegação, cores do papel de parede), a tela do Tutio era recriada: o filme se perdia e a janelinha mostrava Início | `AndroidManifest.xml` | antigo, completa o 2.17 | reproduzido no emulador | `assetsPaths` em `configChanges`: o app não é mais recriado |
 | 4.46 | ✖ | Android: pular para o meio da **última** linha da legenda não a mostra; todas as outras aparecem | `SubtitleShift.kt` | não comparado com a versão pública | reproduzido no emulador | **Fica como está:** só afeta a última linha do arquivo, e só para quem pula para dentro dela; parece vir da leitura de legendas do Media3 |
 
 ## 5. O que está são
