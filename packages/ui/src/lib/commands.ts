@@ -1,7 +1,9 @@
 // Every command the backend registers (crates/tutio-shell/src/lib.rs plus each app's own),
 // with its arguments and what it returns. `invoke` in api.ts and the browser mock are typed
-// from this map, so a renamed command or a changed payload fails `pnpm check`.
-// commands.test.ts checks the list against the Rust registrations.
+// from this map. commands.test.ts checks the list against the Rust registrations, and
+// commands.contract.ts every argument and answer against the Rust types: a field changed on one
+// side only fails `pnpm check`. The browser's worker (crates/tutio-web) answers with types of its
+// own: scripts/command-types.test.mjs keeps them the shape of these.
 import type { Channel } from "@tauri-apps/api/core";
 import type {
   Addon,
@@ -41,9 +43,11 @@ import type {
 /** What the player is doing when it saves a position, for Trakt and SIMKL. */
 export type Playback = "playing" | "paused" | "stopped";
 
+export type TrackerService = "trakt" | "simkl";
+
 /** A connected service as Settings shows it (crates/tutio-shell/src/commands/trackers.rs). */
 export interface TrackerInfo {
-  service: "trakt" | "simkl";
+  service: TrackerService;
   connected: boolean;
   /** "Connected as …". */
   user: string | null;
@@ -142,8 +146,16 @@ export interface SearchResults {
 interface Insets {
   top: number;
   bottom: number;
-  left?: number;
-  right?: number;
+  left: number;
+  right: number;
+}
+
+/** How the torrent being played is doing (crates/tutio-stream/src/lib.rs). */
+export interface LiveStats {
+  /** Peers connected now. */
+  peers: number;
+  /** The download speed, as text. */
+  speed: string;
 }
 
 export type Commands = {
@@ -226,7 +238,8 @@ export type Commands = {
   player_command: Cmd<{ args: string[] }, void>;
   player_set: Cmd<{ name: string; value: string }, void>;
   player_stop: Cmd<None, void>;
-  torrent_stats: Cmd<None, Record<string, unknown> | null>;
+  /** `null`: no torrent plays, or it isn't live yet (before its metadata arrives). */
+  torrent_stats: Cmd<None, LiveStats | null>;
   skip_segments: Cmd<{ kind: string; videoId: string; chapters: Chapter[]; duration: number }, SkipSegment[]>;
   sync_status: Cmd<None, SyncInfo>;
   sync_sign_up: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo | null>;
@@ -240,11 +253,11 @@ export type Commands = {
   sync_sign_out: Cmd<{ defaultName: string | null; force: boolean | null; keep: boolean | null }, boolean>;
   sync_configure: Cmd<{ url: string; key: string }, SyncInfo>;
   trackers_status: Cmd<None, TrackerInfo[]>;
-  tracker_connect: Cmd<{ service: string }, ConnectCode>;
-  tracker_poll: Cmd<{ service: string }, Connecting>;
-  tracker_cancel: Cmd<{ service: string }, void>;
-  tracker_import: Cmd<{ service: string }, { watched: number; progress: number; leftOut: number }>;
-  tracker_disconnect: Cmd<{ service: string }, void>;
+  tracker_connect: Cmd<{ service: TrackerService }, ConnectCode>;
+  tracker_poll: Cmd<{ service: TrackerService }, Connecting>;
+  tracker_cancel: Cmd<{ service: TrackerService }, void>;
+  tracker_import: Cmd<{ service: TrackerService }, { watched: number; progress: number; leftOut: number }>;
+  tracker_disconnect: Cmd<{ service: TrackerService }, void>;
   update_status: Cmd<None, UpdateStatus>;
   update_check: Cmd<None, UpdateStatus>;
   update_apply: Cmd<None, void>;

@@ -5,7 +5,7 @@
   import { closeOnBack } from "#lib/back.ts";
   import { goto } from "$app/navigation";
   import { AWAY_MS, api, inWeb, listen } from "#lib/api.ts";
-  import { errorText, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
   import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
   import { closeOnboarding, onboarding } from "#lib/onboarding.svelte.ts";
   import { neighbour, position, settle, setupSteps, type SetupFacts, type Step, type StepId } from "#lib/onboardingSteps.ts";
@@ -169,7 +169,7 @@
       note = (await restoreBackup(file)).text;
       await replan();
     } catch (err) {
-      note = errorText(err);
+      note = errorTextOr(err, "err.unexpected");
     } finally {
       restoring = false;
     }

@@ -8,7 +8,8 @@ import { goto } from "$app/navigation";
 import { api } from "./api";
 import type { UpdateStatus } from "./commands";
 import { t } from "./i18n/index.svelte";
-
+import { onDevice } from "./pageStorage";
+import { amount, savedObject, text } from "./saved";
 
 /** The home page's notice comes this long after the update got ready (the notification first). */
 const NOTICE_AFTER_MS = 3 * 86_400_000;
@@ -20,13 +21,9 @@ type Snooze = { version: string; at: number };
 
 function readSnooze(): Snooze | null {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(SNOOZE_KEY) ?? "null");
-    const ok =
-      typeof value === "object" &&
-      value !== null &&
-      typeof (value as Snooze).version === "string" &&
-      typeof (value as Snooze).at === "number";
-    return ok ? (value as Snooze) : null;
+    const saved = savedObject(onDevice.get(SNOOZE_KEY));
+    const [version, at] = [text(saved.version), amount(saved.at)];
+    return version !== undefined && at !== undefined ? { version, at } : null;
   } catch {
     return null;
   }
@@ -45,7 +42,7 @@ export const updates = $state<{
   waitingSince: null,
   waitingVersion: null,
   applying: false,
-  snooze: typeof localStorage !== "undefined" ? readSnooze() : null,
+  snooze: readSnooze(),
 });
 
 /** Reads where updates stand. Never throws. */
@@ -109,11 +106,7 @@ export function snoozeNotice() {
   const version = updates.status?.ready;
   if (!version) return;
   updates.snooze = { version, at: Date.now() };
-  try {
-    localStorage.setItem(SNOOZE_KEY, JSON.stringify(updates.snooze));
-  } catch {
-    // Private storage unavailable: it stays hidden until the app restarts.
-  }
+  onDevice.set(SNOOZE_KEY, JSON.stringify(updates.snooze));
 }
 
 /**

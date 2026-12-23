@@ -3,8 +3,8 @@
   // when the build can reach neither (no client id) and for a kids profile: the backend then
   // lists nothing. Connecting shows a short code to type on the service's site, as on a TV.
   import { api } from "#lib/api.ts";
-  import type { ConnectCode, TrackerInfo } from "#lib/commands.ts";
-  import { errorText, locale, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import type { ConnectCode, TrackerInfo, TrackerService } from "#lib/commands.ts";
+  import { errorTextOr, locale, t, timeAgo } from "#lib/i18n/index.svelte.ts";
   import { session } from "#lib/session.svelte.ts";
   import Icon from "./Icon.svelte";
 
@@ -14,15 +14,15 @@
   $effect(() => {
     shown = services.length > 0;
   });
-  let connecting = $state<{ service: string; code: ConnectCode } | null>(null);
+  let connecting = $state<{ service: TrackerService; code: ConnectCode } | null>(null);
   // The last question got no answer: asked again until the code runs out.
   let retrying = $state(false);
   let busy = $state<string | null>(null);
-  let message = $state<{ service: string; text: string; error?: boolean } | null>(null);
+  let message = $state<{ service: TrackerService; text: string; error?: boolean } | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const NAMES: Record<string, string> = { trakt: "Trakt", simkl: "SIMKL" };
-  const name = (service: string) => NAMES[service] ?? service;
+  const NAMES: Record<TrackerService, string> = { trakt: "Trakt", simkl: "SIMKL" };
+  const name = (service: TrackerService) => NAMES[service];
   // "Trakt or SIMKL": the ones this version reaches.
   const offered = $derived(new Intl.ListFormat(locale(), { type: "disjunction" }).format(services.map((s) => name(s.service))));
 
@@ -44,7 +44,7 @@
     retrying = false;
   }
 
-  async function connect(service: string) {
+  async function connect(service: TrackerService) {
     stop();
     message = null;
     busy = service;
@@ -53,7 +53,7 @@
       connecting = { service, code };
       poll(service, code.interval, Date.now() + code.expiresIn * 1000);
     } catch (e) {
-      message = { service, text: errorText(e), error: true };
+      message = { service, text: errorTextOr(e, "err.bad_answer"), error: true };
     } finally {
       busy = null;
     }
@@ -61,7 +61,7 @@
 
   /** Ask every `every` seconds whether the code was typed, until it runs out at `until`. No answer
    * is not the end of it: on a phone the network can go while the browser is in front. */
-  function poll(service: string, every: number, until: number) {
+  function poll(service: TrackerService, every: number, until: number) {
     timer = setTimeout(async () => {
       if (connecting?.service !== service) return;
       if (Date.now() > until) {
@@ -95,27 +95,27 @@
     if (service && why) message = { service, text: why, error: true };
   }
 
-  async function importNow(service: string) {
+  async function importNow(service: TrackerService) {
     busy = service;
     message = null;
     try {
       const n = await api.trackerImport(service);
       message = { service, text: t("services.imported", { watched: n.watched, progress: n.progress }) };
     } catch (e) {
-      message = { service, text: errorText(e), error: true };
+      message = { service, text: errorTextOr(e, "err.bad_answer"), error: true };
     } finally {
       busy = null;
       await refresh();
     }
   }
 
-  async function disconnect(service: string) {
+  async function disconnect(service: TrackerService) {
     busy = service;
     message = null;
     try {
       await api.trackerDisconnect(service);
     } catch (e) {
-      message = { service, text: errorText(e), error: true };
+      message = { service, text: errorTextOr(e, "err.bad_answer"), error: true };
     } finally {
       busy = null;
       await refresh();

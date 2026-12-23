@@ -1,15 +1,15 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 // The account's web page (site/app) as it is served, over a stand-in for the sync server.
 const file = (name: string) => readFileSync(new URL(`../../../site/app/src/${name}`, import.meta.url), "utf8");
 const TYPES: Record<string, string> = { html: "text/html", mjs: "text/javascript", css: "text/css" };
 
-test("a profile deleted meanwhile leaves the list, with the reason on the page", async ({ page }) => {
-  const sync = "https://sync.example";
-  const row = (uid: string, name: string, position: number) => ({ uid, name, position, color: "#4488cc", avatar: "a01", pin: null, kids: false });
-  let profiles = [row("p1", "Ana", 0), row("p2", "Theo", 1)];
-  await page.route("https://app.example/**", (route) => {
+const sync = "https://sync.example";
+
+/** Serves the page's own files on https://app.example/account. */
+const servePage = (page: Page) =>
+  page.route("https://app.example/**", (route) => {
     const name = new URL(route.request().url()).pathname.slice(1);
     const body = name === "account" ? "account.html" : name;
     if (!/^(account\.(html|mjs|css)|ui\.mjs|strings\.mjs)$/.test(body)) return route.fulfill({ status: 404 });
@@ -18,6 +18,24 @@ test("a profile deleted meanwhile leaves the list, with the reason on the page",
       body: file(body).replace("{{SYNC_URL}}", sync).replace("{{SYNC_KEY}}", "public-key"),
     });
   });
+
+test("a browser that keeps nothing still shows the sign-in", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "sessionStorage", {
+      get() {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+  });
+  await servePage(page);
+  await page.goto("https://app.example/account?lang=en");
+  await expect(page.getByLabel("Email")).toBeVisible();
+});
+
+test("a profile deleted meanwhile leaves the list, with the reason on the page", async ({ page }) => {
+  const row = (uid: string, name: string, position: number) => ({ uid, name, position, color: "#4488cc", avatar: "a01", pin: null, kids: false });
+  let profiles = [row("p1", "Ana", 0), row("p2", "Theo", 1)];
+  await servePage(page);
   await page.route(`${sync}/**`, (route) => {
     const url = new URL(route.request().url());
     const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*" };

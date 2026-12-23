@@ -4,6 +4,7 @@
   // spot and seeks once on release (the knob no longer jumps back while the player catches up).
   import { formatTime } from "#lib/playback.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { onDevice } from "#lib/pageStorage.ts";
 
   let {
     time,
@@ -18,7 +19,7 @@
   let drag = $state<number | null>(null);
   // Where the last seek went, shown until the player reports a position near it.
   let pending = $state<{ at: number; since: number } | null>(null);
-  let remaining = $state(typeof localStorage !== "undefined" && localStorage.getItem("tutio.timeTotal") !== "1");
+  let remaining = $state(onDevice.get("tutio.timeTotal") !== "1");
 
   const known = $derived(duration > 0);
   const shown = $derived.by(() => {
@@ -56,7 +57,7 @@
   }
   function toggleClock() {
     remaining = !remaining;
-    localStorage.setItem("tutio.timeTotal", remaining ? "0" : "1");
+    onDevice.set("tutio.timeTotal", remaining ? "0" : "1");
   }
   const tip = $derived(drag ?? hover);
 </script>

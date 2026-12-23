@@ -14,6 +14,7 @@
   import { shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
   import { localized, request } from "#lib/localize.svelte.ts";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
+  import { onDevice } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import type { CustomList, LibraryItem } from "#lib/types.ts";
 
@@ -25,13 +26,12 @@
 
   const back = left.back();
   let items = $state<LibraryItem[] | null>(back?.items ?? null);
+  // The library (or list) couldn't be read, which isn't the same as empty.
+  let failed = $state(false);
+  let attempt = $state(0);
   let filter = $state(back?.filter ?? "all");
   let query = $state(back?.query ?? "");
-  let sort = $state<Sort>(
-    typeof localStorage !== "undefined" && SORTS.includes(localStorage.getItem(SORT_KEY) as Sort)
-      ? (localStorage.getItem(SORT_KEY) as Sort)
-      : "recent",
-  );
+  let sort = $state<Sort>(SORTS.find((s) => s === onDevice.get(SORT_KEY)) ?? "recent");
   // The library, or one of the profile's own lists (R-LIB-8): `source` is that list's uid.
   let lists = $state<CustomList[]>(back?.lists ?? []);
   let source = $state<string | null>(back?.source ?? null);
@@ -60,15 +60,20 @@
   let returning = back !== null;
   $effect(() => {
     const from = source;
+    void attempt; // asked again
     if (!returning) items = null;
     returning = false;
+    failed = false;
+    let wanted = true;
     (from ? api.listItems(from) : api.library())
       .then((l) => {
-        if (source === from) items = l;
+        if (wanted) items = l;
       })
       .catch(() => {
-        if (source === from) items ??= [];
+        // Not "empty": what was there stays, or the page says it couldn't read it.
+        if (wanted && items === null) failed = true;
       });
+    return () => (wanted = false);
   });
 
   function pick(uid: string | null) {
@@ -129,7 +134,7 @@
 
   function setSort(e: Event) {
     sort = (e.currentTarget as HTMLSelectElement).value as Sort;
-    localStorage.setItem(SORT_KEY, sort);
+    onDevice.set(SORT_KEY, sort);
   }
 </script>
 
@@ -174,7 +179,7 @@
       {#if kinds.length > 1}
         <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
         <div class="filters" role="group" aria-label={t("library.filter")}>
-          {#each ["all", ...kinds] as key (key)}
+          {#each ["all", ...kinds.filter((k) => k !== "all")] as key (key)}
             <button aria-pressed={filter === key} class:active={filter === key} onclick={() => (filter = key)}>
               {key === "all" ? t("library.all") : typeLabel(key)}
             </button>
@@ -205,7 +210,12 @@
   </div>
   {/if}
 
-  {#if items === null}
+  {#if failed}
+    <div class="empty" role="alert">
+      <h2>{t("library.readFailed")}</h2>
+      <button class="btn primary" onclick={() => attempt++}>{t("common.retry")}</button>
+    </div>
+  {:else if items === null}
     <div class="poster-grid" aria-hidden="true">
       {#each Array(12) as _, i (i)}<div class="ph skeleton"></div>{/each}
     </div>

@@ -9,6 +9,8 @@
     "skipLibCheck": true,
     "sourceMap": true,
     "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
     "moduleResolution": "bundler"
   },
   // `#lib/…` is a subpath import (package.json's "imports"). SvelteKit's config sets no

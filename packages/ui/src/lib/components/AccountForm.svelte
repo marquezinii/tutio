@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "#lib/api.ts";
-  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
   import LegalNote from "./LegalNote.svelte";
   import ConfirmSignUp from "./ConfirmSignUp.svelte";
   import ResetPassword from "./ResetPassword.svelte";
@@ -46,7 +46,7 @@
       }
       await done();
     } catch (err) {
-      error = errorText(err);
+      error = errorTextOr(err, "err.sync_auth_failed");
     } finally {
       busy = false;
     }

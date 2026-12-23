@@ -195,8 +195,8 @@ export interface Stream {
     bingeGroup?: string | null;
     filename?: string | null;
     videoSize?: number | null;
-    /** Headers some links need (`request`/`response`), passed through to the player. */
-    proxyHeaders?: Record<string, unknown> | null;
+    /** Headers some links need, as the add-on wrote them: only the core reads them. */
+    proxyHeaders?: unknown;
   };
 }
 
@@ -445,6 +445,33 @@ export interface AddonsAccess {
   mainName: string;
   mainId: number | null;
 }
+
+/** The settings the interface reads and saves by name (the core's own are in `tutio_core::keys`). */
+export type SettingKey =
+  | "ui"
+  | "language"
+  | "welcome_done"
+  | "import_hint_dismissed"
+  | "sources_hint_dismissed"
+  | "skip.aniskip"
+  | "discord.presence";
+
+/** What the page may change in the player: the shell's `allowed_property` and `sound-mode`
+ * (scripts/command-types.test.mjs checks they agree). */
+export type PlayerProperty =
+  | "volume"
+  | "pause"
+  | "speed"
+  | "aid"
+  | "sid"
+  | "fullscreen"
+  | "brightness"
+  | "sub-margin-y"
+  | "sub-delay"
+  | "audio-delay"
+  | "pip"
+  | "pip-labels"
+  | "sound-mode";
 
 export interface HomePrefs {
   /** Catalog keys (`transportUrl|type|id`) hidden from the home screen. */

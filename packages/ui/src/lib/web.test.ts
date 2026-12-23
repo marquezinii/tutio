@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import webCrate from "../../../../crates/tutio-web/src/lib.rs?raw";
 import { COMMANDS } from "./commands";
-import { LOCAL_COMMANDS, UNSUPPORTED } from "./web.svelte";
+import { LOCAL_COMMANDS, UNSUPPORTED, webInvoke } from "./web.svelte";
 
 /** The names in one `pub const NAME: &[&str] = &[...]` of crates/tutio-web. */
 const listed = (name: string) => {
@@ -26,6 +26,21 @@ describe("the web version", () => {
   it("keeps_its_own_commands_out_of_the_interface", () => {
     const typed = new Set<string>(COMMANDS);
     expect(listed("WORKER_COMMANDS").filter((c) => typed.has(c))).toEqual([]);
+  });
+});
+
+describe("links the page opens", () => {
+  it("only the web and an email", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("window", { open });
+    for (const url of ["javascript:alert(1)", "data:text/html,x", "http://plain.example", "file:///C:/x", " https://x"]) {
+      await expect(webInvoke("open_link", { url })).rejects.toBe("invalid_url");
+    }
+    expect(open).not.toHaveBeenCalled();
+    await webInvoke("open_link", { url: "https://tutio.online" });
+    await webInvoke("open_link", { url: "mailto:contact@tutio.online" });
+    expect(open).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
   });
 });
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, inWeb } from "#lib/api.ts";
-  import { errorText, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, t, timeAgo } from "#lib/i18n/index.svelte.ts";
   import { loadProfiles } from "#lib/session.svelte.ts";
   import type { SyncInfo } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
@@ -66,7 +66,7 @@
       mode = "signIn";
       await loadProfiles();
     } catch (err) {
-      error = errorText(err);
+      error = errorTextOr(err, "err.sync_auth_failed");
     } finally {
       busy = false;
     }
@@ -98,7 +98,7 @@
       await api.syncNow();
       await loadProfiles();
     } catch (err) {
-      error = errorText(err);
+      error = errorTextOr(err, "err.sync_failed");
     } finally {
       busy = false;
       await refresh();
@@ -118,7 +118,7 @@
       await loadProfiles();
     } catch (err) {
       if (String(err).includes("sync_unsent")) leaving = "unsent";
-      else error = errorText(err);
+      else error = errorTextOr(err, "err.unexpected");
     } finally {
       busy = false;
       await refresh();
@@ -134,7 +134,7 @@
       if (official) serverKey = "";
       showServer = false;
     } catch (err) {
-      serverError = errorText(err);
+      serverError = errorTextOr(err, "settings.notSaved");
     }
   }
 
@@ -160,7 +160,7 @@
         <span>
           {#if !info.available}{t("sync.unavailable")}
           {:else if info.needsSignIn}{t("sync.needsSignIn")}
-          {:else if info.error}{errorText(info.error)}
+          {:else if info.error}{errorTextOr(info.error, "err.sync_failed")}
           {:else}{ago(info.lastSync)}{/if}
         </span>
       </div>

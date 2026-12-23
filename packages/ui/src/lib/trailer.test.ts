@@ -60,6 +60,7 @@ describe("playerEvent", () => {
     expect(playerEvent(yt, JSON.stringify({ event: "onStateChange", info: 1 }))).toBeNull();
     expect(playerEvent(yt, JSON.stringify({ event: "infoDelivery", info: { currentTime: 3 } }))).toBeNull();
     expect(playerEvent(yt, "not json")).toBeNull();
+    expect(playerEvent(yt, "null")).toBeNull();
     expect(playerEvent(yt, { event: "onError", info: 150 })).toBeNull();
     // Only YouTube's own frame speaks for the player.
     expect(playerEvent("https://evil.example", JSON.stringify({ event: "onError", info: 150 }))).toBeNull();

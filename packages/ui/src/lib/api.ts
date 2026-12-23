@@ -4,12 +4,15 @@ import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { cacheClear, cached } from "./cache";
-import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, RetOf } from "./commands";
+import { readHomePrefs, readPlayerPrefs } from "./saved";
+import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, RetOf, TrackerService } from "./commands";
 import type {
   Binge,
   Chapter,
   HomePrefs,
   PlayerPrefs,
+  PlayerProperty,
+  SettingKey,
   SeenMark,
   AddonResult,
   CatalogRef,
@@ -119,23 +122,23 @@ export const api = {
   setWatched: (items: SeenMark[], seen: boolean) => invoke("watched_set", { items, seen }),
   removeProgress: (metaId: string) => invoke("progress_remove", { metaId }),
 
-  setting: (key: string) => invoke("setting_get", { key }),
-  setSetting: (key: string, value: string) => invoke("setting_set", { key, value }),
+  setting: (key: SettingKey) => invoke("setting_get", { key }),
+  setSetting: (key: SettingKey, value: string) => invoke("setting_set", { key, value }),
   /** The subtitle choice the active profile made in the player: `null` = off, `""` = on (no language known). */
   rememberSubtitles: (lang: string | null) => invoke("subs_remember", { lang }),
-  playerPrefs: async () => JSON.parse((await invoke("setting_get", { key: "player" })) ?? "{}") as PlayerPrefs,
+  playerPrefs: async () => readPlayerPrefs(await invoke("setting_get", { key: "player" })),
   savePlayerPrefs: (p: PlayerPrefs) => invoke("setting_set", { key: "player", value: JSON.stringify(p) }),
-  homePrefs: async () => JSON.parse((await invoke("setting_get", { key: "home" })) ?? "{}") as HomePrefs,
+  homePrefs: async () => readHomePrefs(await invoke("setting_get", { key: "home" })),
   saveHomePrefs: (p: HomePrefs) => invoke("setting_set", { key: "home", value: JSON.stringify(p) }),
 
   syncStatus: () => invoke("sync_status"),
   // Settings › Connected services (Trakt, SIMKL), for the active profile.
   trackersStatus: () => invoke("trackers_status"),
-  trackerConnect: (service: string) => invoke("tracker_connect", { service }),
-  trackerPoll: (service: string) => invoke("tracker_poll", { service }),
-  trackerCancel: (service: string) => invoke("tracker_cancel", { service }),
-  trackerImport: (service: string) => invoke("tracker_import", { service }),
-  trackerDisconnect: (service: string) => invoke("tracker_disconnect", { service }),
+  trackerConnect: (service: TrackerService) => invoke("tracker_connect", { service }),
+  trackerPoll: (service: TrackerService) => invoke("tracker_poll", { service }),
+  trackerCancel: (service: TrackerService) => invoke("tracker_cancel", { service }),
+  trackerImport: (service: TrackerService) => invoke("tracker_import", { service }),
+  trackerDisconnect: (service: TrackerService) => invoke("tracker_disconnect", { service }),
   /** `null`: a code was emailed, finish with syncConfirmSignUp. Older servers sign in at once. */
   syncSignUp: (email: string, password: string) =>
     invoke("sync_sign_up", { email, password, locale: locale() }),
@@ -291,7 +294,7 @@ export const api = {
     invoke("play", { request: { stream, resumeAt: resumeAt ?? null, kind: kind ?? null, videoId: videoId ?? null } }),
   playerCommand: (...args: (string | number)[]) =>
     invoke("player_command", { args: args.map(String) }),
-  playerSet: (name: string, value: string | number | boolean) =>
+  playerSet: (name: PlayerProperty, value: string | number | boolean) =>
     invoke("player_set", {
       name,
       value: typeof value === "boolean" ? (value ? "yes" : "no") : String(value),

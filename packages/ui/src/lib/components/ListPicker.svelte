@@ -57,9 +57,13 @@
     busy = true;
     try {
       const list = await api.createList(name);
-      await api.addToList(list.uid, meta);
+      // It exists from here on: trying again after a failed add must not make a second one.
       name = "";
-      await load();
+      try {
+        await api.addToList(list.uid, meta);
+      } finally {
+        await load();
+      }
     } catch (err) {
       onerror(errorTextOr(err, "lists.saveFailed"));
     } finally {

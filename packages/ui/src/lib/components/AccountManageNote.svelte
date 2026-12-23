@@ -10,7 +10,7 @@
 
 <p class="manage">
   <span>{t("account.manageText")}</span>
-  <button class="btn small" onclick={() => api.openLink(accountPage(locale()))}><Icon name="external" size={16} />{t("account.manageLink")}</button>
+  <button class="btn small" onclick={() => api.openLink(accountPage(locale())).catch(() => {})}><Icon name="external" size={16} />{t("account.manageLink")}</button>
 </p>
 
 <style>

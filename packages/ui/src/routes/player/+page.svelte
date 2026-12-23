@@ -7,7 +7,7 @@
 </script>
 
 <script lang="ts">
-  import { errorText, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { errorText, errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
   import { trackLabel } from "#lib/langs.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -18,7 +18,7 @@
   import type { Playback } from "#lib/commands.ts";
   import { FINISHED, endOf, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
-  import { candidateLabel, isPlaylist, keepsSavedPlace, liveStats, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
+  import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { countdown } from "#lib/player/countdown.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
@@ -258,7 +258,9 @@
   // Why the last link failed: shown when it was the only one ("Finding the best source…"
   // must not end up as the error text).
   let lastFailure = "";
-  // The last search found no link at all: "another source" leads nowhere, the add-ons do.
+  // Why the search itself failed: "no source" would send the person to look for add-ons.
+  let searchFailure = "";
+  // The last search ran and found no link at all: "another source" leads nowhere, the add-ons do.
   let noLinks = $state(false);
 
   async function next() {
@@ -268,7 +270,10 @@
       status = "opening";
       if (fetches === 0) message = t("player.finding");
       fetches++;
-      queue = await api.autoSources(request.meta.type, request.videoId, tried, request.binge ?? null).catch(() => []);
+      queue = await api.autoSources(request.meta.type, request.videoId, tried, request.binge ?? null).catch((e) => {
+        searchFailure = errorTextOr(e, "player.noSources");
+        return [];
+      });
       lastBatch = queue.length;
       if (exiting) return;
     }
@@ -277,9 +282,9 @@
     if (!c) {
       status = "error";
       // Not one link to try: no add-on gives videos for this title (often none gives any).
-      noLinks = tried.length === 0;
+      noLinks = tried.length === 0 && !searchFailure;
       // Without the torrent engine, its reason says more than "none of n worked".
-      message = tried.length > 1 && !engineDown ? t("player.noneWorked", { n: tried.length }) : tried.length ? lastFailure || message : t("player.noSources");
+      message = tried.length > 1 && !engineDown ? t("player.noneWorked", { n: tried.length }) : tried.length ? lastFailure || message : searchFailure || t("player.noSources");
       return;
     }
     current = c;
@@ -465,7 +470,7 @@
     // Five minutes before the end (gathered links stay usable ten), past the episode's middle.
     if (duration - time > 300 || time / duration < 0.5) return;
     prefetched = true;
-    api.prefetchSources(request.meta.type, following.id);
+    api.prefetchSources(request.meta.type, following.id).catch(() => {});
   }
 
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
@@ -1187,14 +1192,13 @@
         peers = null;
         return;
       }
-      const live = liveStats(await api.torrentStats().catch(() => null));
-      peers = live ? t("player.peersStats", { peers: live.peers ?? 0, speed: live.speed }) : null;
+      const live = await api.torrentStats().catch(() => null);
+      peers = live ? t("player.peersStats", { peers: live.peers, speed: live.speed }) : null;
       // Nobody to download from: after 15 s with no peer at all (and no picture yet) the next
       // link is tried instead of waiting out the whole minute. Counted once the torrent is
       // open: before its metadata arrives the engine has nothing to report.
-      const livePeers = live?.peers;
-      if (!gotPicture && attemptLive && fallback && typeof livePeers === "number") {
-        if (livePeers > 0) peerlessSince = null;
+      if (live && !gotPicture && attemptLive && fallback) {
+        if (live.peers > 0) peerlessSince = null;
         else if (peerlessSince === null) peerlessSince = Date.now();
         else if (Date.now() - peerlessSince > 15_000) failed(t("player.noPeers"));
       }

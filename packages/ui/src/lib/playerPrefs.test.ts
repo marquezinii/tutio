@@ -74,4 +74,17 @@ describe("player preferences", () => {
     expect(await m.savePlayerPrefs({ volume: 70 })).toBe(true);
     expect(savePlayerPrefsApi).toHaveBeenCalledWith({ ...m.PLAYER_DEFAULTS, volume: 70 });
   });
+
+  it("a_change_that_was_not_saved_goes_back_to_what_is", async () => {
+    playerPrefsApi.mockResolvedValue({ volume: 40 });
+    const m = await load();
+    expect(await m.savePlayerPrefs({ seekStep: 5 })).toBe(true);
+    savePlayerPrefsApi.mockRejectedValueOnce("storage_failed: disk full");
+    const patch = { volume: 90, seekStep: 30 };
+    await expect(m.savePlayerPrefs(patch)).rejects.toBe("storage_failed: disk full");
+    // Moved again while the first save was failing: that one stays.
+    m.playerPrefs.volume = 60;
+    m.undoPlayerPrefs(patch);
+    expect(m.playerPrefs).toEqual({ ...m.PLAYER_DEFAULTS, volume: 60, seekStep: 5 });
+  });
 });

@@ -38,6 +38,14 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "load").mockReturnValue(undefined);
 });
 
+// `player` restored from a backup as `null` failed every source.
+it("plays with saved preferences that can't be read", async () => {
+  for (const saved of ["null", "5", "[]", "{oops", '{"subScale":"big","subColor":7}']) {
+    playerWorker(async (cmd) => (cmd === "web_subtitles" ? [] : saved));
+    await expect(play()).resolves.toBeInstanceOf(HTMLVideoElement);
+  }
+});
+
 describe("jumping in the browser's player", () => {
   it("says where the film went before the source answers, so a broken one leaves the place", async () => {
     const v = await play();

@@ -3,7 +3,7 @@
   import { switchLanguage } from "#lib/language.ts";
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri, inWeb, listen } from "#lib/api.ts";
-  import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
+  import { loadPlayerPrefs, playerPrefs, savePlayerPrefs, undoPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { catalogName, rowKey } from "#lib/catalogs.ts";
   import { loadHiddenRows, toggleHomeRow } from "#lib/homePrefs.ts";
   import Avatar from "#lib/components/Avatar.svelte";
@@ -11,7 +11,7 @@
   import ProfileEditor from "#lib/components/ProfileEditor.svelte";
   import SyncSection from "#lib/components/SyncSection.svelte";
   import ConnectedServices from "#lib/components/ConnectedServices.svelte";
-  import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
+  import { LOCALES, errorTextOr, locale, setLocale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { sourcePrefs, typeLabel } from "#lib/playback.svelte.ts";
   import { MAX_PROFILES, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { openOnboarding } from "#lib/onboarding.svelte.ts";
@@ -94,19 +94,16 @@
   // Audio and subtitle language (lib/langChoices.ts): a choice is saved with English as its fallback.
   async function setLang(field: "audioLangs" | "subLangs", e: Event) {
     const v = (e.currentTarget as HTMLSelectElement).value;
-    prefs[field] = v ? withFallback(v) : "";
-    await savePrefs();
+    await savePrefs({ [field]: v ? withFallback(v) : "" });
   }
 
   async function setPref<K extends keyof PlayerPrefs>(k: K, v: PlayerPrefs[K]) {
-    prefs[k] = v;
-    await savePrefs();
+    await savePrefs({ [k]: v });
   }
 
   const sound = $derived(soundMode(prefs));
   async function setSound(e: Event) {
-    Object.assign(prefs, soundPatch((e.currentTarget as HTMLSelectElement).value as SoundMode));
-    await savePrefs();
+    await savePrefs(soundPatch((e.currentTarget as HTMLSelectElement).value as SoundMode));
   }
 
   const SUB_COLORS: [string, MessageKey][] = [
@@ -120,7 +117,7 @@
     try {
       flash(tn("settings.cacheCleared", await api.clearCache()));
     } catch (e) {
-      flash(errorText(e));
+      flash(errorTextOr(e, "err.unexpected"));
     }
   }
 
@@ -146,7 +143,7 @@
         }
       }
     } catch (e) {
-      flash(errorText(e));
+      flash(errorTextOr(e, "err.unexpected"));
       return;
     }
     flash(tn("settings.continueCleared", cleared));
@@ -207,14 +204,11 @@
   });
 
   async function setSourceMode(mode: SourceMode) {
-    prefs.sourceMode = mode;
-    sourcePrefs.mode = mode;
-    await savePrefs();
+    if (await savePrefs({ sourceMode: mode })) sourcePrefs.mode = mode;
   }
 
   async function setQuality(e: Event) {
-    prefs.quality = (e.currentTarget as HTMLSelectElement).value as QualityPref;
-    await savePrefs();
+    await savePrefs({ quality: (e.currentTarget as HTMLSelectElement).value as QualityPref });
   }
 
   async function clearSourceHistory() {
@@ -222,7 +216,7 @@
       await api.clearSourceStats();
       flash(t("settings.sourceHistoryCleared"));
     } catch (e) {
-      flash(errorText(e));
+      flash(errorTextOr(e, "err.unexpected"));
     }
   }
 
@@ -274,8 +268,11 @@
     }
   }
 
-  async function savePrefs() {
-    if (await savePlayerPrefs()) flash(t("settings.playerSaved"));
+  async function savePrefs(patch: Partial<PlayerPrefs>): Promise<boolean> {
+    const saved = await savePlayerPrefs(patch).catch(() => false);
+    if (!saved) undoPlayerPrefs(patch);
+    flash(t(saved ? "settings.playerSaved" : "settings.notSaved"));
+    return saved;
   }
 
   // Saved on the saved copy, never on what this page drew: until that copy is read, the
@@ -288,7 +285,7 @@
       if (next) hidden = next;
       else flash(t("settings.homeNotSaved"));
     } catch (err) {
-      flash(errorText(err));
+      flash(errorTextOr(err, "err.unexpected"));
     }
     // The switch flipped itself; when nothing was saved, `checked` doesn't change, so Svelte
     // wouldn't touch the box: set it to what the saved rows say.
@@ -351,7 +348,7 @@
     try {
       flash(t("settings.backupSaved", { path: await api.exportBackup() }));
     } catch (e) {
-      flash(t("settings.backupFailed", { error: errorText(e) }));
+      flash(t("settings.backupFailed", { error: errorTextOr(e, "err.unexpected") }));
     } finally {
       backupBusy = false;
     }
@@ -373,7 +370,7 @@
       else leftOut = text;
       loadSaved();
     } catch (err) {
-      flash(errorText(err));
+      flash(errorTextOr(err, "err.unexpected"));
     } finally {
       backupBusy = false;
     }
@@ -532,7 +529,7 @@
         {#each [2, 4, 8, 15, 25, 40] as gb (gb)}<option value={String(gb)}>{t("settings.upToGb", { n: gb })}</option>{/each}
       </select>
       <label for="exclude">{t("settings.excludeWords")}</label>
-      <input id="exclude" class="field" bind:value={prefs.excludeWords} onchange={savePrefs} placeholder={t("settings.excludeWordsPlaceholder")} />
+      <input id="exclude" class="field" bind:value={prefs.excludeWords} onchange={() => savePrefs({ excludeWords: prefs.excludeWords })} placeholder={t("settings.excludeWordsPlaceholder")} />
       <span class="grid-label">{t("settings.hideCam")}</span>
       <label class="switch">
         <input type="checkbox" checked={prefs.hideCam ?? false} onchange={(e) => setPref("hideCam", e.currentTarget.checked)} aria-label={t("settings.hideCam")} />
@@ -601,7 +598,7 @@
 
       <label for="volume">{t("settings.startVolume")}</label>
       <div class="range">
-        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={prefs.volume} onchange={savePrefs} />
+        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={prefs.volume} onchange={() => savePrefs({ volume: prefs.volume })} />
         <span>{Math.min(prefs.volume ?? 100, MAX_VOLUME)}%</span>
       </div>
 
@@ -623,7 +620,7 @@
 
         <span class="grid-label">{t("settings.hwdec")}</span>
         <label class="switch">
-          <input type="checkbox" bind:checked={prefs.hwdec} onchange={savePrefs} aria-label={t("settings.hwdec")} />
+          <input type="checkbox" bind:checked={prefs.hwdec} onchange={() => savePrefs({ hwdec: prefs.hwdec })} aria-label={t("settings.hwdec")} />
           <span class="track" aria-hidden="true"></span>
           <span class="hint">{t("settings.hwdecHint")}</span>
         </label>
@@ -663,7 +660,7 @@
 
       <label for="sscale">{t("settings.subSize")}</label>
       <div class="range">
-        <input id="sscale" type="range" min="0.6" max="2" step="0.1" bind:value={prefs.subScale} onchange={savePrefs} />
+        <input id="sscale" type="range" min="0.6" max="2" step="0.1" bind:value={prefs.subScale} onchange={() => savePrefs({ subScale: prefs.subScale })} />
         <span>{Math.round((prefs.subScale ?? 1) * 100)}%</span>
       </div>
 
@@ -684,7 +681,7 @@
       {#if !inWeb}
       <label for="spos">{t("settings.subPos")}</label>
       <div class="range">
-        <input id="spos" type="range" min="70" max="100" step="1" bind:value={prefs.subPos} onchange={savePrefs} />
+        <input id="spos" type="range" min="70" max="100" step="1" bind:value={prefs.subPos} onchange={() => savePrefs({ subPos: prefs.subPos })} />
         <span>{(prefs.subPos ?? 100) >= 100 ? t("settings.subPosBottom") : `${100 - (prefs.subPos ?? 100)}`}</span>
       </div>
       {/if}

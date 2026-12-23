@@ -8,6 +8,7 @@
 // another tab" with a button that takes it over: the first tab then lets go and says the same.
 import { setLocale, systemLocale } from "./i18n/index.svelte";
 import type { ArgsOf, CommandName, RetOf, UpdateStatus } from "./commands";
+import { inTab } from "./pageStorage";
 import { emitWeb } from "./webEvents";
 import { measureCaps, playerWorker, webCommand, webPlay, webSet, webStop } from "./webPlayer";
 
@@ -40,6 +41,8 @@ type Local = { [K in CommandName]?: (args: ArgsOf<K>) => RetOf<K> | Promise<RetO
 /** What the page answers itself: what only an app has, as a browser has it. */
 const LOCAL: Local = {
   open_link: ({ url }) => {
+    // The web and an email, nothing a page could run (the apps' rule is `link_allowed`).
+    if (!/^(https:\/\/|mailto:)/i.test(url)) throw "invalid_url";
     window.open(url, "_blank", "noopener,noreferrer");
   },
   // Every deploy is the new version: nothing to download or install.
@@ -48,7 +51,7 @@ const LOCAL: Local = {
   update_apply: () => {},
   update_hold: () => {},
   update_notice: () => ({ requested: false, waitingSince: null }),
-  device_insets: () => ({ top: 0, bottom: 0 }),
+  device_insets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   discord_available: () => false,
   discord_presence: () => {},
   torrent_stats: () => null,
@@ -139,13 +142,9 @@ const TAKE = "tutio.take";
 
 function started() {
   if (worker || typeof Worker === "undefined") return;
-  let take = false;
-  try {
-    take = sessionStorage.getItem(TAKE) !== null;
-    sessionStorage.removeItem(TAKE);
-  } catch {
-    // A browser that keeps nothing for the page: the worker finds out and says so.
-  }
+  // In a browser that keeps nothing for the page, the worker finds out and says so.
+  const take = inTab.get(TAKE) !== null;
+  inTab.remove(TAKE);
   if (take) channel?.postMessage("take");
   boot(take);
 }
@@ -155,7 +154,7 @@ function started() {
  * holds (the profile, the lists, a film and its place) is from before the other tab's turn.
  */
 export function useHere() {
-  sessionStorage.setItem(TAKE, "1");
+  inTab.set(TAKE, "1");
   location.reload();
 }
 

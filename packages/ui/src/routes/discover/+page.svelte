@@ -16,7 +16,9 @@
   import ScrollRow from "#lib/components/ScrollRow.svelte";
   import { genreLabel } from "#lib/genres.ts";
   import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
+  import { inTab } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { savedObject, text } from "#lib/saved.ts";
   import { isKids } from "#lib/session.svelte.ts";
   import type { DiscoverCatalog, MetaPreview } from "#lib/types.ts";
 
@@ -58,8 +60,9 @@
           const linked: Choice | null = q.get("type")
             ? { type: q.get("type") ?? "", catalog: q.get("catalog") ?? "", genre: q.get("genre") ?? "" }
             : null;
-          const saved = linked ?? (JSON.parse(sessionStorage.getItem(SAVED) ?? "null") as Choice | null);
-          if (saved && list.some((c) => c.type === saved.type)) choice = saved;
+          const kept = savedObject(inTab.get(SAVED));
+          const saved = linked ?? { type: text(kept.type) ?? "", catalog: text(kept.catalog) ?? "", genre: text(kept.genre) ?? "" };
+          if (list.some((c) => c.type === saved.type)) choice = saved;
           else if (list.length && !list.some((c) => c.type === choice.type)) choice = { type: list[0].type, catalog: "", genre: "" };
         } catch {
           // Keep the defaults.
@@ -93,7 +96,7 @@
         returning = false;
         return;
       }
-      sessionStorage.setItem(SAVED, saved);
+      inTab.set(SAVED, saved);
       // Back from a title returns to this choice, not to the one a "See all" link carried: the
       // link's address leaves the history (a shallow goto would keep it in page.url).
       if (page.url.searchParams.has("type")) {

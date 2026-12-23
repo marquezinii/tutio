@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from "#lib/api.ts";
   import { AVATARS, INITIAL_AVATAR } from "#lib/avatars.ts";
-  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
   import { PROFILE_COLORS, loadProfiles, session } from "#lib/session.svelte.ts";
   import type { Profile } from "#lib/types.ts";
   import Avatar from "./Avatar.svelte";
@@ -49,7 +49,7 @@
       await loadProfiles();
       onclose();
     } catch (e) {
-      error = errorText(e);
+      error = errorTextOr(e, "err.unexpected");
     } finally {
       busy = false;
     }
@@ -68,7 +68,7 @@
       await loadProfiles();
       onclose();
     } catch (e) {
-      error = errorText(e);
+      error = errorTextOr(e, "err.unexpected");
     } finally {
       busy = false;
     }

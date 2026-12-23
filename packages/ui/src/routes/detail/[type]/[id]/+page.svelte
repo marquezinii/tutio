@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { errorText, errorTextOr, formatDate, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, formatDate, locale, t } from "#lib/i18n/index.svelte.ts";
   import { genreLabel } from "#lib/genres.ts";
   import { outcome } from "#lib/outcome.ts";
   import { trailerList, type Trailer } from "#lib/trailer.ts";
@@ -313,7 +313,7 @@
     } catch (e) {
       // Those marks went back to what is saved: a read still out may set them again.
       marks.release(ids, rev);
-      notify(errorText(e));
+      notify(errorTextOr(e, "err.unexpected"));
     }
   }
 
@@ -458,7 +458,7 @@
 {#if error}
   <div class="page state">
     <h1>{t("detail.failedTitle")}</h1>
-    <p class="muted">{errorText(error)}</p>
+    <p class="muted">{errorTextOr(error, "err.bad_answer")}</p>
     <button class="btn" onclick={() => history.back()}><Icon name="back" size={18} />{t("common.back")}</button>
   </div>
 {:else if !meta}
@@ -651,7 +651,7 @@
             {#each groups as g, gi (gi)}
               {#if g.streams.length || g.error}
                 <h3>{g.addon}</h3>
-                {#if g.error}<p class="hint small">{t("detail.addonFailed", { error: errorText(g.error) })}</p>{/if}
+                {#if g.error}<p class="hint small">{errorTextOr(g.error, "detail.addonFailed")}</p>{/if}
                 {#each g.streams as s, i (i)}
                   {@const name = streamName(s)}
                   {@const link = webLink(s)}

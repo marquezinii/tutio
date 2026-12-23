@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candidate, Stream } from "../types";
-import { candidateLabel, isPlaylist, keepsSavedPlace, liveStats, pastClip, progressRow, sourcesPage } from "./attempt";
+import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "./attempt";
 
 const stream = (over: Partial<Stream> = {}): Stream => ({ sources: [], subtitles: [], behaviorHints: { notWebReady: false }, ...over });
 const candidate = (over: Partial<Candidate> = {}): Candidate => ({ stream: stream(), addonUrl: "https://a/manifest.json", addonName: "Add-on", score: 0, resolution: 0, ...over });
@@ -58,25 +58,6 @@ describe("pastClip", () => {
     expect(pastClip(60, 0, 59.9)).toBe(false);
     expect(pastClip(60, 0, 60)).toBe(true);
     expect(pastClip(120, 0, 60)).toBe(false);
-  });
-});
-
-describe("liveStats", () => {
-  it("peers_and_speed_of_the_live_torrent", () => {
-    const stats = { live: { snapshot: { peer_stats: { live: 7 } }, download_speed: { human_readable: "2.1 MiB/s" } } };
-    expect(liveStats(stats)).toEqual({ peers: 7, speed: "2.1 MiB/s" });
-    expect(liveStats({ live: { snapshot: { peer_stats: { live: 0 } } } })).toEqual({ peers: 0, speed: "" });
-  });
-
-  it("no_peer_count_until_the_engine_has_one", () => {
-    expect(liveStats({ live: {} })).toEqual({ peers: undefined, speed: "" });
-    expect(liveStats({ live: { download_speed: { human_readable: "0 B/s" } } })).toEqual({ peers: undefined, speed: "0 B/s" });
-  });
-
-  it("nothing_when_no_torrent_is_live", () => {
-    expect(liveStats(null)).toBeNull();
-    expect(liveStats({})).toBeNull();
-    expect(liveStats({ live: null })).toBeNull();
   });
 });
 

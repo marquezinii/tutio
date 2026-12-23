@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
   import { api, listen } from "#lib/api.ts";
   import { CINEMETA } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
@@ -154,7 +154,7 @@
     </div>
   </form>
   {/if}
-  {#if error}<p class="err" role="alert">{errorText(error)}</p>{/if}
+  {#if error}<p class="err" role="alert">{errorTextOr(error, "err.unexpected")}</p>{/if}
 
   {#if loaded && addons.length === 0}
     <p class="muted empty">
