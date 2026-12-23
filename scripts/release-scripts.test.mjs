@@ -124,6 +124,15 @@ test("android_feed_announces_the_version_build_and_hash", () => {
   assert.equal(JSON.parse(t.read("out/bare.json")).notes, "");
 });
 
+test("android_feed_refuses_what_no_phone_would_install", () => {
+  const t = tree();
+  t.put("out/app.apk", "apk bytes");
+  assert.notEqual(run(t.root, "android-feed.mjs", ["out/app.apk", "out/feed.json", "http://dl/x.apk"]).status, 0);
+  t.put("package.json", JSON.stringify({ version: "1..2026" }));
+  assert.notEqual(run(t.root, "android-feed.mjs", ["out/app.apk", "out/feed.json", "https://dl/x.apk"]).status, 0);
+  assert.ok(!existsSync(join(t.root, "out/feed.json")));
+});
+
 test("android_feed_needs_its_arguments_and_a_readable_build_number", () => {
   const t = tree();
   const r = run(t.root, "android-feed.mjs", ["only.apk"]);
