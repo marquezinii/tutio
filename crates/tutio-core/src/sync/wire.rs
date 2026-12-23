@@ -1,7 +1,7 @@
 //! The types that travel between this device and the sync backend: the backend's address,
 //! the signed-in session, and one row type per synced table.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::now;
 pub use crate::keys::ACCOUNT_PREFIX;
@@ -50,13 +50,33 @@ pub struct AddonChanges {
 
 // ---- wire rows -------------------------------------------------------------------
 
+/// A date from the account, with room for the next changes: older versions did send dates far
+/// in the future, and the server keeps whatever fits a `bigint`. Taken at the very end, the next
+/// change ("one second later") overflowed into a number SQLite stores as REAL, and that
+/// profile's history couldn't be read again.
+///
+/// The end is that far on purpose: the server settles changes by the dates it holds, so one
+/// shortened here (as a backup's is, `sane_date`) would lose every later change without a word.
+fn date<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    i64::deserialize(deserializer).map(|at| at.clamp(0, i64::MAX / 2))
+}
+
+/// A place in an order, with room for the next ones: the server's column is an `integer`, and
+/// refuses whatever is created after a row at its very end.
+fn position<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    const FAR: i64 = 1_000_000;
+    i64::deserialize(deserializer).map(|at| at.clamp(-FAR, FAR))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProfileRow {
     pub uid: String,
     pub name: String,
     pub color: String,
     pub avatar: Option<String>,
+    #[serde(deserialize_with = "position")]
     pub position: i64,
+    #[serde(deserialize_with = "date")]
     pub updated_at: i64,
     pub deleted: bool,
     /// The PIN hash (`store/pin.rs`). Written only by the account's web page: read on every
@@ -76,7 +96,9 @@ pub struct LibraryRow {
     pub meta_type: String,
     pub name: String,
     pub poster: Option<String>,
+    #[serde(deserialize_with = "date")]
     pub added_at: i64,
+    #[serde(deserialize_with = "date")]
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -87,7 +109,9 @@ pub struct ListRow {
     pub profile_uid: String,
     pub uid: String,
     pub name: String,
+    #[serde(deserialize_with = "position")]
     pub position: i64,
+    #[serde(deserialize_with = "date")]
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -101,7 +125,9 @@ pub struct ListItemRow {
     pub meta_type: String,
     pub name: String,
     pub poster: Option<String>,
+    #[serde(deserialize_with = "date")]
     pub added_at: i64,
+    #[serde(deserialize_with = "date")]
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -117,6 +143,7 @@ pub struct ProgressRow {
     pub background: Option<String>,
     pub position_secs: f64,
     pub duration_secs: f64,
+    #[serde(deserialize_with = "date")]
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -128,7 +155,9 @@ pub struct WatchedRow {
     pub meta_id: String,
     pub meta_type: String,
     pub name: String,
+    #[serde(deserialize_with = "date")]
     pub marked_at: i64,
+    #[serde(deserialize_with = "date")]
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -136,8 +165,10 @@ pub struct WatchedRow {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AddonRow {
     pub transport_url: String,
+    #[serde(deserialize_with = "position")]
     pub position: i64,
     pub enabled: bool,
+    #[serde(deserialize_with = "date")]
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -146,6 +177,7 @@ pub struct AddonRow {
 pub struct SettingRow {
     pub key: String,
     pub value: String,
+    #[serde(deserialize_with = "date")]
     pub updated_at: i64,
 }
 

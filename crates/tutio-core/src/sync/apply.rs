@@ -104,7 +104,7 @@ impl Store {
                             .prepare_cached(
                                 "UPDATE profiles SET updated_at = ?2, dirty = 1 WHERE id = ?1",
                             )?
-                            .execute(params![id, r.updated_at + 1])?;
+                            .execute(params![id, r.updated_at.saturating_add(1)])?;
                     } else {
                         self.erase_profile(id)?;
                         n += 1;
@@ -488,6 +488,9 @@ impl Store {
                 .query_row([&r.transport_url], |q| Ok((q.get(0)?, q.get(1)?)))
                 .optional()?;
             let stone = self.stone_at(0, "addon", &r.transport_url)?;
+            if r.deleted && local.is_none() {
+                self.remember_deletion(0, "addon", &r.transport_url, r.updated_at, stone)?;
+            }
             if !Self::is_news(local, stone, r.updated_at, r.deleted) {
                 continue;
             }
@@ -1073,6 +1076,81 @@ mod tests {
         assert!(!row.deleted && row.updated_at > ahead);
         // The pulled deletion itself is not sent back.
         assert!(!out.library.iter().any(|r| r.meta_id == "tt9" && r.deleted));
+    }
+
+    /// The same for an add-on this device never had: installing it is dated after the removal.
+    #[test]
+    fn installing_after_a_pulled_removal_is_dated_after_it() {
+        let st = Store::open_in_memory().unwrap();
+        let url = "https://a/manifest.json";
+        let ahead = now() + 3600;
+        let removed = AddonRow {
+            transport_url: url.into(),
+            position: 0,
+            enabled: true,
+            updated_at: ahead,
+            deleted: true,
+        };
+        let changes = st.apply_addons(std::slice::from_ref(&removed)).unwrap();
+        assert!(changes.install.is_empty());
+        assert!(st.outbox().unwrap().addons.is_empty(), "nothing to send");
+        st.upsert_addon(&crate::Addon {
+            transport_url: url.into(),
+            manifest: serde_json::from_value(serde_json::json!({"id": "a", "name": "A"})).unwrap(),
+            enabled: true,
+        })
+        .unwrap();
+        let out = st.outbox().unwrap();
+        assert_eq!(out.addons.len(), 1);
+        assert!(!out.addons[0].deleted && out.addons[0].updated_at > ahead);
+        // Pulls overlap: the same removal again takes nothing away.
+        st.apply_addons(&[removed]).unwrap();
+        assert_eq!(st.addons().unwrap().len(), 1);
+    }
+
+    /// Dates and places as an older version (or another client) may have left them in the
+    /// account: everything on this device goes on working, and what is made next still fits.
+    #[test]
+    fn rows_out_of_range_do_not_break_the_device() {
+        let st = Store::open_in_memory().unwrap();
+        let uid = st.uid_for_test(SEEDED_PROFILE);
+        let progress: ProgressRow = serde_json::from_value(serde_json::json!({
+            "profile_uid": uid, "video_id": "tt1", "meta_id": "tt1", "meta_type": "movie",
+            "name": "One", "poster": null, "background": null, "position_secs": 60.0,
+            "duration_secs": 6000.0, "updated_at": i64::MAX, "deleted": false
+        }))
+        .unwrap();
+        st.apply_progress(&[progress]).unwrap();
+        let list: ListRow = serde_json::from_value(serde_json::json!({
+            "profile_uid": uid, "uid": "0123456789abcdef0123456789abcdef", "name": "Far",
+            "position": i32::MAX, "updated_at": -5, "deleted": false
+        }))
+        .unwrap();
+        assert_eq!((list.position, list.updated_at), (1_000_000, 0));
+        let mut again = st.continue_watching(SEEDED_PROFILE, 5).unwrap().remove(0);
+        again.position_secs = 120.0;
+        st.save_progress(SEEDED_PROFILE, &again).unwrap();
+        assert!(st.export().is_ok());
+        assert_eq!(st.continue_watching(SEEDED_PROFILE, 5).unwrap().len(), 1);
+        assert_eq!(st.outbox().unwrap().progress.len(), 1);
+    }
+
+    /// The server takes only what is newer than the row it holds, so a date far in the future
+    /// (milliseconds sent as seconds) is kept as it is: a change made here goes after it.
+    #[test]
+    fn a_change_after_a_far_date_is_still_newer_on_the_server() {
+        let st = Store::open_in_memory().unwrap();
+        let far = 1_766_000_000_000;
+        let row: LibraryRow = serde_json::from_value(serde_json::json!({
+            "profile_uid": st.uid_for_test(SEEDED_PROFILE), "meta_id": "tt1",
+            "meta_type": "movie", "name": "One", "poster": null, "added_at": far,
+            "updated_at": far, "deleted": false
+        }))
+        .unwrap();
+        st.apply_library(&[row]).unwrap();
+        st.remove_from_library(SEEDED_PROFILE, "tt1").unwrap();
+        let out = st.outbox().unwrap().library;
+        assert!(out[0].deleted && out[0].updated_at > far);
     }
 
     /// The PIN comes from the account even while this device has a newer change of its own
