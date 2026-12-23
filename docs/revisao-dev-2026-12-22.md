@@ -113,14 +113,14 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 3.17 | ✔ `62bd16f` | Retomar no Safari pode pular todas as fontes (`seekable` vazio em `loadedmetadata`) | `webPlayer.ts:221` | baixa | a confirmar (Safari) | esperar `seekable` por um instante antes de concluir |
 | 3.18 | ✔ `d73dc36` | O navegador pode apagar o banco sem aviso | `web.svelte.ts` | baixa | a confirmar | `navigator.storage.persist()` |
 | 3.19 | ✔ `d73dc36` | Banco que não abre não tem saída além de recarregar | `WebNotice.svelte` | baixa | revisor | oferecer começar de novo, com confirmação |
-| 3.20 | ⬜ | Atualização de catálogo em curso ao sair grava endereço de addon no banco novo | `tutio-web/src/browse.rs:76`, `account.rs:337` | baixa | revisor | não gravar se a conta mudou no meio |
+| 3.20 | ✔ `3baf6d4` | Atualização de catálogo em curso ao sair grava endereço de addon no banco novo | `tutio-web/src/browse.rs:76`, `account.rs:337` | baixa | revisor | não gravar se a conta mudou no meio |
 
 ## 4. Menores nos apps e no site
 
 | # | Estado | Problema | Onde | Origem | Conferência | Correção |
 |---|---|---|---|---|---|---|
-| 4.1 | ⬜ | Perfil infantil ou com PIN apagado e depois revivido por outro aparelho volta sem restrição | `20261220010000_kids_profiles.sql`, `sync/apply.rs:88` | novo | revisor | manter `kids` e `pin` na linha apagada (migração nova; deploy manual) |
-| 4.2 | ⬜ | Uma linha recusada pelo servidor segura as outras do mesmo lote; texto com NUL nunca sobe | `sync/rest.rs:106`, `sync/mod.rs:413` | antigo | conferido em parte | dividir o lote recusado e segurar só a linha culpada; tirar `\0` em `fit_for_cloud` |
+| 4.1 | ✔ `3baf6d4` | Perfil infantil ou com PIN apagado e depois revivido por outro aparelho volta sem restrição | `20261220010000_kids_profiles.sql`, `sync/apply.rs:88` | novo | revisor | manter `kids` e `pin` na linha apagada (migração nova; deploy manual) |
+| 4.2 | ✔ `3baf6d4` | Uma linha recusada pelo servidor segura as outras do mesmo lote; texto com NUL nunca sobe | `sync/rest.rs:106`, `sync/mod.rs:413` | antigo | conferido em parte | dividir o lote recusado e segurar só a linha culpada; tirar `\0` em `fit_for_cloud` |
 | 4.3 | ✔ `a60a6ef` | Restaurar backup deixa listas de fora sem avisar quando não cabem | `store/backup.rs:82,94` | novo | revisor | contar em `MergeCounts` e dizer na mensagem |
 | 4.4 | ✔ `a60a6ef` | Restaurar backup não cita os addons que falharam | `lib/restore.ts:12` | antigo | conferido | citar `addonsFailed` e manter a mensagem |
 | 4.5 | ✔ `9cd32f8` | A pausa do PIN mostra primeiro um tempo absurdo ("7230 s") | `PinPrompt.svelte:12` | novo | conferido | `now = Date.now()` quando chega resposta |
@@ -137,7 +137,7 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 4.16 | ✔ `f5f536c` | "S0 E5" no player em séries sem temporada | `player/+page.svelte:227,1330` | antigo | revisor | "Episódio N" quando a série não tem temporadas |
 | 4.17 | ✔ `0c422a0` | "Pular abertura" engole a cena inicial quando há capítulos "Intro" e "OP" | `core/src/skip.rs` `from_chapters` | novo | revisor | juntar vizinhos só nos créditos; ignorar "Intro" ao lado de um nome de abertura |
 | 4.18 | ✔ `5bbaf34` | Anime do Kitsu pode abrir o arquivo errado de um pacote | `playback/play.rs` `season_episode` | antigo | revisor | para códigos que não são `tt…`/`tmdb`, casar só pelo número do episódio |
-| 4.19 | ⬜ | Atalhos do teclado podem não responder depois de restaurar a janela minimizada | `minimized.rs:16` | possível regressão | a confirmar | se confirmar, `MoveFocus` depois de mostrar o WebView |
+| 4.19 | ✖ | Atalhos do teclado podem não responder depois de restaurar a janela minimizada | `minimized.rs:16` | possível regressão | a confirmar | se confirmar, `MoveFocus` depois de mostrar o WebView **Conferido** no Windows, com uma cópia de teste e teclas de verdade: em 34 restaurações com a janela na frente, a tecla chegou à página em todas, também quando ela voltou já com o foco (como no Alt+Tab). |
 | 4.20 | ✔ `f842c62` | Android: janelinha escura com play morto no fim do filme | `PlayerPlugin.kt:756,691` | novo | conferido em parte | em `stop()` com `inPip`, mandar a tarefa para trás; ignorar play sem `url` **Feito de outro jeito:** a janelinha fecha quando a tela do player fecha; no `stop()` ela fecharia entre duas fontes. |
 | 4.21 | ✔ `f842c62` | Android 8: bloquear a tela com a janelinha aberta a deixa sem tocar | `PlayerPlugin.kt:1040` | novo | a confirmar | `onRestart` chama `pipChanged(true)` quando ainda está na janelinha |
 | 4.22 | ✔ `f842c62` | Android: 4.0 e 6.1 podem sair nas caixas erradas | `SoundDsp.kt:107,212` | antigo | a confirmar | 4 canais = L R C S; 7 = central traseiro antes dos laterais **Feito:** 6.1. **Fica como está:** 4.0, porque o Media3 só diz quantos canais há, não quais. |
@@ -160,7 +160,7 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 4.39 | ⬜ | Botão Sponsor aponta para conta sem página de patrocínio; `ko-fi.com/tutio` a confirmar | `.github/FUNDING.yml` | novo | conferido (Sponsors) | tirar a linha `github:` até a página existir; Felipe confirma o Ko-fi |
 | 4.40 | ⬜ | Os dados de teste da interface escondem falhas: entrar na conta não traz perfis nem avisa, importar backup só falha, trocar e apagar perfil não seguem as regras | `lib/mock.ts` | novo | revisor | aproximar do Rust o que cada correção tocar |
 | 4.41 | ✔ `0393993` | O próximo episódio (ou outro título) pode abrir parado no primeiro quadro: no fim do arquivo o mpv se pausa, e se pausava de novo entre o "tocar" e o "abrir" do Tutio | `tutio-player/src/lib.rs` `load`, `play.rs:196` | antigo | reproduzido | tocar depois de abrir **Achado** porque um teste de som travava com o computador ocupado |
-| 4.42 | ⬜ | Primeira entrada na conta num aparelho novo: o perfil em uso virava o primeiro da lista em vez do principal, conforme a ordem dos códigos dos perfis | `sync/mod.rs` `apply_pull` | novo | reproduzido | guardar quem usa o aparelho antes de os perfis da conta chegarem |
+| 4.42 | ✔ `3baf6d4` | Primeira entrada na conta num aparelho novo: o perfil em uso virava o primeiro da lista em vez do principal, conforme a ordem dos códigos dos perfis | `sync/mod.rs` `apply_pull` | novo | reproduzido | guardar quem usa o aparelho antes de os perfis da conta chegarem |
 
 ## 5. O que está são
 

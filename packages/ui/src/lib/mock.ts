@@ -54,9 +54,28 @@ const loadAddons = () =>
     ...(withSources ? [PREVIEW] : []),
   ]));
 
-const library = new Map<string, LibraryItem>();
-let lists: { uid: string; name: string; position: number; items: Map<string, LibraryItem> }[] = [];
-const watched = new Set<string>();
+// What the profile in use has: each has its own, swapped in by `use`.
+type Own = {
+  library: Map<string, LibraryItem>;
+  lists: { uid: string; name: string; position: number; items: Map<string, LibraryItem> }[];
+  watched: Set<string>;
+  progress: Map<string, Progress>;
+};
+const nothing = (): Own => ({ library: new Map(), lists: [], watched: new Set(), progress: new Map() });
+let { library, lists, watched, progress } = nothing();
+const put = new Map<number, Own>();
+/** What profile `id` has, in use or not. */
+function ownOf(id: number): Own {
+  if (id === active) return { library, lists, watched, progress };
+  if (!put.has(id)) put.set(id, nothing());
+  return put.get(id)!;
+}
+function use(id: number) {
+  const next = ownOf(id);
+  put.set(active, ownOf(active));
+  active = id;
+  ({ library, lists, watched, progress } = next);
+}
 const settings = new Map<string, string>();
 // `?fresh` in the first address: a real first launch, with only the profile the database seeds
 // (renamed in the person's language by the layout) and no language saved yet.
@@ -89,9 +108,31 @@ let profiles: Profile[] = fresh
 let active = 1;
 let wrongPins = 0;
 let pinPausedUntil = 0;
-const progress = new Map<string, Progress>();
 
-const isKids = () => !!profiles.find((p) => p.id === active)?.kids;
+// Who may do what, as the backend decides it (crates/tutio-core/src/store/household.rs, pin.rs).
+const MAX_PROFILES = 8;
+const find = (id: number) => profiles.find((p) => p.id === id);
+const mainId = () => profiles[0].id;
+const isKids = (id = active) => id !== mainId() && !!find(id)?.kids;
+const familyLocked = () => settings.has("mock.email") && settings.get("account.addons_locked") === "1";
+const profileName = (raw: string) => {
+  const name = raw.trim().slice(0, 48).trimEnd();
+  if (!name) throw new Error("profile_name_empty");
+  return name;
+};
+/** Whose PIN going to `id` takes: its own, or the main profile's when a child leaves. */
+const pinGuard = (id: number) => [find(id), isKids() && !isKids(id) ? find(mainId()) : null].find((p) => p?.locked);
+function addProfile(name: string, color: string, avatar: string | null): Profile {
+  if (profiles.length >= MAX_PROFILES) throw new Error("profile_limit");
+  const id = Math.max(...profiles.map((p) => p.id)) + 1;
+  const p: Profile = { id, uid: `new-${id}`, name: profileName(name), color, avatar, position: profiles.at(-1)!.position + 1 };
+  put.delete(id);
+  profiles = [...profiles, p];
+  return p;
+}
+const tell = (event: string) => {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(`mock:${event}`));
+};
 
 /** The backend's events. There is no other device in the preview: a test sends what one changed
  * as a DOM event, `mock:sync-changed` with the profiles' new fields. */
@@ -102,16 +143,18 @@ export function mockListen(event: string, cb: (e: { event: string; id: number; p
   return () => window.removeEventListener(`mock:${event}`, heard);
 }
 if (typeof window !== "undefined")
-  window.addEventListener("mock:sync-changed", (e) => {
-    const changed = (e as CustomEvent<Partial<Profile>[] | null>).detail ?? [];
-    profiles = profiles.map((p) => ({ ...p, ...changed.find((c) => c.id === p.id) }));
-  });
+  window.addEventListener("mock:sync-changed", (e) => changeProfiles((e as CustomEvent<Partial<Profile>[] | null>).detail ?? []));
+/** Fields of profiles as the account's page or another device left them. */
+export function changeProfiles(changed: Partial<Profile>[]) {
+  profiles = profiles.map((p) => ({ ...p, ...changed.find((c) => c.id === p.id) }));
+}
 // `mock:family-lock` (detail: on or off): the lock was switched on the account's page.
 if (typeof window !== "undefined")
-  window.addEventListener("mock:family-lock", (e) => {
-    settings.set("account.addons_locked", (e as CustomEvent<boolean>).detail ? "1" : "0");
-    window.dispatchEvent(new CustomEvent("mock:sync-changed"));
-  });
+  window.addEventListener("mock:family-lock", (e) => lockFamily((e as CustomEvent<boolean>).detail));
+export function lockFamily(on: boolean) {
+  settings.set("account.addons_locked", on ? "1" : "0");
+  tell("sync-changed");
+}
 const blockedNow = () => (kidsBlocked && isKids() ? "resting" as const : null);
 
 // Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a
@@ -159,7 +202,9 @@ const signIn = (email: string): SyncInfo => {
       { id: 2, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0, locked: true },
       { id: 3, uid: "b", name: "Ana", color: "#C88CB4", avatar: "a14", position: 1 },
     ];
-    active = 2;
+    use(2);
+    // As the first sync does when it brought something: the screens load again.
+    tell("sync-changed");
   }
   return { available: true, email, lastSync: Math.floor(Date.now() / 1000), error: null, needsSignIn: false };
 };
@@ -170,6 +215,60 @@ const imported = async (): Promise<ImportReport> => {
   await wait(900);
   return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86, lists: 0, listsLeftOut: 0 }], addonsAdded: 7, addonsFailed: ["exemplo.com"] };
 };
+
+// Backups, in the file format of the backend (crates/tutio-core/src/store/model.rs `Backup`).
+let backup = "";
+/** The last backup exported: there is no folder here to save it in. */
+export const lastBackup = () => backup;
+function exportBackup(): string {
+  const people = profiles.map((p) => {
+    const own = ownOf(p.id);
+    return {
+      name: p.name,
+      color: p.color,
+      avatar: p.avatar,
+      position: p.position,
+      library: [...own.library.values()],
+      progress: [...own.progress.values()],
+      watched: [...own.watched].map((itemId) => ({ itemId })),
+      lists: own.lists.map((l) => ({ name: l.name, items: [...l.items.values()] })),
+    };
+  });
+  const kept = [...settings].filter(([k]) => !k.startsWith("mock.") && k !== "account.addons_locked");
+  backup = JSON.stringify({ format: "tutio-backup", version: 1, exportedAt: 0, addons: [], profiles: people, settings: Object.fromEntries(kept) });
+  return "Documents/tutio-backup.json";
+}
+/** Adds to what is there, by the profiles' names; deletes nothing (R-SET-3). */
+function restoreBackup(json: string): ImportReport {
+  if (isKids()) throw new Error("kids_profile");
+  let file;
+  try {
+    file = JSON.parse(json);
+  } catch (e) {
+    throw new Error(`backup_invalid: ${e}`);
+  }
+  if (file.format !== "tutio-backup") throw new Error("backup_wrong_format");
+  for (const [k, v] of Object.entries(file.settings ?? {})) settings.set(k, String(v));
+  const report: ImportReport = { profiles: [], addonsAdded: 0, addonsFailed: [] };
+  for (const p of file.profiles) {
+    const same = profiles.find((x) => x.name.toLowerCase() === p.name.trim().toLowerCase());
+    if (!same && profiles.length >= MAX_PROFILES) continue;
+    const own = ownOf((same ?? addProfile(p.name, p.color ?? "#8CA0C8", p.avatar ?? null)).id);
+    for (const i of p.library ?? []) own.library.set(i.metaId, i);
+    for (const i of p.progress ?? []) if (!own.progress.has(i.videoId)) own.progress.set(i.videoId, i);
+    for (const i of p.watched ?? []) own.watched.add(i.itemId);
+    for (const l of p.lists ?? []) {
+      const list = own.lists.find((x) => x.name === l.name) ?? { uid: crypto.randomUUID(), name: l.name, position: own.lists.length, items: new Map() };
+      if (!own.lists.includes(list)) own.lists.push(list);
+      for (const i of l.items ?? []) list.items.set(i.metaId, i);
+    }
+    const count = (k: string) => (p[k] ?? []).length;
+    const listed = (p.lists ?? []).reduce((n: number, l: { items?: unknown[] }) => n + (l.items ?? []).length, 0);
+    report.profiles.push({ name: p.name, library: count("library"), progress: count("progress"), watched: count("watched"), lists: listed, listsLeftOut: 0 });
+  }
+  tell("addons-changed");
+  return report;
+}
 
 // "For you" (mockForYou.ts), over the same Cinemeta lists and this preview's library.
 const taste = mockForYou({
@@ -199,9 +298,9 @@ const handlers: Handlers = {
   addons_reorder: () => {},
   // As the backend decides it: the first profile is the main one, the lock is the account's.
   addons_editable: () => {
-    const isMain = active === 1;
-    const locked = settings.get("account.addons_locked") === "1";
-    return { editable: isMain || !locked, locked, isMain, mainName: profiles[0]?.name ?? "", mainId: profiles[0]?.id ?? null };
+    const isMain = active === mainId();
+    const locked = familyLocked();
+    return { editable: !isKids() && (isMain || !locked), locked, isMain, mainName: profiles[0].name, mainId: mainId() };
   },
   board: async () => board(await loadAddons()),
   discover_catalogs: async () =>
@@ -337,23 +436,28 @@ const handlers: Handlers = {
   profiles_list: () => ({ profiles, active }),
   profile_create: ({ name, color, avatar }) => {
     if (isKids()) throw new Error("kids_profile");
-    const p = { id: Date.now(), uid: String(Date.now()), name, color, avatar, position: profiles.length };
-    profiles = [...profiles, p];
-    return p;
+    return addProfile(name, color, avatar);
   },
   profile_update: ({ id, name, color, avatar }) => {
-    profiles = profiles.map((p) => (p.id === id ? { ...p, name, color, avatar } : p));
+    if (isKids()) throw new Error("kids_profile");
+    if (id === mainId() && active !== id) throw new Error("main_only");
+    const named = profileName(name);
+    profiles = profiles.map((p) => (p.id === id ? { ...p, name: named, color, avatar } : p));
   },
   profile_delete: ({ id }) => {
-    // The backend's rules, short (crates/tutio-core/src/store/household.rs, profiles.rs).
-    if (id === profiles[0].id) throw new Error("main_only");
+    if (isKids()) throw new Error("kids_profile");
+    if (id === mainId()) throw new Error("main_profile");
+    if (familyLocked() && active !== id && active !== mainId()) throw new Error("main_only");
+    if (active === id) use(mainId());
+    put.delete(id);
+    for (const key of trackers.keys()) if (key.startsWith(`${id}|`)) trackers.delete(key);
     profiles = profiles.filter((p) => p.id !== id);
-    if (active === id) active = profiles[0].id;
   },
-  // The backend's PIN rule, short: 1234 opens the locked profile, five wrong ones pause it.
   kids_status: () => ({ kids: isKids(), blocked: blockedNow() }),
+  // The backend's PIN rule, short: 1234 opens a locked profile, five wrong ones pause it.
   profile_switch: ({ id, pin }) => {
-    if (profiles.find((p) => p.id === id)?.locked) {
+    if (!find(id)) throw new Error("profile not found");
+    if (pinGuard(id)) {
       if (Date.now() < pinPausedUntil) throw new Error(`pin_wait:${Math.ceil((pinPausedUntil - Date.now()) / 1000)}`);
       if (!pin) throw new Error("pin_required");
       if (pin !== "1234") {
@@ -365,7 +469,7 @@ const handlers: Handlers = {
       }
       wrongPins = 0;
     }
-    active = id;
+    use(id);
   },
   continue_watching: () => [...progress.values()],
   progress_get: ({ videoId }) => progress.get(videoId) ?? null,
@@ -434,8 +538,8 @@ const handlers: Handlers = {
   }),
   import_nuvio: imported,
   import_stremio: imported,
-  backup_export: desktopOnly("backup_export"),
-  backup_import: desktopOnly("backup_import"),
+  backup_export: exportBackup,
+  backup_import: ({ json }) => restoreBackup(json),
   subs_remember: () => {},
   play: ({ request }) => mockPlay(request.resumeAt),
   player_command: ({ args }) => mockCommand(args),
@@ -467,9 +571,22 @@ const handlers: Handlers = {
     checkCode(code);
     return signIn(email);
   },
-  sync_sign_out: ({ force, keep }) => {
+  sync_sign_out: ({ defaultName, force, keep }) => {
     if (refused && !force && !keep) throw new Error("sync_unsent");
     settings.delete("mock.email");
+    if (keep) {
+      // PINs and kids marks are the account's.
+      profiles = profiles.map((p) => ({ ...p, locked: false, kids: false }));
+    } else {
+      // What the account held leaves the device, which starts again with one profile.
+      put.clear();
+      trackers.clear();
+      profiles = [{ id: 1, uid: "own", name: defaultName?.trim() || "Me", color: "#8CA0C8", avatar: null, position: 0 }];
+      active = 1;
+      ({ library, lists, watched, progress } = nothing());
+      tell("addons-changed");
+    }
+    tell("sync-changed");
     return !!keep;
   },
   sync_now: () => ({ pulled: 0, pushed: 0 }),

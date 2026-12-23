@@ -816,7 +816,7 @@ test("the first launch guides through add-ons, profiles and the account, then la
   // site: no lock switch here.
   await expect(guide.getByRole("heading", { name: "Family on every device" })).toBeVisible();
   await expect(guide.getByRole("checkbox")).toHaveCount(0);
-  await expect(guide.getByRole("link", { name: "Open my account" })).toHaveAttribute("href", "https://tutio.online/account");
+  await expect(guide.getByRole("link", { name: "Open my account" })).toHaveAttribute("href", "https://tutio.online/en/account");
   await guide.getByRole("button", { name: "Create account" }).click();
   await guide.getByLabel("Email").fill("family@example.com");
   await guide.getByLabel("Password").fill("a long password");
