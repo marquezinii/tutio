@@ -99,6 +99,14 @@ runs:
         TUTIO_TRAKT_CLIENT_ID: ${{ inputs.trakt-client-id }}
         TUTIO_SIMKL_CLIENT_ID: ${{ inputs.simkl-client-id }}
       run: pnpm --filter @tutio/android exec tauri android build --apk --target aarch64 --ci
+    - name: Gradle cache (save)
+      if: github.event_name == 'push' && steps.gradle-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
     - id: out
       shell: bash
       run: |
