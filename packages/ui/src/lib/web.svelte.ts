@@ -72,6 +72,7 @@ export const LOCAL_COMMANDS = Object.keys(LOCAL) as CommandName[];
 type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
 
 let worker: Worker | null = null;
+let closedReason = "web_elsewhere";
 let nextId = 1;
 const pending = new Map<number, Pending>();
 let markOpened!: () => void;
@@ -97,27 +98,55 @@ function boot(take: boolean) {
         void keepProgram();
         return;
       case "busy":
-        noDatabase("elsewhere");
+        void close("elsewhere");
         return;
       case "failed":
-        noDatabase("failed", String(data.error ?? ""), !!data.database);
+        void close("failed", String(data.error ?? ""), !!data.database);
         return;
-      case "event":
-        emitWeb(data.name, data.payload ? JSON.parse(data.payload) : undefined);
+      case "event": {
+        let payload: unknown;
+        try {
+          payload = data.payload ? JSON.parse(data.payload) : undefined;
+        } catch (e) {
+          console.warn("malformed worker event payload", data.name, e);
+          return;
+        }
+        emitWeb(data.name, payload);
         return;
+      }
       case "result": {
         const p = pending.get(data.id);
         if (!p) return;
         pending.delete(data.id);
-        if (data.ok) p.resolve(data.value === undefined ? null : JSON.parse(data.value));
-        else p.reject(data.error);
+        if (!data.ok) {
+          p.reject(data.error);
+          return;
+        }
+        try {
+          p.resolve(data.value === undefined ? null : JSON.parse(data.value));
+        } catch (e) {
+          p.reject(String(e));
+        }
       }
     }
   };
-  worker.onerror = (e) => {
-    noDatabase("failed", e.message || "worker");
-  };
+  worker.onerror = (e) => void close("failed", e.message || "worker");
   worker.postMessage({ type: "start", take });
+}
+
+/**
+ * This tab's worker is gone for good: only the page opened again gets another. The notice (and the
+ * language it is in) comes before the calls fail: what they start would otherwise run on a page
+ * that still says it is opening.
+ */
+async function close(status: "elsewhere" | "failed", error = "", database = false) {
+  closedReason = status === "elsewhere" ? "web_elsewhere" : error || "web_failed";
+  stopBackgroundSync();
+  worker?.terminate();
+  worker = null;
+  await noDatabase(status, error, database);
+  dropPending(closedReason);
+  markOpened();
 }
 
 /** Why this tab has no database, for the notice (WebNotice.svelte). */
@@ -202,11 +231,7 @@ if (inWeb) watchInstall(keepData);
 // Another tab took Tutio over: let go of the database and say so.
 if (channel) {
   channel.onmessage = ({ data }) => {
-    if (data !== "take" || !worker) return;
-    worker.terminate();
-    worker = null;
-    dropPending("web_elsewhere");
-    web.status = "elsewhere";
+    if (data === "take" && worker) void close("elsewhere");
   };
 }
 
@@ -223,14 +248,20 @@ export function callMessage(id: number, cmd: string, args: unknown) {
  * kept for later, it would write over what that tab did, and a new worker could take it back. */
 async function send(cmd: string, args: unknown): Promise<unknown> {
   if (web.status === "elsewhere") throw "web_elsewhere";
+  if (web.status === "failed") throw web.error || "web_failed";
   started();
   await opened;
   const w = worker;
-  if (!w) throw "web_elsewhere";
+  if (!w) throw closedReason;
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    w.postMessage(callMessage(id, cmd, args));
+    try {
+      w.postMessage(callMessage(id, cmd, args));
+    } catch (e) {
+      pending.delete(id);
+      reject(e);
+    }
   });
 }
 
@@ -264,15 +295,30 @@ playerWorker(askWorker);
 
 /** How often the page syncs while on screen (R-SYNC-1, as the apps do). */
 const SYNC_EVERY = 120_000;
+let syncStart: ReturnType<typeof setTimeout> | undefined;
 let syncing: ReturnType<typeof setInterval> | undefined;
+
+function stopBackgroundSync() {
+  if (syncStart !== undefined) {
+    clearTimeout(syncStart);
+    syncStart = undefined;
+  }
+  if (syncing !== undefined) {
+    clearInterval(syncing);
+    syncing = undefined;
+  }
+}
 
 /** Shortly after opening, then every two minutes while the page is on screen. */
 function startBackgroundSync() {
   if (syncing) return;
   const tick = () => {
-    if (!document.hidden) send("sync_background", {}).catch(() => {});
+    if (!document.hidden && worker) send("sync_background", {}).catch(() => {});
   };
-  setTimeout(tick, 3000);
+  syncStart = setTimeout(() => {
+    syncStart = undefined;
+    tick();
+  }, 3000);
   syncing = setInterval(tick, SYNC_EVERY);
   // Back on the internet: what was done without it goes up now.
   addEventListener("online", tick);

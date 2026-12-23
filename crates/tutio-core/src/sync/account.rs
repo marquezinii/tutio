@@ -11,25 +11,27 @@ use crate::store::Store;
 impl Store {
     /// Mark everything as changed so a freshly signed-in device uploads its whole state.
     pub fn mark_all_dirty(&self) -> Result<()> {
-        for table in [
-            "profiles",
-            "library",
-            "progress",
-            "watched",
-            "lists",
-            "list_items",
-            "addons",
-            "tombstones",
-        ] {
-            self.conn
-                .execute(&format!("UPDATE {table} SET dirty = 1"), [])?;
-        }
-        self.conn.execute(
-            "UPDATE settings SET dirty = 1, updated_at = MAX(updated_at, 1)
-             WHERE key LIKE ?1 || '%'",
-            [keys::ACCOUNT_PREFIX],
-        )?;
-        Ok(())
+        self.atomically(|| {
+            for table in [
+                "profiles",
+                "library",
+                "progress",
+                "watched",
+                "lists",
+                "list_items",
+                "addons",
+                "tombstones",
+            ] {
+                self.conn
+                    .execute(&format!("UPDATE {table} SET dirty = 1"), [])?;
+            }
+            self.conn.execute(
+                "UPDATE settings SET dirty = 1, updated_at = MAX(updated_at, 1)
+                 WHERE key LIKE ?1 || '%'",
+                [keys::ACCOUNT_PREFIX],
+            )?;
+            Ok(())
+        })
     }
 
     /// True when this device holds nothing but the untouched default profile, i.e. a fresh
@@ -68,13 +70,14 @@ impl Store {
         tx.execute(
             "DELETE FROM settings WHERE key LIKE ?1 || '%' OR key LIKE ?2 || '%'
                OR key LIKE ?3 || '%' OR key LIKE ?4 || '%'
-               OR key LIKE ?5 || '%' OR key = ?6",
+               OR key LIKE ?5 || '%' OR key LIKE ?6 || '%' OR key = ?7",
             [
                 keys::CURSOR_PREFIX,
                 keys::PENDING_ADDONS_PREFIX,
                 keys::JOINED_PREFIX,
                 keys::ACCOUNT_PREFIX,
                 keys::SUBS_CHOICE_PREFIX,
+                keys::PIN_TRIES_PREFIX,
                 keys::ACTIVE_PROFILE,
             ],
         )?;
@@ -438,5 +441,15 @@ mod tests {
         );
         let merged = s.id_of("remote-ana").unwrap().unwrap();
         assert_eq!(s.library(merged).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn forget_account_clears_pin_tries() {
+        let s = Store::open_in_memory().unwrap();
+        let pin_key = keys::pin_tries(crate::store::SEEDED_PROFILE);
+        s.set_setting(&pin_key, r#"{"wrong":5,"until":9999999999}"#)
+            .unwrap();
+        s.forget_account("Profile", &[]).unwrap();
+        assert_eq!(s.setting(&pin_key).unwrap(), None);
     }
 }

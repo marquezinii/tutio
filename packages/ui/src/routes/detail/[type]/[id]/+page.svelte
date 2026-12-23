@@ -428,6 +428,7 @@
   const webLink = (s: Stream) => (s.url && /^https?:\/\//i.test(s.url) ? s.url : null);
   let toast = $state<string | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => clearTimeout(toastTimer));
   function notify(text: string) {
     toast = text;
     clearTimeout(toastTimer);

@@ -263,6 +263,20 @@ test("a server that allows the question but not the film doesn't cost the film",
   expect(await page.evaluate(() => harness.events.some((e) => e.type === "endFile"))).toBe(false);
 });
 
+test("a mode chosen mid-film on such a server: the film goes on, and the page isn't told of a new one", async ({ page }) => {
+  await open(page);
+  await play(page, "/fickle.wav");
+  await expect.poll(() => last(page, "sound-available")).toBe(true);
+  await expect.poll(() => position(page)).toBeGreaterThan(1);
+  const before = await position(page);
+  await set(page, "sound-mode", "night");
+  await expect.poll(() => last(page, "sound-available")).toBe(false);
+  await expect.poll(() => position(page)).toBeGreaterThan(before + 0.5);
+  expect(await page.evaluate(() => document.querySelector("video")!.paused)).toBe(false);
+  expect(await page.evaluate(() => harness.events.filter((e) => e.type === "fileLoaded").length)).toBe(1);
+  expect(await page.evaluate(() => harness.events.some((e) => e.type === "endFile"))).toBe(false);
+});
+
 test("a mode the core doesn't know is refused and changes nothing", async ({ page }) => {
   await open(page);
   await play(page, "/open.wav");

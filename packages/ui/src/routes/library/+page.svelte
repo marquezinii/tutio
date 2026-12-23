@@ -91,14 +91,19 @@
     armed = false;
   }
 
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  let busy = false;
+  $effect(() => () => clearTimeout(noteTimer));
   function flash(text: string) {
     note = text;
-    setTimeout(() => (note = null), 3000);
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => (note = null), 3000);
   }
 
   async function saveName(e: SubmitEvent) {
     e.preventDefault();
-    if (!draft.trim()) return;
+    if (busy || !draft.trim()) return;
+    busy = true;
     try {
       if (naming === "new") {
         const made = await api.createList(draft);
@@ -112,15 +117,18 @@
       naming = null;
     } catch (err) {
       flash(errorTextOr(err, "lists.saveFailed"));
+    } finally {
+      busy = false;
     }
   }
 
   async function removeList() {
-    if (!current) return;
+    if (busy || !current) return;
     if (!armed) {
       armed = true;
       return;
     }
+    busy = true;
     try {
       const uid = current.uid;
       await api.deleteList(uid);
@@ -129,6 +137,8 @@
       if (source === uid) pick(null);
     } catch (err) {
       flash(errorTextOr(err, "lists.saveFailed"));
+    } finally {
+      busy = false;
     }
   }
 

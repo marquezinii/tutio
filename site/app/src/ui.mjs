@@ -142,7 +142,10 @@ function passwordField(id, label, box) {
 
 // ---- signing in ---------------------------------------------------------------------------
 
+let screenGen = 0;
+
 function signInScreen(message = "", mode = "password", email = "") {
+  screenGen++;
   const line = statusLine();
   if (message) say(line, message, true);
   const emailInput = input({ type: "email", autocomplete: "username", required: true, value: email });
@@ -286,6 +289,7 @@ function reauth(again) {
 // ---- signed in ----------------------------------------------------------------------------
 
 async function dashboard(flash = "", bad = false) {
+  const gen = ++screenGen;
   heading(S.heading);
   // Reloading after a change keeps the page where it is; only the first load shows it is working.
   if (!app.querySelector(".profiles")) app.replaceChildren(h("p", { className: "muted loading", text: S.loading }));
@@ -293,10 +297,12 @@ async function dashboard(flash = "", bad = false) {
   try {
     house = await account.household();
   } catch (e) {
+    if (gen !== screenGen) return;
     if (e instanceof AccountError && e.code === "session_expired") return signInScreen(S.err_session_expired);
     app.replaceChildren(h("p", { className: "status bad", text: errorText(e) }), h("button", { className: "btn", text: S.retry, onclick: () => dashboard() }));
     return;
   }
+  if (gen !== screenGen) return;
   const top = statusLine();
   if (flash) say(top, flash, bad);
   app.replaceChildren(top, whoSection(), profilesSection(house), familySection(house), accountSection(), usageSection(), deleteSection());

@@ -304,6 +304,11 @@ impl Web {
             }
         }
         let _guard = self.sync_lock.lock().await;
+        // Re-check after acquiring the lock so concurrent sign-outs cannot reset the fresh
+        // store a second time.
+        let Some(session) = self.session.lock().unwrap().clone() else {
+            return Ok(false);
+        };
         let what = self
             .store
             .lock()
@@ -369,9 +374,13 @@ impl Web {
         let placeholder = Store::open_in_memory().map_err(err)?;
         let old = std::mem::replace(&mut *self.store.lock().unwrap(), placeholder);
         drop(old);
+        // Bump era and clear session immediately once `old` is dropped so in-flight tasks
+        // cannot treat the placeholder database as the previous account if `fresh_store` fails.
+        self.era.set(self.era.get() + 1);
+        *self.session.lock().unwrap() = None;
+        *self.status.lock().unwrap() = SyncStatus::default();
         let fresh = self.host.fresh_store()?;
         *self.store.lock().unwrap() = fresh;
-        self.era.set(self.era.get() + 1);
         Ok(())
     }
 

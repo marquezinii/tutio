@@ -127,13 +127,19 @@
   }
 
   let clearArmed = $state(false);
+  let clearArmTimer: ReturnType<typeof setTimeout> | undefined;
+  let clearingContinue = false;
   async function clearContinue() {
+    if (clearingContinue) return;
     if (!clearArmed) {
       clearArmed = true;
-      setTimeout(() => (clearArmed = false), 4000);
+      clearTimeout(clearArmTimer);
+      clearArmTimer = setTimeout(() => (clearArmed = false), 4000);
       return;
     }
+    clearTimeout(clearArmTimer);
     clearArmed = false;
+    clearingContinue = true;
     // The row lists 20 at a time: keep going until it is empty. The first failure stops it
     // and is told: counting failed removals as cleared went round the same list 50 times and
     // reported a thousand cleared.
@@ -150,6 +156,8 @@
     } catch (e) {
       flash(errorText(e));
       return;
+    } finally {
+      clearingContinue = false;
     }
     flash(tn("settings.continueCleared", cleared));
   }
@@ -230,6 +238,10 @@
   const mayDelete = (id: number) => mayDeleteProfile(access, id, session.active);
 
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => {
+    clearTimeout(noteTimer);
+    clearTimeout(clearArmTimer);
+  });
   function flash(text: string) {
     note = text;
     clearTimeout(noteTimer);

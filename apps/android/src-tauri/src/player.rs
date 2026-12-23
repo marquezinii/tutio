@@ -68,6 +68,10 @@ pub struct Player {
     headers: Mutex<String>,
 }
 
+/// Bound on each Kotlin plugin call so one hung main-thread invocation cannot wedge every
+/// subsequent player command or `get()` reply.
+const PLUGIN_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl Player {
     pub fn new(app: &AppHandle) -> anyhow::Result<Self> {
         let handle = app.state::<Handle>().0.clone();
@@ -76,18 +80,38 @@ impl Player {
             while let Some(job) = rx.recv().await {
                 match job {
                     Job::Call(c) => {
-                        if let Err(e) = handle
-                            .run_mobile_plugin_async::<Value>(c.method, c.payload)
-                            .await
+                        match tokio::time::timeout(
+                            PLUGIN_CALL_TIMEOUT,
+                            handle.run_mobile_plugin_async::<Value>(c.method, c.payload),
+                        )
+                        .await
                         {
-                            tracing::warn!(method = c.method, error = %e, "player call failed");
+                            Ok(Ok(_)) => {}
+                            Ok(Err(e)) => {
+                                tracing::warn!(method = c.method, error = %e, "player call failed");
+                            }
+                            Err(_) => {
+                                tracing::warn!(method = c.method, "player call timed out");
+                            }
                         }
                     }
                     Job::State(reply) => {
-                        let state = handle
-                            .run_mobile_plugin_async::<Value>("state", json!({}))
-                            .await
-                            .unwrap_or(Value::Null);
+                        let state = match tokio::time::timeout(
+                            PLUGIN_CALL_TIMEOUT,
+                            handle.run_mobile_plugin_async::<Value>("state", json!({})),
+                        )
+                        .await
+                        {
+                            Ok(Ok(v)) => v,
+                            Ok(Err(e)) => {
+                                tracing::warn!(error = %e, "player state call failed");
+                                Value::Null
+                            }
+                            Err(_) => {
+                                tracing::warn!("player state call timed out");
+                                Value::Null
+                            }
+                        };
                         let _ = reply.send(state);
                     }
                 }

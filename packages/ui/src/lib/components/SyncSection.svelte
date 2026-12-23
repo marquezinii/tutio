@@ -33,18 +33,33 @@
   let serverKey = $state("");
   let serverError = $state<string | null>(null);
 
+  let refreshSeq = 0;
+  let alive = true;
   async function refresh() {
-    info = await api.syncStatus().catch(() => null);
+    const seq = ++refreshSeq;
+    const next = await api.syncStatus().catch(() => null);
+    if (!alive || seq !== refreshSeq) return;
+    info = next;
     // Not while the person is typing a server address.
     if (!showServer) serverUrl = info?.customUrl ?? "";
     // The server dropped this device's sign-in: the form to sign in again starts filled in.
     if (info?.needsSignIn && info.email && !email) email = info.email;
   }
 
+  /** What an action answered: newer than any `refresh` still on its way. */
+  function setInfo(next: SyncInfo) {
+    ++refreshSeq;
+    info = next;
+  }
+
   $effect(() => {
+    alive = true;
     refresh();
     const timer = setInterval(refresh, 30_000);
-    return () => clearInterval(timer);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   });
 
   async function submit(e: SubmitEvent) {
@@ -59,9 +74,9 @@
           mode = "confirm";
           return;
         }
-        info = signedIn;
+        setInfo(signedIn);
       } else {
-        info = await api.syncSignIn(email, password);
+        setInfo(await api.syncSignIn(email, password));
       }
       password = "";
       // Whoever has an account comes back to sign in, not to create another one.
@@ -134,7 +149,7 @@
     // An empty address goes back to Tutio's server, whatever is left in the key field.
     const official = !serverUrl.trim();
     try {
-      info = await api.syncConfigure(serverUrl, official ? "" : serverKey);
+      setInfo(await api.syncConfigure(serverUrl, official ? "" : serverKey));
       if (official) serverKey = "";
       showServer = false;
     } catch (err) {

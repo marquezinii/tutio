@@ -202,26 +202,43 @@ pub async fn run_cycle(
     store: &Mutex<Store>,
 ) -> Result<Cycle> {
     let http = client.http();
+    let mut refreshed = false;
     if session.needs_refresh() {
         let fresh = cloud.refresh(http, session).await?;
         save_session(&store.lock().unwrap(), Some(&fresh));
         *session = fresh;
+        refreshed = true;
     }
-    let outcome = sync_once(http, cloud, session, store).await?;
+    let outcome = match sync_once(http, cloud, session, store).await {
+        Err(Error::Status(_, 401)) if !refreshed => {
+            // Clock skew or a slow cycle can expire the token before `needs_refresh()` notices:
+            // refresh once and retry before flagging the session as needing sign-in.
+            let fresh = cloud.refresh(http, session).await?;
+            save_session(&store.lock().unwrap(), Some(&fresh));
+            *session = fresh;
+            sync_once(http, cloud, session, store).await?
+        }
+        other => other?,
+    };
     let mut installed = 0;
     for row in &outcome.install {
         let Ok(addon) = client.install(&row.transport_url).await else {
             continue;
         };
         let st = store.lock().unwrap();
-        // Only an add-on actually saved leaves the waiting list: otherwise it would never be
-        // tried again.
-        if let Err(e) = st.upsert_addon(&addon) {
+        // Only an add-on actually saved, with the state the other device gave it, leaves the
+        // waiting list: otherwise it would never be tried again.
+        let saved = st.atomically(|| {
+            st.upsert_addon(&addon)?;
+            st.adopt_synced_addon(row)
+        });
+        if let Err(e) = saved {
             tracing::warn!(error = %e, "a synced add-on couldn't be saved: it waits for the next sync");
             continue;
         }
-        let _ = st.adopt_synced_addon(row);
-        let _ = st.drop_pending_addon(&session.user_id, &row.transport_url);
+        if let Err(e) = st.drop_pending_addon(&session.user_id, &row.transport_url) {
+            tracing::warn!(error = %e, "could not drop pending synced add-on");
+        }
         installed += 1;
     }
     Ok(Cycle {

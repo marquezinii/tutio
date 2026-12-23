@@ -1231,11 +1231,13 @@
         }).catch(() => null)
       : Promise.resolve(null);
     const statsTimer = setInterval(async () => {
+      if (exiting) return;
       if (!current || !isTorrent(current)) {
         peers = null;
         return;
       }
       const live = liveStats(await api.torrentStats().catch(() => null));
+      if (exiting) return;
       peers = live ? t("player.peersStats", { peers: live.peers ?? 0, speed: live.speed }) : null;
       // Nobody to download from: after 15 s with no peer at all (and no picture yet) the next
       // link is tried instead of waiting out the whole minute. Counted once the torrent is
@@ -1253,6 +1255,7 @@
         loadPlayerPrefs(),
         api.progress(request.videoId).catch(() => null),
       ]);
+      if (exiting) return;
       fallback = prefs.sourceMode !== "manual";
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
@@ -1269,11 +1272,12 @@
       }
       const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < FINISHED;
       resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
-      if (request.video) nextVideo().then((v) => (following = nextToPlay(v))).catch(() => {});
+      if (request.video) nextVideo().then((v) => { if (!exiting) following = nextToPlay(v); }).catch(() => {});
       // The title's length, to tell a debrid service's "downloading…" clip from it.
       api
         .meta(request.meta.type, request.meta.id)
         .then((m) => {
+          if (exiting) return;
           runtimeMins = runtimeMinutes(m.runtime);
           seasonless = !hasSeasons(m.videos ?? []);
           // The length may have come first and been judged without the runtime.
@@ -1305,14 +1309,15 @@
       callOffUpNext();
       clearTimeout(hideTimer);
       clearTimeout(tapTimer);
+      clearTimeout(hintTimer);
       if (isAndroid) api.playerSet("brightness", -1).catch(() => {});
       // The engine outlives the page: a title started from a menu must not inherit 1.5×.
       if (speed !== 1) api.playerSet("speed", 1).catch(() => {});
       // Nor this file's sync.
       if (subDelay !== 0) api.playerSet("sub-delay", 0).catch(() => {});
       if (audioDelay !== 0) api.playerSet("audio-delay", 0).catch(() => {});
-      unlisten.then((f) => f());
-      unclose.then((f) => f());
+      unlisten.then((f) => f(), () => {});
+      unclose.then((f) => f(), () => {});
       unback.then((l) => l?.unregister()).catch(() => {});
     };
   });

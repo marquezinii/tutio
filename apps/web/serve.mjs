@@ -4,7 +4,7 @@
 // locally (`node apps/web/build.mjs`, then this); the real host is site/app (wrangler).
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { dirname, extname, join, normalize, resolve } from "node:path";
+import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const TYPES = {
@@ -26,11 +26,26 @@ const TYPES = {
 export function serve(dir) {
   const dist = resolve(dir);
   return createServer((req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^([\\/])+/, "");
+    let path;
+    try {
+      path = normalize(decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname)).replace(/^([\\/])+/, "");
+    } catch {
+      res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Bad Request");
+      return;
+    }
     let file = join(dist, path);
-    if (!file.startsWith(dist) || !existsSync(file) || statSync(file).isDirectory()) file = join(dist, "index.html");
-    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
-    createReadStream(file).pipe(res);
+    const inside = file === dist || file.startsWith(dist + sep);
+    if (!inside || !existsSync(file) || statSync(file).isDirectory()) file = join(dist, "index.html");
+    const stream = createReadStream(file);
+    stream.on("error", () => {
+      if (!res.headersSent) res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+    });
+    stream.on("open", () => {
+      res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
+      stream.pipe(res);
+    });
   });
 }
 

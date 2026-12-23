@@ -2,7 +2,11 @@
 //! `FilesPlugin`. Tauri's `download_dir()` on Android is the app's own folder: no files app
 //! shows it, and it is deleted with the app, taking the backup with it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde_json::{Value, json};
+
+static NEXT_EXPORT: AtomicU64 = AtomicU64::new(0);
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Wry};
 use tutio_shell::BoxFuture;
@@ -38,7 +42,8 @@ pub async fn save_download(app: &AppHandle, name: &str, bytes: Vec<u8>) -> anyho
     // Handed over as a file, like the update APK: no megabytes of base64 through the bridge.
     let dir = app.path().app_cache_dir()?.join("exports");
     tokio::fs::create_dir_all(&dir).await?;
-    let staged = dir.join(name);
+    let seq = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
+    let staged = dir.join(format!("{seq}-{name}"));
     tokio::fs::write(&staged, &bytes).await?;
     let handle = app.state::<Handle>().0.clone();
     let saved = handle

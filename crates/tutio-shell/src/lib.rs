@@ -344,14 +344,21 @@ pub async fn wind_down(app: &AppHandle) {
         state.player.lock().unwrap().clone()
     };
     if let Some(player) = player {
-        let _ = player.command(&["stop"]);
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = player.command(&["stop"]);
+            }),
+        )
+        .await;
     }
     stop_torrents(app).await;
 }
 
 /// Last chance to upload where the person stopped watching (bounded wait). Skipped when the
 /// token needs refreshing: cutting a refresh short at the deadline could leave a consumed token
-/// saved and sign the person out.
+/// saved and sign the person out. The sync is a task of its own for the same reason: the server
+/// may refuse a token that looks good here, and the refresh that follows isn't cut either.
 async fn upload(app: &AppHandle) {
     let state = app.state::<state::AppState>();
     let signed_in = state
@@ -361,11 +368,12 @@ async fn upload(app: &AppHandle) {
         .as_ref()
         .is_some_and(|s| !s.needs_refresh());
     if signed_in {
-        let _ = tokio::time::timeout(
-            std::time::Duration::from_secs(4),
-            commands::sync::run_sync(app),
-        )
-        .await;
+        let app = app.clone();
+        let sync =
+            tauri::async_runtime::spawn(
+                async move { commands::sync::run_sync(&app).await.is_ok() },
+            );
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(4), sync).await;
     }
     // A sync already running (the background one) gets a moment to finish its round trip.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), state.sync_lock.lock()).await;
@@ -440,6 +448,13 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
             let state = app.state::<state::AppState>();
             let accounts = state.store.lock().unwrap().tracker_accounts();
             for (profile, account) in accounts.unwrap_or_default() {
+                if QUITTING.load(Ordering::SeqCst) {
+                    // If the app carries on (an update that didn't start), the rest still comes.
+                    if import {
+                        next = std::time::SystemTime::now();
+                    }
+                    break;
+                }
                 let Some(service) = tutio_core::trackers::Service::parse(&account.service) else {
                     continue;
                 };
@@ -482,7 +497,7 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 continue;
             }
-            if !on_screen(&app, in_foreground).await {
+            if QUITTING.load(Ordering::SeqCst) || !on_screen(&app, in_foreground).await {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 continue;
             }

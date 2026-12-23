@@ -639,9 +639,17 @@ impl TmdbService {
     /// See [`KidsStatus`], for `profile`.
     pub fn kids_status(&self, store: &Mutex<Store>, profile: i64) -> KidsStatus {
         let (kids, ui) = {
-            let st = store.lock().unwrap();
-            let kids = st.is_kids(profile).unwrap_or(false);
-            (kids, st.setting(keys::UI).ok().flatten())
+            let st = store.lock().unwrap_or_else(|e| e.into_inner());
+            match st.is_kids(profile) {
+                Ok(kids) => (kids, st.setting(keys::UI).ok().flatten()),
+                Err(e) => {
+                    tracing::warn!(profile, error = %e, "could not read kids flag; failing closed");
+                    return KidsStatus {
+                        kids: true,
+                        blocked: Some("resting"),
+                    };
+                }
+            }
         };
         if !kids {
             return KidsStatus {

@@ -51,7 +51,11 @@ impl Web {
     /// Installs (or updates) the add-on at `url`. Adding one that is here but switched off
     /// switches it back on: the list shows it on, so the store (and the account) must say so.
     pub(crate) async fn install_addon(&self, url: &str) -> Result<Addon, String> {
+        let era = self.era.get();
         let addon = self.client.install(url).await.map_err(err)?;
+        if self.era.get() != era {
+            return Err("signed_out".into());
+        }
         {
             let st = self.store.lock().unwrap();
             st.upsert_addon(&addon).map_err(err)?;
@@ -157,15 +161,27 @@ impl Web {
         if pending.is_empty() {
             return;
         }
+        let era = self.era.get();
         let web = self.clone();
         self.host.spawn(Box::pin(async move {
             for url in pending {
+                if web.era.get() != era {
+                    return;
+                }
                 match web.install_addon(url).await {
                     Ok(_) => {
+                        if web.era.get() != era {
+                            return;
+                        }
                         let _ = web.store.lock().unwrap().settle_default_addon(url);
                         web.host.emit("addons-changed");
                     }
-                    Err(e) => tracing::warn!(error = %e, url, "could not install default addon"),
+                    Err(e) => {
+                        if web.era.get() != era {
+                            return;
+                        }
+                        tracing::warn!(error = %e, url, "could not install default addon");
+                    }
                 }
             }
         }));

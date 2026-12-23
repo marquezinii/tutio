@@ -134,7 +134,7 @@ fn first_selectable(subs: &[SubFile], files: &[Option<PathBuf>]) -> Option<usize
 async fn download(client: &AddonClient, sub: &SubFile, stem: PathBuf) -> Option<PathBuf> {
     let body = subtitle_files::download(client, &sub.url, &sub.headers).await?;
     let path = stem.with_extension(subtitle_files::format_of(&sub.url, &body));
-    if let Err(e) = std::fs::write(&path, &body) {
+    if let Err(e) = tokio::fs::write(&path, &body).await {
         tracing::debug!(error = %e, "could not save a subtitle");
         return None;
     }

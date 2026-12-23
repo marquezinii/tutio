@@ -454,111 +454,113 @@ impl Store {
 
     /// Clear `dirty` on pushed rows that still hold the pushed version.
     pub fn mark_pushed(&self, out: &Outbox) -> Result<()> {
-        let c = &self.conn;
-        // Settled only if the deletion wasn't dated again while the push was in flight.
-        let deletion_sent = |pid: i64, kind: &str, key: &str, at: i64| -> Result<()> {
-            c.execute(
-                "UPDATE tombstones SET dirty = 0 WHERE profile_id = ?1 AND kind = ?2
-                 AND item_key = ?3 AND deleted_at = ?4",
-                params![pid, kind, key, at],
-            )?;
+        self.atomically(|| {
+            let c = &self.conn;
+            // Settled only if the deletion wasn't dated again while the push was in flight.
+            let deletion_sent = |pid: i64, kind: &str, key: &str, at: i64| -> Result<()> {
+                c.execute(
+                    "UPDATE tombstones SET dirty = 0 WHERE profile_id = ?1 AND kind = ?2
+                     AND item_key = ?3 AND deleted_at = ?4",
+                    params![pid, kind, key, at],
+                )?;
+                Ok(())
+            };
+            for st in &out.settings {
+                c.execute(
+                    "UPDATE settings SET dirty = 0 WHERE key = ?1 AND updated_at = ?2",
+                    params![st.key, st.updated_at],
+                )?;
+            }
+            for p in &out.profiles {
+                if p.deleted {
+                    deletion_sent(0, "profile", &p.uid, p.updated_at)?;
+                } else {
+                    c.execute("UPDATE profiles SET in_cloud = 1 WHERE uid = ?1", [&p.uid])?;
+                    c.execute(
+                        "UPDATE profiles SET dirty = 0 WHERE uid = ?1 AND updated_at = ?2",
+                        params![p.uid, p.updated_at],
+                    )?;
+                }
+            }
+            for a in &out.addons {
+                if a.deleted {
+                    deletion_sent(0, "addon", &a.transport_url, a.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE addons SET dirty = 0 WHERE transport_url = ?1 AND updated_at = ?2",
+                        params![a.transport_url, a.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.library {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    deletion_sent(pid, "library", &r.meta_id, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE library SET dirty = 0 WHERE profile_id = ?1 AND meta_id = ?2 AND updated_at = ?3",
+                        params![pid, r.meta_id, r.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.progress {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    deletion_sent(pid, "progress", &r.video_id, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE progress SET dirty = 0 WHERE profile_id = ?1 AND video_id = ?2 AND updated_at = ?3",
+                        params![pid, r.video_id, r.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.lists {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    deletion_sent(pid, "list", &r.uid, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE lists SET dirty = 0 WHERE profile_id = ?1 AND uid = ?2 AND updated_at = ?3",
+                        params![pid, r.uid, r.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.list_items {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    let key = crate::store::item_key(&r.list_uid, &r.meta_id);
+                    deletion_sent(pid, "list_item", &key, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE list_items SET dirty = 0 WHERE profile_id = ?1 AND list_uid = ?2
+                           AND meta_id = ?3 AND updated_at = ?4",
+                        params![pid, r.list_uid, r.meta_id, r.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.watched {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    deletion_sent(pid, "watched", &r.item_id, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE watched SET dirty = 0 WHERE profile_id = ?1 AND item_id = ?2 AND marked_at = ?3",
+                        params![pid, r.item_id, r.marked_at],
+                    )?;
+                }
+            }
             Ok(())
-        };
-        for st in &out.settings {
-            c.execute(
-                "UPDATE settings SET dirty = 0 WHERE key = ?1 AND updated_at = ?2",
-                params![st.key, st.updated_at],
-            )?;
-        }
-        for p in &out.profiles {
-            if p.deleted {
-                deletion_sent(0, "profile", &p.uid, p.updated_at)?;
-            } else {
-                c.execute("UPDATE profiles SET in_cloud = 1 WHERE uid = ?1", [&p.uid])?;
-                c.execute(
-                    "UPDATE profiles SET dirty = 0 WHERE uid = ?1 AND updated_at = ?2",
-                    params![p.uid, p.updated_at],
-                )?;
-            }
-        }
-        for a in &out.addons {
-            if a.deleted {
-                deletion_sent(0, "addon", &a.transport_url, a.updated_at)?;
-            } else {
-                c.execute(
-                    "UPDATE addons SET dirty = 0 WHERE transport_url = ?1 AND updated_at = ?2",
-                    params![a.transport_url, a.updated_at],
-                )?;
-            }
-        }
-        for r in &out.library {
-            let Some(pid) = self.id_of(&r.profile_uid)? else {
-                continue;
-            };
-            if r.deleted {
-                deletion_sent(pid, "library", &r.meta_id, r.updated_at)?;
-            } else {
-                c.execute(
-                    "UPDATE library SET dirty = 0 WHERE profile_id = ?1 AND meta_id = ?2 AND updated_at = ?3",
-                    params![pid, r.meta_id, r.updated_at],
-                )?;
-            }
-        }
-        for r in &out.progress {
-            let Some(pid) = self.id_of(&r.profile_uid)? else {
-                continue;
-            };
-            if r.deleted {
-                deletion_sent(pid, "progress", &r.video_id, r.updated_at)?;
-            } else {
-                c.execute(
-                    "UPDATE progress SET dirty = 0 WHERE profile_id = ?1 AND video_id = ?2 AND updated_at = ?3",
-                    params![pid, r.video_id, r.updated_at],
-                )?;
-            }
-        }
-        for r in &out.lists {
-            let Some(pid) = self.id_of(&r.profile_uid)? else {
-                continue;
-            };
-            if r.deleted {
-                deletion_sent(pid, "list", &r.uid, r.updated_at)?;
-            } else {
-                c.execute(
-                    "UPDATE lists SET dirty = 0 WHERE profile_id = ?1 AND uid = ?2 AND updated_at = ?3",
-                    params![pid, r.uid, r.updated_at],
-                )?;
-            }
-        }
-        for r in &out.list_items {
-            let Some(pid) = self.id_of(&r.profile_uid)? else {
-                continue;
-            };
-            if r.deleted {
-                let key = crate::store::item_key(&r.list_uid, &r.meta_id);
-                deletion_sent(pid, "list_item", &key, r.updated_at)?;
-            } else {
-                c.execute(
-                    "UPDATE list_items SET dirty = 0 WHERE profile_id = ?1 AND list_uid = ?2
-                       AND meta_id = ?3 AND updated_at = ?4",
-                    params![pid, r.list_uid, r.meta_id, r.updated_at],
-                )?;
-            }
-        }
-        for r in &out.watched {
-            let Some(pid) = self.id_of(&r.profile_uid)? else {
-                continue;
-            };
-            if r.deleted {
-                deletion_sent(pid, "watched", &r.item_id, r.updated_at)?;
-            } else {
-                c.execute(
-                    "UPDATE watched SET dirty = 0 WHERE profile_id = ?1 AND item_id = ?2 AND marked_at = ?3",
-                    params![pid, r.item_id, r.marked_at],
-                )?;
-            }
-        }
-        Ok(())
+        })
     }
 }
 

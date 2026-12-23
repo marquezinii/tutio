@@ -197,20 +197,26 @@ impl Store {
     /// deletion: the caller did both, is applying a deletion the account already has, or merged
     /// the profile into another one.
     pub(crate) fn erase_profile(&self, id: i64) -> Result<()> {
-        // Its connections to Trakt and SIMKL (this device's only, C-1) and its taste too.
-        for table in PER_PROFILE_TABLES.iter().chain(&[
-            "tombstones",
-            "tracker_queue",
-            "tracker_accounts",
-            "taste_marks",
-            "taste_pool",
-        ]) {
+        self.atomically(|| {
+            // Its connections to Trakt and SIMKL (this device's only, C-1) and its taste too.
+            for table in PER_PROFILE_TABLES.iter().chain(&[
+                "tombstones",
+                "tracker_queue",
+                "tracker_accounts",
+                "taste_marks",
+                "taste_pool",
+            ]) {
+                self.conn
+                    .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;
+            }
+            self.conn.execute(
+                "DELETE FROM settings WHERE key IN (?1, ?2)",
+                [crate::keys::subs_choice(id), crate::keys::pin_tries(id)],
+            )?;
             self.conn
-                .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;
-        }
-        self.conn
-            .execute("DELETE FROM profiles WHERE id = ?1", [id])?;
-        Ok(())
+                .execute("DELETE FROM profiles WHERE id = ?1", [id])?;
+            Ok(())
+        })
     }
 }
 
@@ -365,5 +371,19 @@ mod active_profile_tests {
             st.setting(ACTIVE_PROFILE).unwrap().as_deref(),
             Some(first.to_string().as_str())
         );
+    }
+
+    #[test]
+    fn erase_profile_clears_per_profile_settings() {
+        let st = Store::open_in_memory().unwrap();
+        let kid = st.create_profile("Kid", "#fff", None).unwrap().id;
+        let subs_key = crate::keys::subs_choice(kid);
+        let pin_key = crate::keys::pin_tries(kid);
+        st.set_setting(&subs_key, "pt").unwrap();
+        st.set_setting(&pin_key, r#"{"wrong":3,"until":9999}"#)
+            .unwrap();
+        st.erase_profile(kid).unwrap();
+        assert_eq!(st.setting(&subs_key).unwrap(), None);
+        assert_eq!(st.setting(&pin_key).unwrap(), None);
     }
 }

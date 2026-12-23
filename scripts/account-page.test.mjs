@@ -566,3 +566,53 @@ test("ci runs these checks when a file they read changes", () => {
   const ui = ciFilter("ui");
   for (const p of ["site/app/src/ui.mjs", "apps/web/worker.js"]) assert.ok(ui.some((g) => globMatches(g, p)), `the ui filter misses ${p}`);
 });
+
+test("parallel requests near expiry share a single rotating refresh token call", async () => {
+  let validRefresh = "ref-1";
+  let refreshes = 0;
+  const { acc, clock } = account({
+    "POST /auth/v1/token?grant_type=password": () => ({ ...tokenAnswer(), refresh_token: validRefresh }),
+    "POST /auth/v1/token?grant_type=refresh_token": (c) => {
+      refreshes++;
+      if (c.body.refresh_token !== validRefresh) {
+        return new Response('{"error_code":"refresh_token_already_used"}', { status: 400 });
+      }
+      validRefresh = "ref-2";
+      return { ...tokenAnswer("user-1", "ana@example.com", 2), refresh_token: validRefresh };
+    },
+    ...household("b"),
+  });
+  await acc.signIn("ana@example.com", "pw");
+  // Within the 120s refresh window: household() fires two GETs in Promise.all.
+  clock.now += 3550;
+  const house = await acc.household();
+  assert.equal(refreshes, 1, "must not spend the rotating refresh token twice");
+  assert.equal(house.profiles.length, 3);
+  assert.equal(acc.session?.refreshToken, "ref-2");
+});
+
+test("a password typed again while the token was being refreshed keeps the newer session", async () => {
+  let answer;
+  const { acc, clock } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer("user-1", "ana@example.com", 1),
+    // The server already spent the token the password's session replaced.
+    "POST /auth/v1/token?grant_type=refresh_token": () => new Promise((resolve) => (answer = resolve)),
+  });
+  await acc.signIn("ana@example.com", "pw");
+  clock.now += 3550;
+  const refreshing = acc.fresh();
+  await new Promise((r) => setTimeout(r, 0));
+  const typed = { ...acc.session, refreshToken: "typed", expiresAt: clock.now + 3600 };
+  acc.save(typed);
+  answer(tokenAnswer("user-1", "ana@example.com", 2));
+  assert.equal((await refreshing).refreshToken, "typed");
+  assert.equal(acc.session?.refreshToken, "typed");
+  // Signed out meanwhile: it stays signed out.
+  clock.now += 3550;
+  const again = acc.fresh();
+  await new Promise((r) => setTimeout(r, 0));
+  acc.save(null);
+  answer(tokenAnswer("user-1", "ana@example.com", 3));
+  await assert.rejects(again, { code: "session_expired" });
+  assert.equal(acc.session, null);
+});

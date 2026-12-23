@@ -63,6 +63,8 @@ let way: Way = "plain";
 let shaped: Way | null = null;
 /** The same film is being loaded another way: until it is there, the page hears nothing of it. */
 let swapping = false;
+/** Ends that load as failed: the film stopped, there is nothing left to wait for. */
+let swapFailed: (() => void) | null = null;
 /** The volume, 0 to 1: a taken element plays at 1 and the volume comes after the modes. */
 let level = 1;
 
@@ -112,7 +114,13 @@ async function setMode(to: SoundMode) {
   mode = to;
   const v = video;
   if (!v) return;
-  if (shaped && way !== shaped && to !== "original") await swap(v, shaped, generation);
+  const mine = generation;
+  try {
+    if (shaped && way !== shaped && to !== "original") await swap(v, shaped, mine);
+  } catch (e) {
+    if (mine === generation) mode = was;
+    throw e;
+  }
   if (!(await applySound(generation))) {
     mode = was;
     throw "sound_unavailable";
@@ -153,13 +161,34 @@ async function swap(v: HTMLVideoElement, to: Way, mine: number) {
   const at = Number.isFinite(v.duration) ? v.currentTime : 0;
   const [paused, speed] = [v.paused, v.playbackRate];
   swapping = true;
-  const loaded = new Promise((done) => v.addEventListener("loadedmetadata", done, { once: true }));
-  await load(v, to, at, mine);
-  await loaded;
-  if (mine !== generation) return;
-  swapping = false;
-  v.playbackRate = speed;
-  if (!paused) start(v, mine);
+  // An error alone doesn't end the wait: `broke` may be loading the film the plain way, and
+  // starting it is still this function's job.
+  let onMeta = () => {};
+  const loaded = new Promise<boolean>((resolve) => {
+    onMeta = () => resolve(true);
+    v.addEventListener("loadedmetadata", onMeta);
+    swapFailed = () => resolve(false);
+  });
+  try {
+    await load(v, to, at, mine);
+    const ok = await loaded;
+    if (!ok || mine !== generation) return;
+    v.playbackRate = speed;
+    if (!paused) start(v, mine);
+  } catch (e) {
+    // hls.js itself didn't come: the film goes on as it was, by its plain way.
+    if (mine === generation) {
+      way = "plain";
+      offerSound(null);
+    }
+    throw e;
+  } finally {
+    v.removeEventListener("loadedmetadata", onMeta);
+    if (mine === generation) {
+      swapping = false;
+      swapFailed = null;
+    }
+  }
 }
 
 /** The film stopped with an error. When only the way for its sound did (a server that allowed
@@ -167,17 +196,21 @@ async function swap(v: HTMLVideoElement, to: Way, mine: number) {
 function broke(old: HTMLVideoElement, error: string) {
   if (way === "plain" || (playlist && !playsHls(old))) {
     swapping = false;
+    swapFailed?.();
     emit({ type: "endFile", reason: "error", error });
     return;
   }
   const at = shownPicture ? old.currentTime : startAt;
   const [paused, speed] = [shownPicture && old.paused, old.playbackRate];
+  const mine = generation;
   offerSound(null);
   const v = isTaken(old) ? replaceElement(old) : old;
-  load(v, "plain", at, generation);
+  load(v, "plain", at, mine).catch(() => {
+    if (mine === generation) emit({ type: "endFile", reason: "error", error });
+  });
   v.playbackRate = speed;
   // During a swap the page still waits for its end, which starts the film.
-  if (!swapping && !paused) start(v, generation);
+  if (!swapping && !paused) start(v, mine);
 }
 
 /**
@@ -613,7 +646,9 @@ export async function webSet(name: string, value: string) {
     case "pip":
       if (value === "true" || value === "yes") {
         await v.requestPictureInPicture().catch(() => prop("pip-refused", true));
-      } else if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      } else if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture().catch(() => {});
+      }
       break;
   }
 }

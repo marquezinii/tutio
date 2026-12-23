@@ -148,8 +148,13 @@ impl Api {
 
     /// mpv's words for one of its error codes.
     pub fn error_text(&self, code: c_int) -> String {
-        // SAFETY: mpv_error_string takes any code and returns a static, NUL-terminated string.
-        unsafe { CStr::from_ptr((self.error_string)(code)) }
+        // SAFETY: mpv_error_string takes any code and returns a static, NUL-terminated string
+        // (defensively guard against null on broken builds).
+        let ptr = unsafe { (self.error_string)(code) };
+        if ptr.is_null() {
+            return format!("mpv error {code}");
+        }
+        unsafe { CStr::from_ptr(ptr) }
             .to_string_lossy()
             .into_owned()
     }
@@ -199,6 +204,9 @@ pub fn decode_event(api: &Api, event: &Event) -> Option<PlayerEvent> {
         EVENT_PROPERTY_CHANGE if !event.data.is_null() => {
             // SAFETY: for PROPERTY_CHANGE, `data` points to an mpv_event_property.
             let prop = unsafe { &*(event.data as *const EventProperty) };
+            if prop.name.is_null() {
+                return None;
+            }
             // SAFETY: property names are valid NUL-terminated strings.
             let name = unsafe { CStr::from_ptr(prop.name) }
                 .to_string_lossy()
@@ -223,7 +231,11 @@ unsafe fn decode_value(format: c_int, data: *mut c_void) -> serde_json::Value {
     unsafe {
         match format {
             STRING => {
-                let s = CStr::from_ptr(*(data as *const *const c_char)).to_string_lossy();
+                let ptr = *(data as *const *const c_char);
+                if ptr.is_null() {
+                    return Value::Null;
+                }
+                let s = CStr::from_ptr(ptr).to_string_lossy();
                 // track-list and friends arrive as JSON strings; pass structured data through.
                 serde_json::from_str(&s).unwrap_or_else(|_| Value::String(s.into_owned()))
             }
@@ -233,5 +245,28 @@ unsafe fn decode_value(format: c_int, data: *mut c_void) -> serde_json::Value {
                 .unwrap_or(Value::Null),
             _ => Value::Null,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_value_handles_null_string_pointer_safely() {
+        let mut null_str: *const c_char = std::ptr::null();
+        let data = (&mut null_str as *mut *const c_char).cast::<c_void>();
+        // SAFETY: `data` points to a `*const c_char` matching `Format::String`.
+        let val = unsafe { decode_value(Format::String as c_int, data) };
+        assert_eq!(val, serde_json::Value::Null);
+    }
+
+    #[test]
+    fn decode_value_handles_non_finite_double_as_null() {
+        let mut nan = f64::NAN;
+        let data = (&mut nan as *mut f64).cast::<c_void>();
+        // SAFETY: `data` points to an `f64` matching `Format::Double`.
+        let val = unsafe { decode_value(Format::Double as c_int, data) };
+        assert_eq!(val, serde_json::Value::Null);
     }
 }

@@ -687,6 +687,23 @@ async fn trakt_history_and_positions_come_in() {
     assert_eq!(forced, ImportCounts::default());
 }
 
+/// A 403 is about the app's key or a wall in front of the service, not this person's token: the
+/// connection stays, and the next import tries again.
+#[tokio::test]
+async fn a_forbidden_import_doesnt_ask_to_reconnect() {
+    let f = fake().await;
+    f.connect(Service::Trakt, None);
+    Mock::given(method("GET"))
+        .and(path("/sync/last_activities"))
+        .respond_with(ResponseTemplate::new(403))
+        .expect(1)
+        .mount(&f.server)
+        .await;
+    let err = f.trackers.import(&f.store, P, Service::Trakt, false).await;
+    assert!(matches!(err, Err(Error::Status(_, 403))));
+    assert!(!f.account(Service::Trakt).needs_reconnect);
+}
+
 #[tokio::test]
 async fn importing_without_a_connection_says_so() {
     let f = fake().await;

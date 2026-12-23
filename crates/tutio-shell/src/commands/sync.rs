@@ -349,6 +349,11 @@ pub async fn sync_sign_out(
     }
     // No other sync may run while the account's data is being removed.
     let _guard = state.sync_lock.lock().await;
+    // Re-check after acquiring the lock so a concurrent sign-out cannot wipe a freshly
+    // reset store or overwrite the real safety backup with an empty database.
+    let Some(session) = state.sync_session.lock().unwrap().clone() else {
+        return Ok(false);
+    };
     let active = state.profile();
     let what = state
         .store

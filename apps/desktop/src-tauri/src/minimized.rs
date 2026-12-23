@@ -12,6 +12,10 @@ static HIDDEN: AtomicBool = AtomicBool::new(false);
 
 /// `Builder::on_window_event`: a minimize or a restore arrives as a resize.
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if matches!(event, WindowEvent::Destroyed) {
+        HIDDEN.store(false, Ordering::SeqCst);
+        return;
+    }
     if !matches!(event, WindowEvent::Resized(_)) {
         return;
     }

@@ -127,18 +127,29 @@ impl Store {
     /// Run `f` as one change: all of its writes land, or none do. A savepoint, so it also
     /// works inside a transaction already open (an import, a pull), where a second BEGIN fails.
     pub(crate) fn atomically<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
-        self.conn.execute_batch("SAVEPOINT atomically")?;
-        let done = f().and_then(|v| {
-            self.conn.execute_batch("RELEASE atomically")?;
-            Ok(v)
-        });
-        if done.is_err() {
-            // Undo what it wrote, then close the savepoint (ROLLBACK TO leaves it open).
-            let _ = self
-                .conn
-                .execute_batch("ROLLBACK TO atomically; RELEASE atomically");
+        struct SavepointGuard<'a> {
+            conn: &'a Connection,
+            released: bool,
         }
-        done
+        impl Drop for SavepointGuard<'_> {
+            fn drop(&mut self) {
+                if !self.released {
+                    // Undo what it wrote, then close the savepoint (ROLLBACK TO leaves it open).
+                    let _ = self
+                        .conn
+                        .execute_batch("ROLLBACK TO atomically; RELEASE atomically");
+                }
+            }
+        }
+        self.conn.execute_batch("SAVEPOINT atomically")?;
+        let mut guard = SavepointGuard {
+            conn: &self.conn,
+            released: false,
+        };
+        let value = f()?;
+        self.conn.execute_batch("RELEASE atomically")?;
+        guard.released = true;
+        Ok(value)
     }
 
     fn clear_tombstone(&self, profile: i64, kind: &str, key: &str) -> Result<()> {
@@ -268,5 +279,21 @@ mod tests {
             let at = deleted_at(P, kind, key);
             assert!((t..ahead).contains(&at), "{kind}: {at}");
         }
+    }
+
+    #[test]
+    fn atomically_rolls_back_and_releases_savepoint_on_panic() {
+        let s = Store::open_in_memory().unwrap();
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = s.atomically::<()>(|| {
+                s.set_setting("panicked_key", "1")?;
+                panic!("boom inside transaction");
+            });
+        }));
+        assert!(res.is_err());
+        assert_eq!(s.setting("panicked_key").unwrap(), None);
+        // Subsequent atomic operations must still work (no leaked savepoint).
+        s.atomically(|| s.set_setting("after_panic", "ok")).unwrap();
+        assert_eq!(s.setting("after_panic").unwrap().as_deref(), Some("ok"));
     }
 }

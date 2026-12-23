@@ -13,6 +13,13 @@ use crate::rt::Limited;
 /// Rows asked for in each page of a pull.
 const PAGE: usize = 1000;
 
+/// Ceiling on pages pulled for a single table in one cycle, so a misconfigured server that
+/// ignores `offset` or repeats rows cannot spin forever or exhaust memory.
+const MAX_PAGES: usize = 200;
+
+/// Largest single PostgREST page response body accepted.
+const MAX_SYNC_BODY: usize = 16 * 1024 * 1024;
+
 /// Rows sent in each upsert of a push.
 const PUSH_BATCH: usize = 500;
 
@@ -41,7 +48,14 @@ impl Cloud {
         let mut lower = format!("gt.{}", enc(&since));
         let mut skip = 0usize;
         let mut last: Option<String> = None;
+        let mut pages = 0usize;
         loop {
+            pages += 1;
+            if pages > MAX_PAGES {
+                return Err(Error::Invalid(format!(
+                    "sync pull exceeded {MAX_PAGES} pages for {table}"
+                )));
+            }
             let url = self.endpoint(&format!(
                 "rest/v1/{table}?select=*&synced_at={lower}&order=synced_at.asc,{order_keys}\
                  &offset={skip}&limit={PAGE}"
@@ -57,8 +71,12 @@ impl Cloud {
             if !res.status().is_success() {
                 return Err(Error::Status(url, res.status().as_u16()));
             }
-            let page: Vec<Value> = res.json().await.map_err(|e| Error::http(url.clone(), e))?;
+            let bytes = crate::addon::read_capped(res, &url, MAX_SYNC_BODY).await?;
+            let page: Vec<Value> =
+                serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url, e))?;
             let count = page.len();
+            let prev_skip = skip;
+            let prev_last = last.clone();
             for v in page {
                 if let Some(at) = v.get("synced_at").and_then(Value::as_str) {
                     match last.as_deref() {
@@ -80,6 +98,11 @@ impl Cloud {
             // pull got the same first rows back and the cursor never moved). The extra request
             // comes only after a page with rows, so a pull with nothing new is still one.
             if count == 0 {
+                break;
+            }
+            // If no row advanced the cursor or offset, requesting again would repeat the same page.
+            if last == prev_last && skip == prev_skip {
+                tracing::warn!(table, "sync pull page did not advance cursor; stopping");
                 break;
             }
             // A full page all at one instant keeps the same lower bound and moves on by the

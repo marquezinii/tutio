@@ -465,13 +465,19 @@ fn fill<T: Clone>(
     building: &AtomicBool,
     build: impl FnOnce() -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
+    struct Reset<'a>(&'a AtomicBool);
+    impl Drop for Reset<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
     if let Some(p) = held.as_ref() {
         return Ok(p.clone());
     }
     building.store(true, Ordering::SeqCst);
-    let built = build();
-    building.store(false, Ordering::SeqCst);
-    Ok(held.insert(built?).clone())
+    let _reset = Reset(building);
+    let built = build()?;
+    Ok(held.insert(built).clone())
 }
 
 /// Test seam: the state without a Tauri app (no player, no TMDB, nothing on disk but the

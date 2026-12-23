@@ -171,13 +171,16 @@ fn srt_time(t: &str) -> Option<u64> {
         .map(|p| p.trim().parse().ok())
         .collect::<Option<_>>()?;
     let secs = match parts[..] {
-        [h, m, s] => h * 3600 + m * 60 + s,
-        [m, s] => m * 60 + s,
+        [h, m, s] => h
+            .checked_mul(3600)?
+            .checked_add(m.checked_mul(60)?)?
+            .checked_add(s)?,
+        [m, s] => m.checked_mul(60)?.checked_add(s)?,
         _ => return None,
     };
     let frac: String = frac.chars().take(3).collect();
     let ms: u64 = format!("{frac:0<3}").parse().ok()?;
-    Some(secs * 1000 + ms)
+    secs.checked_mul(1000)?.checked_add(ms)
 }
 
 /// Cue lines made safe for WebVTT: no blank lines inside a cue and no `-->` (which starts a
@@ -432,5 +435,12 @@ mod tests {
         assert_eq!(to_webvtt(vtt.as_bytes(), "vtt").as_deref(), Some(vtt));
         assert_eq!(to_webvtt(b"<tt></tt>", "ttml"), None);
         assert_eq!(to_webvtt(b"nothing here", "srt"), None);
+    }
+
+    #[test]
+    fn overflowing_srt_timestamp_returns_none_instead_of_panicking() {
+        assert_eq!(srt_time("99999999999999999:00:00,000"), None);
+        let hostile = "1\n99999999999999999:00:00,000 --> 99999999999999999:00:01,000\nBad\n";
+        assert_eq!(to_webvtt(hostile.as_bytes(), "srt"), None);
     }
 }

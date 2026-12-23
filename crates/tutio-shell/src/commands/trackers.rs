@@ -224,8 +224,13 @@ pub(crate) async fn sent(app: &AppHandle) {
 
 /// Videos marked seen by hand go to the services as watched, in the background.
 pub fn after_marked_seen(app: &AppHandle, profile: i64, marks: Vec<SeenMark>) {
+    let state = app.state::<AppState>();
+    // Taken before the task starts, so a closing app waits for it (and any token renewal). An
+    // app already waiting for what was sent before doesn't lose these: they are queued first.
+    let on_its_way = state.tracker_sends.clone().try_read_owned();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let _on_its_way = on_its_way;
         let state = app.state::<AppState>();
         state
             .trackers

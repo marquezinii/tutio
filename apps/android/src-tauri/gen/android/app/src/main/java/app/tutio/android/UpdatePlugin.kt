@@ -84,7 +84,12 @@ class NoticeArgs {
  * (swiped away from recent apps), [UpdateJob] commits it.
  */
 @TauriPlugin
-class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
+class UpdatePlugin(private var activity: Activity) : Plugin(activity) {
+  companion object {
+    @Volatile
+    private var processObserverAdded = false
+  }
+
   private val context: Context get() = activity.applicationContext
 
   override fun load(webView: WebView) {
@@ -93,14 +98,19 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
     UpdateNotice.opening(context)
     if (Updates.readyVersion(context) == null) UpdateNotice.cancel(context)
     // The whole app went to the background (all activities stopped): the quiet moment.
-    Handler(Looper.getMainLooper()).post {
-      ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-        override fun onStop(owner: LifecycleOwner) {
-          Updates.installQuietly(context)
-          // Also the moment to tell the person about an update only they can install.
-          UpdateNotice.showIfWaiting(context)
-        }
-      })
+    // Registered once per process even if the activity/plugin is recreated.
+    if (!processObserverAdded) {
+      processObserverAdded = true
+      val appContext = context
+      Handler(Looper.getMainLooper()).post {
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+          override fun onStop(owner: LifecycleOwner) {
+            Updates.installQuietly(appContext)
+            // Also the moment to tell the person about an update only they can install.
+            UpdateNotice.showIfWaiting(appContext)
+          }
+        })
+      }
     }
   }
 
@@ -112,6 +122,7 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   // Back on screen: neither the timer nor the job may install now. A good moment to write the
   // session ahead, if the person just allowed installs in Android's settings.
   override fun onResume(activity: AppCompatActivity) {
+    this.activity = activity
     // The person is in the app: the notification has done its job (and a tap on it later,
     // mid-film, would close the video). The dot and the home notice take over.
     UpdateNotice.cancel(context)

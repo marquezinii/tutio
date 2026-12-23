@@ -30,25 +30,40 @@ async function open() {
   }
 }
 
+let starting = false;
+
 function begin(take) {
-  navigator.locks.request(LOCK, { ifAvailable: !take }, async (lock) => {
-    if (!lock) {
-      postMessage({ type: "busy" });
-      return;
-    }
-    let loaded = false;
-    try {
-      await init();
-      loaded = true;
-      await open();
-    } catch (e) {
-      postMessage({ type: "failed", error: String(e), database: loaded && !HELD.test(String(e)) });
-      return;
-    }
-    postMessage({ type: "ready" });
-    // Held until the worker ends.
-    await new Promise(() => {});
-  });
+  if (starting) return;
+  if (!navigator.locks?.request) {
+    postMessage({ type: "failed", error: "Web Locks API unavailable", database: false });
+    return;
+  }
+  starting = true;
+  navigator.locks
+    .request(LOCK, { ifAvailable: !take }, async (lock) => {
+      if (!lock) {
+        starting = false;
+        postMessage({ type: "busy" });
+        return;
+      }
+      let loaded = false;
+      try {
+        await init();
+        loaded = true;
+        await open();
+      } catch (e) {
+        starting = false;
+        postMessage({ type: "failed", error: String(e), database: loaded && !HELD.test(String(e)) });
+        return;
+      }
+      postMessage({ type: "ready" });
+      // Held until the worker ends.
+      await new Promise(() => {});
+    })
+    .catch((e) => {
+      starting = false;
+      postMessage({ type: "failed", error: String(e), database: false });
+    });
 }
 
 self.onmessage = async ({ data }) => {

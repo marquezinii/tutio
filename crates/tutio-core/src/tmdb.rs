@@ -974,7 +974,7 @@ impl Tmdb {
         if !status.is_success() {
             return Err(Error::Status(url, status.as_u16()));
         }
-        let bytes = res.bytes().await.map_err(|e| Error::http(url.clone(), e))?;
+        let bytes = crate::addon::read_capped(res, &url, crate::addon::MAX_ADDON_BODY).await?;
         serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url, e))
     }
 

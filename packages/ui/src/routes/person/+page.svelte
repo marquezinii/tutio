@@ -24,16 +24,27 @@
   let open = $state(false);
   let bioEl = $state<HTMLElement | null>(null);
 
+  let loadSeq = 0;
   function load() {
+    const seq = ++loadSeq;
     person = undefined;
     photoFailed = false;
     open = false;
     api
       .person(name, title, locale(), personId)
-      .then((p) => (person = p))
-      .catch(() => (person = null));
+      .then((p) => {
+        if (seq === loadSeq) person = p;
+      })
+      .catch(() => {
+        if (seq === loadSeq) person = null;
+      });
   }
-  $effect(load);
+  $effect(() => {
+    load();
+    return () => {
+      loadSeq++;
+    };
+  });
 
   // "More" only when the biography is cut short.
   $effect(() => {

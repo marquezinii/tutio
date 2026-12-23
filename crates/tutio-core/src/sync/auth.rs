@@ -174,11 +174,12 @@ impl Cloud {
             .await
             .map_err(|e| Error::http(url.clone(), e))?;
         let status = res.status();
-        let text = res.text().await.unwrap_or_default();
         if !status.is_success() {
+            let text = res.text().await.unwrap_or_default();
             return Err(auth_error(&text));
         }
-        let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let bytes = crate::addon::read_capped(res, &url, 64 * 1024).await?;
+        let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         if answer.get("confirm").and_then(Value::as_bool) == Some(true) {
             return Ok(SignUp::CodeSent);
         }

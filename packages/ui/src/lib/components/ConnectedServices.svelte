@@ -20,14 +20,18 @@
   let busy = $state<string | null>(null);
   let message = $state<{ service: string; text: string; error?: boolean } | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let connectGen = 0;
 
   const NAMES: Record<string, string> = { trakt: "Trakt", simkl: "SIMKL" };
   const name = (service: string) => NAMES[service] ?? service;
   // "Trakt or SIMKL": the ones this version reaches.
   const offered = $derived(new Intl.ListFormat(locale(), { type: "disjunction" }).format(services.map((s) => name(s.service))));
 
+  let refreshGen = 0;
   async function refresh() {
-    services = await api.trackersStatus().catch(() => []);
+    const gen = ++refreshGen;
+    const list = await api.trackersStatus().catch(() => []);
+    if (gen === refreshGen) services = list;
   }
 
   // Again when the profile changes: each profile has its own connections.
@@ -35,10 +39,14 @@
     void session.active;
     stop();
     refresh();
-    return stop;
+    return () => {
+      refreshGen++;
+      stop();
+    };
   });
 
   function stop() {
+    connectGen++;
     clearTimeout(timer);
     connecting = null;
     retrying = false;
@@ -46,43 +54,46 @@
 
   async function connect(service: string) {
     stop();
+    const gen = connectGen;
     message = null;
     busy = service;
     try {
       const code = await api.trackerConnect(service);
+      if (gen !== connectGen) return;
       connecting = { service, code };
-      poll(service, code.interval, Date.now() + code.expiresIn * 1000);
+      poll(service, code.interval, Date.now() + code.expiresIn * 1000, gen);
     } catch (e) {
-      message = { service, text: errorText(e), error: true };
+      if (gen === connectGen) message = { service, text: errorText(e), error: true };
     } finally {
+      // Whatever stopped it meanwhile, nothing else could start: the buttons wait for `busy`.
       busy = null;
     }
   }
 
   /** Ask every `every` seconds whether the code was typed, until it runs out at `until`. No answer
    * is not the end of it: on a phone the network can go while the browser is in front. */
-  function poll(service: string, every: number, until: number) {
+  function poll(service: string, every: number, until: number, gen: number) {
     timer = setTimeout(async () => {
-      if (connecting?.service !== service) return;
+      if (gen !== connectGen || connecting?.service !== service) return;
       if (Date.now() > until) {
         cancel(t("services.expired"));
         return;
       }
       try {
         const state = await api.trackerPoll(service);
-        if (connecting?.service !== service) return;
+        if (gen !== connectGen || connecting?.service !== service) return;
         retrying = false;
-        if (state === "pending") poll(service, every, until);
-        else if (state === "slowDown") poll(service, every + 5, until);
+        if (state === "pending") poll(service, every, until, gen);
+        else if (state === "slowDown") poll(service, every + 5, until, gen);
         else if (state === "connected") {
           connecting = null;
           message = { service, text: t("services.done", { service: name(service) }) };
           await refresh();
         } else cancel(state === "denied" ? t("services.denied", { service: name(service) }) : t("services.expired"), true);
       } catch {
-        if (connecting?.service !== service) return;
+        if (gen !== connectGen || connecting?.service !== service) return;
         retrying = true;
-        poll(service, every, until);
+        poll(service, every, until, gen);
       }
     }, every * 1000);
   }

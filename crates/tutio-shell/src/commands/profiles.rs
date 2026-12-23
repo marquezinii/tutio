@@ -1,7 +1,6 @@
 //! Profiles: listing, creating, editing, deleting and switching.
 
 use serde::Serialize;
-use tutio_core::keys;
 use tutio_core::store::Profile;
 
 use super::{CmdResult, err};
@@ -61,18 +60,14 @@ pub fn profile_update(
 
 #[tauri::command]
 pub fn profile_delete(state: Shared<'_>, id: i64) -> CmdResult<()> {
-    let active = state.profile();
     let store = state.store.lock().unwrap();
+    let mut active = state.profile.lock().unwrap();
     // As on Netflix, the main profile stays; with the family lock on, only it removes other
     // people's profiles (`Store::check_profile_delete`).
-    store.check_profile_delete(active, id).map_err(err)?;
+    store.check_profile_delete(*active, id).map_err(err)?;
     store.delete_profile(id).map_err(err)?;
-    let mut active = state.profile.lock().unwrap();
-    if *active == id {
-        *active = store.profiles().map_err(err)?[0].id;
-        store
-            .set_setting(keys::ACTIVE_PROFILE, &active.to_string())
-            .map_err(err)?;
+    if let Some(next) = store.replace_missing_profile(*active).map_err(err)? {
+        *active = next;
     }
     Ok(())
 }
