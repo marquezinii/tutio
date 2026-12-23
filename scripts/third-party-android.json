@@ -1,0 +1,455 @@
+{
+  "source": "Gradle universalReleaseRuntimeClasspath; packaging aar/jar/bundle; licence names from each POM or its parent, recorded as SPDX",
+  "libraries": [
+    {
+      "library": "androidx.activity:activity",
+      "version": "1.10.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.activity:activity-ktx",
+      "version": "1.10.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.annotation:annotation",
+      "version": "1.9.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.annotation:annotation-experimental",
+      "version": "1.4.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.annotation:annotation-jvm",
+      "version": "1.9.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.appcompat:appcompat",
+      "version": "1.8.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.appcompat:appcompat-resources",
+      "version": "1.8.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.arch.core:core-common",
+      "version": "2.2.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.arch.core:core-runtime",
+      "version": "2.2.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.browser:browser",
+      "version": "1.8.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.cardview:cardview",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.collection:collection",
+      "version": "1.4.2",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.collection:collection-jvm",
+      "version": "1.4.2",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.concurrent:concurrent-futures",
+      "version": "1.1.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.constraintlayout:constraintlayout",
+      "version": "2.2.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.constraintlayout:constraintlayout-core",
+      "version": "1.1.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.coordinatorlayout:coordinatorlayout",
+      "version": "1.1.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.core:core",
+      "version": "1.16.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.core:core-ktx",
+      "version": "1.16.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.core:core-viewtree",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.cursoradapter:cursoradapter",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.customview:customview",
+      "version": "1.2.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.customview:customview-poolingcontainer",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.drawerlayout:drawerlayout",
+      "version": "1.1.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.dynamicanimation:dynamicanimation",
+      "version": "1.1.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.emoji2:emoji2",
+      "version": "1.3.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.emoji2:emoji2-views-helper",
+      "version": "1.3.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.exifinterface:exifinterface",
+      "version": "1.3.6",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.fragment:fragment",
+      "version": "1.5.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.graphics:graphics-shapes",
+      "version": "1.0.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.graphics:graphics-shapes-android",
+      "version": "1.0.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.interpolator:interpolator",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-common",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-common-jvm",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-livedata",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-livedata-core",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-livedata-core-ktx",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-process",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-runtime",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-runtime-android",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-runtime-ktx",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-runtime-ktx-android",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-viewmodel",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-viewmodel-android",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-viewmodel-ktx",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-viewmodel-savedstate",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-viewmodel-savedstate-android",
+      "version": "2.10.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.loader:loader",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-common",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-container",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-database",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-datasource",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-decoder",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-exoplayer",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-exoplayer-dash",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-exoplayer-hls",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-extractor",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-ui",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.profileinstaller:profileinstaller",
+      "version": "1.4.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.recyclerview:recyclerview",
+      "version": "1.3.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.resourceinspection:resourceinspection-annotation",
+      "version": "1.0.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.savedstate:savedstate",
+      "version": "1.4.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.savedstate:savedstate-android",
+      "version": "1.4.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.savedstate:savedstate-ktx",
+      "version": "1.4.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.startup:startup-runtime",
+      "version": "1.1.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.tracing:tracing",
+      "version": "1.2.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.transition:transition",
+      "version": "1.5.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.vectordrawable:vectordrawable",
+      "version": "1.1.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.vectordrawable:vectordrawable-animated",
+      "version": "1.1.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.versionedparcelable:versionedparcelable",
+      "version": "1.1.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.viewpager:viewpager",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.viewpager2:viewpager2",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.webkit:webkit",
+      "version": "1.14.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "com.fasterxml.jackson.core:jackson-annotations",
+      "version": "2.13.5",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "com.fasterxml.jackson.core:jackson-core",
+      "version": "2.13.5",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "com.fasterxml.jackson.core:jackson-databind",
+      "version": "2.13.5",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "com.fasterxml.jackson.datatype:jackson-datatype-json-org",
+      "version": "2.13.5",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "com.google.android.material:material",
+      "version": "1.14.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "com.google.errorprone:error_prone_annotations",
+      "version": "2.15.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "com.google.guava:failureaccess",
+      "version": "1.0.2",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "com.google.guava:guava",
+      "version": "33.3.1-android",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "com.google.guava:listenablefuture",
+      "version": "9999.0-empty-to-avoid-conflict-with-guava",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "org.jellyfin.media3:media3-ffmpeg-decoder",
+      "version": "1.9.0+1",
+      "licence": "GPL-3.0 (bundles FFmpeg)"
+    },
+    {
+      "library": "org.jetbrains:annotations",
+      "version": "23.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "org.jetbrains.kotlin:kotlin-stdlib",
+      "version": "2.2.10",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "org.jetbrains.kotlinx:kotlinx-coroutines-android",
+      "version": "1.9.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm",
+      "version": "1.9.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm",
+      "version": "1.7.3",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "org.jspecify:jspecify",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "org.rustls:rustls-platform-verifier",
+      "version": "0.2.0",
+      "licence": "MIT OR Apache-2.0"
+    }
+  ]
+}

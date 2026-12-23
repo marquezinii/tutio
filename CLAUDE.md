@@ -72,7 +72,10 @@ are named only in `tutio_core::keys`.
   --redact .` (in `C:\Tools`). A real secret that reached a commit is burned: rotate it first,
   then decide with the maintainer about rewriting history.
 - A dependency added, removed or bumped (Cargo, the UI's pnpm deps, Android Gradle): regenerate
-  `node scripts/third-party-notices.mjs` (CI fails on a stale `THIRD_PARTY_NOTICES.md`).
+  `node scripts/third-party-notices.mjs` (CI fails on a stale `THIRD_PARTY_NOTICES.md`). After a
+  Gradle change, first refresh the resolved Android runtime classpath in `scripts/third-party-android.json`
+  with `node scripts/third-party-android.mjs` (needs the Android build environment); the notices
+  read that snapshot, including Maven transitives, instead of the `implementation()` lines.
 - Disk: Cargo never deletes old build output (target/ once reached 166 GB).
   `pwsh scripts/tidy-target.ps1` runs `cargo clean` when the toolchain changed or target/ is
   over 40 GB; the maintainer's local `.claude/settings.local.json` runs it at session start.

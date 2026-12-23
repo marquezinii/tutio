@@ -37,6 +37,9 @@ updates:
         patterns: ["@sveltejs/*"]
       npm-minor:
         update-types: [minor, patch]
+        # The ignore below does not keep a package out of a group: without this, Playwright
+        # rode along in the npm-minor PR. It stays on the version of the local browsers.
+        exclude-patterns: ["@playwright/test"]
     ignore:
       # Pinned to the browsers the maintainer's machine has (CLAUDE.md): they move together.
       - dependency-name: "@playwright/test"
