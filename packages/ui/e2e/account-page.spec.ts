@@ -19,18 +19,21 @@ const servePage = (page: Page) =>
     });
   });
 
-test("a browser that keeps nothing still shows the sign-in", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "sessionStorage", {
-      get() {
-        throw new DOMException("denied", "SecurityError");
-      },
-    });
+for (const has of ["denies", "lacks"]) {
+  test(`a browser that ${has} the tab's storage still shows the sign-in`, async ({ page }) => {
+    await page.addInitScript((has) => {
+      Object.defineProperty(window, "sessionStorage", {
+        get() {
+          if (has === "lacks") return null;
+          throw new DOMException("denied", "SecurityError");
+        },
+      });
+    }, has);
+    await servePage(page);
+    await page.goto("https://app.example/account?lang=en");
+    await expect(page.getByLabel("Email")).toBeVisible();
   });
-  await servePage(page);
-  await page.goto("https://app.example/account?lang=en");
-  await expect(page.getByLabel("Email")).toBeVisible();
-});
+}
 
 test("a profile deleted meanwhile leaves the list, with the reason on the page", async ({ page }) => {
   const row = (uid: string, name: string, position: number) => ({ uid, name, position, color: "#4488cc", avatar: "a01", pin: null, kids: false });

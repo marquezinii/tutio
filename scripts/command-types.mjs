@@ -39,14 +39,19 @@ const cases = {
   lowercase: (s) => s.toLowerCase(),
 };
 
-/** Source without comments and without its unit tests (always the file's last module). */
+const TEXT = String.raw`r(#+)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\])'`;
+
+/** Source without comments and without its unit tests. */
 function readable(source) {
-  const bare = source.replace(
-    /r(#+)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\])'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
-    (m) => (m.startsWith("/") ? " " : m),
-  );
-  const tests = bare.search(/#\[cfg\(test\)\]\s*mod \w+ \{/);
-  return tests < 0 ? bare : bare.slice(0, tests);
+  let bare = source.replace(new RegExp(String.raw`${TEXT}|\/\/[^\n]*|\/\*[\s\S]*?\*\/`, "g"), (m) => (m.startsWith("/") ? " " : m));
+  for (;;) {
+    const tests = bare.match(/#\[cfg\(test\)\]\s*mod \w+ \{/);
+    if (!tests) return bare;
+    // A brace inside a text closes nothing.
+    const braces = bare.replace(new RegExp(TEXT, "g"), (m) => " ".repeat(m.length));
+    const open = tests.index + tests[0].length - 1;
+    bare = bare.slice(0, tests.index) + bare.slice(open + balanced(braces, open).length + 2);
+  }
 }
 
 /** From an opening bracket at `at`, the text up to the one that closes it. */
@@ -125,7 +130,8 @@ function declarations(file, text) {
 /** The commands of one file: name, arguments, answer. */
 function commands(file, text) {
   const item = new RegExp(String.raw`#\[tauri::command([^\]]*)\]\s*(?:${ATTRIBUTE}\s*)*pub(?:\([^)]*\))?\s+(?:async\s+)?fn\s+(\w+)`, "g");
-  return [...text.matchAll(item)].map((m) => {
+  const found = [...text.matchAll(item)].map((m) => {
+    if (/#\[cfg/.test(text.slice(text.lastIndexOf("}", m.index) + 1, m.index) + m[0])) throw new Error(`${file} ${m[2]}: #[cfg] on a command is not read by command-types.mjs`);
     if (m[1]) throw new Error(`${file} ${m[2]}: tauri::command${m[1]} is not read`);
     const open = text.indexOf("(", m.index + m[0].length);
     const args = balanced(text, open);
@@ -133,6 +139,10 @@ function commands(file, text) {
     if (!answer) throw new Error(`${file} ${m[2]}: can't read what it returns`);
     return { file, name: m[2], args: list(args), answer: answer[1] ?? "()" };
   });
+  // One written another way (not `pub`, `#[command]`) would be missing here without a word.
+  const written = text.match(/#\[(?:tauri::)?command\b/g)?.length ?? 0;
+  if (written !== found.length) throw new Error(`${file}: ${written} commands written, ${found.length} read by command-types.mjs`);
+  return found;
 }
 
 /** The Rust sources under `folders`, by path from the repository's root. */

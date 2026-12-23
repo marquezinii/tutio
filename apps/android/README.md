@@ -102,7 +102,8 @@ What lives here, and only here:
   phones Settings mentions it while the switch is off. Tested on emulators (Android 7.0, 8.0,
   11, 16), not on real phones; HyperOS, Auto Blocker and verification are untested.
   Debug builds can point at a test feed: setting `update.feed` (e.g.
-  `http://10.0.2.2:7000/latest-android.json`).
+  `http://10.0.2.2:7000/latest-android.json`). `scripts/android-feed.mjs` writes https links only:
+  for an APK served from this computer, change `url` in the file it wrote.
 - Android 7: `app/build.gradle.kts` pins Jackson to 2.13.5. Tauri asks for 2.15, which links
   `java.lang.BootstrapMethodError` (Android 8+), and Tutio closed as it started on Android 7.
   Tauri's bridge only uses Jackson's basics; check Android 7 again when Tauri moves it.

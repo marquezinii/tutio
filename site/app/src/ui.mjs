@@ -8,19 +8,28 @@ const lang = pickLang(location.search, navigator.languages);
 const S = STRINGS[lang];
 const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content ?? "";
 
-/** This tab's storage. A browser told to keep nothing throws when asked for it: signing in then
- * lasts while the page is open. */
+/** This tab's storage. A browser told to keep nothing throws when asked for it (or has none), and
+ * a full one when something is saved: signing in then lasts while the page is open. */
 function tabStorage() {
-  try {
-    return sessionStorage;
-  } catch {
-    const kept = new Map();
-    return {
-      getItem: (k) => kept.get(k) ?? null,
-      setItem: (k, v) => void kept.set(k, v),
-      removeItem: (k) => void kept.delete(k),
-    };
-  }
+  const kept = new Map();
+  const tab = (use) => {
+    try {
+      return use(sessionStorage) ?? null;
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    getItem: (k) => kept.get(k) ?? tab((s) => s.getItem(k)) ?? null,
+    setItem(k, v) {
+      if (tab((s) => s.setItem(k, v)) === undefined) kept.set(k, v);
+      else kept.delete(k);
+    },
+    removeItem(k) {
+      kept.delete(k);
+      tab((s) => s.removeItem(k));
+    },
+  };
 }
 
 const account = new Account({

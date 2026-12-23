@@ -49,6 +49,24 @@ test("arguments and answers keep what serde does to them", () => {
   assert.match(ts, /stop: \{ args: void; ret: void \};/);
 });
 
+test("what comes after a file's tests is read, and a command it can't read stops it", () => {
+  const ts = from(`
+    #[cfg(test)]
+    mod tests {
+        fn odd() { let s = "}"; let c = '}'; }
+        #[derive(Serialize)]
+        struct OnlyHere { a: Unknown }
+    }
+    #[tauri::command]
+    pub fn late(a: bool) {}
+  `);
+  assert.match(ts, /late: \{ args: \{ a: boolean \}; ret: void \};/);
+  assert.doesNotMatch(ts, /OnlyHere/);
+  assert.throws(() => from("#[tauri::command]\nfn hidden() {}"), /1 commands written, 0 read/);
+  assert.throws(() => from("#[cfg(windows)]\n#[tauri::command]\npub fn here() {}"), /cfg/);
+  assert.throws(() => from("#[tauri::command]\n#[cfg(windows)]\npub fn here() {}"), /cfg/);
+});
+
 test("a tagged enum is a union the interface can tell apart", () => {
   const ts = from(`
     #[derive(Serialize)]
