@@ -62,6 +62,7 @@ jobs:
               - site/**
               # The web version's build script and its page, checked by web-build.test.mjs.
               - apps/web/build.mjs
+              - apps/web/sw.js
               - apps/web/public/**
               - packages/ui/src/app.html
               # The account page shows the portraits these rules pick (account-page.test.mjs).
@@ -142,8 +143,10 @@ jobs:
               - apps/android/src-tauri/src/lib.rs
               - crates/tutio-core/src/sound.json
               - crates/tutio-core/tests/sound-cases.json
-              # What the browser flows serve as it is (packages/ui/e2e/web.ts, account-page.spec.ts).
-              - apps/web/worker.js
+              # What the browser flows serve as it is (packages/ui/e2e/web.ts, pwa.spec.ts,
+              # account-page.spec.ts).
+              - apps/web/*.js
+              - apps/web/*.mjs
               - site/app/src/**
             desktop:
               - *shared

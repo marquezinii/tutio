@@ -5,13 +5,15 @@ import type { UpdateStatus } from "./commands";
 import { t } from "./i18n/index.svelte";
 
 /** The line for this status (null: nothing to say). */
-export function describeUpdate(s: UpdateStatus | null, android: boolean): string | null {
+export function describeUpdate(s: UpdateStatus | null, android: boolean, web = false): string | null {
   if (!s) return null;
   if (s.busy === "checking") return t("settings.checking");
   if (s.busy === "downloading") {
     return s.progress === null ? t("settings.updateDownloading") : `${t("settings.updateDownloading")} ${s.progress}%`;
   }
   if (s.ready) {
+    // The browser's has no number, and nothing holds it back.
+    if (web) return t("settings.updateReadyWeb");
     const version = s.ready;
     if (s.blocked === "permission") return t("settings.updateNeedsPermission", { version });
     if (s.blocked === "restricted") return t("settings.updateRestricted", { version });

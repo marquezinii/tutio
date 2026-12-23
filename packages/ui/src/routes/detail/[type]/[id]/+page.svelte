@@ -6,6 +6,7 @@
   import { castOfTitle, peopleOn, personLink } from "#lib/cast.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
+  import { onBack } from "#lib/net.svelte.ts";
   import {
     FINISHED,
     episodeWindow,
@@ -132,12 +133,20 @@
 
   // Bumped on every request so late answers for a previous episode/title are dropped.
   let streamSeq = 0;
+  /** Bumped to ask for the title again after it failed. */
+  let tries = $state(0);
+  // It failed for want of internet, most likely: asked again once it is back.
+  onBack(() => {
+    if (error) tries++;
+  });
+
   // Bumped when the title changes: a seen mark that fails to save for the previous one
   // mustn't touch this one's marks.
   let titleSeq = 0;
 
   $effect(() => {
     const [metaType, metaId] = [type, id];
+    void tries;
     const wanted = page.url.searchParams.get("video");
     const pick = page.url.searchParams.get("pick") === "1";
     let stale = false;
@@ -458,8 +467,11 @@
 {#if error}
   <div class="page state">
     <h1>{t("detail.failedTitle")}</h1>
-    <p class="muted">{errorText(error)}</p>
-    <button class="btn" onclick={() => history.back()}><Icon name="back" size={18} />{t("common.back")}</button>
+    <p class="muted">{errorTextOr(error, "detail.failedText")}</p>
+    <div class="ways">
+      <button class="btn primary" onclick={() => tries++}>{t("common.retry")}</button>
+      <button class="btn" onclick={() => history.back()}><Icon name="back" size={18} />{t("common.back")}</button>
+    </div>
   </div>
 {:else if !meta}
   <div class="loading">
@@ -717,6 +729,12 @@
   .state p {
     margin: 0 0 8px;
     max-width: 70ch;
+  }
+
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
   }
 
   /* --- loading --- */

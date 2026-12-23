@@ -1,13 +1,15 @@
 // Tutio in a browser (app.tutio.online, docs/superpowers/specs/2026-12-20-tutio-no-navegador-design.md):
 // the backend is the same core the apps use, built for wasm32 (crates/tutio-web) and running in a
 // dedicated worker (apps/web/worker.js), the one place a page can keep a database. Commands go
-// to it as messages; what only an app has is answered here (a link opens a tab, there is no
-// updater), and what a browser can't do yet says so (`web_unsupported`).
+// to it as messages; what only an app has is answered here (a link opens a tab, a new version
+// comes through the service worker: pwa.svelte.ts), and what a browser can't do yet says so
+// (`web_unsupported`).
 //
 // One tab owns the database at a time (a Web Lock in the worker). A second tab shows "open in
 // another tab" with a button that takes it over: the first tab then lets go and says the same.
 import { setLocale, systemLocale } from "./i18n/index.svelte";
-import type { ArgsOf, CommandName, RetOf, UpdateStatus } from "./commands";
+import type { ArgsOf, CommandName, RetOf } from "./commands";
+import { checkProgram, enterNewVersion, holdProgram, keepProgram, programStatus, watchInstall } from "./pwa.svelte";
 import { emitWeb } from "./webEvents";
 import { measureCaps, playerWorker, webCommand, webPlay, webSet, webStop } from "./webPlayer";
 
@@ -24,17 +26,6 @@ export const web = $state({
   broken: false,
 });
 
-const NO_UPDATES: UpdateStatus = {
-  supported: false,
-  busy: null,
-  progress: null,
-  ready: null,
-  upToDate: true,
-  error: null,
-  blocked: null,
-  checkedAt: null,
-};
-
 type Local = { [K in CommandName]?: (args: ArgsOf<K>) => RetOf<K> | Promise<RetOf<K>> };
 
 /** What the page answers itself: what only an app has, as a browser has it. */
@@ -42,11 +33,12 @@ const LOCAL: Local = {
   open_link: ({ url }) => {
     window.open(url, "_blank", "noopener,noreferrer");
   },
-  // Every deploy is the new version: nothing to download or install.
-  update_status: () => NO_UPDATES,
-  update_check: () => NO_UPDATES,
-  update_apply: () => {},
-  update_hold: () => {},
+  update_status: programStatus,
+  update_check: checkProgram,
+  update_apply: async () => {
+    if (!(await enterNewVersion())) throw "update_failed";
+  },
+  update_hold: ({ ms }) => holdProgram(ms),
   update_notice: () => ({ requested: false, waitingSince: null }),
   device_insets: () => ({ top: 0, bottom: 0 }),
   discord_available: () => false,
@@ -101,6 +93,7 @@ function boot(take: boolean) {
         // What this browser decodes, so automatic mode offers only what plays here.
         send("web_caps", { caps: measureCaps() }).catch(() => {});
         startBackgroundSync();
+        void keepProgram();
         return;
       case "busy":
         noDatabase("elsewhere");
@@ -137,8 +130,12 @@ async function noDatabase(status: "elsewhere" | "failed", error = "", database =
 /** Set by "Use here", for the page that opens next. */
 const TAKE = "tutio.take";
 
-function started() {
-  if (worker || typeof Worker === "undefined") return;
+let starting = false;
+async function started() {
+  if (starting || typeof Worker === "undefined") return;
+  starting = true;
+  // A version kept since the last visit comes in now: the page opens again with it.
+  if (await enterNewVersion()) return;
   let take = false;
   try {
     take = sessionStorage.getItem(TAKE) !== null;
@@ -200,6 +197,9 @@ function keepData() {
   askedToKeep = true;
   navigator.storage?.persist?.().catch(() => {});
 }
+
+// Installed is there to stay: the same question as with the first film.
+if (inWeb) watchInstall(keepData);
 
 // Another tab took Tutio over: let go of the database and say so.
 if (channel) {
@@ -276,4 +276,6 @@ function startBackgroundSync() {
   };
   setTimeout(tick, 3000);
   syncing = setInterval(tick, SYNC_EVERY);
+  // Back on the internet: what was done without it goes up now.
+  addEventListener("online", tick);
 }

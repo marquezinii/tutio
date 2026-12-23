@@ -498,11 +498,12 @@ test("with the browser app, it takes the host's root under its own CSP and the a
   const web = mkdtempSync(join(tmpdir(), "tutio-web-"));
   const out = mkdtempSync(join(tmpdir(), "tutio-app-"));
   try {
-    const start = "\n  kit.start(app, element);\n";
+    const start = '\n  import("/_app/immutable/entry/start.Ab1_-.js").then((kit) => kit.start(app, element));\n';
     writeFileSync(join(web, "index.html"), `<html><body><script>${start}</script></body></html>`);
     mkdirSync(join(web, "pkg"));
     writeFileSync(join(web, "pkg", "tutio_web_bg.wasm"), "");
     writeFileSync(join(web, "tutio-worker.js"), "");
+    writeFileSync(join(web, "favicon.png"), "the interface's own");
     buildApp({ url: "https://abc123.supabase.co", key: "fake-public-key-for-tests", out, web });
     const files = readdirSync(out);
     for (const f of ["index.html", "tutio-worker.js", "pkg", "account.html"]) assert.ok(files.includes(f), f);
@@ -526,6 +527,20 @@ test("with the browser app, it takes the host's root under its own CSP and the a
     assert.match(account, /! Content-Security-Policy\n/);
     assert.ok(account.includes(`Content-Security-Policy: ${accountCsp("https://abc123.supabase.co")}`));
     assert.match(headers, /X-Robots-Tag: noindex/);
+    // The page goes untouched, so Cloudflare puts no script in it; the program's files don't
+    // carry that (it would also stop their compression).
+    assert.match(headers, /\n\/\n  Cache-Control: [^\n]*no-transform\n/);
+    assert.equal(headers.match(/no-transform/g).length, 1);
+
+    // The service worker knows the files as this host serves them, and nothing of the account page.
+    const worker = readFileSync(join(out, "sw.js"), "utf8");
+    const kept = JSON.parse(worker.match(/^const BUILD = (.*);$/m)[1]);
+    assert.deepEqual(Object.keys(kept.files), ["/favicon.png", "/pkg/tutio_web_bg.wasm", "/tutio-worker.js"]);
+    const icon = webcrypto.subtle.digest("SHA-256", readFileSync(join(out, "favicon.png")));
+    assert.equal(kept.files["/favicon.png"], Buffer.from(await icon).toString("base64"));
+    // Another server is another CSP, kept with the page: another version.
+    buildApp({ url: "https://other.supabase.co", key: "fake-public-key-for-tests", out, web });
+    assert.notEqual(readFileSync(join(out, "sw.js"), "utf8"), worker);
   } finally {
     rmSync(web, { recursive: true, force: true });
     rmSync(out, { recursive: true, force: true });

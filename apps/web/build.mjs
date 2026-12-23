@@ -1,7 +1,9 @@
+// @ts-nocheck a plain script: the interface's type check only reaches it through e2e/pwa.spec.ts
 // Builds Tutio in the browser into apps/web/dist (docs/superpowers/specs/
 // 2026-12-20-tutio-no-navegador-design.md): the core (crates/tutio-web) for wasm32 through
-// wasm-bindgen, the worker that runs it, and the interface in web mode. site/app/build.mjs then
-// serves it on app.tutio.online next to the account page.
+// wasm-bindgen, the worker that runs it, the interface in web mode and the service worker that
+// keeps them all in the browser (sw.js). site/app/build.mjs then serves it on app.tutio.online
+// next to the account page.
 //
 // Needs the wasm32 target (`rustup target add wasm32-unknown-unknown`), a C compiler for it
 // (CC_wasm32_unknown_unknown / AR_wasm32_unknown_unknown: clang and llvm-ar, for SQLite) and the
@@ -11,6 +13,7 @@
 // app's language and the kids filter; the decision of 2026-12-20 keeps it in the bundle).
 //   node apps/web/build.mjs
 import { execFileSync, execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,6 +38,39 @@ function files(dir) {
     const p = join(dir, e.name);
     return e.isDirectory() ? files(p) : [p];
   });
+}
+
+/** The addresses of the files under `dir`. */
+export const addresses = (dir) => files(dir).map((f) => `/${relative(dir, f).replaceAll("\\", "/")}`);
+
+/** Never kept by the service worker: itself, the page (kept as the app's page), what tells a new
+ * build apart, and what only the browser's install dialog reads. */
+const NOT_KEPT = /^\/(?:sw\.js|index\.html|manifest\.webmanifest|_app\/version\.json)$|^\/icons\//;
+/** Kept once used instead of at the start: the portraits, and the scripts few visits need (over
+ * 256 KB: hls.js, for browsers without HLS of their own). */
+const KEPT_LATER = (path, size) => path.startsWith("/avatars/") || (path.endsWith(".js") && size > 256 * 1024);
+
+/**
+ * Writes the service worker (sw.js) into `dir`, a finished build, with the version's files in it:
+ * the ones at `paths`, each with its sha256. `salt`: what else makes it another version (the
+ * host's headers, which are kept with each file).
+ */
+export function stampWorker(dir, paths = addresses(dir), salt = "") {
+  const sha = (data) => createHash("sha256").update(data);
+  const page = readFileSync(join(dir, "index.html"), "utf8");
+  const start = page.match(/\/_app\/immutable\/entry\/start\.[\w-]+\.js/)?.[0];
+  if (!start) throw new Error("index.html doesn't start SvelteKit: sw.js can't tell its version");
+  const build = { version: "", start, files: {}, later: {} };
+  for (const path of paths.filter((p) => !NOT_KEPT.test(p)).sort()) {
+    const data = readFileSync(join(dir, path));
+    build[KEPT_LATER(path, data.length) ? "later" : "files"][path] = sha(data).digest("base64");
+  }
+  build.version = sha(JSON.stringify([build, page, salt])).digest("hex").slice(0, 16);
+  const worker = readFileSync(join(here, "sw.js"), "utf8");
+  const line = /^const BUILD = .*$/m;
+  if (!line.test(worker)) throw new Error("sw.js changed: no BUILD line");
+  writeFileSync(join(dir, "sw.js"), worker.replace(line, () => `const BUILD = ${JSON.stringify(build)};`));
+  return build;
 }
 
 /** The brotli size of the scripts, styles and wasm under `dir`. */
@@ -119,6 +155,7 @@ function buildWeb() {
   cpSync(join(here, "public"), out, { recursive: true });
   writeFileSync(join(out, "index.html"), webPage(readFileSync(join(out, "index.html"), "utf8")));
   cpSync(join(here, "worker.js"), join(out, "tutio-worker.js"));
+  stampWorker(out);
   return out;
 }
 

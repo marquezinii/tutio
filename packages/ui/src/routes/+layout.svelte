@@ -13,6 +13,7 @@
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
   import { web } from "#lib/web.svelte.ts";
   import WebNotice from "#lib/components/WebNotice.svelte";
+  import { net } from "#lib/net.svelte.ts";
   import { CONTACT } from "#lib/feedback.ts";
   import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "#lib/i18n/index.svelte.ts";
   import { gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
@@ -271,6 +272,8 @@
     {/key}
     {#if layout.mobile}<BottomNav />{/if}
     {#if notice}<UpdateNotice />{/if}
+    <!-- Kept in the browser, Tutio opens without internet: what is on this device is all there is. -->
+    {#if inWeb && !net.online}<p class="offline" role="status">{t("net.offline")}</p>{/if}
   {/if}
   <PinPrompt />
 {:else if slow}
@@ -301,6 +304,26 @@
   main {
     min-height: 100vh;
     padding-bottom: var(--bottomnav-h);
+  }
+  .offline {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--bottomnav-h, 0px) + 14px);
+    z-index: 48;
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    margin: 0;
+    padding: 9px 18px;
+    border-radius: 999px;
+    background: rgba(24, 28, 40, 0.94);
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 12px 32px rgba(0, 0, 0, 0.45);
+    color: var(--snow);
+    font-size: 13.5px;
+    text-align: center;
+    transform: translateX(-50%);
+    pointer-events: none;
   }
   main.came-back {
     overflow-anchor: none;

@@ -6,6 +6,7 @@
 
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
+  import { onBack } from "#lib/net.svelte.ts";
   import { api } from "#lib/api.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import type { CatalogRef, MetaPreview } from "#lib/types.ts";
@@ -66,6 +67,13 @@
       })
       .catch((e) => (error = String(e)));
   }
+
+  // Failed for want of internet, most likely: asked again once it is back.
+  onBack(() => {
+    if (!error) return;
+    error = null;
+    load();
+  });
 
   // Built and fetched shortly before the row scrolls into view. A wider margin (it was 600px)
   // also built the row after the next one, whose cards then stayed in memory unseen.

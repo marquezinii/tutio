@@ -32,6 +32,7 @@
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import { layout } from "#lib/layout.svelte.ts";
+  import { dismissHint as dismissInstall, hint as installHint, install, pwa } from "#lib/pwa.svelte.ts";
   import { nothingPlays } from "#lib/sources.ts";
   import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "#lib/types.ts";
   import { ui } from "#lib/ui.svelte.ts";
@@ -240,6 +241,18 @@
         </div>
         <a class="btn primary" href="/import">{t("home.import")}</a>
         <button class="icon-btn" onclick={dismissHint} aria-label={t("common.dismiss")}><Icon name="close" size={18} /></button>
+      </aside>
+    {:else if pwa.offer && resume.length && !installHint.dismissed}
+      <!-- In a browser, to who already watches here: Tutio as an app of its own. Once. -->
+      <aside class="hint" class:why={pwa.offer !== "ask"} aria-labelledby="install-title">
+        <div>
+          <b id="install-title">{t("install.title")}</b>
+          <span>{t(`install.${pwa.offer}`)}</span>
+        </div>
+        {#if pwa.offer === "ask"}
+          <button class="btn primary" onclick={install}>{t("install.button")}</button>
+        {/if}
+        <button class="icon-btn" onclick={dismissInstall} aria-label={t("common.dismiss")}><Icon name="close" size={18} /></button>
       </aside>
     {/if}
     {#if resume.length && ui.showContinue}

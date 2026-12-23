@@ -66,7 +66,7 @@
 </script>
 
 <!-- Bare, it stays usable under Welcome and "who's watching?": the window has no other frame. -->
-<header class="bar" class:solid class:bare class:mobile={layout.mobile} data-tauri-drag-region data-modal-keep={bare || undefined}>
+<header class="bar" class:solid class:bare class:mobile={layout.mobile} class:web={inWeb} data-tauri-drag-region data-modal-keep={bare || undefined}>
   {#if !bare && layout.mobile}
     <!-- Phone: brand and profile; search and the sections live in the bottom bar. -->
     <a class="brand" href="/" aria-label={t("nav.homeLink")}>
@@ -204,6 +204,10 @@
   }
   .bar.solid::before {
     opacity: 1;
+  }
+  /* No window controls at the end: the profile lines up with the page. */
+  .bar.web:not(.mobile) {
+    padding-right: var(--gutter);
   }
   .bar.bare {
     padding-left: 0;

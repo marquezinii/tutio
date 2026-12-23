@@ -3,6 +3,7 @@
   import type { MetaPreview } from "#lib/types.ts";
   import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
   import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
+  import { onBack } from "#lib/net.svelte.ts";
 
   /** A "Top 10" entry: a big outlined rank number with the poster tucked against it. */
   let { meta, rank }: { meta: MetaPreview; rank: number } = $props();
@@ -26,6 +27,9 @@
     if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
     else failed = true;
   }
+  onBack(() => {
+    if (failed) [attempt, failed] = [0, false];
+  });
   const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 

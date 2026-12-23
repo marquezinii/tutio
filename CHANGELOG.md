@@ -74,8 +74,19 @@ release is published; each GitHub release also lists every commit.
   player has full screen and picture-in-picture, and Settings shows only what works there.
 - Skipping ahead no longer sends the film back to the start: if a source breaks on the jump, the
   next one starts where you went; one that can't skip says so and keeps playing.
-- It opens with Tutio's mark while the program downloads, says so when that takes too long, and
-  can be added to the home screen.
+- **It installs like an app** (Settings › App and updates, or the suggestion on Home): an icon and a
+  window of its own, on computers and phones. On an iPhone, an iPad or in Safari, Tutio shows the
+  steps in the browser's own menu.
+- **It opens at once, even without internet**: after the first visit the program stays in the
+  browser. Offline, your library and the lists already seen are there, a note says you're offline,
+  and rows, posters, a title's page or the film that stopped come back by themselves with the
+  internet.
+- New versions come in by themselves while you aren't using Tutio, never during a film. Settings
+  shows when one is ready.
+- The film's name and poster show on the lock screen and in the system's media controls, where
+  the media keys, headphones and the next episode button work.
+- A title that doesn't open says why in plain words and has a "Try again" button.
+- It opens with Tutio's mark while the program downloads, and says so when that takes too long.
 
 ### Watching
 - **Sound without distortion, and sound modes.** A surround film on two speakers no longer

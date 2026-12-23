@@ -4,6 +4,7 @@
   import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
   import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
+  import { onBack } from "#lib/net.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
 
   let { meta }: { meta: MetaPreview } = $props();
@@ -29,6 +30,9 @@
     if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
     else failed = true;
   }
+  onBack(() => {
+    if (failed) [attempt, failed] = [0, false];
+  });
   const landscape = $derived(meta.posterShape === "landscape");
   const year = $derived(meta.releaseInfo?.split(/[–-]/)[0]?.trim());
   const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);

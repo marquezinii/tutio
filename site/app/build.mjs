@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { addresses, stampWorker } from "../../apps/web/build.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const site = join(root, "..");
@@ -79,6 +80,16 @@ export function inlineScripts(html) {
   );
 }
 
+/** The web app's page goes as it was built (`no-transform`): Cloudflare would put its analytics
+ * script in, which the CSP blocks. */
+const WEB_CACHING = `
+/_app/immutable/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+`;
+
 /**
  * The headers of every answer, kept out of search. Alone, the account page's strict CSP covers
  * the host; with the browser app (`web`: its inline scripts' hashes) the app's covers it and
@@ -108,7 +119,7 @@ export function headers(origin, web = null) {
 
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable
-${web ? "\n/_app/immutable/*\n  Cache-Control: public, max-age=31536000, immutable\n" : ""}${account}`;
+${web ? WEB_CACHING : ""}${account}`;
 }
 
 /**
@@ -135,6 +146,8 @@ export function buildApp({ url, key, out = join(root, "dist"), web = null }) {
   cpSync(join(site, "public/img/mark-dark.png"), join(out, "mark-dark.png"));
   cpSync(join(site, "public/fonts"), join(out, "fonts"), { recursive: true });
   writeFileSync(join(out, "_headers"), headers(origin, scripts));
+  // Again, over the files as they are served here (the icon is the site's) and their headers.
+  if (web) stampWorker(out, addresses(web), headers(origin, scripts));
   // Without the browser app the account page is the host's only page.
   if (!web) writeFileSync(join(out, "_redirects"), "/ /account 302\n");
   writeFileSync(join(out, "robots.txt"), "User-agent: *\nDisallow: /\n");

@@ -41,6 +41,10 @@ Depois disso o Tutio se atualiza sozinho (Ajustes → Atualizações). Windows 1
 no celular e toque em **`Tutio_<versão>_arm64.apk`**. O Tutio ainda não está na Play Store, então
 na primeira vez o Android pede para você permitir instalações pelo navegador. As atualizações chegam pelo próprio app.
 
+**No navegador**, sem instalar nada: [app.tutio.online](https://app.tutio.online/). Toca links diretos
+nos formatos que o navegador entende; torrents e alguns formatos (HEVC, DTS) precisam do app. Dali
+também dá para instalar, e ele abre sem internet.
+
 ## Por que o Tutio
 
 **Ele simplesmente toca.** As pessoas instalam vários addons; uns têm o filme, outros não, uns

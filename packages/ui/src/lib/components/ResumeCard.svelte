@@ -6,6 +6,7 @@
   import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
+  import { onBack } from "#lib/net.svelte.ts";
 
   let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
   const titled = $derived({ type: item.metaType, id: item.metaId });
@@ -25,12 +26,18 @@
   const wide = $derived(artCandidates(item.background));
   const sources = $derived([...wide, ...artCandidates(item.poster, item.metaId)]);
   let attempt = $state(0);
+  // Between one address and the next, the browser would draw its broken picture.
+  let broken = $state(false);
   const art = $derived(sources[attempt]);
   const isPoster = $derived(attempt >= wide.length);
   function retry() {
+    broken = true;
     if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
     else failed = true;
   }
+  onBack(() => {
+    if (failed) [attempt, failed] = [0, false];
+  });
   const href = $derived(
     `/detail/${encodeURIComponent(item.metaType)}/${encodeURIComponent(item.metaId)}?video=${encodeURIComponent(item.videoId)}`,
   );
@@ -48,7 +55,7 @@
 >
   <div class="art">
     {#if art && !failed}
-      <img src={art} alt="" loading="lazy" decoding="async" class:poster={isPoster} onerror={retry} />
+      <img src={art} alt="" loading="lazy" decoding="async" class:poster={isPoster} class:broken onload={() => (broken = false)} onerror={retry} />
     {/if}
     <div class="shade"></div>
     {#if hasNewEpisode(item.metaId)}<span class="new-ep">{t("badge.newEpisode")}</span>{/if}
@@ -68,6 +75,9 @@
 </div>
 
 <style>
+  .broken {
+    visibility: hidden;
+  }
   /* A new episode is out since it was last watched (R-DESC-2): part of the link's name. */
   .new-ep {
     position: absolute;

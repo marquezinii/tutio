@@ -27,6 +27,7 @@
   import { feedbackMailto, osLabel } from "#lib/feedback.ts";
   import { LANG_CHOICES, isKnownLang, langValue, withFallback } from "#lib/langChoices.ts";
   import { describeUpdate } from "#lib/updateLine.ts";
+  import { install, pwa } from "#lib/pwa.svelte.ts";
   import { SOUND_MODES, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SoundMode, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
   import type { MessageKey } from "#lib/i18n/en.ts";
@@ -67,8 +68,7 @@
     ["aparencia", "settings.appearance"],
     ["inicio", "settings.home"],
     ["idioma", "settings.language"],
-    // A browser always has the latest version: nothing to update.
-    ...(inWeb ? [] : [["atualizacoes", "settings.updates"] as [string, MessageKey]]),
+    ["atualizacoes", inWeb ? "settings.webApp" : "settings.updates"],
     ...(kids ? [] : [["dados", "settings.data"] as [string, MessageKey]]),
     // Keyboard shortcuts only mean something where there is a keyboard.
     ...(isAndroid || touchPlayer ? [] : [["atalhos", "settings.shortcuts"] as [string, MessageKey]]),
@@ -330,7 +330,7 @@
   });
 
   const upd = $derived(updates.status);
-  const updateLine = $derived(describeUpdate(upd, isAndroid));
+  const updateLine = $derived(describeUpdate(upd, isAndroid, inWeb));
 
   async function checkUpdates() {
     await checkNow().catch(() => flash(t("settings.updateFailed")));
@@ -771,11 +771,10 @@
     {/if}
   </section>
 
-  {#if !inWeb}
   <section id="atualizacoes">
     <header>
-      <h2>{t("settings.updates")}</h2>
-      <p>{t(isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
+      <h2>{t(inWeb ? "settings.webApp" : "settings.updates")}</h2>
+      <p>{t(inWeb ? "settings.updatesTextWeb" : isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
     </header>
     <div class="row wrap">
       <!-- No button where a tap can't help (another key's copy, a phone that can't take it, a
@@ -783,7 +782,7 @@
       {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid) && !["incompatible", "device", "restricted"].includes(upd.blocked ?? "")}
         {@const allow = upd.blocked === "permission" || upd.blocked === "autoblocker"}
         <button class="btn primary" onclick={applyUpdate} disabled={updates.applying}>
-          {t(allow ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : "settings.updateRestart")}
+          {t(allow ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : inWeb ? "settings.updateReload" : "settings.updateRestart")}
         </button>
       {/if}
       {#if upd?.supported}
@@ -796,8 +795,16 @@
     {#if upd?.supported && updateLine}
       <p class="muted small update-line" role="status">{updateLine}</p>
     {/if}
+    {#if pwa.offer}
+      <div class="maint">
+        <div>
+          <b>{t("install.title")}</b>
+          <small>{t(`install.${pwa.offer}`)}</small>
+        </div>
+        {#if pwa.offer === "ask"}<button class="btn small primary" onclick={install}>{t("install.button")}</button>{/if}
+      </div>
+    {/if}
   </section>
-  {/if}
 
   {#if !kids}
   <section id="dados">

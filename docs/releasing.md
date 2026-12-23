@@ -23,6 +23,13 @@
   Android 8), an iPhone or Safari, a sound card with more than two channels, and Trakt, SIMKL and
   Discord live. Known and left: on Android, seeking into the last subtitle line doesn't show it,
   and 4.0 audio may use the wrong speakers (Media3 gives only the channel count).
+- **The web app's 2026-12-23 round waits for the maintainer's OK to go live**: Tutio in the browser
+  installs (PWA), opens without internet and updates itself (R-UPD-4 to R-UPD-6). Steps: the next
+  item. After it, check on a real iPhone and Android phone that it installs, and that the lock
+  screen shows the film. From then on every visitor keeps the program: going back to an earlier
+  deploy only works with one that has `/sw.js` too. To undo the service worker itself, deploy a
+  `sw.js` that clears the caches and unregisters itself; a missing file would leave the old one in
+  charge for as long as the page opens from what it kept.
 - **Putting a new build of the web app live** (`app.tutio.online`: the web app at the root, the
   account page at `/account`, each with its own CSP). The files come from CI: on pushes to `dev`
   the "Web version (wasm32)" job builds them with the release builds' server and keys and keeps
@@ -32,14 +39,16 @@
   `no-store` (`site/app/worker.js`; a page open since before the deploy asks for files that are
   gone) and that `/`, `/library` and `/account` each carry
   one `Content-Security-Policy` (the app's on the first two, the account page's on the last).
+  Whoever has Tutio open gets the new version once they leave it for a minute or open it again.
   To build it locally instead: `node apps/web/build.mjs`, then `node site/app/build.mjs --web`,
   with the same variables as the app builds plus `CC_`/`AR_wasm32_unknown_unknown` and
   `WASM_BINDGEN` (see `apps/web/build.mjs`). To try a build against the local stack:
   `node apps/web/serve.mjs` (http://localhost:4174). Building the account page alone (`node
   app/build.mjs` without `--web`) and deploying it would take the web app off the root.
-  Cloudflare's Web Analytics injects its beacon there too; the page's CSP blocks it (no analytics,
-  by design), which leaves one console error. Excluding the host in the dashboard's Web Analytics
-  rules would silence it.
+  Cloudflare's Web Analytics injects its beacon into pages; the CSP blocks it (no analytics, by
+  design), which leaves one console error. `/` asks for no changes (`no-transform`), so it only
+  happens on a first visit to another address. Excluding the host in the dashboard's Web Analytics
+  rules would silence it there too.
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()

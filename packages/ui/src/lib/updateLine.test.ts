@@ -37,6 +37,7 @@ describe("the update line in Settings", () => {
 
   test("a_downloaded_version_waits_for_its_moment_on_each_platform", () => {
     expect(line({ ready: "1.7.2026" })).toBe(`settings.updateReadyDesktop ${v}`);
+    expect(describeUpdate(status({ ready: "new" }), false, true)).toBe("settings.updateReadyWeb");
     expect(line({ ready: "1.7.2026" }, true)).toBe(`settings.updateReadyAndroid ${v}`);
   });
 

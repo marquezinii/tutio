@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import { errorText, locale, t } from "#lib/i18n/index.svelte.ts";
   import { trackLabel } from "#lib/langs.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
@@ -27,6 +28,8 @@
   import { focusIn, menuKey } from "#lib/a11y.ts";
   import { isAndroid } from "#lib/platform.ts";
   import { touchPlayer } from "#lib/layout.svelte.ts";
+  import { net } from "#lib/net.svelte.ts";
+  import { showToSystem } from "#lib/webMedia.ts";
   import { webFullscreenVideo, webVideoGoesFull } from "#lib/webPlayer.ts";
   import Icon from "#lib/components/Icon.svelte";
   import CastPanel from "#lib/components/CastPanel.svelte";
@@ -435,6 +438,25 @@
     fallback = true;
     next();
   }
+
+  /** The sources a title starts with: the one picked, or none yet (automatic mode looks for them). */
+  const picked = (): Candidate[] =>
+    request?.stream ? [{ stream: request.stream, addonUrl: request.addonUrl ?? "", addonName: request.addonName ?? "", score: 0, resolution: 0 }] : [];
+
+  /** Everything failed for want of internet: the same title again, from where it stopped, by
+   * itself once there is. */
+  const offline = $derived(status === "error" && !net.online);
+  let wasOffline = false;
+  function startAgain() {
+    fetches = 0;
+    tried.length = 0;
+    queue = picked();
+    next();
+  }
+  $effect(() => {
+    if (!offline && wasOffline && status === "error") untrack(startAgain);
+    wasOffline = offline;
+  });
 
   // Subtitles step up above the control bar while it is on screen, and back down after.
   // On phones the bar (seek row + big buttons) takes a larger share of the screen.
@@ -986,6 +1008,25 @@
     if (gotPicture || paused) command("cycle", "pause");
   };
   const seek = (secs: number) => command("seek", secs, "relative");
+
+  // The system's own controls over the film, in a browser: lock screen, media keys, headphones,
+  // the picture-in-picture window.
+  $effect(() => {
+    if (!inWeb || !request) return;
+    const { meta, video } = request;
+    const code = [episodeCode, episodeTitle].filter(Boolean).join(" · ");
+    return showToSystem(
+      { title: video && code ? code : meta.name, show: video && code ? meta.name : undefined, poster: meta.poster },
+      {
+        play: () => paused && togglePause(),
+        pause: () => paused || togglePause(),
+        seekbackward: ({ seekOffset }) => seek(-(seekOffset ?? step)),
+        seekforward: ({ seekOffset }) => seek(seekOffset ?? step),
+        seekto: ({ seekTime }) => seekTime !== undefined && command("seek", seekTime, "absolute"),
+        nexttrack: following ? skipToNext : null,
+      },
+    );
+  });
   async function toggleFullscreen() {
     try {
       const next = !(await isFull());
@@ -1233,9 +1274,7 @@
           else settleCredit();
         })
         .catch(() => {});
-      if (request.stream) {
-        queue = [{ stream: request.stream, addonUrl: request.addonUrl ?? "", addonName: request.addonName ?? "", score: 0, resolution: 0 }];
-      }
+      queue = picked();
       next();
     })();
     poke();
@@ -1348,22 +1387,26 @@
       {#if status === "error"}
         <div class="notice" class:over={videoVisible} role="alert">
           <span class="notice-icon"><Icon name="info" size={26} /></span>
-          <p>{message}</p>
-          {#if inWeb}
+          <p>{offline ? t("net.offlineWatch") : message}</p>
+          {#if inWeb && !offline}
             <!-- The browser was offered only what it plays: the rest is in the apps. -->
             <p class="stats">{t("web.onlyInApp")}</p>
           {/if}
           <div class="err-actions">
-            {#if request && !fallback}
-              <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
-            {/if}
-            {#if request && noLinks}
-              <button class="btn primary" onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
-            {:else if request}
-              <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
-            {/if}
-            {#if inWeb}
-              <a class="btn" href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
+            {#if offline}
+              <button class="btn primary" onclick={startAgain}>{t("common.retry")}</button>
+            {:else}
+              {#if request && !fallback}
+                <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
+              {/if}
+              {#if request && noLinks}
+                <button class="btn primary" onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
+              {:else if request}
+                <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
+              {/if}
+              {#if inWeb}
+                <a class="btn" href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
+              {/if}
             {/if}
             <button class="btn" onclick={exit}>{t("common.back")}</button>
           </div>

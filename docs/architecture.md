@@ -58,7 +58,7 @@ flowchart LR
 | `crates/tutio-stream` | Torrents: the librqbit session, safe file names, file choice, the local HTTP server | Know the core or the shell |
 | `crates/tutio-player` | The libmpv binding (Windows) | Know anything above it |
 | `crates/tutio-web` | The browser's commands (the shell's twin for a page): its state, the worker glue, signing out by emptying the browser's database (R-SYNC-14), the sources and subtitles a `<video>` plays (R-PLAY-12; the `<video>` itself is `packages/ui/src/lib/webPlayer.ts`) | Depend on Tauri or any crate but the core; hold a rule the apps would need too (it goes in the core) |
-| `apps/web` | The worker that owns the database (a Web Lock, one tab at a time) and the build that puts core, worker and interface together, within N-11's 2 MB | Ship the wasm in the apps' bundle: the interface only names `/tutio-worker.js` in web mode |
+| `apps/web` | The worker that owns the database (a Web Lock, one tab at a time), the service worker that keeps the program in the browser (`sw.js`: R-UPD-4) and the build that puts core, workers and interface together, within N-11's 2 MB | Ship the wasm in the apps' bundle: the interface only names `/tutio-worker.js` and `/sw.js` in web mode. Keep in the service worker anything but the program: what add-ons, TMDB and the sync server answer never passes through it, nor does the account page |
 | `apps/desktop`, `apps/android` | What only one platform has: its player, its updater, its own commands | Reach the core except through the shell |
 | `supabase/` | The sync server's tables, limits, row-level security and triggers | Trust the client: limits and the newest-row rule are enforced again there |
 | `site/app` | The account page: the only writer of a profile's PIN and kids mark and of the family lock; password and deletion | Share an origin with the public site, load a script it doesn't serve itself, or put server text in as HTML |
@@ -84,6 +84,7 @@ flowchart TB
 | Both apps build the same interface under the same content security policy | `both_apps_share_build_and_csp` |
 | Every command of the interface is answered in a browser in exactly one place: the worker (`tutio-web` `COMMANDS`), the page itself, or listed as not available there | `packages/ui/src/lib/web.test.ts` |
 | The browser build stays within N-11 (2 MB brotli to start) and `tutio-web` lints for wasm32 | CI's `web` job (`apps/web/build.mjs` fails over the limit) |
+| The service worker keeps a version whole or not at all (each file checked against the build's hash), and the next one waits until the page lets it in | `packages/ui/e2e/pwa.spec.ts` (the real `sw.js` in Chromium), `packages/ui/src/lib/pwa.test.ts`, `scripts/web-build.test.mjs` |
 | app.tutio.online answers each address with one CSP: the app's at `/`, the strict one on the account page | `scripts/account-page.test.mjs` |
 | Command names match between the UI and every `generate_handler!` | `packages/ui/src/lib/commands.test.ts`, run by CI's `ui` job also when those Rust files change (`ui_filter_covers_command_lists`) |
 | Every command the UI calls has a mock, so `pnpm ui:dev` works without Rust | `packages/ui/src/lib/mock.ts` is typed by the command map |

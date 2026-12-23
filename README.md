@@ -45,6 +45,7 @@ and install while Tutio is in the background (Android 12+, once you allow it in 
 
 **In the browser**, with nothing to install: [app.tutio.online](https://app.tutio.online/). It plays direct
 links in the formats the browser understands; torrents and some formats (HEVC, DTS) need the app.
+It can be installed from there too, and opens without internet.
 
 ## Why Tutio
 
