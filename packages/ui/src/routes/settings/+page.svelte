@@ -1178,11 +1178,6 @@
   .btn.small {
     font-size: 13.5px;
   }
-  .btn.danger.armed,
-  .btn.danger:hover {
-    background: rgba(240, 122, 122, 0.2);
-    color: var(--danger);
-  }
   .row {
     display: flex;
     align-items: center;

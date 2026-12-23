@@ -211,7 +211,7 @@
       <p class="muted all-hidden">{t("home.allHidden")} <a href="/settings#inicio">{t("home.showRows")}</a></p>
     {/if}
     {#if kidsBlocked}
-      <aside class="hint" role="status">
+      <aside class="hint why" role="status">
         <div>
           <b>{t("kids.blockedTitle")}</b>
           <span>{t(`kids.blocked.${kidsBlocked}`)}</span>
@@ -318,14 +318,18 @@
     color: var(--slate-2);
     font-size: 13.5px;
   }
-  /* Phone: one compact line, so the rows stay in view. */
+  /* Phone: one compact line, so the rows stay in view. The kids notice (`why`) keeps its text:
+     there are no rows, and the reason is all it has to say. */
   :global(html.mobile) .hint {
     gap: 8px;
     margin-bottom: 26px;
     padding: 10px 6px 10px 14px;
     border-radius: var(--radius-m);
   }
-  :global(html.mobile) .hint span {
+  :global(html.mobile) .hint.why {
+    padding: 14px 16px;
+  }
+  :global(html.mobile) .hint:not(.why) span {
     display: none;
   }
   :global(html.mobile) .hint b {

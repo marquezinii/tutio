@@ -207,7 +207,7 @@
       {#if leaving === "unsent" && info.needsSignIn}
         <button class="btn small" onclick={() => signOut(true)} disabled={busy}>{t("sync.keepHere")}</button>
       {/if}
-      <button class="btn small" class:armed={!!leaving} onclick={() => signOut()} disabled={busy}>
+      <button class="btn small danger" class:armed={!!leaving} onclick={() => signOut()} disabled={busy}>
         {leaving === "unsent" ? t("sync.signOutAnyway") : leaving ? t("sync.confirmSignOut") : t("sync.signOut")}
       </button>
       {#if leaving}<button class="btn small" onclick={() => (leaving = null)}>{t("common.cancel")}</button>{/if}

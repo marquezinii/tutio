@@ -67,11 +67,6 @@
     justify-content: center;
     gap: 10px;
   }
-  .btn.danger.armed,
-  .btn.danger:hover {
-    background: rgba(240, 122, 122, 0.2);
-    color: var(--danger);
-  }
   details {
     max-width: min(640px, 100%);
     margin-top: 10px;

@@ -1380,8 +1380,6 @@
   }
   :global(html.mobile) .desc {
     font-size: 14.5px;
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
   }
   :global(html.mobile) .actions {
     flex-flow: column nowrap;

@@ -199,11 +199,6 @@
     gap: 10px;
     margin-top: 10px;
   }
-  .btn.danger.armed,
-  .btn.danger:hover {
-    background: rgba(240, 122, 122, 0.2);
-    color: var(--danger);
-  }
   .err {
     color: var(--danger);
     margin: 0;

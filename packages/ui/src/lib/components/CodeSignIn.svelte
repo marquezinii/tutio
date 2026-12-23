@@ -115,6 +115,10 @@
     letter-spacing: 4px;
     font-size: 20px;
   }
+  .err {
+    margin: 6px 0 0;
+    color: var(--danger);
+  }
   .note {
     margin: 0;
     color: var(--slate-2);

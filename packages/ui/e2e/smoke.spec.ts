@@ -977,6 +977,15 @@ test.describe("on an iPhone's browser", () => {
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth), name).toBeLessThanOrEqual(0);
     }
   });
+
+  // The phone's hints are one line; this one's reason is what tells a grown-up what to do.
+  test("a kids profile nothing can be shown to says why", async ({ page }) => {
+    await fixedCinemeta(page);
+    await page.goto("/?seed&kidsblocked");
+    await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Bia/ }).tap();
+    await expect(page.getByText("Nothing to show on this kids profile")).toBeVisible();
+    await expect(page.getByText("Age ratings can't be checked right now.")).toBeVisible();
+  });
 });
 
 test("a window made narrow gets the phone's bar, and the desktop's back when widened", async ({ page }) => {
