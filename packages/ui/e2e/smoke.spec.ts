@@ -683,10 +683,69 @@ test("going back to Home, Explore and the Library finds the place", async ({ pag
   await page.getByRole("group", { name: "Library and lists" }).getByRole("button", { name: "Weekend" }).click();
   await page.locator(".poster-grid a.card").first().click();
   await expect(page).toHaveURL(/\/detail\//);
+  await expect(page.locator("h1").first()).not.toHaveText("Weekend");
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Weekend", level: 1 })).toBeVisible();
   await expect(page.locator(".poster-grid a.card")).toHaveCount(1);
 });
+
+// On a slow phone the page is still being laid out when it is scrolled back, and the browser took
+// that for something growing above: about one time in three it moved a screen further down.
+test("on a slow phone going back to Home doesn't slide away", async ({ page }) => {
+  test.slow();
+  await page.setViewportSize({ width: 1280, height: 300 });
+  await openHome(page);
+  await page.addStyleTag({ content: "main { padding-bottom: 700px !important }" });
+  await page.evaluate(() => window.scrollTo(0, 690));
+  const card = page.locator(".rows > .slot").filter({ has: page.getByRole("heading", { name: "Top 10 series" }) }).locator("a.card").first();
+  await card.scrollIntoViewIfNeeded();
+  const slow = await page.context().newCDPSession(page);
+  await slow.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  const landed: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    await card.evaluate((el) => el.addEventListener("click", () => sessionStorage.setItem("test.left", String(scrollY)), { once: true }));
+    await card.click();
+    await expect(page).toHaveURL(/\/detail\//);
+    await expect(page.getByRole("button", { name: "Lists", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(card).toBeAttached();
+    await page.waitForTimeout(1000);
+    const off = await page.evaluate(() => Math.abs(scrollY - Number(sessionStorage.getItem("test.left"))));
+    landed.push(Math.round(off));
+    if (off > 3) break;
+  }
+  expect(landed.filter((off) => off > 3)).toEqual([]);
+});
+
+// Pages fade into one another, and SvelteKit draws the new one after the fade has begun, also
+// when the person has gone somewhere else meanwhile: the address said Home and the title's page
+// stayed for good. A slow phone gives plenty of time for it.
+for (const leave of ["Back", "another link"]) {
+  test(`leaving a page as it fades in goes there (${leave})`, async ({ page }) => {
+    await openHome(page);
+    await page.evaluate((leave) => {
+      const push = history.pushState;
+      history.pushState = function (...to) {
+        push.apply(history, to);
+        history.pushState = push;
+        document.body.dataset.left = "";
+        if (leave === "Back") history.back();
+        else document.querySelector<HTMLElement>('nav a[href="/"]')?.click();
+      };
+    }, leave);
+    await page.locator('a.card[href*="/movie/"]').first().click();
+    await expect(page.locator("body[data-left]")).toBeAttached();
+    await expect(page).toHaveURL(/\/$/);
+    await page.waitForTimeout(500);
+    await expect(page.locator(".rows")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Lists", exact: true })).toHaveCount(0);
+    // And the next one opens as always.
+    await page.locator('a.card[href*="/movie/"]').first().click();
+    await expect(page.getByRole("button", { name: "Lists", exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page.locator(".rows")).toBeVisible();
+  });
+}
 
 test("leaving a search before its answer doesn't leave it waiting for good", async ({ page }) => {
   await openHome(page);

@@ -172,6 +172,8 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 4.40 | ✔ `201c74d` | Os dados de teste da interface escondem falhas: entrar na conta não traz perfis nem avisa, importar backup só falha, trocar e apagar perfil não seguem as regras | `lib/mock.ts` | novo | revisor | aproximar do Rust o que cada correção tocar |
 | 4.41 | ✔ `0393993` | O próximo episódio (ou outro título) pode abrir parado no primeiro quadro: no fim do arquivo o mpv se pausa, e se pausava de novo entre o "tocar" e o "abrir" do Tutio | `tutio-player/src/lib.rs` `load`, `play.rs:196` | antigo | reproduzido | tocar depois de abrir **Achado** porque um teste de som travava com o computador ocupado |
 | 4.42 | ✔ `3baf6d4` | Primeira entrada na conta num aparelho novo: o perfil em uso virava o primeiro da lista em vez do principal, conforme a ordem dos códigos dos perfis | `sync/mod.rs` `apply_pull` | novo | reproduzido | guardar quem usa o aparelho antes de os perfis da conta chegarem |
+| 4.43 | ⬜ | Tocar num título e logo em seguida em Início (ou voltar) deixava a tela presa na página do título, com o endereço da outra | `routes/+layout.svelte` `onNavigate` | novo (visto no CI) | reproduzido, sempre | a página só é desenhada se a navegação ainda for a atual |
+| 4.44 | ⬜ | Num celular lento, voltar para Início parava uma tela mais abaixo, em cerca de 1 a cada 3 vezes: complemento do 2.20 | `routes/+layout.svelte` | novo (visto no CI) | reproduzido (processador 4x mais lento) | desligar a "âncora de rolagem" do navegador na página para a qual se volta |
 
 ## 5. O que está são
 

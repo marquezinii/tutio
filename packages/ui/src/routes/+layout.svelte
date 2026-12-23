@@ -2,7 +2,7 @@
   import "@fontsource-variable/outfit";
   import "../app.css";
   import { goto, onNavigate } from "$app/navigation";
-  import { page } from "$app/state";
+  import { navigating, page } from "$app/state";
   import ProfileGate from "#lib/components/ProfileGate.svelte";
   import PinPrompt from "#lib/components/PinPrompt.svelte";
   import BottomNav from "#lib/components/BottomNav.svelte";
@@ -213,14 +213,21 @@
   });
   const showGate = $derived(ready && gateNeeded());
 
+  // A page gone back to opens as it was, scroll included (`lastView`): while it is still being
+  // laid out, the browser's own keeping of the place (scroll anchoring) moves it a screen away.
+  let cameBack = $state(false);
   // Quick cross-fade between pages (View Transitions API, GPU-composited).
   onNavigate((navigation) => {
+    cameBack = navigation.type === "popstate";
     if (!document.startViewTransition || calm() || navigation.to?.url.pathname.startsWith("/player")) return;
     if (navigation.from?.url.pathname.startsWith("/player")) return;
     // Same page, new address (Explore dropping a link's filters): nothing to fade.
     if (navigation.from?.url.pathname === navigation.to?.url.pathname) return;
     return new Promise((resolve) => {
       document.startViewTransition(async () => {
+        // Gone somewhere else before the fade began: SvelteKit would still draw this page, over
+        // the address of the other one. Never answered, it stops here and the other goes on.
+        if (navigating.to !== navigation.to) return;
         resolve();
         await navigation.complete;
       });
@@ -258,7 +265,7 @@
     {@const notice = phone && page.url.pathname === "/" && noticeDue()}
     {#key viewer()}
       <!-- Room below the last row for the update notice, which floats over the page. -->
-      <main class:with-notice={notice}>
+      <main class:with-notice={notice} class:came-back={cameBack}>
         {@render children()}
       </main>
     {/key}
@@ -294,6 +301,9 @@
   main {
     min-height: 100vh;
     padding-bottom: var(--bottomnav-h);
+  }
+  main.came-back {
+    overflow-anchor: none;
   }
   main.with-notice {
     padding-bottom: calc(var(--bottomnav-h) + 84px);
