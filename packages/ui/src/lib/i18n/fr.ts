@@ -772,7 +772,7 @@ export default {
   "settings.discord": "Afficher sur Discord ce que je regarde",
   "settings.discordHint": "Pendant la lecture, le Discord de cet ordinateur affiche « Regarde » avec le titre, son affiche, l'épisode et le temps regardé, pour les personnes qui voient votre activité Discord. Cela ne va qu'à Discord et disparaît en pause ou quand vous quittez le lecteur. Sur cet ordinateur seulement.",
   "services.title": "Services connectés",
-  "services.text": "Envoyez ce que regarde ce profil à Trakt ou SIMKL, et récupérez ce que vous y avez regardé. Rien n'est envoyé avant que vous connectiez : ensuite, ils reçoivent le titre, l'épisode et quand vous l'avez regardé. La connexion appartient à ce profil, sur cet appareil seulement.",
+  "services.text": "Envoyez ce que regarde ce profil à {services}, et récupérez ce que vous y avez regardé. Rien n'est envoyé avant que vous connectiez : ensuite, le titre, l'épisode et le moment où vous l'avez regardé y sont envoyés. La connexion appartient à ce profil, sur cet appareil seulement.",
   "services.connect": "Connecter",
   "services.connectedAs": "Connecté en tant que {user}",
   "services.connected": "Connecté",

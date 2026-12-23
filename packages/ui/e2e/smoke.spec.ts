@@ -439,6 +439,17 @@ test("settings connect Trakt with a code, show who is connected, and disconnect"
   await expect(trakt.getByText("Not connected")).toBeVisible();
 });
 
+// A build that can't reach Trakt says nothing about it.
+test("only the services this version reaches are named", async ({ page }) => {
+  await page.goto("/?seed&notrakt");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const services = page.locator("section#servicos");
+  await expect(services.getByText("Send what this profile watches to SIMKL, and")).toBeVisible();
+  await expect(services.getByRole("listitem")).toHaveCount(1);
+  await expect(services).not.toContainText("Trakt");
+});
+
 test("an import too long for the account's sync room says how much stayed on the service", async ({ page }) => {
   await openHome(page, { fullHistory: true });
   await page.getByRole("link", { name: "Settings" }).first().click();

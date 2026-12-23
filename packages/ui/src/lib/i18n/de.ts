@@ -772,7 +772,7 @@ export default {
   "settings.discord": "Auf Discord zeigen, was ich schaue",
   "settings.discordHint": "Während ein Titel läuft, zeigt Discord auf diesem Computer „Schaut“ mit dem Titel, seinem Poster, der Folge und der geschauten Zeit – für alle, die deine Discord-Aktivität sehen. Es geht nur an Discord und verschwindet bei Pause oder wenn du den Player verlässt. Nur auf diesem Computer.",
   "services.title": "Verbundene Dienste",
-  "services.text": "Sende, was dieses Profil schaut, an Trakt oder SIMKL, und hole, was du dort geschaut hast. Nichts wird gesendet, bevor du verbindest: danach erhalten sie den Titel, die Folge und wann du sie geschaut hast. Die Verbindung gehört diesem Profil, nur auf diesem Gerät.",
+  "services.text": "Sende, was dieses Profil schaut, an {services}, und hole, was du dort geschaut hast. Nichts wird gesendet, bevor du verbindest: danach gehen der Titel, die Folge und wann du sie geschaut hast dorthin. Die Verbindung gehört diesem Profil, nur auf diesem Gerät.",
   "services.connect": "Verbinden",
   "services.connectedAs": "Verbunden als {user}",
   "services.connected": "Verbunden",

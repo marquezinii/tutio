@@ -772,7 +772,7 @@ export default {
   "settings.discord": "Mostrar no Discord o que estou assistindo",
   "settings.discordHint": "Enquanto um título passa, o Discord deste computador mostra \"Assistindo\" com o nome, a capa, o episódio e o tempo assistido, para quem vê a sua atividade no Discord. Vai só para o Discord e some ao pausar ou sair do player. Só neste computador.",
   "services.title": "Serviços conectados",
-  "services.text": "Mande o que este perfil assiste para o Trakt ou o SIMKL e traga o que você assistiu lá. Nada é enviado antes de você conectar: depois, eles recebem o título, o episódio e quando você assistiu. A conexão é deste perfil, só neste aparelho.",
+  "services.text": "Mande o que este perfil assiste para o {services} e traga o que você assistiu lá. Nada é enviado antes de você conectar: depois, vão para lá o título, o episódio e quando você assistiu. A conexão é deste perfil, só neste aparelho.",
   "services.connect": "Conectar",
   "services.connectedAs": "Conectado como {user}",
   "services.connected": "Conectado",

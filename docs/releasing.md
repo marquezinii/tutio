@@ -70,7 +70,11 @@
   `TUTIO_SIMKL_CLIENT_ID`, and both were checked against the real APIs (each hands out a device
   code; Trakt's token route takes the code without a secret). Neither app has a client secret:
   the apps talk to `auth.trakt.tv` and `api.simkl.com` directly, nothing goes through the site.
-  Left: **Trakt's Production app** before the first public release with Trakt. Trakt starts every
+  **Trakt's Production app is asked for and not approved yet (2026-12-22), so public releases
+  go out without Trakt**: `release.yml` passes an empty id to both builds, while the test builds
+  of `dev` keep the Development one. Once approved: put the Production id in the secret, give
+  `release.yml` its two `secrets.TUTIO_TRAKT_CLIENT_ID` back, and say in the README (the
+  features' table and "Connected services") and the changelog that Trakt is in. Trakt starts every
   app as Development (only its owner and up to 16 added people can connect) and approves
   Production as a separate app with its own client id: ask for it on the app's page
   (app.trakt.tv › Settings › Your API Apps › Tutio › Production access), then replace

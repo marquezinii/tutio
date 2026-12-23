@@ -87,7 +87,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 | **Continue watching** | One click resumes at the exact second, even after closing the app mid-film |
 | **Cloud sync (optional, free)** | Profiles, library, progress, seen marks and add-ons across devices. Private, delta-based, works offline first. The first screen offers *Sign in*, *Create account* or *Continue without an account* |
 | **Family add-ons** | Add-ons belong to the account; a lock on your account's page (tutio.online/account) leaves them to the main profile |
-| **Connected services** | Per profile and optional: scrobble what you watch to [Trakt](https://trakt.tv) or [SIMKL](https://simkl.com) and bring in your history from them (see [Connected services](#connected-services)) |
+| **Connected services** | Per profile and optional: scrobble what you watch to [SIMKL](https://simkl.com) and bring in your history from it; [Trakt](https://trakt.tv) follows once it approves Tutio's app (see [Connected services](#connected-services)) |
 | **Import** | One click from **Nuvio** (reads its local data, no login) and **Stremio** (account add-ons and library) |
 | **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, sound modes (clearer voices, night), the cast during the film, next episode by itself, keyboard shortcuts |
 | **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
@@ -229,10 +229,13 @@ publishable key. `cargo test -p tutio-core --test live_sync -- --ignored` with
 
 ## Connected services
 
-Settings › Connected services links a profile to Trakt or SIMKL with a short code typed on
-their site. From then on the player tells them what that profile watches (title, episode,
-progress) and the app brings in what was watched there. Nothing is sent before a profile
-connects, never from a kids profile, and disconnecting ends the session on the service.
+Settings › Connected services links a profile to SIMKL with a short code typed on its site.
+From then on the player tells it what that profile watches (title, episode, progress) and the
+app brings in what was watched there. Nothing is sent before a profile connects, never from a
+kids profile, and disconnecting ends the session on the service.
+
+Trakt works the same way and is ready in the code; released versions offer it once Trakt
+approves Tutio's app for everyone.
 
 **Tutio uses Trakt but is not endorsed or certified by Trakt.** Tutio is not affiliated with
 SIMKL either.

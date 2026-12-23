@@ -82,6 +82,8 @@ const settings = new Map<string, string>();
 const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
 // `?fullhistory`: the connected services' history is longer than the account's sync room (R-TRK-4).
 const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
+// `?notrakt`: a build without Trakt's client id, as the public ones are until Trakt approves Tutio.
+const noTrakt = typeof location !== "undefined" && new URLSearchParams(location.search).has("notrakt");
 // `?kidsblocked`: TMDB can't tell the ratings now, so a kids profile is shown nothing.
 const kidsBlocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("kidsblocked");
 // `?refused`: signed in to an account whose server no longer takes this device's session, as after
@@ -598,7 +600,7 @@ const handlers: Handlers = {
   trackers_status: () =>
     isKids()
       ? []
-      : (["trakt", "simkl"] as const).map((service) => {
+      : (["trakt", "simkl"] as const).filter((s) => s !== "trakt" || !noTrakt).map((service) => {
           const c = trackers.get(trackerKey(service));
           return {
             service,

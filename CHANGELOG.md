@@ -143,16 +143,21 @@ release is published; each GitHub release also lists every commit.
   title, the episode and the time watched), through the Discord app on the same computer.
   Off until you switch it on, for that computer only, never from a kids profile, and gone when
   you pause or leave the player.
-- Settings › Connected services: connect a profile to Trakt or SIMKL with a short code typed on
-  their site. What the profile watches goes there (when it starts, pauses and stops, and what
+- Settings › Connected services: connect a profile to SIMKL with a short code typed on
+  its site. What the profile watches goes there (when it starts, pauses and stops, and what
   you mark as seen), and what you watched there comes back: seen episodes and films join
   yours, and where you stopped shows in Continue watching. Nothing is sent until you connect;
   unmarking here never deletes anything there; a service being down never gets in the way of
   playing (what didn't go is sent later). A very long history comes in newest first, only up
   to what your account can still sync; Settings says how much stayed on the service. Per
-  profile and per device, never from a kids profile. Builds offer it once the Trakt and SIMKL apps are registered.
+  profile and per device, never from a kids profile. Trakt follows in a later version, once it
+  approves Tutio's app.
 
 ### Your data
+- The privacy policy (tutio.online/en/privacy) covers what is new here and who gets what: TMDB is
+  asked for titles like the ones you like (the suggestions themselves are worked out on your
+  device), Discord and SIMKL hear what you watch only if you switch them on, and the account now
+  also keeps your lists, the profiles' PINs (as a hash) and the kids marks.
 - A profile can have a PIN, set on your account's page at tutio.online (Settings › Profiles
   has the link). Choosing that profile then asks for it, and five wrong tries in a row pause
   it for a moment. It keeps the kids out of your profile on a shared TV; it isn't a password.

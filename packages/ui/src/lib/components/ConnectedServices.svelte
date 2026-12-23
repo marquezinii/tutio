@@ -4,7 +4,7 @@
   // lists nothing. Connecting shows a short code to type on the service's site, as on a TV.
   import { api } from "#lib/api.ts";
   import type { ConnectCode, TrackerInfo } from "#lib/commands.ts";
-  import { errorText, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import { errorText, locale, t, timeAgo } from "#lib/i18n/index.svelte.ts";
   import { session } from "#lib/session.svelte.ts";
   import Icon from "./Icon.svelte";
 
@@ -22,6 +22,8 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const NAMES: Record<string, string> = { trakt: "Trakt", simkl: "SIMKL" };
+  // "Trakt or SIMKL": the ones this version reaches.
+  const offered = $derived(new Intl.ListFormat(locale(), { type: "disjunction" }).format(services.map((s) => NAMES[s.service] ?? s.service)));
   const name = (service: string) => NAMES[service] ?? service;
 
   async function refresh() {
@@ -125,7 +127,7 @@
   <section id="servicos">
     <header>
       <h2>{t("services.title")}</h2>
-      <p>{t("services.text")}</p>
+      <p>{t("services.text", { services: offered })}</p>
     </header>
     <ul>
       {#each services as s (s.service)}

@@ -772,7 +772,7 @@ export default {
   "settings.discord": "Mostrar en Discord lo que estoy viendo",
   "settings.discordHint": "Mientras se reproduce un título, el Discord de este ordenador muestra \"Viendo\" con su nombre, su portada, el episodio y el tiempo visto, a quien puede ver tu actividad en Discord. Solo va a Discord y desaparece al pausar o al salir del reproductor. Solo en este ordenador.",
   "services.title": "Servicios conectados",
-  "services.text": "Envía lo que ve este perfil a Trakt o SIMKL y trae lo que viste allí. No se envía nada hasta que conectes: después reciben el título, el episodio y cuándo lo viste. La conexión es de este perfil, solo en este dispositivo.",
+  "services.text": "Envía lo que ve este perfil a {services} y trae lo que viste allí. No se envía nada hasta que conectes: después se envían allí el título, el episodio y cuándo lo viste. La conexión es de este perfil, solo en este dispositivo.",
   "services.connect": "Conectar",
   "services.connectedAs": "Conectado como {user}",
   "services.connected": "Conectado",

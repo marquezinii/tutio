@@ -781,7 +781,7 @@ export const en = {
   "settings.discord": "Show what I'm watching on Discord",
   "settings.discordHint": "While a title plays, the Discord app on this computer shows \"Watching\" with its name, poster, the episode and the time watched, to the people who can see your Discord activity. It goes to Discord only, and stops on pause or when you leave the player. This computer only.",
   "services.title": "Connected services",
-  "services.text": "Send what this profile watches to Trakt or SIMKL, and bring in what you watched there. Nothing is sent until you connect: then they receive the title, the episode and when you watched it. The connection is this profile's, on this device only.",
+  "services.text": "Send what this profile watches to {services}, and bring in what you watched there. Nothing is sent until you connect: then the title, the episode and when you watched it go there. The connection is this profile's, on this device only.",
   "services.connect": "Connect",
   "services.connectedAs": "Connected as {user}",
   "services.connected": "Connected",

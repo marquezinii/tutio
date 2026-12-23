@@ -258,7 +258,9 @@ jobs:
           # Discord's "Watching" (the app's public ID). Empty: the switch isn't offered.
           TUTIO_DISCORD_APP_ID: ${{ secrets.TUTIO_DISCORD_APP_ID }}
           # Trakt and SIMKL (their apps' public client ids). Empty: that service isn't offered.
-          TUTIO_TRAKT_CLIENT_ID: ${{ secrets.TUTIO_TRAKT_CLIENT_ID }}
+          # Trakt waits for its Production approval: until then its app takes only the owner and
+          # 16 added people, so public builds don't offer it (docs/releasing.md, "Pending").
+          TUTIO_TRAKT_CLIENT_ID: ""
           TUTIO_SIMKL_CLIENT_ID: ${{ secrets.TUTIO_SIMKL_CLIENT_ID }}
         run: pnpm --filter @tutio/desktop exec tauri build --ci --no-sign
       - name: Size
@@ -350,7 +352,7 @@ jobs:
           supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
           supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
           tmdb-token: ${{ secrets.TUTIO_TMDB_TOKEN }}
-          trakt-client-id: ${{ secrets.TUTIO_TRAKT_CLIENT_ID }}
+          trakt-client-id: "" # as in the Windows build above
           simkl-client-id: ${{ secrets.TUTIO_SIMKL_CLIENT_ID }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
