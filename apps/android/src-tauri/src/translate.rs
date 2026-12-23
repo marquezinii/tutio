@@ -20,6 +20,10 @@ fn yes(v: &str) -> bool {
     matches!(v, "yes" | "true" | "1")
 }
 
+fn finite(v: &str) -> Option<f64> {
+    v.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 /// `aid`/`sid` values: `no` turns the track type off, `auto` lets the player choose,
 /// a number picks that track (mpv numbering: 1-based per type).
 fn track(kind: &str, value: &str) -> Option<Call> {
@@ -34,14 +38,14 @@ fn track(kind: &str, value: &str) -> Option<Call> {
 /// Subtitle look: each mpv property becomes one key of a partial style the plugin merges.
 fn sub_style(name: &str, value: &str) -> Option<Call> {
     let (key, v) = match name {
-        "sub-scale" => ("scale", json!(value.parse::<f64>().ok()?)),
+        "sub-scale" => ("scale", json!(finite(value)?)),
         "sub-color" => ("color", json!(value)),
         "sub-bold" => ("bold", json!(yes(value))),
-        "sub-pos" => ("position", json!(value.parse::<f64>().ok()?)),
-        "sub-margin-y" => ("marginY", json!(value.parse::<f64>().ok()?)),
+        "sub-pos" => ("position", json!(finite(value)?)),
+        "sub-margin-y" => ("marginY", json!(finite(value)?)),
         "sub-back-color" => ("backColor", json!(value)),
-        "sub-border-size" => ("borderSize", json!(value.parse::<f64>().ok()?)),
-        "sub-shadow-offset" => ("shadowOffset", json!(value.parse::<f64>().ok()?)),
+        "sub-border-size" => ("borderSize", json!(finite(value)?)),
+        "sub-shadow-offset" => ("shadowOffset", json!(finite(value)?)),
         _ => return None,
     };
     call("subStyle", json!({ key: v }))
@@ -52,16 +56,16 @@ fn sub_style(name: &str, value: &str) -> Option<Call> {
 pub fn set(name: &str, value: &str) -> Option<Call> {
     match name {
         "pause" => call("pause", json!({ "paused": yes(value) })),
-        "volume" => call("volume", json!({ "volume": value.parse::<f64>().ok()? })),
+        "volume" => call("volume", json!({ "volume": finite(value)? })),
         // The sound mode's numbers (`tutio_core::sound`), as the plugin's own processor reads them.
         "sound" => call("sound", serde_json::from_str(value).ok()?),
-        "speed" => call("speed", json!({ "speed": value.parse::<f64>().ok()? })),
+        "speed" => call("speed", json!({ "speed": finite(value)? })),
         "aid" => track("audio", value),
         "sid" => track("sub", value),
         // Android only: the player screen goes landscape without system bars; brightness
         // follows the swipe gesture (-1 = system setting).
         "fullscreen" => call("fullscreen", json!({ "on": yes(value) })),
-        "brightness" => call("brightness", json!({ "value": value.parse::<f64>().ok()? })),
+        "brightness" => call("brightness", json!({ "value": finite(value)? })),
         // Picture-in-picture: into the small window now (the player's button), and the names
         // of its play/pause button in the app's language ("Play\nPause").
         "pip" if yes(value) => call("pip", json!({})),
@@ -73,7 +77,7 @@ pub fn set(name: &str, value: &str) -> Option<Call> {
         // renderer. Before the `sub-` style arm below, which would swallow it. `audio-delay`
         // has no equivalent (Media3 keeps time by the audio) and falls through to `None`: the
         // page doesn't offer it on Android.
-        "sub-delay" => call("subDelay", json!({ "seconds": value.parse::<f64>().ok()? })),
+        "sub-delay" => call("subDelay", json!({ "seconds": finite(value)? })),
         "alang" => call("languages", json!({ "audio": value })),
         "slang" => call("languages", json!({ "subs": value })),
         _ if name.starts_with("sub-") => sub_style(name, value),
@@ -89,13 +93,13 @@ pub fn command(args: &[&str]) -> Option<Call> {
         // 0-9 on a keyboard: a share of the title, which the plugin turns into a position.
         ["seek", pct, "absolute-percent"] => call(
             "seek",
-            json!({ "percent": pct.parse::<f64>().ok()?, "relative": false }),
+            json!({ "percent": finite(pct)?, "relative": false }),
         ),
         ["seek", secs, rest @ ..] => {
             let relative = !matches!(rest.first(), Some(&"absolute"));
             call(
                 "seek",
-                json!({ "seconds": secs.parse::<f64>().ok()?, "relative": relative }),
+                json!({ "seconds": finite(secs)?, "relative": relative }),
             )
         }
         ["sub-add", url, rest @ ..] => call(
@@ -321,5 +325,14 @@ mod tests {
         assert_eq!(read(&json!({ "sid": "no" }), "sid").as_deref(), Some("no"));
         assert_eq!(read(&json!({ "duration": null }), "duration"), None);
         assert_eq!(read(&s, "volume"), None);
+    }
+
+    #[test]
+    fn non_finite_numbers_are_rejected() {
+        assert_eq!(set("volume", "NaN"), None);
+        assert_eq!(set("speed", "inf"), None);
+        assert_eq!(set("sub-scale", "-inf"), None);
+        assert_eq!(command(&["seek", "NaN", "relative"]), None);
+        assert_eq!(command(&["seek", "inf", "absolute-percent"]), None);
     }
 }

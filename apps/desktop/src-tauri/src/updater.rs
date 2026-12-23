@@ -448,7 +448,10 @@ impl Updater for DesktopUpdater {
                 anyhow::bail!("update_installing");
             }
             tutio_shell::wind_down(app).await;
-            install(app, &package, true)?;
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn_blocking(move || install(&app_clone, &package, true))
+                .await
+                .context("update_install_task")??;
             // Windows never gets here (the installer took over); elsewhere the new files are
             // in place and the app has to start again.
             app.restart();

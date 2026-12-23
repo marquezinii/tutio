@@ -551,3 +551,27 @@ test("ci runs these checks when a file they read changes", () => {
   const ui = ciFilter("ui");
   for (const p of ["site/app/src/ui.mjs", "apps/web/worker.js"]) assert.ok(ui.some((g) => globMatches(g, p)), `the ui filter misses ${p}`);
 });
+
+test("parallel requests near expiry share a single rotating refresh token call", async () => {
+  let validRefresh = "ref-1";
+  let refreshes = 0;
+  const { acc, clock } = account({
+    "POST /auth/v1/token?grant_type=password": () => ({ ...tokenAnswer(), refresh_token: validRefresh }),
+    "POST /auth/v1/token?grant_type=refresh_token": (c) => {
+      refreshes++;
+      if (c.body.refresh_token !== validRefresh) {
+        return new Response('{"error_code":"refresh_token_already_used"}', { status: 400 });
+      }
+      validRefresh = "ref-2";
+      return { ...tokenAnswer("user-1", "ana@example.com", 2), refresh_token: validRefresh };
+    },
+    ...household("b"),
+  });
+  await acc.signIn("ana@example.com", "pw");
+  // Within the 120s refresh window: household() fires two GETs in Promise.all.
+  clock.now += 3550;
+  const house = await acc.household();
+  assert.equal(refreshes, 1, "must not spend the rotating refresh token twice");
+  assert.equal(house.profiles.length, 3);
+  assert.equal(acc.session?.refreshToken, "ref-2");
+});

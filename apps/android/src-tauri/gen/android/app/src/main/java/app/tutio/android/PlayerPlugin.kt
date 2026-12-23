@@ -848,60 +848,72 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   @Command
   fun languages(invoke: Invoke) {
-    val p = player ?: ensurePlayer()
-    val args = invoke.getArgs()
-    val b = p.trackSelectionParameters.buildUpon()
-    fun list(s: String) = MediaRules.languageList(s)
-    if (args.has("audio")) b.setPreferredAudioLanguages(*list(args.getString("audio")))
-    if (args.has("subs")) b.setPreferredTextLanguages(*list(args.getString("subs")))
-    p.trackSelectionParameters = b.build()
-    invoke.resolve()
+    try {
+      val p = player ?: ensurePlayer()
+      val args = invoke.getArgs()
+      val b = p.trackSelectionParameters.buildUpon()
+      fun list(s: String) = MediaRules.languageList(s)
+      if (args.has("audio")) b.setPreferredAudioLanguages(*list(args.getString("audio")))
+      if (args.has("subs")) b.setPreferredTextLanguages(*list(args.getString("subs")))
+      p.trackSelectionParameters = b.build()
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject(e.message)
+    }
   }
 
   @Command
   fun selectTrack(invoke: Invoke) {
-    val p = player
-    if (p != null) {
-      val args = invoke.getArgs()
-      val type = if (args.getString("kind") == "audio") C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
-      val b = p.trackSelectionParameters.buildUpon()
-      if (args.isNull("id")) {
-        if (type == C.TRACK_TYPE_TEXT) autoSub = false
-        b.setTrackTypeDisabled(type, true)
-      } else {
-        val id = args.getInt("id")
-        if (type == C.TRACK_TYPE_TEXT) autoSub = id <= 0
-        b.setTrackTypeDisabled(type, false).clearOverridesOfType(type)
-        if (id > 0) {
-          numbered(p.currentTracks, type).getOrNull(id - 1)?.let {
-            b.setOverrideForType(TrackSelectionOverride(it.group.mediaTrackGroup, it.index))
+    try {
+      val p = player
+      if (p != null) {
+        val args = invoke.getArgs()
+        val type = if (args.getString("kind") == "audio") C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
+        val b = p.trackSelectionParameters.buildUpon()
+        if (args.isNull("id")) {
+          if (type == C.TRACK_TYPE_TEXT) autoSub = false
+          b.setTrackTypeDisabled(type, true)
+        } else {
+          val id = args.getInt("id")
+          if (type == C.TRACK_TYPE_TEXT) autoSub = id <= 0
+          b.setTrackTypeDisabled(type, false).clearOverridesOfType(type)
+          if (id > 0) {
+            numbered(p.currentTracks, type).getOrNull(id - 1)?.let {
+              b.setOverrideForType(TrackSelectionOverride(it.group.mediaTrackGroup, it.index))
+            }
           }
         }
+        p.trackSelectionParameters = b.build()
       }
-      p.trackSelectionParameters = b.build()
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject(e.message)
     }
-    invoke.resolve()
   }
 
   @Command
   fun addSubtitle(invoke: Invoke) {
-    val args = invoke.getArgs()
-    val subUrl = args.getString("url")
-    val title = args.optString("title", "")
-    val lang = args.optString("lang", "")
-    // A local file (the usual case) or a web address.
-    val uri = if (subUrl.startsWith("/")) Uri.fromFile(File(subUrl)) else Uri.parse(subUrl)
-    if (sideSubs.none { it.uri == uri }) {
-      sideSubs += MediaItem.SubtitleConfiguration.Builder(uri)
-        .setMimeType(subtitleMime(subUrl))
-        .setLanguage(lang.ifEmpty { null })
-        .setLabel(title.ifEmpty { null })
-        .build()
-      if (args.optBoolean("select")) wantSub = lang to title
-      main.removeCallbacks(rebuild)
-      main.postDelayed(rebuild, 400)
+    try {
+      val args = invoke.getArgs()
+      val subUrl = args.getString("url")
+      val title = args.optString("title", "")
+      val lang = args.optString("lang", "")
+      // A local file (the usual case) or a web address.
+      val uri = if (subUrl.startsWith("/")) Uri.fromFile(File(subUrl)) else Uri.parse(subUrl)
+      if (sideSubs.none { it.uri == uri }) {
+        sideSubs += MediaItem.SubtitleConfiguration.Builder(uri)
+          .setMimeType(subtitleMime(subUrl))
+          .setLanguage(lang.ifEmpty { null })
+          .setLabel(title.ifEmpty { null })
+          .build()
+        if (args.optBoolean("select")) wantSub = lang to title
+        main.removeCallbacks(rebuild)
+        main.postDelayed(rebuild, 400)
+      }
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject(e.message)
     }
-    invoke.resolve()
   }
 
   @Command
@@ -1190,10 +1202,17 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     if (current === this) current = null
     pipReceiver?.let { runCatching { activity.applicationContext.unregisterReceiver(it) } }
     pipReceiver = null
-    main.removeCallbacks(ticker)
+    main.removeCallbacksAndMessages(null)
     watching = false
     abandonFocus()
+    player?.removeListener(listener)
     player?.release()
     player = null
+    url = null
+    sideSubs.clear()
+    webView = null
+    host = null
+    subtitleView = null
+    ratio = null
   }
 }

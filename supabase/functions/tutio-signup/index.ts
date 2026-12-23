@@ -153,7 +153,13 @@ async function finish(accessToken: string, password: string) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
-  const res = await handle(req);
+  let res: Response;
+  try {
+    res = await handle(req);
+  } catch (e) {
+    console.error("tutio-signup unexpected error:", e);
+    res = reply(503, { code: "signup_failed" });
+  }
   for (const [k, v] of Object.entries(cors(req))) res.headers.set(k, v);
   return res;
 });

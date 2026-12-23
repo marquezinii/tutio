@@ -211,7 +211,12 @@ export class Account {
   async read(res) {
     const text = await res.text();
     if (!res.ok) throw new AccountError(errorCode(res.status, text), `${res.status}`);
-    return text ? JSON.parse(text) : null;
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      throw new AccountError("failed", e?.message ?? "invalid JSON");
+    }
   }
 
   /** A token answer as the session kept; `authAt` moves only when a secret was typed. */
@@ -301,18 +306,40 @@ export class Account {
     const s = this.session;
     if (!s) throw new AccountError("session_expired");
     if (s.expiresAt - this.now() >= REFRESH_WITHIN_SECS) return s;
-    const res = await this.request("auth/v1/token?grant_type=refresh_token", {
-      method: "POST",
-      body: { refresh_token: s.refreshToken },
-    });
+    // Deduplicate concurrent refreshes (e.g. `household()` calling `get()` in parallel):
+    // Supabase rotates refresh tokens on first use, so a second request with the same token
+    // would fail and clear the session.
+    if (this._refreshing) return this._refreshing;
+    const tokenUsed = s.refreshToken;
+    const run = (async () => {
+      const res = await this.request("auth/v1/token?grant_type=refresh_token", {
+        method: "POST",
+        body: { refresh_token: tokenUsed },
+      });
+      try {
+        const t = await this.read(res);
+        // Do not resurrect a session if the user signed out while refresh was in flight.
+        if (this.session?.refreshToken !== tokenUsed) {
+          throw new AccountError("session_expired");
+        }
+        const next = { ...this.toSession(t, s.authAt), email: t.user?.email ?? s.email };
+        this.save(next);
+        return next;
+      } catch (e) {
+        if (
+          this.session?.refreshToken === tokenUsed &&
+          (e.code === "session_expired" || e.code === "invalid_credentials")
+        ) {
+          this.save(null);
+        }
+        throw e.code === "invalid_credentials" ? new AccountError("session_expired") : e;
+      }
+    })();
+    this._refreshing = run;
     try {
-      const t = await this.read(res);
-      const next = { ...this.toSession(t, s.authAt), email: t.user?.email ?? s.email };
-      this.save(next);
-      return next;
-    } catch (e) {
-      if (e.code === "session_expired" || e.code === "invalid_credentials") this.save(null);
-      throw e.code === "invalid_credentials" ? new AccountError("session_expired") : e;
+      return await run;
+    } finally {
+      if (this._refreshing === run) this._refreshing = null;
     }
   }
 
