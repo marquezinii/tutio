@@ -1,8 +1,7 @@
 # Jornadas, regras de negócio e estados
 
 Referência de **como o Tutio se comporta**, para quem vai mudar um comportamento ou classificar um
-relato da rodada de teste (P-4). Desenho e decisões desta rodada:
-[`2026-12-20-jornadas-regras-estados-design.md`](../superpowers/specs/2026-12-20-jornadas-regras-estados-design.md).
+relato da rodada de teste (P-4).
 Personas, jobs e requisitos F-/N-/P-: [spec de produto](../superpowers/specs/2026-12-19-objetivo-produto-requisitos-design.md).
 Vocabulário: [`GLOSSARY.md`](../../GLOSSARY.md). Decisões de arquitetura: [`docs/adr/`](../adr/).
 
@@ -69,6 +68,9 @@ Becos sem saída conhecidos e o que cada um mostra:
 | Busca: nenhum add-on faz buscas | "Nenhum dos seus addons faz buscas…" | Gerenciar addons |
 | Busca: add-ons fora do ar | "Não deu para falar com seus addons…" | Tentar de novo |
 | Detalhe sem fontes | "Nenhum addon instalado tem fontes…" | Gerenciar addons |
+
+Deixado para depois: a primeira abertura sem internet não diz que foi a rede; a tela de perfis não
+explica o perfil principal (esperar a P-4).
 
 ### J-2. O espectador assiste (o uso de todo dia)
 

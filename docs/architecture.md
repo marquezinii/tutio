@@ -4,17 +4,15 @@ The map for people and agents changing Tutio. Each rule below has a test that en
 it stays true without anyone having to remember it. Product rules (what the app does) live in
 [product/jornadas-regras-estados.md](product/jornadas-regras-estados.md); the words in
 [GLOSSARY.md](../GLOSSARY.md); each concept's identity, invariants and names per layer in
-[domain-model.md](domain-model.md); the reasons behind hard-to-reverse choices in [adr/](adr/). The
-round that drew this map: [superpowers/specs/2026-12-20-arquitetura-limites-design.md](superpowers/specs/2026-12-20-arquitetura-limites-design.md).
+[domain-model.md](domain-model.md); the reasons behind hard-to-reverse choices in [adr/](adr/).
 
 ## The parts
 
 One app process per device; the only servers are Supabase (optional sync) and the Workers behind
 tutio.online (site and update feeds) and app.tutio.online (the account page, static; it talks to
 Supabase straight from the browser, ADR 0007). The real boundaries are processes and IPC. In a
-browser (Tutio in the browser, phase 1: no playback yet) the same interface talks to the same core
-built for wasm32, through `tutio-web` in a dedicated worker instead of the shell; the diagram
-after this one shows it.
+browser (Tutio in the browser) the same interface talks to the same core built for wasm32, through
+`tutio-web` in a dedicated worker instead of the shell; the diagram after this one shows it.
 
 ```mermaid
 flowchart LR
@@ -157,9 +155,24 @@ flowchart TB
 - **Turborepo or Nx.** pnpm workspaces, the Cargo workspace and CI's path filters cover two apps,
   one interface and four crates. The apps reach the interface through `tauri.conf.json`
   (`beforeBuildCommand`, `frontendDist`), not a `package.json` dependency.
+- **Flutter, Qt or Compose.** Tauri uses the WebView2 Windows already has, the Rust ecosystem
+  brings librqbit, and libmpv plays any codec. Flutter was the runner-up (a bigger binary, Dart
+  apart from Rust); Qt costs a solo developer more and ships 60-100 MB; Compose brings the JVM's
+  weight. On Linux, embedding mpv under Wayland needs its render API (a known risk).
 
 ## Known debts (planned, not forgotten)
 
-From the spec's section 7: one descriptor per synced table instead of eight lists; the resumable
-download shared by both updaters; `AppState` split by job (playback, sync, TMDB); one language
-table; one reader of `generate_handler!`.
+- One descriptor per synced table instead of eight lists. Needs `tests/live_sync.rs`: sync is the
+  most sensitive part.
+- The resumable download shared by both updaters. It must never break the automatic update, and
+  needs a real phone.
+- `AppState` split by job (playback, sync, TMDB): it touches every command.
+- One language table and one password rule, each now repeated per layer; one reader of
+  `generate_handler!`.
+- Add-on subtitles that arrive mid-film rebuild the player's source on Android
+  (`PlayerPlugin.kt`, `addSubtitle`).
+- Someone with many networks (four /24s) can use up a day of sign-ups. A CAPTCHA or a proof of work
+  would close it: a product decision.
+- A torrent reopened while it closes can be removed under it, for `btmh`-only magnets.
+- A silent Android update can still ask (the 30 s limit, another installer owning the updates):
+  needs a real phone.

@@ -95,12 +95,10 @@ CI only builds and releases the apps. These go out by hand, and only with the ma
 
 ## Current plan
 
-Diagnosis of the whole project and the phased roadmap:
-`docs/superpowers/specs/2026-12-16-diagnostico-proxima-fase-design.md` (fixed findings carry a
-✔ and their commit). Phase 1 (`plans/2026-12-16-fase-1-fundacoes.md`) and phase 2
-(`plans/2026-12-17-fase-2-testes-estrutura.md`) are done. Phase 3 (TV) is on hold by the
-maintainer's call and needs its own design document first. Manual deploys still waiting are at
-the top of `docs/releasing.md`.
+Phases 1, 2 and 5, the domain model and the December 2026 feature rounds are done; their specs and
+plans are in git history (`git log -- docs/superpowers`). Phase 3 (TV) is on hold by the
+maintainer's call and needs its own design document first (what has to change:
+`apps/tv/README.md`). Manual deploys still waiting are at the top of `docs/releasing.md`.
 
 Product, positioning and requirements (competitors, personas, requirement IDs P-/F-/N-, success
 metrics that never track anyone): `docs/superpowers/specs/2026-12-19-objetivo-produto-requisitos-design.md`.
@@ -111,23 +109,17 @@ actions and the 2027-01-31 close-out (task 7) remain.
 How the product behaves (journeys J-, business rules R-<area>-, state machines E-, each pointing
 at the code that enforces it): `docs/product/jornadas-regras-estados.md`; update a rule there in
 the same commit that changes it. Vocabulary: `GLOSSARY.md` (one word per concept; new UI text and docs say
-"source" for a way to play; old code comments saying "link" stay as they are). Hard-to-reverse decisions: `docs/adr/`. That round's
-design: `docs/superpowers/specs/2026-12-20-jornadas-regras-estados-design.md`.
+"source" for a way to play; old code comments saying "link" stay as they are). Hard-to-reverse decisions: `docs/adr/`.
 
-Architecture and boundaries (phase 5, done 2026-12-20):
-`docs/superpowers/specs/2026-12-20-arquitetura-limites-design.md` and
-`plans/2026-12-20-fase-5-arquitetura-limites.md`. What it left for later, with the reason for
-each (sync table descriptor, shared updater download, splitting `AppState`, rules still in
-commands), is in the spec's section 7. The skills it used are lenses, not requirements: no
-services, CQRS, event sourcing, new layers or build tools without a concrete, shown need.
+Architecture and boundaries: `docs/architecture.md` (what was left for later, with the reason for
+each, is under "Known debts"). Architecture skills are lenses, not requirements: no services,
+CQRS, event sourcing, new layers or build tools without a concrete, shown need.
 
-Domain model and consistency (done 2026-12-20):
-`docs/superpowers/specs/2026-12-20-modelagem-dominio-consistencia-design.md`.
-`docs/domain-model.md` maps each concept to its identity, its invariants (and who enforces
+Domain model and consistency: `docs/domain-model.md` maps each concept to its identity, its invariants (and who enforces
 each) and its name in each layer. Stored names (tables, setting keys, backup fields, the
 Supabase schema) never change; code names follow `GLOSSARY.md` (ADR 0005). Who may do what in a
-household is `tutio-core` `store/household.rs`. What it left for later is in the spec's
-section 9.
+household is `tutio-core` `store/household.rs`. What was left for later is
+under "Known gaps" there.
 
 ## Android
 
@@ -141,8 +133,6 @@ section 9.
 - `res/xml/network_security_config.xml` must keep allowing http: a dependency
   (rustls-platform-verifier) ships one that forbids it, which breaks http streams and subtitles.
 - More gotchas (debug APK size, stale native libs, test update feed): `apps/android/README.md`.
-- The 2026-12-14 Android spec and plan are history: they say `apps/tutio`, but the code ended up
-  as `apps/desktop` + `apps/android`.
 
 ## Never
 

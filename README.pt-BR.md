@@ -35,7 +35,7 @@
 3. O Windows pode mostrar "O Windows protegeu o computador" porque o instalador é novo e ainda
    não tem certificado pago de assinatura de código. Clique em **Mais informações → Executar assim mesmo**.
 
-Depois disso o Tutio se atualiza sozinho (Configurações → Atualizações). Windows 10 e 11, 64 bits.
+Depois disso o Tutio se atualiza sozinho (Ajustes → Atualizações). Windows 10 e 11, 64 bits.
 
 **Celulares Android** (Android 7 ou mais novo, ARM 64 bits): abra a [última versão](https://github.com/marquezinii/tutio/releases/latest)
 no celular e toque em **`Tutio_<versão>_arm64.apk`**. O Tutio ainda não está na Play Store, então
@@ -85,7 +85,7 @@ menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória n
 | **Addons da família** | Os addons são da conta; uma trava na página da conta (tutio.online/conta) os deixa com o perfil principal |
 | **Importar** | Um clique a partir do **Nuvio** (lê os dados locais, sem login) e do **Stremio** (addons e biblioteca da conta) |
 | **Player** | mpv por dentro: todos os codecs, 4K/HDR com decodificação por hardware, faixas de áudio e legenda, modos de som (vozes mais claras, noite), o elenco durante o filme, próximo episódio sozinho, atalhos de teclado |
-| **Configurações** | Idioma, tamanho, cor, estilo e posição da legenda com prévia ao vivo; volume inicial, tempo do pulo, tela cheia; filtros de fonte (tamanho máximo, torrents, palavras a evitar, sem gravações de cinema); tamanho das capas e animações |
+| **Ajustes** | Idioma, tamanho, cor, estilo e posição da legenda com prévia ao vivo; volume inicial, tempo do pulo, tela cheia; filtros de fonte (tamanho máximo, torrents, palavras a evitar, sem gravações de cinema); tamanho das capas e animações |
 | **Torrents** | Motor embutido no próprio app, com avanço e retrocesso; nada fica exposto fora do seu PC |
 | **Idiomas** | English, Português (Brasil), Español, Français, Deutsch; segue o idioma do sistema |
 | **Atualizações** | Atualização automática assinada, ligada por padrão; ou atualize quando quiser |

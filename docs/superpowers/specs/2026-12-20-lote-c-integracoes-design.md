@@ -1,6 +1,6 @@
 # Lote C: Trakt, SIMKL e Discord
 
-Data: 2026-12-20. Rodada: `plans/2026-12-20-rodada-funcionalidades.md`, itens 13 a 15.
+Data: 2026-12-20.
 Requisitos: F-12 (Trakt: histórico e progresso) e F-13 (importar o progresso do Trakt ao ligar).
 SIMKL e o Discord entraram a pedido do Felipe na mesma rodada.
 

@@ -46,7 +46,7 @@ app.tutio.online (estático, Cloudflare)
   comandos do mapa `Commands` (cerca de 45) e adapta Tauri para a web (abaixo). As regras que
   ainda moram em comandos do shell (ranking de legendas, junção de perfis na importação, add-on
   reconfigurado substituindo a cópia) **vão para o core antes**, senão ficariam duplicadas. Isso
-  já era pendência da fase 5 (seção 7 de `2026-12-20-arquitetura-limites-design.md`).
+  já era pendência da fase 5 (`docs/architecture.md`, "Known debts").
 - **Player:** um adaptador de `<video>` que emite os mesmos `PlayerEvent` do mpv
   (`mockPlayer.ts` já prova esse encaixe). As legendas são baixadas pelo core, convertidas de
   SRT para WebVTT e entregues como `blob:`. O `<video>` não leva `crossorigin`, senão todo host de

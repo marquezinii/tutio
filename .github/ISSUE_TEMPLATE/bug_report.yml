@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: Tutio version / Versão do Tutio
-      description: Settings → Updates / Configurações → Atualizações
+      description: Settings → Updates / Ajustes → Atualizações
       placeholder: 1.1014854.2026
     validations:
       required: true

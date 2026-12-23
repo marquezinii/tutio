@@ -2,9 +2,8 @@
 
 Data: 2026-12-19 · Status: aprovada pelo Felipe em 2026-12-19, com os padrões de D-1 a D-7 · Branch: `dev`
 Plano: [`docs/superpowers/plans/2026-12-19-fase-4-produto-validacao.md`](../plans/2026-12-19-fase-4-produto-validacao.md)
-Antecessores: [desenho do desktop](2026-12-06-tutio-desktop-design.md) (metas técnicas),
-[desenho do Android](2026-12-14-tutio-android-design.md),
-[diagnóstico técnico](2026-12-16-diagnostico-proxima-fase-design.md) (fases 1 e 2, concluídas).
+Antecessores (no histórico do git): desenho do desktop (2026-12-06, metas técnicas), desenho do
+Android (2026-12-14), diagnóstico técnico (2026-12-16; fases 1 e 2, concluídas).
 
 ## 1. Por que esta rodada
 

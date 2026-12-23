@@ -157,7 +157,7 @@ test("every_other_path_is_a_static_page", async () => {
   assert.equal(fetched.length, 0, "GitHub is never asked for a static page");
 });
 
-// Was a bug (docs/characterization-2026-12.md): the prefix was checked on the raw string, and
+// Was a bug: the prefix was checked on the raw string, and
 // the redirect normalizes dot segments, so they led to another repository's release files.
 test("a_feed_url_cannot_climb_out_of_this_projects_releases", async () => {
   for (const url of [

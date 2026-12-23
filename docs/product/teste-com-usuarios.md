@@ -29,13 +29,13 @@ Data de início da rodada: _____ · Data das perguntas (início + 14 dias): ____
 > - **Android:** o celular pede para permitir instalar apps do navegador. Permita: o app não está
 >   na Play Store.
 >
-> Se algo der errado, no app vá em Configurações › Sobre › **Relatar por e-mail**.
+> Se algo der errado, no app vá em Ajustes › Sobre › **Relatar por e-mail**.
 
 ## 2. Tarefas (mandar junto com o convite)
 
 1. Instale o Tutio no computador ou no celular.
-2. Crie uma conta e traga seus dados do Stremio ou do Nuvio (primeira tela: "Já usa o Nuvio ou o
-   Stremio? Trazer meus dados"), ou adicione um add-on que você já usa.
+2. Crie uma conta e traga seus dados do Stremio ou do Nuvio (primeira tela: "Traga seus
+   addons"), ou adicione um add-on que você já usa.
 3. Crie um perfil para outra pessoa da casa.
 4. Assista algo do começo e pare no meio.
 5. Continue de onde parou em outro aparelho (se tiver) ou depois de fechar o app.

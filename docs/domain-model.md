@@ -4,8 +4,7 @@ The words are in [GLOSSARY.md](../GLOSSARY.md); what the app does with them (jou
 R-, states E-) in [product/jornadas-regras-estados.md](product/jornadas-regras-estados.md); the
 parts and their boundaries in [architecture.md](architecture.md). This page is the bridge: for
 each concept, what identifies it, which invariants hold and where each one is enforced, and the
-name it has in each layer. The round that wrote it:
-[superpowers/specs/2026-12-20-modelagem-dominio-consistencia-design.md](superpowers/specs/2026-12-20-modelagem-dominio-consistencia-design.md).
+name it has in each layer.
 
 ## The model in one picture
 
@@ -166,6 +165,8 @@ These exist only to move data between devices; people never see them.
 
 ## Known gaps
 
-Listed with the reason in the round's spec (section 9): the title type is not part of the
-library key; two episode-id readers disagree on `anilist:12:3`; undated imports count as "now";
-long posters and names are cut only on the way to the server.
+- The title type is not part of the library key. It crosses the stored schema and the cloud: only
+  with a real report.
+- Two episode-id readers disagree on `anilist:12:3`. Needs real anime add-on ids.
+- Undated imports count as "now". Needs a real Nuvio export.
+- Long posters and names are cut only on the way to the server (rare).

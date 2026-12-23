@@ -1,7 +1,6 @@
 # Estudo: algo como o X-Ray do Prime Video no Tutio
 
 Data: 2026-12-21 · Status: fase 1 aprovada pelo Felipe (seção 8) e feita em 2026-12-21 (fim da seção 6).
-Contexto: seção 4 de [seis melhorias](2026-12-21-seis-melhorias-design.md).
 
 ## 1. Recomendação
 

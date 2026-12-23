@@ -19,42 +19,27 @@
   version still answered them), and the web app's pages in a browser without an account. Not
   checked: signing in with a real account. The account page tells people to export a backup before
   signing out of a deleted account, because the public apps still erase what is on the device.
-- **The 2026-12-20 round is deployed (2026-12-20); `dev` may go to `main` when a release is
-  wanted.** Done, in order: `supabase db push` (production at `20261220020000`: profile PINs,
-  kids profiles, lists), `functions deploy tutio-signup` (its preflight names
-  `https://app.tutio.online`), `config push` (the sign-in code email's subject in five
-  languages; no diff left), the account page `tutio-app` on `app.tutio.online` (version
-  `669d051d`; noindex, CSP with the Supabase origin, robots disallow-all) and the site (version
-  `b3177e91`; `/account`, `/conta`, `/en/account` answer 302 to the account page, `llms.txt`
-  live). Still unchecked: signing in on the account page with a real account. Cloudflare's
-  Web Analytics injects its beacon into `app.tutio.online` too; the page's CSP blocks it (no
-  analytics there, by design), which leaves one console error. Excluding the host in the
-  dashboard's Web Analytics rules would silence it.
-  The account page now ships with the web app (next item): building it alone (`node
-  app/build.mjs` without `--web`) and deploying would take the web app off the root. The site:
-  `node site/build.mjs`, then `pnpm wrangler deploy` in `site/`.
-- **Tutio in the browser went live 2026-12-21** (version `0bcf0946`, with the maintainer's OK):
-  the web app at the root of `app.tutio.online`, the account page at `/account`, each with its
-  own CSP. The files come from CI: on pushes to `dev` the "Web version (wasm32)" job builds them
-  with the release builds' server and keys and keeps them as the `app-tutio-online` artifact
-  for 7 days. To put a new build live: `gh run download <run id> -n app-tutio-online -D
-  site/app/dist` (an empty folder), then from `site/`, `pnpm wrangler deploy --config
-  app/wrangler.jsonc`, and check with `curl -I` that `/_app/immutable/none.js` is a 404 with
+  Never tried on real hardware: an Android phone (performance, sound, picture-in-picture on
+  Android 8), an iPhone or Safari, a sound card with more than two channels, and Trakt, SIMKL and
+  Discord live. Known and left: on Android, seeking into the last subtitle line doesn't show it,
+  and 4.0 audio may use the wrong speakers (Media3 gives only the channel count).
+- **Putting a new build of the web app live** (`app.tutio.online`: the web app at the root, the
+  account page at `/account`, each with its own CSP). The files come from CI: on pushes to `dev`
+  the "Web version (wasm32)" job builds them with the release builds' server and keys and keeps
+  them as the `app-tutio-online` artifact for 7 days. `gh run download <run id> -n
+  app-tutio-online -D site/app/dist` (an empty folder), then from `site/`, `pnpm wrangler deploy
+  --config app/wrangler.jsonc`, and check with `curl -I` that `/_app/immutable/none.js` is a 404 with
   `no-store` (`site/app/worker.js`; a page open since before the deploy asks for files that are
   gone) and that `/`, `/library` and `/account` each carry
   one `Content-Security-Policy` (the app's on the first two, the account page's on the last).
   To build it locally instead: `node apps/web/build.mjs`, then `node site/app/build.mjs --web`,
   with the same variables as the app builds plus `CC_`/`AR_wasm32_unknown_unknown` and
   `WASM_BINDGEN` (see `apps/web/build.mjs`). To try a build against the local stack:
-  `node apps/web/serve.mjs` (http://localhost:4174).
-- **The 2026-12-21 interface round is deployed (2026-12-21, with the maintainer's OK).** The web
-  app with the account page is version `43f38a32` (CI's artifact of `a5d9c5a`, with the fix for
-  jumps that sent the film back to the start; the one before was `0bcf0946`) and the site is
-  `04822124` (before: `2f0f846b`), which now sends people to `app.tutio.online`. Checked live: one
-  CSP per address, the manifest and icons, the downloads and feeds, and a jump mid-film in Brave.
-  The privacy policy covers Tutio in the browser since the same day (site version `b2001d9e`):
-  what stays in the browser, what signing out erases and who gets requests. Left: Safari and
-  iPhone were never tried on a real device.
+  `node apps/web/serve.mjs` (http://localhost:4174). Building the account page alone (`node
+  app/build.mjs` without `--web`) and deploying it would take the web app off the root.
+  Cloudflare's Web Analytics injects its beacon there too; the page's CSP blocks it (no analytics,
+  by design), which leaves one console error. Excluding the host in the dashboard's Web Analytics
+  rules would silence it.
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
@@ -131,7 +116,7 @@ Delete each item once it's done.
 
 | Branch | What it is | What GitHub does on every push |
 |---|---|---|
-| `dev` | Work in progress: every round of changes lands here | CI (tests, lint, builds). The Android jobs leave a **signed APK** under the run's *Artifacts* (`tutio-android-<version>`), installable over the public app. Pull requests get only `tutio-android-<version>-unsigned`, which phones won't install |
+| `dev` | Work in progress: every round of changes lands here | CI (tests, lint, builds). The Android jobs leave a **signed APK** under the run's *Artifacts* (`tutio-android-<version>`), installable over the public app: it is signed with the production key, so any `dev` artifact is a valid update over it (accepted risk; the Play Store would need an AAB, a build without the updater and another signature). Pull requests get only `tutio-android-<version>-unsigned`, which phones won't install |
 | `main` | What people have | CI, then **Release** (below) |
 
 Day to day:
@@ -267,6 +252,7 @@ directly or through one of `.github/actions`.
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key. Only the `android-sign` jobs (CI and Release) see them |
 | `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
 | `TUTIO_TRAKT_CLIENT_ID`, `TUTIO_SIMKL_CLIENT_ID` | The Trakt and SIMKL apps' public client ids, baked into both apps (Settings › Connected services). Without one, that service isn't offered. Neither app has a client secret |
+| `TUTIO_DISCORD_APP_ID` | The Discord application's public id, baked into the Windows app (Settings › Playback, "Show what I'm watching on Discord"). Without it the switch isn't offered |
 | `TUTIO_TMDB_TOKEN` | TMDB "API Read Access Token" (themoviedb.org › Settings › API) baked into the apps: official titles, synopses, posters and logos in the app's language. Without it the apps show the add-ons' data. Locally, set the same variable before `pnpm dev` / a build, or at run time, to try it |
 
 The keys themselves live outside the repository (the maintainer keeps them backed up). Losing
