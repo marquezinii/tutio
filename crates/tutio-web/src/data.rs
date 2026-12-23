@@ -51,7 +51,13 @@ impl Web {
     /// Installs (or updates) the add-on at `url`. Adding one that is here but switched off
     /// switches it back on: the list shows it on, so the store (and the account) must say so.
     pub(crate) async fn install_addon(&self, url: &str) -> Result<Addon, String> {
+        let era = self.era.get();
         let addon = self.client.install(url).await.map_err(err)?;
+        // Signed out meanwhile: its address, maybe with a personal key, isn't for whoever uses
+        // this browser next (R-SYNC-14).
+        if era != self.era.get() {
+            return Err("cancelled".into());
+        }
         {
             let st = self.store.lock().unwrap();
             st.upsert_addon(&addon).map_err(err)?;
@@ -445,6 +451,7 @@ impl Web {
 
     pub(crate) async fn import_stremio(&self, a: &Value) -> Result<ImportReport, String> {
         self.check_manage_device()?;
+        let era = self.era.get();
         let (email, password, auth_key): (Option<String>, Option<String>, Option<String>) =
             (arg(a, "email")?, arg(a, "password")?, arg(a, "authKey")?);
         let http = self.client.http().clone();
@@ -458,6 +465,13 @@ impl Web {
             _ => return Err("stremio_credentials".into()),
         };
         let profile = import::read_stremio(&http, &key).await.map_err(err)?;
+        // Nobody signs out halfway; and who signed out meanwhile gets none of it in the emptied
+        // database.
+        let _guard = self.sync_lock.lock().await;
+        if era != self.era.get() {
+            return Err("cancelled".into());
+        }
+        self.check_manage_device()?;
         let report = import::apply_import(
             &self.client,
             &self.store,
@@ -484,6 +498,11 @@ impl Web {
     /// Restores a backup file the person picked (merged, nothing is deleted).
     pub(crate) async fn backup_import(&self, json: &str) -> Result<ImportReport, String> {
         self.check_manage_device()?;
+        let era = self.era.get();
+        let _guard = self.sync_lock.lock().await;
+        if era != self.era.get() {
+            return Err("cancelled".into());
+        }
         let report = import::restore_backup(&self.client, &self.store, self.profile(), json)
             .await
             .map_err(err)?;

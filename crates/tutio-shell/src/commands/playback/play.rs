@@ -86,11 +86,16 @@ fn request_headers(stream: &Stream) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// mpv expects `Key: Value` pairs, comma separated.
+/// mpv expects `Key: Value` pairs, comma separated. A backslash at the end of a value would
+/// escape the comma after it and join the next header to this one; the list has no way to
+/// write it, so it goes.
 fn header_fields(headers: &[(String, String)]) -> String {
     headers
         .iter()
-        .map(|(k, v)| format!("{k}: {}", v.replace(',', "\\,")))
+        .map(|(k, v)| {
+            let value = v.trim_end_matches('\\').replace(',', "\\,");
+            format!("{k}: {value}")
+        })
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -147,8 +152,10 @@ pub async fn play(
             open_torrent(&state, &source, &hint).await?
         }
         StreamSource::YouTube(_) => return Err("youtube_unsupported".into()),
-        StreamSource::External(url) => return Err(format!("external link: {url}")),
-        StreamSource::Unsupported => return Err("no_playable_source".into()),
+        // A page to open in a browser, or nothing at all.
+        StreamSource::External(_) | StreamSource::Unsupported => {
+            return Err("no_playable_source".into());
+        }
     };
     // Checked and swapped under one lock, so a stop arriving meanwhile either cancels this
     // attempt or releases what it opened.
@@ -311,7 +318,7 @@ pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn torrent_stats(state: Shared<'_>) -> Option<serde_json::Value> {
+pub fn torrent_stats(state: Shared<'_>) -> Option<tutio_stream::LiveStats> {
     let hash = state.active_torrent.lock().unwrap().clone()?;
     state.running_engine()?.stats(&hash)
 }
@@ -331,5 +338,10 @@ mod tests {
             r"Authorization: Bearer k,Referer: https://a.b/?x=1\,2"
         );
         assert_eq!(header_fields(&[]), "");
+        let h = vec![
+            ("X-A".to_owned(), r"C:\a\".to_owned()),
+            ("X-B".to_owned(), "b".to_owned()),
+        ];
+        assert_eq!(header_fields(&h), r"X-A: C:\a,X-B: b");
     }
 }

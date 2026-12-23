@@ -15,7 +15,13 @@ pub enum TorrentSource {
 impl TorrentSource {
     pub(crate) fn to_magnet(&self) -> String {
         match self {
-            Self::Magnet(m) => m.clone(),
+            // The engine only knows the scheme in lower case.
+            Self::Magnet(m) => match m.split_once(':') {
+                Some((scheme, rest)) if scheme.eq_ignore_ascii_case("magnet") => {
+                    format!("magnet:{rest}")
+                }
+                _ => m.clone(),
+            },
             Self::InfoHash {
                 info_hash, sources, ..
             } => {
@@ -128,6 +134,9 @@ mod tests {
         assert_eq!(m.file_idx(), Some(3));
         let short = TorrentSource::Magnet("magnet:?xt=urn:btih:SHORT".into());
         assert_eq!(short.info_hash(), None);
+        // The engine refuses a scheme in capitals.
+        let loud = TorrentSource::Magnet("MAGNET:?xt=urn:btih:ABC&dn=A:B".into());
+        assert_eq!(loud.to_magnet(), "magnet:?xt=urn:btih:ABC&dn=A:B");
     }
 
     #[test]

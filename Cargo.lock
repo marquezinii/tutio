@@ -5844,7 +5844,7 @@ dependencies = [
  "fs4",
  "librqbit",
  "rand 0.10.5",
- "serde_json",
+ "serde",
  "tokio",
  "tokio-stream",
  "tokio-util",

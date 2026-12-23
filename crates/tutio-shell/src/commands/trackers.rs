@@ -13,8 +13,7 @@ use crate::state::{AppState, Shared};
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackerInfo {
-    /// `trakt` or `simkl`.
-    pub service: String,
+    pub service: Service,
     pub connected: bool,
     /// "Connected as …".
     pub user: Option<String>,
@@ -58,7 +57,7 @@ pub fn trackers_status(state: Shared<'_>) -> CmdResult<Vec<TrackerInfo>> {
         }
         let account = store.tracker_account(profile, s.as_str()).map_err(err)?;
         out.push(TrackerInfo {
-            service: s.as_str().into(),
+            service: s,
             connected: account.is_some(),
             user: account.as_ref().and_then(|a| a.username.clone()),
             needs_reconnect: account.as_ref().is_some_and(|a| a.needs_reconnect),

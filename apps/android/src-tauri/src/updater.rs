@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Wry};
 use tutio_shell::BoxFuture;
-use tutio_shell::update::{Notice, NoticeTexts, Progress, Staged, Updater};
+use tutio_shell::update::{Blocked, Notice, NoticeTexts, Progress, Staged, Updater};
 
 use crate::update::{self, Feed};
 
@@ -260,6 +261,15 @@ async fn metered(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
+/// What Kotlin says keeps the staged update from installing by itself.
+fn blocked(state: &Value) -> Option<Blocked> {
+    let said = state.get("blocked").filter(|v| !v.is_null())?;
+    // `scripts/command-types.test.mjs` keeps Kotlin's words and `Blocked` the same.
+    Blocked::deserialize(said)
+        .inspect_err(|e| tracing::warn!(error = %e, "Kotlin gave an unknown reason"))
+        .ok()
+}
+
 impl Updater for AndroidUpdater {
     /// At launch: APKs of builds already installed (an update went in) are spent.
     fn start<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
@@ -298,10 +308,12 @@ impl Updater for AndroidUpdater {
     fn staged<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, Option<Staged>> {
         Box::pin(async move {
             let state = kotlin_state(app).await?;
-            let text = |key: &str| state.get(key).and_then(Value::as_str).map(str::to_owned);
             Some(Staged {
-                ready: text("ready"),
-                blocked: text("blocked"),
+                ready: state
+                    .get("ready")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                blocked: blocked(&state),
             })
         })
     }

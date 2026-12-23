@@ -74,11 +74,31 @@ fn plain_on_this_system(path: &Path, windows: bool) -> bool {
     windows != cfg!(windows) || path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-/// A safe name for one element of a torrent's path: what the system can't hold becomes `_`.
-/// Torrents made on other systems legitimately use names Windows refuses (`Movie: Part 2`),
-/// so names are cleaned rather than the torrent refused.
+/// The longest name of a file or folder, in bytes: Android and Linux hold 255 (Windows as many
+/// characters), and a repeated name still gets its number in front.
+const LONGEST_NAME: usize = 240;
+
+/// `name` cut to [`LONGEST_NAME`], keeping its extension: it says how to play the file.
+fn shortened(name: &str) -> String {
+    if name.len() <= LONGEST_NAME {
+        return name.to_owned();
+    }
+    let extension = match name.rfind('.') {
+        Some(at) if at > 0 && name.len() - at <= 16 => &name[at..],
+        _ => "",
+    };
+    let mut end = LONGEST_NAME - extension.len();
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{extension}", &name[..end])
+}
+
+/// A safe name for one element of a torrent's path: what the system can't hold becomes `_`,
+/// and a name too long for it is cut. Torrents made on other systems legitimately use names
+/// Windows refuses (`Movie: Part 2`), so names are cleaned rather than the torrent refused.
 fn clean_element(name: &str, windows: bool) -> String {
-    let mut clean: String = name
+    let mut clean: String = shortened(name)
         .chars()
         .map(|c| if forbidden_char(c, windows) { '_' } else { c })
         .collect();
@@ -345,6 +365,33 @@ mod tests {
         assert_eq!(clean_element("a\\b", false), "a_b");
         assert_eq!(clean_element("..", false), "_");
         assert_eq!(clean_element("movie.mkv", true), "movie.mkv");
+    }
+
+    /// A name longer than the system's 255 bytes failed the whole torrent (Cyrillic and CJK
+    /// titles get there at 85 to 127 characters).
+    #[test]
+    fn long_names_are_cut_and_keep_their_extension() {
+        for windows in [false, true] {
+            for letter in ["a", "é", "語", "🎬"] {
+                let clean = clean_element(&format!("{}.mkv", letter.repeat(300)), windows);
+                assert!(clean.len() <= LONGEST_NAME && clean.len() > 230, "{clean}");
+                assert!(
+                    clean.starts_with(letter) && clean.ends_with(".mkv"),
+                    "{clean}"
+                );
+                assert!(safe_element(&clean, windows));
+            }
+            // No extension to keep: a dot far from the end is part of the name.
+            let folder = clean_element(&format!("Vol. {}", "b".repeat(300)), windows);
+            assert_eq!(folder.len(), LONGEST_NAME);
+            let edge = "c".repeat(LONGEST_NAME);
+            assert_eq!(clean_element(&edge, windows), edge);
+        }
+        // Two long names alike up to the cut are still two files.
+        let long = |end: &str| elements(&[&format!("{}{end}.mkv", "語".repeat(120))]);
+        let paths = safe_paths([long("1"), long("2")], false).unwrap();
+        assert_ne!(paths[0], paths[1]);
+        assert!(paths.iter().all(|p| p.as_os_str().len() <= 255));
     }
 
     fn elements(parts: &[&str]) -> (Vec<String>, bool) {

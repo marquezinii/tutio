@@ -4,6 +4,8 @@
 //! Windows runs it with the libmpv the app ships (`scripts/fetch-libmpv.ps1` puts it in
 //! `apps/desktop/src-tauri/lib`, as CI does); other systems skip it.
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -262,6 +264,85 @@ fn a_player_after_the_first_has_the_sound_it_is_told() {
         assert!(af.contains("acompressor"), "{af}");
         drop(p);
         wait_for(&rx, 10, "shutdown", |e| *e == PlayerEvent::Shutdown);
+    }
+}
+
+/// Serves `files` (path, contents) over http on this machine for as long as the test runs, and
+/// gives the address they are under.
+fn serve(files: Vec<(&'static str, Vec<u8>)>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            reader.read_line(&mut line).ok();
+            // The rest of the request, or the answer would be cut short by a reset.
+            let mut rest = String::new();
+            while reader.read_line(&mut rest).is_ok_and(|n| n > 2) {
+                rest.clear();
+            }
+            let path = line.split(' ').nth(1).unwrap_or_default();
+            let (status, body) = match files.iter().find(|(p, _)| *p == path) {
+                Some((_, body)) => ("200 OK", body.as_slice()),
+                None => ("404 Not Found", &b""[..]),
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).ok();
+            stream.write_all(body).ok();
+        }
+    });
+    base
+}
+
+/// The app only checks the address it is given; what a playlist there points at is mpv's to
+/// open. A segment on the web plays, the same one as a file on this computer (or a network
+/// share, which is a `file:` too) doesn't.
+#[test]
+fn a_playlist_cannot_open_files_on_this_computer() {
+    let Some((p, rx)) = player() else { return };
+    let segment = include_bytes!("silence.mpegts").to_vec();
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("silence.ts");
+    std::fs::write(&file, &segment).unwrap();
+    let file = file.to_string_lossy().replace('\\', "/");
+    let share = file.replacen(':', "$", 1);
+    let playlist = |segment: &str| {
+        format!(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n{segment}\n#EXT-X-ENDLIST\n"
+        )
+        .into_bytes()
+    };
+    let local = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("silence.m3u8");
+    std::fs::write(&local, playlist(&format!("file:{file}"))).unwrap();
+    let local = local.to_string_lossy().replace('\\', "/");
+    let master = format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nfile:{local}\n").into_bytes();
+    let base = serve(vec![
+        ("/web.m3u8", playlist("/silence.ts")),
+        ("/file.m3u8", playlist(&format!("file:{file}"))),
+        (
+            "/share.m3u8",
+            playlist(&format!("file://127.0.0.1/{share}")),
+        ),
+        ("/master.m3u8", master),
+        ("/silence.ts", segment),
+    ]);
+    p.load(&format!("{base}/web.m3u8"), None).unwrap();
+    wait_for(&rx, 20, "the web's segment", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    for refused in ["file", "share", "master"] {
+        p.load(&format!("{base}/{refused}.m3u8"), None).unwrap();
+        let ended = wait_for(&rx, 20, refused, |e| {
+            assert_ne!(*e, PlayerEvent::PlaybackRestart, "{refused} played");
+            matches!(e, PlayerEvent::EndFile { reason, .. } if reason == "error")
+        });
+        let PlayerEvent::EndFile { error, .. } = ended else {
+            unreachable!()
+        };
+        assert!(error.is_some(), "{refused}");
     }
 }
 

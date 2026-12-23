@@ -272,7 +272,7 @@ impl Web {
     }
 
     /// Signing out of the browser (R-SYNC-14): what wasn't sent goes first (`sync_unsent` when
-    /// that fails, unless `force`), then the session ends on the server and this browser's
+    /// something stays behind, unless `force`), then the session ends on the server and this browser's
     /// database is emptied for good: profiles, library, history and add-on addresses (some carry
     /// personal keys) leave with the account, which keeps them. The app's language stays. When
     /// the account was deleted (or the person says so, `keep`) everything stays instead, without
@@ -296,12 +296,14 @@ impl Web {
         let mut refused = false;
         if !gone {
             let sent = rt::timeout(SIGN_OUT_SEND, self.run_sync()).await;
-            if !matches!(sent, Ok(Ok(_))) {
-                if !keep && force != Some(true) {
-                    return Err("sync_unsent".into());
-                }
-                refused = self.status.lock().unwrap().needs_sign_in;
+            let failed = !matches!(sent, Ok(Ok(_)));
+            // A sync that went through can leave rows here only, and a browser has no folder for
+            // the safety copy the apps make: the person is asked, and can export a backup first.
+            let unsent = failed || self.store.lock().unwrap().has_unsent().map_err(err)?;
+            if unsent && !keep && force != Some(true) {
+                return Err("sync_unsent".into());
             }
+            refused = failed && self.status.lock().unwrap().needs_sign_in;
         }
         let _guard = self.sync_lock.lock().await;
         let what = self
@@ -333,7 +335,11 @@ impl Web {
             .setting(keys::LANGUAGE)
             .ok()
             .flatten();
-        self.empty_store()?;
+        if let Err(e) = self.empty_store() {
+            self.host.emit("addons-changed");
+            self.host.emit("sync-changed");
+            return Err(e);
+        }
         let store = self.store.lock().unwrap();
         if let Some(language) = language {
             let _ = store.set_setting(keys::LANGUAGE, &language);
@@ -353,8 +359,6 @@ impl Web {
             let _ = store.update_profile(first, &name, &p.color, p.avatar.as_deref());
         }
         *self.profile.lock().unwrap() = first;
-        *self.session.lock().unwrap() = None;
-        *self.status.lock().unwrap() = SyncStatus::default();
         *self.cloud.lock().unwrap() = Self::cloud_for(&store, &self.config);
         drop(store);
         self.reload_addons()?;
@@ -364,14 +368,21 @@ impl Web {
         Ok(false)
     }
 
-    /// Closes the database, empties it for good and opens a fresh one in its place.
+    /// Closes the database, empties it for good and opens a fresh one in its place, with nobody
+    /// signed in. When the browser won't empty it, this page is left with nothing of the
+    /// account's, and opening Tutio again finds the account as it was, to sign out of again.
     fn empty_store(&self) -> Result<(), String> {
         let placeholder = Store::open_in_memory().map_err(err)?;
+        let first = placeholder.starting_profile().map_err(err)?;
         let old = std::mem::replace(&mut *self.store.lock().unwrap(), placeholder);
         drop(old);
+        self.era.set(self.era.get() + 1);
+        *self.session.lock().unwrap() = None;
+        *self.status.lock().unwrap() = SyncStatus::default();
+        *self.profile.lock().unwrap() = first;
+        self.reload_addons()?;
         let fresh = self.host.fresh_store()?;
         *self.store.lock().unwrap() = fresh;
-        self.era.set(self.era.get() + 1);
         Ok(())
     }
 

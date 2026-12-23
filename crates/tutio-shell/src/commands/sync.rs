@@ -349,6 +349,8 @@ pub async fn sync_sign_out(
     }
     // No other sync may run while the account's data is being removed.
     let _guard = state.sync_lock.lock().await;
+    // Even a sync that went through can leave rows here only.
+    unsent = unsent || state.store.lock().unwrap().has_unsent().map_err(err)?;
     let active = state.profile();
     let what = state
         .store
@@ -369,9 +371,8 @@ pub async fn sync_sign_out(
         return Ok(true);
     }
     // Everything below leaves the device: keep a full copy in the app's folder first, which
-    // "Restore backup" can bring back. Even a sync that went through can leave rows here only
-    // (profiles past the account's cap and their history, rows too big for the server). With
-    // changes known to be unsent: no copy, no sign-out.
+    // "Restore backup" can bring back. With changes known to be unsent (`Store::has_unsent`
+    // says which a good sync leaves): no copy, no sign-out.
     let copied = state
         .store
         .lock()
