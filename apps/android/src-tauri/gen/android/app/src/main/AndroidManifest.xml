@@ -23,10 +23,12 @@
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <!-- supportsPictureInPicture: a film goes on in a small window when Tutio is left while it
              plays, or from the player's button (PlayerPlugin.kt). configChanges already covers
-             the size changes that brings, so the activity isn't recreated on the way in or out. -->
+             the size changes that brings, so the activity isn't recreated on the way in or out.
+             assetsPaths: Android changing its own look (the navigation bar's kind, the wallpaper's
+             colors) recreated it too, which lost the film and left Home in the small window. -->
         <activity
             android:supportsPictureInPicture="true"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale|layoutDirection|navigation|colorMode|fontWeightAdjustment|grammaticalGender|mcc|mnc|touchscreen"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale|layoutDirection|navigation|colorMode|fontWeightAdjustment|grammaticalGender|mcc|mnc|touchscreen|assetsPaths"
             android:launchMode="singleTask"
             android:label="@string/main_activity_title"
             android:name=".MainActivity"

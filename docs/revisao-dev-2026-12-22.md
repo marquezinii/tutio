@@ -28,10 +28,16 @@ Depois das correções, tudo passou neste computador: `cargo fmt`; `clippy` (Win
 156 testes de scripts; `pnpm check`; 399 testes da interface; os 150 fluxos no navegador; 30 testes
 JVM do Android e o `clippy` do Rust do Android.
 
-**Não foi testado**, porque precisa de aparelho ou conta de verdade: celular Android (1.13, 2.16,
-2.17, 4.20, 4.21), iPhone/Safari (3.2, 3.6, 3.17 e as legendas com um filme tocando), instalador real
-do Windows, placa de som real, Trakt/SIMKL/Discord ao vivo. O calendário e o Descobrir só foram
-vistos com dados de teste.
+**No emulador (Android 16, versão de teste deste código):** atualizar por cima de uma versão de
+21/12 manteve perfil, biblioteca, listas, vistos, posições e add-ons; o roteiro do Maestro passou; e
+foram vistos funcionando a passagem de um episódio para o outro (também na janelinha), legendas com
+saltos, os três modos de som num arquivo 5.1, retomar depois de fechar o app, a janelinha com
+bloqueio de tela, voltar para o mesmo lugar em Início e todas as telas, com o calendário e o
+Descobrir em dados reais.
+
+**Não foi testado**, porque precisa de aparelho ou conta de verdade: um celular Android de verdade
+(desempenho, som, Android 8 na janelinha), iPhone/Safari (3.2, 3.6, 3.17 e as legendas com um filme
+tocando), instalador real do Windows, placa de som real, Trakt/SIMKL/Discord ao vivo.
 
 ## 1. Resolver antes de publicar
 
@@ -49,7 +55,7 @@ vistos com dados de teste.
 | 1.10 | ✔ `412e6f2` | **O Calendário quebra com "500 Internal Error"** quando a mesma série é seguida com dois códigos (Cinemeta e TMDB) | `routes/library/calendar/+page.svelte:52` | novo | reproduzido pelo revisor | chave `metaId + videoId + índice` |
 | 1.11 | ✔ `9dc6f7b` | **O app pode congelar** se uma sincronização termina no instante em que a tela lista ou apaga perfis: ordem dos bloqueios invertida | `tutio-shell/src/state.rs:227` | regressão | conferido (dois revisores) | bloquear `store` antes de `profile`, como na `main` |
 | 1.12 | ✔ `4fe4bbd` | **Atualização pela metade que não se conserta reinstala sem parar e o Tutio nunca abre**. Raro, mas sem saída: o limite de 3 tentativas não conta ciclos de menos de 30 s | `installs.rs:41,154`, `updater.rs:556` | novo | conferido | reabertura do instalador com `--after-update` e contar toda instalação iniciada em `launch()` |
-| 1.13 | ✔ `f842c62` | **Android: com legenda ligada, o vídeo não termina quando acaba** se a última linha passa do fim; acima de 60 s vira erro e a fonte leva a culpa | `SubtitleShift.kt:65` | regressão | conferido (inclusive no Media3 1.9.4) | em `Shifted`, `isEnded()` também quando a trilha final já foi lida inteira |
+| 1.13 | ✔ `f842c62` | **Android: com legenda ligada, o vídeo não termina quando acaba** se a última linha passa do fim; acima de 60 s vira erro e a fonte leva a culpa | `SubtitleShift.kt:65` | regressão | conferido (inclusive no Media3 1.9.4) | em `Shifted`, `isEnded()` também quando a trilha final já foi lida inteira **No emulador:** terminou com a última linha passando 2 min 30 s do fim, e ela aparece até lá. |
 
 ## 2. Médios
 
@@ -82,8 +88,8 @@ vistos com dados de teste.
 | 2.13 | ✔ `f5f536c` | "Próximo episódio" nos créditos (ou escolher outro no painel) pode tirar a série de "Continuar assistindo" se o seguinte não abrir | `routes/player/+page.svelte:758` | antigo | conferido | `queueNext` antes de `playNext` em `skipToNext` e `pickEpisode` |
 | 2.14 | ✔ `f5f536c` | Toque: os controles ficam presos na tela depois de pausar e tocar, ou somem durante o uso | `routes/player/+page.svelte:424` | antigo | reproduzido pelo revisor | `poke()` ao fechar menu, ao voltar a tocar e em todo toque nos controles; não esconder durante o arrasto da barra |
 | 2.15 | ✔ `f5f536c` | Fonte que só toca do início grava 0:00 por cima do ponto salvo | `routes/player/+page.svelte:616,448` | novo no navegador, antigo nos apps | reproduzido no navegador | quando havia ponto salvo e o vídeo começa muito antes, segurar os salvamentos periódicos até a pessoa assistir um tempo ou avançar |
-| 2.16 | ✔ `f842c62` | Android: filme que acaba na janelinha deixa o próximo título sem botões nem aviso de erro | `PlayerPlugin.kt:744,992` | novo | conferido | `fullscreen(on)` também manda `property("pip", inPip)` |
-| 2.17 | ✔ `f842c62` | Android: se o sistema recria a tela, a janelinha para de funcionar direito | `PlayerPlugin.kt:179,1190` | novo | conferido (gatilho a confirmar) | `current = this` em `attach()` |
+| 2.16 | ✔ `f842c62` | Android: filme que acaba na janelinha deixa o próximo título sem botões nem aviso de erro | `PlayerPlugin.kt:744,992` | novo | conferido | `fullscreen(on)` também manda `property("pip", inPip)` **No emulador:** o título seguinte abriu com todos os botões. |
+| 2.17 | ✔ `f842c62` | Android: se o sistema recria a tela, a janelinha para de funcionar direito | `PlayerPlugin.kt:179,1190` | novo | conferido (gatilho a confirmar) | `current = this` em `attach()` **No emulador:** recriar a tela ainda perdia o filme: ver 4.45. |
 
 ### Navegação e metadados
 
@@ -148,8 +154,8 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 4.17 | ✔ `0c422a0` | "Pular abertura" engole a cena inicial quando há capítulos "Intro" e "OP" | `core/src/skip.rs` `from_chapters` | novo | revisor | juntar vizinhos só nos créditos; ignorar "Intro" ao lado de um nome de abertura |
 | 4.18 | ✔ `5bbaf34` | Anime do Kitsu pode abrir o arquivo errado de um pacote | `playback/play.rs` `season_episode` | antigo | revisor | para códigos que não são `tt…`/`tmdb`, casar só pelo número do episódio |
 | 4.19 | ✖ | Atalhos do teclado podem não responder depois de restaurar a janela minimizada | `minimized.rs:16` | possível regressão | a confirmar | se confirmar, `MoveFocus` depois de mostrar o WebView **Conferido** no Windows, com uma cópia de teste e teclas de verdade: em 34 restaurações com a janela na frente, a tecla chegou à página em todas, também quando ela voltou já com o foco (como no Alt+Tab). |
-| 4.20 | ✔ `f842c62` | Android: janelinha escura com play morto no fim do filme | `PlayerPlugin.kt:756,691` | novo | conferido em parte | em `stop()` com `inPip`, mandar a tarefa para trás; ignorar play sem `url` **Feito de outro jeito:** a janelinha fecha quando a tela do player fecha; no `stop()` ela fecharia entre duas fontes. |
-| 4.21 | ✔ `f842c62` | Android 8: bloquear a tela com a janelinha aberta a deixa sem tocar | `PlayerPlugin.kt:1040` | novo | a confirmar | `onRestart` chama `pipChanged(true)` quando ainda está na janelinha |
+| 4.20 | ✔ `f842c62` | Android: janelinha escura com play morto no fim do filme | `PlayerPlugin.kt:756,691` | novo | conferido em parte | em `stop()` com `inPip`, mandar a tarefa para trás; ignorar play sem `url` **Feito de outro jeito:** a janelinha fecha quando a tela do player fecha; no `stop()` ela fecharia entre duas fontes. **No emulador:** a janelinha fechou sozinha no fim do último episódio. |
+| 4.21 | ✔ `f842c62` | Android 8: bloquear a tela com a janelinha aberta a deixa sem tocar | `PlayerPlugin.kt:1040` | novo | a confirmar | `onRestart` chama `pipChanged(true)` quando ainda está na janelinha **No emulador:** no Android 16, depois do bloqueio, o play da janelinha voltou a tocar; no Android 8 não foi testado. |
 | 4.22 | ✔ `f842c62` | Android: 4.0 e 6.1 podem sair nas caixas erradas | `SoundDsp.kt:107,212` | antigo | a confirmar | 4 canais = L R C S; 7 = central traseiro antes dos laterais **Feito:** 6.1. **Fica como está:** 4.0, porque o Media3 só diz quantos canais há, não quais. |
 | 4.23 | ✖ | Instalação ao abrir que é morta por antivírus não reabre o Tutio | `installer/hooks.nsh`, `updater.rs:556` | novo | a confirmar | `.onInstFailed` reabre com `--after-update` **Conferido:** instalador morto pelo antivírus não roda aviso nenhum (o `.onInstFailed` só vale para uma parada própria, que já reabre o Tutio). Na abertura seguinte o Tutio abre normal. |
 | 4.24 | ✔ `4d32548` | O que se sabe de um título nunca é relido: "porque você terminou X" com temporada nova em curso | `for_you.rs:472`, `taste/mod.rs:475` | novo | revisor | reler quando houver página mais nova; não aprender de página sem `country` |
@@ -173,6 +179,8 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 4.42 | ✔ `3baf6d4` | Primeira entrada na conta num aparelho novo: o perfil em uso virava o primeiro da lista em vez do principal, conforme a ordem dos códigos dos perfis | `sync/mod.rs` `apply_pull` | novo | reproduzido | guardar quem usa o aparelho antes de os perfis da conta chegarem |
 | 4.43 | ✔ `a69e799` | Tocar num título e logo em seguida em Início (ou voltar) deixava a tela presa na página do título, com o endereço da outra | `routes/+layout.svelte` `onNavigate` | novo (visto no CI) | reproduzido, sempre | a página só é desenhada se a navegação ainda for a atual |
 | 4.44 | ✔ `a69e799` | Num celular lento, voltar para Início parava uma tela mais abaixo, em cerca de 1 a cada 3 vezes: complemento do 2.20 | `routes/+layout.svelte` | novo (visto no CI) | reproduzido (processador 4x mais lento) | desligar a "âncora de rolagem" do navegador na página para a qual se volta |
+| 4.45 | ⬜ | Android: quando o sistema muda o próprio visual (modo de navegação, cores do papel de parede), a tela do Tutio era recriada: o filme se perdia e a janelinha mostrava Início | `AndroidManifest.xml` | antigo, completa o 2.17 | reproduzido no emulador | `assetsPaths` em `configChanges`: o app não é mais recriado |
+| 4.46 | ✖ | Android: pular para o meio da **última** linha da legenda não a mostra; todas as outras aparecem | `SubtitleShift.kt` | não comparado com a versão pública | reproduzido no emulador | **Fica como está:** só afeta a última linha do arquivo, e só para quem pula para dentro dela; parece vir da leitura de legendas do Media3 |
 
 ## 5. O que está são
 
