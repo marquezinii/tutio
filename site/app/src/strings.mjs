@@ -26,7 +26,6 @@ export const STRINGS = {
     code: "Código do e-mail",
     useCode: "Entrar com o código",
     forgot: "Esqueceu a senha? Entre com um código, ou crie outra senha na tela de entrar do {link}.",
-    signingIn: "Entrando…",
     // Account
     signedInAs: "Conectado como {email}",
     signOut: "Sair",
@@ -99,7 +98,6 @@ export const STRINGS = {
     err_same_password: "A nova senha é igual à atual.",
     err_invalid_email: "Confira o e-mail.",
     err_session_expired: "A sessão terminou. Entre de novo.",
-    err_reauth_needed: "Confirme a senha para continuar.",
     err_pin_invalid: "O PIN tem de 4 a 6 números.",
     err_profile_gone: "Este perfil não existe mais. A lista foi atualizada.",
     err_main_profile: "O perfil principal não pode ser infantil.",
@@ -107,7 +105,6 @@ export const STRINGS = {
     err_confirm_mismatch: "O e-mail digitado não é o da conta.",
     err_network: "Sem conexão com o servidor. Tente de novo.",
     err_failed: "Algo deu errado. Tente de novo.",
-    noscript: "Esta página precisa de JavaScript para entrar na sua conta.",
   },
   en: {
     title: "My account | Tutio",
@@ -133,7 +130,6 @@ export const STRINGS = {
     code: "Code from the email",
     useCode: "Sign in with the code",
     forgot: "Forgot your password? Sign in with a code, or set a new password on the sign-in screen of {link}.",
-    signingIn: "Signing in…",
     signedInAs: "Signed in as {email}",
     signOut: "Sign out",
     accountTitle: "Account",
@@ -199,7 +195,6 @@ export const STRINGS = {
     err_same_password: "The new password is the same as the current one.",
     err_invalid_email: "Check the email.",
     err_session_expired: "The session ended. Sign in again.",
-    err_reauth_needed: "Confirm your password to go on.",
     err_pin_invalid: "A PIN has 4 to 6 digits.",
     err_profile_gone: "This profile no longer exists. The list was refreshed.",
     err_main_profile: "The main profile can't be a kids profile.",
@@ -207,7 +202,6 @@ export const STRINGS = {
     err_confirm_mismatch: "The email typed isn't the account's.",
     err_network: "Can't reach the server. Try again.",
     err_failed: "Something went wrong. Try again.",
-    noscript: "This page needs JavaScript to sign in to your account.",
   },
 };
 

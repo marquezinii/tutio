@@ -161,8 +161,6 @@ const L = {
       {
         h: "Aperte play. O resto é com ele.",
         p: "O Tutio compara as fontes de todos os seus add-ons e começa pela melhor: a qualidade que você escolheu, com áudio e legenda no seu idioma. Se uma fonte falhar, ele passa para a próxima sem você perceber.",
-        img: "home",
-        alt: "Filme em destaque na tela inicial, com os botões Assistir e Biblioteca",
       },
       {
         h: "Cada um com o seu perfil.",
@@ -314,8 +312,6 @@ const L = {
       {
         h: "Press play. It handles the rest.",
         p: "Tutio compares the sources from all your add-ons and starts with the best one: the quality you chose, with audio and subtitles in your language. If a source fails, it moves to the next without you noticing.",
-        img: "home",
-        alt: "Featured film on the home screen, with Watch and Library buttons",
       },
       {
         h: "A profile for everyone.",

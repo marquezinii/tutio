@@ -299,7 +299,7 @@ async function dashboard(flash = "", bad = false) {
   }
   const top = statusLine();
   if (flash) say(top, flash, bad);
-  app.replaceChildren(top, whoSection(), profilesSection(house, top), familySection(house, top), accountSection(), usageSection(), deleteSection());
+  app.replaceChildren(top, whoSection(), profilesSection(house), familySection(house), accountSection(), usageSection(), deleteSection());
 }
 
 function whoSection() {
@@ -325,19 +325,19 @@ function avatar(p) {
   return el;
 }
 
-function profilesSection(house, top) {
+function profilesSection(house) {
   const section = h("section", { className: "card" }, h("h2", { text: S.profilesTitle }), h("p", { className: "lead", text: S.profilesLead }));
   if (!house.profiles.length) {
     section.append(h("p", { className: "muted", text: S.noProfiles }));
     return section;
   }
   const list = h("ul", { className: "profiles" });
-  for (const p of house.profiles) list.append(profileRow(p, top));
+  for (const p of house.profiles) list.append(profileRow(p));
   section.append(list, h("p", { className: "muted small", text: S.pinNote }));
   return section;
 }
 
-function profileRow(p, top) {
+function profileRow(p) {
   const line = statusLine();
   const badges = h(
     "span",
@@ -346,7 +346,7 @@ function profileRow(p, top) {
     p.hasPin && h("span", { className: "badge", text: S.pinBadge }),
     p.kids && h("span", { className: "badge kids", text: S.kidsBadge }),
   );
-  const pinForm = pinEditor(p, line, top);
+  const pinForm = pinEditor(p, line);
   const actions = h("div", { className: "actions" });
   const pinButton = h("button", {
     className: "btn small",

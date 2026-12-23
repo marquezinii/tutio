@@ -11,7 +11,7 @@
 // app's language and the kids filter; the decision of 2026-12-20 keeps it in the bundle).
 //   node apps/web/build.mjs
 import { execFileSync, execSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants } from "node:zlib";
@@ -98,8 +98,9 @@ function run(cmd, args, env = {}) {
   else execFileSync(cmd, args, options);
 }
 
-/** Builds everything into `out`. */
-export function buildWeb({ out = join(here, "dist") } = {}) {
+/** Builds everything into `dist` and answers where that is. */
+function buildWeb() {
+  const out = join(here, "dist");
   const version = lockedBindgen(readFileSync(join(root, "Cargo.lock"), "utf8"));
   const bindgen = process.env.WASM_BINDGEN || "wasm-bindgen";
   const found = (viaShell(bindgen) ? execSync(`${bindgen} --version`, { encoding: "utf8" }) : execFileSync(bindgen, ["--version"], { encoding: "utf8" })).trim();
@@ -130,5 +131,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     console.error("over N-11's limit");
     process.exit(1);
   }
-  if (!existsSync(join(out, "index.html")) || !statSync(join(out, "pkg/tutio_web_bg.wasm")).size) process.exit(1);
+  if (!statSync(join(out, "pkg/tutio_web_bg.wasm")).size) process.exit(1);
 }

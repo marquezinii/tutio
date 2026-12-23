@@ -1,6 +1,6 @@
 // Tutio in the browser: the core (crates/tutio-web, built to ./pkg) in a dedicated worker, the
 // one place a page can open the database in the browser's private storage (OPFS). The page
-// (packages/ui/src/lib/web.ts) talks to it with messages:
+// (packages/ui/src/lib/web.svelte.ts) talks to it with messages:
 //   page → worker  {type: "start", take}            open the database (take: wait for another tab to let go)
 //                  {type: "call", id, cmd, args}    run one command (args: JSON text)
 //   worker → page  {type: "ready"} | {type: "busy"}
