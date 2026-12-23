@@ -2,9 +2,10 @@
 // setting, shared by every profile on this device (it doesn't sync), so a save made on defaults
 // would hide-list nothing for all of them.
 import { api } from "./api";
-import { settledStore } from "./prefs";
+import { inOrder, settledStore } from "./prefs";
 import type { HomePrefs } from "./types";
 
+const run = inOrder();
 const store = settledStore<HomePrefs>(api.homePrefs, async (p) => {
   await api.saveHomePrefs(p);
 });
@@ -24,7 +25,11 @@ export async function loadHiddenRows(): Promise<string[]> {
  * on what is saved now (another device may have changed it) and not on what the page showed;
  * null (nothing saved) when it can't be read.
  */
-export async function toggleHomeRow(key: string): Promise<string[] | null> {
+export function toggleHomeRow(key: string): Promise<string[] | null> {
+  return run(() => toggle(key));
+}
+
+async function toggle(key: string) {
   const saved = await store.load().catch((): HomePrefs | null => (store.settled ? {} : null));
   if (!saved) return null;
   const hidden = saved.hidden ?? [];

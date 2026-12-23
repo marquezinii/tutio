@@ -5,7 +5,7 @@
   // the results, the kind picked, how far each row was scrolled and the card that was opened.
   // Per profile, so the next person doesn't find the last one's search.
   const blank = { query: "", answer: null as Answer | null, kind: "", scrolls: [] as number[], opened: "" };
-  const memo = { who: "", ...blank };
+  let previous = { who: "", revision: -1, ...blank };
   // A search still on its way when the page was left must not land on a newer one.
   let seq = 0;
 </script>
@@ -23,10 +23,15 @@
   import TopResult from "#lib/components/TopResult.svelte";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { kindsOf, ofKind, toAnswer } from "#lib/searchView.ts";
-  import { isKids, session, viewer } from "#lib/session.svelte.ts";
+  import { readStorage, writeStorage } from "#lib/storage.ts";
+  import { cacheRevision } from "#lib/cache.ts";
+  import { isKids, viewerStorageKey, viewer } from "#lib/session.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
 
-  if (memo.who !== viewer()) Object.assign(memo, { who: viewer(), ...blank });
+  const who = viewer();
+  const revision = cacheRevision();
+  if (previous.who !== who || previous.revision !== revision) previous = { who, revision, ...blank };
+  const memo = previous;
   // Back from a title (not a link to Search): the page goes on where it was.
   const returning = untrack(() => navigating.type === "popstate") && memo.opened !== "";
 
@@ -48,17 +53,19 @@
   const count = $derived(view?.rows.reduce((n, r) => n + r.items.length, 0) ?? 0);
 
   // Recent searches on this device, per profile (newest first), offered while the box is empty.
-  const recentKey = () => `tutio.recentSearches.${session.active}`;
+  const recentKey = viewerStorageKey("recentSearches");
   const MAX_RECENT = 8;
   function readRecent(): string[] {
     try {
-      const list = JSON.parse(localStorage.getItem(recentKey()) ?? "[]");
-      return Array.isArray(list) ? list.filter((q) => typeof q === "string").slice(0, MAX_RECENT) : [];
+      const list = JSON.parse((recentKey && readStorage("localStorage", recentKey)) ?? "[]");
+      if (!Array.isArray(list)) return [];
+      const words = list.filter((q): q is string => typeof q === "string" && q.trim() !== "");
+      return [...new Set(words)].slice(0, MAX_RECENT);
     } catch {
       return [];
     }
   }
-  let recent = $state<string[]>(readRecent());
+  let recent = $state.raw(readRecent());
   // Only a search the person meant (Enter, a recent chip, opening a result) is kept, and it
   // replaces what led up to it ("break" before "breaking bad").
   function remember(raw: string) {
@@ -66,11 +73,11 @@
     if (!q) return;
     const lower = q.toLocaleLowerCase();
     recent = [q, ...recent.filter((r) => !lower.startsWith(r.toLocaleLowerCase()))].slice(0, MAX_RECENT);
-    localStorage.setItem(recentKey(), JSON.stringify(recent));
+    if (recentKey) writeStorage("localStorage", recentKey, JSON.stringify(recent));
   }
   function forget(q?: string) {
     recent = q === undefined ? [] : recent.filter((r) => r !== q);
-    localStorage.setItem(recentKey(), JSON.stringify(recent));
+    if (recentKey) writeStorage("localStorage", recentKey, JSON.stringify(recent));
   }
   function searchFor(q: string) {
     query = q;
@@ -91,7 +98,10 @@
   // Left before its answer came, or even before it was asked for: asked now.
   $effect(() => {
     untrack(() => typed && memo.answer?.query !== query.trim() && run());
-    return () => clearTimeout(timer);
+    return () => {
+      ++seq;
+      clearTimeout(timer);
+    };
   });
   beforeNavigate(() => {
     memo.query = query;
@@ -105,7 +115,7 @@
   }
 
   // What's popular, shown while the box is empty (cached: read again after add-on changes).
-  let trending = $state<MetaPreview[]>([]);
+  let trending = $state.raw<MetaPreview[]>([]);
   $effect(() => {
     // Only a suggestion: if it can't be read the page simply goes without it.
     loadTrending()
@@ -137,7 +147,7 @@
     }
     busy = true;
     const got = toAnswer(q, await api.search(q).catch(() => null));
-    if (mine !== seq) return; // a newer search started meanwhile
+    if (mine !== seq || who !== viewer()) return;
     answer = memo.answer = got;
     busy = false;
     if (deliberate && got.state === "found") remember(q);

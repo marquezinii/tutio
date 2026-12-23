@@ -1207,3 +1207,66 @@ for (const locale of ["en-US", "pt-BR", "es-ES", "fr-FR", "de-DE"]) {
     });
   });
 }
+
+test("changing the viewer on the same profile row clears search and its history", async ({ page }) => {
+  await openHome(page);
+  await search(page, "film 2");
+  const box = page.getByRole("textbox", { name: "Search" });
+  await box.press("Enter");
+  await expect.poll(() => page.evaluate(() => Object.values(localStorage).includes('["film 2"]'))).toBe(true);
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 1, kids: true }] }));
+  });
+  await expect(box).toHaveValue("");
+  await expect(page.locator(".recent")).toHaveCount(0);
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 1, kids: false }] }));
+  });
+  await expect(page.locator(".recent .chip")).toHaveText("film 2");
+});
+
+test("a failed player setting rolls back both the mode and the slider", async ({ page }) => {
+  await openHome(page, { fail: "setting_set:player" });
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const manual = page.getByRole("radio", { name: /^Manual/ });
+  const size = page.getByLabel("Subtitle size");
+  const errors = await pageErrors(page, async () => {
+    await manual.click();
+    await expect(page.getByText(/Couldn't save that change/)).toBeVisible();
+    await expect(manual).not.toBeChecked();
+    await size.fill("1.5");
+    await expect(size).toHaveValue("1");
+    await expect(page.getByText("150%")).toHaveCount(0);
+  });
+  expect(errors).toEqual([]);
+});
+
+test("unavailable browser storage does not block the gate, search, library or explore", async ({ page }) => {
+  await page.addInitScript(() => {
+    for (const key of ["localStorage", "sessionStorage"]) {
+      Object.defineProperty(window, key, { get() { throw new DOMException("Unavailable", "SecurityError"); } });
+    }
+  });
+  const errors = await pageErrors(page, async () => {
+    await openHome(page);
+    await search(page, "film 2");
+    await page.getByRole("textbox", { name: "Search" }).press("Enter");
+    await page.getByRole("link", { name: "Library" }).first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
+    await page.getByRole("link", { name: "Discover", exact: true }).first().click();
+    await page.getByRole("navigation", { name: "Discover" }).getByRole("link", { name: "Explore" }).click();
+    await expect(page.locator(".poster-grid a.card").first()).toBeVisible();
+  });
+  expect(errors).toEqual([]);
+});
+
+test("a failed settings read also restores the native controls", async ({ page }) => {
+  await openHome(page, { fail: "setting_get:player" });
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const size = page.getByLabel("Subtitle size");
+  await size.fill("1.5");
+  await expect(page.getByText(/Couldn't save that change/)).toBeVisible();
+  await expect(size).toHaveValue("1");
+  await page.locator("#quality").selectOption("best");
+  await expect(page.locator("#quality")).toHaveValue("fhd");
+});

@@ -2,7 +2,7 @@
   import { lastView } from "#lib/lastView.ts";
 
   type Choice = { type: string; catalog: string; genre: string };
-  const left = lastView<{ catalogs: DiscoverCatalog[] | null; choice: Choice; items: MetaPreview[]; done: boolean; offset: number }>();
+  const openView = lastView<{ catalogs: DiscoverCatalog[] | null; choice: Choice; items: MetaPreview[]; done: boolean; offset: number }>();
 </script>
 
 <script lang="ts">
@@ -17,15 +17,27 @@
   import { genreLabel } from "#lib/genres.ts";
   import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
-  import { isKids } from "#lib/session.svelte.ts";
+  import { readStorage, writeStorage } from "#lib/storage.ts";
+  import { isKids, viewerStorageKey } from "#lib/session.svelte.ts";
   import type { DiscoverCatalog, MetaPreview } from "#lib/types.ts";
 
-  const SAVED = "tutio.discover";
+  const savedKey = viewerStorageKey("discover");
 
-  const back = left.back();
-  let catalogs = $state<DiscoverCatalog[] | null>(back?.catalogs ?? null);
+  function savedChoice(): Choice | null {
+    if (!savedKey) return null;
+    try {
+      const c = JSON.parse(readStorage("sessionStorage", savedKey) ?? "null");
+      if (typeof c?.type === "string" && typeof c.catalog === "string" && typeof c.genre === "string") return c;
+    } catch {
+      // A damaged choice doesn't stop the first available catalog from opening.
+    }
+    return null;
+  }
+
+  const { back, keep } = openView();
+  let catalogs = $state.raw<DiscoverCatalog[] | null>(back?.catalogs ?? null);
   let choice = $state<Choice>(back?.choice ?? { type: "movie", catalog: "", genre: "" });
-  let items = $state<MetaPreview[]>(back?.items ?? []);
+  let items = $state.raw<MetaPreview[]>(back?.items ?? []);
   let loading = $state(false);
   let done = $state(back?.done ?? false);
   let failed = $state(false);
@@ -35,7 +47,7 @@
   // Items the add-on has sent so far, repeats included (the backend keeps them so this
   // count matches the add-on's own): the next page's `skip`.
   let offset = back?.offset ?? 0;
-  beforeNavigate(() => left.keep({ catalogs, choice, items, done, offset }));
+  beforeNavigate(() => keep({ catalogs, choice, items, done, offset }));
   // Pages in a row a kids profile saw none of (see loadMore).
   let hiddenPages = 0;
 
@@ -52,17 +64,15 @@
       .discoverCatalogs()
       .then((list) => {
         catalogs = list;
-        try {
-          // "See all" on a home row links here with the row's catalog and genre.
-          const q = page.url.searchParams;
-          const linked: Choice | null = q.get("type")
-            ? { type: q.get("type") ?? "", catalog: q.get("catalog") ?? "", genre: q.get("genre") ?? "" }
-            : null;
-          const saved = linked ?? (JSON.parse(sessionStorage.getItem(SAVED) ?? "null") as Choice | null);
-          if (saved && list.some((c) => c.type === saved.type)) choice = saved;
-          else if (list.length && !list.some((c) => c.type === choice.type)) choice = { type: list[0].type, catalog: "", genre: "" };
-        } catch {
-          // Keep the defaults.
+        // "See all" on a home row links here with the row's catalog and genre.
+        const q = page.url.searchParams;
+        const type = q.get("type");
+        const saved = type ? { type, catalog: q.get("catalog") ?? "", genre: q.get("genre") ?? "" } : savedChoice();
+        const match = list.find((c) => c.type === saved?.type && exploreKey(c) === saved?.catalog);
+        const catalog = match ?? list.find((c) => c.type === (saved?.type ?? choice.type)) ?? list[0];
+        if (catalog) {
+          const genre = saved && catalog.genres.includes(saved.genre) ? saved.genre : "";
+          choice = { type: catalog.type, catalog: exploreKey(catalog), genre };
         }
       })
       .catch(() => {
@@ -93,7 +103,7 @@
         returning = false;
         return;
       }
-      sessionStorage.setItem(SAVED, saved);
+      if (savedKey) writeStorage("sessionStorage", savedKey, saved);
       // Back from a title returns to this choice, not to the one a "See all" link carried: the
       // link's address leaves the history (a shallow goto would keep it in page.url).
       if (page.url.searchParams.has("type")) {
@@ -188,7 +198,7 @@
   <DiscoverHead current="/discover">
     {#if types.length > 1}
       <div class="tabs" role="group" aria-label={t("discover.type")}>
-        {#each types as type, i (`${type}:${i}`)}
+        {#each types as type (type)}
           <button aria-pressed={choice.type === type} class:active={choice.type === type} onclick={() => pickType(type)}>
             {typeLabel(type)}
           </button>

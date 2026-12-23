@@ -3,6 +3,7 @@ import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event
 import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
+import { forgetViewerStorage } from "./storage";
 import { cacheClear, cached } from "./cache";
 import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, RetOf } from "./commands";
 import type {
@@ -88,23 +89,11 @@ async function webStreams(kind: string, id: string, onResult: (r: AddonResult<St
 
 export const api = {
   addons: () => invoke("addons_list"),
-  installAddon: (url: string) => {
-    cacheClear();
-    return invoke("addon_install", { url });
-  },
-  removeAddon: (transportUrl: string) => {
-    cacheClear();
-    return invoke("addon_remove", { transportUrl });
-  },
+  installAddon: (url: string) => invoke("addon_install", { url }).finally(cacheClear),
+  removeAddon: (transportUrl: string) => invoke("addon_remove", { transportUrl }).finally(cacheClear),
 
-  setAddonEnabled: (transportUrl: string, enabled: boolean) => {
-    cacheClear();
-    return invoke("addon_set_enabled", { transportUrl, enabled });
-  },
-  reorderAddons: (transportUrls: string[]) => {
-    cacheClear();
-    return invoke("addons_reorder", { transportUrls });
-  },
+  setAddonEnabled: (transportUrl: string, enabled: boolean) => invoke("addon_set_enabled", { transportUrl, enabled }).finally(cacheClear),
+  reorderAddons: (transportUrls: string[]) => invoke("addons_reorder", { transportUrls }).finally(cacheClear),
 
   profiles: () => invoke("profiles_list"),
   createProfile: (name: string, color: string, avatar: string | null) =>
@@ -152,7 +141,13 @@ export const api = {
   /** `defaultName`: the profile left on the device. Throws `sync_unsent` unless `force`. `keep`: the
    * account was deleted, so what is here stays (R-SYNC-6). True when it did. */
   syncSignOut: (defaultName: string, { force = false, keep = false } = {}) =>
-    invoke("sync_sign_out", { defaultName, force, keep }),
+    invoke("sync_sign_out", { defaultName, force, keep }).then((kept) => {
+      if (!kept) {
+        forgetViewerStorage();
+        cacheClear();
+      }
+      return kept;
+    }),
   syncNow: () => invoke("sync_now"),
   syncConfigure: (url: string, key: string) => invoke("sync_configure", { url, key }),
   appReady: (stage: string) => invoke("app_ready", { stage }).catch(() => {}),
@@ -173,28 +168,21 @@ export const api = {
   holdUpdates,
 
   importOrigins: () => invoke("import_origins"),
-  importNuvio: (separate: boolean) => {
-    cacheClear();
-    return invoke("import_nuvio", { separate });
-  },
+  importNuvio: (separate: boolean) => invoke("import_nuvio", { separate }).finally(cacheClear),
   importStremio: (login: { email?: string; password?: string; authKey?: string }) => {
-    cacheClear();
     return invoke("import_stremio", {
       email: login.email ?? null,
       password: login.password ?? null,
       authKey: login.authKey ?? null,
-    });
+    }).finally(cacheClear);
   },
   exportBackup: () => invoke("backup_export"),
-  importBackup: (json: string) => {
-    cacheClear();
-    return invoke("backup_import", { json });
-  },
+  importBackup: (json: string) => invoke("backup_import", { json }).finally(cacheClear),
 
   board: () => invoke("board"),
   discoverCatalogs: () => invoke("discover_catalogs"),
   catalog: (c: CatalogRef, genre?: string) =>
-    cached(`cat:${c.transportUrl}:${c.type}:${c.id}:${genre ?? ""}`, 15 * MIN, () =>
+    cached(JSON.stringify(["cat", c.transportUrl, c.type, c.id, genre ?? ""]), 15 * MIN, () =>
       invoke("catalog", {
         transportUrl: c.transportUrl,
         kind: c.type,
@@ -207,12 +195,9 @@ export const api = {
   catalogPage: (c: CatalogRef, skip = 0, genre?: string) =>
     invoke("catalog_page", { transportUrl: c.transportUrl, kind: c.type, id: c.id, skip, genre: genre || null }),
   /** Forget cached catalogs and title pages (memory and disk). */
-  clearCache: () => {
-    cacheClear();
-    return invoke("cache_clear");
-  },
+  clearCache: () => invoke("cache_clear").finally(cacheClear),
   meta: (type: string, id: string) =>
-    cached(`meta:${type}:${id}`, 3 * MIN, () => invoke("meta", { kind: type, id })),
+    cached(JSON.stringify(["meta", type, id]), 3 * MIN, () => invoke("meta", { kind: type, id })),
   streams: (type: string, id: string, onResult: (r: AddonResult<Stream[]>) => void) => {
     if (inWeb) return webStreams(type, id, onResult);
     if (!inTauri) return Promise.resolve(0);

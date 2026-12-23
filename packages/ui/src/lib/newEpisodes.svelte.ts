@@ -4,39 +4,40 @@
 //
 // Home, the library and the calendar ask once when they load; asks while one is out share it.
 import { api } from "./api";
-import { session } from "./session.svelte";
+import { cacheRevision } from "./cache";
+import { viewer } from "./session.svelte";
 import type { Calendar } from "./types";
 
 /** The marks, and the profile they are for: another profile's never show. */
-const state = $state<{ ids: Set<string>; profile: number }>({ ids: new Set(), profile: 0 });
+let marks = $state.raw<{ who: string; ids: Set<string> } | null>(null);
 /** The ask that is out: whose it is, and whether it asks again for what failed a moment ago. */
-let out: { profile: number; retry: boolean; answer: Promise<Calendar> } | null = null;
+let out: { who: string; revision: number; retry: boolean; answer: Promise<Calendar> } | null = null;
 
 /** The series `metaId` has a new episode, as of the last answer for the active profile. */
 export function hasNewEpisode(metaId: string): boolean {
-  return state.profile === session.active && state.ids.has(metaId);
+  return marks?.who === viewer() && marks.ids.has(metaId);
 }
 
 /** Takes the marks from a calendar answer. */
-export function noteCalendar(c: Calendar, profile = session.active) {
-  state.ids = new Set(c.newEpisodes);
-  state.profile = profile;
+export function noteCalendar(c: Calendar) {
+  marks = { who: viewer(), ids: new Set(c.newEpisodes) };
 }
 
 /** Asks again; the marks stay as they are when it fails, or when the answer comes after a switch
  * to another profile. `retry`: the person asked, so also for what failed a moment ago. */
 export function refreshNewEpisodes(retry = false): Promise<Calendar> {
-  const profile = session.active;
-  if (out?.profile === profile && (out.retry || !retry)) return out.answer;
+  const who = viewer();
+  const revision = cacheRevision();
+  if (out?.who === who && out.revision === revision && (out.retry || !retry)) return out.answer;
   const answer = api
     .calendar(retry)
     .then((c) => {
-      if (session.active === profile) noteCalendar(c, profile);
+      if (out?.answer === answer && viewer() === who && cacheRevision() === revision) noteCalendar(c);
       return c;
     })
     .finally(() => {
       if (out?.answer === answer) out = null;
     });
-  out = { profile, retry, answer };
+  out = { who, revision, retry, answer };
   return answer;
 }

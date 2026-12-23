@@ -35,7 +35,7 @@ describe("new episode marks", () => {
 
   // After a switch, the previous profile's marks don't show while the new answer is on its way.
   it("another_profiles_marks_never_show", () => {
-    noteCalendar({ episodes: [], followed: 1, missing: 0, newEpisodes: ["tt1"] }, 1);
+    noteCalendar({ episodes: [], followed: 1, missing: 0, newEpisodes: ["tt1"] });
     session.active = 2;
     expect(hasNewEpisode("tt1")).toBe(false);
     session.active = 1;
@@ -76,4 +76,17 @@ describe("new episode marks", () => {
     await expect(refreshNewEpisodes()).rejects.toThrow();
     expect(hasNewEpisode("tt1")).toBe(true);
   });
+});
+
+it("an older answer cannot overwrite a successful retry", async () => {
+  let finish!: () => void;
+  const data = { episodes: [], followed: 1, missing: 0 };
+  calendar.mockReturnValueOnce(new Promise((r) => (finish = () => r({ ...data, newEpisodes: ["old"] }))));
+  calendar.mockResolvedValueOnce({ ...data, newEpisodes: ["new"] });
+  const first = refreshNewEpisodes();
+  await refreshNewEpisodes(true);
+  finish();
+  await first;
+  expect(hasNewEpisode("new")).toBe(true);
+  expect(hasNewEpisode("old")).toBe(false);
 });

@@ -1,7 +1,8 @@
 <script lang="ts" module>
   // Rows that had nothing to show, by what they ask for: built again (going back to Home) they
   // keep no place until they are asked again, or the page would be longer than it was left.
-  const cameEmpty = new Set<string>();
+  import { perCache } from "#lib/cache.ts";
+  const emptyRows = perCache(() => new Set<string>());
 </script>
 
 <script lang="ts">
@@ -50,6 +51,7 @@
   // keeps the row's place.
   let mounted = $state(false);
   const asked = $derived([catalog.transportUrl, catalog.type, catalog.id, genre, ranked, from].join("|"));
+  const cameEmpty = emptyRows();
   const flat = untrack(() => cameEmpty.has(asked));
   let sentinel: HTMLElement;
 
@@ -96,7 +98,7 @@
   {#if mounted && !(items && items.length === 0)}
     <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined}>
       {#if items}
-        {#each items as meta, i (`${meta.id}:${i}`)}
+        {#each items as meta, i (meta.id)}
           {#if ranked}<RankCard {meta} rank={i + 1} />{:else}<PosterCard {meta} />{/if}
         {/each}
       {:else if error}

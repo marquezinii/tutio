@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { listen } from "#lib/api.ts";
   import { formatDate, t } from "#lib/i18n/index.svelte.ts";
   import { groupByDay, localKey, nearDay, type DayGroup } from "#lib/calendar.ts";
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
@@ -6,7 +7,7 @@
   import Icon from "#lib/components/Icon.svelte";
   import type { Calendar, CalendarEpisode } from "#lib/types.ts";
 
-  let calendar = $state<Calendar | null>(null);
+  let calendar = $state.raw<Calendar | null>(null);
   let failed = $state(false);
   let turn = 0;
   // None of the followed series could be loaded: as good as no answer.
@@ -25,9 +26,11 @@
         if (mine === turn) failed = true;
       });
   }
-  // Again when the profile changes (the ask reads which one is in use); an answer still on its
-  // way to the other one is dropped by `turn`.
-  $effect(() => load());
+  $effect(() => {
+    load();
+    const off = listen("sync-changed", () => load());
+    return () => void off.then((stop) => stop());
+  });
 
   // Days as this device counts them, so "Today" is the person's today.
   const today = localKey(new Date());

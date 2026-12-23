@@ -1,6 +1,7 @@
 // The "For you" page's state (R-DESC-5, R-DESC-7 to R-DESC-10): what it shows while the backend looks for
 // titles, what a "not interested" does at once, and the words of each reason. The rules
 // (taste, ranking, what is true) are the core's (`taste`, `for_you.rs`).
+import { perCache } from "./cache";
 import { genreLabel } from "./genres";
 import { locale, t, tn, type Locale } from "./i18n/index.svelte";
 import type { ForYou, Match, MetaPreview, Reason, SuggestionRow, TasteMark } from "./types";
@@ -18,14 +19,15 @@ const FRESH_WAIT_MS = 2500;
 /** The last page shown, per profile and whether it was filtered for a kids one, as the answer
  * itself says: right after a sync the backend knows of the kids mark before the interface.
  * Coming back from a title paints it at once, in place. */
-const shown = new Map<string, ForYou>();
-/** Searches still out, by the same key: leaving and coming back doesn't start another. */
-const looking = new Map<string, Promise<ForYou>>();
+const pages = perCache(() => ({
+  shown: new Map<string, ForYou>(),
+  looking: new Map<string, Promise<ForYou>>(),
+}));
 
 /** For tests, and when the add-ons change: nothing remembered is good any more. */
 export function forgetForYou() {
-  shown.clear();
-  looking.clear();
+  pages().shown.clear();
+  pages().looking.clear();
 }
 
 /** What the page has to show. */
@@ -64,6 +66,7 @@ export class ForYouVisit {
   #gone = $state.raw<ReadonlySet<string>>(new Set());
   #turn = 0;
   readonly #who: string;
+  readonly #pages = pages();
 
   constructor(
     private backend: ForYouBackend,
@@ -72,7 +75,7 @@ export class ForYouVisit {
     private waitMs = FRESH_WAIT_MS,
   ) {
     this.#who = keyOf(profile, kids);
-    this.page = this.#kept = shown.get(this.#who) ?? null;
+    this.page = this.#kept = this.#pages.shown.get(this.#who) ?? null;
   }
 
   /** What to show; `adjusting`: the person asked to change the picks and refusals. */
@@ -168,6 +171,7 @@ export class ForYouVisit {
   }
 
   #look(): Promise<ForYou> {
+    const { looking } = this.#pages;
     let out = looking.get(this.#who);
     if (!out) {
       const mine = this.backend.forYou(true).finally(() => {
@@ -183,7 +187,7 @@ export class ForYouVisit {
 
   #show(page: ForYou) {
     this.page = this.#kept = page;
-    shown.set(keyOf(this.profile, page.kids), page);
+    this.#pages.shown.set(keyOf(this.profile, page.kids), page);
   }
 
   /** "Not interested": off the page at once, and back if it couldn't be saved. */
@@ -195,7 +199,7 @@ export class ForYouVisit {
       this.#back(m.id);
       throw e;
     }
-    shown.delete(this.#who);
+    this.#pages.shown.delete(this.#who);
   }
 
   async undo(metaId: string): Promise<void> {

@@ -1,5 +1,6 @@
 import { untrack } from "svelte";
 import { navigating } from "$app/state";
+import { cacheRevision } from "./cache";
 import { viewer } from "./session.svelte";
 
 /**
@@ -8,14 +9,17 @@ import { viewer } from "./session.svelte";
  * Kept by the page's module; the page saves with `keep` as it is left (`beforeNavigate`).
  */
 export function lastView<T>() {
-  let who = "";
-  let kept: T | null = null;
-  return {
-    keep(view: T) {
-      who = viewer();
-      kept = view;
-    },
-    /** What to open with: null on a visit that isn't Back (or Forward), which starts afresh. */
-    back: (): T | null => untrack(() => (navigating.type === "popstate" && who === viewer() ? kept : null)),
+  let kept: { who: string; revision: number; view: T } | null = null;
+  return function open() {
+    // Capture the owner on entry. A switch can start navigation before the old page unmounts.
+    const who = untrack(viewer);
+    const revision = cacheRevision();
+    const returning = untrack(() => navigating.type === "popstate");
+    return {
+      back: returning && kept?.who === who && kept.revision === revision ? kept.view : null,
+      keep(view: T) {
+        if (who === viewer() && revision === cacheRevision()) kept = { who, revision, view };
+      },
+    };
   };
 }

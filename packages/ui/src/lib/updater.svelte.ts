@@ -4,6 +4,7 @@
 // updates stand and lets the person hurry them. Only when Android can't install one without the
 // person does Tutio speak up: a notification when the app is left (UpdatePlugin.kt), a dot on
 // Settings, and after a few days a small notice on the home page (UpdateNotice.svelte).
+import { readStorage, writeStorage } from "./storage";
 import { goto } from "$app/navigation";
 import { api } from "./api";
 import type { UpdateStatus } from "./commands";
@@ -20,7 +21,7 @@ type Snooze = { version: string; at: number };
 
 function readSnooze(): Snooze | null {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(SNOOZE_KEY) ?? "null");
+    const value: unknown = JSON.parse(readStorage("localStorage", SNOOZE_KEY) ?? "null");
     const ok =
       typeof value === "object" &&
       value !== null &&
@@ -45,7 +46,7 @@ export const updates = $state<{
   waitingSince: null,
   waitingVersion: null,
   applying: false,
-  snooze: typeof localStorage !== "undefined" ? readSnooze() : null,
+  snooze: readSnooze(),
 });
 
 /** Reads where updates stand. Never throws. */
@@ -109,11 +110,7 @@ export function snoozeNotice() {
   const version = updates.status?.ready;
   if (!version) return;
   updates.snooze = { version, at: Date.now() };
-  try {
-    localStorage.setItem(SNOOZE_KEY, JSON.stringify(updates.snooze));
-  } catch {
-    // Private storage unavailable: it stays hidden until the app restarts.
-  }
+  writeStorage("localStorage", SNOOZE_KEY, JSON.stringify(updates.snooze));
 }
 
 /**

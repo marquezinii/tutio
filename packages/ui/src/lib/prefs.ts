@@ -12,8 +12,10 @@ export function settledStore<T>(load: () => Promise<T>, save: (value: T) => Prom
       return settled;
     },
     /** One read at a time: a call while one is running gets that one. */
-    load: (): Promise<T> =>
-      (loading ??= load()
+    load(): Promise<T> {
+      if (loading) return loading;
+      settled = false;
+      loading = load()
         .then(
           (value) => {
             settled = true;
@@ -27,7 +29,9 @@ export function settledStore<T>(load: () => Promise<T>, save: (value: T) => Prom
         )
         .finally(() => {
           loading = null;
-        })),
+        });
+      return loading;
+    },
     /** False (and nothing saved) while the saved copy hasn't been read. */
     async save(value: T): Promise<boolean> {
       if (!settled) return false;
@@ -35,4 +39,81 @@ export function settledStore<T>(load: () => Promise<T>, save: (value: T) => Prom
       return true;
     },
   };
+}
+
+/** Keep read-modify-write operations on one setting in order, even after a failed write. */
+export function inOrder() {
+  let tail = Promise.resolve();
+  return function run<T>(operation: () => Promise<T>): Promise<T> {
+    const result = tail.then(operation);
+    tail = result.then(() => {}, () => {});
+    return result;
+  };
+}
+
+/**
+ * A device setting edited one field at a time but saved as one object. Share the initial read,
+ * apply edits immediately and write snapshots in order. Each snapshot includes earlier edits:
+ * only the last outstanding write can roll the screen back to the last successful one.
+ */
+export function editablePrefs<T extends object>(
+  current: T,
+  defaults: T,
+  read: () => Promise<Partial<T>>,
+  write: (prefs: T) => Promise<void>,
+  apply: () => void = () => {},
+) {
+  const run = inOrder();
+  let confirmed = { ...defaults };
+  let ready = false;
+  let loading: Promise<void> | null = null;
+  let latest = 0;
+
+  function show(value: T) {
+    for (const key of Object.keys(current) as (keyof T)[]) {
+      if (!Object.hasOwn(value, key)) delete current[key];
+    }
+    Object.assign(current, value);
+    apply();
+  }
+
+  function load() {
+    return (loading ??= run(async () => {
+      try {
+        confirmed = { ...defaults, ...(await read()) };
+      } catch (e) {
+        // Malformed JSON may be replaced. A transient failure must preserve the saved copy.
+        if (!(e instanceof SyntaxError)) {
+          ready = false;
+          apply();
+          return;
+        }
+        confirmed = { ...defaults };
+      }
+      ready = true;
+      show(confirmed);
+    }).finally(() => {
+      loading = null;
+    }));
+  }
+
+  async function save(patch: Partial<T>): Promise<boolean> {
+    if (loading || !ready) await load();
+    if (!ready) return false;
+    const turn = ++latest;
+    const next = { ...current, ...patch };
+    show(next);
+    return run(async () => {
+      try {
+        await write(next);
+        confirmed = next;
+        return true;
+      } catch (e) {
+        if (turn === latest) show(confirmed);
+        throw e;
+      }
+    });
+  }
+
+  return { load, save };
 }

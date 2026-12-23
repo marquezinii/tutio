@@ -9,6 +9,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { errorText, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { viewer } from "#lib/session.svelte.ts";
   import { trackLabel } from "#lib/langs.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -36,7 +37,7 @@
   import EpisodesPanel from "#lib/components/EpisodesPanel.svelte";
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
-  import { bingeOf, isTorrentStream, placeholderLimit, playback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
+  import { bingeOf, isTorrentStream, placeholderLimit, queuePlayback, takePlayback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
   import type { Candidate, Chapter, PlayerEvent, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
 
   interface Track {
@@ -47,7 +48,8 @@
     selected?: boolean;
   }
 
-  const request = playback.request;
+  const owner = viewer();
+  const request = takePlayback();
   // mpv can go past the file's own level; a <video> can't.
   const MAX_VOLUME = maxVolume(inWeb);
   // No window outside the app (the browser preview): full screen is the page's own then.
@@ -495,7 +497,7 @@
   // doing (the backend tells them once per change). Nothing plays before the first picture:
   // a source still connecting is no "watching now".
   function saveProgress(force = false, doing: Playback = gotPicture && !paused ? "playing" : "paused"): Promise<void> {
-    if (!request || duration <= 0 || time <= 0) return Promise.resolve();
+    if (owner !== viewer() || !request || duration <= 0 || time <= 0) return Promise.resolve();
     // A "downloading…" clip's few seconds are no place in the title.
     if (isPlaceholder(duration)) return Promise.resolve();
     // Live channels have no place to come back to (their "duration" is the live window).
@@ -702,11 +704,12 @@
    */
   let queued = false;
   async function queueNext(known?: Video | null) {
-    if (queued || !request?.video || duration <= 0 || time / duration < FINISHED) return;
+    if (owner !== viewer() || queued || !request?.video || duration <= 0 || time / duration < FINISHED) return;
     queued = true;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
-    if (!next || !request) return;
+    if (!next || !request || owner !== viewer()) return;
     const started = await api.progress(next.id).catch(() => null);
+    if (owner !== viewer()) return;
     if (started && started.positionSecs > 0) {
       // Already started (watched ahead, then back to this one's ending): it keeps its place, saved
       // again as the title's latest, or the one that just finished would drop the series. Already
@@ -808,7 +811,11 @@
     // The release this episode played from: the next one prefers it (same language, picture,
     // and often the same season pack, already partly downloaded).
     const binge = gotPicture && current ? bingeOf(current) : undefined;
-    playback.request = { meta: request.meta, video: v, videoId: v.id, speed, binge };
+    if (owner !== viewer()) {
+      await api.playerStop().catch(() => {});
+      return;
+    }
+    queuePlayback({ meta: request.meta, video: v, videoId: v.id, speed, binge });
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replace: true });
   }
 

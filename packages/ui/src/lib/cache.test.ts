@@ -29,3 +29,14 @@ describe("cached", () => {
     expect(await cached("x", 60_000, async () => 7)).toBe(7);
   });
 });
+
+it("a failed request cannot evict a replacement after invalidation", async () => {
+  let reject!: (e: Error) => void;
+  const first = cached("same", 60000, () => new Promise((_, fail) => (reject = fail)));
+  cacheClear();
+  const replacement = cached("same", 60000, async () => "new");
+  reject(new Error("offline"));
+  await expect(first).rejects.toThrow("offline");
+  expect(cached("same", 60000, async () => "wrong")).toBe(replacement);
+  cacheClear();
+});

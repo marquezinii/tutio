@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import { lastView } from "#lib/lastView.ts";
 
-  const left = lastView<{
+  const openView = lastView<{
     catalogs: CatalogRef[] | null;
     offered: number;
     discovered: DiscoverCatalog[];
@@ -38,23 +38,23 @@
   import { ui } from "#lib/ui.svelte.ts";
   import { isKids } from "#lib/session.svelte.ts";
 
-  const back = left.back();
-  let catalogs = $state<CatalogRef[] | null>(back?.catalogs ?? null);
+  const { back, keep } = openView();
+  let catalogs = $state.raw<CatalogRef[] | null>(back?.catalogs ?? null);
   // Rows the add-ons offer before the person hid some: none at all means "install one".
   let offered = $state(back?.offered ?? 0);
-  let discovered = $state<DiscoverCatalog[]>(back?.discovered ?? []);
+  let discovered = $state.raw<DiscoverCatalog[]>(back?.discovered ?? []);
   const year = String(new Date().getFullYear());
   // Rebuilt when settings (genres, releases) or the language change.
   const rows = $derived(buildRows(catalogs ?? [], discovered, ui, year));
-  let resume = $state<Progress[]>(back?.resume ?? []);
+  let resume = $state.raw<Progress[]>(back?.resume ?? []);
   // The library as a row of posters, newest first.
-  let saved = $state<LibraryItem[]>(back?.saved ?? []);
+  let saved = $state.raw<LibraryItem[]>(back?.saved ?? []);
   const savedMetas = $derived(
     saved.map((i): MetaPreview => ({ id: i.metaId, type: i.metaType, name: i.name, poster: i.poster, genres: [] })),
   );
   // The hero's titles. `null`: still looking (placeholder); `[]`: none of the rows has wide
   // artwork (or they failed), so there's no hero and the rows start at the top.
-  let featured = $state<MetaPreview[] | null>(back?.featured ?? null);
+  let featured = $state.raw<MetaPreview[] | null>(back?.featured ?? null);
   let importHint = $state(back?.importHint ?? false);
   // None of the add-ons gives videos (a first launch brings only catalogs and subtitles): the
   // rows fill with posters, but Watch would find nothing. Said up front, with the way out.
@@ -64,7 +64,7 @@
   // A kids profile that can be shown nothing (no TMDB, the switch off, TMDB resting): said why.
   let kidsBlocked = $state<KidsStatus["blocked"]>(back?.kidsBlocked ?? null);
   beforeNavigate(() =>
-    left.keep({ catalogs, offered, discovered, resume, saved, featured, importHint, noSources, sourcesHintDismissed, kidsBlocked }),
+    keep({ catalogs, offered, discovered, resume, saved, featured, importHint, noSources, sourcesHintDismissed, kidsBlocked }),
   );
   const kids = $derived(isKids());
 

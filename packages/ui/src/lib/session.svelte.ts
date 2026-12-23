@@ -3,10 +3,13 @@ import { profileAvatar } from "./avatars";
 import { cacheClear } from "./cache";
 import { pinAnswer, type PinAnswer } from "./pin";
 import { askPin, closePin } from "./pin.svelte";
+import { readStorage, writeStorage } from "./storage";
 import type { Profile } from "./types";
 
 /** Which profile "who's watching?" was answered with (its uid), for as long as the page lives. */
 const CHOSEN_KEY = "tutio.profileChosen";
+let unsavedChoice: string | null = null;
+let profileRead = 0;
 
 /** Who is using the app right now. Shared by the top bar, the profile gate and pages. */
 export const session = $state<{ profiles: Profile[]; active: number; ready: boolean; chosen: boolean; next: string }>({
@@ -15,7 +18,7 @@ export const session = $state<{ profiles: Profile[]; active: number; ready: bool
   ready: false,
   // Ask "who's watching?" once per launch when there is more than one profile. A page opened
   // again keeps the answer while the profile is the one it was about (`loadProfiles`).
-  chosen: typeof sessionStorage !== "undefined" && sessionStorage.getItem(CHOSEN_KEY) !== null,
+  chosen: readStorage("sessionStorage", CHOSEN_KEY) !== null,
   // Where choosing somebody on "who's watching?" leads.
   next: "/",
 });
@@ -36,30 +39,39 @@ export function isKids(): boolean {
   return !!activeProfile()?.kids;
 }
 
-/** Who the pages show their titles to: the profile in use, as it is now. A kids mark put on it
- * (or taken off) on the account's page makes it another viewer. */
+// Row numbers can be reused on sign-out. A kids mark added or removed by sync also changes
+// what the viewer may see. A rename leaves the same viewer and keeps the page in place.
+const identity = $derived(JSON.stringify([session.active, activeProfile()?.uid, isKids()]));
+
 export function viewer(): string {
-  return `${session.active}${isKids() ? " kids" : ""}`;
+  return identity;
+}
+
+/** Only a stable profile identity can own a search history across launches. */
+export function viewerStorageKey(name: string): string | null {
+  const uid = activeProfile()?.uid;
+  return uid ? `tutio.${name}.${JSON.stringify([uid, isKids()])}` : null;
 }
 
 export async function loadProfiles() {
+  const read = ++profileRead;
   try {
     const { profiles, active } = await api.profiles();
-    const wasKids = isKids();
+    if (read !== profileRead) return;
+    const previous = viewer();
     // Nobody is left with a bare letter: a profile without an avatar of its own gets one.
     session.profiles = profiles.map((p) => ({ ...p, avatar: profileAvatar(p.avatar, p.uid || String(p.id)) }));
     session.active = active;
-    // Catalogs kept in memory were filtered (or not) for a kids profile: not reused across.
-    if (wasKids !== isKids()) cacheClear();
+    if (previous !== viewer()) cacheClear();
     // A lone profile is already "chosen": adding a second one mid-session must not throw
     // the person out to "who's watching?". The question comes back on the next launch.
     if (profiles.length <= 1 && !activeProfile()?.locked) markChosen();
     // The backend went on as another profile by itself: the one in use was deleted, or signing
     // in replaced it with the account's first one. Nobody chose that one, and it may have a PIN.
-    else if (session.chosen && sessionStorage.getItem(CHOSEN_KEY) !== activeKey()) askWhoIsWatching();
+    else if (session.chosen && (unsavedChoice ?? readStorage("sessionStorage", CHOSEN_KEY)) !== activeKey()) askWhoIsWatching();
   } finally {
     // Never leave the app blank: pages work with the default profile if this fails.
-    session.ready = true;
+    if (read === profileRead) session.ready = true;
   }
 }
 
@@ -96,8 +108,11 @@ export async function switchProfile(id: number): Promise<boolean> {
     }
   }
   closePin();
-  if (isKids() || profile?.kids) cacheClear();
+  // An older profiles_list may still be returning the profile we just left.
+  ++profileRead;
+  const previous = viewer();
   session.active = id;
+  if (previous !== viewer()) cacheClear();
   markChosen();
   return true;
 }
@@ -107,7 +122,8 @@ export async function switchProfile(id: number): Promise<boolean> {
 export function askWhoIsWatching(next = "/") {
   session.chosen = false;
   session.next = next;
-  sessionStorage.removeItem(CHOSEN_KEY);
+  unsavedChoice = null;
+  writeStorage("sessionStorage", CHOSEN_KEY, null);
 }
 
 /** "Who's watching?" is still to be answered: there is a choice to make, or a PIN to ask. */
@@ -121,5 +137,6 @@ const activeKey = () => activeProfile()?.uid || String(session.active);
 function markChosen() {
   session.chosen = true;
   session.next = "/";
-  sessionStorage.setItem(CHOSEN_KEY, activeKey());
+  const key = activeKey();
+  unsavedChoice = writeStorage("sessionStorage", CHOSEN_KEY, key) ? null : key;
 }

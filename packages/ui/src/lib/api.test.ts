@@ -138,3 +138,50 @@ describe("cached reads", () => {
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 });
+
+it("a colon in an add-on type or title id does not alias another cached page", async () => {
+  await api.meta("a:b", "c");
+  await api.meta("a", "b:c");
+  expect(mockInvoke).toHaveBeenCalledTimes(2);
+});
+
+it("an add-on change drops reads that began before it completed", async () => {
+  let finish!: () => void;
+  mockInvoke.mockReturnValueOnce(new Promise((r) => (finish = () => r(null))));
+  const change = api.reorderAddons([]);
+  await api.meta("movie", "tt999");
+  finish();
+  await change;
+  await api.meta("movie", "tt999");
+  expect(mockInvoke).toHaveBeenCalledTimes(3);
+});
+
+it("only a completed sign-out that removes account data drops stored searches and filters", async () => {
+  const data = new Map([
+    ["tutio.recentSearches.1", "old"],
+    ['tutio.recentSearches.["abc",false]', "recent"],
+    ["tutio.librarySort", "name"],
+    ["another.app", "unrelated"],
+  ]);
+  const tab = new Map([["tutio.discover", "old"], ['tutio.discover.["abc",true]', "new"]]);
+  const storage = (values: Map<string, string>) => ({
+    get length() { return values.size; },
+    key: (i: number) => [...values.keys()][i],
+    removeItem: (key: string) => values.delete(key),
+  });
+  vi.stubGlobal("localStorage", storage(data));
+  vi.stubGlobal("sessionStorage", storage(tab));
+  try {
+    mockInvoke.mockRejectedValueOnce("sync_unsent").mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(api.syncSignOut("Me")).rejects.toBe("sync_unsent");
+    expect(data.size).toBe(4);
+    await api.syncSignOut("Me", { keep: true });
+    expect(tab.size).toBe(2);
+    expect(data.size).toBe(4);
+    await api.syncSignOut("Me");
+    expect([...data.keys()]).toEqual(["tutio.librarySort", "another.app"]);
+    expect(tab.size).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

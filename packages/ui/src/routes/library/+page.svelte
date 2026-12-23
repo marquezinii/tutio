@@ -1,13 +1,14 @@
 <script lang="ts" module>
   import { lastView } from "#lib/lastView.ts";
 
-  const left = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; filter: string; query: string }>();
+  const openView = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; filter: string; query: string }>();
 </script>
 
 <script lang="ts">
   import { beforeNavigate } from "$app/navigation";
   import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
-  import { api } from "#lib/api.ts";
+  import { readStorage, writeStorage } from "#lib/storage.ts";
+  import { api, listen } from "#lib/api.ts";
   import { typeRank } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
@@ -23,52 +24,63 @@
   const MAX_NAMES = 500;
   const SORTS: Sort[] = ["recent", "oldest", "name"];
 
-  const back = left.back();
-  let items = $state<LibraryItem[] | null>(back?.items ?? null);
+  const { back, keep } = openView();
+  let items = $state.raw<LibraryItem[] | null>(back?.items ?? null);
   let filter = $state(back?.filter ?? "all");
   let query = $state(back?.query ?? "");
-  let sort = $state<Sort>(
-    typeof localStorage !== "undefined" && SORTS.includes(localStorage.getItem(SORT_KEY) as Sort)
-      ? (localStorage.getItem(SORT_KEY) as Sort)
-      : "recent",
-  );
+  const savedSort = readStorage("localStorage", SORT_KEY);
+  let sort = $state<Sort>(SORTS.find((s) => s === savedSort) ?? "recent");
   // The library, or one of the profile's own lists (R-LIB-8): `source` is that list's uid.
-  let lists = $state<CustomList[]>(back?.lists ?? []);
+  let lists = $state.raw<CustomList[]>(back?.lists ?? []);
   let source = $state<string | null>(back?.source ?? null);
-  beforeNavigate(() => left.keep({ items, lists, source, filter, query }));
+  beforeNavigate(() => keep({ items, lists, source, filter, query }));
   const current = $derived(lists.find((l) => l.uid === source) ?? null);
   let naming = $state<"new" | "rename" | null>(null);
   let draft = $state("");
   let armed = $state(false);
   let note = $state<string | null>(null);
 
+  let listRead = 0;
   function loadLists() {
+    const read = ++listRead;
     api
       .lists()
       .then((l) => {
+        if (read !== listRead) return;
         lists = l;
         // Deleted meanwhile (here or on another device): back to the library.
-        if (source && !l.some((x) => x.uid === source)) source = null;
+        if (source && !l.some((x) => x.uid === source)) pick(null);
       })
       .catch(() => {});
   }
-  $effect(loadLists);
+  let itemRead = 0;
+  function loadItems(from: string | null) {
+    const read = ++itemRead;
+    (from ? api.listItems(from) : api.library())
+      .then((l) => {
+        if (read === itemRead) items = l;
+      })
+      .catch(() => {
+        if (read === itemRead) items ??= [];
+      });
+  }
+
   $effect(() => {
+    const off = listen("sync-changed", () => {
+      loadLists();
+      loadItems(source);
+      refreshNewEpisodes().catch(() => {});
+    });
+    loadLists();
     refreshNewEpisodes().catch(() => {});
+    return () => void off.then((stop) => stop());
   });
   // Back from a title: what was there stays on screen while it is read again.
   let returning = back !== null;
   $effect(() => {
-    const from = source;
     if (!returning) items = null;
     returning = false;
-    (from ? api.listItems(from) : api.library())
-      .then((l) => {
-        if (source === from) items = l;
-      })
-      .catch(() => {
-        if (source === from) items ??= [];
-      });
+    loadItems(source);
   });
 
   function pick(uid: string | null) {
@@ -90,6 +102,7 @@
     try {
       if (naming === "new") {
         const made = await api.createList(draft);
+        ++listRead;
         lists = [...lists, made];
         pick(made.uid);
       } else if (current) {
@@ -109,9 +122,11 @@
       return;
     }
     try {
-      await api.deleteList(current.uid);
-      lists = lists.filter((l) => l.uid !== current.uid);
-      pick(null);
+      const uid = current.uid;
+      await api.deleteList(uid);
+      ++listRead;
+      lists = lists.filter((l) => l.uid !== uid);
+      if (source === uid) pick(null);
     } catch (err) {
       flash(errorTextOr(err, "lists.saveFailed"));
     }
@@ -129,7 +144,7 @@
 
   function setSort(e: Event) {
     sort = (e.currentTarget as HTMLSelectElement).value as Sort;
-    localStorage.setItem(SORT_KEY, sort);
+    writeStorage("localStorage", SORT_KEY, sort);
   }
 </script>
 

@@ -30,7 +30,7 @@
   import Face from "#lib/components/Face.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import TrailerPlayer from "#lib/components/TrailerPlayer.svelte";
-  import { formatTime, isTorrentStream, playAuto, playback, resume, sourcePrefs, typeLabelOne } from "#lib/playback.svelte.ts";
+  import { formatTime, isTorrentStream, playAuto, queuePlayback, resume, sourceMode, typeLabelOne } from "#lib/playback.svelte.ts";
   import { isKids } from "#lib/session.svelte.ts";
   import { tick, untrack } from "svelte";
   import type { CastMember, DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
@@ -67,7 +67,7 @@
   let resumable = $state<Progress | null>(null);
   // Automatic mode hides the links list until the person asks to pick by hand.
   let manualOpen = $state(false);
-  const auto = $derived(sourcePrefs.mode === "auto");
+  const auto = $derived(sourceMode() === "auto");
   const showList = $derived(!auto || manualOpen);
 
   $effect(() => {
@@ -280,7 +280,7 @@
   function play(stream: Stream, addonUrl?: string, addonName?: string) {
     if (!meta) return;
     const videoId = selected?.id ?? meta.id;
-    playback.request = { stream, addonUrl, addonName, meta, video: selected ?? undefined, videoId };
+    queuePlayback({ stream, addonUrl, addonName, meta, video: selected ?? undefined, videoId });
     goto("/player");
   }
 

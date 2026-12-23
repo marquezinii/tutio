@@ -33,9 +33,11 @@ describe("ui prefs", () => {
     setSetting.mockImplementationOnce(() => new Promise((_, rej) => (fail = rej)));
     const first = saveUi({ posterSize: "small" });
     await vi.waitFor(() => expect(fail).toBeDefined());
-    await saveUi({ posterSize: "large" });
+    const second = saveUi({ posterSize: "large" });
+    expect(ui.posterSize).toBe("large");
     fail(new Error("offline"));
     await expect(first).rejects.toThrow("offline");
+    await expect(second).resolves.toBe(true);
     expect(ui.posterSize).toBe("large");
   });
 
