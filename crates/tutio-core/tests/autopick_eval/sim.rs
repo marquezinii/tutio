@@ -166,7 +166,6 @@ fn found(s: &Scenario, heard: &[usize]) -> Vec<Found> {
                 addon_name: a.url.clone(),
                 position: *i,
                 streams: a.links.iter().map(|l| l.stream.clone()).collect(),
-                elapsed_ms: a.answer_ms,
             }
         })
         .collect()
@@ -363,19 +362,13 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
             attempts += 1;
             ms += SWITCH_MS;
             let t = truth[&key];
-            let failed = match t.outcome {
+            match t.outcome {
                 Outcome::Plays(time) => {
                     ms += time;
                     return Session::played(t, ms, attempts);
                 }
-                Outcome::Fails(time) => {
-                    ms += time;
-                    true
-                }
-                Outcome::NoMetadata => {
-                    ms += 40_000;
-                    true
-                }
+                Outcome::Fails(time) => ms += time,
+                Outcome::NoMetadata => ms += 40_000,
                 Outcome::NoPeers(open) => {
                     // The new player gives up after 15 s without peers (polled every 2 s).
                     ms += open
@@ -384,22 +377,17 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
                         } else {
                             35_000
                         };
-                    true
                 }
-                Outcome::Stalls => {
-                    ms += 20_000;
-                    true
-                }
+                Outcome::Stalls => ms += 20_000,
                 Outcome::Placeholder => {
                     ms += 2000;
                     if !strategy.new_player() {
                         return Session::missed(Verdict::Clip, ms, attempts);
                     }
-                    true
                 }
-            };
+            }
             // The new backend learns within the evening: the second batch knows these.
-            if failed && strategy.new_player() {
+            if strategy.new_player() {
                 let torrent = stream.info_hash.is_some() && stream.url.is_none();
                 let e = history
                     .addons

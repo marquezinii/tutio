@@ -31,7 +31,7 @@ web-time = "1.1.0"
 # Timers only (src/rt.rs): there is no tokio reactor in a browser, so a tokio use outside
 # rt.rs would build for wasm and fail there at run time; keeping tokio native-only makes it
 # fail the wasm build instead.
-tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }
+tokio = { version = "1.54.1", features = ["time"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Timers on the browser's setTimeout (src/rt.rs).

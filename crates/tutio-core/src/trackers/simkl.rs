@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{
     Answer, DeviceCode, Id, Outcome, Poll, Remote, RemotePlayback, RemoteWatch, Scrobble, Target,
-    Tokens, date, error_code, fraction, send, title, tokens,
+    Tokens, bad, date, error_code, fraction, send, title, tokens,
 };
 use crate::AddonClient;
 use crate::error::{Error, Result};
@@ -56,27 +56,21 @@ impl Simkl {
         &self,
         method: reqwest::Method,
         path: &str,
-        token: Option<&str>,
+        token: &str,
     ) -> (reqwest::RequestBuilder, String) {
         let url = self.url(path);
-        let mut req = self
+        let req = self
             .client
             .http()
             .request(method, &url)
-            .header("simkl-api-key", &self.client_id);
-        if let Some(token) = token {
-            req = req.bearer_auth(token);
-        }
+            .header("simkl-api-key", &self.client_id)
+            .bearer_auth(token);
         (req, url)
     }
 
-    async fn get(&self, path: &str, token: Option<&str>) -> Result<(Answer, String)> {
-        let (req, url) = self.request(reqwest::Method::GET, path, token);
-        Ok((send(req, &url).await?, url))
-    }
-
     async fn get_ok(&self, path: &str, token: &str) -> Result<Value> {
-        let (answer, url) = self.get(path, Some(token)).await?;
+        let (req, url) = self.request(reqwest::Method::GET, path, token);
+        let answer = send(req, &url).await?;
         if !answer.ok() {
             return Err(Error::Status(url, answer.status));
         }
@@ -84,7 +78,7 @@ impl Simkl {
     }
 
     async fn post(&self, path: &str, token: &str, body: &Value) -> Result<Answer> {
-        let (req, url) = self.request(reqwest::Method::POST, path, Some(token));
+        let (req, url) = self.request(reqwest::Method::POST, path, token);
         send(req.json(body), &url).await
     }
 
@@ -200,7 +194,7 @@ impl Simkl {
 
     /// The person's name on SIMKL.
     pub async fn username(&self, token: &str) -> Result<Option<String>> {
-        let (req, url) = self.request(reqwest::Method::POST, "/users/settings", Some(token));
+        let (req, url) = self.request(reqwest::Method::POST, "/users/settings", token);
         let answer = send(req, &url).await?;
         if !answer.ok() {
             return Err(Error::Status(url, answer.status));
@@ -366,11 +360,4 @@ fn numbers(own: (&Value, &Value), mapped: (&Value, &Value), anime: bool) -> Opti
 
 fn encode(v: &str) -> percent_encoding::PercentEncode<'_> {
     percent_encoding::utf8_percent_encode(v, percent_encoding::NON_ALPHANUMERIC)
-}
-
-fn bad(url: &str) -> Error {
-    Error::Invalid(format!(
-        "{} answered without what was asked",
-        crate::error::redact(url)
-    ))
 }

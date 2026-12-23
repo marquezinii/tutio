@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     Answer, DeviceCode, Id, Outcome, Poll, Remote, RemotePlayback, RemoteWatch, Scrobble, Target,
-    Tokens, date, fraction, send, title, tokens,
+    Tokens, bad, date, fraction, send, title, tokens,
 };
 use crate::AddonClient;
 use crate::error::{Error, Result};
@@ -64,23 +64,21 @@ impl Trakt {
         &self,
         method: reqwest::Method,
         path: &str,
-        token: Option<&str>,
+        token: &str,
     ) -> (reqwest::RequestBuilder, String) {
         let url = format!("{}{path}", self.api);
-        let mut req = self
+        let req = self
             .client
             .http()
             .request(method, &url)
             .header("trakt-api-version", "2")
-            .header("trakt-api-key", &self.client_id);
-        if let Some(token) = token {
-            req = req.bearer_auth(token);
-        }
+            .header("trakt-api-key", &self.client_id)
+            .bearer_auth(token);
         (req, url)
     }
 
     async fn get(&self, path: &str, token: &str) -> Result<Answer> {
-        let (req, url) = self.request(reqwest::Method::GET, path, Some(token));
+        let (req, url) = self.request(reqwest::Method::GET, path, token);
         let answer = send(req, &url).await?;
         if !answer.ok() {
             return Err(Error::Status(url, answer.status));
@@ -107,14 +105,9 @@ impl Trakt {
         Ok(items)
     }
 
-    async fn post(
-        &self,
-        path: &str,
-        token: Option<&str>,
-        body: &Value,
-    ) -> Result<(Answer, String)> {
+    async fn post(&self, path: &str, token: &str, body: &Value) -> Result<Answer> {
         let (req, url) = self.request(reqwest::Method::POST, path, token);
-        Ok((send(req.json(body), &url).await?, url))
+        send(req.json(body), &url).await
     }
 
     pub async fn device_code(&self) -> Result<DeviceCode> {
@@ -186,15 +179,14 @@ impl Trakt {
     }
 
     pub async fn scrobble(&self, token: &str, what: Scrobble, body: &Value) -> Result<Outcome> {
-        let (answer, _) = self
-            .post(&format!("/scrobble/{}", what.path()), Some(token), body)
-            .await?;
-        Ok(answer.outcome())
+        Ok(self
+            .post(&format!("/scrobble/{}", what.path()), token, body)
+            .await?
+            .outcome())
     }
 
     pub async fn add_history(&self, token: &str, body: &Value) -> Result<Outcome> {
-        let (answer, _) = self.post("/sync/history", Some(token), body).await?;
-        Ok(answer.outcome())
+        Ok(self.post("/sync/history", token, body).await?.outcome())
     }
 
     /// Trakt's "last change" marker: it moves whenever anything of the person's changes.
@@ -295,13 +287,4 @@ impl Trakt {
         }
         Ok(remote)
     }
-}
-
-/// Trakt's answer with the tokens. It dates them itself (`created_at`); the local clock stands
-/// in when it doesn't.
-fn bad(url: &str) -> Error {
-    Error::Invalid(format!(
-        "{} answered without what was asked",
-        crate::error::redact(url)
-    ))
 }

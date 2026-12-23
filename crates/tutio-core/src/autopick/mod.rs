@@ -41,10 +41,8 @@ pub enum Quality {
     Best,
     /// 1080p first; 4K only when nothing else plays.
     #[default]
-    #[serde(alias = "1080")]
     Fhd,
     /// Data saver: 720p first.
-    #[serde(alias = "720")]
     Hd,
 }
 
@@ -229,7 +227,7 @@ impl Prefs {
         keep_markers.extend(strings(group("en")));
         // (German releases say "German DL" when the original comes along: see `german_dual`.)
         keep_markers.extend(["dual", "multi"].map(String::from));
-        let mut foreign_markers: Vec<String> = LANGUAGES
+        let foreign_markers: Vec<String> = LANGUAGES
             .iter()
             .filter(|(code, _)| *code != own && *code != "en")
             .flat_map(|(_, m)| m.iter())
@@ -237,7 +235,6 @@ impl Prefs {
             .filter(|m| !keep_markers.iter().any(|k| k == *m))
             .map(|m| m.to_string())
             .collect();
-        foreign_markers.dedup();
         Self {
             quality,
             lang_markers,
@@ -358,7 +355,6 @@ pub struct Found {
     pub addon_name: String,
     pub position: usize,
     pub streams: Vec<Stream>,
-    pub elapsed_ms: u64,
 }
 
 /// A stream worth trying, under the add-on it came from; [`rank`] returns them best first.
@@ -743,7 +739,6 @@ mod tests {
             addon_name: url.into(),
             position,
             streams,
-            elapsed_ms: 100,
         }
     }
 

@@ -20,7 +20,6 @@ use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::Id20;
 use librqbit::storage::StorageFactoryExt;
 use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
-use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 mod select;
@@ -55,14 +54,11 @@ fn fits_on_disk(len: u64, available: u64) -> bool {
 }
 
 /// What the player needs to start playback.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct OpenedStream {
     pub url: String,
     pub info_hash: String,
-    pub file_idx: usize,
     pub file_name: String,
-    pub file_len: u64,
 }
 
 #[derive(Clone)]
@@ -278,15 +274,13 @@ impl StreamEngine {
             }
         }
         match self.prepare(&handle, added, source, hint).await {
-            Ok((file_idx, file_name, file_len)) => Ok(OpenedStream {
+            Ok((file_idx, file_name)) => Ok(OpenedStream {
                 url: format!(
                     "http://{}/{}/{}/{}",
                     self.addr, self.state.token, info_hash, file_idx
                 ),
                 info_hash,
-                file_idx,
                 file_name,
-                file_len,
             }),
             Err(e) => {
                 // Take out only what this call put in, and only if nobody else holds it.
@@ -407,9 +401,9 @@ impl StreamEngine {
         added: bool,
         source: &TorrentSource,
         hint: &FileHint,
-    ) -> Result<(usize, String, u64)> {
+    ) -> Result<(usize, String)> {
         let session = &self.state.session;
-        let files: Vec<(String, u64)> = handle.with_metadata(|m| {
+        let mut files: Vec<(String, u64)> = handle.with_metadata(|m| {
             m.file_infos
                 .iter()
                 .map(|f| (f.relative_filename.to_string_lossy().into_owned(), f.len))
@@ -448,8 +442,7 @@ impl StreamEngine {
         if handle.is_paused() {
             session.unpause(handle).await.context("starting torrent")?;
         }
-        let (file_name, file_len) = files[file_idx].clone();
-        Ok((file_idx, file_name, file_len))
+        Ok((file_idx, files.swap_remove(file_idx).0))
     }
 
     /// Live statistics (speed, peers, progress) as JSON for the UI.

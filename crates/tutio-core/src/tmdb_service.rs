@@ -115,7 +115,8 @@ impl Breaker {
         was_asking
     }
 
-    pub fn failures(&self) -> u32 {
+    #[cfg(test)]
+    fn failures(&self) -> u32 {
         self.failures
     }
 }
@@ -252,8 +253,9 @@ impl TmdbService {
         }
     }
 
-    /// The failures in a row counted so far (for tests and logs).
-    pub fn failures(&self) -> u32 {
+    /// The failures in a row counted so far.
+    #[cfg(test)]
+    fn failures(&self) -> u32 {
         self.breaker.lock().unwrap().failures()
     }
 

@@ -53,14 +53,9 @@ pub fn set(name: &str, value: &str) -> Option<Call> {
     match name {
         "pause" => call("pause", json!({ "paused": yes(value) })),
         "volume" => call("volume", json!({ "volume": value.parse::<f64>().ok()? })),
-        "mute" => call("mute", json!({ "muted": yes(value) })),
         // The sound mode's numbers (`tutio_core::sound`), as the plugin's own processor reads them.
         "sound" => call("sound", serde_json::from_str(value).ok()?),
         "speed" => call("speed", json!({ "speed": value.parse::<f64>().ok()? })),
-        "time-pos" => call(
-            "seek",
-            json!({ "seconds": value.parse::<f64>().ok()?, "relative": false }),
-        ),
         "aid" => track("audio", value),
         "sid" => track("sub", value),
         // Android only: the player screen goes landscape without system bars; brightness
@@ -146,8 +141,6 @@ pub fn headers(fields: &str) -> serde_json::Map<String, Value> {
 pub fn read(state: &Value, name: &str) -> Option<String> {
     let v = match name {
         "duration" => state.get("duration")?,
-        "time-pos" => state.get("position")?,
-        "aid" => state.get("aid")?,
         "sid" => state.get("sid")?,
         "current-tracks/audio/lang" => state.get("audioLang")?,
         _ => return None,
@@ -156,7 +149,6 @@ pub fn read(state: &Value, name: &str) -> Option<String> {
         Value::Null => None,
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(if *b { "yes" } else { "no" }.into()),
         other => Some(other.to_string()),
     }
 }
@@ -322,12 +314,12 @@ mod tests {
 
     #[test]
     fn state_reads_in_mpv_form() {
-        let s = json!({ "duration": 5400.5, "sid": "no", "aid": 1, "audioLang": "en", "position": null });
+        let s = json!({ "duration": 5400.5, "sid": 1, "audioLang": "en" });
         assert_eq!(read(&s, "duration").as_deref(), Some("5400.5"));
-        assert_eq!(read(&s, "sid").as_deref(), Some("no"));
-        assert_eq!(read(&s, "aid").as_deref(), Some("1"));
+        assert_eq!(read(&s, "sid").as_deref(), Some("1"));
         assert_eq!(read(&s, "current-tracks/audio/lang").as_deref(), Some("en"));
-        assert_eq!(read(&s, "time-pos"), None);
+        assert_eq!(read(&json!({ "sid": "no" }), "sid").as_deref(), Some("no"));
+        assert_eq!(read(&json!({ "duration": null }), "duration"), None);
         assert_eq!(read(&s, "volume"), None);
     }
 }

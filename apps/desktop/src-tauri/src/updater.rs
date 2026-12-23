@@ -45,8 +45,8 @@ use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_updater::{Update, UpdaterBuilder, UpdaterExt};
 use tokio::sync::watch;
 use tokio::time::Instant;
-use tutio_shell::BoxFuture;
 use tutio_shell::update::{AfterClose, Progress, RECHECK, Schedule, Staged, Updater};
+use tutio_shell::{BoxFuture, clock};
 
 use crate::download;
 use crate::installs::{self, LastInstall, Launch};
@@ -569,7 +569,7 @@ fn launch(app: &AppHandle) {
 fn install(app: &AppHandle, package: &Package, restart: bool) -> anyhow::Result<()> {
     let bytes = std::fs::read(&package.file).context("update_missing")?;
     if let Ok(dir) = updates_dir(app) {
-        installs::note_attempt(&dir, &package.update.version, now(), !restart);
+        installs::note_attempt(&dir, &package.update.version, clock::now(), !restart);
     }
     package
         .update
@@ -610,7 +610,7 @@ fn last_install(app: &AppHandle, dir: &Path) -> Option<LastInstall> {
         &info.version.to_string(),
         uninstaller.as_deref(),
         installs::installer_running(&std::env::temp_dir(), &info.name, &attempt.version),
-        now(),
+        clock::now(),
     ))
 }
 
@@ -621,7 +621,7 @@ fn installing(app: &AppHandle, version: &str) -> bool {
         .and_then(|dir| installs::read_attempt(&dir));
     let running =
         installs::installer_running(&std::env::temp_dir(), &app.package_info().name, version);
-    installs::installing(attempt.as_ref(), version, running, now())
+    installs::installing(attempt.as_ref(), version, running, clock::now())
 }
 
 /// The package an earlier run left ready, if it is newer than this app (or this very version,
@@ -858,13 +858,6 @@ async fn remove_other_packages(dir: &Path, keep: &Path) {
             tokio::fs::remove_file(path).await.ok();
         }
     }
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

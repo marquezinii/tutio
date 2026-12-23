@@ -10,7 +10,7 @@ mod pace;
 mod sound;
 
 use std::ffi::{CStr, CString, c_char};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -84,7 +84,6 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     ("duration", ffi::Format::Double),
     ("pause", ffi::Format::Flag),
     ("paused-for-cache", ffi::Format::Flag),
-    ("cache-buffering-state", ffi::Format::Int64),
     ("demuxer-cache-time", ffi::Format::Double),
     ("volume", ffi::Format::Double),
     ("mute", ffi::Format::Flag),
@@ -92,7 +91,6 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     // The file's chapters (`[{"title","time"}]`), for the player page's "Skip intro" button.
     ("chapter-list", ffi::Format::String),
     ("aid", ffi::Format::String),
-    ("sid", ffi::Format::String),
     ("speed", ffi::Format::Double),
     ("eof-reached", ffi::Format::Flag),
 ];
@@ -393,11 +391,6 @@ impl Player {
 
     pub fn get_property(&self, name: &str) -> Result<Option<String>> {
         self.inner.get_property(name)
-    }
-
-    /// Path of the library that was loaded, for diagnostics.
-    pub fn library_path(&self) -> &Path {
-        &self.inner.api.path
     }
 }
 

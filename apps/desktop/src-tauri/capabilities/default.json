@@ -13,8 +13,6 @@
     "core:window:allow-destroy",
     "core:window:allow-start-dragging",
     "core:window:allow-set-fullscreen",
-    "core:window:allow-is-fullscreen",
-    "core:window:allow-set-background-color",
     "core:webview:allow-set-webview-background-color",
     "allow-addon-install",
     "allow-addon-remove",

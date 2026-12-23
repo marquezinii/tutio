@@ -137,9 +137,6 @@ impl Store {
             let Some(tid) = self.id_of(&target.uid)? else {
                 continue;
             };
-            if tid == local.id {
-                continue;
-            }
             let src = local.id;
             for (table, key, at) in [
                 ("library", "meta_id", "updated_at"),

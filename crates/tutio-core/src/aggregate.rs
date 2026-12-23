@@ -15,7 +15,6 @@ use crate::types::{ManifestCatalog, Meta, MetaPreview, Stream};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddonResult<T> {
-    pub addon_id: String,
     pub addon_name: String,
     /// Transport URL: identifies the addon for the source history (and stays on this device).
     pub addon_url: String,
@@ -33,7 +32,6 @@ pub enum Outcome<T> {
 impl<T> AddonResult<T> {
     fn new(addon: &Addon, result: Result<T>) -> Self {
         Self {
-            addon_id: addon.manifest.id.clone(),
             addon_name: addon.manifest.name.clone(),
             addon_url: addon.transport_url.clone(),
             outcome: match result {
@@ -482,7 +480,7 @@ mod tests {
         let ok = AddonResult::new(&a, Ok(vec![1, 2]));
         assert_eq!(
             serde_json::to_value(&ok).unwrap(),
-            serde_json::json!({"addonId": "A", "addonName": "A",
+            serde_json::json!({"addonName": "A",
                 "addonUrl": "https://addon.example/KEY123/manifest.json",
                 "status": "ok", "data": [1, 2]})
         );
@@ -494,7 +492,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(&err).unwrap(),
-            serde_json::json!({"addonId": "A", "addonName": "A",
+            serde_json::json!({"addonName": "A",
                 "addonUrl": "https://addon.example/KEY123/manifest.json",
                 "status": "err", "message": "could not read <addon>/stream/movie/tt1.json"})
         );

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use futures_lite::StreamExt;
+use futures::StreamExt;
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};

@@ -179,8 +179,6 @@ pub struct Cycle {
     pub report: SyncReport,
     /// Add-ons installed here because another device installed them.
     pub installed: usize,
-    /// The session was refreshed (and saved): the app keeps the new one.
-    pub refreshed: bool,
     /// A push that failed after the pull was applied: what was pulled and installed still
     /// counts, the unsent changes go out next time.
     pub push_error: Option<Error>,
@@ -204,12 +202,10 @@ pub async fn run_cycle(
     store: &Mutex<Store>,
 ) -> Result<Cycle> {
     let http = client.http();
-    let mut refreshed = false;
     if session.needs_refresh() {
         let fresh = cloud.refresh(http, session).await?;
         save_session(&store.lock().unwrap(), Some(&fresh));
         *session = fresh;
-        refreshed = true;
     }
     let outcome = sync_once(http, cloud, session, store).await?;
     let mut installed = 0;
@@ -231,7 +227,6 @@ pub async fn run_cycle(
     Ok(Cycle {
         report: outcome.report,
         installed,
-        refreshed,
         push_error: outcome.push_error,
     })
 }
@@ -458,7 +453,6 @@ mod tests {
         let cycle = run_cycle(&AddonClient::default(), &cloud, &mut session, &store)
             .await
             .unwrap();
-        assert!(cycle.refreshed);
         assert_eq!(session.access_token, "fresh");
         assert_eq!(
             saved_session(&store.lock().unwrap()).map(|s| s.refresh_token),

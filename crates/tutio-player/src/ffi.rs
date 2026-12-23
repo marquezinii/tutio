@@ -20,7 +20,6 @@ pub struct MpvHandle(pub *mut RawHandle);
 pub enum Format {
     String = 1,
     Flag = 3,
-    Int64 = 4,
     Double = 5,
 }
 
@@ -82,7 +81,6 @@ type HookContinueFn = unsafe extern "C" fn(*mut RawHandle, u64) -> c_int;
 type ErrorStringFn = unsafe extern "C" fn(c_int) -> *const c_char;
 
 pub struct Api {
-    pub path: PathBuf,
     pub create: CreateFn,
     pub initialize: InitializeFn,
     pub terminate_destroy: TerminateDestroyFn,
@@ -110,7 +108,7 @@ impl Api {
                 continue;
             };
             tracing::info!(path = %path.display(), "loaded libmpv");
-            return Self::from_library(path.clone(), lib);
+            return Self::from_library(lib);
         }
         Err(PlayerError::LibraryMissing(
             candidates
@@ -121,7 +119,7 @@ impl Api {
         ))
     }
 
-    fn from_library(path: PathBuf, lib: Library) -> Result<Self> {
+    fn from_library(lib: Library) -> Result<Self> {
         macro_rules! sym {
             ($name:literal) => {
                 // SAFETY: the symbol type matches the libmpv client.h prototype.
@@ -130,7 +128,6 @@ impl Api {
             };
         }
         Ok(Self {
-            path,
             create: sym!("mpv_create"),
             initialize: sym!("mpv_initialize"),
             terminate_destroy: sym!("mpv_terminate_destroy"),
@@ -218,7 +215,6 @@ unsafe fn decode_value(format: c_int, data: *mut c_void) -> serde_json::Value {
     use serde_json::Value;
     const STRING: c_int = Format::String as c_int;
     const FLAG: c_int = Format::Flag as c_int;
-    const INT64: c_int = Format::Int64 as c_int;
     const DOUBLE: c_int = Format::Double as c_int;
     if data.is_null() {
         return Value::Null;
@@ -232,7 +228,6 @@ unsafe fn decode_value(format: c_int, data: *mut c_void) -> serde_json::Value {
                 serde_json::from_str(&s).unwrap_or_else(|_| Value::String(s.into_owned()))
             }
             FLAG => Value::Bool(*(data as *const c_int) != 0),
-            INT64 => Value::from(*(data as *const i64)),
             DOUBLE => serde_json::Number::from_f64(*(data as *const f64))
                 .map(Value::Number)
                 .unwrap_or(Value::Null),

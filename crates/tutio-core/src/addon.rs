@@ -92,13 +92,6 @@ impl Addon {
         type_ok && prefix_ok
     }
 
-    pub fn has_catalog(&self, kind: &str, id: &str) -> bool {
-        self.manifest
-            .catalogs
-            .iter()
-            .any(|c| c.kind == kind && c.id == id)
-    }
-
     fn resource_url(&self, resource: &str, kind: &str, id: &str, extra: &[(&str, &str)]) -> String {
         let mut url = format!("{}/{}/{}/{}", self.base_url(), resource, enc(kind), enc(id));
         if !extra.is_empty() {
@@ -479,14 +472,6 @@ mod tests {
 
         let no_types = addon(r#"{"id":"c","name":"C","resources":["stream"]}"#);
         assert!(!no_types.supports(Resource::Stream, "movie", "tt1"));
-    }
-
-    #[test]
-    fn has_catalog_matches_type_and_id() {
-        let a = addon(r#"{"id":"a","name":"A","catalogs":[{"type":"movie","id":"top"}]}"#);
-        assert!(a.has_catalog("movie", "top"));
-        assert!(!a.has_catalog("series", "top"));
-        assert!(!a.has_catalog("movie", "new"));
     }
 
     /// Ids and extras are encoded like `encodeURIComponent`: a slash or an accent in an id

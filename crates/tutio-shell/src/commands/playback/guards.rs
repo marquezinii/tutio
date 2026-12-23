@@ -8,8 +8,7 @@ use tutio_core::sound::SoundMode;
 pub(super) fn allowed_command(args: &[&str]) -> bool {
     let number = |v: &str| v.parse::<f64>().is_ok_and(f64::is_finite);
     match args {
-        ["cycle", "pause" | "mute"] | ["stop"] => true,
-        ["seek", amount] => number(amount),
+        ["cycle", "pause" | "mute"] => true,
         ["seek", amount, "relative" | "absolute" | "absolute-percent"] => number(amount),
         _ => false,
     }
@@ -20,7 +19,6 @@ pub(super) fn allowed_property(name: &str) -> bool {
     matches!(
         name,
         "volume"
-            | "mute"
             | "pause"
             | "speed"
             | "aid"
@@ -28,7 +26,6 @@ pub(super) fn allowed_property(name: &str) -> bool {
             | "fullscreen"
             | "brightness"
             | "sub-margin-y"
-            | "time-pos"
             // Sync, in seconds (packages/ui/src/lib/player/delay.ts). Android has no audio delay.
             | "sub-delay"
             | "audio-delay"
@@ -59,7 +56,6 @@ mod tests {
         assert!(allowed_command(&["cycle", "pause"]));
         assert!(allowed_command(&["seek", "-10", "relative"]));
         assert!(allowed_command(&["seek", "1234.5", "absolute"]));
-        assert!(allowed_command(&["stop"]));
         assert!(!allowed_command(&["run", "cmd.exe"]));
         assert!(!allowed_command(&["subprocess", "calc"]));
         assert!(!allowed_command(&["loadfile", "C:/Windows/win.ini"]));

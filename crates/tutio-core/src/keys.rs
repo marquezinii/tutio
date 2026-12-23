@@ -182,6 +182,7 @@ mod tests {
         assert!(is_device_secret(&pin_tries(3)) && !travels_in_backup(&pin_tries(3)));
     }
 
+    /// Settings tied to this device's sign-in never go into backups or sync.
     #[test]
     fn device_secrets_are_the_sign_in_and_the_active_profile() {
         for key in [SYNC_SESSION, "sync.cloud", SYNC_PREFIX, ACTIVE_PROFILE] {
@@ -194,6 +195,9 @@ mod tests {
             "ui.lang",
             "update.feed",
             "syncx",
+            "account.owner",
+            "active_profile_x",
+            "async.x",
         ] {
             assert!(!is_device_secret(key), "{key}");
         }

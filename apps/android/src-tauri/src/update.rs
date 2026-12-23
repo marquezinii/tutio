@@ -29,8 +29,6 @@ pub struct Feed {
     pub version_code: u64,
     pub url: String,
     pub sha256: String,
-    #[serde(default)]
-    pub notes: Option<String>,
 }
 
 /// The Android versionCode of a Tutio version `1.<build>.<year>`: the build number.
@@ -505,7 +503,6 @@ mod tests {
             version_code: code,
             url: "https://example.invalid/t.apk".into(),
             sha256: "00".into(),
-            notes: None,
         }
     }
 
@@ -571,7 +568,6 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(got.version_code, 1_016_000);
-        assert_eq!(got.notes.as_deref(), Some("n"));
     }
 
     fn feed_body(code: u64) -> String {

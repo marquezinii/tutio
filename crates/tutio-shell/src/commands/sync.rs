@@ -1,5 +1,5 @@
-//! Cloud sync: the account (sign-up, sign-in, password reset, sign-out, deletion), the
-//! server, and running a sync cycle.
+//! Cloud sync: the account (sign-up, sign-in, password reset, sign-out), the server, and
+//! running a sync cycle.
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -135,8 +135,8 @@ async fn start_session(
         server.set_locale(&http, &session, locale).await;
     }
     {
-        // Not while a sign-out, an account deletion or a server switch is running: those
-        // would clear this session or mix it with the other server's data.
+        // Not while a sign-out or a server switch is running: those would clear this session
+        // or mix it with the other server's data.
         let _guard = state.sync_lock.lock().await;
         let current = state.cloud.lock().unwrap().as_ref().map(|c| c.url.clone());
         if current.as_deref() != Some(server.url.as_str()) {
@@ -380,7 +380,7 @@ pub async fn sync_sign_out(
         .map_err(anyhow::Error::from)
         .and_then(|backup| {
             let dir = app.path().app_data_dir()?.join("backups");
-            super::backup::save_safety_copy(&dir, "before-sign-out", &backup)
+            super::backup::save_safety_copy(&dir, &backup)
         });
     match copied {
         Ok(path) => tracing::info!(path = %path.display(), "saved a backup before signing out"),

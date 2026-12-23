@@ -38,9 +38,10 @@ pub enum Imported {
     NoRoom,
 }
 
+#[cfg(test)]
 impl Imported {
     /// Whether the profile's data changed.
-    pub fn changed(self) -> bool {
+    fn changed(self) -> bool {
         matches!(self, Self::Added | Self::Updated)
     }
 }
@@ -290,7 +291,8 @@ impl Store {
     }
 
     /// How many seen marks wait for `service`.
-    pub fn queued_tracker_marks(&self, profile: i64, service: &str) -> Result<i64> {
+    #[cfg(test)]
+    pub(crate) fn queued_tracker_marks(&self, profile: i64, service: &str) -> Result<i64> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM tracker_queue WHERE profile_id = ?1 AND service = ?2",
             params![profile, service],

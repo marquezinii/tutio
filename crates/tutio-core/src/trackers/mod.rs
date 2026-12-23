@@ -526,7 +526,7 @@ pub enum Outcome {
 /// A code to show while connecting: the person types `user_code` at `verification_url`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceCode {
-    /// What polling asks about (Trakt's device code, SIMKL's user code). Not shown.
+    /// What polling asks about. Not shown.
     pub device_code: String,
     pub user_code: String,
     pub verification_url: String,
@@ -1110,7 +1110,6 @@ fn lock(store: &Mutex<Store>) -> Result<std::sync::MutexGuard<'_, Store>> {
         .map_err(|_| Error::Invalid("store_unavailable".into()))
 }
 
-/// A date from a service, in Unix seconds.
 /// The tokens in an OAuth answer (Trakt's and SIMKL's look alike). Trakt dates them; SIMKL
 /// doesn't, so they count from now.
 fn tokens(answer: &Answer, url: &str) -> Result<Tokens> {
@@ -1143,6 +1142,15 @@ fn error_code(answer: &Answer, url: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// An answer that came without what it should carry.
+fn bad(url: &str) -> Error {
+    Error::Invalid(format!(
+        "{} answered without what was asked",
+        crate::error::redact(url)
+    ))
+}
+
+/// A date from a service, in Unix seconds.
 fn date(v: &Value) -> Option<i64> {
     v.as_str().and_then(iso8601_secs)
 }

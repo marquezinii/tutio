@@ -310,7 +310,6 @@ fn row(kind: &str, data: Vec<MetaPreview>) -> SearchRow {
             name: "Search".into(),
         },
         result: AddonResult {
-            addon_id: addon.manifest.id,
             addon_name: addon.manifest.name,
             addon_url: addon.transport_url,
             outcome: Outcome::Ok { data },

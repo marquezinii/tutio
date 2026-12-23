@@ -5821,7 +5821,6 @@ version = "1.1026892.2026"
 dependencies = [
  "anyhow",
  "futures",
- "futures-lite",
  "rustls",
  "serde",
  "serde_json",
@@ -5845,7 +5844,6 @@ dependencies = [
  "fs4",
  "librqbit",
  "rand 0.10.5",
- "serde",
  "serde_json",
  "tokio",
  "tokio-stream",

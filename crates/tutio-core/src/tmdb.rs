@@ -33,15 +33,6 @@ pub struct Localized {
     pub logo: Option<String>,
 }
 
-impl Localized {
-    pub fn is_empty(&self) -> bool {
-        self.name.is_none()
-            && self.description.is_none()
-            && self.poster.is_none()
-            && self.logo.is_none()
-    }
-}
-
 /// A title's trailers on YouTube (their video keys), best first.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

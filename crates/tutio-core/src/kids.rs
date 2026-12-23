@@ -2,8 +2,8 @@
 //! language's country, by TMDB's certifications, with a fallback country. A title without a
 //! known rating is **hidden**: a kids profile shows too little rather than too much.
 //!
-//! This is the rule; asking TMDB (cached, a few at a time, with a deadline) is the shell's
-//! job (`tutio-shell` `kids.rs`). Ratings are kept per TMDB id for every country at once, so
+//! This is the rule; asking TMDB (cached, a few at a time, with a deadline) is
+//! `TmdbService::kids_keep`'s job. Ratings are kept per TMDB id for every country at once, so
 //! changing the app's language doesn't ask again.
 
 use std::collections::BTreeMap;

@@ -28,7 +28,6 @@ fn row(addon: &str, kind: &str, data: Option<Vec<MetaPreview>>) -> SearchRow {
             name: "Search".into(),
         },
         result: AddonResult {
-            addon_id: addon.into(),
             addon_name: addon.into(),
             addon_url: format!("https://{addon}/manifest.json"),
             outcome: match data {

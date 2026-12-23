@@ -60,7 +60,7 @@ pub struct Gathered {
 /// A failed addon is asked once more after this long (it may have been a passing hiccup).
 const RETRY_AFTER: Duration = Duration::from_millis(1500);
 
-type Answer = (usize, Addon, crate::error::Result<Vec<Stream>>, Duration);
+type Answer = (usize, Addon, crate::error::Result<Vec<Stream>>);
 
 /// Ask every addon that can serve `id` at once. Returns when all answered, `grace` after a
 /// link that is `good` arrived, `grace_weak` after the first playable one did, or at `limit`;
@@ -81,9 +81,8 @@ pub async fn gather(
             if !after.is_zero() {
                 rt::sleep(after).await;
             }
-            let t0 = Instant::now();
             let r = client.streams(&addon, &kind, &id).await;
-            (position, addon, r, t0.elapsed())
+            (position, addon, r)
         })
     };
     let mut jobs = addons
@@ -98,7 +97,7 @@ pub async fn gather(
     let (mut weak, mut strong) = (false, false);
     loop {
         let next = rt::timeout_at(deadline, jobs.next()).await;
-        let Ok(Some((position, addon, result, elapsed))) = next else {
+        let Ok(Some((position, addon, result))) = next else {
             break;
         };
         match result {
@@ -111,7 +110,7 @@ pub async fn gather(
                     weak = true;
                     deadline = deadline.min(Instant::now() + timing.grace_weak);
                 }
-                found.push(answer(position, &addon, streams, elapsed));
+                found.push(answer(position, &addon, streams));
             }
             Ok(_) => {}
             Err(e) => {
@@ -128,10 +127,10 @@ pub async fn gather(
     let late = (!jobs.is_empty()).then(|| {
         rt::boxed(async move {
             let mut late = Vec::new();
-            while let Some((position, addon, result, elapsed)) = jobs.next().await {
+            while let Some((position, addon, result)) = jobs.next().await {
                 match result {
                     Ok(streams) if !streams.is_empty() => {
-                        late.push(answer(position, &addon, streams, elapsed));
+                        late.push(answer(position, &addon, streams));
                     }
                     Ok(_) => {}
                     Err(e) => tracing::debug!(addon = %addon.manifest.id, error = %e, "no streams"),
@@ -144,12 +143,11 @@ pub async fn gather(
     Gathered { found, late }
 }
 
-fn answer(position: usize, addon: &Addon, streams: Vec<Stream>, elapsed: Duration) -> Found {
+fn answer(position: usize, addon: &Addon, streams: Vec<Stream>) -> Found {
     Found {
         addon_url: addon.transport_url.clone(),
         addon_name: addon.manifest.name.clone(),
         position,
         streams,
-        elapsed_ms: elapsed.as_millis() as u64,
     }
 }

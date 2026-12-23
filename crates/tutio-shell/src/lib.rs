@@ -18,16 +18,12 @@ use tauri::{AppHandle, Manager, Wry};
 
 pub use closing::open_again;
 pub use player::{BoxFuture, NewPlayer, Player, SharedPlayer};
-/// Discord's "Watching" rules, for the desktop app (which reaches the core only through here).
-pub use tutio_core::presence;
+/// The clock, and Discord's "Watching" rules, for the desktop app (which reaches the core only
+/// through here).
+pub use tutio_core::{clock, presence};
 
 /// Process start, for the startup-time measurement reported by `app_ready`.
 pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
-
-/// The person closed Tutio (last window, or the app asked to exit). Not set when Windows
-/// ends the session (shutdown, sign-out) or an installer closes the app: those reach
-/// `RunEvent::Exit` without `ExitRequested`, and must not start an update's installer.
-static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// Tutio is closing or an update is about to replace it: no new background sync starts
 /// (one cut off by the exit could leave a consumed sign-in token saved).
@@ -37,8 +33,8 @@ pub(crate) static QUITTING: AtomicBool = AtomicBool::new(false);
 pub struct Platform {
     /// Builds the video player the first time something plays.
     pub new_player: NewPlayer,
-    /// How this app updates itself (`None`: it doesn't). Runs in the background, see [`update`].
-    pub updater: Option<Box<dyn update::Updater>>,
+    /// How this app updates itself. Runs in the background, see [`update`].
+    pub updater: Box<dyn update::Updater>,
     /// Names of the commands only this app has (system bars...).
     pub commands: &'static [&'static str],
     /// Their handler, from `tauri::generate_handler!`.
@@ -304,8 +300,6 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                 };
                 if stays {
                     api.prevent_exit();
-                } else {
-                    EXIT_REQUESTED.store(true, Ordering::SeqCst);
                 }
             }
             tauri::RunEvent::Exit => {
@@ -315,16 +309,6 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                     && !app.state::<closing::Life>().saved()
                 {
                     tauri::async_runtime::block_on(wind_down(app));
-                }
-                // Last: a ready update installs now, as Tutio closes (it may end the
-                // process). Never while Windows shuts down: the installer would be killed
-                // halfway through copying files. `closing` did it where the app outlives its
-                // window.
-                if EXIT_REQUESTED.load(Ordering::SeqCst)
-                    && !session_ending()
-                    && !closing::outlives_window(app)
-                {
-                    app.state::<update::Updates>().on_exit(app);
                 }
             }
             _ => {}
@@ -483,9 +467,6 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
 /// after a failure (each platform's [`update::Schedule`]). Only while the app is on screen: a
 /// phone in someone's pocket shouldn't download anything.
 fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>) {
-    if !app.state::<update::Updates>().enabled() {
-        return;
-    }
     tauri::async_runtime::spawn(async move {
         let schedule = app.state::<update::Updates>().schedule();
         app.state::<update::Updates>().start(&app).await;

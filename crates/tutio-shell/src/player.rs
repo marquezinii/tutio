@@ -5,13 +5,10 @@
 //! Engines report back to the page with a `player` event carrying mpv-style payloads:
 //! `fileLoaded`, `playbackRestart`, `endFile { reason, error }`, `property { name, value }`.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
+pub use futures::future::BoxFuture;
 use tauri::AppHandle;
-
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub trait Player: Send + Sync {
     /// Sets an mpv property (`pause`, `volume`, `sid`, `http-header-fields`...). Engines

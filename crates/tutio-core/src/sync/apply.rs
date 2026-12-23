@@ -521,10 +521,7 @@ impl Store {
                             r.updated_at
                         ])?;
                 }
-                None if !r.deleted && !changes.install.contains(&r.transport_url) => {
-                    changes.install.push(r.transport_url.clone())
-                }
-                None => {}
+                None => changes.install.push(r.transport_url.clone()),
             }
         }
         for spelt in misspelled_live(rows) {

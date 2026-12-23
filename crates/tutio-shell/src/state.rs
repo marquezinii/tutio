@@ -241,14 +241,6 @@ impl AppState {
         }
     }
 
-    /// Whether the active profile is the main profile (the same one on every device). The
-    /// rule is the core's (`Store::is_main_profile`).
-    pub fn is_main_profile(&self) -> bool {
-        let active = *self.profile.lock().unwrap();
-        let st = self.store.lock().unwrap();
-        st.is_main_profile(active).unwrap_or(true)
-    }
-
     /// Whether Discord may hear what the profile in use watches: the device's switch is on and
     /// it is not a kids profile (`tutio_core::presence::may_show`). Asked at every update, so a
     /// kids profile never sends anything even with the switch left on by someone else. A
@@ -631,12 +623,7 @@ mod tests {
             let kid = st.create_profile("Kid", "#000000", None).unwrap();
             (st.profiles().unwrap()[0].clone(), kid)
         };
-        assert!(
-            state.is_main_profile(),
-            "no choice recorded: the first profile"
-        );
         *state.profile.lock().unwrap() = kid.id;
-        assert!(!state.is_main_profile());
         assert_eq!(state.check_family_lock(), Ok(()), "unlocked: anyone");
         {
             // The account's lock, on a device signed in to it.
@@ -655,7 +642,7 @@ mod tests {
             .unwrap()
             .set_setting(MAIN_PROFILE, &kid.uid)
             .unwrap();
-        assert!(!state.is_main_profile());
+        assert_eq!(state.check_family_lock(), Err("addons_locked".into()));
         *state.profile.lock().unwrap() = kid.id;
         assert_eq!(state.check_family_lock(), Ok(()));
         // A main profile this device doesn't have: the first one stands in.
@@ -665,9 +652,9 @@ mod tests {
             .unwrap()
             .set_setting(MAIN_PROFILE, "gone")
             .unwrap();
-        assert!(!state.is_main_profile());
+        assert_eq!(state.check_family_lock(), Err("addons_locked".into()));
         *state.profile.lock().unwrap() = first.id;
-        assert!(state.is_main_profile());
+        assert_eq!(state.check_family_lock(), Ok(()));
     }
 
     use super::SyncStatus;

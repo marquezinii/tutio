@@ -219,7 +219,6 @@ mod tests {
             addon_name: String::new(),
             position,
             streams: vec![stream; n],
-            elapsed_ms: 0,
         }
     }
 
@@ -287,7 +286,6 @@ mod tests {
                 )
                 .unwrap(),
             ],
-            elapsed_ms: 0,
         }];
         let prefs = Prefs::default();
         let apps = batch(&found, &History::default(), &prefs, &[], None);

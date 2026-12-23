@@ -124,34 +124,35 @@ pub async fn backup_export(app: AppHandle, state: Shared<'_>) -> CmdResult<Strin
     Ok(path.display().to_string())
 }
 
-/// How many safety copies of each kind stay in the app's `backups` folder.
+/// What a safety copy's file name starts with, before its time.
+const SAFETY_PREFIX: &str = "before-sign-out-";
+/// How many safety copies stay in the app's `backups` folder.
 const SAFETY_COPIES: usize = 3;
 
 /// A full backup that Tutio keeps by itself before it removes data (signing out with changes
-/// that never reached the account): `<dir>/<kind>-<unix time>.json`. Only the newest
-/// [`SAFETY_COPIES`] of that kind stay. "Restore backup" reads them like any other.
-pub fn save_safety_copy(dir: &Path, kind: &str, backup: &Backup) -> anyhow::Result<PathBuf> {
+/// that never reached the account): `<dir>/before-sign-out-<unix time>.json`. Only the newest
+/// [`SAFETY_COPIES`] stay. "Restore backup" reads them like any other.
+pub fn save_safety_copy(dir: &Path, backup: &Backup) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(format!("{kind}-{}.json", backup.exported_at));
+    let path = dir.join(format!("{SAFETY_PREFIX}{}.json", backup.exported_at));
     // Written whole and then renamed: a copy cut short must not pass for a good one.
     let partial = path.with_extension("json.tmp");
     std::fs::write(&partial, serde_json::to_vec_pretty(backup)?)?;
     std::fs::rename(&partial, &path)?;
-    prune_safety_copies(dir, kind, SAFETY_COPIES);
+    prune_safety_copies(dir);
     Ok(path)
 }
 
-fn prune_safety_copies(dir: &Path, kind: &str, keep: usize) {
+fn prune_safety_copies(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let prefix = format!("{kind}-");
     let mut copies: Vec<(i64, PathBuf)> = entries
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let stamp = name
-                .strip_prefix(&prefix)?
+                .strip_prefix(SAFETY_PREFIX)?
                 .strip_suffix(".json")?
                 .parse()
                 .ok()?;
@@ -159,7 +160,7 @@ fn prune_safety_copies(dir: &Path, kind: &str, keep: usize) {
         })
         .collect();
     copies.sort_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
-    for (_, path) in copies.into_iter().skip(keep) {
+    for (_, path) in copies.into_iter().skip(SAFETY_COPIES) {
         let _ = std::fs::remove_file(path);
     }
 }
@@ -198,7 +199,7 @@ mod tests {
                 exported_at: stamp,
                 ..Default::default()
             };
-            save_safety_copy(&dir, "before-sign-out", &backup).unwrap();
+            save_safety_copy(&dir, &backup).unwrap();
         }
         let mut names: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()

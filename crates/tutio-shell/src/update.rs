@@ -432,18 +432,16 @@ impl Finishing {
 
 /// The app's updater and its status, managed by the shell.
 pub struct Updates {
-    updater: Option<Box<dyn Updater>>,
+    updater: Box<dyn Updater>,
     tracker: Tracker,
 }
 
 impl Updates {
-    pub fn new(updater: Option<Box<dyn Updater>>) -> Self {
-        let tracker = if updater.is_some() {
-            Tracker::supported()
-        } else {
-            Tracker::default()
-        };
-        Self { updater, tracker }
+    pub fn new(updater: Box<dyn Updater>) -> Self {
+        Self {
+            updater,
+            tracker: Tracker::supported(),
+        }
     }
 
     pub fn status(&self) -> UpdateStatus {
@@ -455,9 +453,6 @@ impl Updates {
     /// running one may have held back on mobile data). Never fails: the outcome is in the
     /// status.
     pub async fn check(&self, app: &AppHandle, manual: bool) -> UpdateStatus {
-        let Some(updater) = &self.updater else {
-            return self.status();
-        };
         let _running = match self.tracker.running.try_lock() {
             Ok(guard) => guard,
             Err(_) if !manual => {
@@ -468,7 +463,7 @@ impl Updates {
         };
         let _looking = self.tracker.begin();
         let progress = |downloaded, total| self.tracker.progress(downloaded, total);
-        let result = updater.prepare(app, manual, &progress).await;
+        let result = self.updater.prepare(app, manual, &progress).await;
         match &result {
             Err(e) => tracing::warn!(error = %format!("{e:#}"), manual, "update check failed"),
             Ok(Some(version)) => {
@@ -476,21 +471,20 @@ impl Updates {
             }
             Ok(None) => {}
         }
-        self.tracker.finish(&result, now());
+        self.tracker.finish(&result, tutio_core::clock::now());
         self.refresh(app).await;
         self.status()
     }
 
     /// At launch: what an earlier run left (see [`Updater::start`]).
     pub async fn start(&self, app: &AppHandle) {
-        let Some(updater) = &self.updater else { return };
         let _running = self.tracker.running.lock().await;
-        let problem = updater.start(app).await;
+        let problem = self.updater.start(app).await;
         self.tracker.set_error(problem);
-        if let Some(version) = updater.restored(app).await {
+        if let Some(version) = self.updater.restored(app).await {
             self.tracker.restore(version);
         }
-        if let Some(staged) = updater.staged(app).await {
+        if let Some(staged) = self.updater.staged(app).await {
             self.tracker.sync(staged);
         }
     }
@@ -499,33 +493,23 @@ impl Updates {
     /// allowed installs in Android's settings, or the update went in some other way). Not
     /// while a look runs: it is about to stage something else.
     pub async fn refresh(&self, app: &AppHandle) {
-        let Some(updater) = &self.updater else { return };
         if self.tracker.status().busy.is_some() {
             return;
         }
-        if let Some(staged) = updater.staged(app).await {
+        if let Some(staged) = self.updater.staged(app).await {
             self.tracker.sync(staged);
         }
     }
 
     pub async fn hold(&self, app: &AppHandle, ms: u64) {
-        if let Some(updater) = &self.updater {
-            updater.hold(app, ms).await;
-        }
+        self.updater.hold(app, ms).await;
     }
 
     pub async fn notice(&self, app: &AppHandle, texts: NoticeTexts) -> Notice {
-        match &self.updater {
-            Some(updater) => updater.notice(app, texts).await,
-            None => Notice::default(),
-        }
+        self.updater.notice(app, texts).await
     }
 
     pub async fn apply(&self, app: &AppHandle) -> anyhow::Result<()> {
-        let updater = self
-            .updater
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("update_unsupported"))?;
         if self.tracker.status().ready.is_none() {
             anyhow::bail!("no_pending_update");
         }
@@ -535,7 +519,7 @@ impl Updates {
         else {
             anyhow::bail!("update_busy");
         };
-        let result = updater.apply(app).await;
+        let result = self.updater.apply(app).await;
         // Still here on Android (installs in the background), or the install didn't start.
         crate::resume_after_wind_down();
         result
@@ -580,43 +564,28 @@ impl Updates {
     }
 
     pub fn schedule(&self) -> Schedule {
-        self.updater
-            .as_ref()
-            .map_or_else(Schedule::default, |u| u.schedule())
+        self.updater.schedule()
     }
 
     /// See [`Updater::after_close`].
     pub fn after_close(&self) -> Option<AfterClose> {
-        self.updater.as_ref()?.after_close()
+        self.updater.after_close()
     }
 
     /// See [`Updater::lost`].
     pub fn lost(&self, app: &AppHandle) -> bool {
-        self.updater.as_ref().is_some_and(|u| u.lost(app))
+        self.updater.lost(app)
     }
 
     /// See [`Updater::on_exit`].
     pub fn on_exit(&self, app: &AppHandle) -> bool {
-        self.updater.as_ref().is_some_and(|u| u.on_exit(app))
+        self.updater.on_exit(app)
     }
 
     /// See [`Updater::open_after_install`].
     pub fn open_after_install(&self, app: &AppHandle) {
-        if let Some(updater) = &self.updater {
-            updater.open_after_install(app);
-        }
+        self.updater.open_after_install(app);
     }
-
-    pub fn enabled(&self) -> bool {
-        self.updater.is_some()
-    }
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

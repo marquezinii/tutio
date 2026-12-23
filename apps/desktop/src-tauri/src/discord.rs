@@ -11,10 +11,11 @@
 use std::io::{self, Read, Write};
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
+use tutio_shell::clock;
 use tutio_shell::presence::{self, APP_ASSET, NowPlaying, Presence};
 use tutio_shell::state::AppState;
 
@@ -53,15 +54,8 @@ pub fn discord_presence(app: AppHandle, now: Option<NowPlaying>) {
         .is_some_and(|state| state.presence_allowed());
     let wanted = now
         .filter(|_| allowed)
-        .and_then(|now| presence::presence(&now, unix_now()));
+        .and_then(|now| presence::presence(&now, clock::now()));
     send(id, wanted);
-}
-
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 static COURIER: OnceLock<Sender<Option<Presence>>> = OnceLock::new();

@@ -5,7 +5,7 @@
 //!
 //! It runs in a dedicated worker (`apps/web/worker.js`), the one place a page can open the
 //! database in the browser's private storage; the interface talks to it by messages
-//! (`packages/ui/src/lib/web.ts`). One command at a time per call, many calls in flight: the
+//! (`packages/ui/src/lib/web.svelte.ts`). One command at a time per call, many calls in flight: the
 //! worker has one thread, so nothing here is `Send`, and nothing holds a lock across an await.
 //!
 //! What only a browser does differently lives in [`Host`] (events to the page, background

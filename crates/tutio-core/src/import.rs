@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::clock::iso8601_secs;
 use crate::error::{Error, Result};
 use crate::rt::Limited;
 use crate::store::{
@@ -22,10 +23,8 @@ use crate::store::{
 };
 
 /// One person's data from another app, ready to merge.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ImportedProfile {
-    #[serde(flatten)]
     pub data: ProfileData,
     /// Addon manifest URLs that were enabled in the other app, in its order.
     pub addon_urls: Vec<String>,
@@ -478,8 +477,6 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
     }
     ImportedProfile { data, addon_urls }
 }
-
-pub use crate::clock::iso8601_secs;
 
 /// What an import put in one profile, for the confirmation shown to the person.
 #[derive(Debug, Clone, Serialize, PartialEq)]

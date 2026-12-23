@@ -42,7 +42,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::clock::now;
 use crate::error::Result;
-pub use crate::keys::is_device_secret;
 
 /// Same cap as the cloud schema: one account, up to eight people.
 pub const MAX_PROFILES: usize = 8;
@@ -169,23 +168,6 @@ mod tests {
             duration_secs: 100.0,
             updated_at: 0,
             stream: None,
-        }
-    }
-
-    /// Settings tied to this device's sign-in never go into backups or sync.
-    #[test]
-    fn device_secrets_are_the_sign_in_and_the_active_profile() {
-        for key in ["sync.session", "sync.cloud", "sync.", "active_profile"] {
-            assert!(is_device_secret(key), "{key}");
-        }
-        for key in [
-            "account.owner",
-            "player",
-            "home",
-            "active_profile_x",
-            "async.x",
-        ] {
-            assert!(!is_device_secret(key), "{key}");
         }
     }
 

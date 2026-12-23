@@ -7,8 +7,7 @@ use super::now;
 pub use crate::keys::ACCOUNT_PREFIX;
 
 /// Where the sync backend lives (the project URL and its public "anon"/publishable key).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Cloud {
     pub url: String,
     pub anon_key: String,
@@ -359,15 +358,13 @@ mod tests {
         assert!(serde_json::to_value(&kid).unwrap().get("kids").is_none());
     }
 
-    /// The saved sign-in and the backend address are kept in camelCase on the device: a
-    /// rename would sign everybody out on update.
+    /// The saved sign-in is kept in camelCase on the device: a rename would sign everybody out
+    /// on update.
     #[test]
     fn the_saved_sign_in_reads_back() {
         let saved =
             r#"{"accessToken":"a","refreshToken":"r","expiresAt":5,"userId":"u","email":"e@x"}"#;
         assert_eq!(serde_json::from_str::<Session>(saved).unwrap(), session(5));
-        let cloud: Cloud = serde_json::from_str(r#"{"url":"https://x","anonKey":"k"}"#).unwrap();
-        assert_eq!(cloud.anon_key, "k");
         assert_eq!(
             serde_json::to_value(SyncReport {
                 pulled: 1,

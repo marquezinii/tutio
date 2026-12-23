@@ -6,8 +6,7 @@
 use std::time::Duration;
 
 use crate::Addon;
-use crate::addon::AddonClient;
-use crate::addon::Resource;
+use crate::addon::{AddonClient, Resource, read_capped};
 use crate::rt::{self, Limited};
 use crate::types::Subtitle;
 
@@ -32,7 +31,7 @@ pub async fn from_addons(
 ) -> Vec<(String, Vec<Subtitle>)> {
     let asked: Vec<&Addon> = addons
         .iter()
-        .filter(|a| a.enabled && a.supports(Resource::Subtitles, kind, video_id))
+        .filter(|a| a.supports(Resource::Subtitles, kind, video_id))
         .collect();
     let extra: Vec<(&str, &str)> = file_name.map(|f| vec![("filename", f)]).unwrap_or_default();
     let answers = futures::future::join_all(
@@ -88,37 +87,9 @@ async fn download_whole(
     {
         return None;
     }
-    let body = read_capped(res).await?;
+    // Read a piece at a time: a server that lies about the length can't fill memory.
+    let body = read_capped(res, url, MAX_SUBTITLE).await.ok()?;
     (!body.is_empty()).then_some(body)
-}
-
-/// The body, read a piece at a time so a server that lies about its length can't fill memory.
-#[cfg(not(target_arch = "wasm32"))]
-async fn read_capped(mut res: reqwest::Response) -> Option<Vec<u8>> {
-    let mut body = Vec::new();
-    while let Some(chunk) = res.chunk().await.ok()? {
-        if body.len() + chunk.len() > MAX_SUBTITLE {
-            return None;
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Some(body)
-}
-
-/// A browser's fetch has no `chunk`: the same, over its byte stream.
-#[cfg(target_arch = "wasm32")]
-async fn read_capped(res: reqwest::Response) -> Option<Vec<u8>> {
-    use futures::StreamExt;
-    let mut body = Vec::new();
-    let mut pieces = res.bytes_stream();
-    while let Some(chunk) = pieces.next().await {
-        let chunk = chunk.ok()?;
-        if body.len() + chunk.len() > MAX_SUBTITLE {
-            return None;
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Some(body)
 }
 
 /// The format, as a file extension the players recognise: from the text itself when it says

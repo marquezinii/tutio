@@ -378,15 +378,14 @@ struct VideoRaw {
 
 impl From<VideoRaw> for Video {
     fn from(r: VideoRaw) -> Self {
-        let non_empty = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
         Self {
             id: r.id,
-            title: non_empty(r.title).or(non_empty(r.name)),
+            title: r.title.or(r.name),
             released: r.released,
             season: r.season,
             episode: r.episode.or(r.number),
             thumbnail: r.thumbnail,
-            overview: non_empty(r.overview).or(non_empty(r.description)),
+            overview: r.overview.or(r.description),
         }
     }
 }

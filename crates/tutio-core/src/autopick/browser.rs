@@ -25,8 +25,7 @@ pub struct BrowserCaps {
 }
 
 /// Why a source can't play here. The order is the order checked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unplayable {
     /// Torrents and magnets: a browser can't reach the peers.
     Torrent,

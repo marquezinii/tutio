@@ -752,10 +752,6 @@ async fn from_catalogs(
                 .addons
                 .iter()
                 .find(|a| a.transport_url == c.transport_url)?;
-            let mut extra: Vec<(&str, &str)> = Vec::new();
-            if let Some(g) = &genre {
-                extra.push(("genre", g));
-            }
             let ask = |extra: Vec<(&'static str, String)>| async move {
                 let extra: Vec<(&str, &str)> =
                     extra.iter().map(|(k, v)| (*k, v.as_str())).collect();

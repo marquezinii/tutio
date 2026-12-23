@@ -11,7 +11,6 @@ mod updater;
 
 use tauri::{Window, WindowEvent};
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tutio_shell::init_logging();
     let builder = tauri::Builder::default()
@@ -28,7 +27,7 @@ pub fn run() {
         tauri::generate_context!(),
         tutio_shell::Platform {
             new_player: Box::new(player::create),
-            updater: Some(Box::new(updater::DesktopUpdater::default())),
+            updater: Box::new(updater::DesktopUpdater::default()),
             commands: &["discord_available", "discord_presence"],
             handler: Box::new(tauri::generate_handler![
                 discord::discord_available,
