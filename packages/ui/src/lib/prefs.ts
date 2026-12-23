@@ -2,7 +2,8 @@
  * Saved preferences that a page edits: nothing is saved until the saved copy has been read
  * (or turned out unreadable), so a quick tap can't overwrite it with the defaults. A read the
  * app didn't answer doesn't count: the saved copy may be fine, and saving then would replace
- * it with the defaults. Callers read it again before saving (see `saveUi`).
+ * it with the defaults. Callers read it again before saving (`toggleHomeRow`). For a setting
+ * edited field by field, `editablePrefs` below does all of it.
  */
 export function settledStore<T>(load: () => Promise<T>, save: (value: T) => Promise<void>) {
   let settled = false;
@@ -68,6 +69,7 @@ export function editablePrefs<T extends object>(
   let ready = false;
   let loading: Promise<void> | null = null;
   let latest = 0;
+  let newest: Promise<boolean>;
 
   function show(value: T) {
     for (const key of Object.keys(current) as (keyof T)[]) {
@@ -103,16 +105,16 @@ export function editablePrefs<T extends object>(
     const turn = ++latest;
     const next = { ...current, ...patch };
     show(next);
-    return run(async () => {
-      try {
-        await write(next);
-        confirmed = next;
-        return true;
-      } catch (e) {
-        if (turn === latest) show(confirmed);
-        throw e;
-      }
-    });
+    return (newest = run(async () => {
+      await write(next);
+      confirmed = next;
+      return true;
+    }).catch((e) => {
+      // A later save carries this change too: how that one ends is how this one does.
+      if (turn !== latest) return newest;
+      show(confirmed);
+      throw e;
+    }));
   }
 
   return { load, save };

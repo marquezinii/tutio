@@ -11,7 +11,7 @@
   import { layout } from "#lib/layout.svelte.ts";
   import Welcome from "#lib/components/Welcome.svelte";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
-  import { cacheClear } from "#lib/cache.ts";
+  import { cacheClear, cacheExpire } from "#lib/cache.ts";
   import { web } from "#lib/web.svelte.ts";
   import WebNotice from "#lib/components/WebNotice.svelte";
   import { net } from "#lib/net.svelte.ts";
@@ -172,9 +172,10 @@
     loadPlayerPrefs();
     loadUi();
     loadLocalize();
-    // Sync can replace add-ons without changing the active profile.
+    // Another device's add-ons, library and places: asked again. A change of viewer that came
+    // with it clears the rest (`loadProfiles`).
     const offSync = listen("sync-changed", () => {
-      cacheClear();
+      cacheExpire();
       loadProfiles().catch(() => {});
     });
     const offAddons = listen("addons-changed", cacheClear);

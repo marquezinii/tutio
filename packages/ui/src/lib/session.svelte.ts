@@ -9,6 +9,8 @@ import type { Profile } from "./types";
 /** Which profile "who's watching?" was answered with (its uid), for as long as the page lives. */
 const CHOSEN_KEY = "tutio.profileChosen";
 let profileRead = 0;
+/** Reads of the list still out. */
+let reading = 0;
 
 /** Who is using the app right now. Shared by the top bar, the profile gate and pages. */
 export const session = $state<{ profiles: Profile[]; active: number; ready: boolean; chosen: boolean; next: string }>({
@@ -54,8 +56,9 @@ export function viewerStorageKey(name: string): string | null {
 
 export async function loadProfiles() {
   const read = ++profileRead;
+  ++reading;
   try {
-    const { profiles, active } = await api.profiles();
+    const { profiles, active } = await api.profiles().finally(() => --reading);
     if (read !== profileRead) return;
     const previous = viewer();
     // Nobody is left with a bare letter: a profile without an avatar of its own gets one.
@@ -107,12 +110,15 @@ export async function switchProfile(id: number): Promise<boolean> {
     }
   }
   closePin();
-  // An older profiles_list may still be returning the profile we just left.
+  // A list asked for before may still answer with the profile just left: dropped, and since it
+  // was asked for a reason (a sync, a rename), asked again.
+  const late = reading > 0;
   ++profileRead;
   const previous = viewer();
   session.active = id;
   if (previous !== viewer()) cacheClear();
   markChosen();
+  if (late) loadProfiles().catch(() => {});
   return true;
 }
 

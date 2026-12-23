@@ -5,7 +5,7 @@
 import type { HomePrefs, PlayerPrefs } from "./types";
 
 /** The object `raw` holds, empty when it holds something else. Throws `SyntaxError` on bad JSON:
- * `settledStore` tells that apart from a read that failed. */
+ * the stores in prefs.ts tell that apart from a read that failed. */
 export function savedObject(raw: string | null | undefined): Record<string, unknown> {
   const value: unknown = JSON.parse(raw || "{}");
   return isObject(value) ? value : {};

@@ -170,33 +170,42 @@
     earlier = [];
     tmdbTrailers = null;
     playingTrailers = null;
+    // What the person has of the title, by the id it is kept under.
+    let kept = "";
+    let seenLoad: Promise<void>;
+    const lookUp = (as: string) => {
+      kept = as;
+      library.open(as);
+      seen = new Set();
+      touched = new TouchedMarks();
+      seenLoad = api
+        .watchedFor(as)
+        .then((w) => {
+          if (stale || kept !== as) return;
+          touched.landed(w);
+          seen = landSeen(w, seen, touched.ids);
+        })
+        .catch(() => {});
+    };
+    lookUp(metaId);
     const metaLoad = api
       .meta(metaType, metaId)
       .then((m) => {
         if (stale) return false;
         meta = m;
+        // Its IMDb id took the place of the one in the address (`AddonClient::meta`).
+        if (m.id !== metaId) lookUp(m.id);
         const target = wanted ? m.videos.find((v) => v.id === wanted) : undefined;
         season = target ? (target.season ?? 0) : (seasons[0]?.season ?? null);
         openedAt = target?.id ?? null;
         if (target) selectEpisode(target);
-        else if (!isSeries && untrack(() => showList)) loadStreams(metaId);
+        else if (!isSeries && untrack(() => showList)) loadStreams(m.id);
         return !target;
       })
       .catch((e) => {
         if (!stale) error = String(e);
         return false;
       });
-    library.open(metaId);
-    seen = new Set();
-    touched = new TouchedMarks();
-    const seenLoad = api
-      .watchedFor(metaId)
-      .then((w) => {
-        if (stale) return;
-        touched.landed(w);
-        seen = landSeen(w, seen, touched.ids);
-      })
-      .catch(() => {});
     // Trailers in the app's language (and English ones for titles whose add-on sends none),
     // from TMDB: only while the person lets Tutio ask TMDB (Settings › titles in your language).
     metaLoad.then(() => {
@@ -210,7 +219,8 @@
         .catch(() => {});
     });
     // A series opens on the season where the person is, once both answers are in.
-    Promise.all([metaLoad, seenLoad]).then(([free]) => {
+    metaLoad.then(async (free) => {
+      await seenLoad;
       if (stale || !free || !isSeries || !seen.size) return;
       const at = untrack(() => nextEpisode);
       if (!at) return;

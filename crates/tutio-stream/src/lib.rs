@@ -873,6 +873,63 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// What the player's line about a torrent is made of, and its rule about sources with no peer:
+    /// nothing until the torrent is live, then a count and a speed as text.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stats_are_a_peer_count_and_a_speed_once_the_torrent_is_live() {
+        let root = scratch_dir("stats");
+        let cache = root.join("torrents");
+        std::fs::create_dir_all(&cache).unwrap();
+        // No DHT, no local discovery and no tracker: nothing leaves this machine.
+        let session = Session::new_with_opts(
+            cache.clone(),
+            SessionOptions {
+                dht: None,
+                disable_local_service_discovery: true,
+                default_storage_factory: Some(SafeStorageFactory.boxed()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let engine = StreamEngine {
+            state: ServerState {
+                session: session.clone(),
+                token: "t".into(),
+                live: Default::default(),
+            },
+            addr: ([127, 0, 0, 1], 0).into(),
+            cache_dir: cache,
+            server: tokio::spawn(async {}),
+            holders: Default::default(),
+            next_folder: AtomicU64::new(0),
+        };
+        assert_eq!(engine.stats("not a hash"), None);
+        assert_eq!(engine.stats(&"ab".repeat(20)), None, "not added");
+
+        let handle = session
+            .add_torrent(
+                AddTorrent::from_bytes(torrent_with(&[vec!["movie.mkv".into()]])),
+                Some(add_options("folder".into())),
+            )
+            .await
+            .unwrap()
+            .into_handle()
+            .unwrap();
+        let hash = handle.info_hash().as_string();
+        handle.wait_until_initialized().await.unwrap();
+        assert_eq!(engine.stats(&hash), None, "added, not started");
+
+        session.unpause(&handle).await.unwrap();
+        let live = LiveStats {
+            peers: 0,
+            speed: "0.00 MiB/s".into(),
+        };
+        assert_eq!(engine.stats(&hash), Some(live), "started, nobody there");
+        engine.shutdown().await;
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// A saved DHT port that can't be bound (taken, or reserved by Windows) used to stop the
     /// engine from starting, on every launch.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

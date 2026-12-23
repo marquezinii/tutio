@@ -329,6 +329,26 @@ const MIGRATIONS: &[&str] = &[
     UPDATE settings SET value = '1970-01-02T00:00:00+00:00'
     WHERE key LIKE 'sync.cursor.%.profiles' OR key LIKE 'sync.cursor.%.settings';
 "#,
+    // v21: dates saved before they were kept in range as they arrive (`sync/wire.rs` `date`).
+    // One at the end of what fits an integer leaves no room for the next change, dated one second
+    // after it: that one came out as a decimal, and the row couldn't be read again. The range is
+    // the one dates from the account are kept in, not a backup's year 9999 nor today: the server
+    // settles changes by the dates it holds, and would refuse whatever is made here after a date
+    // shortened below its own. Nothing is sent again for it.
+    r#"
+    UPDATE profiles   SET created_at = CAST(MIN(MAX(created_at, 0), 4611686018427387903) AS INTEGER) WHERE created_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE profiles   SET updated_at = CAST(MIN(MAX(updated_at, 0), 4611686018427387903) AS INTEGER) WHERE updated_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE library    SET added_at   = CAST(MIN(MAX(added_at, 0), 4611686018427387903) AS INTEGER) WHERE added_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE library    SET updated_at = CAST(MIN(MAX(updated_at, 0), 4611686018427387903) AS INTEGER) WHERE updated_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE progress   SET updated_at = CAST(MIN(MAX(updated_at, 0), 4611686018427387903) AS INTEGER) WHERE updated_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE watched    SET marked_at  = CAST(MIN(MAX(marked_at, 0), 4611686018427387903) AS INTEGER) WHERE marked_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE lists      SET updated_at = CAST(MIN(MAX(updated_at, 0), 4611686018427387903) AS INTEGER) WHERE updated_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE list_items SET added_at   = CAST(MIN(MAX(added_at, 0), 4611686018427387903) AS INTEGER) WHERE added_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE list_items SET updated_at = CAST(MIN(MAX(updated_at, 0), 4611686018427387903) AS INTEGER) WHERE updated_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE tombstones SET deleted_at = CAST(MIN(MAX(deleted_at, 0), 4611686018427387903) AS INTEGER) WHERE deleted_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE addons     SET updated_at = CAST(MIN(MAX(updated_at, 0), 4611686018427387903) AS INTEGER) WHERE updated_at NOT BETWEEN 0 AND 4611686018427387903;
+    UPDATE settings   SET updated_at = CAST(MIN(MAX(updated_at, 0), 4611686018427387903) AS INTEGER) WHERE updated_at NOT BETWEEN 0 AND 4611686018427387903;
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).
@@ -779,6 +799,86 @@ mod tests {
             .unwrap();
         assert_eq!((added, updated), (LATEST, LATEST));
         assert_eq!(s.library(P).unwrap().len(), 1);
+    }
+
+    /// Every table whose rows sync, with its dates.
+    const DATES: [(&str, &str); 12] = [
+        ("profiles", "created_at"),
+        ("profiles", "updated_at"),
+        ("library", "added_at"),
+        ("library", "updated_at"),
+        ("progress", "updated_at"),
+        ("watched", "marked_at"),
+        ("lists", "updated_at"),
+        ("list_items", "added_at"),
+        ("list_items", "updated_at"),
+        ("tombstones", "deleted_at"),
+        ("addons", "updated_at"),
+        ("settings", "updated_at"),
+    ];
+
+    /// Up to v20 a date was saved as it came. The ones out of range are brought inside the
+    /// range new ones arrive in, and the rows go on being read and changed; the others stay.
+    #[test]
+    fn dates_saved_out_of_range_are_brought_inside_it() {
+        // (as saved, as it is after the update)
+        for (saved, kept) in [
+            ("9223372036854775807", i64::MAX / 2),
+            ("9.3e18", i64::MAX / 2),
+            ("-5", 0),
+            ("1766000000", 1_766_000_000),
+            // Milliseconds sent as seconds: the server holds that date too.
+            ("1766000000000", 1_766_000_000_000),
+        ] {
+            let conn = Connection::open_in_memory().unwrap();
+            at_version(&conn, 20);
+            conn.execute_batch(
+                "INSERT INTO library (profile_id, meta_id, meta_type, name, added_at, updated_at, dirty)
+                 VALUES (1, 'tt1', 'movie', 'One', 1, 1, 0);
+                 INSERT INTO progress (profile_id, video_id, meta_id, meta_type, name,
+                                       position_secs, duration_secs, updated_at, dirty)
+                 VALUES (1, 'tt1', 'tt1', 'movie', 'One', 60, 6000, 1, 0);
+                 INSERT INTO watched (profile_id, item_id, meta_id, meta_type, name, marked_at, dirty)
+                 VALUES (1, 'tt2', 'tt2', 'movie', 'Two', 1, 0);
+                 INSERT INTO lists (profile_id, uid, name, updated_at, dirty)
+                 VALUES (1, 'l', 'List', 1, 0);
+                 INSERT INTO list_items (profile_id, list_uid, meta_id, meta_type, name,
+                                         added_at, updated_at, dirty)
+                 VALUES (1, 'l', 'tt1', 'movie', 'One', 1, 1, 0);
+                 INSERT INTO tombstones (profile_id, kind, item_key, deleted_at, dirty)
+                 VALUES (1, 'library', 'tt3', 1, 0);
+                 INSERT INTO addons (transport_url, position, manifest, updated_at, dirty)
+                 VALUES ('https://a/manifest.json', 0, '{\"id\":\"a\",\"name\":\"A\"}', 1, 0);
+                 INSERT INTO settings (key, value, updated_at) VALUES ('account.owner', 'x', 1);
+                 UPDATE profiles SET dirty = 0;",
+            )
+            .unwrap();
+            for (table, column) in DATES {
+                conn.execute(&format!("UPDATE {table} SET {column} = {saved}"), [])
+                    .unwrap();
+            }
+            let s = Store::init(conn, None).unwrap();
+            for (table, column) in DATES {
+                let at: i64 = s
+                    .conn
+                    .query_row(&format!("SELECT {column} FROM {table}"), [], |r| r.get(0))
+                    .unwrap_or_else(|e| panic!("{table}.{column} = {saved}: {e}"));
+                assert_eq!(at, kept, "{table}.{column} = {saved}");
+            }
+            assert!(!s.has_unsent().unwrap(), "{saved}: nothing to send for it");
+
+            // The next change to each still fits, and is newer than what it replaces.
+            let mut p = s.progress(P, "tt1").unwrap().unwrap();
+            p.updated_at = 0;
+            s.save_progress(P, &p).unwrap();
+            assert!(s.progress(P, "tt1").unwrap().unwrap().updated_at > kept);
+            s.add_to_library(P, "tt3", "movie", "Three", None).unwrap();
+            s.remove_from_library(P, "tt3").unwrap();
+            s.remove_from_library(P, "tt1").unwrap();
+            let out = s.outbox().unwrap();
+            assert!(out.library.iter().all(|r| r.deleted && r.updated_at > kept));
+            assert_eq!(out.library.len(), 2, "{saved}");
+        }
     }
 
     const LATEST: i64 = 253_402_300_799;

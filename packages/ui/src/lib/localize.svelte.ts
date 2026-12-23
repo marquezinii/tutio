@@ -31,6 +31,8 @@ let available = $state(false);
 const retryAt = new Map<string, number>();
 const queue = new Map<string, { lang: string; item: LocalizeItem }>();
 const pending = new Set<string>();
+/** The titles asked for, the latest last: past MAX_TITLES the ones nobody asked for longest go. */
+const used = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** Asks the backend once whether this build can localize (it has a TMDB token). */
@@ -74,6 +76,8 @@ export function request(...titles: Titled[]) {
   for (const t of titles) {
     if (!supported(t)) continue;
     const key = keyOf(t, lang);
+    used.delete(key);
+    used.add(key);
     if (queue.has(key) || pending.has(key)) continue;
     const due = retryAt.get(key);
     if (untrack(() => known.has(key)) && (due === undefined || due > Date.now())) continue;
@@ -116,10 +120,11 @@ async function flush() {
     }
   } finally {
     for (const [key] of batch) pending.delete(key);
-    for (const oldest of known.keys()) {
+    for (const oldest of used) {
       if (known.size <= MAX_TITLES) break;
-      known.delete(oldest);
+      if (!known.delete(oldest)) continue;
       retryAt.delete(oldest);
+      used.delete(oldest);
     }
   }
 }

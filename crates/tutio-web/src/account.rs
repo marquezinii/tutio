@@ -299,8 +299,13 @@ impl Web {
             let failed = !matches!(sent, Ok(Ok(_)));
             // A sync that went through can leave rows here only, and a browser has no folder for
             // the safety copy the apps make: the person is asked, and can export a backup first.
-            let unsent = failed || self.store.lock().unwrap().has_unsent().map_err(err)?;
-            if unsent && !keep && force != Some(true) {
+            let asks = self
+                .store
+                .lock()
+                .unwrap()
+                .signing_out_asks(failed, keep, force == Some(true))
+                .map_err(err)?;
+            if asks {
                 return Err("sync_unsent".into());
             }
             refused = failed && self.status.lock().unwrap().needs_sign_in;

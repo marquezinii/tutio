@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { inTab, onDevice } from "./pageStorage";
+import { forgetViewerStorage, inTab, onDevice } from "./pageStorage";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -46,4 +46,23 @@ it("a_full_browser_keeps_the_newest_value_for_the_page", () => {
   full = false;
   onDevice.set("k", "newer");
   expect([onDevice.get("k"), kept.get("k")]).toEqual(["newer", "newer"]);
+});
+
+it("signing_out_forgets_the_viewers_choices_kept_or_not", () => {
+  const kept = new Map([["tutio.recentSearches.a", "[]"], ["tutio.discover", "{}"], ["tutio.librarySort", "name"], ["other.app", "1"]]);
+  vi.stubGlobal("localStorage", {
+    get length() {
+      return kept.size;
+    },
+    key: (i: number) => [...kept.keys()][i] ?? null,
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: () => {
+      throw new Error("QuotaExceededError");
+    },
+    removeItem: (k: string) => kept.delete(k),
+  });
+  expect(onDevice.set("tutio.discover.b", "{}")).toBe(false);
+  forgetViewerStorage();
+  expect([...kept.keys()]).toEqual(["tutio.librarySort", "other.app"]);
+  expect(onDevice.get("tutio.discover.b")).toBeNull();
 });

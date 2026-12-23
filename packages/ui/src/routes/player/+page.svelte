@@ -9,7 +9,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { errorText, errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
-  import { viewer } from "#lib/session.svelte.ts";
+  import { activeProfile, viewer } from "#lib/session.svelte.ts";
   import { trackLabel } from "#lib/langs.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -49,6 +49,9 @@
   }
 
   const owner = viewer();
+  // Whose place it is, whoever is using Tutio by the time it is saved: a profile changed during
+  // the film (a sync, another tab) takes this page away, and its last save comes after that.
+  const ownerUid = activeProfile()?.uid || null;
   const request = takePlayback();
   // mpv can go past the file's own level; a <video> can't.
   const MAX_VOLUME = maxVolume(inWeb);
@@ -345,10 +348,10 @@
       if (mine !== attempt || exiting || String(e).includes("cancelled")) return;
       const why = String(e);
       if (why.includes("player_unavailable") || why.includes("engine_unavailable")) {
-        cannotStart(errorText(e), why.includes("engine_unavailable"));
+        cannotStart(errorTextOr(e, "err.unexpected"), why.includes("engine_unavailable"));
         return;
       }
-      failed(t("player.failed", { error: errorText(e) }));
+      failed(t("player.failed", { error: errorTextOr(e, "err.unexpected") }));
     }
   }
 
@@ -503,7 +506,7 @@
   // doing (the backend tells them once per change). Nothing plays before the first picture:
   // a source still connecting is no "watching now".
   function saveProgress(force = false, doing: Playback = gotPicture && !paused ? "playing" : "paused"): Promise<void> {
-    if (owner !== viewer() || !request || duration <= 0 || time <= 0) return Promise.resolve();
+    if (!request || duration <= 0 || time <= 0) return Promise.resolve();
     // A "downloading…" clip's few seconds are no place in the title.
     if (isPlaceholder(duration)) return Promise.resolve();
     // Live channels have no place to come back to (their "duration" is the live window).
@@ -516,7 +519,7 @@
     // Only a link that actually played is worth resuming with.
     const stream = gotPicture && current ? current.stream : null;
     return api
-      .saveProgress(progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream }), doing)
+      .saveProgress(progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream }), doing, ownerUid)
       .catch(() => {});
   }
 
@@ -721,10 +724,10 @@
       // again as the title's latest, or the one that just finished would drop the series. Already
       // finished: it doesn't come back.
       const finished = started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
-      if (!finished) await api.saveProgress(started).catch(() => {});
+      if (!finished) await api.saveProgress(started, null, ownerUid).catch(() => {});
       return;
     }
-    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null })).catch(() => {});
+    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }), null, ownerUid).catch(() => {});
   }
 
   /** The title finished: offer the next episode, or leave. */
@@ -865,8 +868,13 @@
   function setSound(mode: SoundMode) {
     const was = sound;
     if (mode === was) return;
-    const choose = (m: SoundMode) => savePlayerPrefs(soundPatch(m)).catch(() => {});
-    choose(mode);
+    const choose = (m: SoundMode) => savePlayerPrefs(soundPatch(m)).catch(() => false);
+    choose(mode).then((saved) => {
+      // It didn't save: the panel shows the mode from before, and the film goes back to it.
+      if (saved || sound === mode) return;
+      api.playerSet("sound-mode", sound).catch(() => {});
+      flash("info", t("settings.notSaved"), 2500);
+    });
     sendToPlayer(api.playerSet("sound-mode", mode), playerFailed, false, () => {
       if (sound === mode) choose(was);
     });
@@ -1200,7 +1208,8 @@
 
   $effect(() => {
     if (!request) {
-      goto("/");
+      // In this page's place: Back would come here again and be sent away again.
+      goto("/", { replace: true });
       return;
     }
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));

@@ -22,7 +22,9 @@ pub enum Error {
     Db(#[from] rusqlite::Error),
     #[error("{0}")]
     Invalid(String),
-    #[error("serialization error: {0}")]
+    /// Something of Tutio's own that couldn't be written as JSON to be kept. An answer from
+    /// outside that can't be read is [`Self::Parse`], which says whose it was.
+    #[error("storage_failed: {0}")]
     Json(#[from] serde_json::Error),
 }
 
@@ -91,14 +93,15 @@ mod tests {
     #[test]
     fn errors_a_person_may_see_start_with_their_code() {
         let url = "https://my_host.example/my_key/manifest.json";
-        let parse = serde_json::from_str::<u8>("x").unwrap_err();
+        let parse = || serde_json::from_str::<u8>("x").unwrap_err();
         let request = reqwest::Client::new().get("nowhere").build().unwrap_err();
         for (error, code) in [
             (Error::InvalidUrl("my_host".into()), "invalid_addon_url: "),
             (Error::http(url, request), "request_failed: "),
             (rusqlite::Error::InvalidQuery.into(), "storage_failed: "),
             (Error::Status(url.into(), 500), "bad_answer: HTTP 500 from "),
-            (Error::Parse(url.into(), parse), "bad_answer: "),
+            (Error::Parse(url.into(), parse()), "bad_answer: "),
+            (parse().into(), "storage_failed: "),
             (Error::TooLarge(url.into()), "bad_answer: "),
         ] {
             assert!(error.to_string().starts_with(code), "{error}");

@@ -210,6 +210,52 @@ async fn the_library_and_history_belong_to_the_active_profile() {
         .unwrap();
 }
 
+/// The player says whose video it is: its last save, after somebody else took the screen, is
+/// still for who was watching; and for nobody once that profile is gone.
+#[tokio::test]
+async fn the_players_place_is_kept_for_who_opened_the_video() {
+    let (web, _) = web();
+    let ana = call(
+        &web,
+        "profile_create",
+        json!({"name": "Ana", "color": "#fff", "avatar": null}),
+    )
+    .await
+    .unwrap();
+    let save = |video: &str, profile: Value| {
+        let progress = json!({
+            "videoId": video, "metaId": video, "metaType": "movie", "name": video,
+            "poster": null, "positionSecs": 600.0, "durationSecs": 6000.0, "updatedAt": 0
+        });
+        let args = json!({"progress": progress, "profile": profile});
+        call(&web, "progress_save", args)
+    };
+    let kept = |profile: i64| -> Vec<String> {
+        let st = web.store.lock().unwrap();
+        let mut ids: Vec<String> = st
+            .continue_watching(profile, 10)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.video_id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    let (me, hers) = (web.profile(), ana["id"].as_i64().unwrap());
+    save("tt1", ana["uid"].clone()).await.unwrap();
+    save("tt2", Value::Null).await.unwrap();
+    assert_eq!(
+        (kept(me), kept(hers)),
+        (vec!["tt2".into()], vec!["tt1".into()])
+    );
+
+    call(&web, "profile_delete", json!({"id": hers}))
+        .await
+        .unwrap();
+    assert_eq!(save("tt3", ana["uid"].clone()).await, Ok(Value::Null));
+    assert_eq!(kept(me), ["tt2"]);
+}
+
 /// A kids profile neither imports nor restores (R-PROF-10), and the page never reads the
 /// session as a setting.
 #[tokio::test]
@@ -550,6 +596,28 @@ async fn a_backup_that_waited_for_a_sign_out_is_not_restored() {
     };
     let (restored, ()) = tokio::join!(web.backup_import(&file), leave);
     assert_eq!(restored.err(), Some("signed_out_meanwhile".into()));
+}
+
+/// A kids profile that came into use while the backup waited for a sync restores nothing.
+#[tokio::test]
+async fn a_backup_that_waited_is_not_restored_into_a_kids_profile() {
+    let (web, _) = web();
+    let backup = call(&web, "backup_export", json!({})).await.unwrap();
+    let file = backup["json"].as_str().unwrap().to_owned();
+    let kid = {
+        let st = web.store.lock().unwrap();
+        let kid = st.create_profile("Kid", "#fff", None).unwrap().id;
+        st.set_account_kids(kid, true).unwrap();
+        kid
+    };
+    let busy = web.sync_lock.lock().await;
+    let switch = async {
+        tokio::task::yield_now().await;
+        *web.profile.lock().unwrap() = kid;
+        drop(busy);
+    };
+    let (restored, ()) = tokio::join!(web.backup_import(&file), switch);
+    assert_eq!(restored.err(), Some("kids_profile".into()));
 }
 
 /// The account was deleted on its web page, which says to sign out on each device to go on

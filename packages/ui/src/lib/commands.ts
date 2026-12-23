@@ -208,7 +208,7 @@ export type Commands = {
   kids_status: Cmd<None, KidsStatus>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
-  progress_save: Cmd<{ progress: Progress; playback?: Playback | null }, void>;
+  progress_save: Cmd<{ progress: Progress; playback?: Playback | null; profile?: string | null }, void>;
   progress_remove: Cmd<{ metaId: string }, void>;
   library_list: Cmd<None, LibraryItem[]>;
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;

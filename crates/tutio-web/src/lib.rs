@@ -269,7 +269,7 @@ impl Web {
                 ok(self.addon_set_enabled(&arg::<String>(a, "transportUrl")?, arg(a, "enabled")?)?)
             }
             "addons_reorder" => ok(self.addons_reorder(&arg::<Vec<String>>(a, "transportUrls")?)?),
-            "addons_editable" => ok(self.addons_editable()),
+            "addons_editable" => ok(self.addons_editable()?),
             // Browsing.
             "board" => ok(tutio_core::aggregate::board_catalogs(
                 &self.enabled_addons(),
@@ -367,7 +367,10 @@ impl Web {
             // Library, history and lists.
             "continue_watching" => ok(self.continue_watching().await?),
             "progress_get" => ok(self.progress_get(&arg::<String>(a, "videoId")?)?),
-            "progress_save" => ok(self.progress_save(arg(a, "progress")?)?),
+            "progress_save" => {
+                let profile: Option<String> = arg(a, "profile")?;
+                ok(self.progress_save(arg(a, "progress")?, profile.as_deref())?)
+            }
             "progress_remove" => ok(self.progress_remove(&arg::<String>(a, "metaId")?)?),
             "library_list" => ok(self.library_list().await?),
             "library_add" => ok(self.library_add(a)?),
@@ -453,24 +456,16 @@ impl Web {
     /// a kids profile (`Store::may_manage_device`, R-PROF-10).
     pub(crate) fn check_manage_device(&self) -> Result<(), String> {
         let active = self.profile();
-        let may = self.store.lock().unwrap().may_manage_device(active);
-        if may.unwrap_or(true) {
-            Ok(())
-        } else {
-            Err("kids_profile".into())
-        }
+        let st = self.store.lock().unwrap();
+        st.check_manage_device(active).map_err(err)
     }
 
     /// With the family lock on, only the main profile changes add-ons
     /// (`Store::may_change_addons`).
     pub(crate) fn check_family_lock(&self) -> Result<(), String> {
         let active = self.profile();
-        let may = self.store.lock().unwrap().may_change_addons(active);
-        if may.unwrap_or(true) {
-            Ok(())
-        } else {
-            Err("addons_locked".into())
-        }
+        let st = self.store.lock().unwrap();
+        st.check_family_lock(active).map_err(err)
     }
 
     /// Keeps the entries of `list` a kids profile may see (all of them for anyone else).

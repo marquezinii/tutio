@@ -475,8 +475,9 @@ const handlers: Handlers = {
   },
   continue_watching: () => [...progress.values()],
   progress_get: ({ videoId }) => progress.get(videoId) ?? null,
-  progress_save: ({ progress: p }) => {
-    progress.set(p.videoId, p);
+  progress_save: ({ progress: p, profile }) => {
+    const owner = profile ? profiles.find((x) => x.uid === profile)?.id : active;
+    if (owner !== undefined) ownOf(owner).progress.set(p.videoId, p);
   },
   progress_remove: ({ metaId }) => {
     for (const [k, v] of progress) if (v.metaId === metaId) progress.delete(k);

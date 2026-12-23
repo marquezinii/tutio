@@ -315,7 +315,7 @@ struct Interval {
 
 /// AniSkip's v2 `skip-times` answer: its times (none when `found` is false). Times are in
 /// seconds (not stated by the API's documentation; its answers line up with episode lengths).
-pub fn parse_aniskip(body: &[u8]) -> Result<Vec<AniSkipTime>> {
+pub fn parse_aniskip(body: &[u8]) -> serde_json::Result<Vec<AniSkipTime>> {
     let r: SkipTimesResponse = serde_json::from_slice(body)?;
     if !r.found {
         return Ok(Vec::new());
@@ -488,7 +488,7 @@ impl SkipTimes {
         );
         let (status, body) = self.get(&url).await?;
         match status {
-            200 => parse_kitsu_mappings(&body),
+            200 => parse_kitsu_mappings(&body).map_err(|e| Error::Parse(url, e)),
             404 => Ok(None),
             s => Err(Error::Status(url, s)),
         }
@@ -504,7 +504,7 @@ impl SkipTimes {
         );
         let (status, body) = self.get(&url).await?;
         match status {
-            200 => parse_aniskip(&body),
+            200 => parse_aniskip(&body).map_err(|e| Error::Parse(url, e)),
             // Its "not found" answer: `{"found":false,…,"statusCode":404}`.
             404 => Ok(Vec::new()),
             s => Err(Error::Status(url, s)),
@@ -628,7 +628,7 @@ struct MappingAttributes {
 }
 
 /// The MyAnimeList id in Kitsu's mappings of an anime (JSON:API), if any.
-pub fn parse_kitsu_mappings(body: &[u8]) -> Result<Option<u64>> {
+pub fn parse_kitsu_mappings(body: &[u8]) -> serde_json::Result<Option<u64>> {
     let m: Mappings = serde_json::from_slice(body)?;
     Ok(m.data
         .into_iter()

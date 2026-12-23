@@ -75,17 +75,21 @@ describe("player preferences", () => {
     expect(savePlayerPrefsApi).toHaveBeenCalledWith({ ...m.PLAYER_DEFAULTS, volume: 70 });
   });
 
-  it("a_change_that_was_not_saved_goes_back_to_what_is", async () => {
+  it("a_change_that_was_not_saved_goes_back_unless_the_next_save_took_it_along", async () => {
     playerPrefsApi.mockResolvedValue({ volume: 40 });
     const m = await load();
     expect(await m.savePlayerPrefs({ seekStep: 5 })).toBe(true);
     savePlayerPrefsApi.mockRejectedValueOnce("storage_failed: disk full");
-    const lost = m.savePlayerPrefs({ volume: 90, seekStep: 30 });
-    // Moved again while the first save was failing: that one stays.
-    const kept = m.savePlayerPrefs({ volume: 60 });
-    await expect(lost).rejects.toBe("storage_failed: disk full");
-    expect(await kept).toBe(true);
-    expect(m.playerPrefs.volume).toBe(60);
+    await expect(m.savePlayerPrefs({ volume: 90 })).rejects.toBe("storage_failed: disk full");
+    expect(m.playerPrefs).toEqual({ ...m.PLAYER_DEFAULTS, volume: 40, seekStep: 5 });
+    // Two at once: the second is saved with the first one in it, so neither was lost.
+    savePlayerPrefsApi.mockRejectedValueOnce("storage_failed: disk full");
+    const first = m.savePlayerPrefs({ volume: 90, seekStep: 30 });
+    const second = m.savePlayerPrefs({ volume: 60 });
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    const now = { ...m.PLAYER_DEFAULTS, volume: 60, seekStep: 30 };
+    expect(savePlayerPrefsApi).toHaveBeenLastCalledWith(now);
+    expect(m.playerPrefs).toEqual(now);
   });
 });
 

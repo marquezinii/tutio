@@ -456,6 +456,27 @@ mod tests {
         assert!(!a.supports(Resource::Stream, "series", "tt1"));
     }
 
+    /// Types or prefixes that can't be read are no restriction: taken as an empty list, the
+    /// add-on stayed installed and was never asked anything. A list sent empty still means none.
+    #[test]
+    fn unreadable_types_and_prefixes_do_not_silence_an_addon() {
+        for odd in ["{}", "[{}]", "[null]", "true", "\"\"", "null"] {
+            let a = addon(&format!(
+                r#"{{"id":"a","name":"A","types":["movie"],"idPrefixes":{odd},
+                    "resources":["meta",{{"name":"stream","types":{odd},"idPrefixes":{odd}}}]}}"#
+            ));
+            assert!(a.supports(Resource::Meta, "movie", "tt1"), "{odd}");
+            assert!(a.supports(Resource::Stream, "movie", "tt1"), "{odd}");
+            assert!(!a.supports(Resource::Stream, "series", "tt1"), "{odd}");
+        }
+        let none = addon(
+            r#"{"id":"a","name":"A","types":["movie"],"idPrefixes":[],
+                "resources":["meta",{"name":"stream","types":[]}]}"#,
+        );
+        assert!(!none.supports(Resource::Meta, "movie", "tt1"));
+        assert!(!none.supports(Resource::Stream, "movie", "tt1"));
+    }
+
     #[test]
     fn a_broken_character_does_not_cost_the_whole_answer() {
         let titles = |body: &[u8]| -> serde_json::Result<Vec<String>> { parse(body) };

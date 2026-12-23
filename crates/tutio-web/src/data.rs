@@ -128,23 +128,24 @@ impl Web {
         self.reload_addons()
     }
 
-    pub(crate) fn addons_editable(&self) -> AddonsAccess {
+    pub(crate) fn addons_editable(&self) -> Result<AddonsAccess, String> {
         let active = self.profile();
         let st = self.store.lock().unwrap();
-        let main_id = st.main_profile_id().ok().flatten();
+        let main_id = st.main_profile_id().map_err(err)?;
         let main_name = st
             .profiles()
-            .ok()
-            .and_then(|ps| ps.into_iter().find(|p| Some(p.id) == main_id))
+            .map_err(err)?
+            .into_iter()
+            .find(|p| Some(p.id) == main_id)
             .map(|p| p.name)
             .unwrap_or_default();
-        AddonsAccess {
-            editable: st.may_change_addons(active).unwrap_or(true),
-            locked: st.family_locked().unwrap_or(false),
-            is_main: st.is_main_profile(active).unwrap_or(true),
+        Ok(AddonsAccess {
+            editable: st.may_change_addons(active).map_err(err)?,
+            locked: st.family_locked().map_err(err)?,
+            is_main: st.is_main_profile(active).map_err(err)?,
             main_name,
             main_id,
-        }
+        })
     }
 
     /// Installs the default add-ons still pending, in the background (R-ADD-1): each is
@@ -274,17 +275,24 @@ impl Web {
     }
 
     /// The position, dated here: a date from the page would lose to the copy it came from, or
-    /// win over newer ones from other devices.
-    pub(crate) fn progress_save(&self, progress: Progress) -> Result<(), String> {
+    /// win over newer ones from other devices. `profile` is the uid of the profile the video was
+    /// opened in: the position is that profile's even when another one is in use by now, and
+    /// nobody's when it is gone (`Store::viewer`).
+    pub(crate) fn progress_save(
+        &self,
+        progress: Progress,
+        profile: Option<&str>,
+    ) -> Result<(), String> {
         let progress = Progress {
             updated_at: 0,
             ..progress
         };
-        self.store
-            .lock()
-            .unwrap()
-            .save_progress(self.profile(), &progress)
-            .map_err(err)
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        match st.viewer(profile, active).map_err(err)? {
+            Some(p) => st.save_progress(p, &progress).map_err(err),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn progress_remove(&self, meta_id: &str) -> Result<(), String> {
@@ -518,6 +526,8 @@ impl Web {
         if era != self.era.get() {
             return Err(SIGNED_OUT_MEANWHILE.into());
         }
+        // Another profile may be in use since it started to wait.
+        self.check_manage_device()?;
         let report = import::restore_backup(&self.client, &self.store, self.profile(), json)
             .await
             .map_err(err)?;

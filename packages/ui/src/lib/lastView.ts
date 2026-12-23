@@ -1,6 +1,6 @@
 import { untrack } from "svelte";
 import { navigating } from "$app/state";
-import { cacheRevision } from "./cache";
+import { viewRevision } from "./cache";
 import { viewer } from "./session.svelte";
 
 /**
@@ -13,12 +13,12 @@ export function lastView<T>() {
   return function open() {
     // Capture the owner on entry. A switch can start navigation before the old page unmounts.
     const who = untrack(viewer);
-    const revision = cacheRevision();
+    const revision = viewRevision();
     const returning = untrack(() => navigating.type === "popstate");
     return {
       back: returning && kept?.who === who && kept.revision === revision ? kept.view : null,
       keep(view: T) {
-        if (who === viewer() && revision === cacheRevision()) kept = { who, revision, view };
+        if (who === viewer() && revision === viewRevision()) kept = { who, revision, view };
       },
     };
   };

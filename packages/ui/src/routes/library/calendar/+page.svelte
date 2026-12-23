@@ -13,22 +13,23 @@
   // None of the followed series could be loaded: as good as no answer.
   const nothing = $derived(failed || (!!calendar && calendar.followed > 0 && calendar.missing >= calendar.followed));
 
-  function load(retry = false) {
+  /** `quiet`: what is on screen stays until the answer comes, and stays when none does. */
+  function load(retry = false, quiet = false) {
     const mine = ++turn;
     failed = false;
-    calendar = null;
+    if (!quiet) calendar = null;
     // Home may still be asking for the same: this shares its answer.
     refreshNewEpisodes(retry)
       .then((c) => {
         if (mine === turn) calendar = c;
       })
       .catch(() => {
-        if (mine === turn) failed = true;
+        if (mine === turn && calendar === null) failed = true;
       });
   }
   $effect(() => {
     load();
-    const off = listen("sync-changed", () => load());
+    const off = listen("sync-changed", () => load(false, true));
     return () => void off.then((stop) => stop());
   });
 

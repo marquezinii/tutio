@@ -82,6 +82,8 @@ pub async fn import_stremio(
         _ => return Err("stremio_credentials".into()),
     };
     let profile = import::read_stremio(&http, &key).await.map_err(err)?;
+    // Stremio took its time to answer: a kids profile may be the one in use by now.
+    state.check_manage_device()?;
     let report = apply_import(&state, vec![profile], false)
         .await
         .map_err(err)?;

@@ -243,13 +243,16 @@ describe("viewer identity", () => {
     finish();
     await first;
     expect(session.active).toBe(2);
-    profiles.mockImplementationOnce(delay);
+    const renamed = [profile(1, null), { ...profile(2, null), name: "Renamed" }];
+    profiles.mockImplementationOnce(delay).mockResolvedValueOnce({ profiles: renamed, active: 2 });
     const beforeSwitch = loadProfiles();
     switchProfileApi.mockResolvedValue(undefined);
     await switchProfile(2);
     finish();
     await beforeSwitch;
     expect(session.active).toBe(2);
+    // What it was asked for still comes: the list is read again after the switch.
+    expect(activeProfile()?.name).toBe("Renamed");
     expect(gateNeeded()).toBe(false);
   });
 

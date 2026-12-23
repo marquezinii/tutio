@@ -256,25 +256,17 @@ impl AppState {
     /// Importing, restoring a backup, signing out and pointing sync elsewhere are not for a
     /// kids profile (`Store::may_manage_device`, R-PROF-10).
     pub fn check_manage_device(&self) -> Result<(), String> {
-        let active = *self.profile.lock().unwrap();
-        let may = self.store.lock().unwrap().may_manage_device(active);
-        if may.unwrap_or(true) {
-            Ok(())
-        } else {
-            Err("kids_profile".into())
-        }
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        st.check_manage_device(active).map_err(|e| e.to_string())
     }
 
     /// Add-ons are shared by every profile. With the family lock on, the other profiles use
     /// them as they are (grandparents can't break the setup by accident): `Store::may_change_addons`.
     pub fn check_family_lock(&self) -> Result<(), String> {
-        let active = *self.profile.lock().unwrap();
-        let may = self.store.lock().unwrap().may_change_addons(active);
-        if may.unwrap_or(true) {
-            Ok(())
-        } else {
-            Err("addons_locked".into())
-        }
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        st.check_family_lock(active).map_err(|e| e.to_string())
     }
 
     /// Whether the profile in use is a kids profile, and why nothing shows when it is.

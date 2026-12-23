@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { cacheClear } from "./cache";
+import { cacheClear, cacheExpire } from "./cache";
 import { lastView } from "./lastView";
 
 let who = "first";
@@ -21,6 +21,11 @@ it("back restores only the viewer and cache that opened the page", () => {
   const second = open();
   second.keep("new titles");
   expect(open().back).toBe("new titles");
+  // A sync asks everything again, and leaves the page gone back to as it was.
+  cacheExpire();
+  expect(open().back).toBe("new titles");
+  second.keep("titles after the sync");
+  expect(open().back).toBe("titles after the sync");
   cacheClear();
   second.keep("stale titles");
   expect(open().back).toBeNull();

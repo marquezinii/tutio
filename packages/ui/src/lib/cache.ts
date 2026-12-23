@@ -2,9 +2,12 @@
 // many catalogs keeps the newest entries only.
 const MAX = 200;
 let revision = 0;
+let views = 0;
 
-/** Snapshots held by pages expire along with the data they were built from. */
+/** Moves on when what the backend answered before is old. */
 export const cacheRevision = () => revision;
+/** Moves on when what the pages kept of their last visit is old too. */
+export const viewRevision = () => views;
 const entries = new Map<string, { until: number; value: Promise<unknown> }>();
 
 export function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
@@ -26,7 +29,14 @@ export function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): P
   return value;
 }
 
+/** Another viewer, or other add-ons: neither the answers nor what the pages kept are good. */
 export function cacheClear() {
+  cacheExpire();
+  ++views;
+}
+
+/** A sync brought something: everything is asked again, but a page gone back to is as it was left. */
+export function cacheExpire() {
   ++revision;
   entries.clear();
 }
@@ -38,11 +48,11 @@ export function cacheSize() {
 /** Each caller holds on to its own copy, so a late reply can only update the discarded one. */
 export function perCache<T>(create: () => T): () => T {
   let current = create();
-  let created = revision;
+  let created = views;
   return () => {
-    if (created !== revision) {
+    if (created !== views) {
       current = create();
-      created = revision;
+      created = views;
     }
     return current;
   };

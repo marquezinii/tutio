@@ -51,6 +51,16 @@ impl Store {
             .optional()?)
     }
 
+    /// Whose place in a video is saved: the profile with `uid`, which opened it, whoever is in
+    /// use by now; without one, `active`. `None`: that profile is no longer here (deleted, or
+    /// gone with its account), so there is nobody to save it for.
+    pub fn viewer(&self, uid: Option<&str>, active: i64) -> Result<Option<i64>> {
+        match uid {
+            Some(uid) => self.id_of(uid),
+            None => Ok(Some(active)),
+        }
+    }
+
     /// The uid of the first profile in [`PROFILE_ORDER`].
     pub(crate) fn first_profile_uid(&self) -> Result<Option<String>> {
         Ok(self
@@ -172,9 +182,7 @@ impl Store {
         if keys::set_on_account_page(key) {
             return Ok(Some("account_page"));
         }
-        // As everywhere the main profile is asked about: a database that can't say counts as
-        // the main profile (the lock and the kids mark still apply).
-        if keys::is_account(key) && !self.is_main_profile(active).unwrap_or(true) {
+        if keys::is_account(key) && !self.is_main_profile(active)? {
             return Ok(Some("main_only"));
         }
         if !self.may_set_setting(active, key, value)? {
@@ -190,10 +198,27 @@ impl Store {
         Ok(!self.is_kids(active)?)
     }
 
+    /// Refuses with the code the interface translates when [`Self::may_manage_device`] says no,
+    /// and with the store's error when it can't be asked: never let through unasked.
+    pub fn check_manage_device(&self, active: i64) -> Result<()> {
+        if !self.may_manage_device(active)? {
+            return Err(Error::Invalid("kids_profile".into()));
+        }
+        Ok(())
+    }
+
     /// Whether `active` may install, remove, switch or reorder add-ons (R-ADD-4). Never a
     /// kids profile (R-PROF-10).
     pub fn may_change_addons(&self, active: i64) -> Result<bool> {
         Ok(!self.is_kids(active)? && (!self.family_locked()? || self.is_main_profile(active)?))
+    }
+
+    /// As [`Self::check_manage_device`], for [`Self::may_change_addons`].
+    pub fn check_family_lock(&self, active: i64) -> Result<()> {
+        if !self.may_change_addons(active)? {
+            return Err(Error::Invalid("addons_locked".into()));
+        }
+        Ok(())
     }
 
     /// Whether `active` may rename or restyle `target`: the main profile is edited only by
@@ -273,6 +298,49 @@ mod tests {
         // A choice naming a profile this device doesn't have falls back to the first.
         s.set_setting(keys::MAIN_PROFILE, "gone").unwrap();
         assert_eq!(s.main_profile_id().unwrap(), Some(P));
+    }
+
+    /// The player saves for whoever opened the video, even after someone else took the screen;
+    /// for a profile that is gone, for nobody.
+    #[test]
+    fn a_video_belongs_to_the_profile_that_opened_it() {
+        let s = Store::open_in_memory().unwrap();
+        let ana = s.create_profile("Ana", PROFILE_COLOR, None).unwrap();
+        assert_eq!(s.viewer(Some(&ana.uid), P).unwrap(), Some(ana.id));
+        assert_eq!(s.viewer(None, P).unwrap(), Some(P));
+        s.delete_profile(ana.id).unwrap();
+        assert_eq!(s.viewer(Some(&ana.uid), P).unwrap(), None);
+    }
+
+    /// A database that can't be read refuses with its own error, and never lets anyone through.
+    #[test]
+    fn what_cannot_be_asked_is_refused() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", PROFILE_COLOR, None).unwrap().id;
+        assert!(s.check_manage_device(kid).is_ok() && s.check_family_lock(kid).is_ok());
+        s.set_account_kids(kid, true).unwrap();
+        let refusal = |r: Result<()>| r.unwrap_err().to_string();
+        assert_eq!(refusal(s.check_manage_device(kid)), "kids_profile");
+        assert_eq!(refusal(s.check_family_lock(kid)), "addons_locked");
+
+        s.conn
+            .execute_batch("ALTER TABLE profiles RENAME COLUMN kids TO lost")
+            .unwrap();
+        for active in [P, kid] {
+            assert!(refusal(s.check_manage_device(active)).starts_with("storage_failed: "));
+            assert!(refusal(s.check_family_lock(active)).starts_with("storage_failed: "));
+        }
+        s.conn
+            .execute_batch(
+                "ALTER TABLE profiles RENAME COLUMN lost TO kids;
+                            ALTER TABLE profiles RENAME COLUMN uid TO lost;",
+            )
+            .unwrap();
+        s.set_account_kids(kid, false).unwrap();
+        assert!(
+            s.page_setting_refusal(kid, keys::MAIN_PROFILE, "x")
+                .is_err()
+        );
     }
 
     #[test]

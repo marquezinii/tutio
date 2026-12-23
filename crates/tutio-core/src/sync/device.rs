@@ -121,6 +121,14 @@ pub enum SigningOut {
 }
 
 impl Store {
+    /// Whether signing out asks first (`sync_unsent`), because something here would leave without
+    /// the account having it: the sync tried just now `failed`, or it went through and left rows
+    /// here only ([`Self::has_unsent`]). Not when everything stays (`keep`), nor once the person
+    /// said to go on (`force`).
+    pub fn signing_out_asks(&self, failed: bool, keep: bool, force: bool) -> Result<bool> {
+        Ok(!keep && !force && (failed || self.has_unsent()?))
+    }
+
     /// R-SYNC-5, R-SYNC-6. `gone`: the server says the account was deleted
     /// (`Cloud::account_gone`); `refused`: it no longer takes this device's session, which a
     /// deleted account and a changed password look alike in; `keep`: the person asked to keep
@@ -278,6 +286,30 @@ mod tests {
         assert_eq!(out(teen, false, true, true), Err("main_only".into()));
         // The account answers: its data is there, and nothing is erased by a request to keep it.
         assert_eq!(out(main, false, false, true), Err("sync_failed".into()));
+    }
+
+    /// A sync that goes well can leave rows on this device only: they are asked about like the
+    /// ones a failed sync didn't send.
+    #[test]
+    fn signing_out_asks_about_whatever_the_account_does_not_have() {
+        let st = Store::open_in_memory().unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        let asks = |failed, keep, force| st.signing_out_asks(failed, keep, force).unwrap();
+        assert!(!asks(false, false, false), "the account has everything");
+        assert!(asks(true, false, false), "the sync failed");
+        // A title whose id is longer than the server takes.
+        st.add_to_library(
+            crate::store::SEEDED_PROFILE,
+            &"x".repeat(201),
+            "movie",
+            "Long",
+            None,
+        )
+        .unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        assert!(asks(false, false, false), "sent, but not all of it");
+        assert!(!asks(true, true, false), "everything stays");
+        assert!(!asks(true, false, true), "already asked");
     }
 
     fn url_of(url: &str) -> std::result::Result<Option<String>, &'static str> {

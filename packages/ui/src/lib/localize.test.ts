@@ -134,6 +134,19 @@ it("a language change while gathering keeps each batch in its original language"
   expect(localized(item)?.name).toBe("pt-BR");
 });
 
+it("a title asked for again outlives newer ones nobody asked about since", async () => {
+  localize.mockReset().mockImplementation(async (items: unknown[]) => items.map(() => ({ name: "x" })));
+  const title = (n: number) => ({ type: "movie", id: `tt9${n}` });
+  const flushed = (n: number) => vi.waitFor(() => expect(localized(title(n))?.name).toBe("x"));
+  request(...Array.from({ length: 2000 }, (_, i) => title(i)));
+  await flushed(1999);
+  request(title(0));
+  request(title(2000));
+  await flushed(2000);
+  expect(localized(title(0))?.name).toBe("x");
+  expect(localized(title(1))).toBeUndefined();
+});
+
 it("requests in flight are shared until the answer arrives", async () => {
   const item = { type: "movie", id: "tt501" };
   let finish!: () => void;

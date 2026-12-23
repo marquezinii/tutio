@@ -345,6 +345,36 @@ test("the calendar lists the followed series' episodes by day", async ({ page })
   await expect(page.getByRole("heading", { name: "Show 1" }).first()).toBeVisible();
 });
 
+test("another device's changes come in without the calendar going away", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await page.getByRole("link", { name: "Calendar" }).click();
+  const episode = page.getByRole("link", { name: /Show 1 S1 E5/ });
+  await expect(episode).toBeVisible();
+  const blinked = await page.evaluate(async () => {
+    let gone = false;
+    const watch = new MutationObserver(() => (gone ||= !!document.querySelector(".loading")));
+    watch.observe(document.body, { childList: true, subtree: true });
+    window.dispatchEvent(new CustomEvent("mock:sync-changed", { detail: null }));
+    await new Promise((r) => setTimeout(r, 800));
+    watch.disconnect();
+    return gone;
+  });
+  expect(blinked).toBe(false);
+  await expect(episode).toBeVisible();
+});
+
+test("Back finds the search as it was, also when a sync came in meanwhile", async ({ page }) => {
+  await openHome(page);
+  await search(page, "film 2");
+  await page.locator('main a[href*="/movie/"]').first().click();
+  await expect(page).toHaveURL(/\/detail\//);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("mock:sync-changed", { detail: null })));
+  await page.goBack();
+  await expect(page.getByRole("textbox", { name: "Search" })).toHaveValue("film 2");
+  await expect(page.locator('main a[href*="/movie/"]').first()).toBeVisible();
+});
+
 // Cast and directors open a person's page; their titles open title pages.
 test("a name in the cast opens the person's page, and their titles open", async ({ page }) => {
   await openHome(page);

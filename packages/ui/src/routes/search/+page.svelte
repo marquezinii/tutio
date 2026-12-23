@@ -25,12 +25,12 @@
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { texts } from "#lib/saved.ts";
   import { kindsOf, ofKind, toAnswer } from "#lib/searchView.ts";
-  import { cacheRevision } from "#lib/cache.ts";
+  import { viewRevision } from "#lib/cache.ts";
   import { isKids, viewerStorageKey, viewer } from "#lib/session.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
 
   const who = viewer();
-  const revision = cacheRevision();
+  const revision = viewRevision();
   if (previous.who !== who || previous.revision !== revision) previous = { who, revision, ...blank };
   const memo = previous;
   // Back from a title (not a link to Search): the page goes on where it was.

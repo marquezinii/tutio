@@ -315,7 +315,8 @@ pub async fn sync_now(app: AppHandle) -> CmdResult<tutio_core::sync::SyncReport>
 
 /// Stop syncing on this device, like signing out of Netflix or Stremio: the account's profiles,
 /// library and history leave the device (the account keeps them), so the next account to sign
-/// in here starts clean. Pending changes are sent first; when that fails the call returns
+/// in here starts clean. Pending changes are sent first; when something stays here only (the sync
+/// failed, or the account didn't take it all: `Store::signing_out_asks`) the call returns
 /// `sync_unsent` and the UI asks before calling again with `force`. When the account was deleted
 /// (or the person says so, `keep`) everything stays here instead, without an account
 /// (`Store::signing_out`): then the answer is true.
@@ -338,14 +339,20 @@ pub async fn sync_sign_out(
         Some(c) => c.account_gone(state.client.http(), &session).await,
         None => false,
     };
-    let (mut unsent, mut refused) = (false, false);
+    let (mut failed, mut refused) = (false, false);
     if !gone {
         let sent = tokio::time::timeout(std::time::Duration::from_secs(15), run_sync(&app)).await;
-        unsent = !matches!(sent, Ok(Ok(_)));
-        if unsent && !keep && force != Some(true) {
+        failed = !matches!(sent, Ok(Ok(_)));
+        let asks = state
+            .store
+            .lock()
+            .unwrap()
+            .signing_out_asks(failed, keep, force == Some(true))
+            .map_err(err)?;
+        if asks {
             return Err("sync_unsent".into());
         }
-        refused = unsent && state.sync_status.lock().unwrap().needs_sign_in;
+        refused = failed && state.sync_status.lock().unwrap().needs_sign_in;
     }
     // No other sync may run while the account's data is being removed.
     let _guard = state.sync_lock.lock().await;
@@ -354,8 +361,8 @@ pub async fn sync_sign_out(
     let Some(session) = state.sync_session.lock().unwrap().clone() else {
         return Ok(false);
     };
-    // Even a sync that went through can leave rows here only.
-    unsent = unsent || state.store.lock().unwrap().has_unsent().map_err(err)?;
+    // Asked again under the lock: something may have been saved since the question.
+    let unsent = failed || state.store.lock().unwrap().has_unsent().map_err(err)?;
     let active = state.profile();
     let what = state
         .store

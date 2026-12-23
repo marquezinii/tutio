@@ -175,16 +175,20 @@ pub struct ManifestBehaviorHints {
     pub configuration_required: bool,
 }
 
-/// A list of options as text: numbers (years) count as text, other items are dropped, and
-/// `null` or a missing list is no list.
+/// A list of options as text: numbers (years) count as text and other items are dropped. What
+/// isn't a list of text at all (`null`, an object, a list of objects) is no list, like a missing
+/// one: read as an empty list of types or id prefixes, it would say the add-on answers nothing.
 fn text_list<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
 where
     D: Deserializer<'de>,
 {
     Ok(match serde_json::Value::deserialize(deserializer)? {
-        serde_json::Value::Array(items) => Some(items.into_iter().filter_map(as_text).collect()),
-        serde_json::Value::Null => None,
-        one => Some(as_text(one).into_iter().collect()),
+        serde_json::Value::Array(items) => {
+            let sent = items.len();
+            let texts: Vec<String> = items.into_iter().filter_map(as_text).collect();
+            (sent == 0 || !texts.is_empty()).then_some(texts)
+        }
+        one => as_text(one).map(|text| vec![text]),
     })
 }
 

@@ -87,21 +87,22 @@ pub struct AddonsAccess {
 }
 
 #[tauri::command]
-pub fn addons_editable(state: Shared<'_>) -> AddonsAccess {
+pub fn addons_editable(state: Shared<'_>) -> CmdResult<AddonsAccess> {
     let active = state.profile();
     let st = state.store.lock().unwrap();
-    let main_id = st.main_profile_id().ok().flatten();
+    let main_id = st.main_profile_id().map_err(err)?;
     let main_name = st
         .profiles()
-        .ok()
-        .and_then(|ps| ps.into_iter().find(|p| Some(p.id) == main_id))
+        .map_err(err)?
+        .into_iter()
+        .find(|p| Some(p.id) == main_id)
         .map(|p| p.name)
         .unwrap_or_default();
-    AddonsAccess {
-        editable: st.may_change_addons(active).unwrap_or(true),
-        locked: st.family_locked().unwrap_or(false),
-        is_main: st.is_main_profile(active).unwrap_or(true),
+    Ok(AddonsAccess {
+        editable: st.may_change_addons(active).map_err(err)?,
+        locked: st.family_locked().map_err(err)?,
+        is_main: st.is_main_profile(active).map_err(err)?,
         main_name,
         main_id,
-    }
+    })
 }

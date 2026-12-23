@@ -37,6 +37,16 @@ describe("profiles", () => {
     expect(await call("lists_list")).toHaveLength(1);
   });
 
+  it("a_place_goes_to_whoever_was_watching", async () => {
+    const at = { videoId: "tt1", metaId: "tt1", metaType: "movie", name: "One", positionSecs: 60, durationSecs: 600, updatedAt: 0 };
+    await use(ANA);
+    await call("progress_save", { progress: at, profile: "a" });
+    await call("progress_save", { progress: { ...at, videoId: "tt2" }, profile: "gone" });
+    expect(await call("continue_watching")).toEqual([]);
+    await use(FELIPE);
+    expect((await call("continue_watching")).map((p) => p.videoId)).toEqual(["tt1"]);
+  });
+
   it("who_edits_and_deletes_whom", async () => {
     await expect(call("profile_delete", { id: FELIPE })).rejects.toThrow("main_profile");
     await use(ANA);

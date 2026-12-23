@@ -150,6 +150,8 @@ test.describe("where the film was left", () => {
     const from = core.asked.length;
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect.poll(() => core.asked.slice(from).map((a) => a.cmd).filter((c) => /^(progress_save|sync)/.test(c))).toEqual(["progress_save", "sync_background"]);
+    // For whoever was watching, even if somebody else is by the time it gets there.
+    expect(core.asked.findLast((a) => a.cmd === "progress_save")!.args.profile).toBe("a");
   });
 
   // The browser ends the worker with the tab, whatever it was still asked.
@@ -163,6 +165,16 @@ test.describe("where the film was left", () => {
     await expect.poll(() => core.asked.slice(from).map((a) => a.cmd)).toEqual(["progress_save", "sync_now"]);
     expect(saved(core).at(-1)!.positionSecs).toBeGreaterThan(1.5);
   });
+});
+
+test("the player's address with nothing to play isn't a page Back comes to", async ({ page, context }) => {
+  await webVersion(context);
+  await page.goto("/discover");
+  await expect(page.getByRole("link", { name: "Settings" }).first()).toBeVisible();
+  await page.goto("/player?v=tt4000");
+  await expect(page).toHaveURL(/\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/discover$/);
 });
 
 test("a film with a sound mode on has its length from the first one", async ({ page, context }) => {
@@ -285,4 +297,15 @@ test.describe("on a phone", () => {
     expect(await page.evaluate(() => document.querySelector("video")!.muted)).toBe(false);
     await expect(bar(page)).not.toHaveClass(shown);
   });
+});
+
+test("a title found by another id is the one in the library, with its marks and sources", async ({ page, context }) => {
+  const core = await webVersion(context, { "tt4000": {} });
+  // Opened by TMDB's id; the add-on's answer goes by IMDb's, and so does all that is kept of it.
+  core.answers.library_list = [{ metaId: MOVIE.id, metaType: "movie", name: MOVIE.name, poster: null, addedAt: 1 }];
+  core.answers.watched_for = ({ metaId }: { metaId: string }) => (metaId === MOVIE.id ? [MOVIE.id] : []);
+  await page.goto("/detail/movie/tmdb:7");
+  await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
+  await expect(page.getByRole("button", { name: "In library" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Seen", exact: true })).toHaveAttribute("aria-pressed", "true");
 });

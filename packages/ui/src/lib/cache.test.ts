@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cached, cacheClear, cacheSize } from "./cache";
+import { cached, cacheClear, cacheExpire, cacheRevision, cacheSize, perCache, viewRevision } from "./cache";
 
 describe("cached", () => {
   afterEach(() => {
@@ -28,6 +28,18 @@ describe("cached", () => {
     await cached("x", 60_000, async () => Promise.reject(new Error("offline"))).catch(() => {});
     expect(await cached("x", 60_000, async () => 7)).toBe(7);
   });
+});
+
+it("a sync asks again and keeps what the pages hold", async () => {
+  const held = perCache(() => new Set<string>());
+  const [before, views] = [cacheRevision(), viewRevision()];
+  held().add("row");
+  await cached("k", 60_000, async () => 1);
+  cacheExpire();
+  expect(await cached("k", 60_000, async () => 2)).toBe(2);
+  expect([cacheRevision() > before, viewRevision(), held().size]).toEqual([true, views, 1]);
+  cacheClear();
+  expect([viewRevision() > views, held().size]).toEqual([true, 0]);
 });
 
 it("a failed request cannot evict a replacement after invalidation", async () => {

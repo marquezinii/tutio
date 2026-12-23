@@ -36,7 +36,7 @@ describe("ui prefs", () => {
     const second = saveUi({ posterSize: "large" });
     expect(ui.posterSize).toBe("large");
     fail(new Error("offline"));
-    await expect(first).rejects.toThrow("offline");
+    await expect(first).resolves.toBe(true); // the second one took it along
     await expect(second).resolves.toBe(true);
     expect(ui.posterSize).toBe("large");
   });
@@ -50,7 +50,7 @@ describe("ui prefs", () => {
     await vi.waitFor(() => expect(fail).toBeDefined());
     const second = saveUi({ showReleases: false });
     fail(new Error("offline"));
-    await expect(first).rejects.toThrow("offline");
+    await expect(first).resolves.toBe(true); // the second one took it along
     await expect(second).resolves.toBe(true);
     const saved = JSON.parse(setSetting.mock.calls.at(-1)![1]);
     expect(saved).toMatchObject({ showMyList: false, showReleases: false });
