@@ -99,6 +99,8 @@ end-to-end sync tests run against it; see the top of `crates/tutio-core/tests/li
 - Texts the person sees go through `t("...")` in all five languages
   (`packages/ui/src/lib/i18n`). English is enough to start; say so in the pull request.
   `node --test scripts/i18n.test.mjs` lists missing texts and `{placeholders}` that differ.
+- Changed a command the UI calls, or a struct it takes or gives? Run `node scripts/command-types.mjs`
+  and then `pnpm check`: it says where the interface's types no longer match.
 - Screenshots help a lot for anything visual, on a phone and on a computer if both changed.
 - Never commit add-on URLs with personal keys, signing keys or `.env` files.
 

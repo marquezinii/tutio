@@ -57,6 +57,9 @@ are named only in `tutio_core::keys`.
   and `pnpm --filter @tutio/ui e2e` (Playwright smoke flows over the mock; browsers from
   `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version). Texts go through `t("…")` in all five languages:
   `node --test scripts/i18n.test.mjs` (same keys and placeholders everywhere).
+- A Tauri command, or a struct one takes or gives: `node scripts/command-types.mjs` rewrites
+  `packages/ui/src/lib/commands.rust.ts`, and `pnpm check` fails where `commands.ts` or `types.ts`
+  disagrees (`commands.contract.ts`). Never edit the generated file.
 - Boundaries: a change to a `Cargo.toml`, a `tauri.conf.json`, `tutio-core/src/store`, `keys.rs`,
   `clock.rs`, the ranking or the shell state files runs `node --test scripts/architecture.test.mjs`
   (CI's tooling job runs it too).
