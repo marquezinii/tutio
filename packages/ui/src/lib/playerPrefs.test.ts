@@ -75,3 +75,31 @@ describe("player preferences", () => {
     expect(savePlayerPrefsApi).toHaveBeenCalledWith({ ...m.PLAYER_DEFAULTS, volume: 70 });
   });
 });
+
+it("two early edits share one read, write in order and roll back only the failed save", async () => {
+  const m = await load();
+  playerPrefsApi.mockResolvedValue({ volume: 35 });
+  let finish!: () => void;
+  savePlayerPrefsApi.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)))
+    .mockRejectedValueOnce(new Error("full"));
+  const first = m.savePlayerPrefs({ seekStep: 5 });
+  const second = m.savePlayerPrefs({ volume: 85 });
+  await vi.waitFor(() => expect(savePlayerPrefsApi).toHaveBeenCalledTimes(1));
+  expect(m.playerPrefs).toMatchObject({ volume: 85, seekStep: 5 });
+  finish();
+  await expect(first).resolves.toBe(true);
+  await expect(second).rejects.toThrow("full");
+  expect(playerPrefsApi).toHaveBeenCalledTimes(1);
+  expect(m.playerPrefs).toMatchObject({ volume: 35, seekStep: 5 });
+});
+
+it("a failed refresh preserves the screen and blocks writes until the next read", async () => {
+  const m = await load();
+  playerPrefsApi.mockResolvedValueOnce({ sourceMode: "manual" }).mockRejectedValue(new Error("busy"));
+  await m.loadPlayerPrefs();
+  await m.loadPlayerPrefs();
+  expect(m.playerPrefs.sourceMode).toBe("manual");
+  expect(await m.savePlayerPrefs({ volume: 10 })).toBe(false);
+  expect(savePlayerPrefsApi).not.toHaveBeenCalled();
+  expect(m.playerPrefs.volume).toBe(100);
+});

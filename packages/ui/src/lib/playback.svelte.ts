@@ -1,5 +1,6 @@
 import { goto } from "$app/navigation";
-import { loadPlayerPrefs } from "./playerPrefs.svelte";
+import { playerPrefs } from "./playerPrefs.svelte";
+import { viewer } from "./session.svelte";
 import type { Binge, Candidate, MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
 import { t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
@@ -22,14 +23,23 @@ interface PlaybackRequest {
   videoId: string;
 }
 
-export const playback = $state<{ request: PlaybackRequest | null }>({ request: null });
+// A navigation hands one request to the player. Browser history must never replay a previous
+// viewer's source or revive a request after the player has consumed it.
+let pending: { who: string; request: PlaybackRequest } | null = null;
 
-/** Source choice mode, loaded at startup and changed in Settings. */
-export const sourcePrefs = $state<{ mode: SourceMode }>({ mode: "auto" });
+export function queuePlayback(request: PlaybackRequest) {
+  pending = { who: viewer(), request };
+}
 
-export async function loadSourcePrefs() {
-  const p = await loadPlayerPrefs();
-  sourcePrefs.mode = p.sourceMode === "manual" ? "manual" : "auto";
+export function takePlayback(): PlaybackRequest | null {
+  const next = pending;
+  pending = null;
+  return next?.who === viewer() ? next.request : null;
+}
+
+/** Settings, Resume and the title page all read the same saved choice. */
+export function sourceMode(): SourceMode {
+  return playerPrefs.sourceMode === "manual" ? "manual" : "auto";
 }
 
 /** Same identity the backend uses (`autopick::source_key`), to skip sources already tried. */
@@ -96,7 +106,7 @@ export function episodeOf(videoId: string): Video | undefined {
 
 /** Start playing right away; the player finds the best source itself. */
 export function playAuto(meta: MetaPreview, videoId: string, video?: Video, fromStart = false) {
-  playback.request = { meta, video: video ?? episodeOf(videoId), videoId, fromStart };
+  queuePlayback({ meta, video: video ?? episodeOf(videoId), videoId, fromStart });
   goto("/player");
 }
 
@@ -114,15 +124,15 @@ export function resume(p: Progress): boolean {
       stream = undefined;
     }
   }
-  if (!stream && sourcePrefs.mode !== "auto") return false;
-  playback.request = {
+  if (!stream && sourceMode() !== "auto") return false;
+  queuePlayback({
     stream,
     meta: { id: p.metaId, type: p.metaType, name: p.name, poster: p.poster, background: p.background, genres: [] },
     // An episode id without seasons (kitsu:12:5) is still an episode: the player needs it to
     // find the next one.
     video: episodeOf(p.videoId) ?? (p.videoId !== p.metaId ? { id: p.videoId } : undefined),
     videoId: p.videoId,
-  };
+  });
   goto("/player");
   return true;
 }

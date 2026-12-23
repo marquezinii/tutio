@@ -6,6 +6,7 @@
 //
 // One tab owns the database at a time (a Web Lock in the worker). A second tab shows "open in
 // another tab" with a button that takes it over: the first tab then lets go and says the same.
+import { forgetViewerStorage, readStorage, writeStorage } from "./storage";
 import { setLocale, systemLocale } from "./i18n/index.svelte";
 import type { ArgsOf, CommandName, RetOf, UpdateStatus } from "./commands";
 import { emitWeb } from "./webEvents";
@@ -139,13 +140,7 @@ const TAKE = "tutio.take";
 
 function started() {
   if (worker || typeof Worker === "undefined") return;
-  let take = false;
-  try {
-    take = sessionStorage.getItem(TAKE) !== null;
-    sessionStorage.removeItem(TAKE);
-  } catch {
-    // A browser that keeps nothing for the page: the worker finds out and says so.
-  }
+  const take = readStorage("sessionStorage", TAKE) !== null && writeStorage("sessionStorage", TAKE, null);
   if (take) channel?.postMessage("take");
   boot(take);
 }
@@ -155,7 +150,9 @@ function started() {
  * holds (the profile, the lists, a film and its place) is from before the other tab's turn.
  */
 export function useHere() {
-  sessionStorage.setItem(TAKE, "1");
+  if (!writeStorage("sessionStorage", TAKE, "1")) {
+    channel?.postMessage("take");
+  }
   location.reload();
 }
 
@@ -186,6 +183,7 @@ export async function startOver() {
       const root = await navigator.storage.getDirectory();
       await root.removeEntry(DATABASE, { recursive: true }).catch(() => new Promise((r) => setTimeout(r, 150)));
     }
+    if (lock && !(await databaseKept())) forgetViewerStorage();
   });
   location.reload();
 }

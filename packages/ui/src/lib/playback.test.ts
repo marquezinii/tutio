@@ -124,3 +124,17 @@ describe("typeLabel", () => {
     expect(typeLabel("")).toBe("");
   });
 });
+
+test("a playback request is consumed once and only by the original viewer", async () => {
+  const { queuePlayback, takePlayback } = await import("./playback.svelte");
+  const { session } = await import("./session.svelte");
+  const request = { meta: { id: "tt1", type: "movie", name: "One", genres: [] }, videoId: "tt1" };
+  queuePlayback(request);
+  expect(takePlayback()).toBe(request);
+  expect(takePlayback()).toBeNull();
+  queuePlayback(request);
+  session.active = 2;
+  expect(takePlayback()).toBeNull();
+  session.active = 1;
+  expect(takePlayback()).toBeNull();
+});

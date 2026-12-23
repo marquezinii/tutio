@@ -1,6 +1,8 @@
 <script lang="ts">
   import { api, inWeb } from "#lib/api.ts";
   import { errorText, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import { loadUi } from "#lib/ui.svelte.ts";
+  import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { loadProfiles } from "#lib/session.svelte.ts";
   import type { SyncInfo } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
@@ -115,6 +117,8 @@
     try {
       kept = await api.syncSignOut(t("profile.default"), { force: !keep && leaving === "unsent", keep });
       leaving = null;
+      // The browser has a fresh database. The next edit must not save the old account's prefs.
+      if (inWeb && !kept) await Promise.all([loadUi(), loadPlayerPrefs()]);
       await loadProfiles();
     } catch (err) {
       if (String(err).includes("sync_unsent")) leaving = "unsent";

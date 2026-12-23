@@ -1,6 +1,6 @@
 import { api } from "./api";
 import { LOCALES, locale, setLocale, t, tn } from "./i18n/index.svelte";
-import { loadSourcePrefs } from "./playback.svelte";
+import { loadPlayerPrefs } from "./playerPrefs.svelte";
 import { loadProfiles } from "./session.svelte";
 import { loadUi } from "./ui.svelte";
 
@@ -12,7 +12,7 @@ import { loadUi } from "./ui.svelte";
 export async function restoreBackup(file: File): Promise<{ text: string; complete: boolean }> {
   const r = await api.importBackup(await file.text());
   // The settings came too: on screen now, or the next change would save the old ones over them.
-  await Promise.all([loadUi(), loadSourcePrefs(), showSavedLanguage()]);
+  await Promise.all([loadUi(), loadPlayerPrefs(), showSavedLanguage()]);
   await loadProfiles();
   const text = t("settings.backupRestored", { profiles: tn("count.profiles", r.profiles.length), addons: tn("count.addons", r.addonsAdded) });
   const missing: string[] = [];

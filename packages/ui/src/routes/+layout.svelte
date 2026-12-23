@@ -11,13 +11,14 @@
   import { layout } from "#lib/layout.svelte.ts";
   import Welcome from "#lib/components/Welcome.svelte";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
+  import { cacheClear } from "#lib/cache.ts";
   import { web } from "#lib/web.svelte.ts";
   import WebNotice from "#lib/components/WebNotice.svelte";
   import { CONTACT } from "#lib/feedback.ts";
   import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "#lib/i18n/index.svelte.ts";
   import { gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
   import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
-  import { loadSourcePrefs } from "#lib/playback.svelte.ts";
+  import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { noticeDue, syncNotice, watchUpdates } from "#lib/updater.svelte.ts";
   import UpdateNotice from "#lib/components/UpdateNotice.svelte";
   import { calm, loadUi } from "#lib/ui.svelte.ts";
@@ -159,12 +160,17 @@
 
   function start() {
     api.appReady("ui");
-    initLocale().then(loadProfiles);
+    initLocale().then(loadProfiles).catch(() => {});
     checkWelcome();
-    loadSourcePrefs();
+    loadPlayerPrefs();
     loadUi();
     loadLocalize();
-    const offSync = listen("sync-changed", () => loadProfiles());
+    // Sync can replace add-ons without changing the active profile.
+    const offSync = listen("sync-changed", () => {
+      cacheClear();
+      loadProfiles().catch(() => {});
+    });
+    const offAddons = listen("addons-changed", cacheClear);
     // Leaving the app (Home on a phone, minimising on a PC) uploads where the person stopped, and
     // coming back pulls what other devices did meanwhile. Phones rarely get a clean exit: the
     // system freezes a backgrounded app. The short wait lets the player save its position first
@@ -180,6 +186,7 @@
     return () => {
       stopUpdates?.();
       offSync.then((f) => f());
+      offAddons.then((f) => f());
       document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(leaving);
     };
@@ -247,8 +254,8 @@
     <pre>{startError}</pre>
   </div>
 {:else if isPlayer}
-  <!-- Keyed by URL: "next episode" navigates to a new ?v= and gets a fresh player. -->
-  {#key page.url.search}
+  <!-- A new episode gets a fresh player. A viewer changed by sync ends the old playback. -->
+  {#key viewer() + page.url.search}
     {@render children()}
   {/key}
 {:else if ready}

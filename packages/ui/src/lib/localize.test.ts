@@ -120,3 +120,30 @@ describe("localize", () => {
     }
   });
 });
+
+it("a language change while gathering keeps each batch in its original language", async () => {
+  const item = { type: "movie", id: "tt500" };
+  localize.mockReset().mockImplementation(async (_, lang) => [{ name: lang }]);
+  current = "pt-BR";
+  request(item);
+  current = "es";
+  request(item);
+  await vi.waitFor(() => expect(localize).toHaveBeenCalledTimes(2));
+  expect(localized(item)?.name).toBe("es");
+  current = "pt-BR";
+  expect(localized(item)?.name).toBe("pt-BR");
+});
+
+it("requests in flight are shared until the answer arrives", async () => {
+  const item = { type: "movie", id: "tt501" };
+  let finish!: () => void;
+  localize.mockReset().mockReturnValueOnce(new Promise((r) => (finish = () => r([{ name: "One" }]))));
+  request(item);
+  await tick();
+  request(item);
+  await tick();
+  finish();
+  await tick();
+  expect(localize).toHaveBeenCalledTimes(1);
+  expect(localized(item)?.name).toBe("One");
+});

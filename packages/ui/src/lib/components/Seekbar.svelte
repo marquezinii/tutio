@@ -2,6 +2,7 @@
   // The player's timeline, Netflix/YouTube-style: the watched part is filled, what is already
   // loaded shows lighter, hovering shows the time under the pointer, and dragging previews the
   // spot and seeks once on release (the knob no longer jumps back while the player catches up).
+  import { readStorage, writeStorage } from "#lib/storage.ts";
   import { formatTime } from "#lib/playback.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
 
@@ -18,7 +19,7 @@
   let drag = $state<number | null>(null);
   // Where the last seek went, shown until the player reports a position near it.
   let pending = $state<{ at: number; since: number } | null>(null);
-  let remaining = $state(typeof localStorage !== "undefined" && localStorage.getItem("tutio.timeTotal") !== "1");
+  let remaining = $state(readStorage("localStorage", "tutio.timeTotal") !== "1");
 
   const known = $derived(duration > 0);
   const shown = $derived.by(() => {
@@ -56,7 +57,7 @@
   }
   function toggleClock() {
     remaining = !remaining;
-    localStorage.setItem("tutio.timeTotal", remaining ? "0" : "1");
+    writeStorage("localStorage", "tutio.timeTotal", remaining ? "0" : "1");
   }
   const tip = $derived(drag ?? hover);
 </script>

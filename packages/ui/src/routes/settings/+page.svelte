@@ -3,6 +3,7 @@
   import { switchLanguage } from "#lib/language.ts";
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri, inWeb, listen } from "#lib/api.ts";
+  import { inOrder } from "#lib/prefs.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { catalogName, rowKey } from "#lib/catalogs.ts";
   import { loadHiddenRows, toggleHomeRow } from "#lib/homePrefs.ts";
@@ -12,7 +13,7 @@
   import SyncSection from "#lib/components/SyncSection.svelte";
   import ConnectedServices from "#lib/components/ConnectedServices.svelte";
   import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
-  import { sourcePrefs, typeLabel } from "#lib/playback.svelte.ts";
+  import { typeLabel } from "#lib/playback.svelte.ts";
   import { MAX_PROFILES, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { openOnboarding } from "#lib/onboarding.svelte.ts";
   import { restoreBackup } from "#lib/restore.ts";
@@ -42,7 +43,11 @@
       os: osLabel(typeof navigator === "undefined" ? "" : navigator.userAgent),
     }),
   );
-  const prefs = playerPrefs;
+  let prefs = $derived({ ...playerPrefs });
+  // Preview a drag locally. Only the value at release belongs in the device setting.
+  let volume = $derived(prefs.volume);
+  let subScale = $derived(prefs.subScale);
+  let subPos = $derived(prefs.subPos);
   let hidden = $state<string[]>([]);
   let catalogs = $state<CatalogRef[]>([]);
   let note = $state<string | null>(null);
@@ -94,19 +99,16 @@
   // Audio and subtitle language (lib/langChoices.ts): a choice is saved with English as its fallback.
   async function setLang(field: "audioLangs" | "subLangs", e: Event) {
     const v = (e.currentTarget as HTMLSelectElement).value;
-    prefs[field] = v ? withFallback(v) : "";
-    await savePrefs();
+    await setPref(field, v ? withFallback(v) : "");
   }
 
   async function setPref<K extends keyof PlayerPrefs>(k: K, v: PlayerPrefs[K]) {
-    prefs[k] = v;
-    await savePrefs();
+    await savePrefs({ [k]: v });
   }
 
   const sound = $derived(soundMode(prefs));
   async function setSound(e: Event) {
-    Object.assign(prefs, soundPatch((e.currentTarget as HTMLSelectElement).value as SoundMode));
-    await savePrefs();
+    await savePrefs(soundPatch((e.currentTarget as HTMLSelectElement).value as SoundMode));
   }
 
   const SUB_COLORS: [string, MessageKey][] = [
@@ -207,14 +209,11 @@
   });
 
   async function setSourceMode(mode: SourceMode) {
-    prefs.sourceMode = mode;
-    sourcePrefs.mode = mode;
-    await savePrefs();
+    await setPref("sourceMode", mode);
   }
 
   async function setQuality(e: Event) {
-    prefs.quality = (e.currentTarget as HTMLSelectElement).value as QualityPref;
-    await savePrefs();
+    await setPref("quality", (e.currentTarget as HTMLSelectElement).value as QualityPref);
   }
 
   async function clearSourceHistory() {
@@ -274,8 +273,13 @@
     }
   }
 
-  async function savePrefs() {
-    if (await savePlayerPrefs()) flash(t("settings.playerSaved"));
+  async function savePrefs(patch: Partial<PlayerPrefs>) {
+    // Keep the native control and its displayed value together even while waiting for the
+    // initial read. If that read fails the shared object never changed, so undo the draft here.
+    prefs = { ...prefs, ...patch };
+    const saved = await savePlayerPrefs(patch).catch(() => false);
+    if (!saved) prefs = { ...playerPrefs };
+    flash(t(saved ? "settings.playerSaved" : "settings.notSaved"));
   }
 
   // Saved on the saved copy, never on what this page drew: until that copy is read, the
@@ -295,10 +299,13 @@
     box.checked = !hidden.includes(rowKey(c));
   }
 
+  const changeInOrder = inOrder();
   async function changeLanguage(e: Event) {
     const select = e.currentTarget as HTMLSelectElement;
     const code = select.value as Locale;
-    const shown = await switchLanguage(code, locale(), setLocale, (l) => api.setSetting("language", l));
+    const shown = await changeInOrder(() =>
+      switchLanguage(code, locale(), setLocale, (l) => api.setSetting("language", l)),
+    );
     if (!shown) flash(t("settings.languageFailed"));
     // The list changed itself: when the language didn't, `locale()` didn't either and Svelte
     // wouldn't put the list back.
@@ -532,7 +539,7 @@
         {#each [2, 4, 8, 15, 25, 40] as gb (gb)}<option value={String(gb)}>{t("settings.upToGb", { n: gb })}</option>{/each}
       </select>
       <label for="exclude">{t("settings.excludeWords")}</label>
-      <input id="exclude" class="field" bind:value={prefs.excludeWords} onchange={savePrefs} placeholder={t("settings.excludeWordsPlaceholder")} />
+      <input id="exclude" class="field" value={prefs.excludeWords ?? ""} onchange={(e) => setPref("excludeWords", e.currentTarget.value)} placeholder={t("settings.excludeWordsPlaceholder")} />
       <span class="grid-label">{t("settings.hideCam")}</span>
       <label class="switch">
         <input type="checkbox" checked={prefs.hideCam ?? false} onchange={(e) => setPref("hideCam", e.currentTarget.checked)} aria-label={t("settings.hideCam")} />
@@ -601,8 +608,8 @@
 
       <label for="volume">{t("settings.startVolume")}</label>
       <div class="range">
-        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={prefs.volume} onchange={savePrefs} />
-        <span>{Math.min(prefs.volume ?? 100, MAX_VOLUME)}%</span>
+        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={volume} onchange={(e) => setPref("volume", e.currentTarget.valueAsNumber)} />
+        <span>{Math.min(volume ?? 100, MAX_VOLUME)}%</span>
       </div>
 
       <label for="soundmode">{t("sound.title")}</label>
@@ -623,7 +630,7 @@
 
         <span class="grid-label">{t("settings.hwdec")}</span>
         <label class="switch">
-          <input type="checkbox" bind:checked={prefs.hwdec} onchange={savePrefs} aria-label={t("settings.hwdec")} />
+          <input type="checkbox" checked={prefs.hwdec} onchange={(e) => setPref("hwdec", e.currentTarget.checked)} aria-label={t("settings.hwdec")} />
           <span class="track" aria-hidden="true"></span>
           <span class="hint">{t("settings.hwdecHint")}</span>
         </label>
@@ -641,9 +648,9 @@
         class:shadow={prefs.subStyle === "shadow"}
         class:box={prefs.subStyle === "box"}
         style:color={prefs.subColor ?? "#FFFFFF"}
-        style:font-size={`${Math.round(22 * (prefs.subScale ?? 1))}px`}
+        style:font-size={`${Math.round(22 * (subScale ?? 1))}px`}
         style:font-weight={prefs.subBold ? 750 : 550}
-        style:bottom={`${(100 - (prefs.subPos ?? 100)) * 1.4 + 12}px`}
+        style:bottom={`${(100 - (subPos ?? 100)) * 1.4 + 12}px`}
       >{t("settings.subSample")}</span>
     </div>
     <div class="grid">
@@ -663,8 +670,8 @@
 
       <label for="sscale">{t("settings.subSize")}</label>
       <div class="range">
-        <input id="sscale" type="range" min="0.6" max="2" step="0.1" bind:value={prefs.subScale} onchange={savePrefs} />
-        <span>{Math.round((prefs.subScale ?? 1) * 100)}%</span>
+        <input id="sscale" type="range" min="0.6" max="2" step="0.1" bind:value={subScale} onchange={(e) => setPref("subScale", e.currentTarget.valueAsNumber)} />
+        <span>{Math.round((subScale ?? 1) * 100)}%</span>
       </div>
 
       <span class="grid-label">{t("settings.subColor")}</span>
@@ -684,8 +691,8 @@
       {#if !inWeb}
       <label for="spos">{t("settings.subPos")}</label>
       <div class="range">
-        <input id="spos" type="range" min="70" max="100" step="1" bind:value={prefs.subPos} onchange={savePrefs} />
-        <span>{(prefs.subPos ?? 100) >= 100 ? t("settings.subPosBottom") : `${100 - (prefs.subPos ?? 100)}`}</span>
+        <input id="spos" type="range" min="70" max="100" step="1" bind:value={subPos} onchange={(e) => setPref("subPos", e.currentTarget.valueAsNumber)} />
+        <span>{(subPos ?? 100) >= 100 ? t("settings.subPosBottom") : `${100 - (subPos ?? 100)}`}</span>
       </div>
       {/if}
 

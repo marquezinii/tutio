@@ -215,3 +215,58 @@ it("asking_who_is_watching_forgets_the_choice", () => {
   askWhoIsWatching("/addons");
   expect(session.next).toBe("/addons");
 });
+
+describe("viewer identity", () => {
+  it("distinguishes a reused row and kids filtering but keeps a renamed profile", async () => {
+    const { viewer, viewerStorageKey } = await import("./session.svelte");
+    expect(viewerStorageKey("recentSearches")).toBeNull();
+    const key = () => [viewer(), viewerStorageKey("recentSearches")];
+    session.profiles = [profile(1, null, "first")];
+    const original = key();
+    session.profiles[0].name = "Renamed";
+    expect(key()).toEqual(original);
+    session.profiles[0].kids = true;
+    expect(viewer()).not.toBe(original[0]);
+    expect(viewerStorageKey("recentSearches")).not.toBe(original[1]);
+    session.profiles = [profile(1, null, "second")];
+    expect(viewer()).not.toBe(original[0]);
+    expect(viewerStorageKey("recentSearches")).not.toBe(original[1]);
+  });
+
+  it("an old profile list cannot undo a newer sync or a successful choice", async () => {
+    const list = [profile(1, null), profile(2, null)];
+    let finish!: () => void;
+    const delay = () => new Promise((resolve) => (finish = () => resolve({ profiles: list, active: 1 })));
+    profiles.mockImplementationOnce(delay).mockResolvedValueOnce({ profiles: list, active: 2 });
+    const first = loadProfiles();
+    await loadProfiles();
+    finish();
+    await first;
+    expect(session.active).toBe(2);
+    profiles.mockImplementationOnce(delay);
+    const beforeSwitch = loadProfiles();
+    switchProfileApi.mockResolvedValue(undefined);
+    await switchProfile(2);
+    finish();
+    await beforeSwitch;
+    expect(session.active).toBe(2);
+    expect(gateNeeded()).toBe(false);
+  });
+
+  it("a denied write keeps the choice in this page only for its owner", async () => {
+    const list = [profile(1, null), profile(2, null)];
+    session.profiles = list;
+    switchProfileApi.mockResolvedValue(undefined);
+    const blocked = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+    try {
+      await switchProfile(2);
+      profiles.mockResolvedValueOnce({ profiles: list, active: 2 }).mockResolvedValueOnce({ profiles: list, active: 1 });
+      await loadProfiles();
+      expect(gateNeeded()).toBe(false);
+      await loadProfiles();
+      expect(gateNeeded()).toBe(true);
+    } finally {
+      blocked.mockRestore();
+    }
+  });
+});

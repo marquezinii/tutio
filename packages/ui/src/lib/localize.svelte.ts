@@ -3,7 +3,9 @@
 // progress, seen marks) keeps the add-on's own names.
 //
 // Cards ask when they come into view; asks are gathered into one backend call every few
-// milliseconds. Answers are kept per language for the whole run (the backend keeps them a month).
+// milliseconds. Answers are kept per language (the backend keeps them a month).
+import { untrack } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { api } from "./api";
 import { locale } from "./i18n/index.svelte";
 import type { Localized, LocalizeItem } from "./types";
@@ -17,16 +19,18 @@ export interface Titled {
 }
 
 const BATCH = 40;
+const MAX_TITLES = 2000;
 /** How long a title that couldn't be asked (offline, TMDB resting) waits before it is asked again. */
 export const RETRY_MS = 60_000;
 const GATHER_MS = 24;
 
-/** Answers by `${locale}|${type}|${id}|${moviedbId}`: what changes, or null when nothing does (for now, when `retryAt` has it). Absent = unknown. */
-const known = $state<Record<string, Localized | null>>({});
+/** Each language and title has its own answer. A missing entry is still unknown. */
+const known = new SvelteMap<string, Localized | null>();
 let available = $state(false);
 /** When a title whose answer couldn't be had (null from the backend, a failed call) may be asked again. */
 const retryAt = new Map<string, number>();
-const queue = new Map<string, LocalizeItem>();
+const queue = new Map<string, { lang: string; item: LocalizeItem }>();
+const pending = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** Asks the backend once whether this build can localize (it has a TMDB token). */
@@ -52,7 +56,7 @@ function supported(t: Titled): boolean {
 
 // The add-on's TMDB id is part of the key: one add-on sending a wrong one can't relabel
 // another add-on's card for the same IMDb id.
-const keyOf = (t: Titled) => `${locale()}|${t.type}|${t.id}|${t.moviedbId ?? ""}`;
+const keyOf = (t: Titled, lang: string) => JSON.stringify([lang, t.type, t.id, t.moviedbId ?? ""]);
 
 /**
  * What to lay over a title: its localization, null when nothing changes (or localizing is off),
@@ -60,31 +64,39 @@ const keyOf = (t: Titled) => `${locale()}|${t.type}|${t.id}|${t.moviedbId ?? ""}
  */
 export function localized(t: Titled): Localized | null | undefined {
   if (!localizing() || !supported(t)) return null;
-  const key = keyOf(t);
-  return key in known ? known[key] : undefined;
+  return known.get(keyOf(t, locale()));
 }
 
 /** Asks for these titles (the ones about to show). Repeated asks cost nothing. */
 export function request(...titles: Titled[]) {
   if (!localizing()) return;
+  const lang = locale();
   for (const t of titles) {
     if (!supported(t)) continue;
-    const key = keyOf(t);
-    if (queue.has(key)) continue;
+    const key = keyOf(t, lang);
+    if (queue.has(key) || pending.has(key)) continue;
     const due = retryAt.get(key);
-    if (key in known && (due === undefined || due > Date.now())) continue;
+    if (untrack(() => known.has(key)) && (due === undefined || due > Date.now())) continue;
     retryAt.delete(key);
-    queue.set(key, { kind: t.type, id: t.id, tmdbId: t.moviedbId ?? null });
+    queue.set(key, { lang, item: { kind: t.type, id: t.id, tmdbId: t.moviedbId ?? null } });
   }
   if (queue.size && !timer) timer = setTimeout(flush, GATHER_MS);
 }
 
 async function flush() {
   timer = undefined;
-  const batch = [...queue].slice(0, BATCH);
-  for (const [key] of batch) queue.delete(key);
+  // A language change while gathering must not store Spanish names under Portuguese keys.
+  const lang = queue.values().next().value?.lang;
+  if (!lang) return;
+  const batch: [string, LocalizeItem][] = [];
+  for (const [key, entry] of queue) {
+    if (entry.lang !== lang) continue;
+    batch.push([key, entry.item]);
+    pending.add(key);
+    queue.delete(key);
+    if (batch.length === BATCH) break;
+  }
   if (queue.size) timer = setTimeout(flush, 0);
-  const lang = locale();
   try {
     const answers = await api.localize(
       batch.map(([, item]) => item),
@@ -92,15 +104,22 @@ async function flush() {
     );
     batch.forEach(([key], i) => {
       const a = answers[i];
-      known[key] = a && (a.name || a.description || a.poster || a.logo) ? a : null;
+      known.set(key, a && (a.name || a.description || a.poster || a.logo) ? a : null);
       // null: it couldn't be asked now (offline, TMDB resting), which isn't an answer.
       if (a == null) retryAt.set(key, Date.now() + RETRY_MS);
     });
   } catch {
     // Not now (offline, backend busy): the add-on's data meanwhile, and another ask later.
     for (const [key] of batch) {
-      known[key] = null;
+      known.set(key, null);
       retryAt.set(key, Date.now() + RETRY_MS);
+    }
+  } finally {
+    for (const [key] of batch) pending.delete(key);
+    for (const oldest of known.keys()) {
+      if (known.size <= MAX_TITLES) break;
+      known.delete(oldest);
+      retryAt.delete(oldest);
     }
   }
 }

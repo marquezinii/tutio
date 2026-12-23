@@ -326,3 +326,18 @@ describe("the words of a reason", () => {
     expect(reasonText({ ...genre, genre: "War" }, [], name).text).toBe("Películas de guerra, como las que ves");
   });
 });
+
+it("clearing the cache retires both recommendations and pending lookups", async () => {
+  const { cacheClear } = await import("./cache");
+  const old = pending<ForYou>();
+  const b = backend(() => old.promise);
+  await new ForYouVisit(backend(async () => page(["old"])), 1, false).open();
+  const pendingVisit = new ForYouVisit(b, 1, false).search();
+  cacheClear();
+  const fresh = new ForYouVisit(backend(async () => page(["new"])), 1, false);
+  expect(fresh.page).toBeNull();
+  await fresh.search();
+  old.answer(page(["old"]));
+  await pendingVisit;
+  expect(new ForYouVisit(b, 1, false).best?.meta.id).toBe("new");
+});

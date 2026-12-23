@@ -28,7 +28,7 @@ vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => {}, remove
 const { restoreBackup } = await import("./restore");
 const { ui, loadUi, saveUi } = await import("./ui.svelte");
 const { playerPrefs, loadPlayerPrefs } = await import("./playerPrefs.svelte");
-const { sourcePrefs } = await import("./playback.svelte");
+const { sourceMode } = await import("./playback.svelte");
 const { locale, setLocale } = await import("./i18n/index.svelte");
 const file = { text: async () => "{}" } as File;
 
@@ -45,7 +45,7 @@ it("a_restored_backup_shows_at_once_and_the_next_change_keeps_it", async () => {
   await restoreBackup(file);
   expect(ui.posterSize).toBe("large");
   expect(playerPrefs.subScale).toBe(1.5);
-  expect(sourcePrefs.mode).toBe("manual");
+  expect(sourceMode()).toBe("manual");
   expect(locale()).toBe("pt-BR");
   // Each change saves them all: over what came back, not over what was here before.
   await saveUi({ heroAutoplay: false });
