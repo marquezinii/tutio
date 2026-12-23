@@ -42,7 +42,7 @@ describe("trackLabel", () => {
     expect(trackLabel({}, "en", "Track 2")).toBe("Track 2");
   });
 
-  // Was a bug (docs/characterization-2026-12.md): a blank title trimmed to "", which `??`
+  // Was a bug: a blank title trimmed to "", which `??`
   // kept, so the track showed no label at all instead of "Track N".
   it("a_blank_title_falls_back_to_the_given_text", () => {
     expect(trackLabel({ lang: null, title: "  " }, "en", "Track 3")).toBe("Track 3");

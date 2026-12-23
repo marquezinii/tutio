@@ -215,7 +215,7 @@ async function opensAsPlaylist(url: string): Promise<boolean> {
 }
 
 /** Whether this browser plays HLS: natively, or with Media Source Extensions (hls.js). */
-export function hlsPlayable(): boolean {
+function hlsPlayable(): boolean {
   return playsHls(document.createElement("video")) || feedsHls();
 }
 

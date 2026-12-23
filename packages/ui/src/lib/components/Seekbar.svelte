@@ -97,7 +97,7 @@
 
 <style>
   .track:focus-visible {
-    outline: 2px solid var(--focus, #f5f5f5);
+    outline: 2px solid var(--snow);
     outline-offset: 4px;
     border-radius: 4px;
   }

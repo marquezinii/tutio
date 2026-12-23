@@ -27,7 +27,7 @@ export type Step =
    * The family's own choices (the add-on lock among them) live in the account at tutio.online. */
   | { id: "family"; account: "offer" | "signedIn" };
 
-export const STEP_ORDER: StepId[] = ["addons", "people", "family"];
+const STEP_ORDER: StepId[] = ["addons", "people", "family"];
 
 /** The steps that apply, in order. Never empty: the profiles step always applies. */
 export function setupSteps(f: SetupFacts): Step[] {

@@ -1,7 +1,7 @@
 import type { CatalogRef, MetaPreview } from "./types";
 
 /** How many home rows are read looking for wide artwork before the hero gives up. */
-export const HERO_ROWS = 8;
+const HERO_ROWS = 8;
 
 /** The titles a catalog can show in the hero: wide artwork, each title once, at most `max`. */
 export function wideTitles(items: MetaPreview[], max = 6): MetaPreview[] {

@@ -1,6 +1,6 @@
 import type { LibraryItem, MetaPreview } from "./types";
 
-export interface LibraryBackend {
+interface LibraryBackend {
   list: () => Promise<LibraryItem[]>;
   add: (m: MetaPreview) => Promise<unknown>;
   remove: (metaId: string) => Promise<unknown>;

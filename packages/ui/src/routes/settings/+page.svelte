@@ -573,7 +573,7 @@
         <span class="hint">{t("player.skipAniSkipHint")}</span>
       </label>
 
-      {#if discordOffered && !isAndroid && !kids}
+      {#if discordOffered && !kids}
         <span class="grid-label">{t("settings.discord")}</span>
         <label class="switch">
           <input type="checkbox" checked={discord} onchange={setDiscord} aria-label={t("settings.discord")} />
@@ -777,7 +777,7 @@
       <h2>{t("settings.updates")}</h2>
       <p>{t(isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
     </header>
-    <div class="row top wrap">
+    <div class="row wrap">
       <!-- No button where a tap can't help (another key's copy, a phone that can't take it, a
            device policy): it would only fail again. -->
       {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid) && !["incompatible", "device", "restricted"].includes(upd.blocked ?? "")}
@@ -867,7 +867,7 @@
       <p class="small">{t("settings.license")}</p>
       {#if canLocalize()}
         <!-- TMDB's terms ask apps using its API to say so, in these words. -->
-        <p class="small tmdb">
+        <p class="small">
           <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">TMDB</a> · {t("settings.tmdbNotice")}
         </p>
       {/if}
@@ -1101,7 +1101,7 @@
   }
   .kidsnote {
     margin: 0 0 12px;
-    color: var(--muted, #a0a0a0);
+    color: #a0a0a0;
   }
   .family {
     margin-top: 22px;
@@ -1174,9 +1174,8 @@
     font-size: 12.5px;
     color: var(--slate-2);
   }
+  /* Over this page's own `.small`. */
   .btn.small {
-    height: 34px;
-    padding: 0 14px;
     font-size: 13.5px;
   }
   .btn.danger.armed,

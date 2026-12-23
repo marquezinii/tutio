@@ -13,7 +13,7 @@ export function restoreMarks(now: Set<string>, items: string[], before: Set<stri
 }
 
 /** The seen marks on screen, for `saveMarks`; `current`: still the title the save was for. */
-export interface MarksOnScreen {
+interface MarksOnScreen {
   current: () => boolean;
   get: () => Set<string>;
   set: (marks: Set<string>) => void;

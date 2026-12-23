@@ -202,7 +202,7 @@
         {@const setup = configureUrl(a)}
         {#if setup}
           <button class="btn small" onclick={() => configure(setup)} title={t("addons.configureHint")}>
-            <Icon name="settings" size={16} /><span class="cfg">{t("addons.configure")}</span>
+            <Icon name="settings" size={16} /><span>{t("addons.configure")}</span>
           </button>
         {/if}
         <label class="switch" title={a.enabled ? t("addons.enabled") : t("addons.disabled")}>

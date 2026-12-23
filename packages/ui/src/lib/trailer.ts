@@ -15,19 +15,6 @@ function httpsLink(s: Stream): string | null {
 }
 
 /**
- * Where a title's trailer opens: the first YouTube id as a YouTube page, else the first https
- * link. Anything else (magnets, plain http, odd ids) is skipped, since it opens outside Tutio.
- */
-export function trailerLink(streams: Stream[] | undefined): string | null {
-  for (const s of streams ?? []) {
-    if (isYoutubeId(s.ytId)) return watchPage(s.ytId);
-    const link = httpsLink(s);
-    if (link) return link;
-  }
-  return null;
-}
-
-/**
  * Every trailer of a title, best first: TMDB's in the app's language (dubbed or subtitled),
  * the add-on's own, then TMDB's English ones (for titles whose add-on sends none). Each once.
  * The player moves down the list when YouTube refuses one.

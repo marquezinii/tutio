@@ -159,7 +159,7 @@
     {#each lists as l (l.uid)}
       <button aria-pressed={source === l.uid} class:active={source === l.uid} onclick={() => pick(l.uid)}>{l.name}</button>
     {/each}
-    <button class="new" onclick={() => ((naming = "new"), (draft = ""))}><Icon name="plus" size={16} />{t("lists.new")}</button>
+    <button onclick={() => ((naming = "new"), (draft = ""))}><Icon name="plus" size={16} />{t("lists.new")}</button>
   </div>
   {#if naming}
     <form class="naming" onsubmit={saveName}>

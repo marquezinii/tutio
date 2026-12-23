@@ -59,9 +59,7 @@
   }
 
   function openOutside() {
-    const trailer = current ?? trailers[0];
-    if (!trailer) return;
-    api.openLink(trailerHref(trailer)).catch(() => {});
+    api.openLink(trailerHref(current ?? trailers[0])).catch(() => {});
     onclose();
   }
 
@@ -78,24 +76,20 @@
   <div class="box" role="dialog" aria-modal="true" aria-label={t("detail.trailerOf", { name })} tabindex="-1" use:modal={{ onEscape: onclose }}>
     <header>
       <span class="name">{name}</span>
-      {#if trailers.length}
-        <button class="btn glass small" onclick={openOutside}>
-          <Icon name="external" size={16} />
-          <span>{t("detail.openYouTube")}</span>
-        </button>
-      {/if}
+      <button class="btn glass small" onclick={openOutside}>
+        <Icon name="external" size={16} />
+        <span>{t("detail.openYouTube")}</span>
+      </button>
       <button class="icon-btn" onclick={onclose} aria-label={t("win.close")}><Icon name="close" size={20} /></button>
     </header>
     <div class="screen">
       {#if !current}
         <div class="none" role="status">
           <p>{t("detail.trailerUnplayable")}</p>
-          {#if trailers.length}
-            <button class="btn primary" onclick={openOutside}>
-              <Icon name="external" size={18} />
-              <span>{t("detail.openYouTube")}</span>
-            </button>
-          {/if}
+          <button class="btn primary" onclick={openOutside}>
+            <Icon name="external" size={18} />
+            <span>{t("detail.openYouTube")}</span>
+          </button>
         </div>
       {:else if "youtube" in current}
         {#key current.youtube}

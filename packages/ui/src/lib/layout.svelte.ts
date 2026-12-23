@@ -7,7 +7,7 @@ import { isAndroid, isDesktopApp } from "./platform";
 /** Narrower than this, the desktop's top bar no longer holds its links, search and profile. */
 export const PHONE_MAX = 720;
 
-export interface Screen {
+interface Screen {
   /** The page's width, in CSS pixels. */
   width: number;
   /** The screen's shorter side: a phone held sideways is wide, but still a phone. */

@@ -68,7 +68,7 @@
 <!-- Bare, it stays usable under Welcome and "who's watching?": the window has no other frame. -->
 <header class="bar" class:solid class:bare class:mobile={layout.mobile} data-tauri-drag-region data-modal-keep={bare || undefined}>
   {#if !bare && layout.mobile}
-    <!-- Phone: brand, search and profile; the sections live in the bottom bar. -->
+    <!-- Phone: brand and profile; search and the sections live in the bottom bar. -->
     <a class="brand" href="/" aria-label={t("nav.homeLink")}>
       <img src="/brand/mark-dark-bg.png" alt="" width="26" height="26" />
       <span>Tutio</span>
@@ -380,15 +380,12 @@
     opacity: 1;
   }
   .bar.mobile {
-    height: var(--topbar-h);
     padding: var(--safe-top) calc(12px + var(--safe-right)) 0 calc(var(--gutter) + var(--safe-left));
     gap: 4px;
   }
   .bar.mobile .brand span {
     display: inline;
     margin-left: 2px;
-    font-family: var(--font-display);
-    font-size: 19px;
     font-weight: 650;
     letter-spacing: -0.01em;
   }
@@ -396,9 +393,6 @@
     margin-left: 4px;
   }
   @media (max-width: 1040px) {
-    .bar.mobile .brand span {
-      display: inline;
-    }
     nav a {
       padding: 8px 10px;
     }

@@ -290,7 +290,7 @@
   }
   .start-error p {
     max-width: 520px;
-    color: var(--muted, #b8bcc6);
+    color: #b8bcc6;
   }
   .start-error pre {
     max-width: 100%;

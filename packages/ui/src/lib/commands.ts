@@ -66,7 +66,7 @@ export interface ConnectCode {
 }
 
 /** Where a connection attempt stands. */
-export type Connecting = "pending" | "slowDown" | "connected" | "expired" | "denied";
+type Connecting = "pending" | "slowDown" | "connected" | "expired" | "denied";
 
 /** A command that takes no arguments. */
 type None = void;
@@ -117,7 +117,7 @@ export interface NoticeTexts {
   open: string;
 }
 
-export interface UpdateNotice {
+interface UpdateNotice {
   /** Tutio was just opened from the update notification: install now. */
   requested: boolean;
   /** Unix ms the ready update has waited for the person (Android), if it does ... */
@@ -139,7 +139,7 @@ export interface SearchResults {
   rows: SearchRow[];
 }
 
-export interface Insets {
+interface Insets {
   top: number;
   bottom: number;
   left?: number;

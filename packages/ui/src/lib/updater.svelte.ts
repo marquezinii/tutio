@@ -9,7 +9,6 @@ import { api } from "./api";
 import type { UpdateStatus } from "./commands";
 import { t } from "./i18n/index.svelte";
 
-export type { UpdateStatus };
 
 /** The home page's notice comes this long after the update got ready (the notification first). */
 const NOTICE_AFTER_MS = 3 * 86_400_000;

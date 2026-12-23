@@ -7,7 +7,6 @@ const {
   episodeOf,
   formatTime,
   isTorrentStream,
-  placeholderClip,
   placeholderLimit,
   runtimeMinutes,
   streamKey,
@@ -72,25 +71,6 @@ describe("runtimeMinutes", () => {
     expect(runtimeMinutes("")).toBeUndefined();
     expect(runtimeMinutes(null)).toBeUndefined();
     expect(runtimeMinutes("N/A")).toBeUndefined();
-  });
-});
-
-describe("placeholderClip", () => {
-  test("a few seconds of 'downloading' is not the film", () => {
-    expect(placeholderClip(12, "movie")).toBe(true);
-    expect(placeholderClip(12, "series", 45)).toBe(true);
-    // A long title's two-minute file is no episode either.
-    expect(placeholderClip(110, "series", 45)).toBe(true);
-    expect(placeholderClip(110, "series")).toBe(false);
-    expect(placeholderClip(5400, "movie", 90)).toBe(false);
-  });
-
-  test("short shows, live channels and unknown lengths are left alone", () => {
-    expect(placeholderClip(50, "series", 2)).toBe(false);
-    expect(placeholderClip(30, "tv")).toBe(false);
-    expect(placeholderClip(30, "channel")).toBe(false);
-    expect(placeholderClip(0, "movie")).toBe(false);
-    expect(placeholderClip(Number.NaN, "movie")).toBe(false);
   });
 });
 

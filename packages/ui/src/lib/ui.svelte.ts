@@ -148,7 +148,7 @@ export function calm(): boolean {
  * Sharper posters on high-density screens (and with large posters): metahub URLs carry their
  * size in the path (`/poster/small/…`), so ask for the next size up instead of upscaling.
  */
-export function sharper(url: string | null | undefined): string | undefined {
+function sharper(url: string | null | undefined): string | undefined {
   if (!url) return undefined;
   const dense = typeof devicePixelRatio !== "undefined" && devicePixelRatio >= 1.5;
   if (!url.includes("metahub.space") || !(dense || ui.posterSize === "large")) return url;

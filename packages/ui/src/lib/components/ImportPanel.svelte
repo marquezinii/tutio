@@ -67,7 +67,7 @@
   });
 </script>
 
-<div class="imp">
+<div>
   <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
   <div class="origins" role="group" aria-label={t("import.source")}>
     <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
@@ -145,7 +145,7 @@
   </section>
 
   {#if report}
-    <section class="panel done" role="status">
+    <section class="panel" role="status">
       <h2>{t("import.done")}</h2>
       <ul class="lines">
         {#each report.profiles as p, i (`${p.name}:${i}`)}

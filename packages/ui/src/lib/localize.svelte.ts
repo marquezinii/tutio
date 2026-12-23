@@ -40,7 +40,7 @@ export function canLocalize(): boolean {
 }
 
 /** Titles are being localized: the build can, the setting is on, the language isn't English. */
-export function localizing(): boolean {
+function localizing(): boolean {
   return available && ui.localizedArt && !locale().toLowerCase().startsWith("en");
 }
 

@@ -1,7 +1,7 @@
 // The player's keyboard (and remote) shortcuts, as a table from key to action. The page
 // carries the actions out; keeping the decision here lets it be tested and reused.
 
-export type PlayerAction =
+type PlayerAction =
   | { kind: "toggle" }
   | { kind: "seek"; by: number }
   | { kind: "jump"; fraction: number }
@@ -27,7 +27,7 @@ export interface KeyContext {
   onButton: boolean;
 }
 
-export interface KeyLike {
+interface KeyLike {
   key: string;
   shiftKey: boolean;
   ctrlKey: boolean;

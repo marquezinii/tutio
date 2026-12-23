@@ -527,10 +527,10 @@
   // left. The backend decides whether anything goes out (the switch, never a kids profile) and
   // passes on only what changed (tutio_core::presence).
   let toldAt = 0;
-  function tellDiscord(leaving = false) {
+  function tellDiscord() {
     if (isAndroid || !request) return;
     toldAt = Date.now();
-    const playing = !leaving && !exiting && !ending && gotPicture && (status === "playing" || status === "buffering");
+    const playing = !exiting && !ending && gotPicture && (status === "playing" || status === "buffering");
     const now = playing
       ? {
           title: request.meta.name,
@@ -557,8 +557,6 @@
     const aboutFile = e.type !== "property" || FILE_PROPS.includes(e.name);
     if (aboutFile && !attemptLive) return;
     switch (e.type) {
-      case "fileLoaded":
-        break;
       case "playbackRestart":
         showVideo();
         // Also after a seek: Discord's elapsed time starts from the new place.
@@ -1254,7 +1252,7 @@
       document.removeEventListener("visibilitychange", hiding);
       removeEventListener("pagehide", closing);
       removeEventListener("pagehide", lastMoment);
-      tellDiscord(true);
+      tellDiscord();
       clearTimeout(watchdog);
       hideVideo();
       clearInterval(statsTimer);
@@ -2016,7 +2014,6 @@
   }
   input[type="range"]:focus-visible {
     outline-offset: 6px;
-    border-radius: 4px;
   }
   .source {
     display: flex;
@@ -2027,7 +2024,6 @@
     color: var(--slate-2);
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
   .source span {
     min-width: 0;
@@ -2222,7 +2218,6 @@
     /* The next episode's icon says enough (its name stays for screen readers): with the words the
        last button, full screen, was off the screen. */
     .bar .pill {
-      flex: 0 0 auto;
       padding-inline: 12px;
     }
     .bar .pill span {

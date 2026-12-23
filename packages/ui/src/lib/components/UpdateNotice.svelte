@@ -47,7 +47,7 @@
     box-shadow:
       0 0 0 1px var(--line),
       0 12px 32px rgba(0, 0, 0, 0.45);
-    animation: rise var(--t-med, 0.25s) var(--ease-out, ease-out);
+    animation: rise var(--t-med) var(--ease-out);
   }
   p {
     flex: 1;

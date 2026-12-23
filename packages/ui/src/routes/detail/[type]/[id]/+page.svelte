@@ -578,7 +578,7 @@
 
     <div class="below" class:series={isSeries}>
       {#if isSeries}
-        <section class="episodes" aria-label={t("detail.episodes")}>
+        <section aria-label={t("detail.episodes")}>
           <div class="season-bar">
             <SeasonPicker {seasons} {season} onpick={pickSeason} />
             {#if episodes.length}
@@ -1329,11 +1329,9 @@
     color: var(--slate);
     font-size: 14px;
   }
+  /* Over this page's own `.small`. */
   .auto-card .btn.small {
-    height: 34px;
-    padding: 0 14px;
     font-size: 13.5px;
-    white-space: nowrap;
   }
   .stream-ph {
     height: 58px;
@@ -1419,14 +1417,12 @@
   :global(html.mobile) .main-acts .btn {
     width: 100%;
     height: 46px;
-    justify-content: center;
   }
   /* The rest become a row of icon-over-label tiles, as in the streaming apps. */
   :global(html.mobile) .more-acts :global(.picker) {
     flex: 0 1 96px;
   }
   :global(html.mobile) .more-acts :global(.picker > .btn) {
-    flex: 1;
     width: 100%;
   }
   :global(html.mobile) .more-acts {

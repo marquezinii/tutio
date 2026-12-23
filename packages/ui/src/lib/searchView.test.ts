@@ -6,7 +6,7 @@ import type { MetaPreview } from "./types";
 const title = (type: string, id: string): MetaPreview => ({ id, type, name: id, genres: [] });
 
 function row(type: string, ids: string[] | null, id = "top"): SearchRow {
-  const addon = { addonId: "a", addonName: "A" };
+  const addon = { addonName: "A" };
   return {
     catalog: { transportUrl: "https://a/manifest.json", addonName: "A", type, id, name: "Search" },
     result: ids ? { ...addon, status: "ok", data: ids.map((i) => title(type, i)) } : { ...addon, status: "err", message: "down" },

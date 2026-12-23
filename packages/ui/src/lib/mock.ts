@@ -139,7 +139,7 @@ const tell = (event: string) => {
 /** The backend's events. There is no other device in the preview: a test sends what one changed
  * as a DOM event, `mock:sync-changed` with the profiles' new fields. */
 export function mockListen(event: string, cb: (e: { event: string; id: number; payload: unknown }) => void): () => void {
-  if (event === "player") return playerListen(event, cb);
+  if (event === "player") return playerListen(cb);
   const heard = () => cb({ event, id: 0, payload: null });
   window.addEventListener(`mock:${event}`, heard);
   return () => window.removeEventListener(`mock:${event}`, heard);
@@ -389,7 +389,7 @@ const handlers: Handlers = {
   app_ready: () => {},
   start_error: () => null,
   // Two silent "links", played by the stand-in player (`mockPlayer.ts`): the second is there
-  // for the failover (`mockFail()` from the console drops the one playing).
+  // for the failover (`tutioMock.fail()` in the console drops the one playing).
   auto_sources: ({ exclude }) =>
     [1080, 720]
       .map((res) => ({
@@ -423,7 +423,7 @@ const handlers: Handlers = {
         const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top/search=${q}.json`).catch(() => ({ metas: [] }));
         return {
           catalog: { transportUrl: CINEMETA, addonName: "Cinemeta", type, id: "top", name: "Busca" },
-          result: { addonId: "cinemeta", addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize).filter(forKids) },
+          result: { addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize).filter(forKids) },
         };
       }),
     );
@@ -593,10 +593,6 @@ const handlers: Handlers = {
   },
   sync_now: () => ({ pulled: 0, pushed: 0 }),
   sync_configure: desktopOnly("sync_configure"),
-  // `?update` in the address: a newer version is ready (`?update=permission`, `=confirm`,
-  // `=autoblocker`, `=space`, `=incompatible`, `=unverified`, `=retry`: Android's blocked
-  // states), to see Settings' update section in the browser. `?mobile&update=notice`: one that
-  // has waited for a tap for days, to see the home page's notice.
   trackers_status: () =>
     isKids()
       ? []
@@ -645,6 +641,10 @@ const handlers: Handlers = {
   tracker_disconnect: ({ service }) => {
     trackers.delete(trackerKey(service));
   },
+  // `?update` in the address: a newer version is ready (`?update=permission`, `=confirm`,
+  // `=autoblocker`, `=space`, `=incompatible`, `=unverified`, `=retry`: Android's blocked
+  // states), to see Settings' update section in the browser. `?mobile&update=notice`: one that
+  // has waited for a tap for days, to see the home page's notice.
   update_status: () => mockUpdate(),
   update_check: async () => {
     await wait(1200);

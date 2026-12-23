@@ -202,7 +202,7 @@
 
   <div class="panel">
     <div class="top">
-      <img class="mark" src="/brand/mark-dark-bg.png" alt="" width="44" height="44" />
+      <img src="/brand/mark-dark-bg.png" alt="" width="44" height="44" />
       <div class="where">
         {#if onboarding.first}<span class="hello">{t("onboarding.welcome")}</span>{/if}
         {#if loaded}<span>{t("onboarding.stepOf", { n: where.n, total: where.total })}</span>{/if}
@@ -327,7 +327,7 @@
           <button class="btn primary big" onclick={() => go(1)}>{last ? t("onboarding.done") : t("onboarding.next")}</button>
           {#if where.n > 1}<button class="btn big" onclick={() => go(-1)}>{t("common.back")}</button>{/if}
         </div>
-        {#if !last}<button class="link skip" onclick={finish}>{t("onboarding.skipAll")}</button>{/if}
+        {#if !last}<button class="link" onclick={finish}>{t("onboarding.skipAll")}</button>{/if}
       </div>
     {/if}
   </div>
@@ -651,9 +651,6 @@
     justify-content: space-between;
     gap: 16px;
     margin-top: 34px;
-  }
-  .skip {
-    font-size: 14px;
   }
   @media (max-width: 760px) {
     .wall {

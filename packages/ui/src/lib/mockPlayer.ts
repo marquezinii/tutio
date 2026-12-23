@@ -44,9 +44,8 @@ function tracks() {
   ];
 }
 
-export function mockListen(event: string, cb: (e: { event: string; id: number; payload: unknown }) => void): () => void {
-  if (event !== "player") return () => {};
-  const l: Listener = (payload) => cb({ event, id: 0, payload });
+export function mockListen(cb: (e: { event: string; id: number; payload: unknown }) => void): () => void {
+  const l: Listener = (payload) => cb({ event: "player", id: 0, payload });
   listeners.add(l);
   return () => listeners.delete(l);
 }
@@ -96,7 +95,7 @@ function started() {
 }
 
 /** The link playing drops, as a dead stream would: `tutioMock.fail()` in the browser console. */
-export function mockFail() {
+function mockFail() {
   mockStop();
   emit({ type: "endFile", reason: "error", error: "connection lost (mock)" });
 }

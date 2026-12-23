@@ -223,9 +223,6 @@
     transform: scale(0.97);
     transition-duration: 60ms;
   }
-  .trigger:focus-visible {
-    border-radius: 999px;
-  }
   .chevron {
     display: grid;
     color: var(--slate-2);

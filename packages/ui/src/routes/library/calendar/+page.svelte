@@ -149,7 +149,6 @@
     margin-bottom: 6px;
   }
   h3 {
-    margin: 22px 0 10px;
     font-size: 14px;
     font-weight: 650;
     color: var(--slate-2);

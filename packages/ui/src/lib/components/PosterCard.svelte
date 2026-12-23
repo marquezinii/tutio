@@ -6,7 +6,7 @@
   import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
 
-  let { meta, href }: { meta: MetaPreview; href?: string } = $props();
+  let { meta }: { meta: MetaPreview } = $props();
   let loaded = $state(false);
   let failed = $state(false);
   let attempt = $state(0);
@@ -31,7 +31,7 @@
   }
   const landscape = $derived(meta.posterShape === "landscape");
   const year = $derived(meta.releaseInfo?.split(/[–-]/)[0]?.trim());
-  const link = $derived(href ?? `/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
+  const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
 <a class="card" class:landscape href={link} title={name} use:onVisible={shown}>

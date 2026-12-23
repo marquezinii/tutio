@@ -13,7 +13,7 @@ export interface ForYouBackend {
 
 /** How long a new favourite may hold the page back while titles like it are looked for; past
  * it, what was gathered before shows. */
-export const FRESH_WAIT_MS = 2500;
+const FRESH_WAIT_MS = 2500;
 
 /** The last page shown, per profile and whether it was filtered for a kids one, as the answer
  * itself says: right after a sync the backend knows of the kids mark before the interface.
@@ -29,7 +29,7 @@ export function forgetForYou() {
 }
 
 /** What the page has to show. */
-export type View =
+type View =
   /** Nothing yet: it is being looked for. */
   | "looking"
   /** A kids profile that can be shown nothing: said why, and nothing else, not even its picks. */

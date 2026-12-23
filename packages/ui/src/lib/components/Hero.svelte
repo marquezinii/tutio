@@ -393,17 +393,9 @@
       transform: scaleX(1);
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .dots button.active .dot {
-      background: var(--snow);
-    }
-  }
   /* Desktop: the stage is only a grouping, the art fills the whole billboard. */
   .stage {
     display: contents;
-  }
-  .ambient {
-    display: none;
   }
   /* Phone: the title as a rounded card over a glow of its own colours, like the streaming
      apps; swiping sideways changes title, the dots sit under the card. */
@@ -429,7 +421,6 @@
     pointer-events: none;
   }
   .hero.mobile .ambient {
-    display: block;
     position: absolute;
     inset: -12%;
     z-index: -2;

@@ -288,7 +288,6 @@
   }
   .row:focus-visible {
     outline-offset: -2px;
-    border-radius: var(--radius-m);
   }
   .text {
     min-width: 0;

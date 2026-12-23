@@ -262,7 +262,7 @@
         {/if}
       </div>
     {:else if done}
-      <p class="muted small end">{tn("discover.end", items.length)}</p>
+      <p class="muted end">{tn("discover.end", items.length)}</p>
     {/if}
     <div bind:this={sentinel} class="sentinel" aria-hidden="true"></div>
   {/if}
@@ -287,16 +287,12 @@
   .chips button {
     padding: 8px 16px;
     border-radius: 999px;
-    background: var(--ink-3);
     color: var(--slate-2);
     font-weight: 650;
     white-space: nowrap;
     transition:
       background var(--t-fast),
       color var(--t-fast);
-  }
-  .tabs button {
-    background: transparent;
   }
   .sorts button {
     position: relative;
@@ -341,7 +337,6 @@
   .chips button {
     padding: 6px 14px;
     font-size: 14px;
-    background: transparent;
     border: 1px solid var(--ink-3);
   }
   .chips button.active {

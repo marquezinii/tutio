@@ -193,13 +193,13 @@ export const api = {
 
   board: () => invoke("board"),
   discoverCatalogs: () => invoke("discover_catalogs"),
-  catalog: (c: CatalogRef, skip = 0, genre?: string) =>
-    cached(`cat:${c.transportUrl}:${c.type}:${c.id}:${skip}:${genre ?? ""}`, 15 * MIN, () =>
+  catalog: (c: CatalogRef, genre?: string) =>
+    cached(`cat:${c.transportUrl}:${c.type}:${c.id}:${genre ?? ""}`, 15 * MIN, () =>
       invoke("catalog", {
         transportUrl: c.transportUrl,
         kind: c.type,
         id: c.id,
-        skip,
+        skip: 0,
         genre: genre || null,
       }),
     ),

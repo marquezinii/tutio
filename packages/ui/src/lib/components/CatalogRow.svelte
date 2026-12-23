@@ -54,7 +54,7 @@
 
   function load() {
     api
-      .catalog(catalog, 0, genre)
+      .catalog(catalog, genre)
       .then((r) => {
         // Some add-ons list a title twice: the row shows it once.
         const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);

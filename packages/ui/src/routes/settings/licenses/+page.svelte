@@ -28,6 +28,6 @@
     overflow-wrap: anywhere;
     font-size: 13px;
     line-height: 1.5;
-    color: var(--muted, #b8bcc6);
+    color: #b8bcc6;
   }
 </style>

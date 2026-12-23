@@ -9,7 +9,7 @@
 // time by the audio itself), so the page offers only the subtitle one there.
 
 /** One tap, or one Z / X. */
-export const DELAY_STEP = 0.1;
+const DELAY_STEP = 0.1;
 /** Furthest either way. A file further off than this is the wrong file, not a sync problem. */
 export const DELAY_LIMIT = 30;
 

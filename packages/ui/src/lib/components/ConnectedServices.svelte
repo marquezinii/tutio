@@ -22,9 +22,9 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const NAMES: Record<string, string> = { trakt: "Trakt", simkl: "SIMKL" };
-  // "Trakt or SIMKL": the ones this version reaches.
-  const offered = $derived(new Intl.ListFormat(locale(), { type: "disjunction" }).format(services.map((s) => NAMES[s.service] ?? s.service)));
   const name = (service: string) => NAMES[service] ?? service;
+  // "Trakt or SIMKL": the ones this version reaches.
+  const offered = $derived(new Intl.ListFormat(locale(), { type: "disjunction" }).format(services.map((s) => name(s.service))));
 
   async function refresh() {
     services = await api.trackersStatus().catch(() => []);
@@ -257,9 +257,8 @@
     font-size: 13px;
     color: var(--slate-2);
   }
+  /* Over this section's own `.small`. */
   .btn.small {
-    height: 34px;
-    padding: 0 14px;
     font-size: 13.5px;
   }
   .code {

@@ -6,7 +6,7 @@ import { typeLabel } from "./playback.svelte";
 import type { CatalogRef, DiscoverCatalog } from "./types";
 import type { UiPrefs } from "./ui.svelte";
 
-export type HomeRow = {
+type HomeRow = {
   key: string;
   catalog: CatalogRef;
   genre?: string;

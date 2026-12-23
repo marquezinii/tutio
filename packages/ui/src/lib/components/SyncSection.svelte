@@ -187,7 +187,7 @@
     {#if error}<p class="err" role="alert">{error}</p>{/if}
     <!-- Another device of the family joins with an emailed code: nothing secret is shown here
          (no code, link or QR), only where to go on that device (R-SYNC-12). -->
-    <details class="family">
+    <details>
       <summary>{t("invite.addDevice")}</summary>
       <p class="muted small">{t("invite.addDeviceText")}</p>
       <ol class="small">
@@ -213,7 +213,7 @@
       {#if leaving}<button class="btn small" onclick={() => (leaving = null)}>{t("common.cancel")}</button>{/if}
     </div>
     <!-- The password, the family lock, PINs, kids profiles and deleting the account are managed
-         on the account's web page, as on Netflix (docs/superpowers/specs/2026-12-20-conta-no-site-design.md). -->
+         on the account's web page, as on Netflix (ADR 0007, R-SYNC-13). -->
     <AccountManageNote />
   {:else if info && !info.available}
     <p class="muted">{t("sync.unavailable")}</p>
@@ -353,9 +353,8 @@
     gap: 10px;
     margin-top: 12px;
   }
+  /* Over this section's own `.small`. */
   .btn.small {
-    height: 34px;
-    padding: 0 14px;
     font-size: 13.5px;
   }
   .link {

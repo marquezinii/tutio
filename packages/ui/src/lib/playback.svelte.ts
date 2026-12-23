@@ -5,7 +5,7 @@ import { t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
 
 /** What the player page should play next. Set before navigating to /player. */
-export interface PlaybackRequest {
+interface PlaybackRequest {
   /** A specific link (picked by hand or saved). Absent: automatic mode picks one. */
   stream?: Stream;
   /** Addon that served `stream`, so its result counts toward that addon's history. */
@@ -79,11 +79,6 @@ export function placeholderLimit(type: string, runtimeMins?: number): number {
   if (type !== "movie" && type !== "series") return 0;
   if (runtimeMins !== undefined && runtimeMins <= 3) return 0;
   return runtimeMins !== undefined && runtimeMins >= 20 ? 120 : 60;
-}
-
-/** Whether a file `durationSecs` long is such a clip (see `placeholderLimit`). */
-export function placeholderClip(durationSecs: number, type: string, runtimeMins?: number): boolean {
-  return durationSecs > 0 && durationSecs < placeholderLimit(type, runtimeMins);
 }
 
 /**

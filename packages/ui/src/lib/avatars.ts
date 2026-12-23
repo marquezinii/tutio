@@ -1,7 +1,7 @@
 // Built-in profile avatars: illustrated portraits shipped with the app in `static/avatars`.
 // Each one comes in two sizes, so a row of small tiles never decodes the big pictures.
 
-export interface AvatarArt {
+interface AvatarArt {
   /** Stored on the profile and synced: never rename one that has shipped. */
   id: string;
   /** Backdrop colour of the picture: shown while it loads and used for the tile's glow. */

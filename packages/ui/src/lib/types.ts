@@ -200,7 +200,7 @@ export interface Stream {
   };
 }
 
-export type AddonResult<T> = { addonId: string; addonName: string; addonUrl?: string } & (
+export type AddonResult<T> = { addonName: string; addonUrl?: string } & (
   | { status: "ok"; data: T }
   | { status: "err"; message: string }
 );

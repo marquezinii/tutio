@@ -59,7 +59,7 @@
   {#if person === undefined}
     <div class="head" role="status" aria-label={t("common.loading")}>
       <div class="photo skeleton"></div>
-      <div class="lines"><div class="skeleton l1"></div><div class="skeleton l2"></div><div class="skeleton l3"></div></div>
+      <div class="lines"><div class="skeleton l1"></div><div class="skeleton"></div><div class="skeleton l3"></div></div>
     </div>
   {:else if person === null}
     <div class="empty">
