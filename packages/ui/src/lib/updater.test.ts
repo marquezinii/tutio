@@ -3,14 +3,15 @@ import type { UpdateStatus } from "./commands";
 
 const updateNotice = vi.fn();
 const updateStatus = vi.fn();
+const updateCheck = vi.fn();
 const updateApply = vi.fn(async () => {});
 const holdUpdates = vi.fn();
 const goto = vi.fn(async () => {});
-vi.mock("./api", () => ({ api: { updateNotice, updateStatus, updateApply, holdUpdates } }));
+vi.mock("./api", () => ({ api: { updateNotice, updateStatus, updateCheck, updateApply, holdUpdates } }));
 vi.mock("$app/navigation", () => ({ goto }));
 vi.mock("./i18n/index.svelte", () => ({ t: (key: string) => `<${key}>` }));
 
-const { applyNow, holdUpdatesWhileOpen, noticeDue, snoozeNotice, syncNotice, updateNeedsTap, updates } = await import("./updater.svelte");
+const { applyNow, checkNow, holdUpdatesWhileOpen, noticeDue, snoozeNotice, syncNotice, updateNeedsTap, updates } = await import("./updater.svelte");
 
 const DAY = 86_400_000;
 const now = 1_800_000_000_000;
@@ -154,6 +155,13 @@ describe("update notice", () => {
     await syncNotice();
     expect(updates.waitingSince).toBeNull();
     expect(updateApply).not.toHaveBeenCalled();
+  });
+
+  it("a_failed_check_resets_busy_flag", async () => {
+    updates.status = status(null, null);
+    updateCheck.mockRejectedValueOnce(new Error("ipc_failed"));
+    await expect(checkNow()).rejects.toThrow("ipc_failed");
+    expect(updates.status?.busy).toBeNull();
   });
 });
 

@@ -6,7 +6,7 @@ const listeners = new Map<string, Set<EventCallback<unknown>>>();
 
 /** Hands `payload` to everyone listening to `event`. */
 export function emitWeb(event: string, payload: unknown = undefined) {
-  for (const cb of listeners.get(event) ?? []) cb({ event, id: 0, payload });
+  for (const cb of [...(listeners.get(event) ?? [])]) cb({ event, id: 0, payload });
 }
 
 /** `listen` for the browser. */
@@ -15,5 +15,8 @@ export function webListen<T>(event: string, cb: EventCallback<T>): Promise<() =>
   listeners.set(event, set);
   const handler = cb as EventCallback<unknown>;
   set.add(handler);
-  return Promise.resolve(() => set.delete(handler));
+  return Promise.resolve(() => {
+    set.delete(handler);
+    if (set.size === 0) listeners.delete(event);
+  });
 }

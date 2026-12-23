@@ -14,6 +14,7 @@ import type { SoundShape } from "./player/soundDsp";
 
 let context: AudioContext | null = null;
 let ready: Promise<void> | null = null;
+let source: MediaElementAudioSourceNode | null = null;
 let node: AudioWorkletNode | null = null;
 let volume: GainNode | null = null;
 let taken: HTMLVideoElement | null = null;
@@ -90,13 +91,14 @@ async function shapeNow(v: HTMLVideoElement, shape: SoundShape, still: () => boo
   });
   const gain = new GainNode(ctx, { gain: v.volume });
   // From here on the element has no way to the speakers but this one.
-  const source = ctx.createMediaElementSource(v);
+  const src = ctx.createMediaElementSource(v);
+  source?.disconnect();
   node?.disconnect();
   volume?.disconnect();
-  source.connect(mine).connect(gain).connect(ctx.destination);
+  src.connect(mine).connect(gain).connect(ctx.destination);
   // The volume comes after the modes, or turning a film down would undo them.
   v.volume = 1;
-  [node, volume, taken] = [mine, gain, v];
+  [source, node, volume, taken] = [src, mine, gain, v];
   return true;
 }
 
@@ -113,7 +115,8 @@ export function wakeSound(v: HTMLVideoElement) {
 /** `v` goes away: nothing of it stays connected. */
 export function releaseSound(v: HTMLVideoElement) {
   if (taken !== v) return;
+  source?.disconnect();
   node?.disconnect();
   volume?.disconnect();
-  node = volume = taken = null;
+  source = node = volume = taken = null;
 }

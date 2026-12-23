@@ -119,4 +119,20 @@ describe("localize", () => {
       vi.useRealTimers();
     }
   });
+
+  it("locale_switch_during_debounce_uses_each_items_original_locale", async () => {
+    localize.mockResolvedValueOnce([{ name: "Matrix PT" }]);
+    const t = { type: "movie", id: "tt0133093" };
+    current = "pt-BR";
+    request(t);
+    // Switch locale before the 24ms debounce flushes.
+    current = "es";
+    await tick();
+    expect(localize).toHaveBeenCalledTimes(1);
+    expect(localize.mock.calls[0][1]).toBe("pt-BR");
+    current = "pt-BR";
+    expect(localized(t)?.name).toBe("Matrix PT");
+    current = "es";
+    expect(localized(t)).toBeUndefined();
+  });
 });

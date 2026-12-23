@@ -183,8 +183,15 @@ export async function checkNow(): Promise<UpdateStatus> {
   const pending = api.updateCheck();
   // The look takes a moment: show it as running meanwhile.
   if (updates.status) updates.status = { ...updates.status, busy: "checking", error: null };
-  updates.status = await pending;
-  return updates.status;
+  try {
+    updates.status = await pending;
+    return updates.status;
+  } catch (e) {
+    if (updates.status?.busy === "checking") {
+      updates.status = { ...updates.status, busy: null };
+    }
+    throw e;
+  }
 }
 
 /** Installs the ready update now (desktop: restarts into it; Android: installs, or opens the

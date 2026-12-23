@@ -20,14 +20,23 @@
   const hold = $derived(loc === undefined && !gaveUp);
   const sources = $derived([...(loc?.poster ? [loc.poster] : []), ...artCandidates(meta.poster, meta.id)]);
   const name = $derived(loc?.name ?? meta.name);
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => {
+    clearTimeout(holdTimer);
+    clearTimeout(retryTimer);
+  });
   function shown() {
     seen = true;
     request(meta);
-    setTimeout(() => (gaveUp = true), HOLD_MS);
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => (gaveUp = true), HOLD_MS);
   }
   function retry() {
-    if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
-    else failed = true;
+    if (attempt + 1 < sources.length) {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => attempt++, ART_RETRY_MS);
+    } else failed = true;
   }
   const landscape = $derived(meta.posterShape === "landscape");
   const year = $derived(meta.releaseInfo?.split(/[–-]/)[0]?.trim());

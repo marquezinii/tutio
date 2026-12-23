@@ -26,7 +26,7 @@ const known = $state<Record<string, Localized | null>>({});
 let available = $state(false);
 /** When a title whose answer couldn't be had (null from the backend, a failed call) may be asked again. */
 const retryAt = new Map<string, number>();
-const queue = new Map<string, LocalizeItem>();
+const queue = new Map<string, { lang: string; item: LocalizeItem }>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** Asks the backend once whether this build can localize (it has a TMDB token). */
@@ -67,6 +67,7 @@ export function localized(t: Titled): Localized | null | undefined {
 /** Asks for these titles (the ones about to show). Repeated asks cost nothing. */
 export function request(...titles: Titled[]) {
   if (!localizing()) return;
+  const lang = locale();
   for (const t of titles) {
     if (!supported(t)) continue;
     const key = keyOf(t);
@@ -74,17 +75,24 @@ export function request(...titles: Titled[]) {
     const due = retryAt.get(key);
     if (key in known && (due === undefined || due > Date.now())) continue;
     retryAt.delete(key);
-    queue.set(key, { kind: t.type, id: t.id, tmdbId: t.moviedbId ?? null });
+    queue.set(key, { lang, item: { kind: t.type, id: t.id, tmdbId: t.moviedbId ?? null } });
   }
   if (queue.size && !timer) timer = setTimeout(flush, GATHER_MS);
 }
 
 async function flush() {
   timer = undefined;
-  const batch = [...queue].slice(0, BATCH);
-  for (const [key] of batch) queue.delete(key);
+  const first = queue.values().next().value;
+  if (!first) return;
+  const lang = first.lang;
+  const batch: Array<[string, LocalizeItem]> = [];
+  for (const [key, entry] of queue) {
+    if (entry.lang !== lang) continue;
+    batch.push([key, entry.item]);
+    queue.delete(key);
+    if (batch.length >= BATCH) break;
+  }
   if (queue.size) timer = setTimeout(flush, 0);
-  const lang = locale();
   try {
     const answers = await api.localize(
       batch.map(([, item]) => item),

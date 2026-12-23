@@ -140,14 +140,18 @@
         loading = false;
         // The observer only fires on changes: if the end of the grid is still in reach
         // (tall window, short page), keep going.
-        setTimeout(() => {
-          if (sentinel && sentinel.getBoundingClientRect().top < innerHeight + 1200) loadMore();
+        clearTimeout(moreTimer);
+        moreTimer = setTimeout(() => {
+          if (gen === generation && sentinel && sentinel.getBoundingClientRect().top < innerHeight + 1200) loadMore();
         }, 50);
       }
     }
   }
 
-  // Load the next page a screen before the end of the grid.
+  let moreTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => clearTimeout(moreTimer));
+
+    // Load the next page a screen before the end of the grid.
   $effect(() => {
     if (!sentinel) return;
     const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && loadMore(), {
@@ -155,18 +159,18 @@
     });
     io.observe(sentinel);
     // Backup for when the observer is throttled (e.g. a fast scroll to the bottom).
-    let queued = false;
+    let scrollTimer: ReturnType<typeof setTimeout> | undefined;
     const onScroll = () => {
-      if (queued) return;
-      queued = true;
-      setTimeout(() => {
-        queued = false;
+      if (scrollTimer !== undefined) return;
+      scrollTimer = setTimeout(() => {
+        scrollTimer = undefined;
         if (sentinel && sentinel.getBoundingClientRect().top < innerHeight + 1200) loadMore();
       }, 150);
     };
     addEventListener("scroll", onScroll, { passive: true });
     return () => {
       io.disconnect();
+      clearTimeout(scrollTimer);
       removeEventListener("scroll", onScroll);
     };
   });

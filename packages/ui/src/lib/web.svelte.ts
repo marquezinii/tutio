@@ -79,6 +79,7 @@ export const LOCAL_COMMANDS = Object.keys(LOCAL) as CommandName[];
 type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
 
 let worker: Worker | null = null;
+let closedReason = "web_elsewhere";
 let nextId = 1;
 const pending = new Map<number, Pending>();
 let markOpened!: () => void;
@@ -103,25 +104,55 @@ function boot(take: boolean) {
         startBackgroundSync();
         return;
       case "busy":
+        closedReason = "web_elsewhere";
+        stopBackgroundSync();
+        worker?.terminate();
+        worker = null;
+        dropPending(closedReason);
+        markOpened();
         noDatabase("elsewhere");
         return;
-      case "failed":
+      case "failed": {
+        closedReason = String(data.error ?? "web_failed");
+        stopBackgroundSync();
+        worker?.terminate();
+        worker = null;
+        dropPending(closedReason);
+        markOpened();
         noDatabase("failed", String(data.error ?? ""), !!data.database);
         return;
+      }
       case "event":
-        emitWeb(data.name, data.payload ? JSON.parse(data.payload) : undefined);
+        try {
+          emitWeb(data.name, data.payload ? JSON.parse(data.payload) : undefined);
+        } catch (e) {
+          console.warn("malformed worker event payload", data.name, e);
+        }
         return;
       case "result": {
         const p = pending.get(data.id);
         if (!p) return;
         pending.delete(data.id);
-        if (data.ok) p.resolve(data.value === undefined ? null : JSON.parse(data.value));
-        else p.reject(data.error);
+        if (!data.ok) {
+          p.reject(data.error);
+          return;
+        }
+        try {
+          p.resolve(data.value === undefined ? null : JSON.parse(data.value));
+        } catch (e) {
+          p.reject(String(e));
+        }
       }
     }
   };
   worker.onerror = (e) => {
-    noDatabase("failed", e.message || "worker");
+    closedReason = e.message || "worker";
+    stopBackgroundSync();
+    worker?.terminate();
+    worker = null;
+    dropPending(closedReason);
+    markOpened();
+    noDatabase("failed", closedReason);
   };
   worker.postMessage({ type: "start", take });
 }
@@ -205,9 +236,11 @@ function keepData() {
 if (channel) {
   channel.onmessage = ({ data }) => {
     if (data !== "take" || !worker) return;
+    closedReason = "web_elsewhere";
+    stopBackgroundSync();
     worker.terminate();
     worker = null;
-    dropPending("web_elsewhere");
+    dropPending(closedReason);
     web.status = "elsewhere";
   };
 }
@@ -225,14 +258,20 @@ export function callMessage(id: number, cmd: string, args: unknown) {
  * kept for later, it would write over what that tab did, and a new worker could take it back. */
 async function send(cmd: string, args: unknown): Promise<unknown> {
   if (web.status === "elsewhere") throw "web_elsewhere";
+  if (web.status === "failed") throw web.error || "web_failed";
   started();
   await opened;
   const w = worker;
-  if (!w) throw "web_elsewhere";
+  if (!w) throw closedReason;
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    w.postMessage(callMessage(id, cmd, args));
+    try {
+      w.postMessage(callMessage(id, cmd, args));
+    } catch (e) {
+      pending.delete(id);
+      reject(e);
+    }
   });
 }
 
@@ -266,14 +305,29 @@ playerWorker(askWorker);
 
 /** How often the page syncs while on screen (R-SYNC-1, as the apps do). */
 const SYNC_EVERY = 120_000;
+let syncStart: ReturnType<typeof setTimeout> | undefined;
 let syncing: ReturnType<typeof setInterval> | undefined;
+
+function stopBackgroundSync() {
+  if (syncStart !== undefined) {
+    clearTimeout(syncStart);
+    syncStart = undefined;
+  }
+  if (syncing !== undefined) {
+    clearInterval(syncing);
+    syncing = undefined;
+  }
+}
 
 /** Shortly after opening, then every two minutes while the page is on screen. */
 function startBackgroundSync() {
   if (syncing) return;
   const tick = () => {
-    if (!document.hidden) send("sync_background", {}).catch(() => {});
+    if (!document.hidden && worker) send("sync_background", {}).catch(() => {});
   };
-  setTimeout(tick, 3000);
+  syncStart = setTimeout(() => {
+    syncStart = undefined;
+    tick();
+  }, 3000);
   syncing = setInterval(tick, SYNC_EVERY);
 }

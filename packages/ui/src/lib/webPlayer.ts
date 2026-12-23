@@ -153,13 +153,31 @@ async function swap(v: HTMLVideoElement, to: Way, mine: number) {
   const at = Number.isFinite(v.duration) ? v.currentTime : 0;
   const [paused, speed] = [v.paused, v.playbackRate];
   swapping = true;
-  const loaded = new Promise((done) => v.addEventListener("loadedmetadata", done, { once: true }));
-  await load(v, to, at, mine);
-  await loaded;
-  if (mine !== generation) return;
-  swapping = false;
-  v.playbackRate = speed;
-  if (!paused) start(v, mine);
+  let cleanup = () => {};
+  const loaded = new Promise<boolean>((resolve) => {
+    const finish = (ok: boolean) => {
+      cleanup();
+      resolve(ok);
+    };
+    const onMeta = () => finish(true);
+    const onErr = () => finish(false);
+    v.addEventListener("loadedmetadata", onMeta);
+    v.addEventListener("error", onErr);
+    cleanup = () => {
+      v.removeEventListener("loadedmetadata", onMeta);
+      v.removeEventListener("error", onErr);
+    };
+  });
+  try {
+    await load(v, to, at, mine);
+    const ok = await loaded;
+    if (!ok || mine !== generation) return;
+    v.playbackRate = speed;
+    if (!paused) start(v, mine);
+  } finally {
+    cleanup();
+    if (mine === generation) swapping = false;
+  }
 }
 
 /** The film stopped with an error. When only the way for its sound did (a server that allowed
@@ -172,12 +190,15 @@ function broke(old: HTMLVideoElement, error: string) {
   }
   const at = shownPicture ? old.currentTime : startAt;
   const [paused, speed] = [shownPicture && old.paused, old.playbackRate];
+  const mine = generation;
   offerSound(null);
   const v = isTaken(old) ? replaceElement(old) : old;
-  load(v, "plain", at, generation);
+  load(v, "plain", at, mine).catch(() => {
+    if (mine === generation) emit({ type: "endFile", reason: "error", error });
+  });
   v.playbackRate = speed;
   // During a swap the page still waits for its end, which starts the film.
-  if (!swapping && !paused) start(v, generation);
+  if (!swapping && !paused) start(v, mine);
 }
 
 /**
@@ -613,7 +634,9 @@ export async function webSet(name: string, value: string) {
     case "pip":
       if (value === "true" || value === "yes") {
         await v.requestPictureInPicture().catch(() => prop("pip-refused", true));
-      } else if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      } else if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture().catch(() => {});
+      }
       break;
   }
 }

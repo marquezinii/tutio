@@ -45,3 +45,22 @@ describe("calls to the worker", () => {
     expect(callMessage(8, "addons_list", undefined).args).toBe("{}");
   });
 });
+
+describe("web event bus", () => {
+  it("delivers to all current listeners even when one unsubscribes mid-emit", async () => {
+    const { emitWeb, webListen } = await import("./webEvents");
+    const calls: string[] = [];
+    let offA = () => {};
+    offA = await webListen("sync-changed", () => {
+      calls.push("a");
+      offA();
+    });
+    const offB = await webListen("sync-changed", () => {
+      calls.push("b");
+    });
+    emitWeb("sync-changed");
+    emitWeb("sync-changed");
+    offB();
+    expect(calls).toEqual(["a", "b", "b"]);
+  });
+});

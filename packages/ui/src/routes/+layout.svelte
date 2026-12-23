@@ -105,7 +105,6 @@
     e.preventDefault();
     api.openLink(a.href).catch(() => {});
   }
-  if (typeof document !== "undefined") document.addEventListener("click", openOutside);
 
   // "/" or Ctrl+K (Ctrl+F too: the WebView's find bar is no use here) opens search from anywhere
   // but the player and text fields; on the search page it focuses the box.
@@ -124,7 +123,14 @@
       box?.select();
     } else goto("/search");
   }
-  if (typeof document !== "undefined") document.addEventListener("keydown", searchShortcut);
+  $effect(() => {
+    document.addEventListener("click", openOutside);
+    document.addEventListener("keydown", searchShortcut);
+    return () => {
+      document.removeEventListener("click", openOutside);
+      document.removeEventListener("keydown", searchShortcut);
+    };
+  });
   // Edge to edge on Android: the system bars' real sizes (the page can reload, so ask each time).
   if (isAndroid) {
     api.deviceInsets().then(({ top, bottom, left = 0, right = 0 }) => {
@@ -179,7 +185,7 @@
     const stopUpdates = phone ? watchUpdates() : undefined;
     return () => {
       stopUpdates?.();
-      offSync.then((f) => f());
+      offSync.then((f) => f(), () => {});
       document.removeEventListener("visibilitychange", onVisibility);
       clearTimeout(leaving);
     };

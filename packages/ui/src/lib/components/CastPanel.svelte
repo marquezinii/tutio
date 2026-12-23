@@ -54,16 +54,18 @@
     backButton?.focus({ preventScroll: true });
   }
 
+  let loadSeq = 0;
   function load(m: CastMember) {
+    const seq = ++loadSeq;
     person = undefined;
     bioOpen = false;
     api
       .person(m.name, titleRef(title), locale(), m.id)
       .then((p) => {
-        if (who === m) person = p;
+        if (seq === loadSeq && who === m) person = p;
       })
       .catch(() => {
-        if (who === m) person = null;
+        if (seq === loadSeq && who === m) person = null;
       });
   }
 

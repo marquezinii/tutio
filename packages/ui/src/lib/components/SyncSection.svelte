@@ -31,8 +31,13 @@
   let serverKey = $state("");
   let serverError = $state<string | null>(null);
 
+  let refreshSeq = 0;
+  let alive = true;
   async function refresh() {
-    info = await api.syncStatus().catch(() => null);
+    const seq = ++refreshSeq;
+    const next = await api.syncStatus().catch(() => null);
+    if (!alive || seq !== refreshSeq) return;
+    info = next;
     // Not while the person is typing a server address.
     if (!showServer) serverUrl = info?.customUrl ?? "";
     // The server dropped this device's sign-in: the form to sign in again starts filled in.
@@ -40,9 +45,13 @@
   }
 
   $effect(() => {
+    alive = true;
     refresh();
     const timer = setInterval(refresh, 30_000);
-    return () => clearInterval(timer);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   });
 
   async function submit(e: SubmitEvent) {
