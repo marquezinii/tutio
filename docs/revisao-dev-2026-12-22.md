@@ -18,16 +18,15 @@ fora (dito no item) · ✖ não era problema (dito no item).
 
 ## Situação (2026-12-22, fim do dia)
 
-99 itens (97 da revisão e 2 achados ao corrigir, 4.41 e 4.42): 94 corrigidos na `dev`, 2 que não
-eram problema e **3 à espera do Felipe** (1.5, 4.37 e 4.39). Nada foi publicado.
+101 itens (97 da revisão e 4 achados ao corrigir, 4.41 a 4.44): 99 corrigidos na `dev` e 2 que não eram
+problema. Nenhum em aberto. Nada foi publicado.
 
 ## Checagens
 
 Depois das correções, tudo passou neste computador: `cargo fmt`; `clippy` (Windows e wasm32);
 `cargo test --workspace` (783); os 15 de `live_sync` contra o Supabase local, com a migração nova;
-156 testes de scripts; `pnpm check`; 399 testes da interface; os 146 fluxos no navegador (um deles
-esperava o endereço antigo da página da conta: corrigido e repetido sozinho); 30 testes JVM do
-Android.
+156 testes de scripts; `pnpm check`; 399 testes da interface; os 150 fluxos no navegador; 30 testes
+JVM do Android e o `clippy` do Rust do Android.
 
 **Não foi testado**, porque precisa de aparelho ou conta de verdade: celular Android (1.13, 2.16,
 2.17, 4.20, 4.21), iPhone/Safari (3.2, 3.6, 3.17 e as legendas com um filme tocando), instalador real
@@ -42,7 +41,7 @@ vistos com dados de teste.
 | 1.2 | ✔ `9cd32f8` | **Entrar na conta pelos Ajustes abre o perfil principal sem PIN**. O mesmo acontece quando o perfil em uso é apagado (aqui ou em outro aparelho): cai no primeiro perfil, até saindo de um infantil | `SyncSection.svelte:46-84`, `store/profiles.rs:29`, `commands/profiles.rs:70` | novo | conferido | quando o perfil ativo é substituído e há mais de um, chamar `askWhoIsWatching()` (depende do 1.1) |
 | 1.3 | ✔ `d4acc9a` | **PIN ou marca infantil definidos no site antes de o aparelho atualizar nunca chegam a ele**: a versão instalada ignora as colunas novas, mas avança o cursor | `store/migrations.rs:232-241`, `sync/mod.rs` | novo | conferido (dois revisores) | migração v20 que **volta** o cursor `sync.cursor.%.profiles` (não apagar: apagar refaz a junção do primeiro login) |
 | 1.4 | ✔ `d4acc9a` | **Excluir a conta e sair, como o site manda, apaga perfis, biblioteca, progresso e listas do aparelho**; o servidor já não tem cópia. Windows e Android guardam um backup `before-sign-out` que o app não menciona; o navegador não guarda nada. O site já está no ar com esse texto | `site/app/src/strings.mjs:82,87`, `commands/sync.rs:373`, `sync/account.rs:59` | regressão | conferido | ao sair, se a conta não existe mais, usar `forget_deleted_account` (existe e só os testes chamam). Corrigir o texto do site já |
-| 1.5 | ⏸ | **Trakt**: o app é "Development" (só o dono e até 16 convidados conectam) e o segredo do GitHub é do dia em que ele foi criado. O código vai dentro do instalador | `docs/releasing.md`, `release.yml:261,353` | novo | a confirmar por ti | código de Production no segredo antes do merge, ou apagar o segredo nesta versão e tirar o Trakt dos textos **Espera o Felipe:** código de Production no segredo `TUTIO_TRAKT_CLIENT_ID`, ou tirar o Trakt desta versão. |
+| 1.5 | ✔ `42b2fab` | **Trakt**: o app é "Development" (só o dono e até 16 convidados conectam) e o segredo do GitHub é do dia em que ele foi criado. O código vai dentro do instalador | `docs/releasing.md`, `release.yml:261,353` | novo | a confirmar por ti | código de Production no segredo antes do merge, ou apagar o segredo nesta versão e tirar o Trakt dos textos **Feito:** o Trakt ainda não aprovou a Production (Felipe, 2026-12-22): as versões públicas saem só com o SIMKL; os APKs de teste da `dev` continuam com o Trakt. O que repor quando aprovarem está em `docs/releasing.md`. |
 | 1.6 | ✔ `ffb0174` | **Importar do Trakt não traz episódio nenhum, só filmes**: a API deixou de mandar as temporadas por padrão | `trackers/trakt.rs:224` | novo | conferido (anúncio oficial do Trakt) | pedir `/sync/watched/shows?extended=progress`; o servidor falso dos testes deve exigir o parâmetro |
 | 1.7 | ✔ `ffb0174` | **Conectar Trakt/SIMKL cancela no primeiro erro de rede**; no celular, sair do app para digitar o código pode bastar | `ConnectedServices.svelte:65-77` | novo | conferido (gatilho no Android 15+ a confirmar) | erro de consulta não encerra: tentar até o código expirar e ao voltar para a tela |
 | 1.8 | ✔ `ffb0174` | **Filme ou episódio parado entre 80% e 92% some de "Continuar assistindo"** na importação seguinte, em todos os aparelhos | `trackers/mod.rs:58,291`, `store/trackers.rs:325` | novo | conferido | não importar a marca quando há posição inacabada da mesma época, ou mandar pausa em vez de parada nessa faixa |
@@ -166,14 +165,14 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 | 4.34 | ✔ `2f62a6e` | Página de pessoa pode quebrar com créditos repetidos | `person/+page.svelte:109`, `tmdb_service.rs:427` | novo | a confirmar | tirar repetidos por tipo e código depois do IMDb |
 | 4.35 | ✔ `ff83050` | Quem usa em espanhol, francês ou alemão cai na conta em português | `site/worker.js`, `AccountManageNote.svelte:8`, `Welcome.svelte:27` | novo | conferido | os apps abrem `/conta` ou `/en/account`; inglês quando o navegador só fala outra língua |
 | 4.36 | ✔ `ff83050` | "A lista foi atualizada" sem atualizar, na página da conta | `site/app/src/ui.mjs` `busy()` | novo | revisor | em `profile_gone`, recarregar o painel com a mensagem |
-| 4.37 | ⏸ | A política promete avisar antes de mudança importante e nada avisa | `site/build.mjs` | novo | revisor | decisão do Felipe: aviso único no app, ou mudar a promessa **Espera o Felipe:** tirar a promessa da política ou mostrar um aviso no app. |
+| 4.37 | ✔ `9a64105` | A política promete avisar antes de mudança importante e nada avisa | `site/build.mjs` | novo | revisor | decisão do Felipe: aviso único no app, ou mudar a promessa **Feito:** a política diz onde ver cada mudança e promete só o que dá para cumprir: e-mail antes de usar os dados da conta para outra coisa ou compartilhá-los. |
 | 4.38 | ✔ `ff83050` | A política omite o código de login por e-mail e o que os addons recebem do histórico; o prazo de dois dias dos IPs depende de um novo cadastro | `site/build.mjs:418,498`, R-DESC-10 | novo / antigo | revisor | completar os textos e a regra; suavizar o prazo ou agendar a limpeza |
-| 4.39 | ⏸ | Botão Sponsor aponta para conta sem página de patrocínio; `ko-fi.com/tutio` a confirmar | `.github/FUNDING.yml` | novo | conferido (Sponsors) | tirar a linha `github:` até a página existir; Felipe confirma o Ko-fi **Espera o Felipe:** confirmar se `ko-fi.com/tutio` é teu; a linha do GitHub já saiu (`ff83050`). |
+| 4.39 | ✔ `9a64105` | Botão Sponsor aponta para conta sem página de patrocínio; `ko-fi.com/tutio` a confirmar | `.github/FUNDING.yml` | novo | conferido (Sponsors) | tirar a linha `github:` até a página existir; Felipe confirma o Ko-fi **Feito:** o Ko-fi é `ko-fi.com/vemryx`; a linha do GitHub volta quando a página existir. |
 | 4.40 | ✔ `201c74d` | Os dados de teste da interface escondem falhas: entrar na conta não traz perfis nem avisa, importar backup só falha, trocar e apagar perfil não seguem as regras | `lib/mock.ts` | novo | revisor | aproximar do Rust o que cada correção tocar |
 | 4.41 | ✔ `0393993` | O próximo episódio (ou outro título) pode abrir parado no primeiro quadro: no fim do arquivo o mpv se pausa, e se pausava de novo entre o "tocar" e o "abrir" do Tutio | `tutio-player/src/lib.rs` `load`, `play.rs:196` | antigo | reproduzido | tocar depois de abrir **Achado** porque um teste de som travava com o computador ocupado |
 | 4.42 | ✔ `3baf6d4` | Primeira entrada na conta num aparelho novo: o perfil em uso virava o primeiro da lista em vez do principal, conforme a ordem dos códigos dos perfis | `sync/mod.rs` `apply_pull` | novo | reproduzido | guardar quem usa o aparelho antes de os perfis da conta chegarem |
-| 4.43 | ⬜ | Tocar num título e logo em seguida em Início (ou voltar) deixava a tela presa na página do título, com o endereço da outra | `routes/+layout.svelte` `onNavigate` | novo (visto no CI) | reproduzido, sempre | a página só é desenhada se a navegação ainda for a atual |
-| 4.44 | ⬜ | Num celular lento, voltar para Início parava uma tela mais abaixo, em cerca de 1 a cada 3 vezes: complemento do 2.20 | `routes/+layout.svelte` | novo (visto no CI) | reproduzido (processador 4x mais lento) | desligar a "âncora de rolagem" do navegador na página para a qual se volta |
+| 4.43 | ✔ `a69e799` | Tocar num título e logo em seguida em Início (ou voltar) deixava a tela presa na página do título, com o endereço da outra | `routes/+layout.svelte` `onNavigate` | novo (visto no CI) | reproduzido, sempre | a página só é desenhada se a navegação ainda for a atual |
+| 4.44 | ✔ `a69e799` | Num celular lento, voltar para Início parava uma tela mais abaixo, em cerca de 1 a cada 3 vezes: complemento do 2.20 | `routes/+layout.svelte` | novo (visto no CI) | reproduzido (processador 4x mais lento) | desligar a "âncora de rolagem" do navegador na página para a qual se volta |
 
 ## 5. O que está são
 
@@ -187,7 +186,7 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 
 ## 6. Ordem dos passos manuais
 
-1. Trakt (1.5), antes do merge.
+1. Trakt (1.5): nada a fazer agora, esta versão sai sem ele.
 2. Site (`node site/build.mjs`, `pnpm wrangler deploy` em `site/`) antes do merge: a política no ar diz
    menos do que o app novo manda ao TMDB.
 3. Merge de `dev` em `main`.
