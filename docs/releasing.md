@@ -9,15 +9,16 @@
 
 ## Pending
 
-- **One Supabase migration waits for the maintainer's OK**: `20261222000000` (a deleted profile
-  keeps its PIN and kids mark, so one brought back by another device comes back locked). `pnpm
-  supabase db push`, before or after the release: every version works with and without it.
-- **The site's privacy text goes out together with the next release from `dev`** (2026-12-21
-  round: cast, search order, Discover). It is written in `site/build.mjs`, not deployed: with
-  this round the app asks TMDB for more than a title's code (liked titles, genres and people for
-  Discover, a person's name), and the policy live today says otherwise. `node site/build.mjs`,
-  then `pnpm wrangler deploy` in `site/`, with the maintainer's OK. The web app needs a new build
-  too (see "Tutio in the browser" below) to get the round.
+- **The server, the site and the web app have the 2026-12-22 round; the apps don't yet.** Put live
+  2026-12-22 with the maintainer's OK, who wants no public release for now: `dev` stays off
+  `main` until they ask. Supabase is at `20261222000000` (a deleted profile keeps its PIN and kids
+  mark; every version of the apps works with it), the site is `7ab1a44c` (the privacy policy;
+  before: `b2001d9e`), and the web app with the account page is `527d963a` (CI's artifact of
+  `5da957b`; before: `43f38a32`). Checked live: the site's pages, downloads and feeds, one CSP per
+  address, 404 with `no-store` for missing files (for a few seconds after the deploy the old
+  version still answered them), and the web app's pages in a browser without an account. Not
+  checked: signing in with a real account. The account page tells people to export a backup before
+  signing out of a deleted account, because the public apps still erase what is on the device.
 - **The 2026-12-20 round is deployed (2026-12-20); `dev` may go to `main` when a release is
   wanted.** Done, in order: `supabase db push` (production at `20261220020000`: profile PINs,
   kids profiles, lists), `functions deploy tutio-signup` (its preflight names

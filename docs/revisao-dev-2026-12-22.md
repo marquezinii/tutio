@@ -19,7 +19,8 @@ fora (dito no item) · ✖ não era problema (dito no item).
 ## Situação (2026-12-22, fim do dia)
 
 103 itens (97 da revisão e 6 achados ao corrigir e testar, 4.41 a 4.46): 100 corrigidos na `dev`,
-2 que não eram problema e 1 limitação pequena que fica (4.46). Nenhum em aberto. Nada foi publicado.
+2 que não eram problema e 1 limitação pequena que fica (4.46). Nenhum em aberto. O servidor, o site e a
+versão web já estão no ar com elas (seção 6); os apps públicos, ainda não.
 
 ## Checagens
 
@@ -194,12 +195,9 @@ publicados; o resto já pode estar acontecendo em app.tutio.online. Tudo aqui é
 
 ## 6. Ordem dos passos manuais
 
-1. Trakt (1.5): nada a fazer agora, esta versão sai sem ele.
-2. Site (`node site/build.mjs`, `pnpm wrangler deploy` em `site/`) antes do merge: a política no ar diz
-   menos do que o app novo manda ao TMDB.
-3. Merge de `dev` em `main`.
-4. Versão web e página da conta, do artefato do CI, já com 1.4, 2.2 e a seção 3 corrigidos. O texto de
-   1.4 vai junto ou depois da versão, não antes: ele manda escolher "manter tudo neste aparelho", que só
-   a versão nova oferece.
-5. Supabase: a migração `20261222000000` (perfil excluído mantém PIN e marca infantil, 4.1), com `pnpm
-   supabase db push`. Pode ir antes ou depois da versão: todas funcionam com e sem ela.
+Feito em 2026-12-22, com o OK do Felipe: a migração `20261222000000` no Supabase, o site e a versão web
+com a página da conta (versões em `docs/releasing.md`). A página da conta pede um backup antes de sair,
+porque a versão pública dos apps ainda apaga os dados do aparelho ao sair (1.4).
+
+Falta, quando o Felipe quiser uma versão pública: o merge de `dev` em `main`. O Trakt fica fora dela
+(1.5).
