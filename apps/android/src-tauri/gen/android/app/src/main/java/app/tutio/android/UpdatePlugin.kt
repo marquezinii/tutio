@@ -745,7 +745,6 @@ object Updates {
       p.edit()
         .remove("session")
         .putInt("lastSession", id)
-        .putLong("committedCode", p.getLong("code", 0))
         .putClock(ctx, "committedAt", SystemClock.elapsedRealtime())
         .commit()
       try {
@@ -778,7 +777,6 @@ object Updates {
       .putInt("lastStatus", status)
       .putString("lastMessage", message?.take(300))
       .putLong("lastAt", System.currentTimeMillis())
-      .remove("committedCode")
       .removeClock("committedAt")
       .apply()
   }

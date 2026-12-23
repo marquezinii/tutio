@@ -825,21 +825,11 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     }
   }
 
-  private fun setMuted(m: Boolean) {
-    muted = m
-    applyVolume()
-    property("mute", m)
-  }
-
-  @Command
-  fun mute(invoke: Invoke) {
-    setMuted(invoke.getArgs().optBoolean("muted"))
-    invoke.resolve()
-  }
-
   @Command
   fun toggleMute(invoke: Invoke) {
-    setMuted(!muted)
+    muted = !muted
+    applyVolume()
+    property("mute", muted)
     invoke.resolve()
   }
 
@@ -957,20 +947,16 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       return
     }
     o.put("duration", if (p.duration == C.TIME_UNSET) JSONObject.NULL else p.duration / 1000.0)
-    o.put("position", p.currentPosition / 1000.0)
-    var aid: Any = "no"
     var sid: Any = "no"
     var audioLang: Any = JSONObject.NULL
-    numbered(p.currentTracks, C.TRACK_TYPE_AUDIO).forEachIndexed { n, r ->
+    numbered(p.currentTracks, C.TRACK_TYPE_AUDIO).forEach { r ->
       if (r.group.isTrackSelected(r.index)) {
-        aid = n + 1
         r.group.getTrackFormat(r.index).language?.let { audioLang = it }
       }
     }
     numbered(p.currentTracks, C.TRACK_TYPE_TEXT).forEachIndexed { n, r ->
       if (r.group.isTrackSelected(r.index)) sid = n + 1
     }
-    o.put("aid", aid)
     o.put("sid", sid)
     o.put("audioLang", audioLang)
     invoke.resolve(o)
@@ -1092,7 +1078,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private fun pipSupported() =
     PipRules.supported(Build.VERSION.SDK_INT, activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE))
 
-  private fun pipNow() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity.isInPictureInPictureMode
+  private fun pipNow() = activity.isInPictureInPictureMode
 
   /** Leaving now would put the film in the small window. */
   private fun pipOnLeave() =

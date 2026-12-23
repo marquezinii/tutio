@@ -14,9 +14,9 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// Release signing. keystore.properties (gitignored) holds storeFile, password and keyAlias:
-// locally it points at %USERPROFILE%\.tauri\tutio-android.jks, in CI the release job writes it
-// from secrets. Without it the release APK comes out unsigned (PR builds).
+// Release signing on this machine. keystore.properties (gitignored) holds storeFile, password and
+// keyAlias, and points at %USERPROFILE%\.tauri\tutio-android.jks. Without it the release APK comes
+// out unsigned: that is how CI builds it, and signs it in a job of its own (android-sign).
 val keystoreProperties = Properties().apply {
     val propFile = rootProject.file("keystore.properties")
     if (propFile.exists()) {
@@ -50,7 +50,6 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
@@ -113,8 +112,6 @@ dependencies {
     // Reads the sound modes' numbers and reference levels in SoundTest. The version the app
     // already gets through Tauri (pinned below); org.json is only a stub on the plain JVM.
     testImplementation("com.fasterxml.jackson.core:jackson-databind:2.13.5")
-    androidTestImplementation("androidx.test.ext:junit:1.1.4")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
 // SoundTest reads these two from the core: without them here, new numbers in the sound modes left
