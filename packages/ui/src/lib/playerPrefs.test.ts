@@ -74,6 +74,19 @@ describe("player preferences", () => {
     expect(await m.savePlayerPrefs({ volume: 70 })).toBe(true);
     expect(savePlayerPrefsApi).toHaveBeenCalledWith({ ...m.PLAYER_DEFAULTS, volume: 70 });
   });
+
+  it("a_change_that_was_not_saved_goes_back_to_what_is", async () => {
+    playerPrefsApi.mockResolvedValue({ volume: 40 });
+    const m = await load();
+    expect(await m.savePlayerPrefs({ seekStep: 5 })).toBe(true);
+    savePlayerPrefsApi.mockRejectedValueOnce("storage_failed: disk full");
+    const lost = m.savePlayerPrefs({ volume: 90, seekStep: 30 });
+    // Moved again while the first save was failing: that one stays.
+    const kept = m.savePlayerPrefs({ volume: 60 });
+    await expect(lost).rejects.toBe("storage_failed: disk full");
+    expect(await kept).toBe(true);
+    expect(m.playerPrefs.volume).toBe(60);
+  });
 });
 
 it("two early edits share one read, write in order and roll back only the failed save", async () => {

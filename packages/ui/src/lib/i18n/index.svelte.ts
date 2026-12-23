@@ -111,7 +111,10 @@ export function isDayOnly(iso: string): boolean {
 /**
  * `Intl` date in the current language. Add-ons send release days as midnight UTC, which
  * west of Greenwich is still the evening before: those are shown as the day they name.
+ * Empty for what isn't a date (add-ons also send "TBA").
  */
 export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions) {
-  return new Date(iso).toLocaleDateString(state.locale, isDayOnly(iso) ? { ...opts, timeZone: "UTC" } : opts);
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString(state.locale, isDayOnly(iso) ? { ...opts, timeZone: "UTC" } : opts);
 }

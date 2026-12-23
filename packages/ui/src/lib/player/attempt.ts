@@ -47,16 +47,6 @@ export function keepsSavedPlace(savedAt: number | undefined, from: number | null
 }
 
 /**
- * What the torrent engine says about the torrent being played: the peers connected now
- * (undefined until it has something to report) and the download speed as text. Null: no
- * torrent is live.
- */
-export function liveStats(stats: unknown): { peers: number | undefined; speed: string } | null {
-  const live = (stats as { live?: { snapshot?: { peer_stats?: { live?: number } }; download_speed?: { human_readable?: string } } } | null)?.live;
-  return live ? { peers: live.snapshot?.peer_stats?.live, speed: live.download_speed?.human_readable ?? "" } : null;
-}
-
-/**
  * The progress row of one video of a title, as the page hands it to the backend (`updatedAt`
  * 0: the core dates it). `stream`: the source worth resuming with, when one played.
  */

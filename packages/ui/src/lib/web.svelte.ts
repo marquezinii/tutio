@@ -7,9 +7,9 @@
 //
 // One tab owns the database at a time (a Web Lock in the worker). A second tab shows "open in
 // another tab" with a button that takes it over: the first tab then lets go and says the same.
-import { forgetViewerStorage, readStorage, writeStorage } from "./storage";
 import { setLocale, systemLocale } from "./i18n/index.svelte";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
+import { forgetViewerStorage, inTab } from "./pageStorage";
 import { checkProgram, enterNewVersion, holdProgram, keepProgram, programStatus, watchInstall } from "./pwa.svelte";
 import { emitWeb } from "./webEvents";
 import { measureCaps, playerWorker, webCommand, webPlay, webSet, webStop } from "./webPlayer";
@@ -32,6 +32,8 @@ type Local = { [K in CommandName]?: (args: ArgsOf<K>) => RetOf<K> | Promise<RetO
 /** What the page answers itself: what only an app has, as a browser has it. */
 const LOCAL: Local = {
   open_link: ({ url }) => {
+    // The web and an email, nothing a page could run (the apps' rule is `link_allowed`).
+    if (!/^(https:\/\/|mailto:)/i.test(url)) throw "invalid_url";
     window.open(url, "_blank", "noopener,noreferrer");
   },
   update_status: programStatus,
@@ -41,7 +43,7 @@ const LOCAL: Local = {
   },
   update_hold: ({ ms }) => holdProgram(ms),
   update_notice: () => ({ requested: false, waitingSince: null }),
-  device_insets: () => ({ top: 0, bottom: 0 }),
+  device_insets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   discord_available: () => false,
   discord_presence: () => {},
   torrent_stats: () => null,
@@ -166,7 +168,9 @@ async function started() {
   starting = true;
   // A version kept since the last visit comes in now: the page opens again with it.
   if (await enterNewVersion()) return;
-  const take = readStorage("sessionStorage", TAKE) !== null && writeStorage("sessionStorage", TAKE, null);
+  // In a browser that keeps nothing for the page, the worker finds out and says so.
+  const take = inTab.get(TAKE) !== null;
+  inTab.remove(TAKE);
   if (take) channel?.postMessage("take");
   boot(take);
 }
@@ -176,9 +180,8 @@ async function started() {
  * holds (the profile, the lists, a film and its place) is from before the other tab's turn.
  */
 export function useHere() {
-  if (!writeStorage("sessionStorage", TAKE, "1")) {
-    channel?.postMessage("take");
-  }
+  // Where the page can't leave itself a note, the other tab is told now.
+  if (!inTab.set(TAKE, "1")) channel?.postMessage("take");
   location.reload();
 }
 

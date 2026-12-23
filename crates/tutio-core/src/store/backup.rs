@@ -28,7 +28,12 @@ impl Store {
         }
         for p in &data.progress {
             let p = Progress {
+                position_secs: p.position_secs.max(0.0),
+                duration_secs: p.duration_secs.max(0.0),
                 updated_at: sane_date(p.updated_at),
+                // Backups carry none (`Progress::stream`): one written into a file would be
+                // what "Continue watching" plays, instead of a source from the person's add-ons.
+                stream: None,
                 ..p.clone()
             };
             let newer = match self.progress(profile, &p.video_id)? {
@@ -204,6 +209,35 @@ mod tests {
         assert!(s.export().is_ok());
         assert!(s.continue_watching(P, 5).is_ok());
         assert!(s.progress(P, "tt1:1:1").is_ok());
+    }
+
+    /// A file can't choose what plays: a source written into it is left out, and the one this
+    /// device remembers stays.
+    #[test]
+    fn a_backup_never_brings_a_source_to_play() {
+        let s = Store::open_in_memory().unwrap();
+        let mut kept = progress("tt1", "tt1", 10.0);
+        kept.stream = Some(r#"{"url":"https://cdn/mine"}"#.into());
+        kept.updated_at = 100;
+        s.save_progress(P, &kept).unwrap();
+        let from_file = |id: &str| {
+            let mut p = progress(id, id, -30.0);
+            p.stream = Some(r#"{"url":"https://elsewhere/x.mp4"}"#.into());
+            p.updated_at = i64::MAX;
+            p
+        };
+        let data = ProfileData {
+            progress: vec![from_file("tt1"), from_file("tt2")],
+            ..Default::default()
+        };
+        s.merge_profile_data(P, &data).unwrap();
+        let one = s.progress(P, "tt1").unwrap().unwrap();
+        assert_eq!(one.stream, kept.stream);
+        assert_eq!(
+            one.position_secs, 0.0,
+            "a place before the start is the start"
+        );
+        assert_eq!(s.progress(P, "tt2").unwrap().unwrap().stream, None);
     }
 
     #[test]

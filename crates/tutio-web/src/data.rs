@@ -32,6 +32,9 @@ pub(crate) struct AddonsAccess {
     main_id: Option<i64>,
 }
 
+/// What was asked for the account that has since signed out: none of it is kept.
+pub(crate) const SIGNED_OUT_MEANWHILE: &str = "signed_out_meanwhile";
+
 /// A backup as the page downloads it: the file's name and its contents.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,8 +56,10 @@ impl Web {
     pub(crate) async fn install_addon(&self, url: &str) -> Result<Addon, String> {
         let era = self.era.get();
         let addon = self.client.install(url).await.map_err(err)?;
-        if self.era.get() != era {
-            return Err("signed_out".into());
+        // Signed out meanwhile: its address, maybe with a personal key, isn't for whoever uses
+        // this browser next (R-SYNC-14).
+        if era != self.era.get() {
+            return Err(SIGNED_OUT_MEANWHILE.into());
         }
         {
             let st = self.store.lock().unwrap();
@@ -461,6 +466,7 @@ impl Web {
 
     pub(crate) async fn import_stremio(&self, a: &Value) -> Result<ImportReport, String> {
         self.check_manage_device()?;
+        let era = self.era.get();
         let (email, password, auth_key): (Option<String>, Option<String>, Option<String>) =
             (arg(a, "email")?, arg(a, "password")?, arg(a, "authKey")?);
         let http = self.client.http().clone();
@@ -474,6 +480,13 @@ impl Web {
             _ => return Err("stremio_credentials".into()),
         };
         let profile = import::read_stremio(&http, &key).await.map_err(err)?;
+        // Nobody signs out halfway; and who signed out meanwhile gets none of it in the emptied
+        // database.
+        let _guard = self.sync_lock.lock().await;
+        if era != self.era.get() {
+            return Err(SIGNED_OUT_MEANWHILE.into());
+        }
+        self.check_manage_device()?;
         let report = import::apply_import(
             &self.client,
             &self.store,
@@ -500,6 +513,11 @@ impl Web {
     /// Restores a backup file the person picked (merged, nothing is deleted).
     pub(crate) async fn backup_import(&self, json: &str) -> Result<ImportReport, String> {
         self.check_manage_device()?;
+        let era = self.era.get();
+        let _guard = self.sync_lock.lock().await;
+        if era != self.era.get() {
+            return Err(SIGNED_OUT_MEANWHILE.into());
+        }
         let report = import::restore_backup(&self.client, &self.store, self.profile(), json)
             .await
             .map_err(err)?;

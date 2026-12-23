@@ -4,6 +4,7 @@ import { viewer } from "./session.svelte";
 import type { Binge, Candidate, MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
 import { t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
+import { savedObject } from "./saved";
 
 /** What the player page should play next. Set before navigating to /player. */
 interface PlaybackRequest {
@@ -119,7 +120,8 @@ export function resume(p: Progress): boolean {
   let stream: Stream | undefined;
   if (p.stream) {
     try {
-      stream = JSON.parse(p.stream) as Stream;
+      const saved = savedObject(p.stream);
+      if (saved.url || saved.infoHash || saved.ytId || saved.externalUrl) stream = saved as unknown as Stream;
     } catch {
       stream = undefined;
     }

@@ -95,7 +95,8 @@ async fn download_whole(
 /// The format, as a file extension the players recognise: from the text itself when it says
 /// (add-ons often serve WebVTT or ASS from addresses with no extension), else the address's.
 pub fn format_of(url: &str, body: &[u8]) -> &'static str {
-    let head = String::from_utf8_lossy(&body[..body.len().min(2048)]);
+    let head = &body[..body.len().min(2048)];
+    let head = utf16(head).unwrap_or_else(|| String::from_utf8_lossy(head).into_owned());
     let head = head.trim_start_matches('\u{feff}').trim_start();
     if head.starts_with("WEBVTT") {
         return "vtt";
@@ -116,12 +117,40 @@ pub fn format_of(url: &str, body: &[u8]) -> &'static str {
     }
 }
 
-/// The text of a subtitle file: UTF-8 (a byte-order mark dropped), else Latin-1, as older
-/// Portuguese and Spanish SRTs often are.
+/// The text of a subtitle file: UTF-16 or UTF-8 (a byte-order mark dropped), else
+/// Windows-1252, as older Portuguese and Spanish SRTs often are.
 fn decode(body: &[u8]) -> String {
-    match std::str::from_utf8(body) {
+    utf16(body).unwrap_or_else(|| match std::str::from_utf8(body) {
         Ok(s) => s.trim_start_matches('\u{feff}').to_owned(),
-        Err(_) => body.iter().map(|&b| b as char).collect(),
+        Err(_) => body.iter().map(|&b| windows_1252(b)).collect(),
+    })
+}
+
+/// A file saved as "Unicode" on Windows: UTF-16, which its byte-order mark tells.
+fn utf16(body: &[u8]) -> Option<String> {
+    let unit = match body {
+        [0xFF, 0xFE, ..] => u16::from_le_bytes,
+        [0xFE, 0xFF, ..] => u16::from_be_bytes,
+        _ => return None,
+    };
+    let units = body[2..].as_chunks().0.iter().map(|b| unit(*b));
+    Some(
+        char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+    )
+}
+
+/// Latin-1, but for the row Windows gave to curly quotes, dashes and the ellipsis.
+fn windows_1252(byte: u8) -> char {
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
+        'ž', 'Ÿ',
+    ];
+    match byte {
+        0x80..=0x9F => HIGH[usize::from(byte - 0x80)],
+        _ => byte as char,
     }
 }
 
@@ -166,21 +195,19 @@ fn stamp(ms: u64) -> String {
 fn srt_time(t: &str) -> Option<u64> {
     let t = t.trim().replace(',', ".");
     let (hms, frac) = t.split_once('.').unwrap_or((&t, "0"));
+    // Read as u32, so that no hour count overflows below.
     let parts: Vec<u64> = hms
         .split(':')
-        .map(|p| p.trim().parse().ok())
+        .map(|p| p.trim().parse::<u32>().ok().map(u64::from))
         .collect::<Option<_>>()?;
     let secs = match parts[..] {
-        [h, m, s] => h
-            .checked_mul(3600)?
-            .checked_add(m.checked_mul(60)?)?
-            .checked_add(s)?,
-        [m, s] => m.checked_mul(60)?.checked_add(s)?,
+        [h, m, s] => h * 3600 + m * 60 + s,
+        [m, s] => m * 60 + s,
         _ => return None,
     };
     let frac: String = frac.chars().take(3).collect();
     let ms: u64 = format!("{frac:0<3}").parse().ok()?;
-    secs.checked_mul(1000)?.checked_add(ms)
+    Some(secs * 1000 + ms)
 }
 
 /// Cue lines made safe for WebVTT: no blank lines inside a cue and no `-->` (which starts a
@@ -417,6 +444,35 @@ mod tests {
     fn latin1_srt_is_read() {
         let vtt = to_webvtt(b"1\n00:00:01,000 --> 00:00:02,000\nCora\xe7\xe3o\n", "srt").unwrap();
         assert!(vtt.contains("Coração"));
+        // Windows' own quotes and dashes, where Latin-1 has control characters.
+        let vtt = to_webvtt(
+            b"1\n00:00:01,000 --> 00:00:02,000\n\x93\xc9\x94 \x97 n\xe3o\x85\n",
+            "srt",
+        )
+        .unwrap();
+        assert!(vtt.contains("“É” — não…"), "{vtt}");
+    }
+
+    #[test]
+    fn a_file_saved_as_unicode_is_read() {
+        let srt = "\u{feff}1\r\n00:00:01,000 --> 00:00:02,000\r\nCoração 🎬\r\n";
+        let le: Vec<u8> = srt.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = srt.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        for body in [le, be] {
+            assert_eq!(format_of("https://x/a", &body), "srt");
+            let vtt = to_webvtt(&body, "srt").unwrap();
+            assert!(vtt.contains("Coração 🎬"), "{vtt}");
+        }
+        let vtt = "\u{feff}WEBVTT\n\n00:01.000 --> 00:02.000\nHi\n";
+        let body: Vec<u8> = vtt.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(format_of("https://x/a.srt", &body), "vtt");
+        assert!(to_webvtt(&body, "vtt").is_some());
+    }
+
+    #[test]
+    fn a_time_no_film_has_is_not_a_cue() {
+        let srt = b"1\n00:00:01,000 --> 99999999999999999:00:00,000\nHi\n\n2\n4294967295:59:59,999 --> 4294967295:59:59,9999\nHi\n";
+        assert_eq!(to_webvtt(srt, "srt"), None);
     }
 
     #[test]

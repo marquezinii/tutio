@@ -53,7 +53,7 @@ impl Cloud {
             pages += 1;
             if pages > MAX_PAGES {
                 return Err(Error::Invalid(format!(
-                    "sync pull exceeded {MAX_PAGES} pages for {table}"
+                    "bad_answer: sync pull exceeded {MAX_PAGES} pages for {table}"
                 )));
             }
             let url = self.endpoint(&format!(

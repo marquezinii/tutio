@@ -12,7 +12,7 @@
   import ProfileEditor from "#lib/components/ProfileEditor.svelte";
   import SyncSection from "#lib/components/SyncSection.svelte";
   import ConnectedServices from "#lib/components/ConnectedServices.svelte";
-  import { LOCALES, errorText, locale, setLocale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
+  import { LOCALES, errorTextOr, locale, setLocale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { MAX_PROFILES, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { openOnboarding } from "#lib/onboarding.svelte.ts";
@@ -122,7 +122,7 @@
     try {
       flash(tn("settings.cacheCleared", await api.clearCache()));
     } catch (e) {
-      flash(errorText(e));
+      flash(errorTextOr(e, "err.unexpected"));
     }
   }
 
@@ -154,7 +154,7 @@
         }
       }
     } catch (e) {
-      flash(errorText(e));
+      flash(errorTextOr(e, "err.unexpected"));
       return;
     } finally {
       clearingContinue = false;
@@ -229,7 +229,7 @@
       await api.clearSourceStats();
       flash(t("settings.sourceHistoryCleared"));
     } catch (e) {
-      flash(errorText(e));
+      flash(errorTextOr(e, "err.unexpected"));
     }
   }
 
@@ -304,7 +304,7 @@
       if (next) hidden = next;
       else flash(t("settings.homeNotSaved"));
     } catch (err) {
-      flash(errorText(err));
+      flash(errorTextOr(err, "err.unexpected"));
     }
     // The switch flipped itself; when nothing was saved, `checked` doesn't change, so Svelte
     // wouldn't touch the box: set it to what the saved rows say.
@@ -370,7 +370,7 @@
     try {
       flash(t("settings.backupSaved", { path: await api.exportBackup() }));
     } catch (e) {
-      flash(t("settings.backupFailed", { error: errorText(e) }));
+      flash(t("settings.backupFailed", { error: errorTextOr(e, "err.unexpected") }));
     } finally {
       backupBusy = false;
     }
@@ -392,7 +392,7 @@
       else leftOut = text;
       loadSaved();
     } catch (err) {
-      flash(errorText(err));
+      flash(errorTextOr(err, "err.unexpected"));
     } finally {
       backupBusy = false;
     }

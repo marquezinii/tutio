@@ -135,7 +135,7 @@
   });
   // Edge to edge on Android: the system bars' real sizes (the page can reload, so ask each time).
   if (isAndroid) {
-    api.deviceInsets().then(({ top, bottom, left = 0, right = 0 }) => {
+    api.deviceInsets().then(({ top, bottom, left, right }) => {
       const css = document.documentElement.style;
       css.setProperty("--safe-top", `${top}px`);
       css.setProperty("--safe-bottom", `${bottom}px`);

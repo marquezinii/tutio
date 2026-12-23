@@ -202,7 +202,7 @@ pub async fn first_meta(
             next += 1;
         }
     }
-    Err(last_err.unwrap_or_else(|| Error::InvalidUrl(format!("no addon provides meta for {id}"))))
+    Err(last_err.unwrap_or_else(|| Error::Invalid(format!("no_details: {id}"))))
 }
 
 /// How long one catalog gets to answer a search before its row shows as failed.
@@ -240,7 +240,7 @@ fn unique(mut metas: Vec<MetaPreview>) -> Vec<MetaPreview> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     async fn meta_addon(name: &str, answer: ResponseTemplate) -> (MockServer, Addon) {
@@ -254,7 +254,7 @@ mod tests {
             .mount(&s)
             .await;
         Mock::given(method("GET"))
-            .and(path("/meta/movie/tt1.json"))
+            .and(path_regex("^/meta/movie/"))
             .respond_with(answer)
             .mount(&s)
             .await;
@@ -294,7 +294,37 @@ mod tests {
     async fn meta_reports_the_failure_when_every_addon_fails() {
         let (_a, down) = meta_addon("down", ResponseTemplate::new(500)).await;
         let client = AddonClient::default();
-        assert!(first_meta(&client, &[down], "movie", "tt1").await.is_err());
+        let failed = |addons: Vec<Addon>| {
+            let client = client.clone();
+            async move {
+                let e = first_meta(&client, &addons, "movie", "tt1").await;
+                e.unwrap_err().to_string()
+            }
+        };
+        assert!(failed(vec![down]).await.starts_with("bad_answer: HTTP 500"));
+        assert_eq!(failed(Vec::new()).await, "no_details: tt1");
+    }
+
+    /// Some add-ons answer with their own id for a title asked by its IMDb one. The library, the
+    /// seen marks and the sources go by the id asked for: two ids made one title two. The other
+    /// way round the IMDb id stays: few add-ons have sources for `tmdb:7`.
+    #[tokio::test]
+    async fn a_title_keeps_the_id_it_was_asked_by() {
+        for (asked, answered, kept) in [
+            ("tt1", "tmdb:7", "tt1"),
+            ("tt1", "tt2", "tt1"),
+            ("kitsu:3", "mal:4", "kitsu:3"),
+            ("tmdb:7", "tt1", "tt1"),
+        ] {
+            let answer = ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "meta": {"id": answered, "type": "movie", "name": "One"}
+            }));
+            let (_a, other) = meta_addon("other", answer).await;
+            let got = first_meta(&AddonClient::default(), &[other], "movie", asked)
+                .await
+                .unwrap();
+            assert_eq!(got.preview.id, kept, "{asked} answered as {answered}");
+        }
     }
 
     #[test]

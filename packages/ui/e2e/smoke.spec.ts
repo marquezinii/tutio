@@ -523,7 +523,7 @@ test("clearing Continue watching that fails says so, not how many went", async (
   await row.getByRole("button", { name: "Clear" }).click();
   const errors = await pageErrors(page, async () => {
     await row.getByRole("button", { name: "Press again to clear" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "mock_failure" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Something went wrong" })).toBeVisible();
   });
   await expect(page.getByText(/Removed \d+ titles? from Continue watching/)).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -1125,6 +1125,27 @@ test("a title goes into a new list and the library shows it", async ({ page }) =
   await expect(page.getByRole("heading", { name: "Weekend", level: 1 })).toBeVisible();
   await expect(page.locator(".poster-grid a.card")).toHaveCount(1);
   if (title) await expect(page.locator(".poster-grid")).toContainText(title);
+});
+
+// "Your library is empty" sent the person to look for titles they already had.
+test("a library that can't be read says so and asks again", async ({ page }) => {
+  await openHome(page, { fail: "library_list" });
+  await page.getByRole("link", { name: "Library" }).first().click();
+  await expect(page.getByRole("alert")).toContainText("Couldn't read these titles");
+  await expect(page.getByText("Your library is empty")).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { tutioMock: { works(cmd: string): void } }).tutioMock.works("library_list"));
+  await page.getByRole("button", { name: "Try again" }).click();
+  // The mock's library has nothing in it: now that it was read, the page may say so.
+  await expect(page.getByText("Your library is empty")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a playback setting that isn't saved says so", async ({ page }) => {
+  await openHome(page, { fail: "setting_set:player" });
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByLabel("Preferred quality").selectOption("hd");
+  await expect(page.getByText("Couldn't save that change")).toBeVisible();
+  await expect(page.getByLabel("Preferred quality"), "back to what is saved").not.toHaveValue("hd");
 });
 
 // A family member's device signs in with a code emailed to the account (the mock's is

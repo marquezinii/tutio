@@ -32,7 +32,8 @@ use crate::error::{Error, Result};
 use crate::store::{FINISHED_AT, Imported, Progress, SeenMark, Store};
 
 /// A service a profile can connect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Service {
     Trakt,
     Simkl,
@@ -41,7 +42,7 @@ pub enum Service {
 impl Service {
     pub const ALL: [Service; 2] = [Service::Trakt, Service::Simkl];
 
-    /// The name the store and the interface use.
+    /// The name the store and the interface use (serde writes the same one).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Trakt => "trakt",
@@ -1154,7 +1155,7 @@ fn tokens(answer: &Answer, url: &str) -> Result<Tokens> {
         .filter(|t| !t.is_empty())
         .ok_or_else(|| {
             Error::Invalid(format!(
-                "{} answered without a token",
+                "bad_answer: {} gave no token",
                 crate::error::redact(url)
             ))
         })?
@@ -1162,7 +1163,11 @@ fn tokens(answer: &Answer, url: &str) -> Result<Tokens> {
     let created = v["created_at"].as_i64().unwrap_or_else(now);
     Ok(Tokens {
         access_token,
-        refresh_token: v["refresh_token"].as_str().map(str::to_owned),
+        // An empty one is none: kept, it would replace the one that works.
+        refresh_token: v["refresh_token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned),
         expires_at: v["expires_in"].as_i64().map(|s| created.saturating_add(s)),
     })
 }
@@ -1180,7 +1185,7 @@ fn error_code(answer: &Answer, url: &str) -> Option<String> {
 /// An answer that came without what it should carry.
 fn bad(url: &str) -> Error {
     Error::Invalid(format!(
-        "{} answered without what was asked",
+        "bad_answer: {} left out what was asked",
         crate::error::redact(url)
     ))
 }
@@ -1188,6 +1193,11 @@ fn bad(url: &str) -> Error {
 /// A date from a service, in Unix seconds.
 fn date(v: &Value) -> Option<i64> {
     v.as_str().and_then(iso8601_secs)
+}
+
+/// A season's or an episode's number.
+fn number(v: &Value) -> Option<u32> {
+    u32::try_from(v.as_u64()?).ok()
 }
 
 /// The fraction of a video a service's percentage stands for.

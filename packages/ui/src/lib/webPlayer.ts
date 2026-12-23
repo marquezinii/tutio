@@ -10,7 +10,8 @@
 // sound mode changes that, and only for a host that turned out to send them (`Way`, webSound.ts).
 import { soundMode } from "./player/sound";
 import type { SoundShape } from "./player/soundDsp";
-import type { PlaybackInfo, PlayerEvent, SoundMode, Stream } from "./types";
+import { readPlayerPrefs } from "./saved";
+import type { PlaybackInfo, PlayerEvent, PlayerPrefs, SoundMode, Stream } from "./types";
 import { emitWeb } from "./webEvents";
 import { allowsCors, isTaken, releaseSound, setTakenVolume, shapeSound, soundCapable, wakeSound } from "./webSound";
 
@@ -455,19 +456,19 @@ function unload(v: HTMLVideoElement) {
 }
 
 /** The player preferences Settings saved (the subset a `<video>` can follow). */
-async function prefs(): Promise<Record<string, unknown>> {
+async function prefs(): Promise<PlayerPrefs> {
   const raw = (await ask("setting_get", { key: "player" }).catch(() => null)) as string | null;
   try {
-    return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    return readPlayerPrefs(raw);
   } catch {
     return {};
   }
 }
 
 /** Settings' subtitle look, as the cues' style (mpv's sub-scale, sub-color, sub-style, sub-bold). */
-function styleCues(p: Record<string, unknown>) {
-  const scale = Math.min(2.5, Math.max(0.5, typeof p.subScale === "number" ? p.subScale : 1));
-  const color = typeof p.subColor === "string" && /^#[0-9a-f]{6}$/i.test(p.subColor) ? p.subColor : "#FFFFFF";
+function styleCues(p: PlayerPrefs) {
+  const scale = Math.min(2.5, Math.max(0.5, p.subScale ?? 1));
+  const color = p.subColor && /^#[0-9a-f]{6}$/i.test(p.subColor) ? p.subColor : "#FFFFFF";
   const look =
     p.subStyle === "box"
       ? "background: rgba(0,0,0,.7); text-shadow: none;"

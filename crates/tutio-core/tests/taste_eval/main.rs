@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use catalogue::Title;
 use people::{Drawn, NOW, Person};
 use tutio_core::for_you;
-use tutio_core::taste::suggest::{self, Known, Page, Reason};
+use tutio_core::taste::suggest::{self, Did, Known, Page, Reason};
 use tutio_core::taste::{Evidence, Facts, How, Taste, TitleHistory, weigh};
 
 /// Titles somebody looks at before deciding whether the page knows them.
@@ -279,8 +279,8 @@ fn check(reason: &Reason, evidence: &[Evidence], titles: &[&Title]) {
     match reason {
         Reason::Title { how, id, .. } => {
             let e = evidence.iter().find(|e| e.id == *id).expect("theirs");
-            assert_eq!(e.how, *how);
-            assert!(e.liked() && *how != How::Left && *how != How::Refused);
+            assert_eq!(Did::of(e.how), Some(*how));
+            assert!(e.liked());
         }
         Reason::Person {
             name, titles: said, ..

@@ -16,8 +16,9 @@
   import ScrollRow from "#lib/components/ScrollRow.svelte";
   import { genreLabel } from "#lib/genres.ts";
   import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
+  import { inTab } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
-  import { readStorage, writeStorage } from "#lib/storage.ts";
+  import { savedObject, text } from "#lib/saved.ts";
   import { isKids, viewerStorageKey } from "#lib/session.svelte.ts";
   import type { DiscoverCatalog, MetaPreview } from "#lib/types.ts";
 
@@ -26,8 +27,9 @@
   function savedChoice(): Choice | null {
     if (!savedKey) return null;
     try {
-      const c = JSON.parse(readStorage("sessionStorage", savedKey) ?? "null");
-      if (typeof c?.type === "string" && typeof c.catalog === "string" && typeof c.genre === "string") return c;
+      const saved = savedObject(inTab.get(savedKey));
+      const [type, catalog, genre] = [text(saved.type), text(saved.catalog), text(saved.genre)];
+      if (type !== undefined && catalog !== undefined && genre !== undefined) return { type, catalog, genre };
     } catch {
       // A damaged choice doesn't stop the first available catalog from opening.
     }
@@ -103,7 +105,7 @@
         returning = false;
         return;
       }
-      if (savedKey) writeStorage("sessionStorage", savedKey, saved);
+      if (savedKey) inTab.set(savedKey, saved);
       // Back from a title returns to this choice, not to the one a "See all" link carried: the
       // link's address leaves the history (a shallow goto would keep it in page.url).
       if (page.url.searchParams.has("type")) {

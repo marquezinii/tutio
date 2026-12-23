@@ -109,6 +109,12 @@ pub fn media(kind: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `id` is an IMDb title id (`tt` and digits), the only outside id TMDB is asked about.
+pub fn is_imdb(id: &str) -> bool {
+    id.strip_prefix("tt")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 // ---- wire shapes (only what is read; an odd field costs its own item, never the answer) ---------------------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
@@ -569,8 +575,7 @@ impl CreditCandidate {
 /// An IMDb id as IMDb writes them: anything else is no id.
 pub fn imdb_id(s: Option<&str>) -> Option<String> {
     let s = s?.trim();
-    (s.len() > 2 && s.starts_with("tt") && s[2..].bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.to_owned())
+    is_imdb(s).then(|| s.to_owned())
 }
 
 /// Playing themselves (a talk show guest, a documentary's interviewee) isn't a role.
@@ -978,12 +983,12 @@ impl Tmdb {
         serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url, e))
     }
 
-    /// TMDB's id for an IMDb id (`tt…`) of this kind; `None` when TMDB doesn't know it.
+    /// TMDB's id for an IMDb id ([`is_imdb`]) of this kind; `None` when TMDB doesn't know it.
     pub async fn find(&self, kind: &str, imdb: &str) -> Result<Option<u64>> {
         let Some(media) = media(kind) else {
             return Ok(None);
         };
-        if !imdb.starts_with("tt") || !imdb[2..].bytes().all(|b| b.is_ascii_digit()) {
+        if !is_imdb(imdb) {
             return Ok(None);
         }
         let found: Found = self

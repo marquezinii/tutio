@@ -100,7 +100,7 @@
 
 The desktop updater signer (`scripts/sign-minisign.mjs`, used by `windows-sign`) was checked
 with the real key on 2026-12-19: CI's `updater-signer` job signs a throwaway file with it on
-every push that touches the release tooling and only passes when the signature verifies
+every push that touches the signer or what it reads, and only passes when the signature verifies
 against the pinned key. The first real release through `windows-sign` is still the first run of
 that job; a dry run beforehand (`gh workflow run release.yml --ref main -f desktop=true -f
 android=true -f dry-run=true`) costs nothing.

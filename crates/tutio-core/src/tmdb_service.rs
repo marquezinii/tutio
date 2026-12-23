@@ -121,14 +121,25 @@ impl Breaker {
     }
 }
 
+/// Why a kids profile can be shown nothing: its titles' ratings come from TMDB.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum KidsBlock {
+    /// This build has no TMDB access.
+    NoTmdb,
+    /// "Titles and posters in your language" is off.
+    Off,
+    /// TMDB doesn't answer for now.
+    Resting,
+}
+
 /// Whether the profile in use is a kids profile, and when it is, why nothing can be shown (the
-/// interface explains it): `no_tmdb` (this build has no TMDB access), `off` ("Titles and
-/// posters in your language" is off), `resting` (TMDB doesn't answer for now).
+/// interface explains it).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct KidsStatus {
     pub kids: bool,
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<KidsBlock>,
 }
 
 /// TMDB for one app: the client (`None` when the build has no token), the gate and the breaker.
@@ -167,6 +178,11 @@ pub fn known_id(store: &Store, item: &TitleRef) -> Option<Option<u64>> {
     if let Some(rest) = item.id.strip_prefix("tmdb:") {
         let id = rest.split(':').next().and_then(|n| n.parse().ok());
         return Some(id.filter(|&id: &u64| id != 0));
+    }
+    // Only IMDb ids can be looked up. Said here, without a request: an answer that never left
+    // the device would count as TMDB answering while it is down (see `TmdbService::tally`).
+    if !tmdb::is_imdb(&item.id) {
+        return Some(None);
     }
     let (v, age) = store.cache_get(&id_key(item)).ok()??;
     id_from_cache(&v, age)
@@ -646,7 +662,7 @@ impl TmdbService {
                     tracing::warn!(profile, error = %e, "could not read kids flag; failing closed");
                     return KidsStatus {
                         kids: true,
-                        blocked: Some("resting"),
+                        blocked: Some(KidsBlock::Resting),
                     };
                 }
             }
@@ -658,11 +674,11 @@ impl TmdbService {
             };
         }
         let blocked = if self.tmdb.is_none() {
-            Some("no_tmdb")
+            Some(KidsBlock::NoTmdb)
         } else if !kids::tmdb_switch_on(ui.as_deref()) {
-            Some("off")
+            Some(KidsBlock::Off)
         } else if !self.allows() {
-            Some("resting")
+            Some(KidsBlock::Resting)
         } else {
             None
         };

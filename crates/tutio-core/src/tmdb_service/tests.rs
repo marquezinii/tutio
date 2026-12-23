@@ -152,6 +152,21 @@ fn a_tmdb_id_of_zero_is_no_id() {
     assert_eq!(known_id(&s, &item("series", "tmdb:0", None)), Some(None));
 }
 
+/// An anime add-on's own id can't be looked up: said without asking, or that "answer" would
+/// count as TMDB working again while it is down.
+#[test]
+fn an_id_that_cannot_be_looked_up_is_settled_here() {
+    let s = Store::open_in_memory().unwrap();
+    for id in ["kitsu:1", "mal:21:1", "ttabc", "t", ""] {
+        assert_eq!(known_id(&s, &item("series", id, None)), Some(None), "{id}");
+    }
+    assert_eq!(known_id(&s, &item("series", "tt0903747", None)), None);
+    assert_eq!(
+        known_id(&s, &item("series", "kitsu:1", Some("30"))),
+        Some(Some(30))
+    );
+}
+
 /// "TMDB doesn't know this IMDb id" is remembered a while, not for the cache's month: new
 /// releases get their IMDb link on TMDB days after they show up in the catalogs.
 #[test]
@@ -222,7 +237,10 @@ async fn only_a_kids_profile_is_filtered() {
 async fn without_tmdb_a_kids_profile_sees_nothing() {
     let service = TmdbService::new(None);
     let (store, kid) = kid_store();
-    assert_eq!(service.kids_status(&store, kid).blocked, Some("no_tmdb"));
+    assert_eq!(
+        service.kids_status(&store, kid).blocked,
+        Some(KidsBlock::NoTmdb)
+    );
     assert_eq!(
         service
             .kids_allowed(
@@ -280,7 +298,10 @@ async fn cached_ratings_decide_in_the_app_languages_country() {
         .unwrap()
         .set_setting(keys::UI, r#"{"localizedArt":false}"#)
         .unwrap();
-    assert_eq!(service.kids_status(&store, kid).blocked, Some("off"));
+    assert_eq!(
+        service.kids_status(&store, kid).blocked,
+        Some(KidsBlock::Off)
+    );
     assert_eq!(
         service.kids_allowed(&store, kid, &items).await,
         Some(vec![false; 3])

@@ -8,11 +8,26 @@ const lang = pickLang(location.search, navigator.languages);
 const S = STRINGS[lang];
 const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content ?? "";
 
+/** This tab's storage. A browser told to keep nothing throws when asked for it: signing in then
+ * lasts while the page is open. */
+function tabStorage() {
+  try {
+    return sessionStorage;
+  } catch {
+    const kept = new Map();
+    return {
+      getItem: (k) => kept.get(k) ?? null,
+      setItem: (k, v) => void kept.set(k, v),
+      removeItem: (k) => void kept.delete(k),
+    };
+  }
+}
+
 const account = new Account({
   url: meta("tutio-sync-url"),
   key: meta("tutio-sync-key"),
   fetch: (...args) => fetch(...args),
-  storage: sessionStorage,
+  storage: tabStorage(),
   crypto,
 });
 

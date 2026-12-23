@@ -20,6 +20,7 @@ use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::Id20;
 use librqbit::storage::StorageFactoryExt;
 use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
+use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 mod select;
@@ -51,6 +52,15 @@ const DISK_RESERVE: u64 = 1 << 30;
 fn fits_on_disk(len: u64, available: u64) -> bool {
     len.checked_add(DISK_RESERVE)
         .is_some_and(|need| need <= available)
+}
+
+/// How the torrent being played is doing, for the player's line about it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LiveStats {
+    /// Peers connected now.
+    pub peers: u32,
+    /// The download speed, as text ("2.10 MiB/s").
+    pub speed: String,
 }
 
 /// What the player needs to start playback.
@@ -591,11 +601,15 @@ impl StreamEngine {
         Ok((file_idx, files.swap_remove(file_idx).0))
     }
 
-    /// Live statistics (speed, peers, progress) as JSON for the UI.
-    pub fn stats(&self, info_hash: &str) -> Option<serde_json::Value> {
+    /// How the torrent is doing; `None` while it isn't live (before its metadata arrives).
+    pub fn stats(&self, info_hash: &str) -> Option<LiveStats> {
         let id = Id20::from_str(info_hash).ok()?;
         let handle = self.state.session.get(TorrentIdOrHash::Hash(id))?;
-        serde_json::to_value(handle.stats()).ok()
+        let live = handle.stats().live?;
+        Some(LiveStats {
+            peers: live.snapshot.peer_stats.live,
+            speed: live.download_speed.to_string(),
+        })
     }
 
     /// Let go of one [`open`](Self::open). The torrent stops and its data is deleted once

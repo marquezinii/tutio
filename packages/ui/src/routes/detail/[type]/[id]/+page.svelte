@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { errorText, errorTextOr, formatDate, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, formatDate, locale, t } from "#lib/i18n/index.svelte.ts";
+  import type { MessageKey } from "#lib/i18n/en.ts";
   import { genreLabel } from "#lib/genres.ts";
   import { outcome } from "#lib/outcome.ts";
   import { trailerList, type Trailer } from "#lib/trailer.ts";
@@ -40,6 +41,9 @@
 
   let meta = $state<Meta | null>(null);
   let error = $state<string | null>(null);
+  // The sentences for these two speak of an address the person typed: nobody typed one here.
+  const why = (e: string, fallback: MessageKey) =>
+    /^(request_failed|bad_answer)\b/.test(e) ? t(fallback) : errorTextOr(e, fallback);
   let season = $state<number | null>(null);
   let selected = $state<Video | null>(null);
   let groups = $state<{ addon: string; addonUrl?: string; streams: Stream[]; error?: string }[]>([]);
@@ -322,7 +326,7 @@
     } catch (e) {
       // Those marks went back to what is saved: a read still out may set them again.
       marks.release(ids, rev);
-      notify(errorText(e));
+      notify(errorTextOr(e, "err.unexpected"));
     }
   }
 
@@ -468,7 +472,7 @@
 {#if error}
   <div class="page state">
     <h1>{t("detail.failedTitle")}</h1>
-    <p class="muted">{errorTextOr(error, "detail.failedText")}</p>
+    <p class="muted">{why(error, "detail.failedText")}</p>
     <div class="ways">
       <button class="btn primary" onclick={() => tries++}>{t("common.retry")}</button>
       <button class="btn" onclick={() => history.back()}><Icon name="back" size={18} />{t("common.back")}</button>
@@ -664,7 +668,7 @@
             {#each groups as g, gi (gi)}
               {#if g.streams.length || g.error}
                 <h3>{g.addon}</h3>
-                {#if g.error}<p class="hint small">{t("detail.addonFailed", { error: errorText(g.error) })}</p>{/if}
+                {#if g.error}<p class="hint small">{why(g.error, "detail.addonFailed")}</p>{/if}
                 {#each g.streams as s, i (i)}
                   {@const name = streamName(s)}
                   {@const link = webLink(s)}

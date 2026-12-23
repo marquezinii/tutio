@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { layout } from "./layout.svelte";
 import { editablePrefs } from "./prefs";
+import { flag, oneOf, readFields, savedObject, type Readers } from "./saved";
 
 export type PosterSize = "small" | "medium" | "large";
 
@@ -37,6 +38,18 @@ const DEFAULTS: UiPrefs = {
   localizedArt: true,
 };
 
+const READERS: Readers<UiPrefs> = {
+  posterSize: oneOf("small", "medium", "large"),
+  heroAutoplay: flag,
+  reduceMotion: flag,
+  showContinue: flag,
+  showReleases: flag,
+  showGenres: flag,
+  showMyList: flag,
+  showTop10: flag,
+  localizedArt: flag,
+};
+
 export const ui = $state<UiPrefs>({ ...DEFAULTS });
 
 const POSTER_W: Record<PosterSize, string> = {
@@ -66,10 +79,7 @@ if (typeof window !== "undefined") addEventListener("resize", apply);
 const store = editablePrefs(
   ui,
   DEFAULTS,
-  async () => {
-    const raw = await api.setting("ui");
-    return raw ? (JSON.parse(raw) as Partial<UiPrefs>) : {};
-  },
+  async () => readFields(savedObject(await api.setting("ui")), READERS),
   (prefs) => api.setSetting("ui", JSON.stringify(prefs)),
   apply,
 );

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "#lib/api.ts";
-  import { errorText, t, tn } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, t, tn } from "#lib/i18n/index.svelte.ts";
   import Icon from "./Icon.svelte";
   import { loadProfiles } from "#lib/session.svelte.ts";
   import type { ImportPreview, ImportReport } from "#lib/types.ts";
@@ -53,7 +53,7 @@
       password = "";
       await loadProfiles();
     } catch (e) {
-      error = errorText(e);
+      error = errorTextOr(e, "err.unexpected");
     } finally {
       busy = false;
     }

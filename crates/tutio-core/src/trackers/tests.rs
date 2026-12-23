@@ -23,6 +23,38 @@ fn imdb(id: &str) -> Id {
 
 // ---- rules without a network ---------------------------------------------------------------
 
+/// An answer that renews the access token but sends an empty refresh token hasn't given a new
+/// one: the one held stays (`renew_tracker_tokens`), or the service would ask to connect again.
+#[test]
+fn an_empty_token_is_no_token() {
+    let answer = |body: Value| Answer {
+        status: 200,
+        body: body.to_string().into_bytes(),
+        pages: None,
+    };
+    let renewed =
+        json!({"access_token": "fake-a", "refresh_token": "", "expires_in": 60, "created_at": 1});
+    let t = tokens(&answer(renewed), "https://x/token").unwrap();
+    assert_eq!((t.refresh_token, t.expires_at), (None, Some(61)));
+    let empty = json!({"access_token": "", "refresh_token": "fake-r"});
+    assert!(tokens(&answer(empty), "https://x/token").is_err());
+}
+
+/// A season or an episode number past what Tutio keeps is no number, never another one.
+#[test]
+fn a_number_too_large_is_not_cut_short() {
+    assert_eq!(number(&json!(3)), Some(3));
+    for odd in [
+        json!(4_294_967_297_u64),
+        json!(-1),
+        json!(1.5),
+        json!("3"),
+        json!(null),
+    ] {
+        assert_eq!(number(&odd), None, "{odd}");
+    }
+}
+
 /// C-5: only IMDb and TMDB ids, as movies or as a series' episodes.
 #[test]
 fn only_imdb_and_tmdb_titles_are_known_to_the_services() {

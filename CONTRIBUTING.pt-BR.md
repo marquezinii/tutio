@@ -96,6 +96,9 @@ Os testes de ponta a ponta da sincronização rodam contra ele; veja o topo de
 - Textos que a pessoa vê passam por `t("...")` nas cinco línguas
   (`packages/ui/src/lib/i18n`). Só inglês já serve para começar; avise no PR.
   `node --test scripts/i18n.test.mjs` lista textos faltando e `{placeholders}` diferentes.
+- Mudou um comando que a interface chama, ou um struct que ele recebe ou devolve? Rode
+  `node scripts/command-types.mjs` e depois `pnpm check`: ele diz onde os tipos da interface não
+  batem mais.
 - Capturas de tela ajudam muito em qualquer coisa visual, no celular e no computador se os dois mudaram.
 - Nunca suba URLs de addon com chaves pessoais, chaves de assinatura ou arquivos `.env`.
 

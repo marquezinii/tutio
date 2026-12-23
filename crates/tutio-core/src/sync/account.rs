@@ -53,6 +53,33 @@ impl Store {
         Ok(used == 0)
     }
 
+    /// Whether something the account should have is on this device only (opinions about titles
+    /// never sync, so they don't count). A sync that went through leaves rows behind too:
+    /// profiles past the account's cap with their history, rows whose key (an add-on's address)
+    /// the server has no room for, lists on a server that doesn't have them yet. Signing out
+    /// would take them for good.
+    pub fn has_unsent(&self) -> Result<bool> {
+        for table in [
+            "profiles",
+            "library",
+            "progress",
+            "watched",
+            "lists",
+            "list_items",
+            "addons",
+        ] {
+            let left: bool = self.conn.query_row(
+                &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE dirty = 1)"),
+                [],
+                |r| r.get(0),
+            )?;
+            if left {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Signing out: everything that belongs to the account leaves this device, as on Netflix or
     /// Stremio. The account keeps its copy; signing in again brings it back. Without this, the
     /// next account signed in here would adopt (and upload) the previous one's profiles,
@@ -228,6 +255,9 @@ mod tests {
         s.set_setting("sync.cursor.user1.profiles", "2026-01-01T00:00:00Z")
             .unwrap();
         s.set_setting("theme", "dark").unwrap();
+        // The next account's first profile gets the same local id: these aren't its tries.
+        s.set_setting(&keys::pin_tries(SEEDED_PROFILE), "{}")
+            .unwrap();
         for url in [
             "https://a/manifest.json",
             "https://mine/key=123/manifest.json",
@@ -254,6 +284,7 @@ mod tests {
             s.is_pristine().unwrap(),
             "the next account adopts its own profiles"
         );
+        assert_eq!(s.setting(&keys::pin_tries(SEEDED_PROFILE)).unwrap(), None);
         assert!(s.library(SEEDED_PROFILE).unwrap().is_empty());
         assert!(s.progress(kids.id, "tt1:1:1").unwrap().is_none());
         let urls: Vec<String> = s
@@ -323,8 +354,23 @@ mod tests {
             .filter(|p| !remote.iter().any(|r| r.uid == p.uid))
             .collect();
         assert_eq!(new.len(), 3);
+        account.mark_pushed(&account.outbox().unwrap()).unwrap();
+        assert!(!account.has_unsent().unwrap());
+        // An address the server has no room for (`fit_for_cloud`) stays here too.
+        account
+            .upsert_addon(&crate::Addon {
+                transport_url: format!("https://a/{}/manifest.json", "k".repeat(2000)),
+                manifest: serde_json::from_value(serde_json::json!({"id": "a", "name": "A"}))
+                    .unwrap(),
+                enabled: true,
+            })
+            .unwrap();
+        account.mark_pushed(&account.outbox().unwrap()).unwrap();
+        assert!(account.has_unsent().unwrap());
         device.mark_pushed(&out).unwrap();
         assert!(device.outbox().unwrap().profiles.is_empty());
+        // They are why signing out asks first, even after everything else went up.
+        assert!(device.has_unsent().unwrap());
         assert_eq!(device.profiles().unwrap().len(), 10);
     }
 

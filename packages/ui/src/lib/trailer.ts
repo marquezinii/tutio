@@ -1,3 +1,4 @@
+import { savedObject } from "./saved";
 import type { Stream, Trailers } from "./types";
 
 /** One trailer: a YouTube video, or a plain https link to a video file. */
@@ -72,9 +73,9 @@ export function embedUrl(id: string, origin: string, locale: string): string {
  */
 export function playerEvent(origin: string, data: unknown): { error: number } | { ended: true } | null {
   if (origin !== YOUTUBE_EMBED || typeof data !== "string") return null;
-  let msg: { event?: unknown; info?: unknown };
+  let msg: Record<string, unknown>;
   try {
-    msg = JSON.parse(data);
+    msg = savedObject(data);
   } catch {
     return null;
   }

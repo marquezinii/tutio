@@ -1,6 +1,6 @@
 //! The commands natively, on an in-memory database and a mock add-on and sync server.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
@@ -17,6 +17,8 @@ struct Page {
     events: Rc<RefCell<Vec<String>>>,
     payloads: Rc<RefCell<Vec<Value>>>,
     tasks: Rc<RefCell<Vec<LocalBoxFuture<'static, ()>>>>,
+    /// The browser won't open a new database.
+    no_store: Rc<Cell<bool>>,
 }
 
 impl Host for Page {
@@ -30,6 +32,9 @@ impl Host for Page {
     }
 
     fn fresh_store(&self) -> Result<Store, String> {
+        if self.no_store.get() {
+            return Err("no storage".into());
+        }
         Store::open_in_memory().map_err(|e| e.to_string())
     }
 }
@@ -455,6 +460,96 @@ async fn signed_in_with_a_title(server: &MockServer) -> (Rc<Web>, Page) {
 fn titles(web: &Rc<Web>) -> usize {
     let st = web.store.lock().unwrap();
     st.library(web.profile()).unwrap().len()
+}
+
+/// A sync that went through can leave rows on this device only (here, a title whose id is
+/// longer than the server takes). A browser keeps no copy: the person is asked before they go.
+#[tokio::test]
+async fn signing_out_asks_when_something_never_reached_the_account() {
+    let server = sync_server().await;
+    let (web, _) = signed_in_with_a_title(&server).await;
+    let long = "x".repeat(201);
+    web.store
+        .lock()
+        .unwrap()
+        .add_to_library(web.profile(), &long, "movie", "Long", None)
+        .unwrap();
+    let out = |force: bool| {
+        call(
+            &web,
+            "sync_sign_out",
+            json!({"defaultName": "Eu", "force": force}),
+        )
+    };
+    assert_eq!(out(false).await, Err("sync_unsent".into()));
+    assert!(web.session.lock().unwrap().is_some());
+    assert_eq!(titles(&web), 2);
+    assert_eq!(out(true).await, Ok(json!(false)));
+    assert_eq!(titles(&web), 0);
+}
+
+/// An add-on whose server answers after the person signed out stays out: its address may carry
+/// their key, and the browser may be somebody else's by then (R-SYNC-14).
+#[tokio::test]
+async fn an_addon_that_answers_after_signing_out_is_not_installed() {
+    let server = sync_server().await;
+    let (web, _) = signed_in_with_a_title(&server).await;
+    let slow = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "a", "name": "A"}))
+                .set_delay(std::time::Duration::from_millis(1500)),
+        )
+        .mount(&slow)
+        .await;
+    let url = format!("{}/key=1/manifest.json", slow.uri());
+    let leave = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let args = json!({"defaultName": "Eu", "force": true});
+        call(&web, "sync_sign_out", args).await.unwrap();
+    };
+    let (installed, ()) = tokio::join!(call(&web, "addon_install", json!({"url": url})), leave);
+    assert_eq!(installed, Err("signed_out_meanwhile".into()));
+    assert!(web.store.lock().unwrap().addons().unwrap().is_empty());
+}
+
+/// The old database is gone but the browser opens no new one: signed out all the same, and the
+/// page is told.
+#[tokio::test]
+async fn signing_out_holds_even_without_a_new_database() {
+    let server = sync_server().await;
+    let (web, page) = signed_in_with_a_title(&server).await;
+    let url = "https://a/key=1/manifest.json";
+    let addon = json!({"transportUrl": url, "manifest": {"id": "a", "name": "A"}, "enabled": true});
+    let addon = serde_json::from_value(addon).unwrap();
+    web.store.lock().unwrap().upsert_addon(&addon).unwrap();
+    web.reload_addons().unwrap();
+    assert_eq!(web.enabled_addons().len(), 1);
+    page.no_store.set(true);
+    page.events.borrow_mut().clear();
+    let out = call(&web, "sync_sign_out", json!({"defaultName": "Eu"})).await;
+    assert_eq!(out, Err("no storage".into()));
+    assert!(web.session.lock().unwrap().is_none());
+    assert!(page.heard("sync-changed"));
+    assert_eq!(titles(&web), 0);
+    assert!(web.enabled_addons().is_empty());
+}
+
+/// A backup that was waiting for the sign-out to end is for the account that left.
+#[tokio::test]
+async fn a_backup_that_waited_for_a_sign_out_is_not_restored() {
+    let (web, _) = web();
+    let backup = call(&web, "backup_export", json!({})).await.unwrap();
+    let file = backup["json"].as_str().unwrap().to_owned();
+    let busy = web.sync_lock.lock().await;
+    let leave = async {
+        tokio::task::yield_now().await;
+        web.era.set(web.era.get() + 1);
+        drop(busy);
+    };
+    let (restored, ()) = tokio::join!(web.backup_import(&file), leave);
+    assert_eq!(restored.err(), Some("signed_out_meanwhile".into()));
 }
 
 /// The account was deleted on its web page, which says to sign out on each device to go on

@@ -19,15 +19,39 @@ it("tests_run_outside_the_app", () => {
   expect(inTauri).toBe(false);
 });
 
+// A backup restores settings as they are in the file.
+describe("saved preferences", () => {
+  it("a_home_setting_that_is_no_list_of_rows_hides_none", async () => {
+    for (const [saved, read] of [
+      ["null", {}],
+      ["[1]", {}],
+      ['{"hidden":5}', {}],
+      ['{"hidden":["a",null,3,"b"],"later":1}', { hidden: ["a", "b"], later: 1 }],
+      [null, {}],
+    ]) {
+      mockInvoke.mockResolvedValueOnce(saved);
+      expect(await api.homePrefs()).toEqual(read);
+    }
+  });
+
+  it("a_player_preference_of_the_wrong_type_reads_as_unset", async () => {
+    mockInvoke.mockResolvedValueOnce('{"audioLangs":["en"],"subLangs":5,"quality":"8k","volume":80,"later":true}');
+    expect(await api.playerPrefs()).toEqual({ volume: 80, later: true });
+    // Damaged text is told apart from a read that failed (lib/prefs.ts).
+    mockInvoke.mockResolvedValueOnce("{oops");
+    await expect(api.playerPrefs()).rejects.toBeInstanceOf(SyntaxError);
+  });
+});
+
 describe("arguments sent to the backend", () => {
   it("player_switches_are_sent_as_mpv_yes_and_no", async () => {
     await api.playerSet("pause", true);
-    await api.playerSet("mute", false);
+    await api.playerSet("fullscreen", false);
     await api.playerSet("volume", 55);
     await api.playerSet("sid", "no");
     expect(calls()).toEqual([
       ["player_set", { name: "pause", value: "yes" }],
-      ["player_set", { name: "mute", value: "no" }],
+      ["player_set", { name: "fullscreen", value: "no" }],
       ["player_set", { name: "volume", value: "55" }],
       ["player_set", { name: "sid", value: "no" }],
     ]);

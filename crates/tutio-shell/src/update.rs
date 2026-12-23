@@ -144,19 +144,38 @@ pub trait Updater: Send + Sync + 'static {
     fn open_after_install(&self, _app: &AppHandle) {}
 }
 
+/// Why a staged update can't install by itself. Kotlin's words on Android (`Updates.blocked`,
+/// `UpdatePlugin.kt`); the desktop only ever gives up (`Retry`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Blocked {
+    /// Tutio may not install apps.
+    Permission,
+    /// The same, and Samsung's Auto Blocker is likely why.
+    Autoblocker,
+    /// A device policy forbids installing apps.
+    Restricted,
+    /// The system wants a tap.
+    Confirm,
+    /// Quiet installs kept failing: the person can try from Settings.
+    Retry,
+    /// The phone is full.
+    Space,
+    /// This copy was signed by another key.
+    Incompatible,
+    /// This phone can't take the build.
+    Device,
+    /// Android's developer verification blocked it.
+    Unverified,
+}
+
 /// What the platform has staged (see [`Updater::staged`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Staged {
     /// The version that installs (`None`: nothing staged; an update went in, or was dropped).
     pub ready: Option<String>,
-    /// Why it can't install by itself, if something stops it. Android's: `permission` (Tutio
-    /// may not install apps; `autoblocker` when Samsung's Auto Blocker is likely why,
-    /// `restricted` when a device policy forbids it), `confirm` (the system wants a tap),
-    /// `retry` (quiet installs kept failing: the person can try from Settings), `space` (the
-    /// phone is full), `incompatible` (this copy was signed by another key), `device` (this
-    /// phone can't take the build) or `unverified` (Android's developer verification blocked
-    /// it).
-    pub blocked: Option<String>,
+    /// Why it can't install by itself, if something stops it.
+    pub blocked: Option<Blocked>,
 }
 
 /// The update notification's words, in the app's language (Android posts it while the page
@@ -214,8 +233,8 @@ pub struct UpdateStatus {
     pub up_to_date: bool,
     /// Why the last look failed (an error code the page translates), if it did.
     pub error: Option<String>,
-    /// What stops `ready` from installing by itself (see [`Staged::blocked`]).
-    pub blocked: Option<String>,
+    /// What stops `ready` from installing by itself.
+    pub blocked: Option<Blocked>,
     /// Unix seconds of the last finished look.
     pub checked_at: Option<i64>,
 }
@@ -802,14 +821,14 @@ mod tests {
 
         t.sync(Staged {
             ready: Some("1.5.2026".into()),
-            blocked: Some("permission".into()),
+            blocked: Some(Blocked::Permission),
         });
         let _looking = t.begin();
         t.finish(&Err(anyhow::anyhow!("update_download")), 20);
         let s = t.status();
         assert_eq!(s.ready.as_deref(), Some("1.5.2026"));
         assert_eq!(s.error.as_deref(), Some("update_download"));
-        assert_eq!(s.blocked.as_deref(), Some("permission"));
+        assert_eq!(s.blocked, Some(Blocked::Permission));
     }
 
     #[test]
@@ -818,7 +837,7 @@ mod tests {
         t.finish(&Ok(Some("1.5.2026".into())), 1);
         t.sync(Staged {
             ready: Some("1.5.2026".into()),
-            blocked: Some("confirm".into()),
+            blocked: Some(Blocked::Confirm),
         });
         t.finish(&Ok(None), 2);
         let s = t.status();
@@ -843,7 +862,7 @@ mod tests {
         let t = Tracker::supported();
         t.sync(Staged {
             ready: None,
-            blocked: Some("permission".into()),
+            blocked: Some(Blocked::Permission),
         });
         assert_eq!(t.status().blocked, None);
     }
@@ -868,11 +887,11 @@ mod tests {
         t.finish(&Ok(None), 1);
         t.sync(Staged {
             ready: Some("1.6.2026".into()),
-            blocked: Some("confirm".into()),
+            blocked: Some(Blocked::Confirm),
         });
         let s = t.status();
         assert_eq!(s.ready.as_deref(), Some("1.6.2026"));
-        assert_eq!(s.blocked.as_deref(), Some("confirm"));
+        assert_eq!(s.blocked, Some(Blocked::Confirm));
         assert!(!s.up_to_date);
     }
 

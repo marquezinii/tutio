@@ -113,13 +113,7 @@ pub fn for_children(ratings: &Ratings, country: &str) -> bool {
 /// ids TMDB can't know stay unknown, so hidden). A guess per format, never stored (ADR 0006).
 pub fn title_of(video_id: &str) -> &str {
     match video_id.split_once(':') {
-        Some((title, _))
-            if title.len() > 2
-                && title.starts_with("tt")
-                && title[2..].bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            title
-        }
+        Some((title, _)) if crate::tmdb::is_imdb(title) => title,
         _ => video_id,
     }
 }

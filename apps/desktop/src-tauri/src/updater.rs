@@ -45,7 +45,7 @@ use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_updater::{Update, UpdaterBuilder, UpdaterExt};
 use tokio::sync::watch;
 use tokio::time::Instant;
-use tutio_shell::update::{AfterClose, Progress, RECHECK, Schedule, Staged, Updater};
+use tutio_shell::update::{AfterClose, Blocked, Progress, RECHECK, Schedule, Staged, Updater};
 use tutio_shell::{BoxFuture, clock};
 
 use crate::download;
@@ -430,7 +430,7 @@ impl Updater for DesktopUpdater {
             let attempt = updates_dir(app)
                 .ok()
                 .and_then(|dir| installs::read_attempt(&dir));
-            let blocked = installs::gave_up(attempt.as_ref(), &version).then(|| "retry".to_owned());
+            let blocked = installs::gave_up(attempt.as_ref(), &version).then_some(Blocked::Retry);
             Some(Staged {
                 ready: Some(version),
                 blocked,

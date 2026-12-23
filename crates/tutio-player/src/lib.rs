@@ -97,6 +97,12 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     ("eof-reached", ffi::Format::Flag),
 ];
 
+/// What a playlist may point at. The app checks the address an add-on gives, but the HLS
+/// playlist behind it names more (segments, keys, other playlists), and a `file://host/share`
+/// among them makes Windows connect to that host and hand it the person's password hash. A file
+/// opened by itself (a downloaded subtitle) isn't a playlist's, and still opens.
+const PLAYLIST_PROTOCOLS: &str = "http,https,httpproxy,tcp,tls,crypto,data";
+
 /// What [`Desk`] listens to besides the volume, mute and speed: the sound as decoded, as the
 /// output took it, and devices coming and going. The UI never hears these.
 const OBSERVED_SOUND: &[(&str, ffi::Format)] = &[
@@ -280,6 +286,11 @@ impl Player {
             set("config-dir", &dir.to_string_lossy())?;
             set("config", "yes")?;
         }
+        // The text after `%n%` is n bytes long: its commas are its own.
+        let web_only = format!(
+            "protocol_whitelist=%{}%{PLAYLIST_PROTOCOLS}",
+            PLAYLIST_PROTOCOLS.len()
+        );
         for (name, value) in [
             ("vo", "gpu-next"),
             ("hwdec", "auto-safe"),
@@ -289,6 +300,7 @@ impl Player {
             ("osc", "no"),
             // Links come from add-ons: never hand them to youtube-dl/yt-dlp if one is installed.
             ("ytdl", "no"),
+            ("demuxer-lavf-o", &web_only),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
             ("terminal", "no"),

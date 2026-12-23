@@ -4,12 +4,12 @@
 // updates stand and lets the person hurry them. Only when Android can't install one without the
 // person does Tutio speak up: a notification when the app is left (UpdatePlugin.kt), a dot on
 // Settings, and after a few days a small notice on the home page (UpdateNotice.svelte).
-import { readStorage, writeStorage } from "./storage";
 import { goto } from "$app/navigation";
 import { api } from "./api";
 import type { UpdateStatus } from "./commands";
 import { t } from "./i18n/index.svelte";
-
+import { onDevice } from "./pageStorage";
+import { amount, savedObject, text } from "./saved";
 
 /** The home page's notice comes this long after the update got ready (the notification first). */
 const NOTICE_AFTER_MS = 3 * 86_400_000;
@@ -21,13 +21,9 @@ type Snooze = { version: string; at: number };
 
 function readSnooze(): Snooze | null {
   try {
-    const value: unknown = JSON.parse(readStorage("localStorage", SNOOZE_KEY) ?? "null");
-    const ok =
-      typeof value === "object" &&
-      value !== null &&
-      typeof (value as Snooze).version === "string" &&
-      typeof (value as Snooze).at === "number";
-    return ok ? (value as Snooze) : null;
+    const saved = savedObject(onDevice.get(SNOOZE_KEY));
+    const [version, at] = [text(saved.version), amount(saved.at)];
+    return version !== undefined && at !== undefined ? { version, at } : null;
   } catch {
     return null;
   }
@@ -110,7 +106,7 @@ export function snoozeNotice() {
   const version = updates.status?.ready;
   if (!version) return;
   updates.snooze = { version, at: Date.now() };
-  writeStorage("localStorage", SNOOZE_KEY, JSON.stringify(updates.snooze));
+  onDevice.set(SNOOZE_KEY, JSON.stringify(updates.snooze));
 }
 
 /**

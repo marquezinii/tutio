@@ -1,14 +1,13 @@
 import { api } from "./api";
 import { profileAvatar } from "./avatars";
 import { cacheClear } from "./cache";
+import { inTab } from "./pageStorage";
 import { pinAnswer, type PinAnswer } from "./pin";
 import { askPin, closePin } from "./pin.svelte";
-import { readStorage, writeStorage } from "./storage";
 import type { Profile } from "./types";
 
 /** Which profile "who's watching?" was answered with (its uid), for as long as the page lives. */
 const CHOSEN_KEY = "tutio.profileChosen";
-let unsavedChoice: string | null = null;
 let profileRead = 0;
 
 /** Who is using the app right now. Shared by the top bar, the profile gate and pages. */
@@ -18,7 +17,7 @@ export const session = $state<{ profiles: Profile[]; active: number; ready: bool
   ready: false,
   // Ask "who's watching?" once per launch when there is more than one profile. A page opened
   // again keeps the answer while the profile is the one it was about (`loadProfiles`).
-  chosen: readStorage("sessionStorage", CHOSEN_KEY) !== null,
+  chosen: inTab.get(CHOSEN_KEY) !== null,
   // Where choosing somebody on "who's watching?" leads.
   next: "/",
 });
@@ -68,7 +67,7 @@ export async function loadProfiles() {
     if (profiles.length <= 1 && !activeProfile()?.locked) markChosen();
     // The backend went on as another profile by itself: the one in use was deleted, or signing
     // in replaced it with the account's first one. Nobody chose that one, and it may have a PIN.
-    else if (session.chosen && (unsavedChoice ?? readStorage("sessionStorage", CHOSEN_KEY)) !== activeKey()) askWhoIsWatching();
+    else if (session.chosen && inTab.get(CHOSEN_KEY) !== activeKey()) askWhoIsWatching();
   } finally {
     // Never leave the app blank: pages work with the default profile if this fails.
     if (read === profileRead) session.ready = true;
@@ -122,8 +121,7 @@ export async function switchProfile(id: number): Promise<boolean> {
 export function askWhoIsWatching(next = "/") {
   session.chosen = false;
   session.next = next;
-  unsavedChoice = null;
-  writeStorage("sessionStorage", CHOSEN_KEY, null);
+  inTab.remove(CHOSEN_KEY);
 }
 
 /** "Who's watching?" is still to be answered: there is a choice to make, or a PIN to ask. */
@@ -137,6 +135,5 @@ const activeKey = () => activeProfile()?.uid || String(session.active);
 function markChosen() {
   session.chosen = true;
   session.next = "/";
-  const key = activeKey();
-  unsavedChoice = writeStorage("sessionStorage", CHOSEN_KEY, key) ? null : key;
+  inTab.set(CHOSEN_KEY, activeKey());
 }

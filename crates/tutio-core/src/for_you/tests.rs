@@ -12,7 +12,7 @@ use super::*;
 use crate::keys;
 use crate::store::SeenMark;
 use crate::taste::How;
-use crate::taste::suggest::{Knows, Reason};
+use crate::taste::suggest::{Did, Knows, Reason};
 use crate::tmdb::Tmdb;
 
 /// Tauri runs its commands on any thread: a future that borrows across `await` in the wrong way
@@ -211,7 +211,7 @@ async fn the_first_visit_gathers_and_the_next_one_needs_nobody() {
     let Reason::Title { how, name, .. } = &page.page.best[0].reason else {
         panic!("{:?}", page.page.best[0].reason);
     };
-    assert_eq!(*how, How::Watched, "marks alone: watched, not finished");
+    assert_eq!(*how, Did::Watched, "marks alone: watched, not finished");
     assert!(name.starts_with("Watched tt900"));
     assert_eq!(w.asked("/meta").await, 4);
     let catalogs = w.asked("/catalog").await;
@@ -843,7 +843,7 @@ async fn a_kids_profile_only_sees_titles_for_children() {
     // No TMDB: nothing at all, and why.
     let none = TmdbService::new(None);
     let page = refresh(w.from(&none), kid).await.unwrap();
-    assert_eq!(page.blocked, Some("no_tmdb"));
+    assert_eq!(page.blocked, Some(KidsBlock::NoTmdb));
     assert!(ids(&page).is_empty());
     assert!(starters(w.from(&none), kid).await.unwrap().is_empty());
 
@@ -1022,7 +1022,7 @@ async fn picking_a_few_titles_is_enough_to_start() {
     let Reason::Title { how, .. } = &page.page.best[0].reason else {
         panic!()
     };
-    assert_eq!(*how, How::Liked);
+    assert_eq!(*how, Did::Liked);
     for m in crime {
         assert!(!ids(&page).contains(&m.id.as_str()), "picked already");
     }

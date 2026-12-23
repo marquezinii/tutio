@@ -140,9 +140,12 @@ flowchart TB
 
 | Boundary | Contract | Kept by |
 |---|---|---|
-| UI → shell | `packages/ui/src/lib/commands.ts` (names, arguments, answers); events `player`, `sync-changed`, `addons-changed` carry nothing the screens read except `player` | `commands.test.ts`, `pnpm check` |
+| UI → shell | `packages/ui/src/lib/commands.ts` (names, arguments, answers), compared by the compiler with `commands.rust.ts`, which `scripts/command-types.mjs` writes from the Rust commands and the structs they take and give; events `player`, `sync-changed`, `addons-changed` carry nothing the screens read except `player` | `commands.contract.ts` (`pnpm check`), `scripts/command-types.test.mjs` (a stale `commands.rust.ts` fails; `tutio-web`'s own answers keep the shell's shapes), `commands.test.ts` |
+| shell → UI, errors | A failure the person may see starts with a code (`invalid_addon_url: …`); the interface says `err.<code>` in every language, and what follows the code is for logs (`error.rs`, `errorText`) | `error.rs`, `i18n/index.test.ts`, `scripts/i18n.test.mjs` |
+| Saved settings → UI | `player`, `home`, `ui` and what the page keeps in the browser are read field by field (`packages/ui/src/lib/saved.ts`, `pageStorage.ts`): a wrong one counts as unset, as in `player_prefs.rs` | `Readers<T>` (a field without its reader doesn't compile), `api.test.ts`, `pageStorage.test.ts` |
 | shell → app | `tutio_shell::Platform`, the `Player` trait (mpv's vocabulary), `update::Updater` | the compiler |
-| core → add-ons | Stremio's protocol, normalized in `addon.rs` and `types.rs` (16 MiB cap, timeouts) | `tutio-core` tests with `wiremock` |
+| core → add-ons | Stremio's protocol, normalized in `addon.rs` and `types.rs` (16 MiB cap, timeouts; one wrong field or item costs only itself) | `tutio-core` tests with `wiremock` |
+| Add-on playlist → mpv | A playlist may only name web addresses (`PLAYLIST_PROTOCOLS`): a `file:` in one opened this computer's files and network shares | `tutio-player` `tests/real_mpv.rs` |
 | core → sync server | `sync/wire.rs` rows ↔ `supabase/migrations` | `wire.rs` pins the column names; `scripts/model.test.mjs` the shared limits; `tests/sync_offline.rs` (a mock server); `tests/live_sync.rs` against `pnpm supabase start` |
 | app → update feed | Signed feeds (minisign on Windows, APK certificate and SHA-256 on Android) | `scripts/release-scripts.test.mjs`, `scripts/verify-minisign.test.mjs`, `docs/releasing.md` |
 

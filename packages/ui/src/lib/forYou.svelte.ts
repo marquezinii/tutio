@@ -71,7 +71,7 @@ export class ForYouVisit {
   constructor(
     private backend: ForYouBackend,
     private profile: number,
-    private kids: boolean,
+    kids: boolean,
     private waitMs = FRESH_WAIT_MS,
   ) {
     this.#who = keyOf(profile, kids);

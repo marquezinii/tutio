@@ -29,7 +29,7 @@ use crate::store::{Store, TasteMark};
 use crate::taste::suggest::{self, Candidate, Known, Page};
 use crate::taste::{self, Evidence, Facts, Opinion, Taste, TitleHistory, genres};
 use crate::tmdb::{Listed, Mix};
-use crate::tmdb_service::{TitleRef, TmdbService};
+use crate::tmdb_service::{KidsBlock, TitleRef, TmdbService};
 use crate::types::{Meta, MetaPreview};
 use crate::{Addon, AddonClient};
 
@@ -116,7 +116,7 @@ pub struct ForYou {
     /// moment after a sync: what it keeps in memory goes by this.
     pub kids: bool,
     /// A kids profile that can be shown nothing, and why (`KidsStatus::blocked`).
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<KidsBlock>,
 }
 
 /// A profile's titles and taste, read from the store.

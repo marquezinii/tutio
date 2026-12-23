@@ -663,7 +663,7 @@ const handlers: Handlers = {
       waitingVersion: notice ? mockUpdate().ready : null,
     };
   },
-  device_insets: () => ({ top: 0, bottom: 0 }),
+  device_insets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   discord_available: () => true,
   discord_presence: () => {},
 };
@@ -762,6 +762,8 @@ function mockUpdate(): RetOf<"update_status"> {
 const failing = new Set(
   (typeof location !== "undefined" ? (new URLSearchParams(location.search).get("fail") ?? "") : "").split(",").filter(Boolean),
 );
+// `tutioMock.works("library_list")` in the console: that one stops failing, to try again.
+Object.assign((globalThis as { tutioMock?: object }).tutioMock ?? {}, { works: (cmd: string) => failing.delete(cmd) });
 
 export async function mockInvoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ? [] : [ArgsOf<K>]): Promise<RetOf<K>> {
   const key = (args[0] as { key?: unknown } | undefined)?.key;

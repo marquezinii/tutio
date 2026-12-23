@@ -7,7 +7,6 @@
 <script lang="ts">
   import { beforeNavigate } from "$app/navigation";
   import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
-  import { readStorage, writeStorage } from "#lib/storage.ts";
   import { api, listen } from "#lib/api.ts";
   import { typeRank } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
@@ -15,6 +14,7 @@
   import { shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
   import { localized, request } from "#lib/localize.svelte.ts";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
+  import { onDevice } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import type { CustomList, LibraryItem } from "#lib/types.ts";
 
@@ -26,10 +26,12 @@
 
   const { back, keep } = openView();
   let items = $state.raw<LibraryItem[] | null>(back?.items ?? null);
+  // The library (or list) couldn't be read, which isn't the same as empty.
+  let failed = $state(false);
+  let attempt = $state(0);
   let filter = $state(back?.filter ?? "all");
   let query = $state(back?.query ?? "");
-  const savedSort = readStorage("localStorage", SORT_KEY);
-  let sort = $state<Sort>(SORTS.find((s) => s === savedSort) ?? "recent");
+  let sort = $state<Sort>(SORTS.find((s) => s === onDevice.get(SORT_KEY)) ?? "recent");
   // The library, or one of the profile's own lists (R-LIB-8): `source` is that list's uid.
   let lists = $state.raw<CustomList[]>(back?.lists ?? []);
   let source = $state<string | null>(back?.source ?? null);
@@ -58,10 +60,13 @@
     const read = ++itemRead;
     (from ? api.listItems(from) : api.library())
       .then((l) => {
-        if (read === itemRead) items = l;
+        if (read !== itemRead) return;
+        items = l;
+        failed = false;
       })
       .catch(() => {
-        if (read === itemRead) items ??= [];
+        // Not "empty": what was there stays, or the page says it couldn't read it.
+        if (read === itemRead && items === null) failed = true;
       });
   }
 
@@ -78,8 +83,10 @@
   // Back from a title: what was there stays on screen while it is read again.
   let returning = back !== null;
   $effect(() => {
+    void attempt; // asked again
     if (!returning) items = null;
     returning = false;
+    failed = false;
     loadItems(source);
   });
 
@@ -154,7 +161,7 @@
 
   function setSort(e: Event) {
     sort = (e.currentTarget as HTMLSelectElement).value as Sort;
-    writeStorage("localStorage", SORT_KEY, sort);
+    onDevice.set(SORT_KEY, sort);
   }
 </script>
 
@@ -199,7 +206,7 @@
       {#if kinds.length > 1}
         <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
         <div class="filters" role="group" aria-label={t("library.filter")}>
-          {#each ["all", ...kinds] as key (key)}
+          {#each ["all", ...kinds.filter((k) => k !== "all")] as key (key)}
             <button aria-pressed={filter === key} class:active={filter === key} onclick={() => (filter = key)}>
               {key === "all" ? t("library.all") : typeLabel(key)}
             </button>
@@ -230,7 +237,12 @@
   </div>
   {/if}
 
-  {#if items === null}
+  {#if failed}
+    <div class="empty" role="alert">
+      <h2>{t("library.readFailed")}</h2>
+      <button class="btn primary" onclick={() => attempt++}>{t("common.retry")}</button>
+    </div>
+  {:else if items === null}
     <div class="poster-grid" aria-hidden="true">
       {#each Array(12) as _, i (i)}<div class="ph skeleton"></div>{/each}
     </div>

@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Wry};
@@ -26,15 +27,25 @@ pub fn plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
-/// Where the phone's status and navigation bars are (CSS px), so the page can lay out
-/// edge to edge. Asked by the page at startup, since it may reload.
+/// How much of each edge the phone's status and navigation bars take, in CSS pixels.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Insets {
+    pub top: f64,
+    pub bottom: f64,
+    pub left: f64,
+    pub right: f64,
+}
+
+/// Where the system bars are, so the page can lay out edge to edge. Asked by the page at
+/// startup, since it may reload.
 #[tauri::command]
-pub async fn device_insets(app: AppHandle) -> Value {
+pub async fn device_insets(app: AppHandle) -> Insets {
     let handle = app.state::<Handle>().0.clone();
     handle
-        .run_mobile_plugin_async::<Value>("insets", json!({}))
+        .run_mobile_plugin_async("insets", json!({}))
         .await
-        .unwrap_or_else(|_| json!({ "top": 0, "bottom": 0 }))
+        .unwrap_or_default()
 }
 
 /// Whether the activity is started (on screen). Unknown counts as yes, so sync never stops

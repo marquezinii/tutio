@@ -240,9 +240,12 @@ impl Store {
         // PINs come from the account's web page only: without the account nobody could
         // change or remove them, so they go with it.
         tx.execute("UPDATE profiles SET pin = NULL, kids = 0", [])?;
-        // Deletions made for that account. Add-on removals stay: they also keep a removed
-        // stock add-on from being installed again at launch.
-        tx.execute("DELETE FROM tombstones WHERE kind <> 'addon'", [])?;
+        // Deletions made for that account: joining another one would send them there. A removed
+        // stock add-on's stays, which keeps it from being installed again at launch.
+        tx.execute(
+            "DELETE FROM tombstones WHERE kind <> 'addon' OR item_key NOT IN (?1, ?2)",
+            [crate::CINEMETA_URL, crate::OPENSUBTITLES_URL],
+        )?;
         // The family lock is that account's too (`family_locked`), and PIN lockouts go with the PINs.
         tx.execute(
             "DELETE FROM settings WHERE key = ?1 OR key LIKE ?2 || '%'",
@@ -889,8 +892,26 @@ mod tests {
             .unwrap();
         st.set_setting("sync.joined.x", "1").unwrap();
         st.set_setting(keys::FAMILY_LOCK, "1").unwrap();
+        // Removed on another device of X's: one of its own, and a stock one.
+        let removed = |url: &str| AddonRow {
+            transport_url: url.into(),
+            position: 0,
+            enabled: true,
+            updated_at: 100,
+            deleted: true,
+        };
+        st.apply_addons(&[
+            removed("https://x/key/manifest.json"),
+            removed(crate::OPENSUBTITLES_URL),
+        ])
+        .unwrap();
 
         st.forget_deleted_account("x").unwrap();
+        // The stock one isn't offered again; the other is none of the next account's business.
+        assert_eq!(
+            st.pending_default_addons(&[crate::CINEMETA_URL]),
+            Vec::<&str>::new()
+        );
         // The lock was that account's: the next one says its own.
         assert!(st.setting(keys::FAMILY_LOCK).unwrap().is_none());
         assert!(st.setting(&cursor_key("x", "library")).unwrap().is_none());
@@ -904,6 +925,8 @@ mod tests {
         }
         let remote = y.outbox().unwrap().profiles;
         st.mark_all_dirty().unwrap();
+        let addons = st.outbox().unwrap().addons;
+        assert!(!addons.iter().any(|a| a.transport_url.contains("/key/")));
         st.apply_profiles(&remote).unwrap();
         let out = st.outbox().unwrap();
         let new = out

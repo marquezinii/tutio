@@ -21,9 +21,10 @@
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import TopResult from "#lib/components/TopResult.svelte";
+  import { onDevice } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { texts } from "#lib/saved.ts";
   import { kindsOf, ofKind, toAnswer } from "#lib/searchView.ts";
-  import { readStorage, writeStorage } from "#lib/storage.ts";
   import { cacheRevision } from "#lib/cache.ts";
   import { isKids, viewerStorageKey, viewer } from "#lib/session.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
@@ -57,10 +58,8 @@
   const MAX_RECENT = 8;
   function readRecent(): string[] {
     try {
-      const list = JSON.parse((recentKey && readStorage("localStorage", recentKey)) ?? "[]");
-      if (!Array.isArray(list)) return [];
-      const words = list.filter((q): q is string => typeof q === "string" && q.trim() !== "");
-      return [...new Set(words)].slice(0, MAX_RECENT);
+      const words = texts(JSON.parse((recentKey && onDevice.get(recentKey)) ?? "[]")) ?? [];
+      return [...new Set(words.filter((q) => q.trim() !== ""))].slice(0, MAX_RECENT);
     } catch {
       return [];
     }
@@ -73,11 +72,11 @@
     if (!q) return;
     const lower = q.toLocaleLowerCase();
     recent = [q, ...recent.filter((r) => !lower.startsWith(r.toLocaleLowerCase()))].slice(0, MAX_RECENT);
-    if (recentKey) writeStorage("localStorage", recentKey, JSON.stringify(recent));
+    if (recentKey) onDevice.set(recentKey, JSON.stringify(recent));
   }
   function forget(q?: string) {
     recent = q === undefined ? [] : recent.filter((r) => r !== q);
-    if (recentKey) writeStorage("localStorage", recentKey, JSON.stringify(recent));
+    if (recentKey) onDevice.set(recentKey, JSON.stringify(recent));
   }
   function searchFor(q: string) {
     query = q;
@@ -246,7 +245,7 @@
     {#if typed && view && view.rows.length}
       {#if kinds.length > 1}
         <div class="tabs" role="group" aria-label={t("discover.type")}>
-          {#each ["", ...kinds] as kind (kind)}
+          {#each ["", ...kinds.filter(Boolean)] as kind (kind)}
             <button aria-pressed={view.kind === kind} class:active={view.kind === kind} onclick={() => pick(kind)}>
               {kind ? typeLabel(kind) : t("discover.all")}
             </button>

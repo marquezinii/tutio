@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "#lib/api.ts";
-  import { errorText, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
   import { holdUpdatesWhileOpen } from "#lib/updater.svelte.ts";
 
   /**
@@ -33,7 +33,7 @@
       if (step === "code") note = t("invite.resent");
       step = "code";
     } catch (err) {
-      error = errorText(err);
+      error = errorTextOr(err, "err.sync_auth_failed");
     } finally {
       busy = false;
     }
@@ -48,7 +48,7 @@
       code = "";
       await ondone();
     } catch (err) {
-      error = errorText(err);
+      error = errorTextOr(err, "err.sync_auth_failed");
     } finally {
       busy = false;
     }

@@ -45,6 +45,7 @@ jobs:
       ui: ${{ steps.filter.outputs.ui == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       desktop: ${{ steps.filter.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       android: ${{ steps.filter.outputs.android == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      signer: ${{ steps.filter.outputs.signer == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       tooling: ${{ steps.filter.outputs.tooling == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       web: ${{ steps.filter.outputs.web == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     steps:
@@ -74,10 +75,18 @@ jobs:
               # The PIN's documented test vector, which account-page.test.mjs hashes like the page.
               - docs/domain-model.md
               # Command lists and the capabilities that allow them (commands.test.mjs).
-              - crates/tutio-shell/src/lib.rs
-              - apps/*/src-tauri/src/lib.rs
               - apps/*/src-tauri/capabilities/**
               - packages/ui/src/lib/commands.ts
+              # The commands' types, read from every crate that has a part in one
+              # (command-types.test.mjs), and Android's reasons for holding an update.
+              - packages/ui/src/lib/commands.rust.ts
+              - packages/ui/src/lib/types.ts
+              - crates/tutio-core/src/**
+              - crates/tutio-stream/src/**
+              - crates/tutio-shell/src/**
+              - crates/tutio-web/src/**
+              - apps/*/src-tauri/src/**
+              - apps/android/src-tauri/gen/android/app/src/main/java/app/tutio/android/*.kt
               # The updater key, checked against its pin by verify-minisign.test.mjs, and what
               # keeps Windows updates silent (desktop-updater-config.test.mjs).
               - apps/desktop/src-tauri/tauri.conf.json
@@ -92,18 +101,18 @@ jobs:
               - crates/*/Cargo.toml
               - apps/*/src-tauri/Cargo.toml
               - apps/*/src-tauri/tauri.conf.json
-              - crates/tutio-core/src/store/**
-              - crates/tutio-core/src/keys.rs
-              - crates/tutio-core/src/clock.rs
-              - crates/tutio-core/src/autopick/mod.rs
-              - crates/tutio-core/src/autopick/traits.rs
-              - crates/tutio-shell/src/state.rs
-              - crates/tutio-shell/src/player.rs
               - packages/ui/src/lib/commands.test.ts
               # Numbers the interface, the core and the server each keep (model.test.mjs).
               - packages/ui/src/lib/episodes.ts
               - packages/ui/src/lib/playback.svelte.ts
               - supabase/migrations/**
+            # What the updater's signer is and reads: the job with the real key runs for no more.
+            signer:
+              - scripts/sign-minisign.mjs
+              - scripts/verify-minisign.mjs
+              - apps/desktop/src-tauri/tauri.conf.json
+              - .node-version
+              - .github/workflows/**
             shared: &shared
               - Cargo.toml
               - rust-toolchain.toml
@@ -234,14 +243,14 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git --no-banner --redact --log-opts="--all" .
 
   # The updater's signer (scripts/sign-minisign.mjs, used by release.yml's windows-sign) with
-  # the real key, on pushes that touch the release tooling: a signer that can't open the key or
+  # the real key, on pushes that touch either: a signer that can't open the key or
   # makes a signature installed apps would refuse is found here, not halfway through a release.
   # Signs a throwaway file; nothing is uploaded. Like the sign jobs, it runs no build code and
   # installs nothing (scripts/workflow-secrets.test.mjs).
   updater-signer:
     name: Updater signer (real key)
     needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.tooling == 'true'
+    if: github.event_name == 'push' && needs.changes.outputs.signer == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
