@@ -92,7 +92,7 @@ const CONTACT = "contact@tutio.online";
 const WEB_APP = "https://app.tutio.online/";
 // When each text last changed: one can change without the other.
 const UPDATED = {
-  privacy: { "pt-BR": "21 de dezembro de 2026", en: "December 21, 2026" },
+  privacy: { "pt-BR": "22 de dezembro de 2026", en: "December 22, 2026" },
   terms: { "pt-BR": "20 de dezembro de 2026", en: "December 20, 2026" },
 };
 
@@ -457,7 +457,8 @@ const LEGAL = {
 <h2>Crianças</h2>
 <p>A conta deve ser criada por um adulto. Perfis de crianças ficam dentro da conta de um adulto, que decide o que é instalado.</p>
 <h2>Mudanças</h2>
-<p>Se esta política mudar de forma importante, avisaremos no app ou por e-mail antes de a mudança valer.</p>`,
+<p>A data no alto desta página diz quando ela mudou pela última vez, e todas as versões anteriores estão no <a href="${GITHUB}/commits/main/site/build.mjs">histórico público do projeto</a>. O que uma versão nova do app faz de diferente com os seus dados está na <a href="${GITHUB}/blob/main/CHANGELOG.md">lista de novidades</a> dela.</p>
+<p>Se um dia quisermos usar os dados da sua conta para outra finalidade ou compartilhá-los com mais alguém, avisaremos por e-mail antes de isso valer.</p>`,
     },
     terms: {
       title: "Termos de uso",
@@ -535,7 +536,8 @@ const LEGAL = {
 <h2>Children</h2>
 <p>Accounts must be created by an adult. Children's profiles live inside an adult's account, who decides what gets installed.</p>
 <h2>Changes</h2>
-<p>If this policy changes in an important way, we'll say so in the app or by email before it applies.</p>`,
+<p>The date at the top of this page says when it last changed, and every earlier version is in the <a href="${GITHUB}/commits/main/site/build.mjs">project's public history</a>. What a new version of the app does differently with your data is in its <a href="${GITHUB}/blob/main/CHANGELOG.md">list of what's new</a>.</p>
+<p>If we ever want to use your account's data for another purpose or share it with someone else, we'll email you before that applies.</p>`,
     },
     terms: {
       title: "Terms of use",
