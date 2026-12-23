@@ -32,7 +32,7 @@ impl Gate {
 
     pub(super) async fn acquire(&self) -> Turn {
         let mine = {
-            let mut line = self.0.lock().unwrap();
+            let mut line = self.0.lock().unwrap_or_else(|e| e.into_inner());
             if line.free > 0 {
                 line.free -= 1;
                 return Turn(self.0.clone());
@@ -49,7 +49,7 @@ impl Gate {
 impl Drop for Turn {
     fn drop(&mut self) {
         let next = {
-            let mut line = self.0.lock().unwrap();
+            let mut line = self.0.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 match line.waiting.pop_front() {
                     Some(next) if next.is_canceled() => {}

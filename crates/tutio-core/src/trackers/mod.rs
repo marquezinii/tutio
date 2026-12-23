@@ -685,7 +685,11 @@ impl Trackers {
         }
         .ok()
         .flatten();
-        lock(store)?.connect_tracker(
+        let s = lock(store)?;
+        if !s.may_connect_services(profile)? {
+            return Err(Error::Invalid("kids_profile".into()));
+        }
+        s.connect_tracker(
             profile,
             service.as_str(),
             &tokens.access_token,
@@ -1028,33 +1032,43 @@ impl Trackers {
         let connected_at = account.as_ref().map(|a| a.connected_at);
         let left_out = account.as_ref().map_or(0, |a| a.left_out);
         let last = account.and_then(|a| a.imported_at.and(a.activity));
+        let is_unauth = |e: &Error| matches!(e, Error::Status(_, 401 | 403));
+        let mut renewed = false;
         let mut activity = self.activity(service, &token).await;
-        if let Err(Error::Status(_, 401)) = activity {
+        if activity.as_ref().is_err_and(is_unauth) {
             token = self
                 .renew(store, profile, service, &token)
                 .await?
                 .ok_or_else(|| Error::Invalid("tracker_reconnect".into()))?;
+            renewed = true;
             activity = self.activity(service, &token).await;
         }
-        let activity = activity?;
+        let activity = match activity {
+            Ok(a) => a,
+            Err(e) if is_unauth(&e) => {
+                lock(store)?.tracker_needs_reconnect(profile, service.as_str())?;
+                return Err(Error::Invalid("tracker_reconnect".into()));
+            }
+            Err(e) => return Err(e),
+        };
         if !always && activity.is_some() && activity == last {
             return Ok(ImportCounts::default());
         }
-        let remote = match service {
-            Service::Trakt => {
-                self.trakt
-                    .as_ref()
-                    .ok_or_else(Self::unavailable)?
-                    .remote(&token)
-                    .await?
+        let mut remote = self.remote(service, &token, last.as_deref()).await;
+        if remote.as_ref().is_err_and(is_unauth) && !renewed {
+            token = self
+                .renew(store, profile, service, &token)
+                .await?
+                .ok_or_else(|| Error::Invalid("tracker_reconnect".into()))?;
+            remote = self.remote(service, &token, last.as_deref()).await;
+        }
+        let remote = match remote {
+            Ok(r) => r,
+            Err(e) if is_unauth(&e) => {
+                lock(store)?.tracker_needs_reconnect(profile, service.as_str())?;
+                return Err(Error::Invalid("tracker_reconnect".into()));
             }
-            Service::Simkl => {
-                self.simkl
-                    .as_ref()
-                    .ok_or_else(Self::unavailable)?
-                    .remote(&token, last.as_deref())
-                    .await?
-            }
+            Err(e) => return Err(e),
         };
         let s = lock(store)?;
         // Disconnected, signed out or made a kids profile while the history was on its way.
@@ -1077,6 +1091,25 @@ impl Trackers {
             counts.left_out,
         )?;
         Ok(counts)
+    }
+
+    async fn remote(&self, service: Service, token: &str, last: Option<&str>) -> Result<Remote> {
+        match service {
+            Service::Trakt => {
+                self.trakt
+                    .as_ref()
+                    .ok_or_else(Self::unavailable)?
+                    .remote(token)
+                    .await
+            }
+            Service::Simkl => {
+                self.simkl
+                    .as_ref()
+                    .ok_or_else(Self::unavailable)?
+                    .remote(token, last)
+                    .await
+            }
+        }
     }
 
     async fn activity(&self, service: Service, token: &str) -> Result<Option<String>> {

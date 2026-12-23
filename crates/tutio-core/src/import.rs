@@ -357,7 +357,12 @@ async fn stremio_call(http: &reqwest::Client, method: &str, body: Value) -> Resu
         .send()
         .await
         .map_err(|e| Error::http(url.clone(), e))?;
-    let env: ApiEnvelope = res.json().await.map_err(|e| Error::http(url.clone(), e))?;
+    let status = res.status();
+    if !status.is_success() {
+        return Err(Error::Status(url, status.as_u16()));
+    }
+    let bytes = crate::addon::read_capped(res, &url, crate::addon::MAX_ADDON_BODY).await?;
+    let env: ApiEnvelope = serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url, e))?;
     if let Some(err) = env.error {
         let msg = err
             .get("message")
@@ -638,7 +643,7 @@ pub async fn apply_import(
         let (people, mut urls) = merge_people(&st, active, &imported, separate)?;
         report.profiles = people;
         // A locked family setup keeps its addons.
-        if !st.may_change_addons(active).unwrap_or(true) {
+        if !st.may_change_addons(active)? {
             urls.clear();
         }
         let installed: Vec<String> = st.addons()?.into_iter().map(|a| a.transport_url).collect();
@@ -690,7 +695,7 @@ pub async fn restore_backup(
     let backup = read_backup(json)?;
     {
         let st = store.lock().unwrap();
-        let main = st.is_main_profile(active).unwrap_or(true);
+        let main = st.is_main_profile(active)?;
         for (k, v) in &backup.settings {
             if crate::keys::restored_from_backup(k, main) {
                 st.set_setting(k, v)?;
@@ -700,7 +705,7 @@ pub async fn restore_backup(
     let people = backup_people(backup.profiles, &backup.addons);
     let report = apply_import(client, store, active, people, true).await?;
     let mut st = store.lock().unwrap();
-    if st.may_change_addons(active).unwrap_or(true) {
+    if st.may_change_addons(active)? {
         st.restore_addon_choices(&backup.addons)?;
     }
     Ok(report)

@@ -12,17 +12,7 @@ impl Store {
     /// Merge someone's data into `profile`. Existing positions only move forward in time:
     /// an imported progress row wins only when it is newer than the local one.
     pub fn merge_profile_data(&self, profile: i64, data: &ProfileData) -> Result<MergeCounts> {
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        match self.merge_inner(profile, data) {
-            Ok(counts) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(counts)
-            }
-            Err(e) => {
-                self.conn.execute_batch("ROLLBACK").ok();
-                Err(e)
-            }
-        }
+        self.atomically(|| self.merge_inner(profile, data))
     }
 
     fn merge_inner(&self, profile: i64, data: &ProfileData) -> Result<MergeCounts> {

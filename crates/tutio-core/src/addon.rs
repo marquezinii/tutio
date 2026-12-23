@@ -130,6 +130,9 @@ pub(crate) fn base_url(transport_url: &str) -> &str {
 /// A response's body, read by chunks under `max` bytes: a huge answer is refused
 /// ([`Error::TooLarge`]), not read whole.
 pub(crate) async fn read_capped(res: reqwest::Response, url: &str, max: usize) -> Result<Vec<u8>> {
+    if res.content_length().is_some_and(|n| n > max as u64) {
+        return Err(Error::TooLarge(url.to_owned()));
+    }
     let mut body = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     {

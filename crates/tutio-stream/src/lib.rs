@@ -76,9 +76,27 @@ pub struct StreamEngine {
     server: tokio::task::JoinHandle<()>,
     /// How many `open` calls hold each torrent (by info hash): one attempt closing a torrent
     /// must not pull it from under another one playing the same pack.
-    holders: Mutex<Holders>,
+    holders: Arc<Mutex<Holders>>,
     /// Names the folder of a torrent whose hash isn't known before it is added.
     next_folder: AtomicU64,
+}
+
+impl Drop for StreamEngine {
+    fn drop(&mut self) {
+        self.server.abort();
+        cancel_live(&self.state.live);
+    }
+}
+
+fn cancel_live(live: &Mutex<VecDeque<CancellationToken>>) {
+    let tokens: Vec<CancellationToken> = live
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain(..)
+        .collect();
+    for token in tokens {
+        token.cancel();
+    }
 }
 
 /// Who holds each torrent (by info hash), and which ones a close is deleting right now.
@@ -140,6 +158,101 @@ impl Drop for Closing<'_> {
     }
 }
 
+struct ClosingOwned {
+    holders: Arc<Mutex<Holders>>,
+    key: String,
+}
+
+impl Drop for ClosingOwned {
+    fn drop(&mut self) {
+        if let Ok(mut h) = self.holders.lock() {
+            h.closed(&self.key);
+        }
+    }
+}
+
+/// RAII guard for a hold acquired by [`StreamEngine::open`]. If `open` returns an error or its
+/// future is cancelled mid-flight, the hold is released and any torrent added (or swapped) by
+/// this call is deleted once nothing else holds it.
+struct HoldGuard {
+    holders: Arc<Mutex<Holders>>,
+    session: Option<Arc<Session>>,
+    key: String,
+    added: Option<Arc<librqbit::ManagedTorrent>>,
+    active: bool,
+}
+
+impl HoldGuard {
+    fn new(holders: Arc<Mutex<Holders>>, session: Option<Arc<Session>>, key: String) -> Self {
+        Self {
+            holders,
+            session,
+            key,
+            added: None,
+            active: true,
+        }
+    }
+
+    fn set_added(&mut self, handle: Arc<librqbit::ManagedTorrent>) {
+        self.added = Some(handle);
+    }
+
+    fn clear_added(&mut self) {
+        self.added = None;
+    }
+
+    fn disarm(mut self) {
+        self.active = false;
+    }
+
+    async fn release(mut self) {
+        self.active = false;
+        let should_delete = self
+            .holders
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .release(&self.key);
+        if !should_delete {
+            return;
+        }
+        let _closing = Closing::new(&self.holders, &self.key);
+        if let (Some(session), Some(handle)) = (self.session.as_ref(), self.added.as_ref()) {
+            session.delete(handle.id().into(), true).await.ok();
+        }
+    }
+}
+
+impl Drop for HoldGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let should_delete = self
+            .holders
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .release(&self.key);
+        if !should_delete {
+            return;
+        }
+        if let (Some(session), Some(handle)) = (self.session.take(), self.added.take())
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            let holders = self.holders.clone();
+            let key = self.key.clone();
+            rt.spawn(async move {
+                let _closing = ClosingOwned { holders, key };
+                session.delete(handle.id().into(), true).await.ok();
+            });
+        } else {
+            self.holders
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .closed(&self.key);
+        }
+    }
+}
+
 /// How long an open waits for a close of the same torrent to finish deleting it.
 const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -152,7 +265,7 @@ async fn wait_and_hold(
 ) -> Result<bool> {
     let started = std::time::Instant::now();
     let mut waited = false;
-    while !holders.lock().unwrap().hold(key) {
+    while !holders.lock().unwrap_or_else(|e| e.into_inner()).hold(key) {
         if started.elapsed() >= limit {
             tracing::warn!(key, "torrent still closing, open gave up");
             bail!("torrent_busy");
@@ -234,9 +347,17 @@ impl StreamEngine {
         // Held before the session is touched: a close of the same torrent that is still
         // deleting it finishes first, so this open never gets a stream pulled away from it.
         let wanted = source.info_hash().and_then(|h| Id20::from_str(&h).ok());
-        if let Some(id) = wanted {
-            wait_and_hold(&self.holders, &id.as_string(), CLOSE_WAIT).await?;
-        }
+        let mut guard = if let Some(id) = wanted {
+            let key = id.as_string();
+            wait_and_hold(&self.holders, &key, CLOSE_WAIT).await?;
+            Some(HoldGuard::new(
+                self.holders.clone(),
+                Some(session.clone()),
+                key,
+            ))
+        } else {
+            None
+        };
         // A torrent already in the session (the next episode of the same pack) needs no new
         // metadata round trip.
         let existing = wanted.and_then(|id| session.get(TorrentIdOrHash::Hash(id)));
@@ -245,46 +366,72 @@ impl StreamEngine {
             None => match self.add(source).await {
                 Ok(added) => added,
                 Err(e) => {
-                    if let Some(id) = wanted {
-                        self.let_go(&id.as_string(), None).await;
+                    if let Some(g) = guard.take() {
+                        g.release().await;
                     }
                     return Err(e);
                 }
             },
         };
+        if added && let Some(g) = guard.as_mut() {
+            g.set_added(handle.clone());
+        }
         let info_hash = handle.info_hash().as_string();
         // No hash known up front (a link without one): held only now. If a close of the same
         // torrent was deleting it meanwhile, the handle above may be the one that went: add
         // it again.
-        if wanted.is_none() {
-            // Only what this call added: a torrent that was already there is someone else's.
-            let take_out = || async {
-                if added {
-                    session.delete(handle.id().into(), true).await.ok();
+        let mut guard = match guard {
+            Some(g) => g,
+            None => {
+                // Only what this call added: a torrent that was already there is someone else's.
+                let take_out = || async {
+                    if added {
+                        session.delete(handle.id().into(), true).await.ok();
+                    }
+                };
+                let waited =
+                    hold_or_take_out(&self.holders, &info_hash, CLOSE_WAIT, take_out).await?;
+                let mut g = HoldGuard::new(
+                    self.holders.clone(),
+                    Some(session.clone()),
+                    info_hash.clone(),
+                );
+                if added && !waited {
+                    g.set_added(handle.clone());
                 }
-            };
-            if hold_or_take_out(&self.holders, &info_hash, CLOSE_WAIT, take_out).await? {
-                match self.add(source).await {
-                    Ok(again) => (handle, added) = again,
-                    Err(e) => {
-                        self.let_go(&info_hash, None).await;
-                        return Err(e);
+                if waited {
+                    g.clear_added();
+                    match self.add(source).await {
+                        Ok(again) => {
+                            (handle, added) = again;
+                            if added {
+                                g.set_added(handle.clone());
+                            }
+                        }
+                        Err(e) => {
+                            g.release().await;
+                            return Err(e);
+                        }
                     }
                 }
+                g
             }
-        }
-        match self.prepare(&handle, added, source, hint).await {
-            Ok((file_idx, file_name)) => Ok(OpenedStream {
-                url: format!(
-                    "http://{}/{}/{}/{}",
-                    self.addr, self.state.token, info_hash, file_idx
-                ),
-                info_hash,
-                file_name,
-            }),
+        };
+        match self.prepare(&handle, added, source, hint, &mut guard).await {
+            Ok((file_idx, file_name)) => {
+                guard.disarm();
+                Ok(OpenedStream {
+                    url: format!(
+                        "http://{}/{}/{}/{}",
+                        self.addr, self.state.token, info_hash, file_idx
+                    ),
+                    info_hash,
+                    file_name,
+                })
+            }
             Err(e) => {
                 // Take out only what this call put in, and only if nobody else holds it.
-                self.let_go(&info_hash, added.then_some(&handle)).await;
+                guard.release().await;
                 Err(e)
             }
         }
@@ -328,14 +475,26 @@ impl StreamEngine {
         &self,
         handle: Arc<librqbit::ManagedTorrent>,
         file_idx: usize,
-    ) -> Result<Arc<librqbit::ManagedTorrent>> {
+    ) -> Result<(Arc<librqbit::ManagedTorrent>, bool)> {
         let progress = handle.stats().file_progress;
         let torrent = handle.with_metadata(|m| m.torrent_bytes.clone())?;
         if !needs_fresh_copy(handle.only_files().as_deref(), &progress, file_idx)
             || torrent.is_empty()
         {
-            return Ok(handle);
+            return Ok((handle, false));
         }
+        let key = handle.info_hash().as_string();
+        // Never swap a torrent out from under a concurrent holder of the same pack.
+        {
+            let mut h = self.holders.lock().unwrap_or_else(|e| e.into_inner());
+            if h.count.get(&key).copied().unwrap_or(0) > 1 {
+                return Ok((handle, false));
+            }
+            // Opens of the same torrent wait until the copy is back (their hold is kept: holds
+            // are counted by hash, and the copy has the same one).
+            h.closing.insert(key.clone());
+        }
+        let _closing = Closing::new(&self.holders, &key);
         let peers: Vec<SocketAddr> = handle
             .live()
             .map(|live| {
@@ -346,16 +505,11 @@ impl StreamEngine {
                     .collect()
             })
             .unwrap_or_default();
-        let key = handle.info_hash().as_string();
         tracing::info!(
             stale = stale_bytes(&progress, file_idx),
             peers = peers.len(),
             "dropping files already watched from a reused torrent"
         );
-        // Opens of the same torrent wait until the copy is back (their hold is kept: holds
-        // are counted by hash, and the copy has the same one).
-        self.holders.lock().unwrap().closing.insert(key.clone());
-        let _closing = Closing::new(&self.holders, &key);
         let session = &self.state.session;
         session
             .delete(handle.id().into(), true)
@@ -372,25 +526,10 @@ impl StreamEngine {
             )
             .await
             .map_err(adding_failed)?;
-        response
+        let fresh = response
             .into_handle()
-            .context("torrent was not added to the session")
-    }
-
-    /// Drop the hold of an open that failed. The torrent goes only when this call added it
-    /// and nothing else holds it.
-    async fn let_go(&self, key: &str, added: Option<&Arc<librqbit::ManagedTorrent>>) {
-        if !self.holders.lock().unwrap().release(key) {
-            return;
-        }
-        let _closing = Closing::new(&self.holders, key);
-        if let Some(handle) = added {
-            self.state
-                .session
-                .delete(handle.id().into(), true)
-                .await
-                .ok();
-        }
+            .context("torrent was not added to the session")?;
+        Ok((fresh, true))
     }
 
     /// Pick the file, check it fits and start downloading it. The URL names the torrent by
@@ -401,6 +540,7 @@ impl StreamEngine {
         added: bool,
         source: &TorrentSource,
         hint: &FileHint,
+        guard: &mut HoldGuard,
     ) -> Result<(usize, String)> {
         let session = &self.state.session;
         let mut files: Vec<(String, u64)> = handle.with_metadata(|m| {
@@ -418,7 +558,11 @@ impl StreamEngine {
         let handle = if added {
             handle.clone()
         } else {
-            self.without_other_files(handle.clone(), file_idx).await?
+            let (fresh, swapped) = self.without_other_files(handle.clone(), file_idx).await?;
+            if swapped {
+                guard.set_added(fresh.clone());
+            }
+            fresh
         };
         let handle = &handle;
 
@@ -457,7 +601,12 @@ impl StreamEngine {
     pub async fn close(&self, info_hash: &str) -> Result<()> {
         let id = Id20::from_str(info_hash).context("invalid info hash")?;
         let key = id.as_string();
-        if !self.holders.lock().unwrap().release(&key) {
+        if !self
+            .holders
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .release(&key)
+        {
             return Ok(());
         }
         let _closing = Closing::new(&self.holders, &key);
@@ -469,8 +618,11 @@ impl StreamEngine {
 
     /// Stop every torrent and the HTTP server, then delete the cache. Called on app exit.
     pub async fn shutdown(&self) {
-        self.state.session.stop().await;
         self.server.abort();
+        // Cut live HTTP stream tasks first so they drop open librqbit file handles before
+        // `session.stop()` and `clear_cache()` (important on Windows).
+        cancel_live(&self.state.live);
+        self.state.session.stop().await;
         if let Err(e) = clear_cache(&self.cache_dir).await {
             tracing::warn!(error = %format!("{e:#}"), "torrent cache not cleared");
         }
@@ -874,5 +1026,33 @@ mod tests {
         assert!(fits_on_disk(3 * gb, 4 * gb));
         assert!(!fits_on_disk(3 * gb + 1, 4 * gb));
         assert!(!fits_on_disk(u64::MAX, u64::MAX));
+    }
+
+    /// A cancelled `open()` whose future is dropped mid-flight releases its hold cleanly.
+    #[test]
+    fn a_dropped_open_releases_its_hold() {
+        let holders = Arc::new(Mutex::new(Holders::default()));
+        assert!(holders.lock().unwrap().hold("abc"));
+        {
+            let _guard = HoldGuard::new(holders.clone(), None, "abc".into());
+            assert_eq!(holders.lock().unwrap().count.get("abc"), Some(&1));
+        }
+        assert_eq!(holders.lock().unwrap().count.get("abc"), None);
+        assert!(
+            holders.lock().unwrap().hold("abc"),
+            "closing mark cleared after drop"
+        );
+    }
+
+    #[test]
+    fn cancel_live_cancels_and_drains_all_tokens() {
+        let live = Mutex::new(VecDeque::new());
+        let a = CancellationToken::new();
+        let b = CancellationToken::new();
+        live.lock().unwrap().push_back(a.clone());
+        live.lock().unwrap().push_back(b.clone());
+        cancel_live(&live);
+        assert!(a.is_cancelled() && b.is_cancelled());
+        assert!(live.lock().unwrap().is_empty());
     }
 }

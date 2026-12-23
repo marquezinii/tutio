@@ -243,8 +243,11 @@ impl Store {
         // Deletions made for that account. Add-on removals stay: they also keep a removed
         // stock add-on from being installed again at launch.
         tx.execute("DELETE FROM tombstones WHERE kind <> 'addon'", [])?;
-        // The family lock is that account's too (`family_locked`).
-        tx.execute("DELETE FROM settings WHERE key = ?1", [keys::FAMILY_LOCK])?;
+        // The family lock is that account's too (`family_locked`), and PIN lockouts go with the PINs.
+        tx.execute(
+            "DELETE FROM settings WHERE key = ?1 OR key LIKE ?2 || '%'",
+            [keys::FAMILY_LOCK, keys::PIN_TRIES_PREFIX],
+        )?;
         let keys = TABLES
             .iter()
             .map(|t| cursor_key(user_id, t))
@@ -325,14 +328,12 @@ pub async fn sync_once(
 ) -> Result<SyncOutcome> {
     let mut report = SyncReport::default();
     let epoch = EPOCH.to_owned();
-    let cursor = |table: &str| -> String {
-        store
+    let cursor = |table: &str| -> Result<String> {
+        Ok(store
             .lock()
             .unwrap()
-            .setting(&cursor_key(&session.user_id, table))
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| epoch.clone())
+            .setting(&cursor_key(&session.user_id, table))?
+            .unwrap_or_else(|| epoch.clone()))
     };
 
     // 1. pull (profiles first so the other tables can map profile uids)
@@ -342,12 +343,12 @@ pub async fn sync_once(
     let joined_key = keys::joined(&session.user_id);
     // Devices that synced before this marker existed have a cursor past the start.
     let first_sync =
-        store.lock().unwrap().setting(&joined_key)?.is_none() && cursor("profiles") == epoch;
+        store.lock().unwrap().setting(&joined_key)?.is_none() && cursor("profiles")? == epoch;
     let (profiles, c1) = cloud
-        .pull::<ProfileRow>(http, session, "profiles", "uid", &cursor("profiles"))
+        .pull::<ProfileRow>(http, session, "profiles", "uid", &cursor("profiles")?)
         .await?;
     let (addons, c2) = cloud
-        .pull::<AddonRow>(http, session, "addons", "transport_url", &cursor("addons"))
+        .pull::<AddonRow>(http, session, "addons", "transport_url", &cursor("addons")?)
         .await?;
     let (library, c3) = cloud
         .pull::<LibraryRow>(
@@ -355,7 +356,7 @@ pub async fn sync_once(
             session,
             "library",
             "profile_uid,meta_id",
-            &cursor("library"),
+            &cursor("library")?,
         )
         .await?;
     let (progress, c4) = cloud
@@ -364,7 +365,7 @@ pub async fn sync_once(
             session,
             "progress",
             "profile_uid,video_id",
-            &cursor("progress"),
+            &cursor("progress")?,
         )
         .await?;
     let (watched, c5) = cloud
@@ -373,16 +374,16 @@ pub async fn sync_once(
             session,
             "watched",
             "profile_uid,item_id",
-            &cursor("watched"),
+            &cursor("watched")?,
         )
         .await?;
     let (settings, c6) = cloud
-        .pull::<SettingRow>(http, session, "settings", "key", &cursor("settings"))
+        .pull::<SettingRow>(http, session, "settings", "key", &cursor("settings")?)
         .await?;
     // Lists before their titles, so a title's list is known when it lands.
     let mut newer_missing = false;
     let (lists, c7) = match cloud
-        .pull::<ListRow>(http, session, "lists", "profile_uid,uid", &cursor("lists"))
+        .pull::<ListRow>(http, session, "lists", "profile_uid,uid", &cursor("lists")?)
         .await
     {
         Err(e) if missing_table("lists", &e) => {
@@ -397,7 +398,7 @@ pub async fn sync_once(
             session,
             "list_items",
             "profile_uid,list_uid,meta_id",
-            &cursor("list_items"),
+            &cursor("list_items")?,
         )
         .await
     {

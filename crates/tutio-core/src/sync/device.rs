@@ -202,12 +202,24 @@ pub async fn run_cycle(
     store: &Mutex<Store>,
 ) -> Result<Cycle> {
     let http = client.http();
+    let mut refreshed = false;
     if session.needs_refresh() {
         let fresh = cloud.refresh(http, session).await?;
         save_session(&store.lock().unwrap(), Some(&fresh));
         *session = fresh;
+        refreshed = true;
     }
-    let outcome = sync_once(http, cloud, session, store).await?;
+    let outcome = match sync_once(http, cloud, session, store).await {
+        Err(Error::Status(_, 401)) if !refreshed => {
+            // Clock skew or a slow cycle can expire the token before `needs_refresh()` notices:
+            // refresh once and retry before flagging the session as needing sign-in.
+            let fresh = cloud.refresh(http, session).await?;
+            save_session(&store.lock().unwrap(), Some(&fresh));
+            *session = fresh;
+            sync_once(http, cloud, session, store).await?
+        }
+        other => other?,
+    };
     let mut installed = 0;
     for row in &outcome.install {
         let Ok(addon) = client.install(&row.transport_url).await else {
@@ -220,8 +232,13 @@ pub async fn run_cycle(
             tracing::warn!(error = %e, "a synced add-on couldn't be saved: it waits for the next sync");
             continue;
         }
-        let _ = st.adopt_synced_addon(row);
-        let _ = st.drop_pending_addon(&session.user_id, &row.transport_url);
+        if let Err(e) = st.adopt_synced_addon(row) {
+            tracing::warn!(error = %e, "a synced add-on's state couldn't be adopted: it waits for the next sync");
+            continue;
+        }
+        if let Err(e) = st.drop_pending_addon(&session.user_id, &row.transport_url) {
+            tracing::warn!(error = %e, "could not drop pending synced add-on");
+        }
         installed += 1;
     }
     Ok(Cycle {
