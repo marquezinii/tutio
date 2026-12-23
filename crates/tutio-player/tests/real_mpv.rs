@@ -168,6 +168,36 @@ fn a_resume_point_starts_playback_there_and_a_short_one_starts_at_zero() {
     });
 }
 
+/// The next episode after one that ended: mpv paused itself on the last frame, and does so again
+/// when it is told to go on there, so going on has to be said about the new file.
+#[test]
+fn a_file_opened_where_the_last_one_ended_plays() {
+    let Some((p, rx)) = player() else { return };
+    let paused = || p.get_property("pause").unwrap().unwrap() == "yes";
+    p.load(CLIP, Some(2.5)).unwrap();
+    wait_for(
+        &rx,
+        30,
+        "eof-reached",
+        |e| matches!(e, PlayerEvent::Property { name, value } if name == "eof-reached" && *value == true),
+    );
+    assert!(paused());
+    p.set_property("pause", "no").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        paused(),
+        "mpv no longer pauses itself again: load needn't undo it"
+    );
+    for start in [None, Some(1.5)] {
+        p.set_property("pause", "yes").unwrap();
+        p.load(CLIP, start).unwrap();
+        wait_for(&rx, 20, "the next file", |e| {
+            *e == PlayerEvent::PlaybackRestart
+        });
+        assert!(!paused(), "opened paused, from {start:?}");
+    }
+}
+
 #[test]
 fn a_file_that_cannot_open_ends_with_an_error() {
     let Some((p, rx)) = player() else { return };

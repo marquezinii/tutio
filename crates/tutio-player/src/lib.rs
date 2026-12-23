@@ -349,10 +349,14 @@ impl Player {
         match start_secs.filter(|s| *s > 1.0) {
             Some(start) => {
                 let opt = format!("start={start:.3}");
-                self.command(&["loadfile", url, "replace", "0", &opt])
+                self.command(&["loadfile", url, "replace", "0", &opt])?;
             }
-            None => self.command(&["loadfile", url, "replace"]),
+            None => self.command(&["loadfile", url, "replace"])?,
         }
+        // mpv carries `pause` over from the file before, and keep-open pauses at its end: the new
+        // one would open still on its first frame. Said before `loadfile`, a file standing at its
+        // end pauses itself again in between.
+        self.set_property("pause", "no")
     }
 
     pub fn set_property(&self, name: &str, value: &str) -> Result<()> {

@@ -143,8 +143,6 @@ impl Studio {
     }
 
     fn play(&self, clip: &Path) {
-        // keep-open pauses at the end of a file; the app unpauses before each one, too.
-        self.player.set_property("pause", "no").unwrap();
         self.player.load(clip.to_str().unwrap(), None).unwrap();
     }
 

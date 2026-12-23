@@ -191,9 +191,7 @@ pub async fn play(
         player
             .set_property("http-header-fields", &header_fields(&video_headers))
             .map_err(err)?;
-        // mpv carries `pause` over from the previous file (and keep-open pauses at the end),
-        // so a new title would otherwise open frozen on its first frame.
-        let _ = player.set_property("pause", "no");
+        // Plays from the start, also when the last title was left paused.
         player.load(&url, request.resume_at).map_err(err)?;
     }
     // Subtitles go on once the new file is loaded: `loadfile` returns before that, and a
