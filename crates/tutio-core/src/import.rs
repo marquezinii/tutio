@@ -206,8 +206,7 @@ fn epoch_secs(v: &Value, key: &str) -> i64 {
 pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
     if cfg!(target_arch = "wasm32") {
         return Err(Error::Invalid(
-            "importing from Nuvio reads its files on this device, which a browser can't do"
-                .to_owned(),
+            "nuvio_not_found: a browser can't read another app's files".to_owned(),
         ));
     }
     let profiles_props = read_props(dir, "nuvio_profiles");
@@ -217,7 +216,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
     let library = read_props(dir, "nuvio_library");
     if profiles_props.is_empty() && progress.is_empty() && addons.is_empty() {
         return Err(Error::Invalid(format!(
-            "no Nuvio data found in {}",
+            "nuvio_not_found: nothing of its in {}",
             dir.display()
         )));
     }
@@ -357,17 +356,15 @@ async fn stremio_call(http: &reqwest::Client, method: &str, body: Value) -> Resu
         .send()
         .await
         .map_err(|e| Error::http(url.clone(), e))?;
-    let env: ApiEnvelope = res.json().await.map_err(|e| Error::http(url.clone(), e))?;
+    let body = res.text().await.map_err(|e| Error::http(url.clone(), e))?;
+    let env: ApiEnvelope = serde_json::from_str(&body).map_err(|e| Error::Parse(url, e))?;
     if let Some(err) = env.error {
-        let msg = err
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("Stremio refused the request")
-            .to_owned();
-        return Err(Error::Invalid(msg));
+        let msg = err.get("message").and_then(Value::as_str);
+        let msg = msg.unwrap_or("no reason given");
+        return Err(Error::Invalid(format!("stremio_refused: {msg}")));
     }
     env.result
-        .ok_or_else(|| Error::Invalid(format!("Stremio returned no result for {method}")))
+        .ok_or_else(|| Error::Invalid(format!("bad_answer: nothing from Stremio for {method}")))
 }
 
 /// Log in to a Stremio account and return its session key.
@@ -382,7 +379,7 @@ pub async fn stremio_login(http: &reqwest::Client, email: &str, password: &str) 
         .get("authKey")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| Error::Invalid("Stremio did not return a session key".into()))
+        .ok_or_else(|| Error::Invalid("bad_answer: no session key from Stremio".into()))
 }
 
 /// Read addons and library (with positions and seen marks) from a Stremio account.
@@ -856,7 +853,7 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         let got = read_nuvio(&dir);
         std::fs::remove_dir_all(&dir).ok();
         let message = got.unwrap_err().to_string();
-        assert!(message.starts_with("no Nuvio data found in "), "{message}");
+        assert!(message.starts_with("nuvio_not_found: "), "{message}");
     }
 
     #[test]

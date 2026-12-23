@@ -80,6 +80,29 @@ pub struct Named {
     pub name: String,
 }
 
+/// What a reason may say the profile did with a title: it really watched it, or picked it.
+/// Never one it only started, saved, left or refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Did {
+    Finished,
+    Watched,
+    Episodes,
+    Liked,
+}
+
+impl Did {
+    pub fn of(how: How) -> Option<Self> {
+        match how {
+            How::Finished => Some(Self::Finished),
+            How::Watched => Some(Self::Watched),
+            How::Episodes => Some(Self::Episodes),
+            How::Liked => Some(Self::Liked),
+            How::Started | How::Saved | How::Left | How::Refused => None,
+        }
+    }
+}
+
 /// Why something is suggested: a fact of the profile the interface puts into words.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "why")]
@@ -87,7 +110,7 @@ pub enum Reason {
     /// "Because you finished Dark".
     #[serde(rename_all = "camelCase")]
     Title {
-        how: How,
+        how: Did,
         id: String,
         #[serde(rename = "type")]
         kind: String,
@@ -300,9 +323,7 @@ pub fn best_of(
 pub fn seeds<'a>(evidence: &'a [Evidence], taste: &Taste, max: usize) -> Vec<&'a Evidence> {
     let mut all: Vec<(f64, &Evidence)> = evidence
         .iter()
-        .filter(|e| {
-            e.liked() && (e.how.watched() || e.how == How::Liked) && !e.facts.genres.is_empty()
-        })
+        .filter(|e| e.liked() && Did::of(e.how).is_some() && !e.facts.genres.is_empty())
         .map(|e| {
             (
                 e.weight + 0.5 * taste.fit(&e.facts, &e.kind).clamp(-1.0, 1.5),
@@ -323,15 +344,15 @@ pub fn seeds<'a>(evidence: &'a [Evidence], taste: &Taste, max: usize) -> Vec<&'a
     out
 }
 
-fn title_reason(e: &Evidence) -> Reason {
-    Reason::Title {
-        how: e.how,
+fn title_reason(e: &Evidence) -> Option<Reason> {
+    Some(Reason::Title {
+        how: Did::of(e.how)?,
         id: e.id.clone(),
         kind: e.kind.clone(),
         name: e.name.clone(),
         poster: e.poster.clone(),
         episodes: e.episodes,
-    }
+    })
 }
 
 /// The genres `a` and `b` share, the telling ones first.
@@ -348,14 +369,17 @@ fn reason_for(
     evidence: &[Evidence],
 ) -> Option<(Reason, Vec<String>)> {
     let facts = &s.c.facts;
-    let watched = |e: &&Evidence| e.liked() && (e.how.watched() || e.how == How::Liked);
+    let because = |e: &Evidence| {
+        let reason = title_reason(e).filter(|_| e.liked())?;
+        Some((reason, shared(&e.facts, facts)))
+    };
     // TMDB puts it after something they liked.
     let after = evidence
         .iter()
-        .filter(watched)
-        .find(|e| s.c.after.contains(&e.id));
-    if let Some(e) = after {
-        return Some((title_reason(e), shared(&e.facts, facts)));
+        .filter(|e| s.c.after.contains(&e.id))
+        .find_map(because);
+    if after.is_some() {
+        return after;
     }
     // Someone from two titles they liked, for what they do in this one (both: what the profile
     // knows them for).
@@ -375,7 +399,7 @@ fn reason_for(
     }
     let (i, like) = s.nearest?;
     let e = &evidence[i];
-    (like >= ALIKE && watched(&e)).then(|| (title_reason(e), shared(&e.facts, facts)))
+    if like >= ALIKE { because(e) } else { None }
 }
 
 fn person_reason(p: &super::Person, directs: bool, evidence: &[Evidence]) -> Reason {
@@ -467,8 +491,11 @@ struct Idea<'e> {
 fn ideas<'e>(evidence: &'e [Evidence], taste: &'e Taste) -> Vec<Idea<'e>> {
     let mut out: Vec<Idea<'e>> = Vec::new();
     for e in seeds(evidence, taste, 5) {
+        let Some(reason) = title_reason(e) else {
+            continue;
+        };
         out.push(Idea {
-            reason: title_reason(e),
+            reason,
             seed: Some(e),
             strength: 1.1 * e.weight,
             basis: evidence

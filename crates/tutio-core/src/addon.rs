@@ -6,6 +6,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::error::{Error, Result};
+use crate::tmdb::is_imdb;
 use crate::types::{
     CatalogResponse, FullCatalogResponse, Manifest, ManifestResource, Meta, MetaPreview,
     MetaResponse, Stream, StreamsResponse, Subtitle, SubtitlesResponse,
@@ -74,22 +75,23 @@ impl Addon {
     /// Whether this addon can answer `resource` for an item of `kind` with `id`.
     pub fn supports(&self, resource: Resource, kind: &str, id: &str) -> bool {
         let m = &self.manifest;
-        let Some(res) = m.resources.iter().find(|r| r.name() == resource.as_str()) else {
-            return false;
-        };
-        // A resource without its own types or prefixes answers for the manifest's.
-        let (types, prefixes) = match res {
-            ManifestResource::Short(_) => (&m.types, m.id_prefixes.as_ref()),
-            ManifestResource::Full {
-                types, id_prefixes, ..
-            } => (
-                types.as_ref().unwrap_or(&m.types),
-                id_prefixes.as_ref().or(m.id_prefixes.as_ref()),
-            ),
-        };
-        let type_ok = types.iter().any(|t| t == kind);
-        let prefix_ok = prefixes.is_none_or(|p| p.iter().any(|p| id.starts_with(p.as_str())));
-        type_ok && prefix_ok
+        // An add-on may list a resource twice, with other ids for each type: any entry will do.
+        let mut entries = (m.resources.iter()).filter(|r| r.name() == resource.as_str());
+        entries.any(|entry| {
+            // A resource without its own types or prefixes answers for the manifest's.
+            let (types, prefixes) = match entry {
+                ManifestResource::Short(_) => (&m.types, m.id_prefixes.as_ref()),
+                ManifestResource::Full {
+                    types, id_prefixes, ..
+                } => (
+                    types.as_ref().unwrap_or(&m.types),
+                    id_prefixes.as_ref().or(m.id_prefixes.as_ref()),
+                ),
+            };
+            let type_ok = types.iter().any(|t| t == kind);
+            let prefix_ok = prefixes.is_none_or(|p| p.iter().any(|p| id.starts_with(p.as_str())));
+            type_ok && prefix_ok
+        })
     }
 
     fn resource_url(&self, resource: &str, kind: &str, id: &str, extra: &[(&str, &str)]) -> String {
@@ -159,6 +161,50 @@ pub(crate) async fn read_capped(res: reqwest::Response, url: &str, max: usize) -
         }
     }
     Ok(body)
+}
+
+/// An add-on's answer. A title cut in the middle of an emoji, a stray byte or a byte order mark
+/// makes the whole answer invalid JSON, though every other item in it is fine: such an answer is
+/// read again with only those characters replaced.
+fn parse<T: DeserializeOwned>(body: &[u8]) -> serde_json::Result<T> {
+    serde_json::from_slice(body).or_else(|e| {
+        // Valid JSON of another shape stays wrong however it is cleaned.
+        if !e.is_syntax() {
+            return Err(e);
+        }
+        serde_json::from_str(&repaired(body)).map_err(|_| e)
+    })
+}
+
+/// JSON text with what can't be a character replaced by U+FFFD: bytes that aren't UTF-8, and
+/// half of a `\ud83c\udf1f` pair. A byte order mark in front is dropped.
+fn repaired(body: &[u8]) -> String {
+    /// The UTF-16 unit of the `\uXXXX` escape at `at`.
+    fn unit(text: &str, at: usize) -> Option<u16> {
+        let hex = text.get(at..at + 6)?.strip_prefix("\\u")?;
+        u16::from_str_radix(hex, 16).ok()
+    }
+    let text = String::from_utf8_lossy(body);
+    let mut rest = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let mut out = String::with_capacity(rest.len());
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let (half, len) = match (unit(rest, 0), unit(rest, 6)) {
+            (Some(0xD800..=0xDBFF), Some(0xDC00..=0xDFFF)) => (false, 12),
+            (Some(0xD800..=0xDFFF), _) => (true, 6),
+            (Some(_), _) => (false, 6),
+            // Any other escape: the backslash and what follows it, itself a backslash maybe.
+            (None, _) => (
+                false,
+                1 + rest[1..].chars().next().map_or(0, char::len_utf8),
+            ),
+        };
+        out.push_str(if half { "\\ufffd" } else { &rest[..len] });
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// HTTP client for the addon protocol. Cheap to clone.
@@ -240,7 +286,7 @@ impl AddonClient {
             return Err(Error::TooLarge(url.to_owned()));
         }
         let bytes = read_capped(res, url, MAX_ADDON_BODY).await?;
-        serde_json::from_slice(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
+        parse(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
     }
 
     /// Fetch and validate a manifest, returning an installable [`Addon`].
@@ -282,7 +328,7 @@ impl AddonClient {
             .await
             .unwrap_or_else(|_| {
                 Err(Error::Invalid(format!(
-                    "{} took too long to answer",
+                    "request_failed: {} took too long to answer",
                     crate::error::redact(&addon.transport_url)
                 )))
             })
@@ -308,6 +354,12 @@ impl AddonClient {
     pub async fn meta(&self, addon: &Addon, kind: &str, id: &str) -> Result<Meta> {
         let url = addon.resource_url("meta", kind, id, &[]);
         let mut meta = self.get_json::<MetaResponse>(&url).await?.meta;
+        // The title is the one asked for, whatever the add-on calls it: everything kept about it
+        // (library, seen marks, progress) goes by that id. But an IMDb id takes the place of any
+        // other kind: it's the one most add-ons give sources by.
+        if is_imdb(id) || !is_imdb(&meta.preview.id) {
+            meta.preview.id = id.to_owned();
+        }
         // Repeated episode ids (seen in anime add-ons) would show the same episode twice.
         let mut seen = std::collections::HashSet::new();
         meta.videos.retain(|v| seen.insert(v.id.clone()));
@@ -393,6 +445,55 @@ mod tests {
         assert!(a.supports(Resource::Stream, "movie", "tt1"));
         assert!(!a.supports(Resource::Stream, "series", "tt1"));
         assert!(!a.supports(Resource::Subtitles, "movie", "tt1"));
+    }
+
+    /// Listed twice, with other ids for each type: the second entry counts as much as the first.
+    #[test]
+    fn supports_reads_every_entry_of_a_resource() {
+        let a = addon(
+            r#"{"id":"a","name":"A","resources":[
+                {"name":"stream","types":["movie"],"idPrefixes":["tt"]},
+                {"name":"stream","types":["series"],"idPrefixes":["kitsu:"]}]}"#,
+        );
+        assert!(a.supports(Resource::Stream, "movie", "tt1"));
+        assert!(a.supports(Resource::Stream, "series", "kitsu:1"));
+        assert!(!a.supports(Resource::Stream, "series", "tt1"));
+    }
+
+    #[test]
+    fn a_broken_character_does_not_cost_the_whole_answer() {
+        let titles = |body: &[u8]| -> serde_json::Result<Vec<String>> { parse(body) };
+        // Half an emoji, as a title cut by its length leaves it; the whole ones stay.
+        assert_eq!(
+            titles(br#"["\ud83c", "\ud83c\udf1f", "\udf1f!", "\ud83c\n", "\\ud83c", "\u00e9"]"#)
+                .unwrap(),
+            [
+                "\u{fffd}",
+                "\u{1f31f}",
+                "\u{fffd}!",
+                "\u{fffd}\n",
+                r"\ud83c",
+                "é"
+            ]
+        );
+        assert_eq!(titles(b"\xef\xbb\xbf[\"a\"]").unwrap(), ["a"]);
+        assert_eq!(titles(b"[\"caf\xe9\"]").unwrap(), ["caf\u{fffd}"]);
+        // Still an error, and the one the answer itself gave.
+        for broken in [
+            &b"<html>busy</html>"[..],
+            b"[\"a\"",
+            b"",
+            b"[\"a\\",
+            b"[\"\\ud83",
+        ] {
+            let e = titles(broken).unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                serde_json::from_slice::<Vec<String>>(broken)
+                    .unwrap_err()
+                    .to_string()
+            );
+        }
     }
 
     #[test]

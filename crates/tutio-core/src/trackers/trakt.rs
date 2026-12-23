@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     Answer, DeviceCode, Id, Outcome, Poll, Remote, RemotePlayback, RemoteWatch, Scrobble, Target,
-    Tokens, bad, date, fraction, send, title, tokens,
+    Tokens, bad, date, fraction, number, send, title, tokens,
 };
 use crate::AddonClient;
 use crate::error::{Error, Result};
@@ -223,20 +223,20 @@ impl Trakt {
                 continue;
             };
             for season in s["seasons"].as_array().into_iter().flatten() {
-                let Some(number) = season["number"].as_u64() else {
+                let Some(season_number) = number(&season["number"]) else {
                     continue;
                 };
                 for e in season["episodes"].as_array().into_iter().flatten() {
                     let (Some(episode), Some(at)) =
-                        (e["number"].as_u64(), date(&e["last_watched_at"]))
+                        (number(&e["number"]), date(&e["last_watched_at"]))
                     else {
                         continue;
                     };
                     remote.watched.push(RemoteWatch {
                         target: Target::Episode {
                             show: id.clone(),
-                            season: number as u32,
-                            number: episode as u32,
+                            season: season_number,
+                            number: episode,
                         },
                         name: title(show),
                         at,
@@ -262,15 +262,15 @@ impl Trakt {
                     let (show, episode) = (&p["show"], &p["episode"]);
                     let (Some(id), Some(season), Some(number)) = (
                         Id::from_remote(&show["ids"]),
-                        episode["season"].as_u64(),
-                        episode["number"].as_u64(),
+                        number(&episode["season"]),
+                        number(&episode["number"]),
                     ) else {
                         continue;
                     };
                     let target = Target::Episode {
                         show: id,
-                        season: season as u32,
-                        number: number as u32,
+                        season,
+                        number,
                     };
                     (target, title(show), &episode["runtime"])
                 }

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::suggest::{self, Candidate, Known, Knows, Page, Reason};
+use super::suggest::{self, Candidate, Did, Known, Knows, Page, Reason};
 use super::*;
 use crate::types::MetaPreview;
 
@@ -517,7 +517,7 @@ fn reasons_are_facts() {
         match reason {
             Reason::Title { how, id, name, .. } => {
                 let h = history.iter().find(|h| h.id == *id).unwrap();
-                assert_eq!((&h.name, *how), (name, How::Finished));
+                assert_eq!((&h.name, *how), (name, Did::Finished));
             }
             Reason::Genre {
                 genre,
@@ -642,7 +642,7 @@ fn too_little_to_go_by_says_so() {
         page.rows.iter().any(|r| matches!(
             r.reason,
             Reason::Title {
-                how: How::Liked,
+                how: Did::Liked,
                 ..
             }
         )),

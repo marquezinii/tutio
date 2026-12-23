@@ -68,7 +68,10 @@ fn tmdb_rests_after_failures_in_a_row() {
         .unwrap()
         .id;
     store.lock().unwrap().set_account_kids(kid, true).unwrap();
-    assert_eq!(service.kids_status(&store, kid).blocked, Some("no_tmdb"));
+    assert_eq!(
+        service.kids_status(&store, kid).blocked,
+        Some(tutio_core::tmdb_service::KidsBlock::NoTmdb)
+    );
 }
 
 #[wasm_bindgen_test]

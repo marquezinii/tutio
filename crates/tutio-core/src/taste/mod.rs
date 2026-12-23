@@ -226,9 +226,8 @@ pub struct TitleHistory {
     pub opinion: Option<(Opinion, i64)>,
 }
 
-/// How a title is known to the profile: what a reason may truthfully say about it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// How a title is known to the profile (what a reason may say of it: [`suggest::Did`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum How {
     /// Played here to the end: a film, or every episode of a series.
     Finished,

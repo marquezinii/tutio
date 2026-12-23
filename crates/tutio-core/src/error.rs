@@ -1,21 +1,24 @@
 //! The core's one error type. A variant that carries an address shows only its scheme and host
 //! (see [`redact`]): add-on addresses often hold personal keys.
+//!
+//! The text of an error the person may see starts with a code: the interface has a sentence for
+//! it in every language (`err.<code>`, `errorText`), and the rest is for logs and reports.
 
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("invalid addon URL: {0}")]
+    #[error("invalid_addon_url: {0}")]
     InvalidUrl(String),
-    #[error("request to {} failed: {}", redact(.0), .1)]
+    #[error("request_failed: {}: {}", redact(.0), .1)]
     Http(String, #[source] reqwest::Error),
-    #[error("{} answered with HTTP {}", redact(.0), .1)]
+    #[error("bad_answer: HTTP {} from {}", .1, redact(.0))]
     Status(String, u16),
-    #[error("{} returned invalid data: {}", redact(.0), .1)]
+    #[error("bad_answer: invalid data from {}: {}", redact(.0), .1)]
     Parse(String, #[source] serde_json::Error),
-    #[error("{} answered with more than 16 MB", redact(.0))]
+    #[error("bad_answer: more than 16 MB from {}", redact(.0))]
     TooLarge(String),
-    #[error("database error: {0}")]
+    #[error("storage_failed: {0}")]
     Db(#[from] rusqlite::Error),
     #[error("{0}")]
     Invalid(String),
@@ -84,6 +87,24 @@ mod tests {
         assert_eq!(redact("not a url"), "an add-on");
     }
 
+    /// The interface looks for the first `word_word` in the text (`errorText`).
+    #[test]
+    fn errors_a_person_may_see_start_with_their_code() {
+        let url = "https://my_host.example/my_key/manifest.json";
+        let parse = serde_json::from_str::<u8>("x").unwrap_err();
+        let request = reqwest::Client::new().get("nowhere").build().unwrap_err();
+        for (error, code) in [
+            (Error::InvalidUrl("my_host".into()), "invalid_addon_url: "),
+            (Error::http(url, request), "request_failed: "),
+            (rusqlite::Error::InvalidQuery.into(), "storage_failed: "),
+            (Error::Status(url.into(), 500), "bad_answer: HTTP 500 from "),
+            (Error::Parse(url.into(), parse), "bad_answer: "),
+            (Error::TooLarge(url.into()), "bad_answer: "),
+        ] {
+            assert!(error.to_string().starts_with(code), "{error}");
+        }
+    }
+
     #[test]
     fn a_dead_sign_in_is_told_apart_from_other_failures() {
         for dead in [
@@ -136,7 +157,7 @@ mod tests {
         // `InvalidUrl` shows what the person typed, as typed.
         assert_eq!(
             Error::InvalidUrl("ftp://x".into()).to_string(),
-            "invalid addon URL: ftp://x"
+            "invalid_addon_url: ftp://x"
         );
     }
 

@@ -87,10 +87,10 @@ pub fn presence(now: &NowPlaying, now_secs: i64) -> Option<Presence> {
     }
     let details = text(&now.title)?;
     let position = seconds(Some(now.position_secs)).unwrap_or(0);
-    let start = now_secs - position;
+    let start = now_secs.saturating_sub(position);
     let end = seconds(now.duration_secs)
         .filter(|d| *d > position)
-        .map(|d| start + d);
+        .map(|d| start.saturating_add(d));
     Some(Presence {
         details,
         state: episode_line(now),
@@ -254,6 +254,16 @@ mod tests {
             presence(&absolute, 0).unwrap().state.as_deref(),
             Some("E1071")
         );
+    }
+
+    #[test]
+    fn a_length_no_film_has_does_not_overflow() {
+        let odd = NowPlaying {
+            position_secs: 1.0,
+            duration_secs: Some(f64::MAX),
+            ..film()
+        };
+        assert_eq!(presence(&odd, 1_000_000).unwrap().end, Some(i64::MAX));
     }
 
     #[test]

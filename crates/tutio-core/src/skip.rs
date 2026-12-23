@@ -23,6 +23,7 @@ use crate::addon::AddonClient;
 use crate::error::{Error, Result};
 use crate::keys;
 use crate::store::Store;
+use crate::types::{lenient_vec, or_default};
 
 /// What a segment holds; the button names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,7 +292,7 @@ pub struct AniSkipTime {
 struct SkipTimesResponse {
     #[serde(default)]
     found: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     results: Vec<SkipResult>,
 }
 
@@ -300,7 +301,8 @@ struct SkipTimesResponse {
 struct SkipResult {
     interval: Interval,
     skip_type: String,
-    #[serde(default)]
+    /// Unknown (0) is no length, and [`pick_aniskip`] passes over the time.
+    #[serde(default, deserialize_with = "or_default")]
     episode_length: f64,
 }
 
@@ -609,7 +611,7 @@ impl SkipTimes {
 
 #[derive(Deserialize)]
 struct Mappings {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     data: Vec<Mapping>,
 }
 
@@ -630,9 +632,9 @@ pub fn parse_kitsu_mappings(body: &[u8]) -> Result<Option<u64>> {
     let m: Mappings = serde_json::from_slice(body)?;
     Ok(m.data
         .into_iter()
-        .find(|d| d.attributes.external_site == "myanimelist/anime")
-        .and_then(|d| d.attributes.external_id.trim().parse().ok())
-        .filter(|&n: &u64| n > 0))
+        .filter(|d| d.attributes.external_site == "myanimelist/anime")
+        .filter_map(|d| d.attributes.external_id.trim().parse().ok())
+        .find(|&n: &u64| n > 0))
 }
 
 #[cfg(test)]
@@ -851,6 +853,17 @@ mod tests {
             br#"{"found":false,"results":[],"message":"No skip times found","statusCode":404}"#;
         assert!(parse_aniskip(none).unwrap().is_empty());
         assert!(parse_aniskip(b"<html>").is_err());
+        // A time that can't be read costs itself, and one of unknown length is never picked.
+        let odd = json!({"found":true,"results":[
+            {"interval":{"startTime":"1","endTime":2.0},"skipType":"op","episodeLength":1400.0},
+            {"interval":{"startTime":10.0,"endTime":100.0},"skipType":"op","episodeLength":null},
+            {"interval":{"startTime":20.0,"endTime":110.0},"skipType":"ed","episodeLength":1400.0}
+        ]});
+        let times = parse_aniskip(odd.to_string().as_bytes()).unwrap();
+        assert_eq!(times.len(), 2);
+        assert_eq!(times[0].length, 0.0);
+        let empty = br#"{"found":true,"results":null}"#;
+        assert!(parse_aniskip(empty).unwrap().is_empty());
     }
 
     #[test]
@@ -951,6 +964,16 @@ mod tests {
             None
         );
         assert_eq!(parse_kitsu_mappings(br#"{"data":[]}"#).unwrap(), None);
+        // One mapping without its id doesn't hide the good one after it.
+        let odd = json!({"data":[
+            {"attributes":{"externalSite":"myanimelist/anime","externalId":null}},
+            {"attributes":{"externalSite":"myanimelist/anime","externalId":""}},
+            {"attributes":{"externalSite":"myanimelist/anime","externalId":"21"}}
+        ]});
+        assert_eq!(
+            parse_kitsu_mappings(odd.to_string().as_bytes()).unwrap(),
+            Some(21)
+        );
     }
 
     #[test]

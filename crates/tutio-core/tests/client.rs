@@ -307,5 +307,8 @@ async fn a_slow_catalog_gives_up_after_its_limit() {
         .unwrap_err();
     let text = err.to_string();
     assert!(text.ends_with("took too long to answer"), "{text}");
-    assert!(text.starts_with("http://127.0.0.1"), "{text}");
+    assert!(
+        text.starts_with("request_failed: http://127.0.0.1"),
+        "{text}"
+    );
 }
