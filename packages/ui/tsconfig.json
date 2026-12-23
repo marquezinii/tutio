@@ -15,5 +15,7 @@
   },
   // `#lib/…` is a subpath import (package.json's "imports"). SvelteKit's config sets no
   // includes: these are the interface, its flows and the configs next to them.
-  "include": ["src", "e2e", "*"]
+  "include": ["src", "e2e", "*"],
+  // TypeScript 7 reads .svelte files through this (svelte-check runs it).
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }]
 }
