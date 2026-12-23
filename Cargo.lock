@@ -5762,7 +5762,7 @@ name = "tutio-core"
 version = "1.1026892.2026"
 dependencies = [
  "async-lock",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures",
  "gloo-timers",
  "pbkdf2",
