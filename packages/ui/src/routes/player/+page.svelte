@@ -1242,6 +1242,7 @@
     // A browser's tab waits for nobody: the place is saved as it goes out of sight (a phone may
     // end it there), and as it closes, sent too, if there is still time.
     const hiding = () => {
+      stalled.visible(!document.hidden);
       if (document.hidden) saveProgress(true);
     };
     const closing = () => {
@@ -1255,11 +1256,7 @@
       while (performance.now() < until);
     };
     if (inWeb) {
-    const watchVisibility = () => {
-      stalled.visible(!document.hidden);
-      hiding();
-    };
-    document.addEventListener("visibilitychange", watchVisibility);
+    document.addEventListener("visibilitychange", hiding);
       addEventListener("pagehide", closing);
       addEventListener("pagehide", lastMoment);
     }
@@ -1341,7 +1338,7 @@
         if (fullscreen) setFull(false).catch(() => {});
       }
       exiting = true;
-      document.removeEventListener("visibilitychange", watchVisibility);
+      document.removeEventListener("visibilitychange", hiding);
       removeEventListener("pagehide", closing);
       removeEventListener("pagehide", lastMoment);
       tellDiscord();
