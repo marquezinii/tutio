@@ -136,6 +136,22 @@ describe("cached reads", () => {
     expect(mockInvoke).toHaveBeenCalledTimes(1);
   });
 
+  // The database keeps the lists, and its copy is renewed behind the first answer: holding on to
+  // that first answer would show last week's rows for the whole visit.
+  it("a_list_is_asked_again_a_couple_of_minutes_later", async () => {
+    vi.useFakeTimers();
+    try {
+      const c = { transportUrl: "https://lists/manifest.json", type: "movie", id: "top" } as never;
+      mockInvoke.mockResolvedValueOnce([{ id: "old" }]).mockResolvedValueOnce([{ id: "new" }]);
+      await Promise.all([api.catalog(c), api.catalog(c)]);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(121_000);
+      expect(await api.catalog(c)).toEqual([{ id: "new" }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("changing_addons_or_importing_forgets_cached_pages", async () => {
     for (const change of [
       () => api.installAddon("https://a"),

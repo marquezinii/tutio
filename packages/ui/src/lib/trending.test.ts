@@ -38,6 +38,20 @@ describe("popular on search", () => {
     expect(board).toHaveBeenCalledTimes(2);
   });
 
+  // The first answer may be last week's copy: the fresh one behind it shows on the next look.
+  it("is_read_again_a_couple_of_minutes_later", async () => {
+    vi.useFakeTimers();
+    try {
+      board.mockResolvedValue([movies]);
+      catalog.mockResolvedValueOnce([title("old")]).mockResolvedValueOnce([title("new")]);
+      await loadTrending();
+      vi.advanceTimersByTime(121_000);
+      expect((await loadTrending()).map((m) => m.id)).toEqual(["new"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // First launch installs the default add-on in the background: an empty board then must not
   // leave Search without its list for the whole run.
   it("an_empty_board_is_asked_again", async () => {
