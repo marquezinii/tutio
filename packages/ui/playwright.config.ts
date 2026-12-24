@@ -3,6 +3,11 @@ import { defineConfig, devices } from "@playwright/test";
 // Smoke flows over the interface in a browser, with the built-in mock backend (?seed) and a
 // fixed Cinemeta served by the tests themselves: no network, no Tauri.
 //   pnpm --filter @tutio/ui e2e
+// A second worktree may have its own development server on the default port.
+const port = Number(process.env.TUTIO_E2E_PORT ?? 1420);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid TUTIO_E2E_PORT");
+const baseURL = 'http://127.0.0.1:' + port;
+
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
@@ -10,15 +15,15 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? "github" : "list",
   use: {
-    baseURL: "http://127.0.0.1:1420",
+    baseURL,
     locale: "en-US",
     trace: "retain-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "pnpm dev",
-    url: "http://127.0.0.1:1420",
-    reuseExistingServer: !process.env.CI,
+    command: "pnpm dev --port " + port,
+    url: baseURL,
+    reuseExistingServer: !process.env.CI && !process.env.TUTIO_E2E_PORT,
     timeout: 120_000,
   },
 });

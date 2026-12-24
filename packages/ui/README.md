@@ -36,3 +36,14 @@ Use `$state.raw` for responses that are replaced whole. A page that saves a snap
 navigation captures the viewer on entry (`lib/lastView.ts`). Keep edited fields separate from
 the saved copy until committing a patch. Tests alongside these modules exercise delayed
 replies and failed writes. `e2e/smoke.spec.ts` covers profile changes and storage failures in Chromium.
+
+## Testing a second worktree
+
+When another checkout runs the development server on port 1420, set `TUTIO_E2E_PORT`
+to an unused port for Playwright. With that option Playwright starts this checkout's
+server and fails if the port is taken.
+
+```powershell
+$env:TUTIO_E2E_PORT = "15128"
+pnpm --filter @tutio/ui e2e
+```
