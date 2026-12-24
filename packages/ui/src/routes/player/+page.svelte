@@ -25,6 +25,7 @@
   import { countdown } from "#lib/player/countdown.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
+  import { StallWatch } from "#lib/player/stall.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
   import { focusIn, menuKey } from "#lib/a11y.ts";
   import { isAndroid } from "#lib/platform.ts";
@@ -238,6 +239,9 @@
   // link (its stop/unload) and must not be credited to, or blamed on, the new one.
   let attemptLive = false;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
+  const stalled = new StallWatch((mine) => {
+    if (mine === attempt && gotPicture && !paused && !exiting && !ending) failed(t("player.stalled"));
+  });
 
   const audioTracks = $derived(tracks.filter((tr) => tr.type === "audio"));
   const subTracks = $derived(tracks.filter((tr) => tr.type === "sub"));
@@ -300,6 +304,7 @@
     noLinks = false;
     tried.push(streamKey(c.stream));
     const mine = ++attempt;
+    stalled.recovered();
     // The previous link's tracks (and its last subtitle) mean nothing for this one.
     tracks = [];
     lastSub = null;
@@ -362,6 +367,7 @@
    */
   function cannotStart(reason: string, engineOnly: boolean) {
     clearTimeout(watchdog);
+    stalled.recovered();
     failedAttempt = attempt;
     attempt++;
     attemptLive = false;
@@ -382,6 +388,7 @@
   /** `clip`: it was a "downloading…" clip, whose position is no place in the title. */
   async function failed(reason: string, clip = false) {
     clearTimeout(watchdog);
+    stalled.recovered();
     if (exiting || !request || failedAttempt === attempt) return;
     failedAttempt = attempt;
     lastFailure = reason;
@@ -592,6 +599,7 @@
     switch (e.type) {
       case "playbackRestart":
         showVideo();
+        stalled.recovered();
         // Also after a seek: Discord's elapsed time starts from the new place.
         tellDiscord();
         break;
@@ -611,6 +619,7 @@
             // (Android sends no playbackRestart for audio-only streams). A position that
             // doesn't move is only where a resume asked to start, maybe on a stalled link.
             if (lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
+            if (lastPos !== null && e.value !== lastPos) stalled.recovered();
             lastPos = e.value;
             time = e.value;
             if (gotPicture) playedFrom ??= e.value;
@@ -643,6 +652,7 @@
             break;
           case "pause":
             paused = !!e.value;
+            if (paused) stalled.pause();
             tellDiscord();
             if (paused) {
               showUi = true;
@@ -650,7 +660,11 @@
             } else if (gotPicture) saveProgress(true, "playing");
             break;
           case "paused-for-cache":
-            if (status !== "error" && gotPicture && typeof e.value === "boolean") status = e.value ? "buffering" : "playing";
+            if (status !== "error" && gotPicture && typeof e.value === "boolean") {
+              status = e.value ? "buffering" : "playing";
+              if (e.value && !paused && !ending && !document.hidden) stalled.buffering(attempt);
+              else stalled.recovered();
+            }
             break;
           case "volume":
             volume = engine.volume = Math.round((e.value as number) ?? 100);
@@ -737,6 +751,7 @@
   async function ended() {
     // mpv reports the end twice (eof-reached and end-file).
     if (ending || exiting) return;
+    stalled.recovered();
     // Over before it could be told from a clip (it never said how long it is): a few seconds
     // of "downloading…", not the title.
     if (creditDue !== null) {
@@ -805,6 +820,7 @@
     upNext = null;
     exiting = true;
     clearTimeout(watchdog);
+    stalled.dispose();
     if (!fallback) {
       // Manual mode: let the person pick the next episode's source.
       await api.playerStop().catch(() => {});
@@ -993,6 +1009,7 @@
     if (exiting) return;
     exiting = true;
     clearTimeout(watchdog);
+    stalled.dispose();
     await saveProgress(true, "stopped");
     await api.playerStop().catch(() => {});
     // Left during the credits: the next episode waits in "Continue watching". Not awaited:
@@ -1012,6 +1029,7 @@
   async function leaveFor(to: string) {
     exiting = true;
     clearTimeout(watchdog);
+    stalled.dispose();
     await saveProgress(true, "stopped");
     await api.playerStop().catch(() => {});
     if (fullscreen) await setFull(false).catch(() => {});
@@ -1022,13 +1040,19 @@
   function playerFailed(e: unknown) {
     flash("info", String(e).includes("player_busy") ? errorText(e) : t("player.changeFailed"), 2500);
   }
-  const command = (...args: (string | number)[]) => sendToPlayer(api.playerCommand(...args), playerFailed);
+  const command = (...args: (string | number)[]) => {
+    if (args[0] === "seek") stalled.recovered();
+    sendToPlayer(api.playerCommand(...args), playerFailed);
+  };
   /** Not before the first picture: a film paused while it loads never shows one, and the wait for
    * it would end up blaming the source. */
   const togglePause = () => {
     if (gotPicture || paused) command("cycle", "pause");
   };
-  const seek = (secs: number) => command("seek", secs, "relative");
+  const seek = (secs: number) => {
+    stalled.recovered();
+    command("seek", secs, "relative");
+  };
 
   // The system's own controls over the film, in a browser: lock screen, media keys, headphones,
   // the picture-in-picture window.
@@ -1231,7 +1255,11 @@
       while (performance.now() < until);
     };
     if (inWeb) {
-      document.addEventListener("visibilitychange", hiding);
+    const watchVisibility = () => {
+      stalled.visible(!document.hidden);
+      hiding();
+    };
+    document.addEventListener("visibilitychange", watchVisibility);
       addEventListener("pagehide", closing);
       addEventListener("pagehide", lastMoment);
     }
@@ -1313,7 +1341,7 @@
         if (fullscreen) setFull(false).catch(() => {});
       }
       exiting = true;
-      document.removeEventListener("visibilitychange", hiding);
+      document.removeEventListener("visibilitychange", watchVisibility);
       removeEventListener("pagehide", closing);
       removeEventListener("pagehide", lastMoment);
       tellDiscord();

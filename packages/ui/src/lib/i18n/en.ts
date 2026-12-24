@@ -432,6 +432,7 @@ export const en = {
   "player.finding": "Finding the best source…",
   "player.tryingNext": "That source didn't work. Trying another… ({n})",
   "player.timeout": "The source took too long to start.",
+  "player.stalled": "The connection stopped. Trying another source from where you left off…",
   "player.placeholder": "The service is still downloading this file: it isn't ready to play yet.",
   "player.noPeers": "Nobody is sharing this torrent right now.",
   "player.noneWorked": "None of the {n} sources tried would play right now.",

@@ -423,6 +423,7 @@ export default {
   "player.finding": "Recherche de la meilleure source…",
   "player.tryingNext": "Cette source n'a pas marché. Essai d'une autre… ({n})",
   "player.timeout": "La source a mis trop de temps à démarrer.",
+  "player.stalled": "La connexion s’est arrêtée. Essai d’une autre source là où vous en étiez…",
   "player.placeholder": "Le service télécharge encore ce fichier : il n'est pas encore prêt à être lu.",
   "player.noPeers": "Personne ne partage ce torrent en ce moment.",
   "player.noneWorked": "Aucune des {n} sources essayées ne fonctionne pour l'instant.",
