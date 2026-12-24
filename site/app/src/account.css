@@ -66,7 +66,7 @@ a {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  max-width: 880px;
+  max-width: 1040px;
   margin: 0 auto;
   padding: 18px 20px;
 }
@@ -94,13 +94,63 @@ a {
   color: var(--snow);
 }
 
+/* Signed in: the account's parts on one side, the open one on the other. */
 .wrap {
-  max-width: 880px;
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 0 40px;
+  align-items: start;
+  max-width: 1040px;
   margin: 0 auto;
   padding: 0 20px 64px;
 }
+.content {
+  grid-column: 2;
+  min-width: 0;
+}
+.side {
+  position: sticky;
+  top: 24px;
+  margin-top: 26px;
+}
+.side ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.side li a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  color: var(--slate-2);
+  font-weight: 600;
+  text-decoration: none;
+}
+.side li a:hover {
+  color: var(--snow);
+}
+.side li a[aria-current] {
+  background: var(--ink-3);
+  color: var(--snow);
+}
+.side .who {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin: 20px 14px 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  color: var(--slate);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
 /* Signed out: one short column, in the middle of the screen's upper half. */
 .wrap.narrow {
+  display: block;
   max-width: 480px;
   padding-top: clamp(8px, 9vh, 96px);
 }
@@ -115,10 +165,20 @@ h1 {
   font: 650 clamp(30px, 5vw, 40px) / 1.15 var(--display);
   letter-spacing: -0.01em;
   margin: 18px 0 24px;
+  overflow-wrap: anywhere;
+}
+/* It takes the focus when a screen opens: nothing to press there, so no ring. */
+h1:focus {
+  outline: none;
 }
 h2 {
   font: 600 21px/1.25 var(--display);
   margin: 0 0 6px;
+}
+
+h3 {
+  font: 600 17px/1.25 var(--display);
+  margin: 0;
 }
 
 .card {
@@ -267,25 +327,310 @@ label {
   color: var(--danger);
 }
 
-.who {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 0 0 16px;
-  color: var(--slate-2);
+
+/* What just happened, over the screen. */
+[data-flash]:not(:empty) {
+  margin: -8px 0 16px;
 }
 
-.profiles {
+/* A list of lines: links, devices, titles. */
+.rows {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.profiles li {
-  padding: 14px 0;
+.rows > li {
   border-top: 1px solid var(--line);
 }
+.rows > li:first-child {
+  border-top: 0;
+}
+.rows > li.muted {
+  padding: 14px 0;
+}
+.go {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  padding: 10px 0;
+  text-decoration: none;
+}
+.go::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border: solid var(--slate);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+.go:hover::after {
+  border-color: var(--snow);
+}
+.go:hover .grow {
+  text-decoration: underline;
+  text-decoration-color: var(--slate);
+  text-underline-offset: 0.22em;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.back {
+  margin: -14px 0 18px;
+}
+.back a {
+  color: var(--slate-2);
+  text-decoration: none;
+}
+.back a:hover {
+  color: var(--snow);
+  text-decoration: underline;
+}
+
+.faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.faces a {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 84px;
+  color: var(--slate-2);
+  font-size: 14.5px;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.faces a:hover {
+  color: var(--snow);
+}
+.faces a:hover .avatar {
+  box-shadow: 0 0 0 2px var(--snow);
+}
+
+/* One setting: what it is on one side, its control on the other. */
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 14px 0;
+}
+.setting ~ .setting,
+.block + .block,
+.rows > li.setting:not(:first-child) {
+  border-top: 1px solid var(--line);
+}
+.what {
+  flex: 1;
+  min-width: 0;
+}
+.what label {
+  color: var(--snow);
+  font-size: 15.5px;
+}
+.what b {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.what p {
+  margin: 2px 0 0;
+  max-width: 56ch;
+}
+.setting select {
+  flex: 0 0 260px;
+  max-width: 100%;
+}
+select.input {
+  appearance: none;
+  padding-right: 38px;
+  background: var(--ink-3)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23b3b9c5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5 6 6.5l5-5'/%3E%3C/svg%3E")
+    no-repeat right 14px center;
+}
+select.input:disabled {
+  opacity: 0.55;
+}
+.switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 26px;
+  margin: 0;
+  border-radius: 13px;
+  background: #39415a;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--slate-2);
+  transition:
+    transform 0.15s,
+    background 0.15s;
+}
+.switch:checked {
+  background: var(--snow);
+}
+.switch:checked::after {
+  background: var(--ink);
+  transform: translateX(20px);
+}
+.switch:focus-visible {
+  border-radius: 13px;
+}
+.range {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 260px;
+}
+.range input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  margin: 0;
+}
+.range output {
+  min-width: 68px;
+  text-align: right;
+}
+
+/* Subtitles as they will look, over something as uneven as a film. */
+.sample {
+  position: relative;
+  height: 150px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: linear-gradient(160deg, #3d4f78, #1a1f2f 60%, #2d2130);
+}
+.sample span {
+  position: absolute;
+  left: 50%;
+  width: max-content;
+  max-width: 92%;
+  transform: translateX(-50%);
+  line-height: 1.25;
+  text-align: center;
+  text-shadow:
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000,
+    1px 1px 0 #000,
+    0 0 3px #000;
+}
+.sample span.shadow {
+  text-shadow: 0 2px 5px rgba(0, 0, 0, 0.95);
+}
+.sample span.box {
+  padding: 2px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.72);
+  text-shadow: none;
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+legend {
+  padding: 0;
+  color: var(--slate-2);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.colors {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+.colors legend {
+  float: left;
+  flex: 1;
+  color: var(--snow);
+  font-size: 15.5px;
+}
+.colors label,
+.portraits label {
+  position: relative;
+  display: block;
+  cursor: pointer;
+}
+.colors input,
+.portraits input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.colors span {
+  display: block;
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--ink-2);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.colors input:checked + span,
+.portraits input:checked + .avatar {
+  box-shadow: 0 0 0 2px var(--snow);
+}
+.colors input:focus-visible + span,
+.portraits input:focus-visible + .avatar {
+  outline: 2px solid var(--snow);
+  outline-offset: 4px;
+}
+form.wide {
+  max-width: none;
+}
+form.wide > .field {
+  max-width: 400px;
+}
+.portraits {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 12px;
+  justify-items: center;
+  margin: 14px 0 4px;
+}
+.portraits legend {
+  margin-bottom: 8px;
+}
+.block {
+  margin-top: 16px;
+  padding-top: 16px;
+}
+.block + .block,
+.lead + .block {
+  margin-top: 0;
+  padding-top: 0;
+}
+.block > form {
+  margin: 0 0 16px;
+}
+
 .who-row {
   display: flex;
   flex-wrap: wrap;
@@ -342,10 +687,6 @@ label {
   flex-wrap: wrap;
   gap: 8px;
 }
-.pin-form {
-  margin-left: 62px;
-}
-
 .state {
   color: var(--slate-2);
   font-weight: 600;
@@ -397,20 +738,47 @@ dialog.reauth::backdrop {
   background: rgba(5, 7, 12, 0.7);
 }
 
+/* A phone or a narrow window: the parts in a strip over the open one. */
+@media (max-width: 760px) {
+  .wrap {
+    display: block;
+  }
+  .side {
+    position: static;
+    margin: 0 -20px;
+  }
+  .side ul {
+    display: flex;
+    gap: 4px;
+    padding: 4px 20px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .side li a {
+    white-space: nowrap;
+  }
+  .side .who {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 8px 20px 0;
+    padding: 0;
+    border: 0;
+  }
+}
 @media (max-width: 560px) {
+  .setting:has(select, .range) {
+    display: block;
+  }
+  .setting:has(select, .range) > :last-child {
+    width: 100%;
+    margin-top: 8px;
+  }
   .wrap.narrow {
     padding-top: 0;
   }
   .card {
     padding: 20px;
-  }
-  /* Under the name, lined up with it, so every profile reads the same. */
-  .actions {
-    flex-basis: 100%;
-    margin-left: 62px;
-  }
-  .pin-form {
-    margin-left: 0;
   }
   .usage li {
     grid-template-columns: 1fr auto;
