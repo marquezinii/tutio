@@ -89,7 +89,7 @@ are named only in `tutio_core::keys`.
 ## Deploys outside CI (ask the maintainer first)
 
 CI only builds and releases the apps. These go out by hand, and only with the maintainer's OK:
-- Supabase migrations and edge functions (`pnpm supabase db push`, `pnpm supabase functions
+- Supabase migrations and edge functions (`pnpm supabase db push --remote`, `pnpm supabase functions
   deploy …`), with the pinned CLI; the Supabase MCP connector can't see this project. If
   `pnpm supabase start` can't pull an image, delete `supabase/.temp/*-version` (linking pins the
   remote's versions). On Windows `supabase_vector` restarts in a loop (its log: listing the
