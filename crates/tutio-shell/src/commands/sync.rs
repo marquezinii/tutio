@@ -44,12 +44,7 @@ pub fn sync_status(state: Shared<'_>) -> SyncInfo {
     // The address actually in use: a self-hosted one that isn't valid leaves sync unavailable
     // (see `cloud_config`), so nothing is shown as if it were.
     let custom_url = cloud_url.filter(|_| custom_set);
-    let pending = state
-        .store
-        .lock()
-        .unwrap()
-        .has_unsent()
-        .unwrap_or(true);
+    let pending = state.store.lock().unwrap().has_unsent().unwrap_or(true);
     SyncInfo {
         available,
         email,

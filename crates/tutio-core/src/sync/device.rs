@@ -181,7 +181,10 @@ mod wake_tests {
     fn returning_to_the_foreground_wakes_once() {
         let mut wake = SyncWake::default();
         assert!(wake.wake(true), "the first foreground catch-up counts");
-        assert!(!wake.wake(true), "staying on screen is the periodic loop's job");
+        assert!(
+            !wake.wake(true),
+            "staying on screen is the periodic loop's job"
+        );
         assert!(!wake.wake(false));
         assert!(wake.wake(true), "coming back catches up once");
         assert!(!wake.wake(true));

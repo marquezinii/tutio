@@ -87,11 +87,13 @@ impl Store {
         if deleted {
             return Ok(true);
         }
-        self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM settings WHERE dirty = 1 AND key LIKE ?1 || '%')",
-            [keys::ACCOUNT_PREFIX],
-            |r| r.get(0),
-        ).map_err(Into::into)
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM settings WHERE dirty = 1 AND key LIKE ?1 || '%')",
+                [keys::ACCOUNT_PREFIX],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
     }
 
     /// Signing out: everything that belongs to the account leaves this device, as on Netflix or
@@ -264,7 +266,11 @@ mod tests {
         s.mark_pushed(&s.outbox().unwrap()).unwrap();
         assert!(!s.has_unsent().unwrap());
         // Local settings and secrets never count as something the account lacks.
-        for (key, value) in [("player", "{}"), ("sync.session", "secret"), ("language", "pt-BR")] {
+        for (key, value) in [
+            ("player", "{}"),
+            ("sync.session", "secret"),
+            ("language", "pt-BR"),
+        ] {
             s.set_setting(key, value).unwrap();
         }
         assert!(!s.has_unsent().unwrap());
