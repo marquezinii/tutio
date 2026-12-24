@@ -1465,10 +1465,11 @@
     /* The buttons go under the name when there isn't room for both. */
     .profiles li {
       flex-wrap: wrap;
-      row-gap: 8px;
+      gap: 8px 10px;
     }
+    /* Narrow enough that "Use" and "Edit" stay beside a short name on a 375 px phone. */
     .p-name {
-      flex-basis: 96px;
+      flex-basis: 72px;
     }
     .p-actions {
       flex-wrap: wrap;

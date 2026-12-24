@@ -17,6 +17,8 @@ describe("a logo the dark page would swallow", () => {
     expect(solid([0, 0, 0, 255])?.dark).toBe(true);
     expect(solid([70, 70, 72, 255])?.dark).toBe(true);
     expect(solid([0, 0, 110, 255])?.dark).toBe(true);
+    // A muted slate blue (The Odyssey's) has too little hue to stand out by it.
+    expect(solid([64, 80, 112, 255])?.dark).toBe(true);
   });
 
   it("isn't one in white, mid grey or a colour of its own", () => {
@@ -59,9 +61,13 @@ describe("a logo's transparent margins", () => {
 });
 
 describe("the address a logo is asked for with CORS", () => {
-  it("differs from the plain one only at TMDB", () => {
+  it("differs from the plain one at TMDB, whose kept copies may lack the header", () => {
     expect(readableLogo("https://image.tmdb.org/t/p/w500/a.png")).toBe("https://image.tmdb.org/t/p/w500/a.png?cors");
-    expect(readableLogo("https://images.metahub.space/logo/medium/tt1/img")).toBe("https://images.metahub.space/logo/medium/tt1/img");
     expect(readableLogo("https://example.com/image.tmdb.org/a.png?sig=1")).toBe("https://example.com/image.tmdb.org/a.png?sig=1");
+  });
+
+  it("goes straight to metahub's own host, whose redirect from the other one lacks the header", () => {
+    expect(readableLogo("https://images.metahub.space/logo/medium/tt1/img")).toBe("https://live.metahub.space/logo/medium/tt1/img");
+    expect(readableLogo("https://images.metahub.space/poster/small/tt1/img")).toBe("https://images.metahub.space/poster/small/tt1/img");
   });
 });

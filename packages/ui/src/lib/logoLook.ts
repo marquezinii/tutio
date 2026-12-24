@@ -14,8 +14,10 @@ export interface LogoLook {
 const VISIBLE = 40;
 /** Relative luminance under which a colour can't be told from the page… */
 const DARK = 0.045;
-/** …and a grey: with no hue to help, it takes more light (3:1 over `--ink`). */
+/** …and a grey or muted colour: with little hue to help, it takes more light (3:1 over `--ink`). */
 const DARK_GREY = 0.12;
+/** A colour whose channels differ by less than this (of 255) has little hue. */
+const MUTED = 72;
 /** This much of the drawing unreadable makes the logo unreadable (a black outline doesn't). */
 const MOSTLY = 0.6;
 /** Margins under this share of the picture aren't worth a cut. */
@@ -45,9 +47,9 @@ export function logoLook(data: ArrayLike<number>, width: number, height: number)
       if (x > right) right = x;
       const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
       const light = 0.2126 * LINEAR[r] + 0.7152 * LINEAR[g] + 0.0722 * LINEAR[b];
-      const grey = Math.max(r, g, b) - Math.min(r, g, b) < 40;
+      const muted = Math.max(r, g, b) - Math.min(r, g, b) < MUTED;
       drawn += alpha;
-      if (light < (grey ? DARK_GREY : DARK)) unreadable += alpha;
+      if (light < (muted ? DARK_GREY : DARK)) unreadable += alpha;
     }
   }
   if (!drawn) return null;
@@ -81,8 +83,11 @@ export function readLogo(img: HTMLImageElement): LogoLook | null {
 /**
  * The address to ask for a logo with CORS, so its pixels can be read. TMDB only sends the header
  * when asked that way: a copy kept from a plain request (its images stay a year) would be
- * refused, so there the address differs from the plain one.
+ * refused, so there the address differs from the plain one. metahub redirects the logos its
+ * front host doesn't hold to `live.`, and the redirect itself carries no header: ask `live.`
+ * directly. Either way a refusal falls back to the plain address (components/TitleLogo.svelte).
  */
 export function readableLogo(src: string): string {
-  return /^https:\/\/image\.tmdb\.org\/[^?#]+$/.test(src) ? `${src}?cors` : src;
+  if (/^https:\/\/image\.tmdb\.org\/[^?#]+$/.test(src)) return `${src}?cors`;
+  return src.replace(/^https:\/\/images\.metahub\.space\/logo\//, "https://live.metahub.space/logo/");
 }
