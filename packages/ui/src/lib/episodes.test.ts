@@ -113,6 +113,29 @@ describe("episodes", () => {
     expect(seasonSummaries([], seen)).toEqual([]);
   });
 
+  it("season_summaries_say_when_it_was_and_when_one_comes", () => {
+    const now = Date.parse("2026-12-20T12:00:00Z");
+    const on = (season: number, episode: number, released: string | null): Video => ({ ...ep(season, episode), released });
+    const videos = [
+      on(1, 2, "2020-02-01T00:00:00.000Z"),
+      on(1, 1, "2019-11-01T00:00:00.000Z"),
+      on(1, 3, "TBA"),
+      // On the air: one out, one still to come.
+      on(2, 1, "2026-12-15T00:00:00.000Z"),
+      on(2, 2, "2027-01-05T00:00:00.000Z"),
+      // Announced: only the first has a day.
+      on(3, 1, "2027-09-01T00:00:00.000Z"),
+      on(3, 2, null),
+      on(4, 1, null),
+    ];
+    expect(seasonSummaries(videos, new Set(), now)).toEqual([
+      { season: 1, total: 3, seen: 0, from: "2019-11-01T00:00:00.000Z", to: "2020-02-01T00:00:00.000Z", soon: false },
+      { season: 2, total: 2, seen: 0, from: "2026-12-15T00:00:00.000Z", to: "2027-01-05T00:00:00.000Z", soon: false },
+      { season: 3, total: 2, seen: 0, from: "2027-09-01T00:00:00.000Z", to: "2027-09-01T00:00:00.000Z", soon: true },
+      { season: 4, total: 1, seen: 0 },
+    ]);
+  });
+
   it("the_episode_list_opens_where_the_person_is", () => {
     const videos = [ep(1, 1), ep(2, 1), ep(2, 2), ep(0, 1)];
     expect(seasonOf(videos, "tt1:2:2")).toBe(2);

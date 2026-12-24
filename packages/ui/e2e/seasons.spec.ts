@@ -22,6 +22,16 @@ const SERIES = [
     ],
   },
   { id: "tt3001", name: "Short Show", videos: season("tt3001", 1, 5) },
+  // One season that crossed a new year, and one only announced.
+  {
+    id: "tt3003",
+    name: "Coming Show",
+    videos: [
+      video("tt3003", 1, 1),
+      { ...video("tt3003", 1, 2), released: "2021-02-01T00:00:00.000Z" },
+      { ...video("tt3003", 2, 1), released: "2099-03-05T00:00:00.000Z" },
+    ],
+  },
   // Some anime add-ons number no seasons at all.
   { id: "tt3002", name: "Loose Show", videos: season("tt3002", 0, 5) },
 ];
@@ -79,7 +89,7 @@ test("a season is picked from one button with the mouse", async ({ page }) => {
   await openTitle(page, "Long Show");
   await picker(page, "Season 1").click();
   await expect(choices(page).getByRole("menuitemradio")).toHaveCount(31);
-  await expect(choice(page, /^Season 1, 3 episodes$/)).toHaveAttribute("aria-checked", "true");
+  await expect(choice(page, /^Season 1, 2020, 3 episodes$/)).toHaveAttribute("aria-checked", "true");
   await expect(choices(page).getByRole("menuitemradio").last()).toHaveAccessibleName("Extras, 2 episodes");
   await expectInWindow(page, choices(page));
   await choice(page, /^Season 3,/).click();
@@ -125,6 +135,23 @@ test("a season is picked from the keyboard", async ({ page }) => {
   await expect(area(page).getByRole("button", { name: "Mark season as seen" })).toBeFocused();
 });
 
+test("each season says its years, and one still to come says the day", async ({ page }) => {
+  await openTitle(page, "Coming Show");
+  await picker(page, "Season 1").click();
+  await expect(choice(page, /^Season 1, 2020–2021, 2 episodes$/)).toBeVisible();
+  await expect(choice(page, /^Season 2, Coming Mar 5, 2099$/)).toBeVisible();
+});
+
+test("a list too long for its box ends in the middle of a season", async ({ page }) => {
+  await openTitle(page, "Long Show");
+  await picker(page, "Season 1").click();
+  await expect(choice(page, /^Season 1,/)).toBeFocused();
+  const box = (await choices(page).boundingBox())!;
+  const rows = await choices(page).getByRole("menuitemradio").evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, bottom: r.bottom })));
+  const cut = rows.find((r) => r.top < box.y + box.height && r.bottom > box.y + box.height)!;
+  expect((box.y + box.height - cut.top) / (cut.bottom - cut.top)).toBeCloseTo(0.5, 1);
+});
+
 test("the box opens upwards when the window ends right below its button", async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 600 });
   await openTitle(page, "Long Show");
@@ -143,7 +170,7 @@ test("the box opens upwards when the window ends right below its button", async 
 test("a long season shows a part around where the person is, and all of it on request", async ({ page }) => {
   await openTitle(page, "Long Show");
   await picker(page, "Season 1").click();
-  await choice(page, /^Season 2, 24 episodes$/).click();
+  await choice(page, /^Season 2, 2020, 24 episodes$/).click();
   await expect(episodes(page)).toHaveCount(10);
   await area(page).getByRole("button", { name: "Show all 24 episodes" }).click();
   await expect(episodes(page)).toHaveCount(24);
@@ -156,8 +183,8 @@ test("a long season shows a part around where the person is, and all of it on re
   await episodes(page).nth(11).getByRole("button", { name: "Mark episode 12 as seen" }).click();
   await area(page).getByRole("button", { name: "Mark them too" }).click();
   await picker(page, "Season 2").click();
-  await expect(choice(page, /^Season 1, 3 episodes, All seen$/)).toBeVisible();
-  await expect(choice(page, /^Season 2, 12 of 24 seen$/)).toHaveAttribute("aria-checked", "true");
+  await expect(choice(page, /^Season 1, 2020, 3 episodes, All seen$/)).toBeVisible();
+  await expect(choice(page, /^Season 2, 2020, 12 of 24 seen$/)).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
 
   // Opened again: on that season, from the last episode seen, with the next one in sight.
@@ -240,5 +267,29 @@ test.describe("on a phone", () => {
     await expect(sheet).toHaveCount(0);
     await expect(picker(page, "Season 4")).toBeVisible();
     await expect(page).toHaveURL(/\/detail\/series\/tt3000$/);
+  });
+
+  test("the sheet is pulled down by its head to close; a short pull puts it back", async ({ page }) => {
+    await openTitle(page, "Long Show", true);
+    await picker(page, "Season 1").tap();
+    const sheet = page.getByRole("dialog", { name: "Seasons" });
+    const title = sheet.getByText("Seasons", { exact: true });
+    const bottom = async () => Math.round((await choices(page).boundingBox())!.y + (await choices(page).boundingBox())!.height);
+    await expect.poll(bottom).toBe(page.viewportSize()!.height);
+    const at = (await title.boundingBox())!;
+    const pull = async (by: number) => {
+      await page.mouse.move(at.x + 10, at.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(at.x + 10, at.y + 10 + by, { steps: 5 });
+      // Held a moment: how far it went decides, not how fast.
+      await page.waitForTimeout(300);
+      await page.mouse.up();
+    };
+    await pull(60);
+    await expect.poll(bottom).toBe(page.viewportSize()!.height);
+    await expect(sheet).toBeVisible();
+    await pull(300);
+    await expect(sheet).toHaveCount(0);
+    await expect(picker(page, "Season 1")).toBeVisible();
   });
 });

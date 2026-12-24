@@ -98,13 +98,22 @@ export interface SeasonSummary {
   total: number;
   /** How many of them are seen. */
   seen: number;
+  /** The dates of its first and last episodes, when the add-on says any. */
+  from?: string;
+  to?: string;
+  /** Announced, with nothing out yet: `from` is the day it comes. */
+  soon?: boolean;
 }
 
 /** What the season picker says of each season, in watching order. */
-export function seasonSummaries(videos: Video[], seen: Set<string>): SeasonSummary[] {
+export function seasonSummaries(videos: Video[], seen: Set<string>, now = Date.now()): SeasonSummary[] {
   return seasonList(videos).map((season) => {
     const own = videos.filter((v) => (v.season ?? 0) === season);
-    return { season, total: own.length, seen: own.filter((v) => seen.has(v.id)).length };
+    const dates = own.flatMap((v) => (v.released && !Number.isNaN(Date.parse(v.released)) ? [v.released] : []));
+    dates.sort((a, b) => Date.parse(a) - Date.parse(b));
+    const count = { season, total: own.length, seen: own.filter((v) => seen.has(v.id)).length };
+    // An announced season often has a date for its first episode only: the others come after it.
+    return dates.length ? { ...count, from: dates[0], to: dates.at(-1), soon: Date.parse(dates[0]) > now } : count;
   });
 }
 
