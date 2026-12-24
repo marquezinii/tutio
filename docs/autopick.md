@@ -101,9 +101,12 @@ What the design can't do, fixed or not:
 4. **A torrent's health is only known after its metadata.** The engine exposes no statistics
    while it looks for the metadata, so a torrent with no peer at all still costs the 40 s
    connection timeout. *Remains*.
-5. **"A picture appeared" is the only success signal.** A source that stalls an hour in, or plays
-   the wrong audio without saying so, still counts as a success. *Mitigated* for clips; stalls
-   mid-film don't switch sources. *Remains*.
+5. **"A picture appeared" is the only success signal.** A source that plays the wrong audio
+   without saying so still counts as a success. After the first picture, **30 continuous seconds**
+   waiting for data now count as a source failure: automatic mode tries the next source from the
+   last good position. It only counts while playback is wanted and visible, and resets on recovery,
+   pause, seek, end or a new attempt. A recurrent stall can recover and arm again; it doesn't loop
+   inside one buffering period. Real-phone checks remain, and hedged starts aren't used.
 6. **One window for the whole gathering.** Playback can't start on the first good source while
    slower add-ons are still answering, and the first batch never sees what comes after the
    window. *Mitigated* by the two-level wait, the prefetch of the next episode, and late answers
@@ -305,4 +308,5 @@ floors in `main.rs`. Never edit `v1.rs`: it is the baseline.
    (a torrent add-on with and without a debrid service), Settings → Playback in Portuguese and in English.
 3. **Torrent health before metadata**: expose peer counts while the engine looks for metadata,
    so a dead torrent is dropped in seconds, not 40.
-4. **Stalls mid-film**: switch source (resuming at the same second) when one stops for good.
+4. **Real-device recovery checks**: exercise the 30 s mid-film watchdog and the Android subtitle
+   composite on a phone, since JVM tests don't prove Media3 playback or buffer preservation.

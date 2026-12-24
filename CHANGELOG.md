@@ -89,6 +89,15 @@ release is published; each GitHub release also lists every commit.
 - It opens with Tutio's mark while the program downloads, and says so when that takes too long.
 
 ### Watching
+- A source that stalls for 30 seconds after starting tries another one from where it stopped;
+  pausing, seeking or leaving the screen doesn't trigger a switch.
+- Brazilian Portuguese audio is picked from the file's real track language and label, ahead of
+  generic Portuguese when preferred. Your own track choice always wins and carries over a fallback.
+- Android: side-loaded subtitles no longer reopen the video's source when they arrive.
+- Sync starts when you come back to Tutio, and Settings shows when changes (including deletions
+  and account settings) haven't reached your account yet.
+- The first-launch guide uses shorter, action-led words in all five languages, with no new steps.
+
 - **Sound without distortion, and sound modes.** A surround film on two speakers no longer
   distorts in loud scenes, nor does a volume above 100 %, which Android now has too (up to
   130 %). *Clearer voices* brings voices forward and holds back music and effects; *Night*

@@ -4,8 +4,6 @@
 // same "player" events. Never bundled in production builds (only `mock.ts` imports it).
 import type { Chapter, PlaybackInfo, PlayerEvent, SkipSegment } from "./types";
 
-
-
 type Listener = (e: PlayerEvent) => void;
 const listeners = new Set<Listener>();
 
