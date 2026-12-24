@@ -146,6 +146,7 @@ flowchart TB
 | shell → app | `tutio_shell::Platform`, the `Player` trait (mpv's vocabulary), `update::Updater` | the compiler |
 | core → add-ons | Stremio's protocol, normalized in `addon.rs` and `types.rs` (16 MiB cap, timeouts; one wrong field or item costs only itself) | `tutio-core` tests with `wiremock` |
 | Add-on playlist → mpv | A playlist may only name web addresses (`PLAYLIST_PROTOCOLS`): a `file:` in one opened this computer's files and network shares | `tutio-player` `tests/real_mpv.rs` |
+| Downloaded subtitle → mpv | Read only by ffmpeg (`sub-demuxer=lavf`): as one of mpv's own lists of files (EDL, CUE) it opened any file or network share it named | `tutio-player` `tests/real_mpv.rs` |
 | core → sync server | `sync/wire.rs` rows ↔ `supabase/migrations` | `wire.rs` pins the column names; `scripts/model.test.mjs` the shared limits; `tests/sync_offline.rs` (a mock server); `tests/live_sync.rs` against `pnpm supabase start` |
 | app → update feed | Signed feeds (minisign on Windows, APK certificate and SHA-256 on Android) | `scripts/release-scripts.test.mjs`, `scripts/verify-minisign.test.mjs`, `docs/releasing.md` |
 

@@ -346,6 +346,68 @@ fn a_playlist_cannot_open_files_on_this_computer() {
     }
 }
 
+/// A downloaded subtitle reaches mpv as a file on this computer, from which mpv lets anything be
+/// opened: a list of files in its place (mpv's own EDL, a CUE sheet) could name a network share,
+/// and Windows hands that host the person's password hash. Subtitles are only ever read as text.
+#[test]
+fn a_subtitle_cannot_open_other_files() {
+    let Some((p, rx)) = player() else { return };
+    p.load("av://lavfi:testsrc=duration=60:size=64x48:rate=10", None)
+        .unwrap();
+    wait_for(&rx, 20, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("subtitles");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Whether mpv took the file for a subtitle.
+    let adds = |name: &str, body: &[u8]| {
+        let external = || {
+            let tracks = p.get_property("track-list").unwrap().unwrap();
+            let tracks: Vec<serde_json::Value> = serde_json::from_str(&tracks).unwrap();
+            tracks.iter().filter(|t| t["external"] == true).count()
+        };
+        let file = dir.join(name);
+        std::fs::write(&file, body).unwrap();
+        let before = external();
+        let _ = p.command(&["sub-add", file.to_str().unwrap(), "auto"]);
+        external() > before
+    };
+    let srt =
+        "1\n00:00:01,000 --> 00:00:02,000\nCoração\n\n2\n00:00:03,000 --> 00:00:04,000\nTchau\n";
+    let latin: Vec<u8> = srt.chars().map(|c| c as u8).collect();
+    let utf16: Vec<u8> = "\u{feff}"
+        .encode_utf16()
+        .chain(srt.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let ass = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Oi\n";
+    let ssa = "[Script Info]\nScriptType: v4.00\n\n[V4 Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Oi\n";
+    for (name, body) in [
+        ("plain.srt", srt.as_bytes()),
+        ("latin.srt", &latin),
+        ("utf16.srt", &utf16),
+        ("styled.ass", ass.as_bytes()),
+        ("styled.ssa", ssa.as_bytes()),
+        ("web.vtt", b"WEBVTT\n\n00:01.000 --> 00:02.000\nOi\n"),
+        ("frames.sub", b"{10}{30}Oi\n{40}{60}Tchau\n{70}{90}Fim\n"),
+    ] {
+        assert!(adds(name, body), "{name} no longer goes on");
+    }
+    let other = dir.join("plain.srt");
+    let other = other.to_str().unwrap();
+    let edl = format!("# mpv EDL v0\n%{}%{other}\n", other.len());
+    let cue = format!(
+        "FILE \"{other}\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"a\"\n    INDEX 01 00:00:00\n"
+    );
+    assert!(!adds("edl.srt", edl.as_bytes()), "an EDL opened its file");
+    assert!(
+        !adds("cue.srt", cue.as_bytes()),
+        "a CUE sheet opened its file"
+    );
+    // ffmpeg's own list of files, which `PLAYLIST_PROTOCOLS` stops.
+    let concat = b"ffconcat version 1.0\nfile plain.srt\n";
+    assert!(!adds("concat.srt", concat), "a concat list opened its file");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 20 s of silence as Dolby Digital 5.1: one encoded frame (`silence.ac3`), over and over.
 fn dolby() -> PathBuf {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
