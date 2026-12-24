@@ -300,7 +300,8 @@
   .lead {
     margin: -12px 0 24px;
     font-size: 15px;
-    max-width: 640px;
+    /* About 78 characters a line. */
+    max-width: 540px;
   }
   form {
     display: grid;

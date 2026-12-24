@@ -49,7 +49,8 @@
     align-items: center;
     gap: 2px;
     padding: 4px 0;
-    color: var(--slate);
+    /* Not `--slate`: a bright picture passing under the bar would leave it at 3.9:1. */
+    color: var(--slate-2);
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.01em;

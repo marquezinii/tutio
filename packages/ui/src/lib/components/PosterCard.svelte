@@ -171,7 +171,6 @@
     top: 5px;
     left: 5px;
     padding: 2px 6px;
-    font-size: 10px;
   }
   .peek {
     position: absolute;
