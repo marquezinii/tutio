@@ -225,6 +225,10 @@ export type Commands = {
   watched_set: Cmd<{ items: SeenMark[]; seen: boolean }, void>;
   setting_get: Cmd<{ key: string }, string | null>;
   setting_set: Cmd<{ key: string; value: string }, void>;
+  player_prefs_get: Cmd<None, unknown>;
+  player_prefs_set: Cmd<{ changes: unknown }, void>;
+  language_get: Cmd<None, string | null>;
+  language_set: Cmd<{ language: string }, void>;
   import_origins: Cmd<None, { nuvio: ImportPreview[] | null }>;
   import_nuvio: Cmd<{ separate: boolean }, ImportReport>;
   import_stremio: Cmd<{ email: string | null; password: string | null; authKey: string | null }, ImportReport>;
@@ -344,6 +348,10 @@ const names: { [K in CommandName]: true } = {
   watched_set: true,
   setting_get: true,
   setting_set: true,
+  player_prefs_get: true,
+  player_prefs_set: true,
+  language_get: true,
+  language_set: true,
   import_origins: true,
   import_nuvio: true,
   import_stremio: true,

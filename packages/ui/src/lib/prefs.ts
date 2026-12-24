@@ -56,12 +56,13 @@ export function inOrder() {
  * A device setting edited one field at a time but saved as one object. Share the initial read,
  * apply edits immediately and write snapshots in order. Each snapshot includes earlier edits:
  * only the last outstanding write can roll the screen back to the last successful one.
+ * `write` is also given what is saved by then, for a setting that saves only what changed.
  */
 export function editablePrefs<T extends object>(
   current: T,
   defaults: T,
   read: () => Promise<Partial<T>>,
-  write: (prefs: T) => Promise<void>,
+  write: (prefs: T, saved: T) => Promise<void>,
   apply: () => void = () => {},
 ) {
   const run = inOrder();
@@ -106,7 +107,7 @@ export function editablePrefs<T extends object>(
     const next = { ...current, ...patch };
     show(next);
     return (newest = run(async () => {
-      await write(next);
+      await write(next, confirmed);
       confirmed = next;
       return true;
     }).catch((e) => {

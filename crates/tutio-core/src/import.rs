@@ -513,8 +513,9 @@ pub fn merge_people(
         store.main_profile_id()?
     };
     for person in imported {
-        // `own`: the person's own profile, which also takes their avatar and place in the
-        // list (a backup has them); not the active one standing in for them.
+        // `own`: the person's own profile, which also takes their avatar, their place in the
+        // list and what they chose for themselves (a backup has them); not the active one
+        // standing in for them.
         // A person without a name (a damaged or hand-edited file) can't have a profile of
         // their own: their history goes to the active profile, as when profiles are full.
         let (target, own) = if separate && !person.data.name.trim().is_empty() {
@@ -559,6 +560,7 @@ pub fn merge_people(
         };
         if own {
             store.restore_profile_look(target, &person.data)?;
+            store.save_profile_prefs(target, person.data.prefs.clone())?;
         }
         let counts = store.merge_profile_data(target, &person.data)?;
         reports.push(MergedPerson {
@@ -682,6 +684,23 @@ pub async fn apply_import(
     Ok(report)
 }
 
+/// A file from before languages and subtitles were each profile's own (`store::prefs`) has them
+/// once, for the whole device: each of its people gets them.
+fn give_prefs_to_people(backup: &mut Backup) {
+    let Some(player) = backup.settings.get_mut(crate::keys::PLAYER) else {
+        return;
+    };
+    let Some((own, device)) = crate::store::split_old_player(player) else {
+        return;
+    };
+    *player = device;
+    for person in &mut backup.profiles {
+        if person.prefs.is_empty() {
+            person.prefs = own.clone();
+        }
+    }
+}
+
 /// Restore a backup file's `json` while `active` is in use (merged, nothing is deleted).
 /// Account-wide choices are the main profile's to restore, as when set by hand (the main profile
 /// itself and the family lock never come from a backup); every add-on comes back, switched-off
@@ -693,7 +712,8 @@ pub async fn restore_backup(
     active: i64,
     json: &str,
 ) -> Result<ImportReport> {
-    let backup = read_backup(json)?;
+    let mut backup = read_backup(json)?;
+    give_prefs_to_people(&mut backup);
     {
         let st = store.lock().unwrap();
         let main = st.is_main_profile(active)?;
@@ -722,6 +742,26 @@ mod tests {
         assert_eq!(unescape(r"Jos\u00e9"), "José");
         // A lone half of a pair can't be shown: kept as written, as before.
         assert_eq!(unescape(r"x\uD83Cy"), "xD83Cy");
+    }
+
+    /// A file from when the whole device shared one choice of subtitles.
+    #[test]
+    fn an_older_backup_gives_its_subtitles_to_each_of_its_people() {
+        let mut backup = read_backup(
+            r##"{"format":"tutio-backup","version":1,"exportedAt":5,"addons":[],
+                "profiles":[{"name":"Ana"},{"name":"Leo","prefs":{"subScale":3}}],
+                "settings":{"player":"{\"subScale\":2,\"volume\":30}","language":"fr"}}"##,
+        )
+        .unwrap();
+        give_prefs_to_people(&mut backup);
+        let prefs = |i: usize| serde_json::to_string(&backup.profiles[i].prefs).unwrap();
+        assert_eq!(prefs(0), r#"{"subScale":2}"#);
+        assert_eq!(prefs(1), r#"{"subScale":3}"#, "a newer file's own stay");
+        assert_eq!(backup.settings["player"], r#"{"volume":30}"#);
+        // One that can't be read is restored as it is, as before.
+        backup.settings.insert("player".into(), "{".into());
+        give_prefs_to_people(&mut backup);
+        assert_eq!(backup.settings["player"], "{");
     }
 
     #[test]
@@ -1012,9 +1052,16 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         store
             .add_to_library(active, "tt0", "movie", "Mine", None)
             .unwrap();
-        let people = [person("   ", &["tt5"]), person("Dani", &["tt6"])];
+        let mut people = [person("   ", &["tt5"]), person("Dani", &["tt6"])];
+        for (p, lang) in people.iter_mut().zip(["de", "fr"]) {
+            p.data.prefs.insert("lang".into(), lang.into());
+        }
         let (reports, _) = merge_people(&store, active, &people, true).unwrap();
         assert_eq!(reports.len(), 2);
+        // Their history only: what somebody else chose never becomes the active person's.
+        assert_eq!(store.language(active).unwrap(), None);
+        let dani = store.profiles().unwrap().pop().unwrap();
+        assert_eq!(store.language(dani.id).unwrap().as_deref(), Some("fr"));
         assert!(
             store
                 .library(active)

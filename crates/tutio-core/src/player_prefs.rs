@@ -1,11 +1,10 @@
-//! The player preferences the settings screen saves (JSON under [`keys::PLAYER`]), and what
-//! automatic mode makes of them. Read by every player: mpv and Media3 in the apps, the
-//! browser's `<video>` in the web version.
+//! The player preferences the settings screen saves (this device's and the profile's:
+//! `store::prefs`), and what automatic mode makes of them. Read by every player: mpv and Media3
+//! in the apps, the browser's `<video>` in the web version.
 
 use serde::{Deserialize, Serialize};
 
 use crate::autopick::{self, Binge, Prefs, Quality, TorrentPolicy};
-use crate::keys;
 use crate::sound::SoundMode;
 use crate::store::Store;
 
@@ -75,6 +74,7 @@ where
 impl PlayerPrefs {
     /// Never fails: unreadable fields fall back one by one, broken JSON gives the defaults
     /// (logged).
+    #[cfg(test)]
     pub fn parse(json: &str) -> Self {
         serde_json::from_str(json).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "player preferences unreadable, using defaults");
@@ -82,13 +82,12 @@ impl PlayerPrefs {
         })
     }
 
-    /// What the settings screen saved in `store`.
-    pub fn read(store: &Store) -> Self {
+    /// What `profile` plays with on this device.
+    pub fn read(store: &Store, profile: i64) -> Self {
         store
-            .setting(keys::PLAYER)
+            .player_prefs(profile)
             .ok()
-            .flatten()
-            .map(|v| Self::parse(&v))
+            .and_then(|saved| serde_json::from_value(saved.into()).ok())
             .unwrap_or_default()
     }
 
@@ -207,8 +206,20 @@ mod tests {
     #[test]
     fn they_are_read_from_the_store() {
         let store = Store::open_in_memory().unwrap();
-        assert_eq!(PlayerPrefs::read(&store).volume, None);
-        store.set_setting(keys::PLAYER, r#"{"volume":80}"#).unwrap();
-        assert_eq!(PlayerPrefs::read(&store).volume, Some(80));
+        let me = crate::store::SEEDED_PROFILE;
+        assert_eq!(PlayerPrefs::read(&store, me).volume, None);
+        let saved = serde_json::json!({"volume": 80, "subScale": 1.5, "hwdec": "maybe"});
+        store
+            .save_player_prefs(me, saved.as_object().unwrap().clone())
+            .unwrap();
+        let mine = PlayerPrefs::read(&store, me);
+        assert_eq!(
+            (mine.volume, mine.sub_scale, mine.hwdec),
+            (Some(80), Some(1.5), None)
+        );
+        // Another profile of this device: its sound, not the first one's subtitles.
+        let other = store.create_profile("Ana", "#fff", None).unwrap().id;
+        let hers = PlayerPrefs::read(&store, other);
+        assert_eq!((hers.volume, hers.sub_scale), (Some(80), None));
     }
 }

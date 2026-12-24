@@ -154,6 +154,11 @@ pub struct ProfileData {
     /// it existed, and when it said nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub taste: Vec<TasteMark>,
+    /// What the profile chose for itself: its language, audio, subtitles and the next episode
+    /// (`store::prefs`). Absent in backups from before it was the profile's, and when it chose
+    /// nothing.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub prefs: serde_json::Map<String, serde_json::Value>,
 }
 
 /// An add-on as a backup lists it: its address and whether it was switched on.

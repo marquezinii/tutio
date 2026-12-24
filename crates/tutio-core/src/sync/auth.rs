@@ -8,6 +8,28 @@ use super::{Cloud, Session, now};
 use crate::error::{Error, Result};
 use crate::rt::Limited;
 
+/// Says which device this is, for the account page's list of them (R-SYNC-16): the server keeps
+/// the User-Agent of whatever starts or renews a session. Only those requests carry the system;
+/// add-ons and the rest get the client's plain `Tutio/<version>`.
+#[cfg(not(target_arch = "wasm32"))]
+fn named(req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    let system = match std::env::consts::OS {
+        "windows" => "Windows",
+        "android" => "Android",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        other => other,
+    };
+    let version = env!("CARGO_PKG_VERSION");
+    req.header("User-Agent", format!("Tutio/{version} ({system})"))
+}
+
+/// In a browser the User-Agent is the browser's own.
+#[cfg(target_arch = "wasm32")]
+fn named(req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    req
+}
+
 #[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
@@ -140,8 +162,7 @@ impl Cloud {
 
     async fn token(&self, http: &reqwest::Client, grant: &str, body: Value) -> Result<Session> {
         let url = self.endpoint(&format!("auth/v1/token?grant_type={grant}"));
-        let res = http
-            .post(&url)
+        let res = named(http.post(&url))
             .header("apikey", &self.anon_key)
             .json(&body)
             .limited()
@@ -380,8 +401,7 @@ impl Cloud {
         kind: &str,
     ) -> Result<Session> {
         let url = self.endpoint("auth/v1/verify");
-        let res = http
-            .post(&url)
+        let res = named(http.post(&url))
             .header("apikey", &self.anon_key)
             .json(&serde_json::json!({ "type": kind, "email": email, "token": code }))
             .limited()

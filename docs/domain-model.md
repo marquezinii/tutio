@@ -66,6 +66,7 @@ client could break. `core` = `crates/tutio-core/src`.
 | A profile keeps at most 25 lists and 2500 titles in them together; a list's name is 1 to 40 characters | R-LIB-8 | `core/store/lists.rs` `create_list`, `add_to_list`, `list_name` | The server's caps (`20261220020000_custom_lists.sql`, 8 times as many per account; `scripts/model.test.mjs`) |
 | A deleted list takes its titles, on every device | R-LIB-8 | `core/store/lists.rs` `delete_list`; `core/sync/apply.rs` `apply_lists` | The server's `tutio_list_cascade`, `tutio_list_gone` |
 | A PIN or kids mark is written only by the account's web page; no device sends it | R-PROF-9, R-PROF-10 | `core/sync/wire.rs` (`ProfileRow.pin` and `.kids` are never serialized); `core/sync/apply.rs` `adopt_profile_lock` | The server's `pin` format check (`20261220000000_profile_pin.sql`); row security keeps both to the account (`20261220010000_kids_profiles.sql`) |
+| A person's preferences are read from the person alone and leave with the profile; a field this version doesn't know is kept | R-SET-6 | `core/store/prefs.rs` `PROFILE_FIELDS`, `player_prefs`, `save_profile_prefs` | The account's page keeps the same list (`account-page.test.mjs`); the server's `tutio_profile_cascade` deletes the row |
 | Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
 | A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |
 | The newest row wins, as a whole | R-SYNC-3 | `core/sync/apply.rs`; `core/store/mod.rs` `stamp` | The server's triggers |
@@ -92,6 +93,7 @@ the concept doesn't exist in that layer.
 | Kids profile | `Profile.kids`, `is_kids`, `KidsStatus`, `isKids` | `profiles.kids` (0/1); ratings cached as `cache` rows `ratings|movie|<tmdb id>`, `ratings|tv|<tmdb id>` | `profiles.kids` | — (never) |
 | Main profile | `keys::MAIN_PROFILE`, `main_profile_id`, `isMain` | setting `account.owner` | `settings` row `account.owner` | — (not carried) |
 | Family lock | `keys::FAMILY_LOCK`, `family_locked` | setting `account.addons_locked` | `settings` row `account.addons_locked` | `settings` |
+| A person's preferences (language, audio, subtitles, next episode, skipping) | `keys::profile_prefs`, `store::prefs` `PROFILE_FIELDS`, `profile_prefs`, `language` | setting `account.prefs.<uid>` (JSON, only what was chosen) | `settings` row `account.prefs.<uid>` | `profiles[].prefs` |
 | Seeded profile | `SEEDED_PROFILE` | `profiles` row with local id 1 | — | — |
 | Add-on | `Addon`, `AddonRow` | `addons` (`transport_url`) | `addons` | `addons[]` (`transportUrl`, `enabled`) |
 | Title id, kind | `meta_id`, `meta_type` (stored), `kind` (commands), `type` (protocol) | `meta_id`, `meta_type` | `meta_id`, `meta_type` | `metaId`, `metaType` |

@@ -1,9 +1,7 @@
 <script lang="ts">
-  import AccountManageNote from "#lib/components/AccountManageNote.svelte";
-  import { switchLanguage } from "#lib/language.ts";
+  import { chooseLanguage } from "#lib/savedLanguage.ts";
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri, inWeb, listen } from "#lib/api.ts";
-  import { inOrder } from "#lib/prefs.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { catalogName, rowKey } from "#lib/catalogs.ts";
   import { loadHiddenRows, toggleHomeRow } from "#lib/homePrefs.ts";
@@ -12,9 +10,9 @@
   import ProfileEditor from "#lib/components/ProfileEditor.svelte";
   import SyncSection from "#lib/components/SyncSection.svelte";
   import ConnectedServices from "#lib/components/ConnectedServices.svelte";
-  import { LOCALES, errorTextOr, locale, setLocale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
+  import { LOCALES, errorTextOr, locale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
-  import { MAX_PROFILES, isKids, session, switchProfile } from "#lib/session.svelte.ts";
+  import { MAX_PROFILES, activeProfile, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { openOnboarding } from "#lib/onboarding.svelte.ts";
   import { restoreBackup } from "#lib/restore.ts";
   import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
@@ -62,22 +60,37 @@
   // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
   const kids = $derived(isKids());
   let servicesShown = $state(false);
-  const SECTIONS: [string, MessageKey][] = $derived([
-    ["perfis", "settings.profiles"],
-    ...(kids ? [] : [["conta", "settings.account"] as [string, MessageKey]]),
-    // Trakt and SIMKL: only when this build can reach one and the profile may connect (R-TRK-6).
-    ...(servicesShown ? [["servicos", "services.title"] as [string, MessageKey]] : []),
-    ["fontes", "settings.sources"],
-    ["reproducao", "settings.playback"],
-    ["legendas", "settings.subtitles"],
-    ["aparencia", "settings.appearance"],
-    ["inicio", "settings.home"],
-    ["idioma", "settings.language"],
-    ["atualizacoes", inWeb ? "settings.webApp" : "settings.updates"],
-    ...(kids ? [] : [["dados", "settings.data"] as [string, MessageKey]]),
-    // Keyboard shortcuts only mean something where there is a keyboard.
-    ...(isAndroid || touchPlayer ? [] : [["atalhos", "settings.shortcuts"] as [string, MessageKey]]),
-    ["sobre", "settings.aboutTitle"],
+  type Section = [string, MessageKey];
+  const none: Section[] = [];
+  const GROUPS: { label: string; sections: Section[] }[] = $derived([
+    {
+      label: t("settings.groupAccount"),
+      sections: [["perfis", "settings.profiles"], ...(kids ? none : ([["conta", "settings.account"]] as Section[]))],
+    },
+    {
+      label: t("settings.groupProfile", { name: activeProfile()?.name ?? "" }),
+      sections: [
+        ["idioma", "settings.language"],
+        ["reproducao", "settings.playback"],
+        ["legendas", "settings.subtitles"],
+        // Trakt and SIMKL: only when this build can reach one and the profile may connect (R-TRK-6).
+        ...(servicesShown ? ([["servicos", "services.title"]] as Section[]) : none),
+      ],
+    },
+    {
+      label: t("settings.groupDevice"),
+      sections: [
+        ["fontes", "settings.sources"],
+        ["video", "settings.video"],
+        ["aparencia", "settings.appearance"],
+        ["inicio", "settings.home"],
+        ["atualizacoes", inWeb ? "settings.webApp" : "settings.updates"],
+        ...(kids ? none : ([["dados", "settings.data"]] as Section[])),
+        // Keyboard shortcuts only mean something where there is a keyboard.
+        ...(isAndroid || touchPlayer ? none : ([["atalhos", "settings.shortcuts"]] as Section[])),
+        ["sobre", "settings.aboutTitle"],
+      ],
+    },
   ]);
 
   // Highlight the section being read in the side menu.
@@ -89,7 +102,7 @@
       },
       { rootMargin: "-20% 0px -65% 0px" },
     );
-    for (const [id] of SECTIONS) {
+    for (const [id] of GROUPS.flatMap((g) => g.sections)) {
       const el = document.getElementById(id);
       if (el) io.observe(el);
     }
@@ -311,14 +324,9 @@
     box.checked = !hidden.includes(rowKey(c));
   }
 
-  const changeInOrder = inOrder();
   async function changeLanguage(e: Event) {
     const select = e.currentTarget as HTMLSelectElement;
-    const code = select.value as Locale;
-    const shown = await changeInOrder(() =>
-      switchLanguage(code, locale(), setLocale, (l) => api.setSetting("language", l)),
-    );
-    if (!shown) flash(t("settings.languageFailed"));
+    if (!(await chooseLanguage(select.value as Locale))) flash(t("settings.languageFailed"));
     // The list changed itself: when the language didn't, `locale()` didn't either and Svelte
     // wouldn't put the list back.
     select.value = locale();
@@ -425,28 +433,26 @@
 
   <div class="layout">
   <nav class="side" aria-label={t("settings.title")} bind:this={side}>
-    {#each SECTIONS as [id, label] (id)}
-      <a href={`#${id}`} class:active={activeSection === id} aria-current={activeSection === id ? "true" : undefined}>{t(label)}</a>
+    {#each GROUPS as group (group.sections[0][0])}
+      <span class="side-group">{group.label}</span>
+      {#each group.sections as [id, label] (id)}
+        <a href={`#${id}`} class:active={activeSection === id} aria-current={activeSection === id ? "true" : undefined}>{t(label)}</a>
+      {/each}
     {/each}
   </nav>
 
   <div class="sections">
-  {#if layout.mobile && !kids}
-    <!-- Phones have no top bar link to Add-ons: it starts here. -->
-    <section id="complementos">
-      <header>
-        <h2>{t("nav.addons")}</h2>
-        <p>{t("settings.addonsText")}</p>
-      </header>
-      <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
-    </section>
-  {/if}
+  <!-- As on Netflix: the household and its account, then what is the person's and follows them,
+       then what depends on this device (R-SET-6). -->
+  <header class="group">
+    <h2>{t("settings.groupAccount")}</h2>
+    <p>{t("settings.groupAccountText")}</p>
+  </header>
   <section id="perfis">
     <header>
       <h2>{t("settings.profiles")}</h2>
       <p>{t("settings.profilesText", { max: MAX_PROFILES })}</p>
     </header>
-    {#if signedIn}<AccountManageNote />{/if}
     {#if kids}<p class="small kidsnote">{t("kids.note")}</p>{/if}
     <ul class="profiles">
       {#each session.profiles as p (p.id)}
@@ -498,71 +504,30 @@
       </div>
     {/if}
 
-    {#if !kids}
-    <div class="family">
-      <h3>{t("onboarding.reopen")}</h3>
-      <p class="muted small">{t("onboarding.reopenText")}</p>
-      <button class="btn small" onclick={() => openOnboarding()}>{t("onboarding.reopenButton")}</button>
-    </div>
-    {/if}
   </section>
 
   {#if !kids}
     <div id="conta" class="anchor"><SyncSection bind:hasAccount={signedIn} /></div>
   {/if}
-  <ConnectedServices bind:shown={servicesShown} />
 
-  <section id="fontes">
+  <header class="group">
+    <h2>{t("settings.groupProfile", { name: activeProfile()?.name ?? "" })}</h2>
+    <p>{t(signedIn ? "settings.groupProfileText" : "settings.groupProfileLocal")}</p>
+  </header>
+  <section id="idioma">
     <header>
-      <h2>{t("settings.sources")}</h2>
-      <p>{t("settings.sourcesText")}</p>
+      <h2>{t("settings.language")}</h2>
+      <p>{t("settings.languageText")}</p>
     </header>
-    <div class="modes" role="radiogroup" aria-label={t("settings.sources")}>
-      <button role="radio" class="mode" aria-checked={(prefs.sourceMode ?? "auto") === "auto"} class:on={(prefs.sourceMode ?? "auto") === "auto"} onclick={() => setSourceMode("auto")}>
-        <span class="mode-icon"><Icon name="bolt" size={18} fill /></span>
-        <b>{t("settings.sourceAuto")}</b>
-        <small>{t("settings.sourceAutoHint")}</small>
-      </button>
-      <button role="radio" class="mode" aria-checked={prefs.sourceMode === "manual"} class:on={prefs.sourceMode === "manual"} onclick={() => setSourceMode("manual")}>
-        <span class="mode-icon"><Icon name="addons" size={18} /></span>
-        <b>{t("settings.sourceManual")}</b>
-        <small>{t("settings.sourceManualHint")}</small>
-      </button>
-    </div>
-    <div class="grid top">
-      <label for="quality">{t("settings.quality")}</label>
-      <select id="quality" class="field select" value={prefs.quality ?? "fhd"} onchange={setQuality}>
-        <option value="fhd">{t("settings.qualityFhd")}</option>
-        <option value="best">{t("settings.qualityBest")}</option>
-        <option value="hd">{t("settings.qualityHd")}</option>
-      </select>
-      <!-- A browser reaches no torrent, so there is nothing to choose there. -->
-      {#if !inWeb}
-      <label for="torrents">{t("settings.torrents")}</label>
-      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)}>
-        <option value="allow">{t("settings.torrentsAllow")}</option>
-        <option value="avoid">{t("settings.torrentsAvoid")}</option>
-        <option value="never">{t("settings.torrentsNever")}</option>
-      </select>
-      {/if}
-      <label for="maxsize">{t("settings.maxSize")}</label>
-      <select id="maxsize" class="field select" value={String(prefs.maxSizeGb ?? 0)} onchange={(e) => setPref("maxSizeGb", Number(e.currentTarget.value))}>
-        <option value="0">{t("settings.noLimit")}</option>
-        {#each [2, 4, 8, 15, 25, 40] as gb (gb)}<option value={String(gb)}>{t("settings.upToGb", { n: gb })}</option>{/each}
-      </select>
-      <label for="exclude">{t("settings.excludeWords")}</label>
-      <input id="exclude" class="field" value={prefs.excludeWords ?? ""} onchange={(e) => setPref("excludeWords", e.currentTarget.value)} placeholder={t("settings.excludeWordsPlaceholder")} />
-      <span class="grid-label">{t("settings.hideCam")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.hideCam ?? false} onchange={(e) => setPref("hideCam", e.currentTarget.checked)} aria-label={t("settings.hideCam")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.hideCamHint")}</span>
-      </label>
-    </div>
-    <div class="row top">
-      <button class="btn small" onclick={clearSourceHistory}>{t("settings.clearSourceHistory")}</button>
-      <span class="muted small">{t("settings.sourceHistoryHint")}</span>
-    </div>
+    <!-- The language's country rates a kids profile's titles: not its choice (R-PROF-10). -->
+    <select class="field select" value={locale()} onchange={changeLanguage} aria-label={t("settings.language")} disabled={kids}>
+      {#each LOCALES as l (l.code)}
+        <option value={l.code}>{l.label}</option>
+      {/each}
+    </select>
+    {#if kids}
+      <p class="muted small">{t("kids.languageNote")}</p>
+    {/if}
   </section>
 
   <section id="reproducao">
@@ -585,68 +550,12 @@
         <span class="hint">{t("settings.autoNextHint")}</span>
       </label>
 
-      <span class="grid-label">{t("player.skipAniSkip")}</span>
+      <span class="grid-label">{t("settings.autoSkip")}</span>
       <label class="switch">
-        <input type="checkbox" checked={aniskip} onchange={setAniskip} aria-label={t("player.skipAniSkip")} />
+        <input type="checkbox" checked={prefs.autoSkip ?? false} onchange={(e) => setPref("autoSkip", e.currentTarget.checked)} aria-label={t("settings.autoSkip")} />
         <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("player.skipAniSkipHint")}</span>
+        <span class="hint">{t("settings.autoSkipHint")}</span>
       </label>
-
-      {#if discordOffered && !kids}
-        <span class="grid-label">{t("settings.discord")}</span>
-        <label class="switch">
-          <input type="checkbox" checked={discord} onchange={setDiscord} aria-label={t("settings.discord")} />
-          <span class="track" aria-hidden="true"></span>
-          <span class="hint">{t("settings.discordHint")}</span>
-        </label>
-      {/if}
-
-      <!-- Android always plays full screen, chooses the decoder itself and what a receiver gets:
-           those options would do nothing there. The same goes for a browser's <video>, whose
-           full screen also needs a click. -->
-      {#if !isAndroid && !inWeb}
-        <span class="grid-label">{t("settings.startFullscreen")}</span>
-        <label class="switch">
-          <input type="checkbox" checked={prefs.startFullscreen ?? false} onchange={(e) => setPref("startFullscreen", e.currentTarget.checked)} aria-label={t("settings.startFullscreen")} />
-          <span class="track" aria-hidden="true"></span>
-          <span class="hint">{t("settings.startFullscreenHint")}</span>
-        </label>
-      {/if}
-
-      <label for="seekstep">{t("settings.seekStep")}</label>
-      <select id="seekstep" class="field select" value={String(prefs.seekStep ?? 10)} onchange={(e) => setPref("seekStep", Number(e.currentTarget.value))}>
-        {#each [5, 10, 15, 30] as n (n)}<option value={String(n)}>{t("settings.seconds", { n })}</option>{/each}
-      </select>
-
-      <label for="volume">{t("settings.startVolume")}</label>
-      <div class="range">
-        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={volume} onchange={(e) => setPref("volume", e.currentTarget.valueAsNumber)} />
-        <span>{Math.min(volume ?? 100, MAX_VOLUME)}%</span>
-      </div>
-
-      <label for="soundmode">{t("sound.title")}</label>
-      <div class="explained">
-        <select id="soundmode" class="field select" value={sound} onchange={setSound} aria-describedby="soundmode-hint">
-          {#each SOUND_MODES as [mode, name] (mode)}<option value={mode}>{t(name)}</option>{/each}
-        </select>
-        <span class="hint" id="soundmode-hint">{t(SOUND_MODES.find(([m]) => m === sound)![2])}{#if inWeb}{" "}{t("sound.webHint")}{/if}</span>
-      </div>
-
-      {#if !isAndroid && !inWeb}
-        <span class="grid-label">{t("sound.passthrough")}</span>
-        <label class="switch">
-          <input type="checkbox" checked={prefs.passthrough ?? false} onchange={(e) => setPref("passthrough", e.currentTarget.checked)} aria-label={t("sound.passthrough")} />
-          <span class="track" aria-hidden="true"></span>
-          <span class="hint">{t("sound.passthroughHint")}</span>
-        </label>
-
-        <span class="grid-label">{t("settings.hwdec")}</span>
-        <label class="switch">
-          <input type="checkbox" checked={prefs.hwdec} onchange={(e) => setPref("hwdec", e.currentTarget.checked)} aria-label={t("settings.hwdec")} />
-          <span class="track" aria-hidden="true"></span>
-          <span class="hint">{t("settings.hwdecHint")}</span>
-        </label>
-      {/if}
     </div>
   </section>
 
@@ -716,6 +625,146 @@
     </div>
   </section>
 
+  <ConnectedServices bind:shown={servicesShown} />
+
+  <header class="group">
+    <h2>{t("settings.groupDevice")}</h2>
+    <p>{t("settings.groupDeviceText")}</p>
+  </header>
+  {#if layout.mobile && !kids}
+    <!-- Phones have no top bar link to Add-ons: it starts here. -->
+    <section id="complementos">
+      <header>
+        <h2>{t("nav.addons")}</h2>
+        <p>{t("settings.addonsText")}</p>
+      </header>
+      <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
+    </section>
+  {/if}
+  <section id="fontes">
+    <header>
+      <h2>{t("settings.sources")}</h2>
+      <p>{t("settings.sourcesText")}</p>
+    </header>
+    <div class="modes" role="radiogroup" aria-label={t("settings.sources")}>
+      <button role="radio" class="mode" aria-checked={(prefs.sourceMode ?? "auto") === "auto"} class:on={(prefs.sourceMode ?? "auto") === "auto"} onclick={() => setSourceMode("auto")}>
+        <span class="mode-icon"><Icon name="bolt" size={18} fill /></span>
+        <b>{t("settings.sourceAuto")}</b>
+        <small>{t("settings.sourceAutoHint")}</small>
+      </button>
+      <button role="radio" class="mode" aria-checked={prefs.sourceMode === "manual"} class:on={prefs.sourceMode === "manual"} onclick={() => setSourceMode("manual")}>
+        <span class="mode-icon"><Icon name="addons" size={18} /></span>
+        <b>{t("settings.sourceManual")}</b>
+        <small>{t("settings.sourceManualHint")}</small>
+      </button>
+    </div>
+    <div class="grid top">
+      <label for="quality">{t("settings.quality")}</label>
+      <select id="quality" class="field select" value={prefs.quality ?? "fhd"} onchange={setQuality}>
+        <option value="fhd">{t("settings.qualityFhd")}</option>
+        <option value="best">{t("settings.qualityBest")}</option>
+        <option value="hd">{t("settings.qualityHd")}</option>
+      </select>
+      <!-- A browser reaches no torrent, so there is nothing to choose there. -->
+      {#if !inWeb}
+      <label for="torrents">{t("settings.torrents")}</label>
+      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)}>
+        <option value="allow">{t("settings.torrentsAllow")}</option>
+        <option value="avoid">{t("settings.torrentsAvoid")}</option>
+        <option value="never">{t("settings.torrentsNever")}</option>
+      </select>
+      {/if}
+      <label for="maxsize">{t("settings.maxSize")}</label>
+      <select id="maxsize" class="field select" value={String(prefs.maxSizeGb ?? 0)} onchange={(e) => setPref("maxSizeGb", Number(e.currentTarget.value))}>
+        <option value="0">{t("settings.noLimit")}</option>
+        {#each [2, 4, 8, 15, 25, 40] as gb (gb)}<option value={String(gb)}>{t("settings.upToGb", { n: gb })}</option>{/each}
+      </select>
+      <label for="exclude">{t("settings.excludeWords")}</label>
+      <input id="exclude" class="field" value={prefs.excludeWords ?? ""} onchange={(e) => setPref("excludeWords", e.currentTarget.value)} placeholder={t("settings.excludeWordsPlaceholder")} />
+      <span class="grid-label">{t("settings.hideCam")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={prefs.hideCam ?? false} onchange={(e) => setPref("hideCam", e.currentTarget.checked)} aria-label={t("settings.hideCam")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("settings.hideCamHint")}</span>
+      </label>
+    </div>
+    <div class="row top">
+      <button class="btn small" onclick={clearSourceHistory}>{t("settings.clearSourceHistory")}</button>
+      <span class="muted small">{t("settings.sourceHistoryHint")}</span>
+    </div>
+  </section>
+
+  <section id="video">
+    <header>
+      <h2>{t("settings.video")}</h2>
+      <p>{t("settings.videoText")}</p>
+    </header>
+    <div class="grid">
+      <!-- Android always plays full screen, chooses the decoder itself and what a receiver gets:
+           those options would do nothing there. The same goes for a browser's <video>, whose
+           full screen also needs a click. -->
+      {#if !isAndroid && !inWeb}
+        <span class="grid-label">{t("settings.startFullscreen")}</span>
+        <label class="switch">
+          <input type="checkbox" checked={prefs.startFullscreen ?? false} onchange={(e) => setPref("startFullscreen", e.currentTarget.checked)} aria-label={t("settings.startFullscreen")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.startFullscreenHint")}</span>
+        </label>
+      {/if}
+
+      <label for="seekstep">{t("settings.seekStep")}</label>
+      <select id="seekstep" class="field select" value={String(prefs.seekStep ?? 10)} onchange={(e) => setPref("seekStep", Number(e.currentTarget.value))}>
+        {#each [5, 10, 15, 30] as n (n)}<option value={String(n)}>{t("settings.seconds", { n })}</option>{/each}
+      </select>
+
+      <label for="volume">{t("settings.startVolume")}</label>
+      <div class="range">
+        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={volume} onchange={(e) => setPref("volume", e.currentTarget.valueAsNumber)} />
+        <span>{Math.min(volume ?? 100, MAX_VOLUME)}%</span>
+      </div>
+
+      <label for="soundmode">{t("sound.title")}</label>
+      <div class="explained">
+        <select id="soundmode" class="field select" value={sound} onchange={setSound} aria-describedby="soundmode-hint">
+          {#each SOUND_MODES as [mode, name] (mode)}<option value={mode}>{t(name)}</option>{/each}
+        </select>
+        <span class="hint" id="soundmode-hint">{t(SOUND_MODES.find(([m]) => m === sound)![2])}{#if inWeb}{" "}{t("sound.webHint")}{/if}</span>
+      </div>
+
+      {#if !isAndroid && !inWeb}
+        <span class="grid-label">{t("sound.passthrough")}</span>
+        <label class="switch">
+          <input type="checkbox" checked={prefs.passthrough ?? false} onchange={(e) => setPref("passthrough", e.currentTarget.checked)} aria-label={t("sound.passthrough")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("sound.passthroughHint")}</span>
+        </label>
+
+        <span class="grid-label">{t("settings.hwdec")}</span>
+        <label class="switch">
+          <input type="checkbox" checked={prefs.hwdec} onchange={(e) => setPref("hwdec", e.currentTarget.checked)} aria-label={t("settings.hwdec")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.hwdecHint")}</span>
+        </label>
+      {/if}
+
+      <span class="grid-label">{t("player.skipAniSkip")}</span>
+      <label class="switch">
+        <input type="checkbox" checked={aniskip} onchange={setAniskip} aria-label={t("player.skipAniSkip")} />
+        <span class="track" aria-hidden="true"></span>
+        <span class="hint">{t("player.skipAniSkipHint")}</span>
+      </label>
+
+      {#if discordOffered && !kids}
+        <span class="grid-label">{t("settings.discord")}</span>
+        <label class="switch">
+          <input type="checkbox" checked={discord} onchange={setDiscord} aria-label={t("settings.discord")} />
+          <span class="track" aria-hidden="true"></span>
+          <span class="hint">{t("settings.discordHint")}</span>
+        </label>
+      {/if}
+    </div>
+  </section>
+
   <section id="aparencia">
     <header>
       <h2>{t("settings.appearance")}</h2>
@@ -743,6 +792,9 @@
         <span class="hint">{t("settings.reduceMotionHint")}</span>
       </label>
     </div>
+    {#if !kids && canLocalize()}
+      <div class="after">{@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}</div>
+    {/if}
   </section>
 
   <section id="inicio">
@@ -769,24 +821,6 @@
       </ul>
     {:else}
       <p class="muted">{t("settings.noCatalogs")}</p>
-    {/if}
-  </section>
-
-  <section id="idioma">
-    <header>
-      <h2>{t("settings.language")}</h2>
-      <p>{t("settings.languageText")}</p>
-    </header>
-    <!-- The language's country rates a kids profile's titles: not its choice (R-PROF-10). -->
-    <select class="field select" value={locale()} onchange={changeLanguage} aria-label={t("settings.language")} disabled={kids}>
-      {#each LOCALES as l (l.code)}
-        <option value={l.code}>{l.label}</option>
-      {/each}
-    </select>
-    {#if kids}
-      <p class="muted small">{t("kids.languageNote")}</p>
-    {:else if canLocalize()}
-      {@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}
     {/if}
   </section>
 
@@ -902,6 +936,7 @@
         <a class="btn small" href={reportMail} target="_blank" rel="noreferrer">{t("settings.reportByEmail")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>
         <a class="btn small" href="https://github.com/marquezinii/tutio/releases" target="_blank" rel="noreferrer">{t("settings.whatsNew")}</a>
+        {#if !kids}<button class="btn small" onclick={() => openOnboarding()}>{t("onboarding.reopenButton")}</button>{/if}
         <a class="btn small" href="/settings/licenses">{t("settings.notices")}</a>
         <!-- Tutio is free; support is voluntary and buys cosmetic perks only (README). Ko-fi needs no GitHub account. -->
         <a class="btn small" href="https://ko-fi.com/vemryx" target="_blank" rel="noreferrer">{t("settings.support")}</a>
@@ -941,6 +976,18 @@
       background var(--t-fast),
       color var(--t-fast);
   }
+  .side-group {
+    padding: 0 14px 6px;
+    overflow: hidden;
+    color: var(--slate);
+    font-size: 12.5px;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .side a + .side-group {
+    margin-top: 18px;
+  }
   .side a:hover {
     color: var(--snow);
     background: var(--ink-2);
@@ -951,6 +998,25 @@
   }
   .anchor {
     scroll-margin-top: calc(var(--topbar-h) + 16px);
+  }
+  .group {
+    margin: 34px 0 14px;
+  }
+  .group:first-child {
+    margin-top: 0;
+  }
+  .group h2 {
+    font-size: 22px;
+    overflow-wrap: anywhere;
+  }
+  .group p {
+    margin: 4px 0 0;
+    max-width: 70ch;
+    color: var(--slate-2);
+    font-size: 14px;
+  }
+  .after {
+    margin-top: 20px;
   }
   @media (max-width: 900px) {
     /* minmax: no word or row of buttons, in any language, makes the page wider than the screen. */
@@ -970,6 +1036,9 @@
       scrollbar-width: none;
       background: var(--ink);
       transition: top var(--t-med) var(--ease-out);
+    }
+    .side-group {
+      display: none;
     }
     .side a {
       flex: 0 0 auto;

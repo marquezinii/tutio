@@ -1729,3 +1729,246 @@ async fn the_account_page_writes_reach_devices_and_survive_old_pushes() {
     }
     result
 }
+
+/// The profiles, preferences and history of the account page reach the devices, and theirs
+/// reach the page (R-SET-6, R-SYNC-13).
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn the_account_page_runs_the_household_the_devices_follow() {
+    use tutio_core::keys;
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-house-{n:x}@example.com");
+    let password = format!("pw-{n:x}-Live");
+    let session = confirmed_account(&cloud, &http, &email, &password).await;
+    let page = |args: &[&str]| {
+        let (ok, answer) = account_page(&cloud, &email, &password, args);
+        assert!(ok, "{args:?}: {answer}");
+        answer
+    };
+    let a = Mutex::new(Store::open_in_memory().unwrap());
+    let sync = async |s: &Mutex<Store>| {
+        let out = sync_once(&http, &cloud, &session, s).await.expect("sync");
+        assert!(out.push_error.is_none(), "{:?}", out.push_error);
+    };
+    let film = |id: &str, title: &str| Progress {
+        video_id: id.into(),
+        meta_id: title.into(),
+        meta_type: "series".into(),
+        name: title.into(),
+        poster: None,
+        background: None,
+        position_secs: 600.0,
+        duration_secs: 3000.0,
+        updated_at: 0,
+        stream: None,
+    };
+    let (main, main_uid) = {
+        let st = a.lock().unwrap();
+        let p = st.profiles().unwrap().remove(0);
+        st.save_progress(p.id, &film("tt1:1:1", "tt1")).unwrap();
+        st.save_progress(p.id, &film("tt2:1:1", "tt2")).unwrap();
+        (p.id, p.uid)
+    };
+    sync(&a).await;
+    // Signing in may have given the main profile the account's uid.
+    let main_uid = a
+        .lock()
+        .unwrap()
+        .profiles()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == main)
+        .map_or(main_uid, |p| p.uid);
+
+    // A profile made on the page is on the device, in the language picked for it.
+    let bia = page(&["create", "Bia", "es"])["uid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    page(&["prefs", &bia, r##"{"autoSkip":true,"subColor":"#FFE14D"}"##]);
+    sync(&a).await;
+    let local = {
+        let st = a.lock().unwrap();
+        let p = st
+            .profiles()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.uid == bia)
+            .expect("Bia on the device");
+        assert_eq!(p.name, "Bia");
+        assert_eq!(st.language(p.id).unwrap().as_deref(), Some("es"));
+        let prefs = st.player_prefs(p.id).unwrap();
+        assert_eq!(prefs["autoSkip"], true);
+        assert_eq!(prefs["subColor"], "#FFE14D");
+        assert!(!st.player_prefs(main).unwrap().contains_key("autoSkip"));
+        // And what is changed on the device goes over the page's, field by field.
+        let change = serde_json::json!({ "autoNext": false, "volume": 40 });
+        st.save_player_prefs(p.id, change.as_object().unwrap().clone())
+            .unwrap();
+        st.save_progress(p.id, &film("tt3:1:1", "tt3")).unwrap();
+        p.id
+    };
+    sync(&a).await;
+    let house = page(&["household"]);
+    let seen = house["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["uid"] == bia.as_str())
+        .unwrap();
+    assert_eq!(
+        seen["prefs"],
+        serde_json::json!({"lang": "es", "autoSkip": true, "subColor": "#FFE14D", "autoNext": false}),
+        "the volume stays on the device"
+    );
+
+    // A title taken out of the history leaves "continue watching", and a device that sends
+    // everything it holds doesn't bring it back.
+    let b = Mutex::new(Store::open_in_memory().unwrap());
+    sync(&b).await;
+    let titles = |h: &Value| -> Vec<String> {
+        let list = h.as_array().unwrap().iter();
+        let mut ids: Vec<_> = list
+            .map(|t| t["metaId"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(titles(&page(&["history", &main_uid])), ["tt1", "tt2"]);
+    page(&["forget", &main_uid, "tt1"]);
+    sync(&a).await;
+    {
+        let st = a.lock().unwrap();
+        assert!(st.progress(main, "tt1:1:1").unwrap().is_none());
+        assert!(st.progress(main, "tt2:1:1").unwrap().is_some());
+        assert!(st.progress(local, "tt3:1:1").unwrap().is_some());
+    }
+    b.lock().unwrap().mark_all_dirty().unwrap();
+    sync(&b).await;
+    assert_eq!(titles(&page(&["history", &main_uid])), ["tt2"]);
+    page(&["forget", &main_uid]);
+    assert_eq!(titles(&page(&["history", &main_uid])), [""; 0]);
+    assert_eq!(titles(&page(&["history", &bia])), ["tt3"]);
+
+    // Deleted on the page: gone from the device, with its preferences, there and on the server.
+    page(&["delete-profile", &bia]);
+    let prefs_key = keys::profile_prefs(&bia);
+    assert_eq!(
+        server_setting(&http, &cloud, &session, &prefs_key).await,
+        None
+    );
+    sync(&a).await;
+    {
+        let st = a.lock().unwrap();
+        assert!(st.profiles().unwrap().iter().all(|p| p.uid != bia));
+        assert_eq!(st.setting(&prefs_key).unwrap(), None);
+    }
+    sync(&a).await;
+    assert_eq!(
+        server_setting(&http, &cloud, &session, &prefs_key).await,
+        None,
+        "nothing sends them back"
+    );
+    let (ok, refused) = account_page(&cloud, &email, &password, &["delete-profile", &main_uid]);
+    assert_eq!(
+        (ok, refused),
+        (false, serde_json::json!({"error": "main_profile_delete"}))
+    );
+    cloud.delete_account(&http, &session).await.expect("delete");
+}
+
+/// The list of devices (`tutio_sessions`), signing one out, and the change of address with a
+/// code to each one (R-SYNC-16, R-SYNC-17).
+#[tokio::test]
+#[ignore = "talks to a live backend"]
+async fn the_account_page_ends_a_devices_session_and_moves_the_email() {
+    let Some(cloud) = live() else { return };
+    let http = reqwest::Client::new();
+    let n = nonce();
+    let email = format!("tutio-dev-{n:x}@example.com");
+    let password = format!("pw-{n:x}-Live");
+    let device = confirmed_account(&cloud, &http, &email, &password).await;
+    let page = |email: &str, args: &[&str]| account_page(&cloud, email, &password, args);
+
+    let (ok, list) = page(&email, &["devices"]);
+    assert!(ok, "{list}");
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    let own: Vec<_> = list.iter().filter(|s| s["current"] == true).collect();
+    assert_eq!(own.len(), 1, "{list:?}");
+    let tutio = list.iter().find(|s| s["current"] == false).unwrap();
+    let agent = tutio["user_agent"].as_str().unwrap();
+    assert!(
+        agent.starts_with("Tutio/") && agent.contains('('),
+        "{agent}"
+    );
+    let mut fields: Vec<_> = tutio.as_object().unwrap().keys().cloned().collect();
+    fields.sort();
+    assert_eq!(fields, ["current", "id", "seen_at", "user_agent"]);
+    let id = tutio["id"].as_str().unwrap();
+
+    // Another account neither sees this one's sessions nor ends them.
+    let other_mail = format!("tutio-other-{n:x}@example.com");
+    let other = confirmed_account(&cloud, &http, &other_mail, &password).await;
+    let (_, theirs) = page(&other_mail, &["devices"]);
+    assert!(
+        theirs.as_array().unwrap().iter().all(|s| s["id"] != id),
+        "{theirs}"
+    );
+    assert!(page(&other_mail, &["end-device", id]).0);
+    let device = cloud
+        .refresh(&http, &device)
+        .await
+        .expect("still signed in");
+    // Nor does anyone without an account.
+    let res = http
+        .post(format!("{}/rest/v1/rpc/tutio_sessions", cloud.url))
+        .header("apikey", &cloud.anon_key)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert!(!res.status().is_success(), "{}", res.status());
+
+    // Signed out from the page: the device can't renew its access.
+    let (ok, answer) = page(&email, &["end-device", id]);
+    assert!(ok, "{answer}");
+    let end = cloud.refresh(&http, &device).await.unwrap_err();
+    assert!(end.is_auth_failure(), "{end}");
+
+    // The email: an address in use is refused; a new one moves only with both codes.
+    let new = format!("tutio-moved-{n:x}@example.com");
+    let (ok, refused) = page(&email, &["email", &other_mail]);
+    assert_eq!(
+        (ok, refused),
+        (false, serde_json::json!({"error": "email_exists"}))
+    );
+    let (ok, answer) = page(&email, &["email", &new]);
+    assert!(ok, "{answer}");
+    let (to_old, to_new) = (
+        emailed_code(&http, &email).await,
+        emailed_code(&http, &new).await,
+    );
+    assert_ne!(to_old, to_new);
+    let (ok, first) = page(&email, &["email-code", &new, &to_new]);
+    assert_eq!((ok, first), (true, serde_json::json!({"moved": false})));
+    assert!(cloud.sign_in(&http, &new, &password).await.is_err());
+    let (ok, wrong) = page(&email, &["email-code", &email, "00000000"]);
+    assert_eq!(
+        (ok, wrong),
+        (false, serde_json::json!({"error": "code_invalid"}))
+    );
+    let (ok, second) = page(&email, &["email-code", &email, &to_old]);
+    assert_eq!((ok, second), (true, serde_json::json!({"moved": true})));
+    assert!(cloud.sign_in(&http, &email, &password).await.is_err());
+    let moved = cloud
+        .sign_in(&http, &new, &password)
+        .await
+        .expect("the new address signs in");
+    assert_eq!(moved.user_id, device.user_id);
+    for s in [&moved, &other] {
+        cloud.delete_account(&http, s).await.expect("delete");
+    }
+}

@@ -2,18 +2,15 @@
 //! device, and the reports that teach the ranking what plays here.
 
 use tutio_core::autopick::{self, Binge, Found, Prefs, Timing};
-use tutio_core::keys;
-use tutio_core::player_prefs::PlayerPrefs;
 use tutio_core::sources;
 
+use super::playback::prefs::player_prefs;
 use super::{CmdResult, err};
 use crate::state::Shared;
 
 /// The person's preferences for automatic mode, for the title `id` on this device.
 fn prefs_for(state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
-    let app_language = state.setting(keys::LANGUAGE).unwrap_or_default();
-    let pp = PlayerPrefs::read(&state.store.lock().unwrap());
-    pp.source_prefs(&app_language, id, binge, cfg!(target_os = "android"))
+    player_prefs(state).source_prefs(&state.language(), id, binge, cfg!(target_os = "android"))
 }
 
 /// Every enabled addon's links for `id` (`tutio_core::sources::SourceCache::found_for`); the

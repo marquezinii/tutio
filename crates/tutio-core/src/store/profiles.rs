@@ -67,7 +67,8 @@ impl Store {
         Ok(list)
     }
 
-    /// Add a profile at the end of the list. Refused with a code the interface translates:
+    /// Add a profile at the end of the list (the interface does it through
+    /// [`Store::add_profile`]). Refused with a code the interface translates:
     /// `profile_name_empty`, or `profile_limit` at [`MAX_PROFILES`] (R-PROF-1).
     pub fn create_profile(&self, name: &str, color: &str, avatar: Option<&str>) -> Result<Profile> {
         let name = profile_name(name)?;
@@ -193,7 +194,7 @@ impl Store {
     }
 
     /// Remove a profile's row and everything kept under it (library, progress, seen marks,
-    /// their deletion markers and its connected services). Checks no rule and records no
+    /// their deletion markers, its preferences and its connected services). Checks no rule and records no
     /// deletion: the caller did both, is applying a deletion the account already has, or merged
     /// the profile into another one.
     pub(crate) fn erase_profile(&self, id: i64) -> Result<()> {
@@ -210,8 +211,14 @@ impl Store {
                     .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;
             }
             self.conn.execute(
-                "DELETE FROM settings WHERE key IN (?1, ?2)",
-                [crate::keys::subs_choice(id), crate::keys::pin_tries(id)],
+                "DELETE FROM settings WHERE key IN (?1, ?2)
+                   OR key = ?3 || (SELECT uid FROM profiles WHERE id = ?4)",
+                params![
+                    crate::keys::subs_choice(id),
+                    crate::keys::pin_tries(id),
+                    crate::keys::PROFILE_PREFS_PREFIX,
+                    id
+                ],
             )?;
             self.conn
                 .execute("DELETE FROM profiles WHERE id = ?1", [id])?;

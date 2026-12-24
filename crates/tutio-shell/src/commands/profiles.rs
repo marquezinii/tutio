@@ -36,7 +36,7 @@ pub fn profile_create(
         return Err("kids_profile".into());
     }
     store
-        .create_profile(&name, &color, avatar.as_deref())
+        .add_profile(active, &name, &color, avatar.as_deref())
         .map_err(err)
 }
 

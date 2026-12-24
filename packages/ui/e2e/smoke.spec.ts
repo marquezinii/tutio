@@ -61,7 +61,7 @@ interface HomeOptions {
   wide?: boolean;
   /** The series have episodes (`episodesOf`). */
   episodes?: boolean;
-  /** Mock commands that fail (`library_add`, `setting_set:language`…). */
+  /** Mock commands that fail (`library_add`, `setting_set:ui`…). */
   fail?: string;
   /** The profile is picked with a tap, so no mouse is left resting over the page (a phone has none). */
   touch?: boolean;
@@ -251,6 +251,19 @@ test("the recap and the intro can be skipped, from the button and with S", async
   await expect(intro).toBeHidden();
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Skip/ })).toHaveCount(0);
+});
+
+test("the recap and the intro go by themselves for who asked for it", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByText("Goes past them by itself").click();
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  // Past both (0–20 s and 20–110 s) with nothing pressed.
+  const position = page.getByRole("slider", { name: "Position" });
+  await expect.poll(async () => Number(await position.getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(110);
+  await expect(page.getByRole("button", { name: /^Skip (recap|intro)/ })).toHaveCount(0);
 });
 
 test("a link that drops mid-film is replaced, and the player says so", async ({ page }) => {
@@ -520,7 +533,7 @@ test("removing a resume card that fails tells the person", async ({ page }) => {
 });
 
 test("a language that can't be saved is told and the choice goes back", async ({ page }) => {
-  await openHome(page, { fail: "setting_set:language" });
+  await openHome(page, { fail: "language_set" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   const select = page.getByLabel("Language", { exact: true });
   const errors = await pageErrors(page, async () => {
@@ -529,6 +542,25 @@ test("a language that can't be saved is told and the choice goes back", async ({
   });
   await expect(select).toHaveValue("en");
   expect(errors).toEqual([]);
+});
+
+// R-SET-6: as on Netflix, what a person chooses follows them; the device's stays for everybody.
+test("each profile has its own language and playback, the device's stay", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByRole("heading", { name: "Felipe's profile" })).toBeVisible();
+  await page.getByLabel("Preferred quality").selectOption("hd");
+  await page.getByText("Goes past them by itself").click();
+  await page.getByLabel("Language", { exact: true }).selectOption("pt-BR");
+  await expect(page.getByRole("heading", { name: "Perfil de Felipe" })).toBeVisible();
+  // Ana never chose one: hers is what this device opened in.
+  await page.locator("ul.profiles li").filter({ hasText: "Ana" }).getByRole("button", { name: "Usar" }).click();
+  await expect(page.getByRole("heading", { name: "Ana's profile" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Skip intros and recaps" })).not.toBeChecked();
+  await expect(page.getByLabel("Preferred quality")).toHaveValue("hd");
+  await page.locator("ul.profiles li").filter({ hasText: "Felipe" }).getByRole("button", { name: "Use" }).click();
+  await expect(page.getByRole("heading", { name: "Perfil de Felipe" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Pular aberturas e resumos" })).toBeChecked();
 });
 
 test("a home switch that can't be saved is told and flips back", async ({ page }) => {
@@ -1171,7 +1203,7 @@ test("a library that can't be read says so and asks again", async ({ page }) => 
 });
 
 test("a playback setting that isn't saved says so", async ({ page }) => {
-  await openHome(page, { fail: "setting_set:player" });
+  await openHome(page, { fail: "player_prefs_set" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   await page.getByLabel("Preferred quality").selectOption("hd");
   await expect(page.getByText("Couldn't save that change")).toBeVisible();
@@ -1208,12 +1240,16 @@ test("Settings follows the account: the family lock, and signing in and out", as
   await page.goto("/?seed");
   await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
   await page.getByRole("link", { name: "Settings" }).first().click();
-  const manage = page.locator("#perfis").getByRole("button", { name: "Manage on tutio.online" });
+  const manage = page.locator("#sync").getByRole("button", { name: "Manage on tutio.online" });
   await page.locator("#sync").getByLabel("Email").fill("family@example.com");
   await page.locator("#sync-pass").fill("a good password");
   await expect(manage).toHaveCount(0);
   await page.locator("#sync").getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(manage).toBeVisible();
+  // The profile menu leads to the account's page too, from now on.
+  await page.getByRole("button", { name: "Profile: Felipe. Switch profile" }).click();
+  await expect(page.getByRole("menuitem", { name: "My account" })).toBeVisible();
+  await page.keyboard.press("Escape");
   const open = page.getByText("Anyone can change add-ons. The lock is switched on your account's page.");
   await expect(open).toBeVisible();
   // Switched on the account's page, and it just synced.
@@ -1277,7 +1313,7 @@ test("changing the viewer on the same profile row clears search and its history"
 });
 
 test("a failed player setting rolls back both the mode and the slider", async ({ page }) => {
-  await openHome(page, { fail: "setting_set:player" });
+  await openHome(page, { fail: "player_prefs_set" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   const manual = page.getByRole("radio", { name: /^Manual/ });
   const size = page.getByLabel("Subtitle size");
@@ -1312,7 +1348,7 @@ test("unavailable browser storage does not block the gate, search, library or ex
 });
 
 test("a failed settings read also restores the native controls", async ({ page }) => {
-  await openHome(page, { fail: "setting_get:player" });
+  await openHome(page, { fail: "player_prefs_get" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   const size = page.getByLabel("Subtitle size");
   await size.fill("1.5");

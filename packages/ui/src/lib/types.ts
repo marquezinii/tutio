@@ -409,6 +409,8 @@ export interface PlayerPrefs {
   startFullscreen?: boolean;
   /** Play the next episode when one ends. Default on. */
   autoNext?: boolean;
+  /** Skip openings and recaps without asking. Default off. */
+  autoSkip?: boolean;
   torrents?: TorrentPolicy;
   /** Skip files bigger than this (GB); 0 or missing = no limit. */
   maxSizeGb?: number;

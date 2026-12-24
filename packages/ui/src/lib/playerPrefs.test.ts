@@ -36,22 +36,20 @@ describe("player preferences", () => {
     });
   });
 
-  it("unreadable_preferences_count_as_unset", async () => {
-    playerPrefsApi.mockRejectedValue(new SyntaxError("bad json"));
-    const m = await load();
-    expect(await m.loadPlayerPrefs()).toEqual(m.PLAYER_DEFAULTS);
-  });
-
-  it("a_change_lands_on_the_saved_copy_and_saves_everything", async () => {
+  it("a_change_lands_on_the_saved_copy_and_goes_out_alone", async () => {
     playerPrefsApi.mockResolvedValue({ volume: 40 });
     const m = await load();
     expect(await m.savePlayerPrefs({ seekStep: 5 })).toBe(true);
     expect(playerPrefsApi).toHaveBeenCalledTimes(1);
-    expect(savePlayerPrefsApi).toHaveBeenCalledWith({ ...m.PLAYER_DEFAULTS, volume: 40, seekStep: 5 });
+    expect(savePlayerPrefsApi).toHaveBeenCalledWith({ seekStep: 5 });
+    expect(m.playerPrefs).toEqual({ ...m.PLAYER_DEFAULTS, volume: 40, seekStep: 5 });
+    // Unset again: said as null, or the saved one would stay.
+    await m.savePlayerPrefs({ seekStep: undefined });
+    expect(savePlayerPrefsApi).toHaveBeenLastCalledWith({ seekStep: null });
   });
 
   it("nothing_is_saved_while_the_saved_copy_cannot_be_read", async () => {
-    playerPrefsApi.mockRejectedValue("command setting_get failed");
+    playerPrefsApi.mockRejectedValue("command player_prefs_get failed");
     const m = await load();
     expect(await m.savePlayerPrefs({ volume: 10 })).toBe(false);
     expect(savePlayerPrefsApi).not.toHaveBeenCalled();
@@ -68,13 +66,6 @@ describe("player preferences", () => {
     expect(m.playerPrefs).toEqual(m.PLAYER_DEFAULTS);
   });
 
-  it("unreadable_saved_preferences_may_be_replaced", async () => {
-    playerPrefsApi.mockRejectedValue(new SyntaxError("bad json"));
-    const m = await load();
-    expect(await m.savePlayerPrefs({ volume: 70 })).toBe(true);
-    expect(savePlayerPrefsApi).toHaveBeenCalledWith({ ...m.PLAYER_DEFAULTS, volume: 70 });
-  });
-
   it("a_change_that_was_not_saved_goes_back_unless_the_next_save_took_it_along", async () => {
     playerPrefsApi.mockResolvedValue({ volume: 40 });
     const m = await load();
@@ -82,13 +73,13 @@ describe("player preferences", () => {
     savePlayerPrefsApi.mockRejectedValueOnce("storage_failed: disk full");
     await expect(m.savePlayerPrefs({ volume: 90 })).rejects.toBe("storage_failed: disk full");
     expect(m.playerPrefs).toEqual({ ...m.PLAYER_DEFAULTS, volume: 40, seekStep: 5 });
-    // Two at once: the second is saved with the first one in it, so neither was lost.
+    // Two at once: the second one carries the first, which failed, so neither was lost.
     savePlayerPrefsApi.mockRejectedValueOnce("storage_failed: disk full");
     const first = m.savePlayerPrefs({ volume: 90, seekStep: 30 });
     const second = m.savePlayerPrefs({ volume: 60 });
     expect(await Promise.all([first, second])).toEqual([true, true]);
     const now = { ...m.PLAYER_DEFAULTS, volume: 60, seekStep: 30 };
-    expect(savePlayerPrefsApi).toHaveBeenLastCalledWith(now);
+    expect(savePlayerPrefsApi).toHaveBeenLastCalledWith({ volume: 60, seekStep: 30 });
     expect(m.playerPrefs).toEqual(now);
   });
 });

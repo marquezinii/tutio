@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
-  import { inTauri, inWeb } from "#lib/api.ts";
+  import { accountPage } from "#lib/accountPage.ts";
+  import { api, inTauri, inWeb } from "#lib/api.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { inSection } from "#lib/nav.ts";
   import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "#lib/session.svelte.ts";
@@ -37,6 +38,17 @@
   $effect(() => {
     if (menuOpen && menuEl) (menuEl.querySelector<HTMLElement>('[aria-checked="true"]') ?? menuEl.querySelector<HTMLElement>("button, a"))?.focus();
   });
+
+  // "My account" is there only for who has one, and not for a child (R-PROF-10). Asked when the
+  // menu opens: signing in or out happens on another screen.
+  let hasAccount = $state(false);
+  $effect(() => {
+    if (menuOpen) api.syncStatus().then((s) => (hasAccount = !!s.email)).catch(() => {});
+  });
+  function openAccount() {
+    menuOpen = false;
+    api.openLink(accountPage(locale())).catch(() => {});
+  }
 
   function closeMenu() {
     menuOpen = false;
@@ -139,6 +151,11 @@
             <a role="menuitem" href="/settings#perfis" onclick={() => (menuOpen = false)}>
               <Icon name="settings" size={16} /><span>{t("profile.manage")}</span>
             </a>
+            {#if hasAccount && !isKids()}
+              <button role="menuitem" class="plain" onclick={openAccount}>
+                <Icon name="external" size={16} /><span>{t("profile.account")}</span>
+              </button>
+            {/if}
           </div>
         {/if}
       </div>
@@ -325,6 +342,9 @@
     border-top: 1px solid var(--line);
     border-radius: 0 0 var(--radius-s) var(--radius-s);
     padding-top: 12px;
+    color: var(--slate-2);
+  }
+  .menu .plain {
     color: var(--slate-2);
   }
   .menu button:hover,

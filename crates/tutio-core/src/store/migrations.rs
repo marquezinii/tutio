@@ -349,6 +349,35 @@ const MIGRATIONS: &[&str] = &[
     UPDATE addons     SET updated_at = CAST(MIN(MAX(updated_at, 0), 4611686018427387903) AS INTEGER) WHERE updated_at NOT BETWEEN 0 AND 4611686018427387903;
     UPDATE settings   SET updated_at = CAST(MIN(MAX(updated_at, 0), 4611686018427387903) AS INTEGER) WHERE updated_at NOT BETWEEN 0 AND 4611686018427387903;
 "#,
+    // v22: how each person listens, reads and goes on to the next episode follows the profile
+    // (`store::prefs`), out of the device's one `player` object, which every profile shared.
+    // Each profile here starts with what this device used, only where it isn't the default, and
+    // dated so far back that anything its account already holds wins. The language isn't among
+    // them: nothing tells one that was chosen from the system's, and it goes on as the device's.
+    r#"
+    INSERT OR IGNORE INTO settings (key, value, updated_at, dirty)
+    SELECT 'account.prefs.' || p.uid, moved.value, 1, 1
+    FROM profiles p, (
+        SELECT COUNT(*) AS fields,
+               json_group_object(f.key, CASE f.type WHEN 'true' THEN json('true')
+                                                    WHEN 'false' THEN json('false')
+                                                    ELSE f.value END) AS value
+        FROM settings s,
+             json_each(CASE WHEN json_valid(s.value) THEN s.value ELSE '{}' END) f
+        WHERE s.key = 'player' AND (
+              (f.key IN ('audioLangs', 'subLangs') AND f.type = 'text' AND f.value <> '')
+           OR (f.key IN ('subsOff', 'subBold') AND f.type = 'true')
+           OR (f.key = 'autoNext' AND f.type = 'false')
+           OR (f.key = 'subScale' AND f.type IN ('integer', 'real') AND f.value <> 1)
+           OR (f.key = 'subPos' AND f.type IN ('integer', 'real') AND f.value <> 100)
+           OR (f.key = 'subColor' AND f.type = 'text' AND UPPER(f.value) <> '#FFFFFF')
+           OR (f.key = 'subStyle' AND f.type = 'text' AND f.value <> 'outline'))
+    ) moved
+    WHERE moved.fields > 0;
+    UPDATE settings SET value = json_remove(value, '$.audioLangs', '$.subLangs', '$.subsOff',
+        '$.subScale', '$.subColor', '$.subStyle', '$.subPos', '$.subBold', '$.autoNext')
+    WHERE key = 'player' AND json_valid(value);
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).
@@ -882,4 +911,70 @@ mod tests {
     }
 
     const LATEST: i64 = 253_402_300_799;
+
+    /// Up to v21 one `player` object served every profile of the device.
+    #[test]
+    fn each_profile_starts_with_what_the_device_used() {
+        let open = |player: Option<&str>| {
+            let conn = Connection::open_in_memory().unwrap();
+            at_version(&conn, 21);
+            conn.execute_batch(
+                "INSERT INTO profiles (name, position, created_at, updated_at)
+                 VALUES ('Ana', 1, 1, 1);
+                 UPDATE profiles SET dirty = 0;",
+            )
+            .unwrap();
+            if let Some(player) = player {
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES ('player', ?1)",
+                    [player],
+                )
+                .unwrap();
+            }
+            Store::init(conn, None).unwrap()
+        };
+        let mine = |s: &Store| {
+            let all: Vec<String> = s
+                .profiles()
+                .unwrap()
+                .iter()
+                .map(|p| serde_json::to_string(&s.profile_prefs(p.id).unwrap()).unwrap())
+                .collect();
+            assert_eq!(all[0], all[1], "the same for everyone here");
+            all[0].clone()
+        };
+
+        let s = open(Some(
+            r##"{"audioLangs":"pt","autoNext":false,"hwdec":false,"subBold":true,
+                "subColor":"#ffffff","subLangs":"","subPos":100,"subScale":1.5,
+                "subStyle":"box","subsOff":false,"volume":60}"##,
+        ));
+        assert_eq!(
+            mine(&s),
+            r#"{"audioLangs":"pt","autoNext":false,"subBold":true,"subScale":1.5,"subStyle":"box"}"#
+        );
+        assert_eq!(
+            s.setting(crate::keys::PLAYER).unwrap().as_deref(),
+            Some(r#"{"hwdec":false,"volume":60}"#)
+        );
+        // They wait to go to the account, and lose to whatever it already has.
+        let waiting = s.outbox().unwrap().settings;
+        assert_eq!(waiting.len(), 2);
+        assert!(waiting.iter().all(|r| r.updated_at == 1));
+
+        // Nothing chosen, nothing saved: only defaults, no object, or one nobody can read.
+        for player in [
+            None,
+            Some("{"),
+            Some("[]"),
+            Some("7"),
+            Some("{}"),
+            Some(r##"{"autoNext":true,"subColor":"#FFFFFF","subPos":100,"subScale":1}"##),
+            Some(r#"{"subScale":"big","subsOff":1,"audioLangs":null}"#),
+        ] {
+            let s = open(player);
+            assert_eq!(mine(&s), "{}", "{player:?}");
+            assert!(s.outbox().unwrap().settings.is_empty(), "{player:?}");
+        }
+    }
 }

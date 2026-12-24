@@ -77,16 +77,24 @@ impl Store {
                 return Ok(true);
             }
         }
-        Ok(false)
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM settings WHERE dirty = 1 AND key LIKE ?1 || '%')",
+            [keys::PROFILE_PREFS_PREFIX],
+            |r| r.get(0),
+        )?)
     }
 
     /// Signing out: everything that belongs to the account leaves this device, as on Netflix or
     /// Stremio. The account keeps its copy; signing in again brings it back. Without this, the
     /// next account signed in here would adopt (and upload) the previous one's profiles,
     /// history and add-ons (which can carry personal keys). Leaves one fresh default profile
-    /// named `default_name` and the stock add-ons, so the device is "pristine" again.
+    /// named `default_name` and the stock add-ons, so the device is "pristine" again. It stays in
+    /// the language of whoever signed out, which is on the screen.
     pub fn forget_account(&self, default_name: &str, keep_addons: &[&str]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
+        if let Some(language) = self.language(self.starting_profile()?)? {
+            self.set_setting(keys::LANGUAGE, &language)?;
+        }
         tx.execute_batch(
             "DELETE FROM library; DELETE FROM progress; DELETE FROM watched;
              DELETE FROM list_items; DELETE FROM lists;
@@ -131,9 +139,10 @@ impl Store {
     }
 
     /// A profile of this device goes on as one of the account's: what is only here goes along
-    /// (its connections to Trakt and SIMKL, its taste), and so does whoever is using it. Where
-    /// `to` has its own already, that one stays.
+    /// (its connections to Trakt and SIMKL, its taste), what it chose for itself, and so does
+    /// whoever is using it. Where `to` has its own already, that one stays.
     fn continue_profile_as(&self, from: i64, to: i64) -> Result<()> {
+        self.hand_over_prefs(from, to)?;
         for sql in [
             "UPDATE OR IGNORE tracker_accounts SET profile_id = ?1 WHERE profile_id = ?2",
             // Not the marks of a connection that didn't move: `to` has another person's.
@@ -456,6 +465,199 @@ mod tests {
         assert_eq!(ids, ["tt-me"]);
         assert_eq!(s.taste_marks(ana).unwrap().len(), 1);
         assert_eq!(s.replace_missing_profile(mine).unwrap(), Some(ana));
+    }
+
+    /// What each profile holds of its own, as it is saved.
+    fn prefs_of(s: &Store, name: &str) -> String {
+        let id = profile_named(s, name);
+        serde_json::to_string(&s.profile_prefs(id).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_fresh_device_hands_its_preferences_to_a_main_profile_that_has_none() {
+        let s = Store::open_in_memory().unwrap();
+        s.choose_language(SEEDED_PROFILE, "fr").unwrap();
+        s.apply_pull("u", &ana_and_leo(), &Default::default(), true)
+            .unwrap();
+        assert_eq!(prefs_of(&s, "Leo"), r#"{"lang":"fr"}"#);
+        assert!(s.has_unsent().unwrap(), "still to go to the account");
+
+        // One that has its own keeps them, whatever this device just chose.
+        let mut rows = ana_and_leo();
+        let leo = rows.profiles.iter().find(|p| p.name == "Leo").unwrap();
+        rows.settings.push(crate::sync::SettingRow {
+            key: keys::profile_prefs(&leo.uid),
+            value: r#"{"lang":"de"}"#.into(),
+            updated_at: 5,
+        });
+        let s = Store::open_in_memory().unwrap();
+        s.choose_language(SEEDED_PROFILE, "fr").unwrap();
+        s.apply_pull("u", &rows, &Default::default(), true).unwrap();
+        assert_eq!(prefs_of(&s, "Leo"), r#"{"lang":"de"}"#);
+        let kept: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE key LIKE 'account.prefs.%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1, "the default profile's went with it");
+    }
+
+    #[test]
+    fn a_merged_profile_keeps_the_newer_preferences() {
+        let mut rows = ana_and_leo();
+        rows.settings.push(crate::sync::SettingRow {
+            key: keys::profile_prefs("0"),
+            value: r#"{"lang":"de"}"#.into(),
+            updated_at: 5,
+        });
+        let s = Store::open_in_memory().unwrap();
+        let mine = s.create_profile("ana", "#fff", None).unwrap().id;
+        s.choose_language(mine, "fr").unwrap();
+        s.apply_pull("u", &rows, &Default::default(), true).unwrap();
+        assert_eq!(prefs_of(&s, "Ana"), r#"{"lang":"fr"}"#);
+        // The other way round: what a device only carried over from before (dated 1) gives way.
+        let s = Store::open_in_memory().unwrap();
+        let mine = s.create_profile("ana", "#fff", None).unwrap();
+        s.choose_language(mine.id, "fr").unwrap();
+        s.conn
+            .execute(
+                "UPDATE settings SET updated_at = 1 WHERE key = ?1",
+                [keys::profile_prefs(&mine.uid)],
+            )
+            .unwrap();
+        s.apply_pull("u", &rows, &Default::default(), true).unwrap();
+        assert_eq!(prefs_of(&s, "Ana"), r#"{"lang":"de"}"#);
+    }
+
+    /// A new profile's language is a guess (R-PROF-1): it never replaces what the same person
+    /// already chose in the account.
+    #[test]
+    fn a_new_profiles_language_gives_way_to_what_its_person_chose_before() {
+        let mut rows = ana_and_leo();
+        rows.settings.push(crate::sync::SettingRow {
+            key: keys::profile_prefs("0"),
+            value: r#"{"lang":"de","subScale":2}"#.into(),
+            updated_at: 5,
+        });
+        let s = Store::open_in_memory().unwrap();
+        s.set_setting(keys::LANGUAGE, "fr").unwrap();
+        s.add_profile(SEEDED_PROFILE, "Ana", "#fff", None).unwrap();
+        assert_eq!(prefs_of(&s, "Ana"), r#"{"lang":"fr"}"#);
+        s.apply_pull("u", &rows, &Default::default(), true).unwrap();
+        assert_eq!(prefs_of(&s, "Ana"), r#"{"lang":"de","subScale":2}"#);
+        // With nothing there, the guess goes to the account with the profile.
+        rows.settings.clear();
+        let s = Store::open_in_memory().unwrap();
+        s.set_setting(keys::LANGUAGE, "fr").unwrap();
+        s.add_profile(SEEDED_PROFILE, "Ana", "#fff", None).unwrap();
+        s.apply_pull("u", &rows, &Default::default(), true).unwrap();
+        let sent = s.outbox().unwrap().settings;
+        assert!(sent.iter().any(|r| r.key == keys::profile_prefs("0")));
+    }
+
+    /// Two devices updated apart each carry over what they used; the account keeps the first's.
+    #[test]
+    fn what_a_device_carried_over_never_replaces_what_another_did() {
+        let s = Store::open_in_memory().unwrap();
+        let ana = s.add_profile(SEEDED_PROFILE, "Ana", "#fff", None).unwrap();
+        let key = keys::profile_prefs(&ana.uid);
+        let carried = |value: &str| {
+            s.set_setting(&key, value).unwrap();
+            s.conn
+                .execute("UPDATE settings SET updated_at = 1 WHERE key = ?1", [&key])
+                .unwrap();
+        };
+        let theirs = crate::sync::SettingRow {
+            key: key.clone(),
+            value: r#"{"subScale":2}"#.into(),
+            updated_at: 1,
+        };
+        carried(r#"{"subBold":true}"#);
+        assert_eq!(s.apply_settings(std::slice::from_ref(&theirs)).unwrap(), 1);
+        assert_eq!(prefs_of(&s, "Ana"), r#"{"subScale":2}"#);
+        assert!(!s.outbox().unwrap().settings.iter().any(|r| r.key == key));
+        // A choice made here, still to be sent, stays in a tie as before.
+        s.set_setting(&key, r#"{"subBold":true}"#).unwrap();
+        let at = s.outbox().unwrap().settings;
+        let at = at.iter().find(|r| r.key == key).unwrap().updated_at;
+        let tie = crate::sync::SettingRow {
+            updated_at: at,
+            ..theirs
+        };
+        assert_eq!(s.apply_settings(&[tie]).unwrap(), 0);
+    }
+
+    /// The server erases a deleted profile's preferences: one this device brings back takes
+    /// them along.
+    #[test]
+    fn a_profile_that_goes_back_to_the_account_takes_its_preferences() {
+        let s = Store::open_in_memory().unwrap();
+        let ana = s.add_profile(SEEDED_PROFILE, "Ana", "#fff", None).unwrap();
+        s.choose_language(ana.id, "de").unwrap();
+        s.mark_pushed(&s.outbox().unwrap()).unwrap();
+        let key = keys::profile_prefs(&ana.uid);
+        let waiting = || s.outbox().unwrap().settings.iter().any(|r| r.key == key);
+        assert!(!waiting());
+        s.update_profile(ana.id, "Anna", "#fff", None).unwrap();
+        let gone = crate::sync::ProfileRow {
+            updated_at: 5,
+            deleted: true,
+            ..ana_and_leo().profiles.remove(0)
+        };
+        let gone = crate::sync::ProfileRow {
+            uid: ana.uid.clone(),
+            ..gone
+        };
+        s.apply_profiles(&[gone]).unwrap();
+        assert!(waiting());
+    }
+
+    /// A profile the account has no room for keeps its preferences here with it.
+    #[test]
+    fn preferences_wait_with_their_profile() {
+        let s = Store::open_in_memory().unwrap();
+        for n in ["B", "C", "D", "E", "F", "G", "H"] {
+            let id = s.create_profile(n, "#fff", None).unwrap().id;
+            s.choose_language(id, "fr").unwrap();
+        }
+        s.conn
+            .execute(
+                "UPDATE profiles SET in_cloud = 1, dirty = 0 WHERE name <> 'H'",
+                [],
+            )
+            .unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO profiles (name, position, created_at, updated_at, in_cloud, dirty)
+                 VALUES ('I', 9, 1, 1, 1, 0)",
+                [],
+            )
+            .unwrap();
+        let h = s.uid_for_test(profile_named(&s, "H"));
+        let out = s.outbox().unwrap();
+        assert!(out.profiles.is_empty(), "no room for H");
+        assert_eq!(out.settings.len(), 6);
+        assert!(!out.settings.iter().any(|r| r.key.ends_with(&h)));
+        s.mark_pushed(&out).unwrap();
+        assert!(s.has_unsent().unwrap());
+    }
+
+    /// Signing out leaves the screen in the language it was in, not the one the device opened in
+    /// the first time.
+    #[test]
+    fn signing_out_keeps_the_language_on_the_screen() {
+        let s = Store::open_in_memory().unwrap();
+        s.set_setting(keys::LANGUAGE, "en").unwrap();
+        let ana = s.create_profile("Ana", "#fff", None).unwrap();
+        s.choose_language(ana.id, "de").unwrap();
+        s.set_setting(keys::ACTIVE_PROFILE, &ana.id.to_string())
+            .unwrap();
+        s.forget_account("Ich", &[]).unwrap();
+        assert_eq!(s.language(SEEDED_PROFILE).unwrap().as_deref(), Some("de"));
+        assert_eq!(s.setting(&keys::profile_prefs(&ana.uid)).unwrap(), None);
     }
 
     #[test]

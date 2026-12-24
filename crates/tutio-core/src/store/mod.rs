@@ -13,6 +13,7 @@ mod lists;
 mod migrations;
 mod model;
 mod pin;
+mod prefs;
 mod profiles;
 mod progress;
 mod settings;
@@ -33,6 +34,8 @@ pub use pin::{
     PIN_ITERATIONS, PIN_TRIES, PinRefusal, PinTries, hash_pin, is_pin, is_pin_hash, switch_profile,
     verify_pin,
 };
+pub use prefs::PROFILE_FIELDS;
+pub(crate) use prefs::{CARRIED_OVER, split_old_player};
 pub use taste::MAX_TASTE_MARKS;
 pub use trackers::{
     IMPORT_HEADROOM, Imported, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount,

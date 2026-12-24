@@ -63,7 +63,7 @@ pub async fn search(
     let rows = futures::future::join_all(rows).await;
     let likely = relevance::worth_asking(query, &rows);
     let asked: Vec<TitleRef> = likely.iter().map(title_ref).collect();
-    let known = tmdb.renown(store, &asked).await;
+    let known = tmdb.renown(store, profile, &asked).await;
     let (top, rows) = relevance::arrange(query, rows, &known);
     SearchResults { top, rows }
 }

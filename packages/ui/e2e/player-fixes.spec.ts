@@ -115,7 +115,7 @@ test.describe("where the film was left", () => {
 
   test("a source that only plays from the start doesn't write over it", async ({ page, context }) => {
     const core = await webVersion(context, { "whole.wav": { whole: true } });
-    core.answers.setting_get = ({ key }: { key: string }) => ({ language: "en", welcome_done: "1", player: '{"sourceMode":"manual"}' })[key] ?? null;
+    core.answers.player_prefs_get = { sourceMode: "manual" };
     core.answers.continue_watching = [left(300)];
     core.answers.progress_get = left(300);
     await page.goto("/");
@@ -179,7 +179,7 @@ test("the player's address with nothing to play isn't a page Back comes to", asy
 
 test("a film with a sound mode on has its length from the first one", async ({ page, context }) => {
   const core = await webVersion(context, { "a.wav": { cors: true } });
-  core.answers.setting_get = ({ key }: { key: string }) => ({ language: "en", welcome_done: "1", player: '{"soundMode":"night"}' })[key] ?? null;
+  core.answers.player_prefs_get = { soundMode: "night" };
   await watch(page);
   await expect(pause(page)).toBeVisible();
   await expect(page.getByRole("slider", { name: "Position" })).toHaveAttribute("aria-valuemax", "600");
@@ -188,7 +188,7 @@ test("a film with a sound mode on has its length from the first one", async ({ p
 
 test("a source that breaks while a sound mode is being put on gives way at once", async ({ page, context }) => {
   const core = await webVersion(context, { "a.wav": { cors: true, body: "not a film", type: "audio/wav" }, "b.wav": { cors: true } });
-  core.answers.setting_get = ({ key }: { key: string }) => ({ language: "en", welcome_done: "1", player: '{"soundMode":"night"}' })[key] ?? null;
+  core.answers.player_prefs_get = { soundMode: "night" };
   await watch(page);
   await expect(pause(page)).toBeVisible({ timeout: 10_000 });
   expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);

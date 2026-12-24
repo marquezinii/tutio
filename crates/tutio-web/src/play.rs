@@ -48,19 +48,22 @@ impl Web {
         self.caps.lock().unwrap().clone()
     }
 
+    /// The language of whoever is using Tutio (`Store::language`).
     fn language(&self) -> String {
-        self.store
-            .lock()
-            .unwrap()
-            .setting(keys::LANGUAGE)
-            .ok()
-            .flatten()
-            .unwrap_or_default()
+        let active = self.profile();
+        let store = self.store.lock().unwrap();
+        store.language(active).ok().flatten().unwrap_or_default()
+    }
+
+    /// What whoever is using Tutio plays with.
+    fn prefs(&self) -> PlayerPrefs {
+        let active = self.profile();
+        PlayerPrefs::read(&self.store.lock().unwrap(), active)
     }
 
     fn source_prefs(&self, id: &str, binge: Option<Binge>) -> Prefs {
-        let pp = PlayerPrefs::read(&self.store.lock().unwrap());
-        pp.source_prefs(&self.language(), id, binge, false)
+        self.prefs()
+            .source_prefs(&self.language(), id, binge, false)
     }
 
     /// The manual list: every add-on's sources for `id`, sent to the page as each add-on answers
@@ -181,7 +184,7 @@ impl Web {
         let own: Vec<Subtitle> =
             arg::<Option<Vec<Subtitle>>>(a, "streamSubtitles")?.unwrap_or_default();
         let language = self.language();
-        let prefs = PlayerPrefs::read(&self.store.lock().unwrap());
+        let prefs = self.prefs();
         let choice = SubsChoice::from_setting(
             self.store
                 .lock()

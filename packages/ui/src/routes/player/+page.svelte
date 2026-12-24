@@ -22,6 +22,7 @@
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
+  import { autoSkipper } from "#lib/player/autoSkip.ts";
   import { countdown } from "#lib/player/countdown.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
@@ -194,6 +195,8 @@
   // Preferences from Settings → Playback.
   let step = $state(10);
   let autoNext = true;
+  let autoSkip = false;
+  const skipper = autoSkipper();
   // "Up next" card at the end of an episode: counts down, then plays the next one.
   let upNext = $state<{ video: Video; secs: number } | null>(null);
   let callOffUpNext = () => {};
@@ -308,6 +311,7 @@
     chapters = [];
     segments = [];
     segmentsAsked = "";
+    skipper.reset();
     gotPicture = false;
     lastPos = null;
     playedFrom = null;
@@ -924,6 +928,14 @@
   );
   const SKIP_LABEL = { intro: "player.skipIntro", recap: "player.skipRecap", credits: "player.skipCredits" } as const;
 
+  // Openings and recaps go by themselves for whoever asked for it in Settings.
+  $effect(() => {
+    const now = time;
+    if (!autoSkip || !gotPicture || upNext || !segments.length) return;
+    const part = skipper.next(segments, now);
+    if (part) untrack(() => command("seek", part.end, "absolute"));
+  });
+
   /** To the end of the part playing. Credits that run to the end reach it, as watching would. */
   function skipSegment() {
     const s = skippable;
@@ -1273,6 +1285,7 @@
       fallback = prefs.sourceMode !== "manual";
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
+      autoSkip = prefs.autoSkip === true;
       fullscreen = await isFull().catch(() => false);
       if (exiting) return;
       if (inTauri && (prefs.startFullscreen || isAndroid) && !fullscreen) {

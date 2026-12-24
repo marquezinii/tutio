@@ -14,7 +14,8 @@ vi.mock("./api", () => ({
     setting: async (k: string) => saved[k] ?? null,
     setSetting: async (k: string, v: string) => void (saved[k] = v),
     playerPrefs: async () => player,
-    savePlayerPrefs: async (p: Record<string, unknown>) => void (player = p),
+    savePlayerPrefs: async (p: Record<string, unknown>) => void (player = { ...player, ...p }),
+    language: async () => saved.language,
     profiles: async () => ({ profiles: [], active: 1 }),
     importBackup: async () => {
       saved = { ...saved, ...inBackup };

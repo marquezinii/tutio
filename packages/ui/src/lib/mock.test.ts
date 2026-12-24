@@ -125,10 +125,54 @@ describe("a backup", () => {
     expect(await call("setting_get", { key: "language" })).toBe("pt-BR");
   });
 
+  it("carries_each_persons_preferences", async () => {
+    await use(ANA);
+    await call("player_prefs_set", { changes: { subBold: true, volume: 70 } });
+    await use(FELIPE);
+    await call("backup_export");
+    const json = mock.lastBackup();
+    vi.resetModules();
+    mock = await import("./mock");
+    await call("backup_import", { json });
+    expect(await call("player_prefs_get")).toEqual({ volume: 70 });
+    await use(ANA);
+    expect(await call("player_prefs_get")).toEqual({ volume: 70, subBold: true });
+  });
+
   it("is_a_file_tutio_wrote_and_not_a_childs_to_restore", async () => {
     await expect(call("backup_import", { json: "{}" })).rejects.toThrow("backup_wrong_format");
     await expect(call("backup_import", { json: "nonsense" })).rejects.toThrow("backup_invalid");
     await use(BIA);
     await expect(call("backup_import", { json: "{}" })).rejects.toThrow("kids_profile");
+  });
+});
+
+// R-SET-6, as crates/tutio-core/src/store/prefs.rs does it.
+describe("a person's preferences", () => {
+  it("follow_the_profile_and_the_devices_stay", async () => {
+    await call("player_prefs_set", { changes: { subLangs: "spa,eng", volume: 40 } });
+    await use(ANA);
+    expect(await call("player_prefs_get")).toEqual({ volume: 40 });
+    await use(FELIPE);
+    expect(await call("player_prefs_get")).toEqual({ volume: 40, subLangs: "spa,eng" });
+    await call("player_prefs_set", { changes: { subLangs: null } });
+    expect(await call("player_prefs_get")).toEqual({ volume: 40 });
+  });
+
+  it("the_language_is_each_ones_and_a_new_profile_starts_with_its_makers", async () => {
+    await call("setting_set", { key: "language", value: "en" });
+    await call("language_set", { language: "fr" });
+    const made = await call("profile_create", { name: "Rui", color: "#fff", avatar: null });
+    await use(ANA);
+    expect(await call("language_get")).toBe("en");
+    await use(made.id);
+    expect(await call("language_get")).toBe("fr");
+  });
+
+  it("a_kids_profile_keeps_its_language", async () => {
+    await call("setting_set", { key: "language", value: "en" });
+    await use(BIA);
+    await expect(call("language_set", { language: "fr" })).rejects.toThrow("kids_profile");
+    await expect(call("setting_set", { key: "account.prefs.e", value: "{}" })).rejects.toThrow("not_allowed");
   });
 });
