@@ -191,6 +191,29 @@ impl Store {
         })
     }
 
+    /// Gives each kids profile that chose no language `lang` as its own: the language decides
+    /// whose country rates its titles (R-PROF-10). The preferences keep their date
+    /// ([`CARRIED_OVER`] when there were none), so what the account's page chose wins.
+    pub(crate) fn pin_kids_language(&self, lang: &str) -> Result<()> {
+        for p in self.profiles()? {
+            if !self.is_kids(p.id)? || self.profile_prefs(p.id)?.contains_key(LANG) {
+                continue;
+            }
+            let key = keys::profile_prefs(&p.uid);
+            let dated: Option<i64> = self
+                .conn
+                .prepare_cached("SELECT updated_at FROM settings WHERE key = ?1")?
+                .query_row([&key], |r| r.get(0))
+                .optional()?;
+            self.save_profile_prefs(p.id, Map::from_iter([(LANG.into(), lang.into())]))?;
+            self.conn.execute(
+                "UPDATE settings SET updated_at = ?1 WHERE key = ?2",
+                params![dated.unwrap_or(CARRIED_OVER), key],
+            )?;
+        }
+        Ok(())
+    }
+
     /// The profile with `uid` goes back to an account that had deleted it, and what its person
     /// chose with it: the server erased that along with the profile.
     pub(crate) fn send_prefs_again(&self, uid: &str) -> Result<()> {

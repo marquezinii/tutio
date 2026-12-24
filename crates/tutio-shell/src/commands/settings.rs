@@ -26,7 +26,7 @@ pub fn setting_set(state: Shared<'_>, key: String, value: String) -> CmdResult<(
     {
         return Err(code.into());
     }
-    store.set_setting(&key, &value).map_err(err)
+    store.save_page_setting(&key, &value).map_err(err)
 }
 
 /// The player's preferences in force for whoever is using Tutio: this device's and their own

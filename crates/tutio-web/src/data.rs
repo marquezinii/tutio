@@ -457,7 +457,7 @@ impl Web {
         if let Some(code) = st.page_setting_refusal(active, key, value).map_err(err)? {
             return Err(code.into());
         }
-        st.set_setting(key, value).map_err(err)
+        st.save_page_setting(key, value).map_err(err)
     }
 
     /// The player's preferences in force for whoever is using Tutio (`Store::player_prefs`).
