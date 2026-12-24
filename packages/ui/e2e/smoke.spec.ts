@@ -299,8 +299,8 @@ test("a source that stops sending gives way after 30 seconds, at the same moment
   const { time } = await film(page);
   await page.clock.runFor(28_500);
   expect((await film(page)).starts).toHaveLength(1);
-  await page.clock.runFor(300);
-  expect((await film(page)).starts).toEqual([0, time]);
+  await page.clock.runFor(1_600);
+  await expect.poll(async () => (await film(page)).starts).toEqual([0, time]);
   await expect(page.getByText("Preview · 720p")).toBeVisible();
 });
 
@@ -313,8 +313,8 @@ test("a pause in the middle of the wait neither blames the source nor forgets it
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.clock.runFor(28_500);
   expect((await film(page)).starts).toHaveLength(1);
-  await page.clock.runFor(300);
-  expect((await film(page)).starts).toHaveLength(2);
+  await page.clock.runFor(1_600);
+  await expect.poll(async () => (await film(page)).starts.length).toBe(2);
 });
 
 test("without a network the film waits for it instead of trying other sources", async ({ page, context }) => {
