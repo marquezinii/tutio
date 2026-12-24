@@ -9,6 +9,19 @@
 
 ## Pending
 
+- **Preferences per profile and the new account page (2026-12-23) are in `dev` and nowhere else.**
+  Once the maintainer OKs it, in this order, because each step uses the one before:
+  1. `pnpm supabase db push`: migration `20261223000000` (the list of devices; a deleted profile's
+     preferences go with it). What is live today doesn't notice it.
+  2. The settings and emails of `supabase/config.jsonc`: `enable_confirmations` goes on and the
+     `email_change` email is new. **Not optional**: without `enable_confirmations` one code, the
+     new address's, is enough to move an account (R-SYNC-17). Before pushing, check that no account
+     has `email_confirmed_at` empty (it couldn't sign in with its password; the ones from
+     `tutio-signup` all have it).
+  3. The web app with the account page (below), then the site (help and privacy, which name the
+     devices list and what syncs).
+  4. The apps, with the next release: their Settings and "My account" already point there. Apps from
+     before it keep their own language and subtitles on the device.
 - **The server, the site and the web app have the 2026-12-23 round; the apps don't yet.** Put live
   2026-12-23 with the maintainer's OK, who wants no public release for now: `dev` stays off
   `main` until they ask. The web app with the account page is `84e74bcb` (CI's artifact of
