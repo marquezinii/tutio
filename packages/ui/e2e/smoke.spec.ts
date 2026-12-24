@@ -1321,3 +1321,63 @@ test("a failed settings read also restores the native controls", async ({ page }
   await page.locator("#quality").selectOption("best");
   await expect(page.locator("#quality")).toHaveValue("fhd");
 });
+
+test("portable lists preview duplicates, import and share without profile data", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.addInitScript(() => sessionStorage.setItem("tutio.profileChosen", "a"));
+  await page.goto("/import?seed");
+  await page.getByRole("button", { name: /IMDb CSV/ }).click();
+  const csv = "Const,Title,Title Type\r\ntt1234567,Noite,Movie";
+  await page.getByLabel("Paste a CSV list here").fill(csv + "\r\ntt1234567,Another,Movie\r\nbad,Broken,Movie");
+  await page.getByRole("button", { name: "Review titles" }).click();
+  await expect(page.getByText(/New \(1\).*Duplicates \(1\).*Invalid or unsupported \(1\)/)).toBeVisible();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByText(/Titles added to the library/)).toBeVisible();
+  await page.locator("main").getByRole("link", { name: "Library", exact: true }).click();
+  await expect(page.getByRole("link", { name: /Noite/ })).toBeVisible();
+  await page.getByRole("button", { name: "Share list" }).click();
+  await expect(page.getByRole("textbox", { name: "Share list" })).toHaveValue('Const,Title,Title Type\ntt1234567,"Noite",Movie');
+});
+
+test("history finds a title without catalogs and confirms before forgetting", async ({ page }) => {
+  await openHome(page, { fail: "search" });
+  await page.getByRole("link", { name: "Search" }).first().click();
+  await page.getByRole("textbox", { name: "Search" }).fill("show 2");
+  await expect(page.getByRole("heading", { name: "Library and watch history" })).toBeVisible();
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await page.getByRole("button", { name: "Watch history" }).click();
+  const box = page.getByRole("textbox", { name: "Search history" });
+  await box.fill("show 2");
+  await expect(page.locator(".activity")).toHaveCount(1);
+  await page.getByRole("button", { name: "Remove Show 2 from history" }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Remove Show 2 from history" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.locator(".activity")).toHaveCount(0);
+  await box.clear();
+  await expect(page.locator(".activity")).toHaveCount(2);
+});
+
+test("a shared device can ask for the viewer again now", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByLabel(/Ask who.s watching after inactivity/).selectOption("5");
+  await page.getByRole("button", { name: "Choose profile now" }).click();
+  await expect(page.getByRole("dialog", { name: "Who's watching?" })).toBeVisible();
+  await page.getByRole("button", { name: /Ana/ }).first().click();
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await page.getByRole("button", { name: "Watch history" }).click();
+  await expect(page.getByText(/Titles you play or mark/)).toBeVisible();
+});
+
+test("search applies year and genre on a phone and resets with the query", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  await openHome(page);
+  await search(page, "film 2");
+  await page.getByLabel("Genre", { exact: true }).selectOption("Drama");
+  await page.getByLabel("Year", { exact: true }).selectOption("2024");
+  await expect(topResult(page)).toBeVisible();
+  await page.getByRole("textbox", { name: "Search" }).clear();
+  await search(page, "show 3");
+  await expect(page.getByLabel("Year", { exact: true })).toHaveValue("");
+});

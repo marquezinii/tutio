@@ -105,6 +105,9 @@ pub const COMMANDS: &[&str] = &[
     "profile_switch",
     "kids_status",
     "continue_watching",
+    "watch_history",
+    "forget_title",
+    "import_watchlist",
     "progress_get",
     "progress_save",
     "progress_remove",
@@ -366,6 +369,27 @@ impl Web {
             "kids_status" => ok(self.tmdb.kids_status(&self.store, self.profile())),
             // Library, history and lists.
             "continue_watching" => ok(self.continue_watching().await?),
+            "watch_history" => ok(self.watch_history().await?),
+            "forget_title" => ok(self
+                .store
+                .lock()
+                .unwrap()
+                .forget_title(
+                    self.profile(),
+                    &arg::<String>(a, "uid")?,
+                    &arg::<String>(a, "metaId")?,
+                )
+                .map_err(err)?),
+            "import_watchlist" => ok(self
+                .store
+                .lock()
+                .unwrap()
+                .import_watchlist(
+                    self.profile(),
+                    &arg::<String>(a, "uid")?,
+                    &arg::<Vec<_>>(a, "items")?,
+                )
+                .map_err(err)?),
             "progress_get" => ok(self.progress_get(&arg::<String>(a, "videoId")?)?),
             "progress_save" => {
                 let profile: Option<String> = arg(a, "profile")?;

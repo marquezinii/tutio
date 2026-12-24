@@ -32,6 +32,7 @@ export type InsetsOut = { top: number; bottom: number; left: number; right: numb
 export type KidsBlockOut = "no_tmdb" | "off" | "resting";
 export type KidsStatusOut = { kids: boolean; blocked: KidsBlockOut | null };
 export type KnowsOut = "cold" | "thin" | "enough";
+export type LibraryItemIn = { metaId: string; metaType: string; name: string; poster?: string | null; addedAt: number };
 export type LibraryItemOut = { metaId: string; metaType: string; name: string; poster: string | null; addedAt: number };
 export type LiveStatsOut = { peers: number; speed: string };
 export type LocalizedOut = { name: string | null; description: string | null; poster: string | null; logo: string | null };
@@ -108,9 +109,11 @@ export type RustCommands = {
   discord_presence: { args: { now?: NowPlayingIn | null }; ret: void };
   discover_catalogs: { args: void; ret: DiscoverCatalogOut[] };
   for_you: { args: { refresh: boolean }; ret: ForYouOut };
+  forget_title: { args: { uid: string; metaId: string }; ret: void };
   import_nuvio: { args: { separate: boolean }; ret: ImportReportOut };
   import_origins: { args: void; ret: ImportOriginsOut };
   import_stremio: { args: { email?: string | null; password?: string | null; authKey?: string | null }; ret: ImportReportOut };
+  import_watchlist: { args: { uid: string; items: LibraryItemIn[] }; ret: number };
   kids_status: { args: void; ret: KidsStatusOut };
   library_add: { args: { metaId: string; metaType: string; name: string; poster?: string | null }; ret: void };
   library_list: { args: void; ret: LibraryItemOut[] };
@@ -179,6 +182,7 @@ export type RustCommands = {
   update_hold: { args: { ms: number }; ret: void };
   update_notice: { args: { texts: NoticeTextsIn }; ret: NoticeOut };
   update_status: { args: void; ret: UpdateStatusOut };
+  watch_history: { args: void; ret: LibraryItemOut[] };
   watched_for: { args: { metaId: string }; ret: string[] };
   watched_set: { args: { items: SeenMarkIn[]; seen: boolean }; ret: void };
 };

@@ -11,6 +11,7 @@ const ids = (view: Partial<Parameters<typeof shownTitles>[1]>) =>
   shownTitles(items, { kind: "all", query: "", sort: "recent", nameOf, locale: "pt-BR", ...view }).map((i) => i.metaId);
 
 it("finds_a_title_by_the_name_shown_and_by_the_add_ons", () => {
+  expect(ids({ query: "chefao" })).toEqual(["tt1"]);
   expect(ids({ query: "poderoso" })).toEqual(["tt1"]);
   expect(ids({ query: "godfather" })).toEqual(["tt1"]);
   expect(ids({ query: " TUBA " })).toEqual(["tt2"]);

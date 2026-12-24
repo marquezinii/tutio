@@ -1,6 +1,7 @@
 // The "For you" page's state (R-DESC-5, R-DESC-7 to R-DESC-10): what it shows while the backend looks for
 // titles, what a "not interested" does at once, and the words of each reason. The rules
 // (taste, ranking, what is true) are the core's (`taste`, `for_you.rs`).
+import { anyTitle, matches } from "./refine";
 import { perCache } from "./cache";
 import { genreLabel } from "./genres";
 import { locale, t, tn, type Locale } from "./i18n/index.svelte";
@@ -98,8 +99,12 @@ export class ForYouVisit {
 
   /** The best match on show: the first one still wanted. With all of them refused, the rows
    * give the next, by their own reason: never a page without its opening while titles are left. */
-  readonly best = $derived.by((): Match | null => {
-    const wanted = (m: MetaPreview) => !this.#gone.has(m.id);
+  filters = $state.raw(anyTitle);
+  readonly best = $derived(this.select(false));
+  readonly highlight = $derived(this.select(true));
+
+  private select(filtered: boolean): Match | null {
+    const wanted = (m: MetaPreview) => !this.#gone.has(m.id) && (!filtered || matches(m, this.filters));
     const best = this.page?.best.find((b) => wanted(b.meta));
     if (best) return best;
     for (const { items, reason, shares } of this.page?.rows ?? []) {
@@ -107,13 +112,13 @@ export class ForYouVisit {
       if (left.length) return { meta: left.find((m) => m.background) ?? left[0], reason, shares };
     }
     return null;
-  });
+  }
 
   /** The rows without what was refused and without the best match, each title once. */
   readonly rows = $derived.by((): SuggestionRow[] => {
-    const best = this.best?.meta.id;
+    const best = this.highlight?.meta.id;
     return (this.page?.rows ?? [])
-      .map((r) => ({ ...r, items: r.items.filter((m) => m.id !== best && !this.#gone.has(m.id)) }))
+      .map((r) => ({ ...r, items: r.items.filter((m) => m.id !== best && !this.#gone.has(m.id) && matches(m, this.filters)) }))
       .filter((r) => r.items.length > 0);
   });
 

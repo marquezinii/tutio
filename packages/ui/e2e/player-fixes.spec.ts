@@ -309,3 +309,27 @@ test("a title found by another id is the one in the library, with its marks and 
   await expect(page.getByRole("button", { name: "In library" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Seen", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("watch together validates the video, pauses for a countdown and catches up late", async ({ page, context }) => {
+  await webVersion(context, { film: { secs: 300 } });
+  await watch(page);
+  const button = page.getByRole("button", { name: "Watch together" });
+  await button.click();
+  const panel = page.getByRole("dialog", { name: "Watch together" });
+  await panel.getByRole("button", { name: "Start here in 1 minute" }).click();
+  const code = panel.getByLabel("Session code");
+  await expect(code).toHaveValue(/^TUTIO1\/tt4000\/\d+\/\d+$/);
+  await expect(panel.getByText(/Starting in/)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")!.paused)).toBe(true);
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  await button.click();
+  const start = Math.floor(Date.now() / 1000) - 42;
+  await code.fill("TUTIO1/tt4001/0/" + start);
+  await panel.getByRole("button", { name: "Join or resync" }).click();
+  await expect(panel.getByText(/Check the code/)).toBeVisible();
+  await code.fill("TUTIO1/tt4000/0/" + start);
+  await panel.getByRole("button", { name: "Join or resync" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect.poll(() => position(page)).toBeGreaterThan(41);
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")!.paused)).toBe(false);
+});

@@ -124,7 +124,7 @@ export function mockCommand(args: string[]) {
 export function mockSet(name: string, value: string) {
   switch (name) {
     case "pause":
-      state.paused = value === "true";
+      state.paused = value === "true" || value === "yes";
       prop("pause", state.paused);
       break;
     case "mute":

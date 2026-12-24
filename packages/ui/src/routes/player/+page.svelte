@@ -9,7 +9,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { errorText, errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
-  import { activeProfile, viewer } from "#lib/session.svelte.ts";
+  import TogetherPanel from "#lib/components/TogetherPanel.svelte";
+  import { shareable } from "#lib/player/together.ts";
+  import { activeProfile, isKids, viewer } from "#lib/session.svelte.ts";
   import { trackLabel } from "#lib/langs.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -95,7 +97,8 @@
   // "episodes": the series' seasons and episodes, to go back one or skip ahead.
   // "cast": who is in it, from the button at the top.
   // "tracks": audio and subtitles side by side, in one panel.
-  type Menu = "tracks" | "speed" | "episodes" | "cast";
+  let invite = $state("");
+  type Menu = "together" | "tracks" | "speed" | "episodes" | "cast";
   let menu = $state<Menu | null>(null);
   // The button that opened the menu: Esc gives it focus back.
   let menuOpener: HTMLElement | null = null;
@@ -219,7 +222,7 @@
   let fallback = $state(true);
   let resumeAt: number | undefined;
   let attemptStart = 0;
-  let gotPicture = false;
+  let gotPicture = $state(false);
   // The picture came (this many ms after the attempt started) but the add-on isn't credited
   // yet: the link could still be a "downloading…" clip (see `settleCredit`).
   let creditDue: number | null = null;
@@ -1147,6 +1150,7 @@
 
   function onKey(e: KeyboardEvent) {
     poke();
+    if (menu === "together" && e.key !== "Escape") return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     // A focused slider would also move by itself; the player shortcut is the one that counts.
     if (e.target instanceof HTMLInputElement && e.key.startsWith("Arrow")) e.preventDefault();
@@ -1392,6 +1396,17 @@
               {#if episodeCode}<span class="code">{episodeCode}</span>{/if}
               {#if episodeTitle}<span class="ep-title">{episodeTitle}</span>{/if}
             </p>
+          {/if}
+        </div>
+      {/if}
+      {#if controls && gotPicture && request && !isKids() && duration > 0 && shareable(request.videoId)}
+        <div class="menu-wrap together">
+          <button class="ctl tip-end tip-below" onclick={(e) => toggleMenu("together", e)}
+            aria-label={t("together.title")} data-tip={t("together.title")} aria-haspopup="dialog" aria-expanded={menu === "together"}>
+            <Icon name="together" />
+          </button>
+          {#if menu === "together"}
+            <TogetherPanel video={request.videoId} {time} {duration} bind:code={invite} normal={() => (speed = 1)} onclose={closeMenu} />
           {/if}
         </div>
       {/if}
@@ -2107,6 +2122,8 @@
   .menu-wrap {
     position: relative;
   }
+  .together + .menu-wrap.cast { margin-left: 0; }
+  .menu-wrap.together,
   .menu-wrap.cast {
     flex: 0 0 auto;
     margin-left: auto;

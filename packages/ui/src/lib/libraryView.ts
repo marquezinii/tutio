@@ -14,8 +14,9 @@ interface View {
 }
 
 export function shownTitles(items: LibraryItem[], { kind, query, sort, nameOf, locale }: View): LibraryItem[] {
-  const q = query.trim().toLocaleLowerCase();
-  const called = (name: string) => name.toLocaleLowerCase().includes(q);
+  const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase(locale);
+  const q = fold(query.trim());
+  const called = (name: string) => fold(name).includes(q);
   const list = items.filter((i) => (kind === "all" || i.metaType === kind) && (!q || called(nameOf(i)) || called(i.name)));
   if (sort === "name") {
     const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });

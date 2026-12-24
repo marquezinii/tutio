@@ -18,6 +18,7 @@ import type {
   AddonResult,
   CatalogRef,
   EpisodeRef,
+  LibraryItem,
   LocalizeItem,
   MetaPreview,
   Progress,
@@ -252,6 +253,9 @@ export const api = {
     }),
   tasteUnmark: (metaId: string) => invoke("taste_unmark", { metaId }),
 
+  watchHistory: () => invoke("watch_history"),
+  forgetTitle: (uid: string, metaId: string) => invoke("forget_title", { uid, metaId }).then(cacheClear),
+  importWatchlist: (uid: string, items: LibraryItem[]) => invoke("import_watchlist", { uid, items }).finally(cacheClear),
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),
   /** `profile`: the uid of whoever is watching, for a save that may come after a switch. */

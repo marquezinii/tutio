@@ -17,7 +17,9 @@
   import { net } from "#lib/net.svelte.ts";
   import { CONTACT } from "#lib/feedback.ts";
   import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "#lib/i18n/index.svelte.ts";
-  import { gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
+  import { idle, watchIdle } from "#lib/idle.svelte.ts";
+  import { answerPin } from "#lib/pin.svelte.ts";
+  import { activeProfile, askWhoIsWatching, gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
   import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
   import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { noticeDue, syncNotice, watchUpdates } from "#lib/updater.svelte.ts";
@@ -227,6 +229,18 @@
     void syncNotice();
   });
   const showGate = $derived(ready && gateNeeded());
+
+  // Reading the profile list again on sync must not restart the inactivity timer.
+  const canAsk = $derived(session.profiles.length > 1 || !!activeProfile()?.locked);
+  $effect(() => {
+    if (!idle.minutes || !ready || showGate || isPlayer || onboarding.open) return;
+    if (!canAsk) return;
+    void viewer();
+    return watchIdle(idle.minutes, () => {
+      answerPin(null);
+      askWhoIsWatching();
+    });
+  });
 
   // A page gone back to opens as it was, scroll included (`lastView`): while it is still being
   // laid out, the browser's own keeping of the place (scroll anchoring) moves it a screen away.

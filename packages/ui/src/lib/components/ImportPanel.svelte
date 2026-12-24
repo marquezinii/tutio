@@ -1,18 +1,19 @@
 <script lang="ts">
+  import WatchlistImport from "./WatchlistImport.svelte";
   import { api } from "#lib/api.ts";
   import { errorTextOr, t, tn } from "#lib/i18n/index.svelte.ts";
   import Icon from "./Icon.svelte";
-  import { loadProfiles } from "#lib/session.svelte.ts";
+  import { isKids, loadProfiles } from "#lib/session.svelte.ts";
   import type { ImportPreview, ImportReport } from "#lib/types.ts";
 
   /**
-   * Bringing data over from Nuvio or Stremio (J-4): the Import page, and step 1 of the
+   * Bringing data over from Nuvio, Stremio or IMDb CSV (J-4): the Import page, and step 1 of the
    * first-launch guide. `oncontinue`: what the button after a finished import does (the page
    * leaves it out: the button goes home).
    */
   let { oncontinue }: { oncontinue?: () => void } = $props();
 
-  let source = $state<"nuvio" | "stremio">("nuvio");
+  let source = $state<"nuvio" | "stremio" | "csv">("nuvio");
   let nuvio = $state<ImportPreview[] | null | undefined>(undefined);
   let separate = $state(true);
   let email = $state("");
@@ -28,7 +29,7 @@
       .importOrigins()
       .then((s) => {
         nuvio = s.nuvio;
-        if (!s.nuvio) source = "stremio";
+        if (!s.nuvio && source === "nuvio") source = "stremio";
       })
       .catch(() => (nuvio = null));
   });
@@ -80,8 +81,17 @@
       <span class="src-name">Stremio</span>
       <span class="src-note">{t("import.stremioNote")}</span>
     </button>
+    {#if !isKids()}
+      <button disabled={busy} aria-pressed={source === "csv"} class={{ active: source === "csv" }} onclick={() => (source = "csv")}>
+        <span class="src-name">IMDb CSV</span>
+        <span class="src-note">{t("csv.title")}</span>
+      </button>
+    {/if}
   </div>
 
+  {#if source === "csv" && !isKids()}
+    <section class="panel"><WatchlistImport {oncontinue} /></section>
+  {:else}
   <section class="panel">
     {#if source === "nuvio"}
       {#if nuvio}
@@ -168,12 +178,13 @@
       {/if}
     </section>
   {/if}
+  {/if}
 </div>
 
 <style>
   .origins {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
     gap: 12px;
     margin-bottom: 14px;
   }

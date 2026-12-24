@@ -42,6 +42,22 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
+it("filters both the featured title and the rows without changing taste or ranking", async () => {
+  const p = page(["a", "b", "c", "d"]);
+  for (const item of p.rows[0].items.slice(1)) Object.assign(item, { genres: ["Drama"], imdbRating: "8.3", releaseInfo: "2018–2022" });
+  const b = backend(async () => p);
+  const visit = new ForYouVisit(b, 1, false);
+  await visit.open();
+  visit.filters = { genre: "Drama", rating: 8, year: "2018" };
+  expect(visit.highlight?.meta.id).toBe("c");
+  expect(ids(visit)).toEqual(["d"]);
+  visit.filters = { ...visit.filters, rating: 9 };
+  expect(visit.highlight).toBeNull();
+  expect(ids(visit)).toEqual([]);
+  expect(visit.view(false)).toBe("page");
+  expect(b.mark).not.toHaveBeenCalled();
+});
+
 describe("opening the For you page", () => {
   it("what_is_kept_shows_without_asking_anybody", async () => {
     const b = backend(async () => page(["a", "b", "c"]));

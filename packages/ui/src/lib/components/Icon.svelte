@@ -2,6 +2,7 @@
   // Minimal inline icon set (24px grid, stroke-based) — no icon font, no extra requests.
   const paths: Record<string, string> = {
     home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
+    together: "M3 4h18v12H3zM8 20h8M12 16v4M10 8l4 2-4 2z",
     person: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20.5c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5",
     // The people in a title.
     people:

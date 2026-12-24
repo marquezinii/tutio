@@ -99,7 +99,7 @@ export async function webVersion(context: BrowserContext, films: Record<string, 
       web_sound: { voiceDb: 0, restDb: 0, rest: null, surround: null },
     },
   };
-  for (const list of ["addons_list", "discover_catalogs", "continue_watching", "library_list", "lists_list", "lists_with", "watched_for", "trackers_status", "localize", "skip_segments", "web_subtitles", "taste_marks", "taste_starters"])
+  for (const list of ["addons_list", "discover_catalogs", "continue_watching", "watch_history", "library_list", "lists_list", "lists_with", "watched_for", "trackers_status", "localize", "skip_segments", "web_subtitles", "taste_marks", "taste_starters"])
     core.answers[list] = [];
 
   await context.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort());

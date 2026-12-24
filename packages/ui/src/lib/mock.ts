@@ -58,15 +58,16 @@ const loadAddons = () =>
 type Own = {
   library: Map<string, LibraryItem>;
   lists: { uid: string; name: string; position: number; items: Map<string, LibraryItem> }[];
+  marks: Map<string, LibraryItem>;
   watched: Set<string>;
   progress: Map<string, Progress>;
 };
-const nothing = (): Own => ({ library: new Map(), lists: [], watched: new Set(), progress: new Map() });
-let { library, lists, watched, progress } = nothing();
+const nothing = (): Own => ({ library: new Map(), lists: [], marks: new Map(), watched: new Set(), progress: new Map() });
+let { library, lists, marks, watched, progress } = nothing();
 const put = new Map<number, Own>();
 /** What profile `id` has, in use or not. */
 function ownOf(id: number): Own {
-  if (id === active) return { library, lists, watched, progress };
+  if (id === active) return { library, lists, marks, watched, progress };
   if (!put.has(id)) put.set(id, nothing());
   return put.get(id)!;
 }
@@ -74,7 +75,7 @@ function use(id: number) {
   const next = ownOf(id);
   put.set(active, ownOf(active));
   active = id;
-  ({ library, lists, watched, progress } = next);
+  ({ library, lists, marks, watched, progress } = next);
 }
 const settings = new Map<string, string>();
 // `?fresh` in the first address: a real first launch, with only the profile the database seeds
@@ -473,6 +474,32 @@ const handlers: Handlers = {
     }
     use(id);
   },
+  watch_history: () => {
+    const rows = new Map<string, LibraryItem>();
+    for (const mark of marks.values()) rows.set(mark.metaId, mark);
+    for (const p of progress.values()) {
+      if (p.positionSecs > 0 && (rows.get(p.metaId)?.addedAt ?? -1) <= p.updatedAt) {
+        rows.set(p.metaId, { metaId: p.metaId, metaType: p.metaType, name: p.name, poster: p.poster, addedAt: p.updatedAt });
+      }
+    }
+    return [...rows.values()].sort((a, b) => b.addedAt - a.addedAt);
+  },
+  forget_title: ({ uid, metaId }) => {
+    if (uid !== find(active)?.uid) throw new Error("viewer_changed");
+    for (const [k, v] of progress) if (v.metaId === metaId) progress.delete(k);
+    for (const [k, v] of marks) if (v.metaId === metaId) {
+      watched.delete(k);
+      marks.delete(k);
+    }
+  },
+  import_watchlist: ({ uid, items }) => {
+    if (isKids() || uid !== find(active)?.uid) throw new Error("viewer_changed");
+    const before = library.size;
+    for (const item of items) if (!library.has(item.metaId)) {
+      library.set(item.metaId, { ...item, addedAt: Math.floor(Date.now() / 1000) });
+    }
+    return library.size - before;
+  },
   continue_watching: () => [...progress.values()],
   progress_get: ({ videoId }) => progress.get(videoId) ?? null,
   progress_save: ({ progress: p, profile }) => {
@@ -521,6 +548,8 @@ const handlers: Handlers = {
   watched_for: ({ metaId }) => [...watched].filter((w) => w === metaId || w.startsWith(`${metaId}:`)),
   watched_set: ({ items, seen }) => {
     for (const it of items) {
+      if (seen) marks.set(it.itemId, { metaId: it.metaId, metaType: it.metaType, name: it.name, addedAt: Math.floor(Date.now() / 1000) });
+      else marks.delete(it.itemId);
       if (seen) watched.add(it.itemId);
       else watched.delete(it.itemId);
     }
@@ -586,7 +615,7 @@ const handlers: Handlers = {
       trackers.clear();
       profiles = [{ id: 1, uid: "own", name: defaultName?.trim() || "Me", color: "#8CA0C8", avatar: null, position: 0 }];
       active = 1;
-      ({ library, lists, watched, progress } = nothing());
+      ({ library, lists, marks, watched, progress } = nothing());
       tell("addons-changed");
     }
     tell("sync-changed");

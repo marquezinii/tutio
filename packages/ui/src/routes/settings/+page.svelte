@@ -14,7 +14,8 @@
   import ConnectedServices from "#lib/components/ConnectedServices.svelte";
   import { LOCALES, errorTextOr, locale, setLocale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
-  import { MAX_PROFILES, isKids, session, switchProfile } from "#lib/session.svelte.ts";
+  import { idle, idleOptions, setIdle } from "#lib/idle.svelte.ts";
+  import { activeProfile, askWhoIsWatching, MAX_PROFILES, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { openOnboarding } from "#lib/onboarding.svelte.ts";
   import { restoreBackup } from "#lib/restore.ts";
   import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
@@ -454,6 +455,8 @@
           <Avatar name={p.name} color={p.color} avatar={p.avatar} size={46} />
           <div class="p-name">
             <b>{p.name}</b>
+            {#if p.kids}<span>{t("kids.badge")}</span>{/if}
+            {#if p.locked}<span><Icon name="lock" size={12} /> {t("pin.locked")}</span>{/if}
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           <div class="p-actions">
@@ -482,6 +485,20 @@
       <button class="btn" onclick={() => edit(null)}><Icon name="plus" size={18} />{t("settings.addProfile")}</button>
     {:else}
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
+    {/if}
+
+    {#if !kids && (session.profiles.length > 1 || activeProfile()?.locked)}
+      <div class="family">
+        <h3>{t("family.idle")}</h3>
+        <p class="small muted">{t("family.hint")}</p>
+        <select class="field" aria-label={t("family.idle")} value={idle.minutes}
+          onchange={(e) => { if (!setIdle(Number(e.currentTarget.value))) flash(t("family.temporary")); }}>
+          {#each idleOptions as n (n)}
+            <option value={n}>{n ? n + " min" : t("family.never")}</option>
+          {/each}
+        </select>
+        <button class="btn small" onclick={() => askWhoIsWatching()}>{t("family.now")}</button>
+      </div>
     {/if}
 
     {#if access && !kids && (access.isMain || session.profiles.length > 1)}

@@ -32,6 +32,41 @@ pub async fn continue_watching(state: Shared<'_>) -> CmdResult<Vec<Progress>> {
 }
 
 #[tauri::command]
+pub async fn watch_history(state: Shared<'_>) -> CmdResult<Vec<LibraryItem>> {
+    let p = state.profile();
+    let list = state.store.lock().unwrap().watch_history(p).map_err(err)?;
+    Ok(state
+        .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+        .await)
+}
+
+#[tauri::command]
+pub fn forget_title(state: Shared<'_>, uid: String, meta_id: String) -> CmdResult<()> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .forget_title(p, &uid, &meta_id)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn import_watchlist(
+    state: Shared<'_>,
+    uid: String,
+    items: Vec<LibraryItem>,
+) -> CmdResult<usize> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .import_watchlist(p, &uid, &items)
+        .map_err(err)
+}
+
+#[tauri::command]
 pub fn progress_get(state: Shared<'_>, video_id: String) -> CmdResult<Option<Progress>> {
     let p = state.profile();
     state

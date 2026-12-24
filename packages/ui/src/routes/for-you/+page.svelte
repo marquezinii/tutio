@@ -3,6 +3,7 @@
   import { goto } from "$app/navigation";
   import { page as location } from "$app/state";
   import { api, listen } from "#lib/api.ts";
+  import TitleFilters from "#lib/components/TitleFilters.svelte";
   import BestMatch from "#lib/components/BestMatch.svelte";
   import DiscoverHead from "#lib/components/DiscoverHead.svelte";
   import { peopleOn } from "#lib/cast.ts";
@@ -180,8 +181,14 @@
       <a class="btn glass adjust" href="/for-you?taste"><Icon name="tune" size={18} /><span>{t("forYou.adjust")}</span></a>
     </DiscoverHead>
   </div>
-  <BestMatch match={visit.best} {nameOf} onrefuse={refuse} onerror={(text) => say(text)} />
-  <div class="rows">
+  {#if visit.highlight}
+    <BestMatch match={visit.highlight} {nameOf} onrefuse={refuse} onerror={(text) => say(text)} />
+  {/if}
+  <div class={["rows", { "without-best": !visit.highlight }]}>
+    <div class="filters">
+      <TitleFilters items={[...(shown?.best.map((b) => b.meta) ?? []), ...(shown?.rows.flatMap((r) => r.items) ?? [])]} bind:filters={visit.filters} />
+      {#if !visit.highlight}<p class="muted" role="status">{t("filter.empty")}</p>{/if}
+    </div>
     {#if shown?.offline}
       <p class="note" role="status">{t("forYou.offline")}</p>
     {/if}
@@ -269,6 +276,8 @@
     margin-top: -34px;
     padding-bottom: 48px;
   }
+  .filters { padding: 0 var(--gutter); }
+  .without-best { margin-top: 0; padding-top: calc(var(--topbar-h) + 136px); }
   .note {
     display: flex;
     flex-wrap: wrap;
