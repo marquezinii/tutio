@@ -8,6 +8,7 @@
   import type { Match, MetaPreview } from "#lib/types.ts";
   import { artCandidates } from "#lib/ui.svelte.ts";
   import Icon from "./Icon.svelte";
+  import TitleLogo from "./TitleLogo.svelte";
 
   /**
    * How "For you" opens: one title, and the reason it is there, drawn from what the profile
@@ -99,7 +100,7 @@
     {#if hold}
       <div class="logo-ph" aria-hidden="true"></div>
     {:else if logo && logoFailed !== id}
-      <h2><img class="logo" src={logo} alt={name} onerror={() => (logoFailed = id)} /></h2>
+      <h2 class="logo"><TitleLogo src={logo} alt={name} onerror={() => (logoFailed = id)} /></h2>
     {:else}
       <h2 class="name">{name}</h2>
     {/if}
@@ -199,11 +200,10 @@
     height: 110px;
   }
   .logo {
-    max-width: min(420px, 100%);
-    max-height: 140px;
-    object-fit: contain;
-    object-position: left bottom;
-    filter: drop-shadow(0 4px 24px rgba(0, 0, 0, 0.45));
+    --logo-w: 420px;
+    --logo-h: 140px;
+    display: flex;
+    align-items: flex-end;
   }
   .name {
     font-size: clamp(38px, 4.4vw, 64px);
@@ -277,8 +277,8 @@
     font-size: 18px;
   }
   :global(html.mobile) .logo {
-    max-width: 72vw;
-    max-height: 96px;
+    --logo-w: 72vw;
+    --logo-h: 96px;
   }
   :global(html.mobile) .logo-ph {
     height: 80px;

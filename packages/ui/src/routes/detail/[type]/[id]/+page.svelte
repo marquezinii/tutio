@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { errorTextOr, formatDate, locale, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, formatDate, locale, t, tn } from "#lib/i18n/index.svelte.ts";
   import type { MessageKey } from "#lib/i18n/en.ts";
   import { genreLabel } from "#lib/genres.ts";
   import { outcome } from "#lib/outcome.ts";
@@ -17,6 +17,7 @@
     seasonSummaries,
     seriesEpisodes,
     sortEpisodes,
+    upcoming,
   } from "#lib/episodes.ts";
   import { calm, ui } from "#lib/ui.svelte.ts";
   import { goto } from "$app/navigation";
@@ -30,8 +31,18 @@
   import CatalogRow from "#lib/components/CatalogRow.svelte";
   import Face from "#lib/components/Face.svelte";
   import Icon from "#lib/components/Icon.svelte";
+  import TitleLogo from "#lib/components/TitleLogo.svelte";
   import TrailerPlayer from "#lib/components/TrailerPlayer.svelte";
-  import { formatTime, isTorrentStream, playAuto, queuePlayback, resume, sourceMode, typeLabelOne } from "#lib/playback.svelte.ts";
+  import {
+    formatTime,
+    isTorrentStream,
+    playAuto,
+    queuePlayback,
+    resume,
+    runtimeText,
+    sourceMode,
+    typeLabelOne,
+  } from "#lib/playback.svelte.ts";
   import { isKids } from "#lib/session.svelte.ts";
   import { tick, untrack } from "svelte";
   import type { CastMember, DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
@@ -63,6 +74,16 @@
   let bgLoaded = $state(false);
   let logoFailed = $state(false);
   let sourcesEl = $state<HTMLElement | null>(null);
+  let pickEl = $state<HTMLElement | null>(null);
+  // A long synopsis is cut, with "Read more": it must not push the buttons off the screen.
+  let descEl = $state<HTMLElement | null>(null);
+  let descWidth = $state(0);
+  let descOpen = $state(false);
+  let descCut = $state(false);
+  $effect(() => {
+    void [shownDesc, descWidth];
+    if (descEl && !descOpen) descCut = descEl.scrollHeight > descEl.clientHeight + 2;
+  });
   let seen = $state<Set<string>>(new Set());
   // Items marked or unmarked on this title since its seen marks were asked for: the answer
   // can't overwrite them (lib/marks.ts `landSeen`).
@@ -74,8 +95,36 @@
   const auto = $derived(sourceMode() === "auto");
   const showList = $derived(!auto || manualOpen);
 
+  const seasons = $derived(meta ? seasonSummaries(meta.videos, seen) : []);
+  // In episode order: add-ons that list the newest first would make "Watch" start at the end.
+  const episodes = $derived(meta ? seasonEpisodes(meta.videos, season) : []);
+  // Some add-ons (anime) number no seasons: their videos are episodes, not extras or "S0".
+  const seasonless = $derived(!!meta && !hasSeasons(meta.videos));
+  const isSeries = $derived(!!meta && meta.videos.length > 0 && type !== "movie");
+  const streamCount = $derived(groups.reduce((n, g) => n + g.streams.length, 0));
+  const sourcesFailed = $derived(
+    outcome(groups.map((g) => (g.error ? { status: "err" as const } : { status: "ok" as const, data: g.streams }))) === "failed",
+  );
+  /** "1994"; a series that ended says both ends, "2008–2013". */
+  const years = $derived.by(() => {
+    const [from, to] = (meta?.releaseInfo ?? "").split(/[–-]/).map((y) => y.trim());
+    return isSeries && to && to !== from ? `${from}–${to}` : from;
+  });
+  /** Numbered seasons: extras aren't one. */
+  const seasonCount = $derived(isSeries ? seasons.filter((s) => s.season > 0).length : 0);
+  const genres = $derived((meta?.genres ?? []).slice(0, 3).map((g) => genreLabel(g, locale())));
+  /** Episodes in watching order: seasons 1, 2…, extras (season 0) last. */
+  const ordered = $derived(meta ? sortEpisodes(meta.videos) : []);
+  /** Episode "Watch" starts in automatic mode: the selected one, else where to resume. */
+  const nextEpisode = $derived.by(() => {
+    if (!meta || !isSeries) return null;
+    return selected ?? resumeEpisode(meta.videos, seen) ?? null;
+  });
+  // What "Watch" would play: the movie, or the episode selected or (automatic mode) next to see.
+  // By its id: marking another episode as seen must not ask, and blink the button, again.
+  const startId = $derived(selected?.id ?? (meta && !isSeries ? meta.id : auto ? nextEpisode?.id : null) ?? null);
   $effect(() => {
-    const videoId = selected?.id ?? (meta && !isSeries ? meta.id : null);
+    const videoId = startId;
     resumable = null;
     if (!videoId) return;
     let stale = false;
@@ -87,25 +136,6 @@
     return () => {
       stale = true;
     };
-  });
-
-  const seasons = $derived(meta ? seasonSummaries(meta.videos, seen) : []);
-  // In episode order: add-ons that list the newest first would make "Watch" start at the end.
-  const episodes = $derived(meta ? seasonEpisodes(meta.videos, season) : []);
-  // Some add-ons (anime) number no seasons: their videos are episodes, not extras or "S0".
-  const seasonless = $derived(!!meta && !hasSeasons(meta.videos));
-  const isSeries = $derived(!!meta && meta.videos.length > 0 && type !== "movie");
-  const streamCount = $derived(groups.reduce((n, g) => n + g.streams.length, 0));
-  const sourcesFailed = $derived(
-    outcome(groups.map((g) => (g.error ? { status: "err" as const } : { status: "ok" as const, data: g.streams }))) === "failed",
-  );
-  const year = $derived(meta?.releaseInfo?.split(/[–-]/)[0]);
-  /** Episodes in watching order: seasons 1, 2…, extras (season 0) last. */
-  const ordered = $derived(meta ? sortEpisodes(meta.videos) : []);
-  /** Episode "Watch" starts in automatic mode: the selected one, else where to resume. */
-  const nextEpisode = $derived.by(() => {
-    if (!meta || !isSeries) return null;
-    return selected ?? resumeEpisode(meta.videos, seen) ?? null;
   });
   // The season was picked by hand: loading what was watched must not move it.
   let seasonPicked = false;
@@ -161,6 +191,7 @@
     selected = null;
     bgLoaded = false;
     logoFailed = false;
+    descOpen = false;
     streamSeq++;
     titleSeq++;
     loadingStreams = false;
@@ -283,12 +314,27 @@
     sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" });
   }
 
-  function openManual() {
+  /** Opens the list of sources: the movie's, or those of the episode "Watch" would play. */
+  async function openManual() {
     if (!meta) return;
+    if (isSeries && !selected) selected = nextEpisode;
     manualOpen = true;
     if (!isSeries) loadStreams(meta.id);
     else if (selected) loadStreams(selected.id);
-    requestAnimationFrame(() => sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" }));
+    await tick();
+    // The button pressed is gone: the keyboard goes on from the list.
+    sourcesEl?.focus({ preventScroll: true });
+    sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" });
+  }
+
+  /** Back from the list to Tutio picking the source. */
+  async function closeManual() {
+    manualOpen = false;
+    streamSeq++;
+    loadingStreams = false;
+    groups = [];
+    await tick();
+    pickEl?.focus({ preventScroll: true });
   }
 
   function play(stream: Stream, addonUrl?: string, addonName?: string) {
@@ -479,6 +525,11 @@
       >{:else}{name}{/if}{/each}
 {/snippet}
 
+<!-- There from the start: a title that takes long to answer can be left. -->
+{#snippet backButton()}
+  <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
+{/snippet}
+
 {#if error}
   <div class="page state">
     <h1>{t("detail.failedTitle")}</h1>
@@ -489,12 +540,16 @@
     </div>
   </div>
 {:else if !meta}
-  <div class="loading">
-    <div class="skeleton bg-ph"></div>
-    <div class="copy-ph">
-      <div class="skeleton l1"></div>
-      <div class="skeleton l2"></div>
-      <div class="skeleton l3"></div>
+  <div class="top" aria-busy="true">
+    <div class="art skeleton"></div>
+    <div class="shade"></div>
+    {@render backButton()}
+    <div class="copy waiting-copy" role="status" aria-label={t("common.loading")}>
+      <div class="l1"></div>
+      <div class="l2"></div>
+      <div class="l3"></div>
+      <div class="l3 short"></div>
+      <div class="l4"></div>
     </div>
   </div>
 {:else}
@@ -507,24 +562,42 @@
       </div>
       <div class="shade" aria-hidden="true"></div>
 
+      {@render backButton()}
       <div class="copy">
-        <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
         {#if holdTitle}
           <div class="logo-ph" aria-hidden="true"></div>
         {:else if shownLogo && !logoFailed}
-          <img class="logo" src={shownLogo} alt={shownName} onerror={() => (logoFailed = true)} />
+          <h1 class="drawn"><TitleLogo src={shownLogo} alt={shownName} onerror={() => (logoFailed = true)} /></h1>
         {:else}
           <h1>{shownName}</h1>
         {/if}
         <div class="facts">
-          {#if meta.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{meta.imdbRating}</span>{/if}
-          {#if year}<span>{year}</span>{/if}
-          {#if meta.runtime}<span>{meta.runtime}</span>{/if}
-          <span class="kind">{typeLabelOne(type)}</span>
+          {#if meta.imdbRating}<span class="rating" title="IMDb"><Icon name="star" size={14} fill />{meta.imdbRating}</span>{/if}
+          {#if years}<span>{years}</span>{/if}
+          {#if seasonCount}<span>{tn("detail.seasonCount", seasonCount)}</span>{/if}
+          {#if meta.runtime}<span>{runtimeText(meta.runtime)}</span>{/if}
+          <!-- Its seasons already say it is a series. -->
+          {#if !seasonCount}<span class="kind">{typeLabelOne(type)}</span>{/if}
+          {#if genres.length}<span class="genres">{genres.join(", ")}</span>{/if}
         </div>
-        {#if meta.genres.length}<p class="genres">{meta.genres.slice(0, 4).map((g) => genreLabel(g, locale())).join(", ")}</p>{/if}
-        {#if shownDesc}<p class="desc">{shownDesc}</p>{/if}
-        <div class="actions">
+        {#if shownDesc}
+          <p class="desc" id="synopsis" class:open={descOpen} bind:this={descEl} bind:clientWidth={descWidth}>{shownDesc}</p>
+          {#if descCut || descOpen}
+            <button class="more" aria-expanded={descOpen} aria-controls="synopsis" onclick={() => (descOpen = !descOpen)}>
+              {descOpen ? t("person.less") : t("person.more")}
+            </button>
+          {/if}
+        {/if}
+        {#if resumable}
+          <div class="progress">
+            <span class="bar"><span style:transform={`scaleX(${resumable.positionSecs / resumable.durationSecs})`}></span></span>
+            <span>
+              {#if isSeries}<b>{epCode(selected ?? nextEpisode ?? { id: resumable.videoId })}</b>{/if}
+              {t("resume.left", { time: formatTime(resumable.durationSecs - resumable.positionSecs) })}
+            </span>
+          </div>
+        {/if}
+        <div class="actions" class:compact={!layout.mobile}>
           <div class="main-acts">
           {#if resumable}
             <button class="btn primary" onclick={() => resumable && !resume(resumable) && openManual()}>
@@ -532,32 +605,40 @@
               {t("action.resume", { time: formatTime(resumable.positionSecs) })}
             </button>
           {/if}
-          <button class="btn" class:primary={!resumable} class:glass={!!resumable} onclick={watch}>
-            <Icon name="tplay" size={18} fill />
-            {#if auto && nextEpisode}
-              {watchLabel(nextEpisode)}
-            {:else if selected}
-              {watchLabel(selected)}
-            {:else}
-              {t("action.watch")}
-            {/if}
-          </button>
+          {#if resumable && auto}
+            <button class="btn glass tip" onclick={watch}>
+              <Icon name="restart" size={20} />
+              <span>{t("action.fromStart")}</span>
+            </button>
+          {:else}
+            <button class="btn" class:primary={!resumable} class:glass={!!resumable} onclick={watch}>
+              <Icon name="tplay" size={18} fill />
+              {#if auto && nextEpisode}
+                {watchLabel(nextEpisode)}
+              {:else if selected}
+                {watchLabel(selected)}
+              {:else}
+                {t("action.watch")}
+              {/if}
+            </button>
+          {/if}
           </div>
-          <!-- Desktop: more pill buttons in the same line. Phone: icon-over-label tiles. -->
+          <!-- Desktop: round buttons in the same line, their names over them under the mouse or
+               the keyboard. Phone: icon-over-label tiles. -->
           <div class="more-acts">
             <button
-              class="btn glass"
+              class="btn glass tip"
               onclick={toggleLibrary}
               aria-pressed={library.saved ?? undefined}
               disabled={library.saved === null && !library.failed}
             >
-              <Icon name={library.saved ? "check" : "plus"} size={18} />
+              <Icon name={library.saved ? "check" : "plus"} size={20} />
               <span>{library.saved ? t("action.inLibrary") : t("action.library")}</span>
             </button>
             <ListPicker {meta} onerror={notify} />
             {#if !isSeries}
-              <button class="btn glass" onclick={() => toggleSeen(meta!.id)} aria-pressed={seen.has(meta.id)}>
-                <Icon name="check" size={18} />
+              <button class="btn glass tip" onclick={() => toggleSeen(meta!.id)} aria-pressed={seen.has(meta.id)}>
+                <Icon name="eye" size={20} />
                 <span>{seen.has(meta.id) ? t("action.seen") : t("action.markSeen")}</span>
               </button>
             {/if}
@@ -603,7 +684,14 @@
       </div>
     </section>
 
-    <div class="below" class:series={isSeries}>
+    <div class="below" class:series={isSeries} class:split={isSeries && showList}>
+      <!-- Automatic mode: how Watch finds a source is one quiet line, not a section. -->
+      {#if !showList}
+        <section class="auto-line" aria-label={t("detail.sources")}>
+          <Icon name="bolt" size={15} fill />
+          <p>{t("detail.autoText")} <button bind:this={pickEl} onclick={openManual}>{t("detail.pickManually")}</button></p>
+        </section>
+      {/if}
       {#if isSeries}
         <section aria-label={t("detail.episodes")}>
           <div class="season-bar">
@@ -628,7 +716,8 @@
           {#if inSight.from > 0}{@render showAll(0)}{/if}
           <ol bind:this={episodesEl}>
             {#each episodes.slice(inSight.from, inSight.to) as v, i (`${v.id}:${inSight.from + i}`)}
-              <li class="ep-row" class:seen={seen.has(v.id)}>
+              {@const soon = upcoming(v)}
+              <li class="ep-row" class:seen={seen.has(v.id)} class:soon>
                 <button
                   class="seen-btn"
                   onclick={() => toggleSeen(v.id)}
@@ -650,7 +739,7 @@
                       <span class="ep-title">{v.title ?? t("detail.episode", { n: v.episode ?? "" })}</span>
                     </div>
                     {#if v.overview}<p class="ep-over">{v.overview}</p>{/if}
-                    {#if v.released}<span class="ep-date">{epDate(v)}</span>{/if}
+                    {#if v.released}<span class="ep-date">{soon ? t("player.comingOn", { date: epDate(v) }) : epDate(v)}</span>{/if}
                   </div>
                 </button>
               </li>
@@ -660,19 +749,17 @@
         </section>
       {/if}
 
-      <section class="sources" bind:this={sourcesEl} aria-label={t("detail.sources")}>
+      {#if showList}
+      <section class="sources" bind:this={sourcesEl} aria-label={t("detail.sources")} tabindex="-1">
         <div class="sources-inner">
-          <h2>
-            {t("detail.sources")}
-            {#if selected}<span class="for">{epCode(selected)}{selected.title ? `, ${selected.title}` : ""}</span>{/if}
-          </h2>
-          {#if !showList}
-            <div class="auto-card">
-              <span class="s-icon"><Icon name="bolt" size={16} fill /></span>
-              <p>{t("detail.autoText")}</p>
-              <button class="btn small" onclick={openManual}>{t("detail.pickManually")}</button>
-            </div>
-          {:else if isSeries && !selected}
+          <div class="sources-head">
+            <h2>
+              {t("detail.sources")}
+              {#if selected}<span class="for">{epCode(selected)}{selected.title ? `, ${selected.title}` : ""}</span>{/if}
+            </h2>
+            {#if auto}<button class="btn small" onclick={closeManual}><Icon name="bolt" size={14} fill />{t("detail.backToAuto")}</button>{/if}
+          </div>
+          {#if isSeries && !selected}
             <p class="hint">{t("detail.pickEpisode")}</p>
           {:else}
             {#each groups as g, gi (gi)}
@@ -713,6 +800,7 @@
           {/if}
         </div>
       </section>
+      {/if}
     </div>
 
     {#if similar}
@@ -752,37 +840,35 @@
     gap: 10px;
   }
 
-  /* --- loading --- */
-  .loading {
-    position: relative;
-    height: 78vh;
-  }
-  .bg-ph {
-    position: absolute;
-    inset: 0;
-  }
-  .copy-ph {
-    position: absolute;
-    left: var(--gutter);
-    bottom: 70px;
-    display: grid;
-    gap: 14px;
-  }
-  .copy-ph div {
+  /* --- loading: the same frame as the page, so nothing jumps when the title arrives --- */
+  .waiting-copy div {
+    max-width: 100%;
     border-radius: 10px;
-    background: var(--ink-3);
+    background: rgba(245, 245, 245, 0.07);
   }
   .l1 {
     width: 380px;
-    height: 90px;
+    height: 96px;
   }
   .l2 {
     width: 260px;
     height: 18px;
+    margin-top: 20px;
   }
   .l3 {
-    width: 520px;
-    height: 54px;
+    width: 540px;
+    height: 16px;
+    margin-top: 18px;
+  }
+  .l3.short {
+    width: 420px;
+    margin-top: 10px;
+  }
+  .waiting-copy .l4 {
+    width: 150px;
+    height: 48px;
+    margin-top: 28px;
+    border-radius: 999px;
   }
 
   /* --- top --- */
@@ -811,14 +897,30 @@
   .art img.show {
     opacity: 1;
   }
+  /* Dark under the words whatever the artwork is, in steps with no edge to notice. */
   .shade {
     background:
-      linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.7) 26%, transparent 60%),
-      linear-gradient(to right, rgba(13, 16, 25, 0.92) 0%, rgba(13, 16, 25, 0.55) 40%, transparent 72%);
+      linear-gradient(
+        to top,
+        var(--ink) 0%,
+        rgba(13, 16, 25, 0.88) 12%,
+        rgba(13, 16, 25, 0.62) 28%,
+        rgba(13, 16, 25, 0.26) 46%,
+        transparent 64%
+      ),
+      linear-gradient(
+        to right,
+        rgba(13, 16, 25, 0.94) 0%,
+        rgba(13, 16, 25, 0.85) 24%,
+        rgba(13, 16, 25, 0.6) 42%,
+        rgba(13, 16, 25, 0.24) 58%,
+        transparent 74%
+      );
   }
   .copy {
     width: min(680px, 58vw);
-    padding: calc(var(--topbar-h) + 20px) 0 56px var(--gutter);
+    /* The Back button's row is left free over the words. */
+    padding: calc(var(--topbar-h) + 68px) 0 56px var(--gutter);
   }
   .back {
     position: absolute;
@@ -828,16 +930,17 @@
     backdrop-filter: blur(12px);
   }
   .logo-ph {
-    height: 120px;
+    height: 96px;
   }
-  .logo {
-    max-width: min(460px, 100%);
-    max-height: 160px;
-    object-fit: contain;
-    object-position: left bottom;
-    filter: drop-shadow(0 4px 24px rgba(0, 0, 0, 0.45));
+  h1.drawn {
+    --logo-w: 460px;
+    --logo-h: clamp(90px, 19vh, 160px);
+    display: flex;
+    align-items: flex-end;
+    min-height: 96px;
   }
   h1 {
+    text-wrap: balance;
     font-size: clamp(40px, 4.8vw, 72px);
     text-shadow: 0 4px 28px rgba(0, 0, 0, 0.5);
   }
@@ -849,7 +952,11 @@
     margin-top: 20px;
     font-size: 15px;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     color: #dfe2e8;
+  }
+  .facts > span {
+    white-space: nowrap;
   }
   .rating {
     display: inline-flex;
@@ -864,10 +971,10 @@
     font-size: 12.5px;
     font-weight: 650;
   }
+  /* Lighter than `--slate-2`: it reaches the brightest part of the artwork. */
   .genres {
-    margin: 8px 0 0;
-    color: var(--slate-2);
-    font-size: 14px;
+    color: #c6cbd5;
+    font-weight: 500;
   }
   .desc {
     margin: 16px 0 0;
@@ -875,14 +982,61 @@
     font-size: 16px;
     line-height: 1.6;
     color: #d9dce2;
+    text-wrap: pretty;
     user-select: text;
-    text-shadow: 0 1px 12px rgba(0, 0, 0, 0.5);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
+  }
+  .desc.open {
+    display: block;
+  }
+  .more {
+    margin-top: 4px;
+    padding: 4px 0;
+    font-size: 14px;
+    font-weight: 650;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  /* Where it was left: the bar of "Continue watching", with what is left in words. */
+  .progress {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 22px;
+    font-size: 13.5px;
+    color: var(--slate-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .progress b {
+    margin-right: 6px;
+    font-weight: 650;
+    color: var(--snow);
+  }
+  .bar {
+    flex: 0 1 220px;
+    height: 4px;
+    border-radius: 4px;
+    background: rgba(245, 245, 245, 0.25);
+    overflow: hidden;
+  }
+  .bar span {
+    display: block;
+    height: 100%;
+    background: var(--snow);
+    transform-origin: left;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
     margin-top: 26px;
+  }
+  .progress + .actions {
+    margin-top: 16px;
   }
   /* :global: the list picker's button is another component's and must match its neighbours. */
   .actions .btn,
@@ -893,6 +1047,46 @@
   .main-acts,
   .more-acts {
     display: contents;
+  }
+  /* On: in the library, seen. */
+  .actions .btn.glass[aria-pressed="true"] {
+    background: rgba(245, 245, 245, 0.22);
+    box-shadow: inset 0 0 0 1px rgba(245, 245, 245, 0.45);
+  }
+  /* With a mouse, what isn't "Watch" is a round button; its name shows over it. */
+  @media (hover: hover) {
+    .actions.compact :global(.tip) {
+      position: relative;
+      width: 48px;
+      padding: 0;
+    }
+    .actions.compact :global(.tip > span) {
+      position: absolute;
+      bottom: calc(100% + 10px);
+      left: 50%;
+      z-index: 5;
+      padding: 5px 10px;
+      border-radius: var(--radius-s);
+      background: var(--ink-4);
+      color: var(--snow);
+      font-size: 12.5px;
+      font-weight: 600;
+      opacity: 0;
+      transform: translate(-50%, 4px);
+      transition:
+        opacity var(--t-fast),
+        transform var(--t-fast) var(--ease-out);
+      pointer-events: none;
+    }
+    .actions.compact :global(.tip:hover > span),
+    .actions.compact :global(.tip:focus-visible > span) {
+      opacity: 1;
+      transform: translate(-50%, 0);
+      transition-delay: 200ms;
+    }
+    .actions.compact :global(.tip[aria-expanded="true"] > span) {
+      opacity: 0;
+    }
   }
   .similar {
     margin-top: -12px;
@@ -1003,17 +1197,52 @@
   /* --- below the fold --- */
   .below {
     display: grid;
-    gap: 40px;
-    padding: 8px var(--gutter) 72px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+    padding: 0 var(--gutter) 72px;
   }
-  .below.series {
+  .below:not(.series) {
+    padding-bottom: 56px;
+  }
+  .below.split {
     grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr);
+    gap: 40px;
     align-items: start;
+  }
+  .auto-line {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    color: var(--slate);
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .auto-line :global(svg) {
+    flex: none;
+    margin-top: 3px;
+  }
+  .auto-line p {
+    margin: 0;
+  }
+  .auto-line button {
+    padding: 0 2px;
+    color: var(--slate-2);
+    font-weight: 600;
+    text-align: left;
+    text-decoration: underline;
+    text-decoration-color: rgba(245, 245, 245, 0.3);
+    text-underline-offset: 3px;
+    transition:
+      color var(--t-fast),
+      text-decoration-color var(--t-fast);
+  }
+  .auto-line button:hover {
+    color: var(--snow);
+    text-decoration-color: currentColor;
   }
   .season-bar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
     min-height: 44px;
     margin-bottom: 10px;
@@ -1023,8 +1252,6 @@
     align-items: center;
     gap: 6px;
     min-height: 36px;
-    /* The text ends where the episodes do; the round background shows only under the pointer. */
-    margin-right: -4px;
     padding: 6px 14px;
     border-radius: 999px;
     color: var(--slate-2);
@@ -1099,8 +1326,13 @@
     background: var(--snow);
     color: var(--ink);
   }
-  .ep-row.seen .thumb img {
+  .ep-row.seen .thumb img,
+  .ep-row.soon .thumb img {
     opacity: 0.55;
+  }
+  .ep-row.soon .ep-date {
+    color: var(--slate-2);
+    font-weight: 600;
   }
   .ep-row .ep {
     padding-right: 56px;
@@ -1114,6 +1346,13 @@
     gap: 6px;
     /* The earlier episodes open below "Show all", not above what is on screen. */
     overflow-anchor: none;
+  }
+  /* The list alone on the page: two episodes a row where they fit. */
+  @media (min-width: 1180px) {
+    .below.series:not(.split) ol {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 24px;
+    }
   }
   .ep {
     width: 100%;
@@ -1196,6 +1435,7 @@
 
   .sources {
     scroll-margin-top: calc(var(--topbar-h) + 16px);
+    outline: none;
   }
   .series .sources-inner {
     position: sticky;
@@ -1207,13 +1447,23 @@
     background: var(--ink-2);
     scrollbar-width: thin;
   }
+  .sources-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    margin-bottom: 14px;
+  }
+  .below:not(.series) .sources-head {
+    max-width: 920px;
+  }
   .sources h2 {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 6px 12px;
     font-size: 22px;
-    margin-bottom: 14px;
   }
   .for {
     font-family: var(--font-ui);
@@ -1234,7 +1484,7 @@
     color: var(--slate);
     margin: 0;
   }
-  .small {
+  .hint.small {
     font-size: 12.5px;
   }
   .stream {
@@ -1347,25 +1597,6 @@
     line-clamp: 3;
     -webkit-box-orient: vertical;
   }
-  .auto-card {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 16px 18px;
-    border-radius: var(--radius-m);
-    background: var(--ink-2);
-    max-width: 720px;
-  }
-  .auto-card p {
-    flex: 1;
-    margin: 0;
-    color: var(--slate);
-    font-size: 14px;
-  }
-  /* Over this page's own `.small`. */
-  .auto-card .btn.small {
-    font-size: 13.5px;
-  }
   .stream-ph {
     height: 58px;
     border-radius: var(--radius-m);
@@ -1384,7 +1615,7 @@
   }
 
   @media (max-width: 1100px) {
-    .below.series {
+    .below.split {
       grid-template-columns: minmax(0, 1fr);
     }
     .series .sources-inner {
@@ -1397,22 +1628,44 @@
     min-height: min(86vh, 720px);
   }
   :global(html.mobile) .shade {
-    background:
-      linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.84) 42%, rgba(13, 16, 25, 0.62) 62%, rgba(13, 16, 25, 0.12) 82%, rgba(8, 10, 16, 0.4) 100%);
+    background: linear-gradient(to bottom, rgba(8, 10, 16, 0.4) 0%, transparent 18%);
   }
+  /* The dark goes with the words, however many: from the page's own colour under the buttons to
+     clear by the top of the logo. */
   :global(html.mobile) .copy {
+    --over: calc(var(--topbar-h) + 60px);
     width: 100%;
-    padding: calc(var(--topbar-h) + 56px) var(--gutter) 28px;
+    padding: var(--over) var(--gutter) 28px;
+    background: linear-gradient(
+      to top,
+      var(--ink) 0%,
+      rgba(13, 16, 25, 0.9) 34%,
+      rgba(13, 16, 25, 0.8) calc(100% - var(--over) - 96px),
+      rgba(13, 16, 25, 0.4) calc(100% - var(--over) - 24px),
+      transparent calc(100% - var(--over) + 40px)
+    );
   }
   :global(html.mobile) .back {
     top: calc(var(--topbar-h) + 4px);
   }
-  :global(html.mobile) .logo {
-    max-width: 78%;
-    max-height: 96px;
+  :global(html.mobile) h1.drawn {
+    --logo-w: 74vw;
+    --logo-h: 96px;
+    min-height: 72px;
+  }
+  :global(html.mobile) .logo-ph {
+    height: 72px;
   }
   :global(html.mobile) .desc {
-    font-size: 14.5px;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  :global(html.mobile) .more {
+    min-height: 40px;
+    margin-top: 0;
+  }
+  :global(html.mobile) .bar {
+    flex: 1 1 0;
   }
   :global(html.mobile) .actions {
     flex-flow: column nowrap;
@@ -1458,6 +1711,8 @@
   }
   :global(html.mobile) .more-acts {
     display: flex;
+    /* Icons in one line, whatever the length of the names under them. */
+    align-items: flex-start;
     justify-content: flex-start;
     gap: 6px;
   }
@@ -1470,6 +1725,7 @@
     padding: 6px 4px;
     border-radius: var(--radius-m);
     background: none;
+    box-shadow: none;
     backdrop-filter: none;
     font-size: 12px;
     font-weight: 600;
@@ -1495,25 +1751,55 @@
     margin-top: 0;
   }
   :global(html.mobile) .below {
-    gap: 28px;
+    gap: 22px;
     padding: 0 var(--gutter) 40px;
   }
-  :global(html.mobile) .below.series {
+  :global(html.mobile) .below.split {
     grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+  :global(html.mobile) .auto-line button {
+    padding: 4px 2px;
+  }
+  :global(html.mobile) .season-bar {
+    justify-content: space-between;
   }
   :global(html.mobile) .season-seen {
     min-height: 44px;
-    margin-right: 0;
     padding: 6px 0;
   }
-  :global(html.mobile) .auto-card {
-    flex-wrap: wrap;
+  /* The picture and the name side by side, the synopsis under both over the whole width. */
+  :global(html.mobile) .ep-row .ep {
+    display: grid;
+    grid-template-columns: 132px minmax(0, 1fr);
+    gap: 0 14px;
+    padding-right: 10px;
   }
-  :global(html.mobile) .auto-card p {
-    flex: 1 1 calc(100% - 52px);
+  :global(html.mobile) .thumb {
+    grid-row: 1 / span 2;
+    width: 132px;
   }
-  :global(html.mobile) .auto-card .btn.small {
-    flex: 1 0 100%;
+  :global(html.mobile) .ep-text {
+    display: contents;
+  }
+  :global(html.mobile) .ep-head {
+    grid-column: 2;
+    align-self: end;
+    padding-right: 40px;
+  }
+  :global(html.mobile) .ep-date {
+    grid-area: 2 / 2;
+    align-self: start;
+    margin-top: 4px;
+  }
+  :global(html.mobile) .ep-over {
+    grid-area: 3 / 1 / auto / -1;
+    margin-top: 10px;
+  }
+  :global(html.mobile) .seen-btn {
+    top: 27px;
+    right: 4px;
+    width: 40px;
     height: 40px;
   }
   :global(html.mobile) .stream {

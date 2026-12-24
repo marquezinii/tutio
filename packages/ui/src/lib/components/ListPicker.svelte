@@ -114,8 +114,8 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="picker" bind:this={root} onkeydown={onKey}>
-  <button class="btn glass" aria-expanded={open} aria-controls="list-picker" onclick={toggleOpen}>
-    <Icon name="library" size={18} />
+  <button class="btn glass tip" aria-expanded={open} aria-controls="list-picker" onclick={toggleOpen}>
+    <Icon name="library" size={20} />
     <span>{t("lists.button")}</span>
   </button>
   {#if open}

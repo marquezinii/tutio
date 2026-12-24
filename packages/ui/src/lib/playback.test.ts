@@ -9,6 +9,7 @@ const {
   isTorrentStream,
   placeholderLimit,
   runtimeMinutes,
+  runtimeText,
   streamKey,
   typeLabel,
   typeLabelOne,
@@ -72,6 +73,13 @@ describe("runtimeMinutes", () => {
     expect(runtimeMinutes(null)).toBeUndefined();
     expect(runtimeMinutes("N/A")).toBeUndefined();
   });
+});
+
+test("runtimeText says hours, and leaves alone what it can't read or needn't change", () => {
+  expect(runtimeText("142 min")).toBe("2h 22m");
+  expect(runtimeText("120")).toBe("2h");
+  expect(runtimeText("49 min")).toBe("49 min");
+  expect(runtimeText("N/A")).toBe("N/A");
 });
 
 describe("placeholderLimit", () => {

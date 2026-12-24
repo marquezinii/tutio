@@ -9,6 +9,7 @@
   import { layout } from "#lib/layout.svelte.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import Icon from "./Icon.svelte";
+  import TitleLogo from "./TitleLogo.svelte";
 
   // `onlibrary`: a title was added to or removed from the library from here. `onerror`: a
   // short message for the person (the page shows it).
@@ -171,12 +172,9 @@
           {#if holdCopy}
             <div class="logo-ph" aria-hidden="true"></div>
           {:else if logo && !logoFailed[current.id]}
-            <img
-              class="logo"
-              src={logo}
-              alt={name}
-              onerror={() => (logoFailed = { ...logoFailed, [current.id]: true })}
-            />
+            <div class="logo">
+              <TitleLogo src={logo} alt={name} onerror={() => (logoFailed = { ...logoFailed, [current.id]: true })} />
+            </div>
           {:else}
             <h1 class="fallback-title">{name}</h1>
           {/if}
@@ -285,11 +283,10 @@
     animation: none;
   }
   .logo {
-    max-width: min(440px, 100%);
-    max-height: 150px;
-    object-fit: contain;
-    object-position: left bottom;
-    filter: drop-shadow(0 4px 24px rgba(0, 0, 0, 0.45));
+    --logo-w: 440px;
+    --logo-h: 150px;
+    display: flex;
+    align-items: flex-end;
   }
   .fallback-title {
     font-size: clamp(40px, 4.6vw, 68px);
@@ -464,9 +461,11 @@
     text-align: center;
   }
   :global(html.mobile) .logo {
-    max-width: 78%;
-    max-height: 92px;
-    object-position: center bottom;
+    --logo-w: 78%;
+    --logo-h: 92px;
+    --logo-x: center;
+    width: 100%;
+    justify-content: center;
   }
   :global(html.mobile) .fallback-title {
     font-size: 32px;

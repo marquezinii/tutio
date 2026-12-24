@@ -46,6 +46,10 @@
     calendar: "M4 6h16v14H4zM4 10.5h16M8.5 3.5v5M15.5 3.5v5",
     // Opens outside Tutio (the browser, YouTube's app).
     external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
+    // Seen, for a whole title (an episode's is a check).
+    eye: "M3 12c1.5-3 4.6-6 9-6s7.5 3 9 6c-1.5 3-4.6 6-9 6s-7.5-3-9-6zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z",
+    // From the start: an arrow back around to it.
+    restart: "M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 4v4.5H9",
     // Not interested: an eye crossed out.
     hide: "M4 4l16 16M10.3 6.2A9 9 0 0 1 12 6c4.7 0 8 4 9 6a14 14 0 0 1-2.4 3.2M6.6 7.8C4.8 9 3.6 10.8 3 12c1 2 4.3 6 9 6 1.6 0 3-.4 4.2-1.1M10 10a2.8 2.8 0 0 0 4 4",
     // Adjust: two sliders.

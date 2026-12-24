@@ -3,7 +3,7 @@ import { playerPrefs } from "./playerPrefs.svelte";
 import { viewer } from "./session.svelte";
 import type { PickedDub } from "./player/audio";
 import type { Binge, Candidate, MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
-import { t } from "./i18n/index.svelte";
+import { locale, t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
 import { savedObject } from "./saved";
 
@@ -81,6 +81,18 @@ export function runtimeMinutes(runtime?: string | null): number | undefined {
   if (hours || mins) return Number(hours?.[1] ?? 0) * 60 + Number(mins?.[1] ?? 0) || undefined;
   const bare = /^\s*(\d+)\s*$/.exec(text);
   return bare ? Number(bare[1]) || undefined : undefined;
+}
+
+/**
+ * An add-on's runtime as a title's page says it: "142 min" is "2h 22m" (each language's own
+ * short units). Under an hour, or in words this can't read, it stays as it came.
+ */
+export function runtimeText(runtime: string): string {
+  const mins = runtimeMinutes(runtime);
+  if (mins === undefined || mins < 60) return runtime;
+  const part = (n: number, unit: string) =>
+    new Intl.NumberFormat(locale(), { style: "unit", unit, unitDisplay: "narrow" }).format(n);
+  return [part(Math.floor(mins / 60), "hour"), mins % 60 ? part(mins % 60, "minute") : ""].filter(Boolean).join(" ");
 }
 
 /**
