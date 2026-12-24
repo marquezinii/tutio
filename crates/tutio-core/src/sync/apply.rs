@@ -176,19 +176,54 @@ impl Store {
     /// Apply pulled library rows and return how many changed here. Rows of a profile this
     /// device doesn't have are skipped.
     pub fn apply_library(&self, rows: &[LibraryRow]) -> Result<usize> {
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        // A large import comes back in the next overlapping pull. Read the profile, local
+        // row and deletion together. Compare the full payload here so an identical echo
+        // needs no upsert. A different server copy at the same time still goes to is_news.
+        let mut lookup = self.conn.prepare_cached(
+            "SELECT p.id, l.updated_at, l.dirty, t.deleted_at,
+                    (l.dirty IS 0 AND l.updated_at IS ?3 AND l.added_at IS ?4
+                     AND l.meta_type IS ?5 AND l.name IS ?6 AND l.poster IS ?7)
+             FROM profiles p
+             LEFT JOIN library l ON l.profile_id = p.id AND l.meta_id = ?2
+             LEFT JOIN tombstones t ON t.profile_id = p.id AND t.kind = 'library' AND t.item_key = ?2
+             WHERE p.uid = ?1",
+        )?;
         let mut n = 0;
         for r in rows {
-            let Some(pid) = self.id_of(&r.profile_uid)? else {
+            let state = lookup
+                .query_row(
+                    params![
+                        r.profile_uid,
+                        r.meta_id,
+                        r.updated_at,
+                        r.added_at,
+                        r.meta_type,
+                        r.name,
+                        r.poster
+                    ],
+                    |q| {
+                        let at: Option<i64> = q.get(1)?;
+                        let local = at
+                            .map(|at| q.get::<_, bool>(2).map(|dirty| (at, dirty)))
+                            .transpose()?;
+                        Ok((
+                            q.get::<_, i64>(0)?,
+                            local,
+                            q.get::<_, Option<i64>>(3)?,
+                            q.get::<_, bool>(4)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((pid, local, stone, identical)) = state else {
                 continue;
             };
-            let local: Option<(i64, bool)> = self
-                .conn
-                .prepare_cached(
-                    "SELECT updated_at, dirty FROM library WHERE profile_id = ?1 AND meta_id = ?2",
-                )?
-                .query_row(params![pid, r.meta_id], |q| Ok((q.get(0)?, q.get(1)?)))
-                .optional()?;
-            let stone = self.stone_at(pid, "library", &r.meta_id)?;
+            if identical && !r.deleted {
+                continue;
+            }
             if r.deleted {
                 self.remember_deletion(pid, "library", &r.meta_id, r.updated_at, stone)?;
             }
@@ -210,12 +245,7 @@ impl Store {
                          ON CONFLICT(profile_id, meta_id) DO UPDATE SET
                            meta_type = excluded.meta_type, name = excluded.name,
                            poster = excluded.poster, added_at = excluded.added_at,
-                           updated_at = excluded.updated_at, dirty = 0
-                         WHERE NOT (library.meta_type IS excluded.meta_type
-                           AND library.name IS excluded.name
-                           AND library.poster IS excluded.poster
-                           AND library.added_at IS excluded.added_at
-                           AND library.updated_at IS excluded.updated_at AND library.dirty = 0)",
+                           updated_at = excluded.updated_at, dirty = 0",
                     )?
                     .execute(params![
                         pid,
@@ -1009,6 +1039,17 @@ mod tests {
         row.profile_uid = s2.uid_for_test(SEEDED_PROFILE);
         assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 1);
         assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 0);
+        // Same date, different payload: take the server copy, including changes to NULL.
+        row.poster = Some("cover".into());
+        assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 1);
+        row.poster = None;
+        assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 1);
+        // A tombstone wins the tie even if every other field matches.
+        row.deleted = true;
+        assert_eq!(s2.apply_library(std::slice::from_ref(&row)).unwrap(), 1);
+        row.deleted = false;
+        assert_eq!(s2.apply_library(&[row]).unwrap(), 0);
+        assert!(s2.library(SEEDED_PROFILE).unwrap().is_empty());
     }
 
     #[test]
