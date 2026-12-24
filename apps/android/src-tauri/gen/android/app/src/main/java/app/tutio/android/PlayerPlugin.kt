@@ -54,6 +54,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.common.VideoSize
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -146,6 +147,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private var freshAudioForCall = false
   // Set when the address doesn't say what it is and the first try didn't recognise it.
   private var forcedMime: String? = null
+  private var mediaSource: SideSubtitleMediaSource? = null
+  private var mediaSourceFactory: androidx.media3.datasource.DataSource.Factory? = null
 
   // Subtitle look, merged from the page's partial updates (mpv property names translated in Rust).
   private val subStyle = JSONObject()
@@ -552,7 +555,12 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
         else -> throw IOException("unsupported address")
       }
     }
-    p.setMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).createMediaSource(item), startMs)
+    // The primary is built once. Later subtitle batches are children only: unlike the old
+    // full-source replacement, this keeps the video's buffer and current position intact.
+    mediaSourceFactory = sources
+    val composite = SideSubtitleMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).createMediaSource(item))
+    mediaSource = composite
+    p.setMediaSource(composite, startMs)
     p.prepare()
     p.playWhenReady = playWhenReady
   }
@@ -901,12 +909,18 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       // A local file (the usual case) or a web address.
       val uri = if (subUrl.startsWith("/")) Uri.fromFile(File(subUrl)) else Uri.parse(subUrl)
       if (sideSubs.none { it.uri == uri }) {
-        sideSubs += MediaItem.SubtitleConfiguration.Builder(uri)
+        val sub = MediaItem.SubtitleConfiguration.Builder(uri)
           .setMimeType(subtitleMime(subUrl))
           .setLanguage(lang.ifEmpty { null })
           .setLabel(title.ifEmpty { null })
           .build()
+        sideSubs += sub
+        mediaSourceFactory?.let { factory ->
+          mediaSource?.addSubtitles(listOf(SingleSampleMediaSource.Factory(factory).createMediaSource(sub, C.TIME_UNSET)))
+        }
         if (args.optBoolean("select")) wantSub = lang to title
+        // A batch of answers is still debounced so the player doesn't rebuild its track list
+        // dozens of times, but it no longer rebuilds the media source itself.
         main.removeCallbacks(rebuild)
         main.postDelayed(rebuild, 400)
       }
