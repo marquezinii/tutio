@@ -452,6 +452,7 @@ export interface AddonsAccess {
 export type SettingKey =
   | "ui"
   | "language"
+  | "language.system"
   | "welcome_done"
   | "import_hint_dismissed"
   | "sources_hint_dismissed"

@@ -579,8 +579,8 @@ mod tests {
         assert_eq!(prefs_of(&s, "Ana"), r#"{"lang":"de"}"#);
     }
 
-    /// A new profile's language is a guess (R-PROF-1): it never replaces what the same person
-    /// already chose in the account.
+    /// A new profile's language is a guess, its maker's choice (R-PROF-1): it never replaces
+    /// what the same person already chose in the account.
     #[test]
     fn a_new_profiles_language_gives_way_to_what_its_person_chose_before() {
         let mut rows = ana_and_leo();
@@ -590,7 +590,7 @@ mod tests {
             updated_at: 5,
         });
         let s = Store::open_in_memory().unwrap();
-        s.set_setting(keys::LANGUAGE, "fr").unwrap();
+        s.choose_language(SEEDED_PROFILE, "fr").unwrap();
         s.add_profile(SEEDED_PROFILE, "Ana", "#fff", None).unwrap();
         assert_eq!(prefs_of(&s, "Ana"), r#"{"lang":"fr"}"#);
         s.apply_pull("u", &rows, &Default::default(), true).unwrap();
@@ -598,7 +598,7 @@ mod tests {
         // With nothing there, the guess goes to the account with the profile.
         rows.settings.clear();
         let s = Store::open_in_memory().unwrap();
-        s.set_setting(keys::LANGUAGE, "fr").unwrap();
+        s.choose_language(SEEDED_PROFILE, "fr").unwrap();
         s.add_profile(SEEDED_PROFILE, "Ana", "#fff", None).unwrap();
         s.apply_pull("u", &rows, &Default::default(), true).unwrap();
         let sent = s.outbox().unwrap().settings;

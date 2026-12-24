@@ -193,7 +193,7 @@ export default {
   "settings.homeText": "Elige qué filas aparecen en Inicio. Siguen el orden de los complementos.",
   "settings.noCatalogs": "No hay catálogos instalados.",
   "settings.language": "Idioma",
-  "settings.languageText": "El idioma de Tutio para este perfil.",
+  "settings.languageText": "El idioma de Tutio para este perfil. Mientras no elijas uno, sigue el del dispositivo.",
   "settings.updates": "Actualizaciones",
   "settings.checkNow": "Buscar actualizaciones",
   "settings.checking": "Buscando…",

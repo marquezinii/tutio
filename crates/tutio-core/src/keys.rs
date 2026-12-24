@@ -97,9 +97,13 @@ pub const UI: &str = "ui";
 /// [`profile_prefs`]; `store::prefs` puts both together.
 pub const PLAYER: &str = "player";
 
-/// The language this device opened in the first time: the one of whoever chose none of their own
-/// ([`profile_prefs`]).
+/// This device's language: the one of whoever chose none of their own ([`profile_prefs`]).
 pub const LANGUAGE: &str = "language";
+
+/// The system language the interface last put in [`LANGUAGE`] by itself. While the two agree,
+/// nobody set the device's language and it goes on following the system's (written by the
+/// interface, R-SET-1).
+pub const LANGUAGE_SYSTEM: &str = "language.system";
 
 /// Set once the welcome screen was answered on this device (written by the interface).
 pub const WELCOME_DONE: &str = "welcome_done";
@@ -185,6 +189,7 @@ mod tests {
         assert_eq!(PLAYER, "player");
         assert_eq!(UI, "ui");
         assert_eq!(LANGUAGE, "language");
+        assert_eq!(LANGUAGE_SYSTEM, "language.system");
         assert_eq!(WELCOME_DONE, "welcome_done");
         assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");
         assert_eq!(DEFAULTS_OPENSUBTITLES, "defaults.opensubtitles");

@@ -26,18 +26,33 @@ export const showSavedLanguage = () =>
 export const chooseLanguage = (code: Locale) => run(() => switchLanguage(code, locale(), setLocale, api.setLanguage));
 
 /**
- * The language at the start. The first launch follows the system's (English when unsupported) and
- * the device remembers it, for whoever hasn't chosen one. Whether this was that first launch.
+ * The language at the start (R-SET-1). Whoever chose one has it. Everybody else has the device's,
+ * which follows the system's at every start (English when Tutio doesn't speak it). Whether this
+ * was the first launch.
  */
 export const startLanguage = () =>
   run(async () => {
+    const system = systemLocale();
     try {
-      const code = await saved();
-      await setLocale(code ?? systemLocale());
-      if (!code) await api.setSetting("language", locale());
-      return !code;
+      const first = !(await saved());
+      // A kids profile may not change the device's (R-PROF-10): what is saved stays then.
+      await followSystem(system).catch(() => {});
+      await setLocale((await saved()) ?? system);
+      return first;
     } catch {
-      await setLocale(systemLocale()).catch(() => {});
+      await setLocale(system).catch(() => {});
       return false;
     }
   });
+
+/**
+ * Keeps the device's language on the system's while Tutio is the one that set it: nothing saved
+ * yet, or still what the system said last time (`language.system`). A different one was put there
+ * by somebody (an older version's Settings, or whoever signed out) and stays.
+ */
+async function followSystem(system: Locale) {
+  const [device, followed] = await Promise.all([api.setting("language"), api.setting("language.system")]);
+  if (device && device !== followed && device !== system) return;
+  if (device !== system) await api.setSetting("language", system);
+  if (followed !== system) await api.setSetting("language.system", system);
+}

@@ -193,7 +193,7 @@ export default {
   "settings.homeText": "Escolha quais fileiras aparecem no Início. A ordem segue a dos addons.",
   "settings.noCatalogs": "Nenhum catálogo instalado.",
   "settings.language": "Idioma",
-  "settings.languageText": "O idioma do Tutio para este perfil.",
+  "settings.languageText": "O idioma do Tutio para este perfil. Enquanto você não escolher um, vale o do aparelho.",
   "settings.updates": "Atualizações",
   "settings.checkNow": "Procurar atualizações",
   "settings.checking": "Procurando…",

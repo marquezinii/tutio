@@ -166,9 +166,10 @@ impl Store {
         self.save_profile_prefs(profile, Map::from_iter([(LANG.into(), lang.into())]))
     }
 
-    /// `active` adds a profile (R-PROF-1): it starts in the language of whoever made it, and
-    /// changes it from there without touching anyone else's. Dated as [`CARRIED_OVER`]: signing
-    /// in may show that this person already chose theirs on another device.
+    /// `active` adds a profile (R-PROF-1): it starts in the language whoever made it chose, and
+    /// changes it from there without touching anyone else's. A maker who chose none has nothing
+    /// to copy: both follow the device (R-SET-1). Dated as [`CARRIED_OVER`]: signing in may show
+    /// that this person already chose theirs on another device.
     pub fn add_profile(
         &self,
         active: i64,
@@ -178,8 +179,8 @@ impl Store {
     ) -> Result<Profile> {
         self.atomically(|| {
             let made = self.create_profile(name, color, avatar)?;
-            if let Some(lang) = self.language(active)? {
-                let lang = Map::from_iter([(LANG.into(), lang.into())]);
+            if let Some(lang) = self.profile_prefs(active)?.remove(LANG) {
+                let lang = Map::from_iter([(LANG.into(), lang)]);
                 self.save_profile_prefs(made.id, lang)?;
                 self.conn.execute(
                     "UPDATE settings SET updated_at = ?1 WHERE key = ?2",
@@ -357,12 +358,20 @@ mod tests {
         assert_eq!(saved(&s, kid), json!({"subScale": 2}));
     }
 
+    /// Only a choice is copied: whoever made none follows their device's (R-SET-1), and so does
+    /// the profile they add.
     #[test]
-    fn a_new_profile_starts_in_the_language_of_whoever_made_it() {
+    fn a_new_profile_starts_in_the_language_its_maker_chose() {
         let s = Store::open_in_memory().unwrap();
         let early = s.add_profile(P, "Early", PROFILE_COLOR, None).unwrap().id;
         assert_eq!(saved(&s, early), json!({}), "no language settled yet");
         s.set_setting(keys::LANGUAGE, "en").unwrap();
+        let auto = s.add_profile(P, "Auto", PROFILE_COLOR, None).unwrap().id;
+        assert_eq!(
+            saved(&s, auto),
+            json!({}),
+            "the device's is nobody's choice"
+        );
         s.choose_language(P, "de").unwrap();
         s.save_player_prefs(P, map(json!({"subScale": 2}))).unwrap();
         let leo = s.add_profile(P, "Leo", PROFILE_COLOR, None).unwrap().id;

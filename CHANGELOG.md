@@ -279,6 +279,10 @@ release is published; each GitHub release also lists every commit.
   the browser before it leaves, and search engines are asked not to list it.
 
 ### Settings
+- **Your language, by itself.** Until you choose one, Tutio is in your device's language (or
+  in English where it doesn't speak it), with titles and posters to match, and follows the
+  device if you change it. It used to keep the one it first opened in. The language you choose
+  always wins.
 - **Your language and subtitles go with you.** Each profile has its own language for Tutio,
   audio and subtitle languages, subtitle look, "Play the next episode" and "Skip intros and
   recaps", the same on every device of the account. Changing yours no longer changes anyone
@@ -304,6 +308,9 @@ release is published; each GitHub release also lists every commit.
   supporters only ever get cosmetic extras.
 
 ### Fixes
+- A title's logo drawn in dark or dull letters is turned light more reliably, including the ones
+  that reached Tutio through a redirect. In Settings on a phone, "Use" and "Edit" stay beside a
+  profile's name.
 - On a phone held upright, Settings no longer runs past the edge of the screen, and the player's
   full screen button (Tutio in the browser) is no longer cut off.
 - Phones: a trailer's window fits the screen with its Close button in view; the Lists button

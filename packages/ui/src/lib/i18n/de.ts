@@ -193,7 +193,7 @@ export default {
   "settings.homeText": "Wähle, welche Reihen auf der Startseite erscheinen. Sie folgen der Reihenfolge der Add-ons.",
   "settings.noCatalogs": "Keine Kataloge installiert.",
   "settings.language": "Sprache",
-  "settings.languageText": "Die Sprache von Tutio für dieses Profil.",
+  "settings.languageText": "Die Sprache von Tutio für dieses Profil. Solange du keine wählst, folgt sie der deines Geräts.",
   "settings.updates": "Updates",
   "settings.checkNow": "Nach Updates suchen",
   "settings.checking": "Wird gesucht…",

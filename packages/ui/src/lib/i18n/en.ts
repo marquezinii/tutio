@@ -199,7 +199,7 @@ export const en = {
   "settings.homeText": "Choose which rows show on Home. They follow the add-on order.",
   "settings.noCatalogs": "No catalogs installed.",
   "settings.language": "Language",
-  "settings.languageText": "The language Tutio uses for this profile.",
+  "settings.languageText": "The language Tutio uses for this profile. Until you choose one, it follows your device's.",
   "settings.updates": "Updates",
   "settings.checkNow": "Check for updates",
   "settings.checking": "Checking…",

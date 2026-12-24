@@ -193,7 +193,7 @@ export default {
   "settings.homeText": "Choisissez les rangées affichées sur l'accueil. Elles suivent l'ordre des extensions.",
   "settings.noCatalogs": "Aucun catalogue installé.",
   "settings.language": "Langue",
-  "settings.languageText": "La langue de Tutio pour ce profil.",
+  "settings.languageText": "La langue de Tutio pour ce profil. Tant que vous n'en choisissez pas, elle suit celle de l'appareil.",
   "settings.updates": "Mises à jour",
   "settings.checkNow": "Rechercher des mises à jour",
   "settings.checking": "Recherche…",
