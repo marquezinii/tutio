@@ -9,27 +9,29 @@
 
 ## Pending
 
-- **The server, the site and the web app have the 2026-12-22 round; the apps don't yet.** Put live
-  2026-12-22 with the maintainer's OK, who wants no public release for now: `dev` stays off
-  `main` until they ask. Supabase is at `20261222000000` (a deleted profile keeps its PIN and kids
-  mark; every version of the apps works with it), the site is `7ab1a44c` (the privacy policy;
-  before: `b2001d9e`), and the web app with the account page is `527d963a` (CI's artifact of
-  `5da957b`; before: `43f38a32`). Checked live: the site's pages, downloads and feeds, one CSP per
-  address, 404 with `no-store` for missing files (for a few seconds after the deploy the old
-  version still answered them), and the web app's pages in a browser without an account. Not
-  checked: signing in with a real account. The account page tells people to export a backup before
-  signing out of a deleted account, because the public apps still erase what is on the device.
-  Never tried on real hardware: an Android phone (performance, sound, picture-in-picture on
-  Android 8), an iPhone or Safari, a sound card with more than two channels, and Trakt, SIMKL and
-  Discord live. Known and left: on Android, seeking into the last subtitle line doesn't show it,
-  and 4.0 audio may use the wrong speakers (Media3 gives only the channel count).
-- **The web app's 2026-12-23 round waits for the maintainer's OK to go live**: Tutio in the browser
-  installs (PWA), opens without internet and updates itself (R-UPD-4 to R-UPD-6). Steps: the next
-  item. After it, check on a real iPhone and Android phone that it installs, and that the lock
-  screen shows the film. From then on every visitor keeps the program: going back to an earlier
-  deploy only works with one that has `/sw.js` too. To undo the service worker itself, deploy a
-  `sw.js` that clears the caches and unregisters itself; a missing file would leave the old one in
-  charge for as long as the page opens from what it kept.
+- **The server, the site and the web app have the 2026-12-23 round; the apps don't yet.** Put live
+  2026-12-23 with the maintainer's OK, who wants no public release for now: `dev` stays off
+  `main` until they ask. The web app with the account page is `84e74bcb` (CI's artifact of
+  `42318f1`; before: `527d963a`): Tutio in the browser installs (PWA), opens without internet and
+  updates itself (R-UPD-4 to R-UPD-6). The site is `b0013b03` (only an unused image left; before:
+  `7ab1a44c`). Supabase is at migration `20261222000000`, with the `tutio-signup` function of
+  2026-12-23 (version 6: an unexpected error answers 503 with its CORS headers; deploy it with
+  `--no-verify-jwt`) and the settings and emails of `supabase/config.jsonc` (`pnpm supabase config
+  diff` finds none different). Checked live: the site's pages, downloads and feeds, one CSP per
+  address, 404 with `no-store` for missing files, every file of the web app against the service
+  worker's hashes, and in Chromium the home, a title, the library kept over a reload and without
+  internet, that it can be installed, and the account page refusing a wrong password. Not checked:
+  signing in with a real account, and an update of the installed web app from one deploy to the next.
+  The account page tells people to export a backup before signing out of a deleted account, because
+  the public apps still erase what is on the device. Never tried on real hardware: an Android
+  phone (performance, sound, picture-in-picture on Android 8), an iPhone or Safari, installing the
+  web app on either and its film on the lock screen, a sound card with more than two channels, and
+  Trakt, SIMKL and Discord live. Known and left: on Android, seeking into the last subtitle line
+  doesn't show it, and 4.0 audio may use the wrong speakers (Media3 gives only the channel count).
+- **Going back from a web app deploy**: every visitor keeps the program now, so an earlier deploy
+  only works if it has `/sw.js` too (`84e74bcb` is the first). To undo the service worker itself,
+  deploy a `sw.js` that clears the caches and unregisters itself; a missing file would leave the
+  old one in charge for as long as the page opens from what it kept.
 - **Putting a new build of the web app live** (`app.tutio.online`: the web app at the root, the
   account page at `/account`, each with its own CSP). The files come from CI: on pushes to `dev`
   the "Web version (wasm32)" job builds them with the release builds' server and keys and keeps
@@ -105,8 +107,6 @@ against the pinned key. The first real release through `windows-sign` is still t
 that job; a dry run beforehand (`gh workflow run release.yml --ref main -f desktop=true -f
 android=true -f dry-run=true`) costs nothing.
 
-Supabase production is at migration `20261220020000` with the `tutio-signup` function of
-2026-12-20.
 - **Decide on Android developer verification before its 2027 global rollout.** Since
   2026-09-30 Google enforces it only for installs from a few partner stores; sideloaded APKs
   like Tutio's aren't affected yet. Once it reaches all sources, installing *or updating* an
