@@ -765,7 +765,7 @@ const failing = new Set(
   (typeof location !== "undefined" ? (new URLSearchParams(location.search).get("fail") ?? "") : "").split(",").filter(Boolean),
 );
 // `tutioMock.works("library_list")` in the console: that one stops failing, to try again.
-Object.assign((globalThis as { tutioMock?: object }).tutioMock ?? {}, { works: (cmd: string) => failing.delete(cmd) });
+Object.assign(((globalThis as { tutioMock?: object }).tutioMock ??= {}), { works: (cmd: string) => failing.delete(cmd) });
 
 export async function mockInvoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ? [] : [ArgsOf<K>]): Promise<RetOf<K>> {
   const key = (args[0] as { key?: unknown } | undefined)?.key;

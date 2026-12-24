@@ -4,15 +4,24 @@
 // same "player" events. Never bundled in production builds (only `mock.ts` imports it).
 import type { Chapter, PlaybackInfo, PlayerEvent, SkipSegment } from "./types";
 
+
+
 type Listener = (e: PlayerEvent) => void;
 const listeners = new Set<Listener>();
 
 const LENGTH = 42 * 60;
 const state = { time: 0, paused: false, volume: 100, muted: false, aid: 1, sid: 2 as number | "no" };
 let clock: ReturnType<typeof setInterval> | undefined;
+let loadTimer: ReturnType<typeof setTimeout> | undefined;
+let pictureTimer: ReturnType<typeof setTimeout> | undefined;
+let stalled = false;
+const test = { prepare: 0, resumes: [] as (number | null)[] };
 
 const emit = (e: PlayerEvent) => listeners.forEach((l) => l(e));
-const prop = (name: string, value: unknown) => emit({ type: "property", name, value });
+const prop = (name: string, value: unknown) => {
+  if (name === "time-pos" && typeof value === "number") state.time = value;
+  emit({ type: "property", name, value });
+};
 
 // A recap, the opening and the credits, as chapters (mpv's `chapter-list`).
 const CHAPTERS: Chapter[] = [
@@ -60,7 +69,7 @@ function reportEnd() {
 }
 
 function tick() {
-  if (state.paused || atEnd) return;
+  if (state.paused || atEnd || stalled) return;
   state.time = Math.min(LENGTH, state.time + 1);
   prop("time-pos", state.time);
   prop("demuxer-cache-time", Math.min(LENGTH, state.time + 240));
@@ -69,12 +78,15 @@ function tick() {
 
 export async function mockPlay(resumeAt: number | null): Promise<PlaybackInfo> {
   mockStop();
+  stalled = false;
+  test.prepare++;
+  test.resumes.push(resumeAt);
   await new Promise((r) => setTimeout(r, 900));
   state.time = resumeAt ?? 0;
   state.paused = false;
   atEnd = false;
   // Like the real engine, the file's events come after `play` has answered.
-  setTimeout(started, 50);
+  loadTimer = setTimeout(started, 50);
   return { url: "https://example.invalid/preview.mkv" };
 }
 
@@ -88,7 +100,7 @@ function started() {
   prop("pause", false);
   // Two moving positions count as a picture, like a real stream's first frames.
   prop("time-pos", state.time);
-  setTimeout(() => {
+  pictureTimer = setTimeout(() => {
     emit({ type: "playbackRestart" });
     tick();
   }, 300);
@@ -100,10 +112,38 @@ function mockFail() {
   mockStop();
   emit({ type: "endFile", reason: "error", error: "connection lost (mock)" });
 }
-(globalThis as { tutioMock?: unknown }).tutioMock = { fail: mockFail };
+
+/** Buffering, a late track list and a resume, as the real engines report them. No real source URL
+ * appears in this test-only state: the title and its seconds are all the tests need. */
+function mockStall() {
+  stalled = true;
+  prop("paused-for-cache", true);
+}
+function mockResume() {
+  stalled = false;
+  prop("paused-for-cache", false);
+  tick();
+}
+function mockLateTracks() {
+  prop("track-list", tracks());
+}
+const mockApi = {
+  fail: mockFail,
+  stall: mockStall,
+  resume: mockResume,
+  tracks: mockLateTracks,
+  snapshot: () => ({ ...test, time: state.time }),
+};
+const globalMock = globalThis as { tutioMock?: object };
+Object.assign((globalMock.tutioMock ??= {}), mockApi);
+if (typeof location !== "undefined" && new URLSearchParams(location.search).has("stall")) {
+  setTimeout(mockStall, 2000);
+}
 
 export function mockStop() {
   clearInterval(clock);
+  clearTimeout(loadTimer);
+  clearTimeout(pictureTimer);
   clock = undefined;
 }
 

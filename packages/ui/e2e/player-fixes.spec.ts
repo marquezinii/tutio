@@ -299,6 +299,116 @@ test.describe("on a phone", () => {
   });
 });
 
+// The app's stand-in player (mockPlayer.ts): timers, tracks and positions can be driven exactly,
+// without a codec or a real network. This is the same page as the web player's, not the real Media3.
+type MockPlayer = {
+  stall: () => void;
+  resume: () => void;
+  tracks: () => void;
+  snapshot: () => { prepare: number; time: number; resumes: (number | null)[] };
+};
+
+async function mockFilm(page: Page) {
+  await page.clock.install({ time: new Date("2026-12-23T12:00:00Z") });
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "v3-cinemeta.strem.io") return route.abort();
+    const path = decodeURIComponent(url.pathname);
+    if (path.endsWith("/manifest.json")) {
+      return route.fulfill({
+        json: {
+          id: "com.linvo.cinemeta", version: "3.0.0", name: "Cinemeta",
+          resources: ["catalog", "meta"], types: ["movie", "series"], idPrefixes: ["tt"],
+          catalogs: [
+            { type: "movie", id: "top", name: "Popular", extra: [{ name: "search" }] },
+            { type: "series", id: "top", name: "Popular", extra: [{ name: "search" }] },
+          ],
+        },
+      });
+    }
+    const movie = { id: "tt4000", type: "movie", name: "Mock Film", releaseInfo: "2026", genres: [], cast: [], director: [], videos: [], trailerStreams: [] };
+    const show = { ...movie, id: "tt4001", type: "series", name: "Mock Show" };
+    if (path.includes("/catalog/")) return route.fulfill({ json: { metas: [movie, show] } });
+    return route.fulfill({ json: { meta: movie } });
+  });
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.locator('a.card[href="/detail/movie/tt4000"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+}
+
+const mockSnapshot = (page: Page) => page.evaluate(() => (window as unknown as { tutioMock: MockPlayer }).tutioMock.snapshot());
+const mockStall = (page: Page) => page.evaluate(() => (window as unknown as { tutioMock: MockPlayer }).tutioMock.stall());
+const mockTracks = (page: Page) => page.evaluate(() => (window as unknown as { tutioMock: MockPlayer }).tutioMock.tracks());
+
+test("a stalled source gives way at 30 seconds, not 29.9, and resumes at the last good position", async ({ page }) => {
+  await mockFilm(page);
+  await page.clock.runFor(6000);
+  const before = await mockSnapshot(page);
+  await mockStall(page);
+  const frozen = await mockSnapshot(page);
+  await page.clock.runFor(29_900);
+  expect((await mockSnapshot(page)).prepare).toBe(before.prepare);
+  await page.clock.runFor(200);
+  await expect(page.getByText("Preview · 720p")).toBeVisible();
+  const after = await mockSnapshot(page);
+  expect(after.prepare).toBe(before.prepare + 1);
+  expect(after.resumes.at(-1)).toBe(frozen.time);
+  expect(after.time).toBeGreaterThanOrEqual(frozen.time);
+});
+
+test("a paused film never falls back when its source is buffering", async ({ page }) => {
+  await mockFilm(page);
+  await page.clock.runFor(6000);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  const before = await mockSnapshot(page);
+  await mockStall(page);
+  await page.clock.runFor(60_000);
+  expect((await mockSnapshot(page)).prepare).toBe(before.prepare);
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+});
+
+test("manual English survives late tracks, and the next source keeps it without resetting time", async ({ page }) => {
+  await mockFilm(page);
+  await page.clock.runFor(6000);
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  const audio = page.getByRole("group", { name: "Audio", exact: true });
+  await audio.getByRole("menuitemradio", { name: /Brazilian Portuguese/ }).click();
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  await audio.getByRole("menuitemradio", { name: /^English/ }).click();
+  await mockTracks(page);
+  const before = await mockSnapshot(page);
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  await expect(audio.getByRole("menuitemradio", { name: /^English/ })).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await mockStall(page);
+  const frozen = await mockSnapshot(page);
+  await page.clock.runFor(30_100);
+  await expect(page.getByText("Preview · 720p")).toBeVisible();
+  await mockTracks(page);
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  await expect(audio.getByRole("menuitemradio", { name: /^English/ })).toHaveAttribute("aria-checked", "true");
+  const after = await mockSnapshot(page);
+  expect(after.prepare).toBe(before.prepare + 1);
+  expect(after.resumes.at(-1)).toBe(frozen.time);
+  expect(after.time).toBeGreaterThanOrEqual(frozen.time);
+});
+
+test("subtitle delay doesn't accumulate when tracks arrive or the value is changed again", async ({ page }) => {
+  await mockFilm(page);
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  const later = page.getByRole("menuitem", { name: "Show subtitles later" });
+  const delay = page.locator(".sync").filter({ has: page.getByText("Subtitle timing") }).locator(".delay");
+  await later.click();
+  await later.click();
+  await expect(delay).toHaveText("+0.2 s");
+  await mockTracks(page);
+  await later.click();
+  await expect(delay).toHaveText("+0.3 s");
+  await expect(delay).not.toHaveText("+0.7 s");
+});
+
 test("a title found by another id is the one in the library, with its marks and sources", async ({ page, context }) => {
   const core = await webVersion(context, { "tt4000": {} });
   // Opened by TMDB's id; the add-on's answer goes by IMDb's, and so does all that is kept of it.
