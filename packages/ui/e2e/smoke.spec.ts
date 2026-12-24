@@ -891,7 +891,7 @@ async function openFirstLaunch(page: Page) {
 
 test("the first launch guides through add-ons, profiles and the account, then lands home", async ({ page }) => {
   const guide = await openFirstLaunch(page);
-  await expect(guide.getByRole("heading", { name: "Bring your add-ons" })).toBeVisible();
+  await expect(guide.getByRole("heading", { name: "Bring what you already use" })).toBeVisible();
   await expect(guide.getByText("Step 1 of 3")).toBeVisible();
 
   // Importing happens in place, and its button moves on to the next step.
@@ -914,7 +914,7 @@ test("the first launch guides through add-ons, profiles and the account, then la
 
   // The account, by its emailed code (the mock's is 123456). The family's own choices are on the
   // site: no lock switch here.
-  await expect(guide.getByRole("heading", { name: "Family on every device" })).toBeVisible();
+  await expect(guide.getByRole("heading", { name: "Continue on other devices" })).toBeVisible();
   await expect(guide.getByRole("checkbox")).toHaveCount(0);
   await expect(guide.getByRole("link", { name: "Open my account" })).toHaveAttribute("href", "https://tutio.online/en/account");
   await guide.getByRole("button", { name: "Create account" }).click();
@@ -934,7 +934,7 @@ test("the first launch guides through add-ons, profiles and the account, then la
 
 test("the first-launch guide keeps the keyboard inside and can be skipped to Add-ons", async ({ page }) => {
   const guide = await openFirstLaunch(page);
-  await expect(guide.getByRole("heading", { name: "Bring your add-ons" })).toBeVisible();
+  await expect(guide.getByRole("heading", { name: "Bring what you already use" })).toBeVisible();
   // Tab never reaches the page behind; only the window's own controls stay reachable (kept on
   // purpose over every full-screen dialog, a11y.ts `data-modal-keep`).
   let inside = 0;
