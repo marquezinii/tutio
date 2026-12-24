@@ -164,6 +164,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   // only where playback was asked to start: reporting it would tell the page the picture
   // arrived, which stops its watchdog from moving on from a dead link.
   private var started = false
+  private var live = false
 
   private val ticker = object : Runnable {
     override fun run() {
@@ -572,7 +573,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       if (uri == spec.uri) spec else spec.withUri(uri)
     }
     val factory = DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).setSubtitleParserFactory(sideSubs.parsers())
-    p.setMediaSource(factory.createMediaSource(item), startMs)
+    p.setMediaSource(factory.createMediaSource(item), MediaRules.startPosition(startMs, live))
     p.prepare()
     p.playWhenReady = playWhenReady
   }
@@ -748,6 +749,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       lastDuration = -1.0
       // Each file has its own timing: a delay set for the last one means nothing here.
       subShift.us = 0L
+      // The page names no start for a live stream only: it opens where it is now.
+      live = args.isNull("start")
       val start = args.optDouble("start", 0.0).let { if (it.isNaN()) 0.0 else it }
       showHost(true)
       watching = true

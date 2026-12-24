@@ -83,6 +83,8 @@
   let up = $state(false);
   let shift = $state(0);
   $effect(() => {
+    // Measured again when the lists arrive or one is made: the panel grows with them.
+    void lists;
     if (!open || !panel || !root) return;
     // Measured from the button (which never moves) and the panel's own size, so a position
     // left over from the last time it opened can't skew the answer.

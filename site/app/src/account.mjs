@@ -540,12 +540,18 @@ export class Account {
     return this.patchProfile(uid, { pin: hash });
   }
 
-  /** Mark a profile as a kids profile or not. Never the main profile, which speaks for the household. */
-  async setKids(uid, kids) {
+  /** Mark a profile as a kids profile or not. Never the main profile, which speaks for the household.
+   * One that chose no language gets `lang`: devices rate its titles by it, and would otherwise each
+   * go by their own. */
+  async setKids(uid, kids, lang) {
     this.requireRecent();
     if (kids) {
-      const { mainUid } = await this.household();
+      const { mainUid, profiles } = await this.household();
       if (uid === mainUid) throw new AccountError("main_profile");
+      const chosen = profiles.find((p) => p.uid === uid)?.prefs[LANG_FIELD];
+      if (lang && typeof chosen !== "string") {
+        await this.writeSetting(PROFILE_PREFS_PREFIX + uid, (raw) => JSON.stringify({ [LANG_FIELD]: lang, ...savedObject(raw) }));
+      }
     }
     return this.patchProfile(uid, { kids: kids === true });
   }

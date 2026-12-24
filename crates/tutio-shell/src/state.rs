@@ -37,6 +37,9 @@ pub struct AppState {
     /// Bumped by every play/stop, so a slow attempt that finishes after the player moved on
     /// (automatic mode skipping a source) is discarded instead of hijacking playback.
     pub play_gen: std::sync::atomic::AtomicU64,
+    /// Counts the choices made in the player's subtitle menu: subtitles still downloading when
+    /// one is made never switch themselves on over it (R-PLAY-10).
+    pub sub_picks: std::sync::atomic::AtomicU64,
     /// Held while `play` checks it is still current and loads, and while `player_stop` moves
     /// the generation on and stops: a stop can't fall between a play's check and its load.
     pub play_lock: Mutex<()>,
@@ -153,6 +156,7 @@ impl AppState {
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
             play_gen: Default::default(),
+            sub_picks: Default::default(),
             play_lock: Mutex::new(()),
             tmdb,
             player_building: Default::default(),
@@ -184,8 +188,9 @@ impl AppState {
             .pending_default_addons(&installed)
     }
 
-    /// Installs the default add-ons still pending, in the background. Called by `init`.
-    fn offer_default_addons(&self, app: &AppHandle) {
+    /// Installs the default add-ons still pending, in the background. Called by `init`, and
+    /// after signing out.
+    pub(crate) fn offer_default_addons(&self, app: &AppHandle) {
         let defaults = self.pending_default_addons();
         if defaults.is_empty() {
             return;
@@ -499,6 +504,7 @@ impl AppState {
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
             play_gen: Default::default(),
+            sub_picks: Default::default(),
             play_lock: Mutex::new(()),
             tmdb: tutio_core::tmdb_service::TmdbService::new(None),
             player_building: Default::default(),

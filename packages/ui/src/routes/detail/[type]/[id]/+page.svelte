@@ -115,14 +115,14 @@
   const genres = $derived((meta?.genres ?? []).slice(0, 3).map((g) => genreLabel(g, locale())));
   /** Episodes in watching order: seasons 1, 2…, extras (season 0) last. */
   const ordered = $derived(meta ? sortEpisodes(meta.videos) : []);
-  /** Episode "Watch" starts in automatic mode: the selected one, else where to resume. */
+  /** Episode "Watch" starts: the selected one, else where to resume. */
   const nextEpisode = $derived.by(() => {
     if (!meta || !isSeries) return null;
     return selected ?? resumeEpisode(meta.videos, seen) ?? null;
   });
-  // What "Watch" would play: the movie, or the episode selected or (automatic mode) next to see.
+  // What "Watch" would play: the movie, or the episode selected or next to see.
   // By its id: marking another episode as seen must not ask, and blink the button, again.
-  const startId = $derived(selected?.id ?? (meta && !isSeries ? meta.id : auto ? nextEpisode?.id : null) ?? null);
+  const startId = $derived(selected?.id ?? (meta && !isSeries ? meta.id : nextEpisode?.id) ?? null);
   $effect(() => {
     const videoId = startId;
     resumable = null;
@@ -137,6 +137,9 @@
       stale = true;
     };
   });
+  // The episode to watch is only announced: Watch says when it comes and starts no search
+  // (R-LIB-5). A saved place means it is out, whatever its date says.
+  const waiting = $derived(!resumable && !!nextEpisode && upcoming(nextEpisode));
   // The season was picked by hand: loading what was watched must not move it.
   let seasonPicked = false;
   function pickSeason(s: number) {
@@ -308,7 +311,7 @@
       return;
     }
     if (isSeries && !selected) {
-      const first = episodes[0] ?? meta.videos[0];
+      const first = nextEpisode ?? meta.videos[0];
       if (first) selectEpisode(first);
     }
     sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" });
@@ -359,7 +362,7 @@
     // Catching up on a series: the episodes before this one were probably seen too.
     const main = seriesEpisodes(meta.videos);
     const at = main.findIndex((v) => v.id === itemId);
-    earlier = on && at > 0 ? main.slice(0, at).filter((v) => !next.has(v.id)) : [];
+    earlier = on && at > 0 ? main.slice(0, at).filter((v) => !next.has(v.id) && !upcoming(v)) : [];
     await saveSeen(seenMarks(meta, [itemId]), on, prev);
   }
 
@@ -395,20 +398,26 @@
     await saveSeen(seenMarks(meta, list.map((v) => v.id)), true, prev);
   }
 
+  // Marking a season means what has come out of it; unmarking clears all of it, any mark made
+  // by hand on an announced episode too.
+  const markable = $derived(episodes.filter((v) => !upcoming(v)));
+  const seasonMarked = $derived(markable.every((v) => seen.has(v.id)));
+
   async function toggleSeasonSeen() {
     if (!meta) return;
-    const all = episodes.every((v) => seen.has(v.id));
+    const all = seasonMarked;
+    const targets = all ? episodes : markable;
     const prev = seen;
     const next = new Set(seen);
-    for (const v of episodes) {
+    for (const v of targets) {
       if (all) next.delete(v.id);
       else next.add(v.id);
     }
     seen = next;
     // Marking season 3 by hand: seasons 1 and 2 are likely seen too.
     const first = ordered.findIndex((v) => v.id === episodes[0]?.id);
-    earlier = !all && season && first > 0 ? ordered.slice(0, first).filter((v) => (v.season ?? 0) > 0 && !next.has(v.id)) : [];
-    await saveSeen(seenMarks(meta, episodes.map((v) => v.id)), !all, prev);
+    earlier = !all && season && first > 0 ? ordered.slice(0, first).filter((v) => (v.season ?? 0) > 0 && !next.has(v.id) && !upcoming(v)) : [];
+    await saveSeen(seenMarks(meta, targets.map((v) => v.id)), !all, prev);
   }
 
   // The button flips at once and goes back if the save fails (lib/libraryButton.svelte.ts).
@@ -610,13 +619,13 @@
               <Icon name="restart" size={20} />
               <span>{t("action.fromStart")}</span>
             </button>
+          {:else if waiting && nextEpisode}
+            <button class="btn" disabled>{t("player.comingOn", { date: epDate(nextEpisode) })}</button>
           {:else}
             <button class="btn" class:primary={!resumable} class:glass={!!resumable} onclick={watch}>
               <Icon name="tplay" size={18} fill />
-              {#if auto && nextEpisode}
+              {#if nextEpisode}
                 {watchLabel(nextEpisode)}
-              {:else if selected}
-                {watchLabel(selected)}
               {:else}
                 {t("action.watch")}
               {/if}
@@ -696,10 +705,10 @@
         <section aria-label={t("detail.episodes")}>
           <div class="season-bar">
             <SeasonPicker {seasons} {season} onpick={pickSeason} />
-            {#if episodes.length}
+            {#if markable.length || episodes.some((v) => seen.has(v.id))}
               <button class="season-seen" onclick={toggleSeasonSeen}>
                 <Icon name="check" size={16} />
-                {episodes.every((v) => seen.has(v.id)) ? t("detail.unmarkSeason") : t("detail.markSeason")}
+                {seasonMarked ? t("detail.unmarkSeason") : t("detail.markSeason")}
               </button>
             {/if}
           </div>

@@ -297,6 +297,26 @@ test("the kids mark never goes on the main profile", async () => {
   );
 });
 
+// Devices rate a kids profile's titles by its language: with none of its own, each would go
+// by its system's.
+test("marking a kids profile gives it a language when it chose none", async () => {
+  const rows = [{ key: MAIN_PROFILE_KEY, value: "b", updated_at: 5 }];
+  const { acc, server } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    ...household("b"),
+    "GET /rest/v1/settings": (c) => rows.filter((r) => !c.query.includes("key=eq.") || c.query.includes(`key=eq.${r.key}`)),
+    "POST /rest/v1/settings": (c) => void rows.push(...c.body),
+    "PATCH /rest/v1/profiles": (c) => [{ uid: "x", ...c.body }],
+  });
+  await acc.signIn("ana@example.com", "pw");
+  await acc.setKids("a", true, "pt-BR");
+  const written = server.calls.filter((c) => c.method === "POST" && c.path === "/rest/v1/settings");
+  assert.deepEqual(
+    written.map((c) => [c.body[0].key, JSON.parse(c.body[0].value)]),
+    [["account.prefs.a", { lang: "pt-BR" }]],
+  );
+});
+
 test("the family lock is dated after both this clock and the server's row, and read back", async () => {
   let row = { value: "0", updated_at: 2_000_000 }; // a device whose clock runs ahead
   const { acc, server, clock } = account({

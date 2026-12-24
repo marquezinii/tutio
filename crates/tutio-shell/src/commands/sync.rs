@@ -425,6 +425,8 @@ pub async fn sync_sign_out(
         .map_err(err)?;
     *state.profile.lock().unwrap() = tutio_core::store::SEEDED_PROFILE;
     let _ = state.reload_addons().await;
+    // A removed stock add-on comes back now, not only at the next launch (R-SYNC-5).
+    state.offer_default_addons(&app);
     let _ = app.emit("addons-changed", ());
     let _ = app.emit("sync-changed", ());
     Ok(false)

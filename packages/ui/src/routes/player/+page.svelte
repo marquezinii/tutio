@@ -4,6 +4,9 @@
   // picture-in-picture: the next episode may start in the small window.
   const engine = { volume: 100, muted: false, pip: false, pipAvailable: false };
   const LIVE_TYPES = new Set(["tv", "channel"]);
+  // Surely not live: with nowhere to resume they start at 0, named. Anything else is left to the
+  // player, which opens a live stream at what is on now (R-PLAY-16).
+  const ON_DEMAND_TYPES = new Set(["movie", "series", "anime"]);
 </script>
 
 <script lang="ts">
@@ -143,6 +146,15 @@
     menu = null;
     swallowClick = true;
   }
+  // A click leaves no focus on a button: the next Space pauses instead of pressing it again.
+  // Tab still gets there, and Space then presses it.
+  function onMouseDown(e: MouseEvent) {
+    if (!(e.target as Element).closest("button")) return;
+    e.preventDefault();
+    // A slider used before gives it up too, or it stays open (the volume).
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && active.type === "range") active.blur();
+  }
   // The controls are being pressed (a finger on the timeline): they don't go away under it.
   let held = false;
   function onPointerUp() {
@@ -188,6 +200,9 @@
   let segmentsAsked = "";
   // The episode after this one (series only), for the "Next episode" button and Shift+N.
   let following = $state<Video | null>(null);
+  // The same one as the add-on lists it, announced or not: what "Continue watching" gets.
+  // Undefined until the title's page has answered.
+  let listedNext: Video | null | undefined;
   // Last subtitle track that was on, so C can switch subtitles back on.
   let lastSub: number | null = null;
   let fullscreen = $state(false);
@@ -210,9 +225,9 @@
   let attempt = 0;
   let queue: Candidate[] = [];
   const tried: string[] = [];
-  // Batches asked of automatic mode. The backend hands over a dozen links at a time: when a
-  // full batch failed, a second one (without the links tried) may still hold one that works.
-  const BATCH = 12;
+  // Batches asked of automatic mode. When every link of the first one failed, a second one
+  // (without the links tried) may still hold one that works: the backend hands over a dozen at
+  // a time, and add-ons that answered late are in the next.
   let fetches = 0;
   let lastBatch = 0;
   // The title's length from its page ("45 min"): tells a "downloading…" clip from the episode.
@@ -243,6 +258,11 @@
   // link (its stop/unload) and must not be credited to, or blamed on, the new one.
   let attemptLive = false;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
+  // The wait for the first picture under way, in ms (0: none).
+  let deadline = 0;
+  // Android, off screen and not in the small window: the player opens a source paused and says
+  // nothing of it, so no deadline runs there, or every source in turn would be blamed.
+  const offScreen = () => isAndroid && document.hidden && !pip;
   // Once playing, the wait for more has a limit too. In manual mode nobody else would step in:
   // the film goes on waiting, as asked, and the person decides.
   const stalled = new StallWatch(() => {
@@ -251,7 +271,7 @@
   $effect(() => stalled.hold("offline", !net.online));
   /** The source being tried is over with, one way or another: neither clock may speak of it. */
   function stopClocks() {
-    clearTimeout(watchdog);
+    disarm();
     stalled.reset();
   }
   const dub = new DubChoice(request?.dub);
@@ -276,8 +296,20 @@
   const isTorrent = (c: Candidate) => isTorrentStream(c.stream);
 
   function arm(ms: number) {
+    deadline = ms;
+    runClock();
+  }
+
+  function disarm() {
     clearTimeout(watchdog);
-    watchdog = setTimeout(() => failed(t("player.timeout")), ms);
+    deadline = 0;
+  }
+
+  /** Starts the deadline over, or holds it (and the wait for peers) while off screen. */
+  function runClock() {
+    clearTimeout(watchdog);
+    if (offScreen()) peerlessSince = null;
+    else if (deadline) watchdog = setTimeout(() => failed(t("player.timeout")), deadline);
   }
 
   // Why the last link failed: shown when it was the only one ("Finding the best source…"
@@ -290,8 +322,8 @@
 
   async function next() {
     if (!request || exiting) return;
-    clearTimeout(watchdog);
-    if (!queue.length && fallback && (fetches === 0 || (fetches === 1 && lastBatch >= BATCH))) {
+    disarm();
+    if (!queue.length && fallback && (fetches === 0 || (fetches === 1 && lastBatch > 0))) {
       status = "opening";
       if (fetches === 0) message = t("player.finding");
       fetches++;
@@ -348,7 +380,8 @@
     // that it broke) before `play` answers: with a sound mode on, it prepares the sound first.
     attemptLive = inWeb;
     try {
-      await api.play(c.stream, resumeAt, request.meta.type, request.videoId);
+      const startAt = resumeAt ?? (ON_DEMAND_TYPES.has(request.meta.type) ? 0 : undefined);
+      await api.play(c.stream, startAt, request.meta.type, request.videoId);
       if (mine !== attempt || exiting) return;
       attemptLive = true;
       api.playerSet("speed", speed).catch(() => {});
@@ -406,8 +439,12 @@
     lastFailure = reason;
     attemptLive = false;
     creditDue = null;
-    if (current) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream));
-    if (time > 1 && !clip && !keepsSavedPlace(resumeAt, playedFrom, time)) {
+    // Without a network no source is to blame (R-PLAY-14), and the next ones would fail the
+    // same way: the offline screen waits, and starts again from here once there is one.
+    const online = net.online;
+    if (current && online) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream));
+    // A live channel has no place to go on from: the next link's window is another one.
+    if (!LIVE_TYPES.has(request.meta.type) && time > 1 && !clip && !keepsSavedPlace(resumeAt, playedFrom, time)) {
       resumeAt = time; // a link that died mid-film continues where it stopped
       // Saved now: the next link starts from zero until it plays, so leaving while it
       // connects would keep only the last periodic save (up to 10 s earlier).
@@ -417,19 +454,22 @@
     // it would play behind the error screen, or be credited after being blamed. A full stop
     // cancels it in the backend and lets its torrent go; `attempt` drops its late answer here.
     attempt++;
-    if (fallback) message = reason;
-    else {
-      status = "error";
-      message = reason;
-    }
+    message = reason;
+    if (!fallback && online) status = "error";
     await api.playerStop().catch(() => {});
-    if (fallback && !exiting) next();
+    if (exiting) return;
+    if (!online) {
+      queue = [];
+      status = "error";
+      // Back while the player was stopping: the effect below never saw this screen offline.
+      if (net.online) startAgain();
+    } else if (fallback) next();
   }
 
   function pictureArrived() {
     if (gotPicture) return;
     gotPicture = true;
-    clearTimeout(watchdog);
+    disarm();
     stalled.hold("opening", false);
     creditDue = Date.now() - attemptStart;
     creditFrom = null;
@@ -521,6 +561,9 @@
     api.prefetchSources(request.meta.type, following.id).catch(() => {});
   }
 
+  // The next episode was already queued for the credits the film is in now.
+  let queuedAtCredits = false;
+
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
   // `doing` tells Trakt and SIMKL, when the profile connected them, what the player is
   // doing (the backend tells them once per change). Nothing plays before the first picture:
@@ -534,13 +577,23 @@
     // This link started over from 0:00: the place the person left is worth more, for now.
     if (keepsSavedPlace(resumeAt, playedFrom, time)) return Promise.resolve();
     const now = Date.now();
-    if (!force && now - lastSaved < 10_000) return Promise.resolve();
+    const finished = time / duration >= FINISHED;
+    // Into the credits: saved at once and the next episode queued right then, since closing the
+    // app or the tab from here on runs nothing that could do it (R-LIB-5).
+    const credits = finished && !queuedAtCredits && gotPicture && !!request.video;
+    if (!force && !credits && now - lastSaved < 10_000) return Promise.resolve();
     lastSaved = now;
+    // Saved short of them, this episode is the title's latest again: the next time queues anew.
+    queuedAtCredits = finished && (queuedAtCredits || credits);
     // Only a link that actually played is worth resuming with.
     const stream = gotPicture && current ? current.stream : null;
-    return api
+    const saved = api
       .saveProgress(progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream }), doing, ownerUid)
       .catch(() => {});
+    // This episode's own save first: a finished one keeps its date on the later saves, so the
+    // next one stays the title's latest.
+    if (credits) void saved.then(() => queueNext(listedNext));
+    return saved;
   }
 
   // The window stays opaque until mpv has drawn a frame, so nothing behind the app shows
@@ -695,6 +748,8 @@
             pip = engine.pip = e.value === true;
             if (pip) menu = null;
             else poke();
+            // Closing the small window can leave the page hidden with nothing else to say it.
+            runClock();
             break;
           case "pip-available":
             pipAvailable = engine.pipAvailable = e.value === true;
@@ -730,7 +785,12 @@
             // keep-open=yes means mpv pauses on the last frame instead of sending end-file.
             if (e.value === true && status !== "error" && gotPicture) ended();
             // Seeking back from the end (← during the countdown) means "keep watching".
-            else if (e.value === false && ending) resumeAfterEnd();
+            else if (e.value === false && ending) {
+              resumeAfterEnd();
+              // mpv paused on the last frame and stays paused; a browser and Android go on by
+              // themselves.
+              if (!isAndroid && !inWeb && paused && !exiting) command("cycle", "pause");
+            }
             break;
         }
     }
@@ -739,11 +799,10 @@
   /**
    * An episode was watched to the credits: "Continue watching" moves on to the next one (at
    * the start, or where it was left), like Netflix and Stremio, instead of dropping the series.
+   * Asked as the credits start and again on every way out: the last one asked is the one there.
    */
-  let queued = false;
   async function queueNext(known?: Video | null) {
-    if (owner !== viewer() || queued || !request?.video || duration <= 0 || time / duration < FINISHED) return;
-    queued = true;
+    if (owner !== viewer() || !request?.video || duration <= 0 || time / duration < FINISHED) return;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
     if (!next || !request || owner !== viewer()) return;
     const started = await api.progress(next.id).catch(() => null);
@@ -1272,6 +1331,7 @@
       const until = performance.now() + 100;
       while (performance.now() < until);
     };
+    if (isAndroid) document.addEventListener("visibilitychange", runClock);
     if (inWeb) {
       document.addEventListener("visibilitychange", hiding);
       addEventListener("pagehide", closing);
@@ -1299,7 +1359,7 @@
       // Nobody to download from: after 15 s with no peer at all (and no picture yet) the next
       // link is tried instead of waiting out the whole minute. Counted once the torrent is
       // open: before its metadata arrives the engine has nothing to report.
-      if (live && !gotPicture && attemptLive && fallback) {
+      if (live && !gotPicture && attemptLive && fallback && !offScreen()) {
         if (live.peers > 0) peerlessSince = null;
         else if (peerlessSince === null) peerlessSince = Date.now();
         else if (Date.now() - peerlessSince > 15_000) failed(t("player.noPeers"));
@@ -1330,7 +1390,14 @@
       }
       const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < FINISHED;
       resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
-      if (request.video) nextVideo().then((v) => { if (!exiting) following = nextToPlay(v); }).catch(() => {});
+      if (request.video)
+        nextVideo()
+          .then((v) => {
+            if (exiting) return;
+            listedNext = v;
+            following = nextToPlay(v);
+          })
+          .catch(() => {});
       // The title's length, to tell a debrid service's "downloading…" clip from it.
       api
         .meta(request.meta.type, request.meta.id)
@@ -1357,6 +1424,7 @@
         if (fullscreen) setFull(false).catch(() => {});
       }
       exiting = true;
+      document.removeEventListener("visibilitychange", runClock);
       document.removeEventListener("visibilitychange", hiding);
       removeEventListener("pagehide", closing);
       removeEventListener("pagehide", lastMoment);
@@ -1410,6 +1478,7 @@
   class:mobile={touchPlayer}
   class:pip
   class:hide-cursor={!showUi}
+  onmousedown={onMouseDown}
   onmousemove={touchPlayer ? undefined : poke}
   ondblclick={touchPlayer ? undefined : onDoubleClick}
   onwheel={touchPlayer ? undefined : onWheel}

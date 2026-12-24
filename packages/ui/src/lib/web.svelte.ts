@@ -144,6 +144,8 @@ function boot(take: boolean) {
 async function close(status: "elsewhere" | "failed", error = "", database = false) {
   closedReason = status === "elsewhere" ? "web_elsewhere" : error || "web_failed";
   stopBackgroundSync();
+  // The tab that has Tutio decides when a new version comes in: it would take that tab over too.
+  if (status === "elsewhere") holdProgram(Infinity);
   worker?.terminate();
   worker = null;
   await noDatabase(status, error, database);
@@ -162,12 +164,22 @@ async function noDatabase(status: "elsewhere" | "failed", error = "", database =
 /** Set by "Use here", for the page that opens next. */
 const TAKE = "tutio.take";
 
+/**
+ * No other page has the database. It waits a moment for the lock: right after a reload, the old
+ * page's worker may still hold it.
+ */
+async function alone(): Promise<boolean> {
+  if (!navigator.locks) return true;
+  return navigator.locks.request("tutio-database", { signal: AbortSignal.timeout(1000) }, () => true).catch(() => false);
+}
+
 let starting = false;
 async function started() {
   if (starting || typeof Worker === "undefined") return;
   starting = true;
-  // A version kept since the last visit comes in now: the page opens again with it.
-  if (await enterNewVersion()) return;
+  // A version kept since the last visit comes in now: the page opens again with it. Not while
+  // another tab has Tutio open: the new version would take that one over too (R-UPD-4).
+  if (await enterNewVersion(alone)) return;
   // In a browser that keeps nothing for the page, the worker finds out and says so.
   const take = inTab.get(TAKE) !== null;
   inTab.remove(TAKE);

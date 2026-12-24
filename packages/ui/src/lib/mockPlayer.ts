@@ -15,6 +15,8 @@ let opening: ReturnType<typeof setTimeout>[] = [];
 const starts: (number | null)[] = [];
 // The source stopped sending: the film stands still until it does again.
 let dry = false;
+// The files asked for from now on never show a picture, like a dead source.
+let dead = false;
 
 const emit = (e: PlayerEvent) => listeners.forEach((l) => l(e));
 const prop = (name: string, value: unknown) => emit({ type: "property", name, value });
@@ -61,12 +63,14 @@ export function mockListen(cb: (e: { event: string; id: number; payload: unknown
   return () => listeners.delete(l);
 }
 
-// keep-open: at the end the engine stays on the last frame and says so (and unsays it when
-// sent back).
+// keep-open: at the end the engine stays on the last frame, paused, and says so (sent back,
+// it unsays the end and stays paused).
 let atEnd = false;
 function reportEnd() {
   const end = state.time >= LENGTH;
-  if (end !== atEnd) prop("eof-reached", (atEnd = end));
+  if (end === atEnd) return;
+  if (end) prop("pause", (state.paused = true));
+  prop("eof-reached", (atEnd = end));
 }
 
 function tick() {
@@ -86,7 +90,7 @@ export async function mockPlay(resumeAt: number | null): Promise<PlaybackInfo> {
   state.paused = false;
   atEnd = false;
   // Like the real engine, the file's events come after `play` has answered.
-  opening = [setTimeout(started, 50)];
+  opening = dead ? [] : [setTimeout(started, 50)];
   return { url: "https://example.invalid/preview.mkv" };
 }
 
@@ -122,6 +126,8 @@ function mockFail() {
 const controls = {
   fail: mockFail,
   wait: mockWait,
+  /** The sources opened from now on never show a picture. */
+  dead: () => void (dead = true),
   /** The list of tracks comes again, as it does when subtitles arrive. */
   tracks: () => prop("track-list", tracks()),
   now: () => ({ starts: [...starts], time: state.time }),

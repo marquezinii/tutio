@@ -560,7 +560,13 @@ pub fn merge_people(
         };
         if own {
             store.restore_profile_look(target, &person.data)?;
-            store.save_profile_prefs(target, person.data.prefs.clone())?;
+            let mut prefs = person.data.prefs.clone();
+            // A kids profile's language decides whose country rates its titles: the account's
+            // page chooses it (R-PROF-10).
+            if store.is_kids(target)? {
+                prefs.remove("lang");
+            }
+            store.save_profile_prefs(target, prefs)?;
         }
         let counts = store.merge_profile_data(target, &person.data)?;
         reports.push(MergedPerson {
@@ -986,6 +992,24 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         assert_eq!(ana.id, active, "the first person took the device's profile");
         let bia = profiles.iter().find(|p| p.name == "Bia").unwrap();
         assert_eq!(store.library(bia.id).unwrap().len(), 1);
+    }
+
+    /// A restore brings back history, not the country a kids profile's titles are rated by.
+    #[test]
+    fn a_restore_leaves_a_kids_profiles_language_alone() {
+        let store = Store::open_in_memory().unwrap();
+        let bia = store.create_profile("Bia", PROFILE_COLOR, None).unwrap().id;
+        store.set_account_kids(bia, true).unwrap();
+        let lang = |lang: &str| serde_json::Map::from_iter([("lang".into(), lang.into())]);
+        store.save_profile_prefs(bia, lang("pt-BR")).unwrap();
+        let mut old = person("Bia", &[]);
+        old.data.prefs = lang("en");
+        old.data.prefs.insert("playNext".into(), false.into());
+        let active = store.profiles().unwrap()[0].id;
+        merge_people(&store, active, &[old], true).unwrap();
+        let prefs = store.profile_prefs(bia).unwrap();
+        assert_eq!(prefs["lang"], "pt-BR");
+        assert_eq!(prefs["playNext"], false, "the rest comes back");
     }
 
     /// A restore never changes which profile is the main one. With no main profile recorded

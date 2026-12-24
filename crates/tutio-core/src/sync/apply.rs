@@ -8,6 +8,7 @@ use super::{
     ProgressRow, SettingRow, WatchedRow, misspelled_live, normal_spelling, normalised_addons,
 };
 use crate::error::Result;
+use crate::keys::PROFILE_PREFS_PREFIX;
 use crate::store::{CARRIED_OVER, Store};
 
 impl Store {
@@ -592,6 +593,20 @@ impl Store {
                     .execute(params![r.key, r.value, r.updated_at])?;
                 continue;
             }
+            // A kids profile's language is the account page's (R-PROF-10): a newer change of
+            // ours, still to be sent, takes it along (or its absence) instead of replacing it.
+            if let Some(uid) = r.key.strip_prefix(PROFILE_PREFS_PREFIX) {
+                self.conn
+                    .prepare_cached(
+                        "UPDATE settings
+                         SET value = CASE WHEN json_extract(?2, '$.lang') IS NULL
+                           THEN json_remove(value, '$.lang')
+                           ELSE json_set(value, '$.lang', json_extract(?2, '$.lang')) END
+                         WHERE key = ?1 AND dirty = 1 AND json_valid(value) AND json_valid(?2)
+                           AND EXISTS (SELECT 1 FROM profiles WHERE uid = ?3 AND kids = 1)",
+                    )?
+                    .execute(params![r.key, r.value, uid])?;
+            }
             n += self
                 .conn
                 .prepare_cached(
@@ -796,6 +811,44 @@ mod tests {
             }])
             .unwrap();
         assert_eq!(changes.install, ["https://x/manifest.json"]);
+    }
+
+    /// The account's page chooses a kids profile's language (R-PROF-10): another preference
+    /// changed here meanwhile doesn't send the old one back over it.
+    #[test]
+    fn a_kids_profiles_language_outlives_a_newer_change_of_something_else() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s
+            .create_profile("Kid", crate::store::PROFILE_COLOR, None)
+            .unwrap();
+        s.set_account_kids(kid.id, true).unwrap();
+        let key = crate::keys::profile_prefs(&kid.uid);
+        s.set_setting(&key, r#"{"subSize":120}"#).unwrap();
+        let row = SettingRow {
+            key: key.clone(),
+            value: r#"{"lang":"pt-BR"}"#.into(),
+            updated_at: 100,
+        };
+        s.apply_settings(std::slice::from_ref(&row)).unwrap();
+        let prefs = s.profile_prefs(kid.id).unwrap();
+        assert_eq!(
+            (&prefs["lang"], &prefs["subSize"]),
+            (&"pt-BR".into(), &120.into())
+        );
+        let sent = s.outbox().unwrap().settings;
+        assert!(
+            sent.iter()
+                .any(|r| r.key == key && r.value.contains("pt-BR"))
+        );
+        // The page taking the language away holds too.
+        let none = SettingRow {
+            value: r#"{}"#.into(),
+            ..row
+        };
+        s.apply_settings(&[none]).unwrap();
+        let prefs = s.profile_prefs(kid.id).unwrap();
+        assert!(!prefs.contains_key("lang"));
+        assert_eq!(prefs["subSize"], 120);
     }
 
     #[test]

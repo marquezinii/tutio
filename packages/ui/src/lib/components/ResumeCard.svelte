@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { formatDate, t } from "#lib/i18n/index.svelte.ts";
   import type { Progress } from "#lib/types.ts";
   import { episodeOf, formatTime, resume } from "#lib/playback.svelte.ts";
   import Icon from "./Icon.svelte";
@@ -7,6 +7,8 @@
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
   import { onBack } from "#lib/net.svelte.ts";
+  import { api } from "#lib/api.ts";
+  import { upcoming } from "#lib/episodes.ts";
 
   let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
   const titled = $derived({ type: item.metaType, id: item.metaId });
@@ -22,6 +24,25 @@
   });
   // Queued by the player after the previous episode ended: nothing watched yet.
   const upNext = $derived(item.positionSecs <= 0);
+  // A queued episode may only be announced: the card says when it comes and opens the title's
+  // page instead of searching for it (R-LIB-5).
+  let comes = $state<string | null>(null);
+  $effect(() => {
+    const { metaType, metaId, videoId } = item;
+    comes = null;
+    if (!upNext || videoId === metaId) return;
+    let stale = false;
+    api
+      .meta(metaType, metaId)
+      .then((m) => {
+        const v = m.videos.find((x) => x.id === videoId);
+        if (!stale && v && upcoming(v)) comes = v.released ?? null;
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  });
   // The wide background first; the poster when the title has none (or it never loads).
   const wide = $derived(artCandidates(item.background));
   const sources = $derived([...wide, ...artCandidates(item.poster, item.metaId)]);
@@ -50,7 +71,7 @@
   title={name}
   onclick={(e) => {
     // Netflix-style: one click resumes; without a saved source it opens the title page.
-    if (resume(item)) e.preventDefault();
+    if (!comes && resume(item)) e.preventDefault();
   }}
 >
   <div class="art">
@@ -62,7 +83,7 @@
     <div class="play"><Icon name="tplay" size={22} fill /></div>
     <div class="meta">
       <span class="title">{name}</span>
-      <span class="sub">{#if episode}<b>{episode}</b>{/if}{upNext ? t("resume.upNext") : t("resume.left", { time: formatTime(left) })}</span>
+      <span class="sub">{#if episode}<b>{episode}</b>{/if}{comes ? t("player.comingOn", { date: formatDate(comes, { day: "numeric", month: "short", year: "numeric" }) }) : upNext ? t("resume.upNext") : t("resume.left", { time: formatTime(left) })}</span>
     </div>
     {#if !upNext}<div class="bar"><div style:transform={`scaleX(${pct / 100})`}></div></div>{/if}
   </div>

@@ -1,6 +1,7 @@
 package app.tutio.android
 
 import android.content.pm.PackageInstaller
+import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.Util
 
@@ -68,6 +69,12 @@ internal object MediaRules {
     }
     return (if (duration != null) target.coerceAtMost(duration) else target).coerceAtLeast(0)
   }
+
+  /** Where a file opens (ms), as Media3 takes it. A live stream with no resume point takes its
+   * default position, the edge (0 named outright is the oldest moment of its window). Anything
+   * else names its start: a film still being written has its default position near its end. */
+  fun startPosition(resumeMs: Long, live: Boolean): Long =
+    if (live && resumeMs <= 0) C.TIME_UNSET else resumeMs.coerceAtLeast(0)
 
   /** Whether a play asked for starts the film: it has to be on screen (full or in the small
    * window), and there has to be one: the window's button outlives a film that ended there. */

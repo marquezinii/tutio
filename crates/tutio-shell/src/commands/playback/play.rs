@@ -14,7 +14,8 @@ use super::subfiles::{SubFile, fresh_dir, headers_for_sub, put_on};
 use super::subtitles::{addon_subtitles, stream_subtitles, wait_until_loaded};
 use crate::commands::sync::spawn_sync;
 use crate::commands::{CmdResult, err};
-use crate::state::Shared;
+use crate::player::SharedPlayer;
+use crate::state::{AppState, Shared};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,12 +57,64 @@ async fn open_torrent(
 
 /// Lets go of one open of the torrent `hash`, if there is one; the engine deletes a torrent
 /// nobody holds.
-async fn close_torrent(state: &Shared<'_>, hash: Option<String>) {
+async fn close_torrent(state: &AppState, hash: Option<String>) {
     if let (Some(hash), Some(engine)) = (hash, state.running_engine())
         && let Err(e) = engine.close(&hash).await
     {
         tracing::warn!(error = %e, "closing torrent failed");
     }
+}
+
+/// [`open_torrent`], and once more without the torrent held so far when the new one doesn't fit
+/// on the disk beside it.
+async fn open_making_room(
+    state: &Shared<'_>,
+    player: &SharedPlayer,
+    generation: u64,
+    source: &TorrentSource,
+    hint: &FileHint,
+) -> CmdResult<(String, Option<String>, Option<String>)> {
+    match open_torrent(state, source, hint).await {
+        Err(e)
+            if e == "no_space"
+                && make_room(state, player, generation, source.info_hash().as_deref()).await =>
+        {
+            open_torrent(state, source, hint).await
+        }
+        opened => opened,
+    }
+}
+
+/// Lets go of the torrent still held when it is another one than `wanted`: the episode just
+/// watched, as the next one opens before it is closed. Answers whether there was one. A season
+/// pack is the same torrent and makes its own room (`StreamEngine::open`).
+async fn make_room(
+    state: &AppState,
+    player: &SharedPlayer,
+    generation: u64,
+    wanted: Option<&str>,
+) -> bool {
+    let held = {
+        let _turn = state.play_lock.lock().unwrap();
+        let held = {
+            // Checked and taken under one lock, as `play` swaps it: an attempt the player has
+            // moved on from never takes a newer title's torrent.
+            let mut active = state.active_torrent.lock().unwrap();
+            let other = wanted.is_some() && active.as_deref() != wanted;
+            if !other || state.play_gen.load(Ordering::SeqCst) != generation {
+                return false;
+            }
+            active.take()
+        };
+        if held.is_none() {
+            return false;
+        }
+        // The player lets go of the file first: Windows frees it only once nothing reads it.
+        let _ = player.command(&["stop"]);
+        held
+    };
+    close_torrent(state, held).await;
+    true
 }
 
 async fn release_torrent(state: &Shared<'_>) {
@@ -145,11 +198,11 @@ pub async fn play(
                 file_idx,
                 sources: stream.sources.clone(),
             };
-            open_torrent(&state, &source, &hint).await?
+            open_making_room(&state, &player, generation, &source, &hint).await?
         }
         StreamSource::Magnet(magnet) => {
             let source = TorrentSource::Magnet(magnet.to_owned());
-            open_torrent(&state, &source, &hint).await?
+            open_making_room(&state, &player, generation, &source, &hint).await?
         }
         StreamSource::YouTube(_) => return Err("youtube_unsupported".into()),
         // A page to open in a browser, or nothing at all.
@@ -230,6 +283,8 @@ pub async fn play(
     if has_headers || !own_subs.is_empty() || addon_query.is_some() {
         let handle = app.clone();
         let loaded_url = url.clone();
+        // A pick in the subtitle menu from here on stands over whatever arrives.
+        let picks = state.sub_picks.load(Ordering::SeqCst);
         tauri::async_runtime::spawn(async move {
             let state = handle.state::<crate::state::AppState>();
             let loaded = wait_until_loaded(&state, &player, generation, &loaded_url).await;
@@ -264,7 +319,7 @@ pub async fn play(
                     SubFile::new(s, headers)
                 })
                 .collect();
-            let one_is_on = put_on(&state, &player, generation, &dir, "s", own).await;
+            let one_is_on = put_on(&state, &player, generation, &dir, "s", own, picks).await;
             let Some((kind, video_id)) = addon_query else {
                 return;
             };
@@ -277,7 +332,7 @@ pub async fn play(
                     SubFile::new(s, Vec::new())
                 })
                 .collect();
-            put_on(&state, &player, generation, &dir, "a", others).await;
+            put_on(&state, &player, generation, &dir, "a", others, picks).await;
         });
     }
     Ok(PlaybackInfo {
@@ -346,7 +401,44 @@ pub fn torrent_stats(state: Shared<'_>) -> Option<tutio_stream::LiveStats> {
 
 #[cfg(test)]
 mod tests {
-    use super::header_fields;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use tutio_core::Store;
+
+    use super::{header_fields, make_room};
+    use crate::player::{FakePlayer, SharedPlayer};
+    use crate::state::AppState;
+
+    #[test]
+    fn a_torrent_that_does_not_fit_gets_the_finished_ones_room() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let fake = Arc::new(FakePlayer::default());
+        let player: SharedPlayer = fake.clone();
+        let (old, new) = ("aa".repeat(20), "bb".repeat(20));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let try_room = |held: Option<&str>, generation: u64, wanted: Option<&str>| {
+            *state.active_torrent.lock().unwrap() = held.map(str::to_owned);
+            let made = runtime.block_on(make_room(&state, &player, generation, wanted));
+            let left = state.active_torrent.lock().unwrap().clone();
+            (made, left, std::mem::take(&mut *fake.0.lock().unwrap()))
+        };
+        state.play_gen.store(5, Ordering::SeqCst);
+
+        // The player lets go of the file, and the torrent goes: the open is tried again.
+        let stopped = vec![vec!["stop".to_owned()]];
+        assert_eq!(try_room(Some(&old), 5, Some(&new)), (true, None, stopped));
+        // The same torrent (a season pack) makes its own room.
+        let kept = |held: &str| (false, Some(held.to_owned()), Vec::new());
+        assert_eq!(try_room(Some(&old), 5, Some(&old)), kept(&old));
+        // An attempt the player moved on from never takes the newer title's torrent.
+        assert_eq!(try_room(Some(&old), 4, Some(&new)), kept(&old));
+        // Nothing held, or no telling whether it is another one: there is nothing to let go.
+        assert_eq!(try_room(None, 5, Some(&new)), (false, None, Vec::new()));
+        assert_eq!(try_room(Some(&old), 5, None), kept(&old));
+    }
 
     #[test]
     fn header_list_for_mpv_escapes_commas() {

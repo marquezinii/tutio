@@ -113,7 +113,8 @@ impl Store {
         tx.execute(
             "DELETE FROM settings WHERE key LIKE ?1 || '%' OR key LIKE ?2 || '%'
                OR key LIKE ?3 || '%' OR key LIKE ?4 || '%'
-               OR key LIKE ?5 || '%' OR key LIKE ?6 || '%' OR key = ?7 OR key LIKE ?8 || '%'",
+               OR key LIKE ?5 || '%' OR key LIKE ?6 || '%' OR key = ?7 OR key LIKE ?8 || '%'
+               OR key IN (?9, ?10)",
             [
                 keys::CURSOR_PREFIX,
                 keys::PENDING_ADDONS_PREFIX,
@@ -123,6 +124,9 @@ impl Store {
                 keys::PIN_TRIES_PREFIX,
                 keys::ACTIVE_PROFILE,
                 keys::LANGUAGE_RATING_PREFIX,
+                // A removed stock add-on is offered again, to whoever uses the device next.
+                keys::DEFAULTS_CINEMETA,
+                keys::DEFAULTS_OPENSUBTITLES,
             ],
         )?;
         tx.execute(
@@ -362,6 +366,32 @@ mod tests {
         );
         let out = s.outbox().unwrap();
         assert!(out.library.is_empty() && out.progress.is_empty() && out.watched.is_empty());
+    }
+
+    /// R-SYNC-5: the device is left with both default add-ons, also one that was removed.
+    #[test]
+    fn signing_out_offers_a_removed_stock_addon_again() {
+        use crate::{CINEMETA_URL, OPENSUBTITLES_URL};
+        let s = Store::open_in_memory().unwrap();
+        for url in [CINEMETA_URL, OPENSUBTITLES_URL] {
+            s.upsert_addon(&crate::Addon {
+                transport_url: url.into(),
+                manifest: serde_json::from_value(serde_json::json!({"id": url, "name": url}))
+                    .unwrap(),
+                enabled: true,
+            })
+            .unwrap();
+            s.settle_default_addon(url).unwrap();
+        }
+        s.remove_addon(CINEMETA_URL).unwrap();
+
+        s.forget_account("Me", &[CINEMETA_URL, OPENSUBTITLES_URL])
+            .unwrap();
+
+        assert_eq!(
+            s.pending_default_addons(&[OPENSUBTITLES_URL]),
+            [CINEMETA_URL]
+        );
     }
 
     #[test]

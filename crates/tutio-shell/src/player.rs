@@ -26,3 +26,26 @@ pub type SharedPlayer = Arc<dyn Player>;
 
 /// Builds the app's player the first time something plays.
 pub type NewPlayer = Box<dyn Fn(&AppHandle) -> anyhow::Result<SharedPlayer> + Send + Sync>;
+
+/// Test seam: a player that only notes the commands sent to it.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct FakePlayer(pub std::sync::Mutex<Vec<Vec<String>>>);
+
+#[cfg(test)]
+impl Player for FakePlayer {
+    fn set_property(&self, _: &str, _: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn command(&self, args: &[&str]) -> anyhow::Result<()> {
+        let args = args.iter().map(|a| (*a).to_owned()).collect();
+        self.0.lock().unwrap().push(args);
+        Ok(())
+    }
+    fn load(&self, _: &str, _: Option<f64>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn get<'a>(&'a self, _: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+}

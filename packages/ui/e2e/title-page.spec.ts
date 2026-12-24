@@ -1,4 +1,5 @@
 import { devices, expect, test, type Page } from "@playwright/test";
+import { series, webVersion } from "./web";
 
 // The page of a movie or series: what it shows of the title, and the way to its sources.
 // The titles come from a small fixed Cinemeta (`about` changes what it says of one).
@@ -163,6 +164,85 @@ test("a series left in the middle of an episode says where, and can start it ove
   await expect(page).toHaveURL(/\/player/);
 });
 
+/** A weekly season: the first and third are out, the second is dated next week. */
+const WEEKLY = [
+  { id: "tt7100:1:1", title: "One", season: 1, episode: 1, released: iso(-14) },
+  { id: "tt7100:1:2", title: "Two", season: 1, episode: 2, released: iso(7) },
+  { id: "tt7100:1:3", title: "Three", season: 1, episode: 3, released: iso(-1) },
+  { id: "tt7100:2:1", title: "Four", season: 2, episode: 1, released: iso(30) },
+];
+
+test("marking a season as seen leaves out what hasn't come out", async ({ page }) => {
+  await home(page, { about: { videos: WEEKLY } });
+  await open(page, SERIES);
+  const rows = page.locator("ol > li");
+  // Nor does "the ones before" offer it.
+  await rows.nth(2).hover();
+  await page.getByRole("button", { name: "Mark episode 3 as seen" }).click();
+  await expect(page.locator(".earlier")).toContainText("The episode before this one");
+  await page.getByRole("button", { name: "Mark season as seen" }).click();
+  await expect(rows.nth(0)).toHaveClass(/\bseen\b/);
+  await expect(rows.nth(1)).not.toHaveClass(/\bseen\b/);
+  await expect(page.getByRole("button", { name: "Unmark season" })).toBeVisible();
+  // A season with nothing out has nothing to mark; a mark already there can still be taken off.
+  await page.getByRole("button", { name: "Season 1", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: /^Season 2,/ }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /season( as seen)?$/i })).toHaveCount(0);
+  await rows.first().hover();
+  await page.getByRole("button", { name: "Mark episode 1 as seen" }).click();
+  await page.getByRole("button", { name: "Unmark season" }).click();
+  await expect(rows.first()).not.toHaveClass(/\bseen\b/);
+});
+
+test("picking sources by hand, Watch still means the episode to watch next", async ({ page }) => {
+  await home(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByRole("radio", { name: /^Manual/ }).click();
+  await expect(page.getByRole("radio", { name: /^Manual/ })).toBeChecked();
+  await page.getByRole("link", { name: "Home" }).first().click();
+  // The mock has the series half way through its third episode; the two before it are seen.
+  await open(page, SERIES);
+  for (const n of [1, 2]) {
+    await page.locator("ol > li").nth(n - 1).hover();
+    await page.getByRole("button", { name: `Mark episode ${n} as seen` }).click();
+  }
+  await expect(page.getByRole("button", { name: "Resume 15:00" })).toBeVisible();
+  await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30:00 left/);
+  await page.getByRole("button", { name: "Watch S1 E3" }).click();
+  await expect(sources(page).getByRole("heading", { name: "Sources" })).toContainText("S1 E3, Three");
+});
+
+test("caught up with a series still coming out, Watch says when and starts nothing", async ({ page }) => {
+  await home(page);
+  await open(page, SERIES);
+  for (const n of [1, 2, 3]) {
+    await page.locator("ol > li").nth(n - 1).hover();
+    await page.getByRole("button", { name: `Mark episode ${n} as seen` }).click();
+  }
+  await expect(page.locator(".main-acts").getByRole("button", { name: /^Coming \w+ \d+, \d{4}$/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Watch S2 E1" })).toHaveCount(0);
+});
+
+test("a queued episode that isn't out opens the title's page, not the player", async ({ page, context }) => {
+  const core = await webVersion(context);
+  const show = series([
+    { season: 1, episode: 1, released: iso(-7) },
+    { season: 1, episode: 2, released: iso(7) },
+  ]);
+  core.answers.meta = show;
+  core.answers.watched_for = ["tt5000:1:1"];
+  core.answers.continue_watching = [
+    { videoId: "tt5000:1:2", metaId: show.id, metaType: "series", name: show.name, positionSecs: 0, durationSecs: 0, updatedAt: 1 },
+  ];
+  await page.goto("/");
+  const card = page.getByRole("link", { name: /Long Show/ }).first();
+  await expect(card).toContainText(/Coming \w+ \d+, \d{4}/);
+  await card.click();
+  await expect(page).toHaveURL(/\/detail\/series\/tt5000\?video=/);
+  await expect(page.locator(".main-acts").getByRole("button", { name: /^Coming / })).toBeDisabled();
+});
+
 test("an episode still to come says when", async ({ page }) => {
   await home(page);
   await open(page, SERIES);
@@ -192,5 +272,34 @@ test.describe("on a phone", () => {
     await expect(seen.locator("span")).toHaveCSS("opacity", "1");
     const tops = await page.locator(".more-acts svg").evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().top)));
     expect(new Set(tops).size).toBe(1);
+  });
+
+  test("the lists panel doesn't grow under the bottom bar when the lists arrive", async ({ page, context }) => {
+    const core = await webVersion(context);
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    core.answers.lists_list = async () => {
+      await held;
+      return [0, 1, 2, 3, 4].map((i) => ({ uid: `l${i}`, name: `List ${i}`, items: 0 }));
+    };
+    await page.goto("/detail/movie/tt4000");
+    const button = page.getByRole("button", { name: "Lists", exact: true });
+    const bar = page.locator("nav.bottom");
+    await expect(button).toBeVisible();
+    // Room below the button for the panel while it loads, not for the panel with its lists.
+    const at = (await button.boundingBox())!;
+    const height = page.viewportSize()!.height - (await bar.boundingBox())!.y;
+    await page.setViewportSize({ width: page.viewportSize()!.width, height: Math.round(at.y + at.height + 190 + height) });
+    await button.tap();
+    const panel = page.locator("#list-picker");
+    await expect(panel).toContainText("…");
+    answer();
+    await expect(panel.getByRole("checkbox")).toHaveCount(5);
+    await expect
+      .poll(async () => {
+        const [p, b] = [(await panel.boundingBox())!, (await bar.boundingBox())!];
+        return p.y + p.height <= b.y;
+      })
+      .toBe(true);
   });
 });

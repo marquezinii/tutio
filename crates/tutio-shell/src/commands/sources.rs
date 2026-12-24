@@ -1,8 +1,8 @@
 //! Automatic mode: every addon's links for a title, ranked best-first for this person and
 //! device, and the reports that teach the ranking what plays here.
 
-use tutio_core::autopick::{self, Binge, Found, Prefs, Timing};
-use tutio_core::sources;
+use tutio_core::autopick::{self, Binge, Prefs, Timing};
+use tutio_core::sources::{self, Ask};
 
 use super::playback::prefs::player_prefs;
 use super::{CmdResult, err};
@@ -13,24 +13,9 @@ fn prefs_for(state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
     player_prefs(state).source_prefs(&state.language(), id, binge, cfg!(target_os = "android"))
 }
 
-/// Every enabled addon's links for `id` (`tutio_core::sources::SourceCache::found_for`); the
-/// addons still asking when the wait ends add theirs to the cache in the background.
-async fn found_for(
-    state: &Shared<'_>,
-    kind: &str,
-    id: &str,
-    prefs: &Prefs,
-    timing: Timing,
-) -> std::sync::Arc<Vec<Found>> {
-    let addons = state.enabled_addons().await;
-    let (found, later) = state
-        .sources
-        .found_for(&state.client, &addons, kind, id, prefs, timing)
-        .await;
-    if let Some(later) = later {
-        tauri::async_runtime::spawn(later);
-    }
-    found
+/// The add-ons still asking when a wait ends add theirs to the cache in the background.
+fn in_background(later: tutio_core::rt::BoxFuture<()>) {
+    tauri::async_runtime::spawn(later);
 }
 
 /// Automatic mode: every addon's streams for `id`, ranked best-first for this person and
@@ -46,15 +31,22 @@ pub async fn auto_sources(
 ) -> CmdResult<Vec<autopick::Candidate>> {
     state.check_kids_title(&kind, &id).await?;
     let prefs = prefs_for(&state, &id, binge);
-    let found = found_for(&state, &kind, &id, &prefs, Timing::default()).await;
-    let history = sources::history(&state.store.lock().unwrap());
-    Ok(sources::batch(
-        &found,
-        &history,
-        &prefs,
-        &exclude.unwrap_or_default(),
-        None,
-    ))
+    let addons = state.enabled_addons().await;
+    let ask = Ask {
+        client: &state.client,
+        addons: &addons,
+        kind: &kind,
+        id: &id,
+        prefs: &prefs,
+        browser: None,
+        timing: Timing::default(),
+    };
+    let history = || sources::history(&state.store.lock().unwrap());
+    let exclude = exclude.unwrap_or_default();
+    Ok(state
+        .sources
+        .auto_batch(ask, &exclude, history, in_background)
+        .await)
 }
 
 /// Gather `id`'s links ahead of time (the next episode, during this one's credits), so it
@@ -63,8 +55,21 @@ pub async fn auto_sources(
 pub async fn prefetch_sources(state: Shared<'_>, kind: String, id: String) -> CmdResult<usize> {
     state.check_kids_title(&kind, &id).await?;
     let prefs = prefs_for(&state, &id, None);
-    // Nobody waits on it: every addon gets until the limit.
-    let found = found_for(&state, &kind, &id, &prefs, Timing::patient()).await;
+    let addons = state.enabled_addons().await;
+    let ask = Ask {
+        client: &state.client,
+        addons: &addons,
+        kind: &kind,
+        id: &id,
+        prefs: &prefs,
+        browser: None,
+        // Nobody waits on it: every addon gets until the limit.
+        timing: Timing::patient(),
+    };
+    let (found, later) = state.sources.found_for(ask).await;
+    if let Some(later) = later {
+        in_background(later);
+    }
     Ok(found.iter().filter(|f| !f.streams.is_empty()).count())
 }
 

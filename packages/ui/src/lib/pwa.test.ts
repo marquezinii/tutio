@@ -125,6 +125,70 @@ describe("a version that waits", () => {
   });
 });
 
+describe("beside the tab that has Tutio open", () => {
+  /** The core's worker as far as web.svelte.ts goes: what it says is said by the test. */
+  class Core {
+    static all: Core[] = [];
+    onmessage: ((e: { data: { type: string } }) => void) | null = null;
+    onerror = null;
+    constructor() {
+      Core.all.push(this);
+    }
+    postMessage() {}
+    terminate() {}
+  }
+  /** Whether another page holds the database's lock: a request for it then times out. */
+  let held = false;
+
+  beforeEach(() => {
+    Core.all = [];
+    held = false;
+    vi.stubGlobal("Worker", Core);
+    const request = async (_name: string, _options: unknown, granted: () => unknown) => {
+      if (held) throw new DOMException("The request was aborted.", "AbortError");
+      return granted();
+    };
+    Object.defineProperty(navigator, "locks", { value: { request }, configurable: true });
+  });
+
+  /** The page opens with a version waiting, and asks its first thing of the core. */
+  async function opening() {
+    await opened();
+    const waiting = (registration.waiting = new FakeWorker("installed"));
+    const { webInvoke } = await import("./web.svelte");
+    webInvoke("addons_list").catch(() => {});
+    await vi.advanceTimersByTimeAsync(5000);
+    return waiting;
+  }
+
+  it("a new tab leaves the waiting version waiting", async () => {
+    held = true;
+    const waiting = await opening();
+    expect(waiting.asked).toEqual([]);
+    expect(Core.all).toHaveLength(1);
+  });
+
+  it("the only tab lets it in as it opens", async () => {
+    const waiting = await opening();
+    expect(waiting.asked).toEqual(["enter"]);
+  });
+
+  it("a tab that was taken over doesn't let one in either", async () => {
+    await opened();
+    const { webInvoke } = await import("./web.svelte");
+    webInvoke("addons_list").catch(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    Core.all[0].onmessage!({ data: { type: "ready" } });
+    await vi.advanceTimersByTimeAsync(0);
+    const waiting = (registration.waiting = new FakeWorker("installed"));
+    // As the worker says when another tab has the database.
+    Core.all[0].onmessage!({ data: { type: "busy" } });
+    away(true);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(waiting.asked).toEqual([]);
+  });
+});
+
 describe("what Settings says of the versions", () => {
   it("nothing where the browser keeps no program", async () => {
     Object.defineProperty(navigator, "serviceWorker", { value: undefined, configurable: true });

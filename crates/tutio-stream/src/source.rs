@@ -47,7 +47,7 @@ impl TorrentSource {
 
     /// The info hash (40 lowercase hex digits), when it can be read without asking the
     /// network: hex, or a magnet's base32 form of the same 20 bytes.
-    pub(crate) fn info_hash(&self) -> Option<String> {
+    pub fn info_hash(&self) -> Option<String> {
         let hash = match self {
             Self::InfoHash { info_hash, .. } => info_hash.as_str(),
             Self::Magnet(m) => {

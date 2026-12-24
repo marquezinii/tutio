@@ -97,8 +97,9 @@ pub(super) fn fresh_dir(app: &AppHandle, generation: u64) -> Option<PathBuf> {
 }
 
 /// Downloads `subs`, a few at a time, then adds the ones that arrived, in order, unless a newer
-/// title started meanwhile. `prefix` keeps the file names of one title's batches apart. Answers
-/// whether one of them was switched on.
+/// title started meanwhile. `prefix` keeps the file names of one title's batches apart. `picks`
+/// is `AppState::sub_picks` as it was when they were asked for. Answers whether one of them was
+/// switched on.
 pub(super) async fn put_on(
     state: &AppState,
     player: &SharedPlayer,
@@ -106,6 +107,7 @@ pub(super) async fn put_on(
     dir: &Path,
     prefix: &str,
     subs: Vec<SubFile>,
+    picks: u64,
 ) -> bool {
     if subs.is_empty() {
         return false;
@@ -125,13 +127,16 @@ pub(super) async fn put_on(
         .buffered(PARALLEL)
         .collect()
         .await;
-    let chosen = first_selectable(&subs, &files);
     // Under the lock a new title takes to load, so these never land on the next title (Android
     // would show them there). Adding a local file is quick, so holding it costs nothing.
     let _turn = state.play_lock.lock().unwrap();
     if state.play_gen.load(Ordering::SeqCst) != generation {
         return false;
     }
+    // Never over what the person picked in the menu meanwhile (R-PLAY-10): then all are only
+    // listed.
+    let chosen =
+        first_selectable(&subs, &files).filter(|_| state.sub_picks.load(Ordering::SeqCst) == picks);
     for (i, (s, file)) in subs.iter().zip(&files).enumerate() {
         let Some(path) = file.as_deref().and_then(Path::to_str) else {
             continue;
@@ -166,7 +171,11 @@ async fn download(client: &AddonClient, sub: &SubFile, stem: PathBuf) -> Option<
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use super::super::subtitles::remember_pick;
     use super::*;
+    use crate::player::FakePlayer;
 
     fn sub(select: bool) -> SubFile {
         SubFile {
@@ -218,6 +227,63 @@ mod tests {
         // The stream's own.
         assert_eq!(from("").title, "pob");
         assert!(from("").select);
+    }
+
+    /// Serves one small SRT to each of `times` requests.
+    fn subtitle_server(times: usize) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/1.srt", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(times) {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let body = "1\n00:00:01,000 --> 00:00:02,000\nhi\n";
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_pick_made_while_subtitles_download_is_left_alone() {
+        let state = AppState::for_tests(tutio_core::Store::open_in_memory().unwrap());
+        let fake = Arc::new(FakePlayer::default());
+        let player: SharedPlayer = fake.clone();
+        let dir = std::env::temp_dir().join(format!("tutio-subs-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = SubFile {
+            url: subtitle_server(2),
+            ..sub(true)
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let added_with = |picks: u64| {
+            let on = runtime.block_on(put_on(
+                &state,
+                &player,
+                0,
+                &dir,
+                "s",
+                vec![file.clone()],
+                picks,
+            ));
+            let commands = std::mem::take(&mut *fake.0.lock().unwrap());
+            assert_eq!(commands.len(), 1, "added either way: {commands:?}");
+            (on, commands[0][2].clone())
+        };
+        let picks = state.sub_picks.load(Ordering::SeqCst);
+        assert_eq!(added_with(picks), (true, "select".into()));
+        // "Off", picked in the menu while it was on its way.
+        remember_pick(&state, None).unwrap();
+        assert_eq!(added_with(picks), (false, "auto".into()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

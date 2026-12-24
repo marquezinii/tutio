@@ -1,6 +1,7 @@
 package app.tutio.android
 
 import android.content.pm.PackageInstaller
+import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -88,6 +89,17 @@ class RulesTest {
     assertEquals(0L, target(0.0, percent = -5.0))
     // A share of an unknown length is nothing to aim at.
     assertNull(target(0.0, percent = 50.0, duration = null))
+  }
+
+  @Test
+  fun only_a_live_stream_with_nowhere_to_resume_opens_at_its_default_position() {
+    assertEquals(90_000L, MediaRules.startPosition(90_000L, live = false))
+    assertEquals(90_000L, MediaRules.startPosition(90_000L, live = true))
+    // A film still being written has its default position near its end: 0 is named outright.
+    assertEquals(0L, MediaRules.startPosition(0L, live = false))
+    assertEquals(0L, MediaRules.startPosition(-5_000L, live = false))
+    // Not 0: named outright, that is the oldest moment of a live window, not its edge.
+    assertEquals(C.TIME_UNSET, MediaRules.startPosition(0L, live = true))
   }
 
   @Test

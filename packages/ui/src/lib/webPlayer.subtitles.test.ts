@@ -43,3 +43,32 @@ describe("subtitle cue timing", () => {
     ]);
   });
 });
+
+describe("subtitles still downloading", () => {
+  // R-PLAY-10: what the person picks wins over what Tutio would have put on.
+  it("stay off when they arrive after Off was picked", async () => {
+    // happy-dom keeps no mode on a track: each element gets one that does.
+    const modes = new WeakMap<object, { mode: string; cues: null }>();
+    Object.defineProperty(HTMLTrackElement.prototype, "track", {
+      configurable: true,
+      get() {
+        if (!modes.has(this)) modes.set(this, { mode: "disabled", cues: null });
+        return modes.get(this);
+      },
+    });
+    const { playerWorker, webPlay, webSet } = await import("./webPlayer");
+    const { webListen } = await import("./webEvents");
+    const lists: { selected: boolean }[][] = [];
+    await webListen<{ name?: string; value?: unknown }>("player", ({ payload }) => {
+      if (payload.name === "track-list") lists.push(payload.value as { selected: boolean }[]);
+    });
+    let arrive!: (subtitles: unknown) => void;
+    const late = new Promise((resolve) => (arrive = resolve));
+    playerWorker(async (cmd) => (cmd === "web_subtitles" ? late : null));
+    await webPlay({ url: "https://films.example/a.mp4", sources: [], subtitles: [], behaviorHints: { notWebReady: false } }, null, "movie", "tt1");
+    await webSet("sid", "no");
+    arrive([{ lang: "por", title: "Portuguese", select: true, vtt: "WEBVTT" }]);
+    await vi.waitFor(() => expect(lists.at(-1)).toHaveLength(1));
+    expect(lists.at(-1)![0].selected).toBe(false);
+  });
+});

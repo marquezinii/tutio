@@ -282,7 +282,7 @@ release is published; each GitHub release also lists every commit.
 - **Your language, by itself.** Until you choose one, Tutio is in your device's language (or
   in English where it doesn't speak it), with titles and posters to match, and follows the
   device if you change it. It used to keep the one it first opened in. The language you choose
-  always wins.
+  always wins. A kids profile's titles stay rated by the country they were rated by.
 - **Your language and subtitles go with you.** Each profile has its own language for Tutio,
   audio and subtitle languages, subtitle look, "Play the next episode" and "Skip intros and
   recaps", the same on every device of the account. Changing yours no longer changes anyone
@@ -308,6 +308,33 @@ release is published; each GitHub release also lists every commit.
   supporters only ever get cosmetic extras.
 
 ### Fixes
+- Closing Tutio during an episode's credits no longer drops the series from Continue watching:
+  the next episode waits there as soon as the credits start. Rewinding from "Up next",
+  finishing again and cancelling no longer removes it either.
+- Losing the network while watching no longer marks sources and add-ons as failed: playback
+  waits and goes on where it stopped. On Android, leaving the app while a source is still
+  opening no longer makes Tutio give up on source after source.
+- Automatic source choice says "no sources" less often: it waits for slow add-ons and asks a
+  failed one again while there is nothing to play, tries the sources that arrive late when the
+  first ones fail, and, in the browser or with torrents off, no longer stops at sources this
+  device can't play.
+- A subtitle you pick, or turn off, while others are still downloading is no longer replaced
+  when they arrive.
+- After clicking a player button with the mouse, Space pauses or plays instead of pressing
+  that button again. On Windows, going back from the "Up next" card keeps the film playing.
+- Live TV opens at the live point: on Android no longer at the oldest moment the server keeps,
+  and another source of the channel no longer starts where the previous one was.
+- On a nearly full disk, the next episode no longer fails for lack of space because the one
+  just watched still held it (Windows and Android).
+- "Mark season as seen" leaves out the episodes that haven't aired yet.
+- With sources picked by hand, a series' page offers Resume and Watch for the episode you're
+  on, not the season's first one. Caught up with a series, Watch and the Continue watching
+  card say when the next episode comes instead of searching for it.
+- Signing out brings back the default add-ons you had removed, as a fresh install would.
+- Restoring a backup no longer changes a kids profile's language, and with it which country's
+  ratings it goes by.
+- The Lists panel no longer opens under the phone's bottom bar the first time.
+- In the browser, opening a second tab no longer updates Tutio under the tab in use.
 - A title's logo drawn in dark or dull letters is turned light more reliably, including the ones
   that reached Tutio through a redirect. In Settings on a phone, "Use" and "Edit" stay beside a
   profile's name.

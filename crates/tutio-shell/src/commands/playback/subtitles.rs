@@ -26,7 +26,13 @@ pub(super) fn subs_choice(state: &AppState) -> SubsChoice {
 /// Remembers the subtitle choice made in the player for the active profile (`None` = off).
 #[tauri::command]
 pub fn subs_remember(state: Shared<'_>, lang: Option<String>) -> CmdResult<()> {
-    let value = SubsChoice::setting_value(lang.as_deref());
+    remember_pick(&state, lang.as_deref())
+}
+
+/// A choice made in the menu: kept for the next titles, and counted for the one playing.
+pub(super) fn remember_pick(state: &AppState, lang: Option<&str>) -> CmdResult<()> {
+    state.sub_picks.fetch_add(1, Ordering::SeqCst);
+    let value = SubsChoice::setting_value(lang);
     state
         .store
         .lock()

@@ -300,7 +300,7 @@ test("a source that stops sending gives way after 30 seconds, at the same moment
   await page.clock.runFor(29_800);
   expect((await film(page)).starts).toHaveLength(1);
   await page.clock.runFor(300);
-  expect((await film(page)).starts).toEqual([null, time]);
+  expect((await film(page)).starts).toEqual([0, time]);
   await expect(page.getByText("Preview · 720p")).toBeVisible();
 });
 
@@ -327,6 +327,55 @@ test("without a network the film waits for it instead of trying other sources", 
   await filmWaits(page, false);
   await page.clock.runFor(120_000);
   expect((await film(page)).starts).toHaveLength(1);
+});
+
+// mpv stays paused on the last frame: seeking back from there means "keep watching".
+test("going back from the Up next card plays the film on", async ({ page }) => {
+  await openHome(page, { episodes: true });
+  await page.locator('a.card[href="/detail/series/tt2005"]').first().click();
+  await page.getByRole("button", { name: /^Watch/ }).first().click();
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  await expect(pause).toBeVisible();
+  await page.keyboard.press("9");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  const upNext = page.getByRole("dialog", { name: "Next episode" });
+  await expect(upNext).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(upNext).toHaveCount(0);
+  await expect(pause).toBeVisible();
+  const at = (await film(page)).time;
+  await expect.poll(async () => (await film(page)).time).toBeGreaterThan(at);
+});
+
+// Off screen, the Android player opens a source paused and says nothing of it: a deadline
+// running there would blame source after source.
+test.describe("in the Android app", () => {
+  const { userAgent } = devices["Pixel 7"];
+  test.use({ userAgent });
+  const offScreen = (page: Page, off: boolean) =>
+    page.evaluate((off) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => off });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, off);
+
+  test("a source still opening is not given up on while the app is off screen", async ({ page }) => {
+    await page.clock.install();
+    await openHome(page);
+    await page.locator('a.card[href*="/movie/"]').first().click();
+    await page.evaluate(() => (window as unknown as Mock).tutioMock.dead());
+    await page.getByRole("button", { name: "Watch", exact: true }).click();
+    await expect.poll(async () => (await film(page)).starts.length).toBe(1);
+    await offScreen(page, true);
+    await page.clock.runFor(120_000);
+    expect((await film(page)).starts).toHaveLength(1);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    // Back in front, the deadline counts from there.
+    await offScreen(page, false);
+    await page.clock.runFor(15_000);
+    expect((await film(page)).starts).toHaveLength(1);
+    await page.clock.runFor(15_000);
+    await expect.poll(async () => (await film(page)).starts.length).toBe(2);
+  });
 });
 
 test("the audio picked by hand is kept, in this file and in the next source's", async ({ page }) => {

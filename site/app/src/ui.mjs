@@ -1062,7 +1062,8 @@ function locksSection(p) {
   }
   const kids = button(p.kids ? S.kidsOff : S.kidsOn, { id: "set-kids", kind: "small", attrs: { "aria-pressed": String(p.kids) } });
   kids.addEventListener("click", async () => {
-    const done = await busy(kids, line, () => account.setKids(p.uid, !p.kids));
+    const spoken = house.profiles.find((x) => x.main)?.prefs[LANG_FIELD];
+    const done = await busy(kids, line, () => account.setKids(p.uid, !p.kids, typeof spoken === "string" ? spoken : lang));
     if (done) dashboard(tr(p.kids ? "kidsRemoved" : "kidsSaved", { name: p.name }));
   });
   return card(

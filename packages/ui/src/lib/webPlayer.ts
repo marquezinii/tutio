@@ -41,6 +41,8 @@ let generation = 0;
 let subs: { track: HTMLTrackElement; lang: string; title: string; url: string }[] = [];
 /** Which of them is on, counted from 1 (0: none). */
 let subOn = 0;
+/** Picks made in the subtitle menu: what was picked while others downloaded stays (R-PLAY-10). */
+let subPicks = 0;
 /** The subtitles' delay for the title playing, in seconds. */
 let subDelay = 0;
 /** Each cue's own times, before a subtitle delay moved it. */
@@ -530,6 +532,7 @@ function start(v: HTMLVideoElement, mine: number) {
 }
 
 async function addSubtitles(stream: Stream, kind: string | null, videoId: string | null, mine: number) {
+  const picked = subPicks;
   const list = (await ask("web_subtitles", {
     kind,
     videoId,
@@ -550,7 +553,7 @@ async function addSubtitles(stream: Stream, kind: string | null, videoId: string
     v.append(track);
     subs.push({ track, lang: s.lang, title: s.title, url });
   }
-  showSub(list.findIndex((s) => s.select) + 1);
+  showSub(subPicks === picked ? list.findIndex((s) => s.select) + 1 : subOn);
   // Right after new tracks come the browser picks by itself: Chromium puts a second one on over
   // ours, Safari switches ours off. Ours is put back, for that moment only: a later change can be
   // the person's, in the system's own full-screen player.
@@ -631,6 +634,7 @@ export async function webSet(name: string, value: string) {
       v.playbackRate = Number(value) || 1;
       break;
     case "sid": {
+      subPicks++;
       showSub(value === "no" ? 0 : Number(value));
       prop("track-list", trackList());
       break;

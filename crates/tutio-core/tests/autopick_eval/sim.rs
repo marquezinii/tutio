@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use tutio_core::autopick::{
-    self, AddonStat, Found, History, Prefs, Quality, SourceStat, addon_key, source_key,
+    self, AddonStat, Found, History, Origin, Prefs, Quality, SourceStat, addon_key, source_key,
 };
 use tutio_core::types::Stream;
 
@@ -116,28 +116,36 @@ fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) 
         .filter(|(_, a)| !a.links.is_empty() && a.answer_ms <= timeout)
         .map(|(i, a)| (i, a.answer_ms))
         .collect();
-    let first = answered.iter().map(|(_, t)| *t).min();
-    let mut deadline = LIMIT;
-    if let Some(first) = first {
-        if strategy.new_window() {
-            deadline = deadline.min(first + 6000);
-            let good = answered
-                .iter()
-                .filter(|(i, _)| {
-                    s.addons[*i]
-                        .links
-                        .iter()
-                        .any(|l| autopick::good_enough(&l.stream, prefs))
-                })
-                .map(|(_, t)| *t)
-                .min();
-            if let Some(good) = good {
-                deadline = deadline.min(good + 2500);
+    // When the first addon with such a link answered.
+    let first_with = |wanted: &dyn Fn(&Stream) -> bool| {
+        answered
+            .iter()
+            .filter(|(i, _)| s.addons[*i].links.iter().any(|l| wanted(&l.stream)))
+            .map(|(_, t)| *t)
+            .min()
+    };
+    // Everyone answered, or gave up.
+    let last = s
+        .addons
+        .iter()
+        .map(|a| a.answer_ms.min(timeout))
+        .max()
+        .unwrap_or(0);
+    let deadline = if strategy.new_window() {
+        let usable = |st: &Stream| autopick::score(st, &Origin::default(), prefs).is_some();
+        match first_with(&usable) {
+            // Nothing this device would try: every addon is waited for.
+            None => last,
+            Some(first) => {
+                let good = first_with(&|st| autopick::good_enough(st, prefs));
+                let cut = good.map_or(LIMIT, |good| LIMIT.min(good + 2500));
+                // The first usable link may come after the limit: the wait ends with it.
+                cut.min(first + 6000).max(first)
             }
-        } else {
-            deadline = deadline.min(first + 2500);
         }
-    }
+    } else {
+        first_with(&|_| true).map_or(LIMIT, |first| LIMIT.min(first + 2500))
+    };
     let heard: Vec<usize> = s
         .addons
         .iter()
@@ -145,13 +153,6 @@ fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) 
         .filter(|(_, a)| a.answer_ms <= deadline.min(timeout))
         .map(|(i, _)| i)
         .collect();
-    // Everyone answered, or gave up, before the deadline.
-    let last = s
-        .addons
-        .iter()
-        .map(|a| a.answer_ms.min(timeout))
-        .max()
-        .unwrap_or(0);
     (deadline.min(last), heard)
 }
 
@@ -335,7 +336,7 @@ fn order(
 pub fn play(s: &Scenario, strategy: Strategy) -> Session {
     let prefs = prefs_v2(s);
     let (gather_ms, heard) = window(s, strategy, &prefs);
-    let mut found = found(s, &heard);
+    let first = found(s, &heard);
     let truth = truths(s);
     let mut history = history_v2(s);
     let mut ms = gather_ms;
@@ -343,19 +344,30 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
     let mut tried: Vec<String> = Vec::new();
     let batches = if strategy.new_player() { 2 } else { 1 };
     for batch in 0..batches {
-        if batch > 0 {
+        let queue = if batch == 0 {
+            order(s, strategy, &first, &history, &tried)
+        } else {
             // The addons the window cut off kept answering meanwhile: their links joined.
             let timeout = request_timeout(strategy);
-            let heard: Vec<usize> = (0..s.addons.len())
-                .filter(|i| s.addons[*i].answer_ms <= ms.min(timeout))
-                .collect();
-            found = self::found(s, &heard);
-        }
-        let queue = order(s, strategy, &found, &history, &tried);
-        if batch > 0 && queue.is_empty() {
+            let joined = |at: u64| {
+                let heard: Vec<usize> = (0..s.addons.len())
+                    .filter(|i| s.addons[*i].answer_ms <= at.min(timeout))
+                    .collect();
+                found(s, &heard)
+            };
+            let mut queue = order(s, strategy, &joined(ms), &history, &tried);
+            // Nothing left: the backend waits for the addons still asking before it says so.
+            if queue.is_empty() {
+                let last = s.addons.iter().map(|a| a.answer_ms.min(timeout)).max();
+                ms = ms.max(last.unwrap_or(0));
+                queue = order(s, strategy, &joined(ms), &history, &tried);
+            }
+            queue
+        };
+        // The player asks again only after a batch that held something.
+        if queue.is_empty() {
             break;
         }
-        let full = queue.len() >= BATCH;
         for (addon_url, stream) in queue {
             let key = source_key(&stream);
             tried.push(key.clone());
@@ -397,9 +409,6 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
                 e.fail = e.fail * 0.9 + 1.0;
                 history.sources.entry(key).or_default().fail += 1.0;
             }
-        }
-        if !full {
-            break;
         }
     }
     Session::missed(Verdict::Nothing, ms, attempts)

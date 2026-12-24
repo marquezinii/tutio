@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::Addon;
 use crate::addon::AddonClient;
-use crate::autopick::{self, BrowserCaps, Candidate, Found, History, Prefs, Timing};
+use crate::autopick::{self, BrowserCaps, Candidate, Found, History, Origin, Prefs, Timing};
 use crate::rt::{self, BoxFuture, Instant};
 use crate::store::Store;
 use crate::types::Stream;
@@ -25,6 +25,41 @@ pub const BATCH: usize = 12;
 
 /// One title's sources: its key, when they were gathered, and what every add-on answered.
 type Entry = (String, Instant, Arc<Vec<Found>>);
+
+/// One title's sources, as a device asks for them.
+#[derive(Clone, Copy)]
+pub struct Ask<'a> {
+    pub client: &'a AddonClient,
+    /// The enabled add-ons, in the person's order.
+    pub addons: &'a [Addon],
+    pub kind: &'a str,
+    pub id: &'a str,
+    pub prefs: &'a Prefs,
+    /// What this browser decodes (the web version); `None` in the apps.
+    pub browser: Option<&'a BrowserCaps>,
+    pub timing: Timing,
+}
+
+impl Ask<'_> {
+    /// The add-on list is part of the key: one turned off must not keep serving sources.
+    fn key(&self) -> String {
+        let order: Vec<&str> = self
+            .addons
+            .iter()
+            .map(|a| a.transport_url.as_str())
+            .collect();
+        format!("{}|{}|{}", self.kind, self.id, order.join(","))
+    }
+
+    /// Whether this device would try the source at all: the settings leave it in, and in a
+    /// browser the `<video>` plays it.
+    fn usable(&self, s: &Stream) -> bool {
+        autopick::score(s, &Origin::default(), self.prefs).is_some()
+            && self
+                .browser
+                .is_none_or(|caps| autopick::browser_playable(s, caps).is_ok())
+    }
+}
 
 /// Sources gathered lately, so a prefetch or a second batch doesn't ask every add-on again.
 #[derive(Default)]
@@ -94,39 +129,76 @@ impl SourceCache {
         self.entries.lock().unwrap().clear();
     }
 
-    /// Every enabled add-on's sources for `id`: from here when gathered lately, else asked now
-    /// (waiting as `timing` says). The add-ons still asking when the wait ends add their
-    /// sources here as they come, for the next batch or the next try, through the future
+    /// Every enabled add-on's sources for the title: from here when gathered lately, else asked
+    /// now (waiting as [`Ask::timing`] says). The add-ons still asking when the wait ends add
+    /// their sources here as they come, for the next batch or the next try, through the future
     /// returned with them: the caller runs it in the background.
     pub async fn found_for(
         self: &Arc<Self>,
-        client: &AddonClient,
-        addons: &[Addon],
-        kind: &str,
-        id: &str,
-        prefs: &Prefs,
-        timing: Timing,
+        ask: Ask<'_>,
     ) -> (Arc<Vec<Found>>, Option<BoxFuture<()>>) {
-        let order: Vec<&str> = addons.iter().map(|a| a.transport_url.as_str()).collect();
-        // The add-on list is part of the key: one turned off must not keep serving sources.
-        let key = format!("{kind}|{id}|{}", order.join(","));
+        let key = ask.key();
         let lock = self.lock_for(&key);
         let _gathering = lock.lock().await;
         if let Some(found) = self.get(&key) {
             return (found, None);
         }
-        let gathered = autopick::gather(client, addons, kind, id, timing, |s| {
-            autopick::good_enough(s, prefs)
-        })
+        let gathered = autopick::gather(
+            ask.client,
+            ask.addons,
+            ask.kind,
+            ask.id,
+            ask.timing,
+            |s| ask.usable(s),
+            |s| autopick::good_enough(s, ask.prefs),
+        )
         .await;
         let found = Arc::new(gathered.found);
         let at = self.put(key.clone(), found.clone());
         let later = gathered.late.map(|late| {
             let cache = self.clone();
-            rt::boxed(async move { cache.merge(&key, at, late.await) })
+            // Apart from the gathering's own lock: a play that the gathered sources already
+            // serve must not wait for these.
+            let pending = self.lock_for(&late_key(&key)).try_lock_arc();
+            rt::boxed(async move {
+                cache.merge(&key, at, late.await);
+                drop(pending);
+            })
         });
         (found, later)
     }
+
+    /// Automatic mode's next [`batch`] for the title, without the sources in `exclude`.
+    /// `spawn` runs the late add-ons' answers in the background (see [`Self::found_for`]); a
+    /// batch with nothing left waits for them rather than give up while one is still asking.
+    pub async fn auto_batch(
+        self: &Arc<Self>,
+        ask: Ask<'_>,
+        exclude: &[String],
+        history: impl FnOnce() -> History,
+        spawn: impl FnOnce(BoxFuture<()>),
+    ) -> Vec<Candidate> {
+        let (found, later) = self.found_for(ask).await;
+        if let Some(later) = later {
+            spawn(later);
+        }
+        let history = history();
+        let next = batch(&found, &history, ask.prefs, exclude, ask.browser);
+        if !next.is_empty() {
+            return next;
+        }
+        let key = ask.key();
+        // Held while late answers are on their way (free at once when none are).
+        self.lock_for(&late_key(&key)).lock().await;
+        self.get(&key).map_or(next, |found| {
+            batch(&found, &history, ask.prefs, exclude, ask.browser)
+        })
+    }
+}
+
+/// The lock of `key`'s late answers, among the cache's locks.
+fn late_key(key: &str) -> String {
+    format!("late|{key}")
 }
 
 /// Whether the player already tried this source, named as the player names it (`streamKey`,

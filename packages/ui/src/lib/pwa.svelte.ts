@@ -121,15 +121,15 @@ export function holdProgram(ms: number) {
 }
 
 /**
- * Lets in the version that waits, and opens the page again with it. False: none waits, or it
- * didn't come in. Asked as the page starts too, before anything of this version is on.
+ * Lets in the version that waits, and opens the page again with it. False: none waits, `may` said
+ * no, or it didn't come in. Asked as the page starts too, before anything of this version is on.
  */
-export async function enterNewVersion(): Promise<boolean> {
+export async function enterNewVersion(may: () => Promise<boolean> | boolean = () => true): Promise<boolean> {
   const workers = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
   // Without one in force here (a forced reload), the page is already the server's newest.
   if (!workers?.controller) return false;
   const waiting = (registration ?? (await workers.getRegistration().catch(() => undefined)))?.waiting;
-  if (!waiting) return false;
+  if (!waiting || !(await may())) return false;
   const inForce = new Promise<boolean>((done) => {
     workers.addEventListener("controllerchange", () => done(true), { once: true });
     setTimeout(() => done(false), 5000);

@@ -36,6 +36,58 @@ test.describe("the next episode", () => {
     expect(last.at(-2)?.[0]).toBe("tt5000:1:1");
   });
 
+  // An episode long enough for its credits to go on for a while: nothing ends by itself here.
+  const LONG = { "tt5000:1:1": { secs: 600 } };
+  const seekTo = (page: Page, secs: number) => page.evaluate((s) => (document.querySelector("video")!.currentTime = s), secs);
+
+  // Closing the app or the tab during the credits runs nothing that could queue it later.
+  test("it waits in Continue watching as soon as the credits start, closed there or not", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    await playSeries(page, core);
+    await seekTo(page, 560);
+    await expect.poll(() => places(core).some(([id]) => id === "tt5000:1:2")).toBe(true);
+    await page.close({ runBeforeUnload: true });
+    await expect.poll(() => core.asked.some((a) => a.cmd === "sync_now")).toBe(true);
+    // Anything saved after it is this episode, still finished: the core keeps the date such a
+    // row already has, so the next one stays the title's latest.
+    const rows = places(core);
+    const queued = rows.findLastIndex(([id]) => id === "tt5000:1:2");
+    expect(rows[queued]).toEqual(["tt5000:1:2", 0]);
+    expect(rows.slice(queued + 1).filter(([id, secs]) => id !== "tt5000:1:1" || Number(secs) < 0.92 * 600)).toEqual([]);
+  });
+
+  test("gone back from the credits and into them again, it is queued again", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    await playSeries(page, core);
+    await seekTo(page, 560);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
+    await seekTo(page, 300);
+    // The pause saves this episode under the credits: it is the title's latest again.
+    await page.keyboard.press("k");
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:1", 300]);
+    await page.keyboard.press("k");
+    await expect(pause(page)).toBeVisible();
+    await seekTo(page, 565);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
+  });
+
+  test("rewound from the Up next card, finished again and cancelled, it still waits", async ({ page, context }) => {
+    const core = await webVersion(context, EPISODES);
+    await playSeries(page, core);
+    await toCredits(page);
+    await page.keyboard.press("ArrowRight");
+    await expect(upNext(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect(upNext(page)).toHaveCount(0);
+    await expect(pause(page)).toBeVisible();
+    await toCredits(page);
+    await page.keyboard.press("ArrowRight");
+    await expect(upNext(page)).toBeVisible();
+    await upNext(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(page).toHaveURL(/\/detail\//);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
+  });
+
   test("so does one picked from the episodes, at the place it was left", async ({ page, context }) => {
     const core = await webVersion(context, { "tt5000:1:1": { secs: 80 } });
     const begun = { videoId: "tt5000:1:3", metaId: "tt5000", metaType: "series", name: "Long Show", positionSecs: 30, durationSecs: 80, updatedAt: 5, stream: null };
@@ -192,6 +244,80 @@ test.describe("where the film was left", () => {
   });
 });
 
+/** The film playing drops, as a `<video>` says it when the connection goes. */
+const drop = (page: Page) =>
+  page.evaluate(() => {
+    const video = document.querySelector("video")!;
+    Object.defineProperty(video, "error", { configurable: true, value: { code: MediaError.MEDIA_ERR_NETWORK } });
+    video.dispatchEvent(new Event("error"));
+    delete (video as { error?: unknown }).error;
+  });
+const blamed = (core: Core) => core.asked.filter((a) => a.cmd === "source_report" && a.args.ok === false);
+
+test.describe("when a source fails", () => {
+  test("without a network nothing is blamed or tried, and it goes on from there when it is back", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {}, "b.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    await context.setOffline(true);
+    await drop(page);
+    await expect(page.getByRole("alert")).toContainText("internet");
+    await page.waitForTimeout(500);
+    expect(blamed(core)).toEqual([]);
+    expect(await page.evaluate(() => document.querySelector("video")!.getAttribute("src"))).toBeNull();
+    await context.setOffline(false);
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
+  });
+
+  // Add-ons that answer late are in the second batch, however short the first one was.
+  test("a short first batch is followed by one more", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": { body: "not a film" }, "b.wav": {} });
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => [source(exclude.length ? "b.wav" : "a.wav")];
+    await watch(page);
+    await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
+  });
+
+  // A live channel has no place to go on from: the next link's window is another one.
+  test("a live channel's next source starts live, not where the last one was", async ({ page, context }) => {
+    const channel = { ...MOVIE, type: "tv", name: "News" };
+    const core = await webVersion(context, { "a.wav": {}, "b.wav": {} });
+    core.answers.meta = channel;
+    await watch(page, channel);
+    await expect(pause(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    await drop(page);
+    await expect.poll(() => page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
+    await expect(pause(page)).toBeVisible();
+    expect(await position(page)).toBeLessThan(60);
+  });
+});
+
+test("after a button is clicked with the mouse, Space still pauses", async ({ page, context }) => {
+  await webVersion(context, { "a.wav": {} });
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  await page.getByRole("button", { name: "Forward 10 seconds" }).click();
+  await expect.poll(() => position(page)).toBeGreaterThan(10);
+  await page.keyboard.press("Space");
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await expect(play).toBeVisible();
+  expect(await position(page)).toBeLessThan(18);
+  await page.keyboard.press("Space");
+  await expect(pause(page)).toBeVisible();
+  // A button that has the keyboard (Tab) is still pressed by Space.
+  await page.getByRole("button", { name: "Forward 10 seconds" }).focus();
+  const before = await position(page);
+  await page.keyboard.press("Space");
+  await expect.poll(() => position(page)).toBeGreaterThan(before + 9);
+  await expect(pause(page)).toBeVisible();
+});
+
 test("the player's address with nothing to play isn't a page Back comes to", async ({ page, context }) => {
   await webVersion(context);
   await page.goto("/discover");
@@ -333,4 +459,16 @@ test("a title found by another id is the one in the library, with its marks and 
   await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
   await expect(page.getByRole("button", { name: "In library" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Seen", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("after the volume slider, a button click lets it fold again", async ({ page, context }) => {
+  await webVersion(context, { "a.wav": {} });
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  const volume = page.getByRole("slider", { name: "Volume" });
+  await page.getByRole("button", { name: "Mute" }).hover();
+  await volume.click();
+  await expect(volume).toBeFocused();
+  await page.getByRole("button", { name: "Forward 10 seconds" }).click();
+  await expect(volume).not.toBeFocused();
 });

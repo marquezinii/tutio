@@ -4,15 +4,15 @@
 //! (`packages/ui/src/lib/webPlayer.ts`); the rules are the core's, shared with the apps.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use futures::StreamExt;
 use serde::Serialize;
 use serde_json::Value;
 use tutio_core::aggregate::{self, Outcome};
-use tutio_core::autopick::{self, Binge, BrowserCaps, Candidate, Found, Prefs, Timing};
+use tutio_core::autopick::{self, Binge, BrowserCaps, Candidate, Prefs, Timing};
 use tutio_core::player_prefs::PlayerPrefs;
 use tutio_core::skip::{Chapter, Segment, SkipTimes};
+use tutio_core::sources::Ask;
 use tutio_core::subtitles::{self, SubsChoice};
 use tutio_core::types::Subtitle;
 use tutio_core::{keys, sources, subtitle_files};
@@ -95,26 +95,6 @@ impl Web {
         Ok(count)
     }
 
-    /// Every enabled add-on's sources for `id`, from the cache when gathered lately; the slow
-    /// add-ons join it in the background.
-    async fn found(
-        self: &Rc<Self>,
-        kind: &str,
-        id: &str,
-        prefs: &Prefs,
-        timing: Timing,
-    ) -> Arc<Vec<Found>> {
-        let addons = self.enabled_addons();
-        let (found, later) = self
-            .sources
-            .found_for(&self.client, &addons, kind, id, prefs, timing)
-            .await;
-        if let Some(later) = later {
-            self.host.spawn(later);
-        }
-        found
-    }
-
     /// Automatic mode: the next batch of sources this browser plays, best first, without the
     /// ones in `exclude` (tried already).
     pub(crate) async fn auto_sources(self: &Rc<Self>, a: &Value) -> Result<Vec<Candidate>, String> {
@@ -125,15 +105,22 @@ impl Web {
             .check_kids_title(&self.store, self.profile(), &kind, &id)
             .await?;
         let prefs = self.source_prefs(&id, binge);
-        let found = self.found(&kind, &id, &prefs, Timing::default()).await;
-        let history = sources::history(&self.store.lock().unwrap());
-        Ok(sources::batch(
-            &found,
-            &history,
-            &prefs,
-            &exclude.unwrap_or_default(),
-            Some(&self.caps()),
-        ))
+        let (addons, caps) = (self.enabled_addons(), self.caps());
+        let ask = Ask {
+            client: &self.client,
+            addons: &addons,
+            kind: &kind,
+            id: &id,
+            prefs: &prefs,
+            browser: Some(&caps),
+            timing: Timing::default(),
+        };
+        let history = || sources::history(&self.store.lock().unwrap());
+        let exclude = exclude.unwrap_or_default();
+        Ok(self
+            .sources
+            .auto_batch(ask, &exclude, history, |later| self.host.spawn(later))
+            .await)
     }
 
     /// Gathers `id`'s sources ahead of time (the next episode, during this one's credits).
@@ -144,7 +131,20 @@ impl Web {
             .check_kids_title(&self.store, self.profile(), &kind, &id)
             .await?;
         let prefs = self.source_prefs(&id, None);
-        let found = self.found(&kind, &id, &prefs, Timing::patient()).await;
+        let (addons, caps) = (self.enabled_addons(), self.caps());
+        let ask = Ask {
+            client: &self.client,
+            addons: &addons,
+            kind: &kind,
+            id: &id,
+            prefs: &prefs,
+            browser: Some(&caps),
+            timing: Timing::patient(),
+        };
+        let (found, later) = self.sources.found_for(ask).await;
+        if let Some(later) = later {
+            self.host.spawn(later);
+        }
         Ok(found.iter().filter(|f| !f.streams.is_empty()).count())
     }
 
