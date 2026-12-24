@@ -77,7 +77,21 @@ impl Store {
                 return Ok(true);
             }
         }
-        Ok(false)
+        // Deletions and the household's own settings belong to the account too. A clean pull
+        // must not hide that they are still only here.
+        let deleted: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM tombstones WHERE dirty = 1)",
+            [],
+            |r| r.get(0),
+        )?;
+        if deleted {
+            return Ok(true);
+        }
+        self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM settings WHERE dirty = 1 AND key LIKE ?1 || '%')",
+            [keys::ACCOUNT_PREFIX],
+            |r| r.get(0),
+        ).map_err(Into::into)
     }
 
     /// Signing out: everything that belongs to the account leaves this device, as on Netflix or
@@ -243,6 +257,27 @@ mod tests {
     use super::*;
     use crate::store::SEEDED_PROFILE;
     use crate::sync::tests::progress;
+
+    #[test]
+    fn has_unsent_includes_deletions_and_account_settings_not_device_choices() {
+        let s = Store::open_in_memory().unwrap();
+        s.mark_pushed(&s.outbox().unwrap()).unwrap();
+        assert!(!s.has_unsent().unwrap());
+        // Local settings and secrets never count as something the account lacks.
+        for (key, value) in [("player", "{}"), ("sync.session", "secret"), ("language", "pt-BR")] {
+            s.set_setting(key, value).unwrap();
+        }
+        assert!(!s.has_unsent().unwrap());
+        s.add_to_library(SEEDED_PROFILE, "tt1", "movie", "One", None)
+            .unwrap();
+        s.remove_from_library(SEEDED_PROFILE, "tt1").unwrap();
+        assert!(s.has_unsent().unwrap(), "a deletion must travel too");
+        s.mark_pushed(&s.outbox().unwrap()).unwrap();
+        assert!(!s.has_unsent().unwrap());
+        s.set_setting(keys::MAIN_PROFILE, "another-profile")
+            .unwrap();
+        assert!(s.has_unsent().unwrap(), "the main profile syncs");
+    }
 
     #[test]
     fn signing_out_forgets_the_account_but_keeps_stock_addons() {

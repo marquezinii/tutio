@@ -324,6 +324,7 @@ export default {
   "sync.needsSignIn": "La connexion de cet appareil a expiré. Reconnectez-vous pour continuer la synchronisation ; les modifications pas encore envoyées sont conservées.",
   "sync.signInAgain": "Se reconnecter",
   "sync.lastSync": "Synchronisé {time}",
+  "sync.pending": "Certaines modifications ne sont pas encore arrivées à votre compte.",
   "sync.never": "Pas encore synchronisé",
   "sync.now": "Synchroniser",
   "sync.syncing": "Synchronisation…",

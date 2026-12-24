@@ -173,13 +173,14 @@
        longer accepted): signing out is the way back, and must stay on screen. -->
   {#if info?.email}
     <div class="account">
-      <span class="dot" class:err={!!info.error || !info.available} aria-hidden="true"></span>
+      <span class="dot" class:err={!!info.error || !!info.pending || !info.available} aria-hidden="true"></span>
       <div class="who">
         <b>{t("sync.signedInAs", { email: info.email })}</b>
         <span>
           {#if !info.available}{t("sync.unavailable")}
           {:else if info.needsSignIn}{t("sync.needsSignIn")}
           {:else if info.error}{errorTextOr(info.error, "err.sync_failed")}
+          {:else if info.pending}{t("sync.pending")}
           {:else}{ago(info.lastSync)}{/if}
         </span>
       </div>

@@ -22,6 +22,8 @@ pub struct SyncInfo {
     /// The server stopped accepting this device's sign-in: the person has to sign in again
     /// (which keeps the changes not sent yet). Signing out instead would lose them.
     needs_sign_in: bool,
+    /// Anything that belongs to the account but hasn't reached it, including a deletion.
+    pending: bool,
 }
 
 #[tauri::command]
@@ -42,6 +44,12 @@ pub fn sync_status(state: Shared<'_>) -> SyncInfo {
     // The address actually in use: a self-hosted one that isn't valid leaves sync unavailable
     // (see `cloud_config`), so nothing is shown as if it were.
     let custom_url = cloud_url.filter(|_| custom_set);
+    let pending = state
+        .store
+        .lock()
+        .unwrap()
+        .has_unsent()
+        .unwrap_or(true);
     SyncInfo {
         available,
         email,
@@ -49,6 +57,7 @@ pub fn sync_status(state: Shared<'_>) -> SyncInfo {
         error: status.error,
         custom_url,
         needs_sign_in: status.needs_sign_in,
+        pending,
     }
 }
 

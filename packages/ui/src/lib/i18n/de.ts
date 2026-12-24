@@ -324,6 +324,7 @@ export default {
   "sync.needsSignIn": "Die Anmeldung auf diesem Gerät ist abgelaufen. Melde dich erneut an, um weiter zu synchronisieren; noch nicht gesendete Änderungen bleiben erhalten.",
   "sync.signInAgain": "Erneut anmelden",
   "sync.lastSync": "Synchronisiert {time}",
+  "sync.pending": "Einige Änderungen sind noch nicht in deinem Konto angekommen.",
   "sync.never": "Noch nicht synchronisiert",
   "sync.now": "Jetzt synchronisieren",
   "sync.syncing": "Wird synchronisiert…",

@@ -332,6 +332,7 @@ export const en = {
   "sync.needsSignIn": "This device's sign-in has expired. Sign in again to keep syncing; changes not sent yet are kept.",
   "sync.signInAgain": "Sign in again",
   "sync.lastSync": "Last synced {time}",
+  "sync.pending": "Some changes haven't reached your account yet.",
   "sync.never": "Not synced yet",
   "sync.now": "Sync now",
   "sync.syncing": "Syncing…",

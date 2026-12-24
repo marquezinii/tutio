@@ -486,4 +486,6 @@ export interface SyncInfo {
   customUrl?: string | null;
   /** The server stopped accepting this device's sign-in: sign in again (same account). */
   needsSignIn?: boolean;
+  /** Local changes (including deletions) that haven't reached the account. */
+  pending?: boolean;
 }

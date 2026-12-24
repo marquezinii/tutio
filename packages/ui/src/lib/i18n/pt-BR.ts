@@ -324,6 +324,7 @@ export default {
   "sync.needsSignIn": "Sua sessão neste aparelho expirou. Entre de novo para continuar sincronizando; as alterações ainda não enviadas são mantidas.",
   "sync.signInAgain": "Entrar de novo",
   "sync.lastSync": "Sincronizado {time}",
+  "sync.pending": "Há alterações que ainda não chegaram à sua conta.",
   "sync.never": "Ainda não sincronizado",
   "sync.now": "Sincronizar agora",
   "sync.syncing": "Sincronizando…",

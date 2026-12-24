@@ -556,6 +556,7 @@ const handlers: Handlers = {
     lastSync: null,
     error: refused ? "session_not_found" : null,
     needsSignIn: refused && settings.has("mock.email"),
+    pending: false,
   }),
   // A code "arrives" by email: 123456.
   sync_sign_up: () => null,

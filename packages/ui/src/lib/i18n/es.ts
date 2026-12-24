@@ -324,6 +324,7 @@ export default {
   "sync.needsSignIn": "La sesión de este dispositivo caducó. Vuelve a iniciar sesión para seguir sincronizando; los cambios aún no enviados se conservan.",
   "sync.signInAgain": "Volver a iniciar sesión",
   "sync.lastSync": "Sincronizado {time}",
+  "sync.pending": "Algunos cambios aún no llegaron a tu cuenta.",
   "sync.never": "Todavía sin sincronizar",
   "sync.now": "Sincronizar ahora",
   "sync.syncing": "Sincronizando…",

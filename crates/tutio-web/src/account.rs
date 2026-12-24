@@ -26,6 +26,8 @@ pub(crate) struct SyncInfo {
     custom_url: Option<String>,
     /// The server stopped accepting this browser's sign-in: sign in again.
     needs_sign_in: bool,
+    /// A change (including a deletion) that hasn't reached the account.
+    pending: bool,
 }
 
 /// How long signing out waits to send what this browser hasn't sent.
@@ -49,6 +51,7 @@ impl Web {
             .ok()
             .flatten()
             .is_some_and(|u| !u.trim().is_empty());
+        let pending = self.store.lock().unwrap().has_unsent().unwrap_or(true);
         SyncInfo {
             available: cloud_url.is_some(),
             email,
@@ -56,6 +59,7 @@ impl Web {
             error: status.error,
             custom_url: cloud_url.filter(|_| custom_set),
             needs_sign_in: status.needs_sign_in,
+            pending,
         }
     }
 
