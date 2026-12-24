@@ -706,7 +706,7 @@ impl TmdbService {
         };
         let country = {
             let st = store.lock().unwrap();
-            let language = st.language(profile).ok().flatten();
+            let language = st.rating_language(profile).ok().flatten();
             kids::country_for(language.as_deref().unwrap_or("en"))
         };
         let items: Vec<TitleRef> = items

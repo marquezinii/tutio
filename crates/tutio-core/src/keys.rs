@@ -105,6 +105,11 @@ pub const LANGUAGE: &str = "language";
 /// interface, R-SET-1).
 pub const LANGUAGE_SYSTEM: &str = "language.system";
 
+/// The device's language from before it first changed with a kids profile around: whose country
+/// rates the titles of a kids profile that chose none, so following the system's (R-SET-1) never
+/// moves their rating (R-PROF-10). The core's alone: the interface can't read or set it.
+pub const LANGUAGE_RATING: &str = "language.rating";
+
 /// Set once the welcome screen was answered on this device (written by the interface).
 pub const WELCOME_DONE: &str = "welcome_done";
 
@@ -135,9 +140,13 @@ pub fn set_on_account_page(key: &str) -> bool {
     key == FAMILY_LOCK
 }
 
-/// Settings that belong to this device's sign-in and never go into backups.
+/// Settings that belong to this device's sign-in and limits: the interface can't read or set
+/// them, and they never go into backups.
 pub fn is_device_secret(key: &str) -> bool {
-    key.starts_with(SYNC_PREFIX) || key == ACTIVE_PROFILE || key.starts_with(PIN_TRIES_PREFIX)
+    key.starts_with(SYNC_PREFIX)
+        || key == ACTIVE_PROFILE
+        || key.starts_with(PIN_TRIES_PREFIX)
+        || key == LANGUAGE_RATING
 }
 
 /// Whether a setting goes into a backup file and comes back from one. Not this device's
@@ -190,6 +199,8 @@ mod tests {
         assert_eq!(UI, "ui");
         assert_eq!(LANGUAGE, "language");
         assert_eq!(LANGUAGE_SYSTEM, "language.system");
+        assert_eq!(LANGUAGE_RATING, "language.rating");
+        assert!(is_device_secret(LANGUAGE_RATING) && !travels_in_backup(LANGUAGE_RATING));
         assert_eq!(WELCOME_DONE, "welcome_done");
         assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");
         assert_eq!(DEFAULTS_OPENSUBTITLES, "defaults.opensubtitles");

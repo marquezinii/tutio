@@ -193,21 +193,6 @@ impl Store {
         Ok(None)
     }
 
-    /// Saves a setting the interface asked for, once [`Self::page_setting_refusal`] let it
-    /// through. The device's language follows the system's by itself (R-SET-1): before it
-    /// changes, each kids profile with none of its own keeps the one it had (R-PROF-10).
-    pub fn save_page_setting(&self, key: &str, value: &str) -> Result<()> {
-        self.atomically(|| {
-            if key == keys::LANGUAGE
-                && let Some(was) = self.setting(key)?
-                && was != value
-            {
-                self.pin_kids_language(&was)?;
-            }
-            self.set_setting(key, value)
-        })
-    }
-
     /// Whether `active` may change what this device holds beyond its own viewing: create
     /// profiles, import, restore a backup, sign out or point sync elsewhere. Not a kids
     /// profile (R-PROF-10): each of those would leave it a way out of its limits.
@@ -273,6 +258,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::store::tests::P;
+    use serde_json::Map;
 
     #[test]
     fn names_are_trimmed_required_and_cut_to_the_cloud_limit() {
@@ -435,24 +421,40 @@ mod tests {
         assert!(listed.iter().find(|p| p.id == kid).unwrap().kids);
     }
 
-    /// The device's language follows the system's by itself (R-SET-1): a kids profile that
-    /// chose none keeps the one it had, which decides whose country rates its titles.
+    /// The device's language follows the system's by itself (R-SET-1), and a backup brings one:
+    /// whatever writes it, a kids profile that chose none goes on rated as before.
     #[test]
-    fn a_new_device_language_leaves_a_kids_profile_in_its_own() {
+    fn a_new_device_language_leaves_a_kids_profile_rated_as_before() {
         let s = Store::open_in_memory().unwrap();
-        s.save_page_setting(keys::LANGUAGE, "pt-BR").unwrap();
+        let rated = |id: i64| s.rating_language(id).unwrap();
+        s.set_setting(keys::LANGUAGE, "pt-BR").unwrap();
         let kid = s.create_profile("Kid", PROFILE_COLOR, None).unwrap().id;
         s.set_account_kids(kid, true).unwrap();
-        let adult = s.create_profile("Ana", PROFILE_COLOR, None).unwrap().id;
         // Saving the same one again settles nothing.
-        s.save_page_setting(keys::LANGUAGE, "pt-BR").unwrap();
-        assert!(s.profile_prefs(kid).unwrap().is_empty());
-        s.save_page_setting(keys::LANGUAGE, "en").unwrap();
-        assert_eq!(s.language(kid).unwrap().as_deref(), Some("pt-BR"));
-        assert_eq!(s.language(adult).unwrap().as_deref(), Some("en"));
-        // One the kids profile already has stays as it is.
-        s.save_page_setting(keys::LANGUAGE, "fr").unwrap();
-        assert_eq!(s.language(kid).unwrap().as_deref(), Some("pt-BR"));
+        s.set_setting(keys::LANGUAGE, "pt-BR").unwrap();
+        assert_eq!(s.setting(keys::LANGUAGE_RATING).unwrap(), None);
+        s.set_setting(keys::LANGUAGE, "en").unwrap();
+        s.set_setting(keys::LANGUAGE, "fr").unwrap();
+        // Its screen follows the device; the country that rates its titles doesn't.
+        assert_eq!(s.language(kid).unwrap().as_deref(), Some("fr"));
+        assert_eq!(rated(kid).as_deref(), Some("pt-BR"));
+        // What the account's page chose for it rates it instead; an account row without one
+        // takes that away and leaves the device's from before.
+        s.save_profile_prefs(kid, Map::from_iter([("lang".into(), "de".into())]))
+            .unwrap();
+        assert_eq!(rated(kid).as_deref(), Some("de"));
+        s.save_profile_prefs(
+            kid,
+            Map::from_iter([("lang".into(), serde_json::Value::Null)]),
+        )
+        .unwrap();
+        assert_eq!(rated(kid).as_deref(), Some("pt-BR"));
+        // The interface can neither read nor move it.
+        assert_eq!(
+            s.page_setting_refusal(P, keys::LANGUAGE_RATING, "en")
+                .unwrap(),
+            Some("not_allowed")
+        );
     }
 
     /// A kids profile can't change the language or the TMDB switch, which decide its titles.

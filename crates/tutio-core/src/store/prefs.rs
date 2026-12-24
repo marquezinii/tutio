@@ -151,6 +151,33 @@ impl Store {
         }
     }
 
+    /// The language whose country rates a kids `profile`'s titles (R-PROF-10): its own, else
+    /// the device's from before it first changed by itself ([`keys::LANGUAGE_RATING`]).
+    pub fn rating_language(&self, profile: i64) -> Result<Option<String>> {
+        if !self.profile_prefs(profile)?.contains_key(LANG)
+            && let Some(kept) = self.setting(keys::LANGUAGE_RATING)?
+        {
+            return Ok(Some(kept));
+        }
+        self.language(profile)
+    }
+
+    /// Before the device's language becomes `new`: with a kids profile around, the one it was
+    /// is kept to go on rating its titles ([`Self::rating_language`]).
+    pub(super) fn keep_rating_language(&self, new: &str) -> Result<()> {
+        if self.setting(keys::LANGUAGE_RATING)?.is_none()
+            && let Some(was) = self.setting(keys::LANGUAGE)?
+            && was != new
+        {
+            for p in self.profiles()? {
+                if self.is_kids(p.id)? {
+                    return self.set_setting(keys::LANGUAGE_RATING, &was);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// `profile` chooses its language. Not a kids profile (R-PROF-10): the language decides whose
     /// country rates its titles, so the account's page does it for them.
     pub fn choose_language(&self, profile: i64, lang: &str) -> Result<()> {
@@ -189,29 +216,6 @@ impl Store {
             }
             Ok(made)
         })
-    }
-
-    /// Gives each kids profile that chose no language `lang` as its own: the language decides
-    /// whose country rates its titles (R-PROF-10). The preferences keep their date
-    /// ([`CARRIED_OVER`] when there were none), so what the account's page chose wins.
-    pub(crate) fn pin_kids_language(&self, lang: &str) -> Result<()> {
-        for p in self.profiles()? {
-            if !self.is_kids(p.id)? || self.profile_prefs(p.id)?.contains_key(LANG) {
-                continue;
-            }
-            let key = keys::profile_prefs(&p.uid);
-            let dated: Option<i64> = self
-                .conn
-                .prepare_cached("SELECT updated_at FROM settings WHERE key = ?1")?
-                .query_row([&key], |r| r.get(0))
-                .optional()?;
-            self.save_profile_prefs(p.id, Map::from_iter([(LANG.into(), lang.into())]))?;
-            self.conn.execute(
-                "UPDATE settings SET updated_at = ?1 WHERE key = ?2",
-                params![dated.unwrap_or(CARRIED_OVER), key],
-            )?;
-        }
-        Ok(())
     }
 
     /// The profile with `uid` goes back to an account that had deleted it, and what its person
