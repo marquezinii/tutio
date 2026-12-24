@@ -898,7 +898,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       val b = p.trackSelectionParameters.buildUpon()
       fun list(s: String) = MediaRules.languageList(s)
       if (args.has("audio")) {
-        audioChoice = AudioAutoChoice(args.getString("audio"))
+        audioChoice.updatePreferences(args.getString("audio"))
         b.setPreferredAudioLanguages(*list(args.getString("audio")))
       }
       if (args.has("subs")) b.setPreferredTextLanguages(*list(args.getString("subs")))

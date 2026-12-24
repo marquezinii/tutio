@@ -96,6 +96,21 @@ class RulesTest {
   }
 
   @Test
+  fun repeating_the_language_preference_does_not_forget_the_manual_choice() {
+    val tracks = listOf(
+      MediaRules.AudioTrack("eng", "English"),
+      MediaRules.AudioTrack("pt-BR", "Português (Brasil)"),
+    )
+    val choice = AudioAutoChoice("pt-BR,en") { code -> mapOf("eng" to "en")[code] ?: code }
+    choice.choose(1, tracks)
+    choice.manual(1, tracks[0])
+    choice.updatePreferences("pt-BR,en")
+    assertTrue(choice.choose(2, tracks) == tracks[0])
+    choice.updatePreferences("en,pt-BR")
+    assertTrue(choice.choose(3, tracks) == tracks[0])
+  }
+
+  @Test
   fun a_seek_lands_inside_the_title() {
     // A minute into a ten-minute title, unless said otherwise.
     fun target(seconds: Double, relative: Boolean = false, percent: Double? = null, duration: Long? = 600_000L) =

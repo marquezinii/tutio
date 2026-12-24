@@ -173,9 +173,11 @@ flowchart TB
 - `AppState` split by job (playback, sync, TMDB): it touches every command.
 - One language table and one password rule, each now repeated per layer; one reader of
   `generate_handler!`.
-- The Android side-subtitle composite (`SideSubtitleMediaSource.kt`) needs an instrumented
-  buffer/selection check on a real phone: its JVM tests cover additive children and a stable
-  primary, not playback on Media3 itself.
+- The Android side-subtitle composite (`SideSubtitleMediaSource.kt`) still reopens the primary
+  for each debounced batch. Its children do not yet join the already-playing period, and
+  `SingleSampleMediaSource` does not match the renderer's default legacy-decoding setting in
+  Media3 1.9.4. The attempted progressive replacement was reverted unfinished; exact evidence
+  and follow-up are in `CLAUDE_PENDENCY.md`.
 - Someone with many networks (four /24s) can use up a day of sign-ups. A CAPTCHA or a proof of work
   would close it: a product decision.
 - A torrent reopened while it closes can be removed under it, for `btmh`-only magnets.

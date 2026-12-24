@@ -93,8 +93,8 @@ release is published; each GitHub release also lists every commit.
   pausing, seeking or leaving the screen doesn't trigger a switch.
 - Brazilian Portuguese audio is picked from the file's real track language and label, ahead of
   generic Portuguese when preferred. Your own track choice always wins and carries over a fallback.
-- Android: side-loaded subtitles no longer reopen the video's source when they arrive.
-- Sync starts when you come back to Tutio, and Settings shows when changes (including deletions
+- Android: your manual audio choice survives the preference being reapplied on a fallback.
+  Late subtitles still need their own follow-up; see `CLAUDE_PENDENCY.md`.- Sync starts when you come back to Tutio, and Settings shows when changes (including deletions
   and account settings) haven't reached your account yet.
 - The first-launch guide uses shorter, action-led words in all five languages, with no new steps.
 
