@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::SEEDED_PROFILE;
 
 fn item(kind: &str, id: &str, tmdb_id: Option<&str>) -> TitleRef {
     TitleRef::new(kind, id, tmdb_id)
@@ -353,7 +354,7 @@ async fn a_searchs_titles_are_asked_once_by_their_code() {
         .unwrap();
     let items = [title("series", "tt6468322"), title("movie", "tmdb:603")];
     for _ in 0..2 {
-        let known = service.renown(&store, &items).await;
+        let known = service.renown(&store, SEEDED_PROFILE, &items).await;
         let of = |t: &TitleRef| known[&(t.kind.clone(), t.id.clone())].clone();
         assert_eq!(of(&items[0]).popularity, 60.5);
         assert_eq!(
@@ -391,11 +392,16 @@ async fn a_search_asks_tmdb_only_with_its_switch_on() {
         .set_setting(keys::UI, r#"{"localizedArt":false}"#)
         .unwrap();
     let items = [title("movie", "tt1")];
-    assert!(service.renown(&store, &items).await.is_empty());
+    assert!(
+        service
+            .renown(&store, SEEDED_PROFILE, &items)
+            .await
+            .is_empty()
+    );
     assert!(server.received_requests().await.unwrap().is_empty());
     assert!(
         TmdbService::new(None)
-            .renown(&store, &items)
+            .renown(&store, SEEDED_PROFILE, &items)
             .await
             .is_empty()
     );
@@ -415,13 +421,23 @@ async fn a_slow_tmdb_never_holds_a_search() {
     let items = [title("movie", "tt1"), title("series", "tt2")];
     let started = std::time::Instant::now();
     for _ in 0..GIVE_UP_AFTER {
-        assert!(service.renown(&store, &items).await.is_empty());
+        assert!(
+            service
+                .renown(&store, SEEDED_PROFILE, &items)
+                .await
+                .is_empty()
+        );
     }
     let waited = started.elapsed();
     assert!(waited < RENOWN_DEADLINE * (GIVE_UP_AFTER + 2), "{waited:?}");
     let asked = server.received_requests().await.unwrap().len();
     let started = std::time::Instant::now();
-    assert!(service.renown(&store, &items).await.is_empty());
+    assert!(
+        service
+            .renown(&store, SEEDED_PROFILE, &items)
+            .await
+            .is_empty()
+    );
     assert!(
         started.elapsed() < RENOWN_DEADLINE / 2,
         "not waited for any more"
@@ -481,8 +497,19 @@ async fn too_few_answers_count_as_none() {
         title("movie", "tt2"),
         title("movie", "tt3"),
     ];
-    assert!(service.renown(&store, &three).await.is_empty());
-    assert_eq!(service.renown(&store, &three[..1]).await.len(), 1);
+    assert!(
+        service
+            .renown(&store, SEEDED_PROFILE, &three)
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        service
+            .renown(&store, SEEDED_PROFILE, &three[..1])
+            .await
+            .len(),
+        1
+    );
 }
 
 /// Who is in a title, against a server that answers as TMDB's documentation shows

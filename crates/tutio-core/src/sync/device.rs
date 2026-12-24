@@ -158,40 +158,6 @@ impl Store {
 }
 
 /// The last sync outcome, as Settings shows it.
-#[derive(Debug, Default)]
-pub struct SyncWake {
-    was_foreground: bool,
-}
-
-impl SyncWake {
-    /// Whether the app came back from the background and should catch up now. Periodic checks
-    /// stay separate: repeatedly being in the foreground isn't a wake-up.
-    pub fn wake(&mut self, foreground: bool) -> bool {
-        let edge = foreground && !self.was_foreground;
-        self.was_foreground = foreground;
-        edge
-    }
-}
-
-#[cfg(test)]
-mod wake_tests {
-    use super::SyncWake;
-
-    #[test]
-    fn returning_to_the_foreground_wakes_once() {
-        let mut wake = SyncWake::default();
-        assert!(wake.wake(true), "the first foreground catch-up counts");
-        assert!(
-            !wake.wake(true),
-            "staying on screen is the periodic loop's job"
-        );
-        assert!(!wake.wake(false));
-        assert!(wake.wake(true), "coming back catches up once");
-        assert!(!wake.wake(true));
-    }
-}
-
-/// The last sync outcome, as Settings shows it.
 #[derive(Debug, Clone, Default, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatus {

@@ -1,4 +1,5 @@
 import { devices, expect, test, type Locator, type Page } from "@playwright/test";
+import type { MockControls } from "../src/lib/mockPlayer";
 
 // A small, fixed Cinemeta: the mock backend reads its catalogs and titles from there.
 // Posters only, unless `wide`: then the titles also have the artwork the home hero shows.
@@ -61,7 +62,7 @@ interface HomeOptions {
   wide?: boolean;
   /** The series have episodes (`episodesOf`). */
   episodes?: boolean;
-  /** Mock commands that fail (`library_add`, `setting_set:language`…). */
+  /** Mock commands that fail (`library_add`, `setting_set:ui`…). */
   fail?: string;
   /** The profile is picked with a tap, so no mouse is left resting over the page (a phone has none). */
   touch?: boolean;
@@ -253,6 +254,19 @@ test("the recap and the intro can be skipped, from the button and with S", async
   await expect(page.getByRole("button", { name: /^Skip/ })).toHaveCount(0);
 });
 
+test("the recap and the intro go by themselves for who asked for it", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByText("Goes past them by itself").click();
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  // Past both (0–20 s and 20–110 s) with nothing pressed.
+  const position = page.getByRole("slider", { name: "Position" });
+  await expect.poll(async () => Number(await position.getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(110);
+  await expect(page.getByRole("button", { name: /^Skip (recap|intro)/ })).toHaveCount(0);
+});
+
 test("a link that drops mid-film is replaced, and the player says so", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();
@@ -262,6 +276,91 @@ test("a link that drops mid-film is replaced, and the player says so", async ({ 
   await expect(page.getByRole("status").filter({ hasText: "Trying another" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   await expect(page.getByText("Preview · 720p")).toBeVisible();
+});
+
+/** A film on the stand-in player (mockPlayer.ts), whose clock, waits and tracks the test drives: half
+ * a minute of a dead source takes no time. */
+async function playMock(page: Page) {
+  await page.clock.install();
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await page.clock.runFor(6000);
+}
+type Mock = { tutioMock: MockControls };
+const film = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.now());
+const filmWaits = (page: Page, on = true) => page.evaluate((on) => (window as unknown as Mock).tutioMock.wait(on), on);
+const tracksAgain = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.tracks());
+
+test("a source that stops sending gives way after 30 seconds, at the same moment of the film", async ({ page }) => {
+  await playMock(page);
+  await filmWaits(page);
+  const { time } = await film(page);
+  await page.clock.runFor(29_800);
+  expect((await film(page)).starts).toHaveLength(1);
+  await page.clock.runFor(300);
+  expect((await film(page)).starts).toEqual([null, time]);
+  await expect(page.getByText("Preview · 720p")).toBeVisible();
+});
+
+test("a pause in the middle of the wait neither blames the source nor forgets it", async ({ page }) => {
+  await playMock(page);
+  await filmWaits(page);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.clock.runFor(120_000);
+  expect((await film(page)).starts).toHaveLength(1);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.clock.runFor(29_800);
+  expect((await film(page)).starts).toHaveLength(1);
+  await page.clock.runFor(300);
+  expect((await film(page)).starts).toHaveLength(2);
+});
+
+test("without a network the film waits for it instead of trying other sources", async ({ page, context }) => {
+  await playMock(page);
+  await context.setOffline(true);
+  await filmWaits(page);
+  await page.clock.runFor(120_000);
+  expect((await film(page)).starts).toHaveLength(1);
+  await context.setOffline(false);
+  await filmWaits(page, false);
+  await page.clock.runFor(120_000);
+  expect((await film(page)).starts).toHaveLength(1);
+});
+
+test("the audio picked by hand is kept, in this file and in the next source's", async ({ page }) => {
+  await playMock(page);
+  const menu = page.getByRole("button", { name: "Audio & subtitles" });
+  const audio = page.getByRole("group", { name: "Audio", exact: true });
+  await menu.click();
+  await audio.getByRole("menuitemradio", { name: /^Brazilian Portuguese/ }).click();
+  await menu.click();
+  await audio.getByRole("menuitemradio", { name: /^English/ }).click();
+  // The list coming again (subtitles arriving) puts nothing back.
+  await tracksAgain(page);
+  await menu.click();
+  await expect(audio.getByRole("menuitemradio", { name: /^English/ })).toBeChecked();
+  await page.keyboard.press("Escape");
+  await filmWaits(page);
+  await page.clock.runFor(35_000);
+  await expect(page.getByText("Preview · 720p")).toBeVisible();
+  // That file starts in Portuguese, and calls its English track something else.
+  await menu.click();
+  await expect(audio.getByRole("menuitemradio", { name: "English · Original" })).toBeChecked();
+});
+
+test("the subtitle delay is the one shown, however often it changes or the tracks come", async ({ page }) => {
+  await playMock(page);
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  const later = page.getByRole("menuitem", { name: "Show subtitles later" });
+  const delay = page.locator(".sync").filter({ has: page.getByText("Subtitle timing") }).locator(".delay");
+  await later.click();
+  await later.click();
+  await expect(delay).toHaveText("+0.2 s");
+  await tracksAgain(page);
+  await later.click();
+  await expect(delay).toHaveText("+0.3 s");
 });
 
 // The player moves between episodes by address (`?v=`), in place of the one before: each gets a
@@ -520,7 +619,7 @@ test("removing a resume card that fails tells the person", async ({ page }) => {
 });
 
 test("a language that can't be saved is told and the choice goes back", async ({ page }) => {
-  await openHome(page, { fail: "setting_set:language" });
+  await openHome(page, { fail: "language_set" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   const select = page.getByLabel("Language", { exact: true });
   const errors = await pageErrors(page, async () => {
@@ -529,6 +628,25 @@ test("a language that can't be saved is told and the choice goes back", async ({
   });
   await expect(select).toHaveValue("en");
   expect(errors).toEqual([]);
+});
+
+// R-SET-6: as on Netflix, what a person chooses follows them; the device's stays for everybody.
+test("each profile has its own language and playback, the device's stay", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByRole("heading", { name: "Felipe's profile" })).toBeVisible();
+  await page.getByLabel("Preferred quality").selectOption("hd");
+  await page.getByText("Goes past them by itself").click();
+  await page.getByLabel("Language", { exact: true }).selectOption("pt-BR");
+  await expect(page.getByRole("heading", { name: "Perfil de Felipe" })).toBeVisible();
+  // Ana never chose one: hers is what this device opened in.
+  await page.locator("ul.profiles li").filter({ hasText: "Ana" }).getByRole("button", { name: "Usar" }).click();
+  await expect(page.getByRole("heading", { name: "Ana's profile" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Skip intros and recaps" })).not.toBeChecked();
+  await expect(page.getByLabel("Preferred quality")).toHaveValue("hd");
+  await page.locator("ul.profiles li").filter({ hasText: "Felipe" }).getByRole("button", { name: "Use" }).click();
+  await expect(page.getByRole("heading", { name: "Perfil de Felipe" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Pular aberturas e resumos" })).toBeChecked();
 });
 
 test("a home switch that can't be saved is told and flips back", async ({ page }) => {
@@ -1044,6 +1162,15 @@ test("a locked profile opens only with its PIN", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Who's watching?" })).toHaveCount(0);
 });
 
+test("on a phone the settings' names sit above their choices, none squeezed into a column", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const columns = () => page.locator(".grid").evaluateAll((all) => all.map((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length));
+  await expect.poll(async () => new Set(await columns())).toEqual(new Set([1]));
+});
+
 // "Manage profiles" and "Add profile" open Settings as the profile last used: its PIN first.
 test("who's watching never opens a locked profile without its PIN", async ({ page }) => {
   await fixedCinemeta(page);
@@ -1171,7 +1298,7 @@ test("a library that can't be read says so and asks again", async ({ page }) => 
 });
 
 test("a playback setting that isn't saved says so", async ({ page }) => {
-  await openHome(page, { fail: "setting_set:player" });
+  await openHome(page, { fail: "player_prefs_set" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   await page.getByLabel("Preferred quality").selectOption("hd");
   await expect(page.getByText("Couldn't save that change")).toBeVisible();
@@ -1208,12 +1335,16 @@ test("Settings follows the account: the family lock, and signing in and out", as
   await page.goto("/?seed");
   await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
   await page.getByRole("link", { name: "Settings" }).first().click();
-  const manage = page.locator("#perfis").getByRole("button", { name: "Manage on tutio.online" });
+  const manage = page.locator("#sync").getByRole("button", { name: "Manage on tutio.online" });
   await page.locator("#sync").getByLabel("Email").fill("family@example.com");
   await page.locator("#sync-pass").fill("a good password");
   await expect(manage).toHaveCount(0);
   await page.locator("#sync").getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(manage).toBeVisible();
+  // The profile menu leads to the account's page too, from now on.
+  await page.getByRole("button", { name: "Profile: Felipe. Switch profile" }).click();
+  await expect(page.getByRole("menuitem", { name: "My account" })).toBeVisible();
+  await page.keyboard.press("Escape");
   const open = page.getByText("Anyone can change add-ons. The lock is switched on your account's page.");
   await expect(open).toBeVisible();
   // Switched on the account's page, and it just synced.
@@ -1277,7 +1408,7 @@ test("changing the viewer on the same profile row clears search and its history"
 });
 
 test("a failed player setting rolls back both the mode and the slider", async ({ page }) => {
-  await openHome(page, { fail: "setting_set:player" });
+  await openHome(page, { fail: "player_prefs_set" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   const manual = page.getByRole("radio", { name: /^Manual/ });
   const size = page.getByLabel("Subtitle size");
@@ -1312,7 +1443,7 @@ test("unavailable browser storage does not block the gate, search, library or ex
 });
 
 test("a failed settings read also restores the native controls", async ({ page }) => {
-  await openHome(page, { fail: "setting_get:player" });
+  await openHome(page, { fail: "player_prefs_get" });
   await page.getByRole("link", { name: "Settings" }).first().click();
   const size = page.getByLabel("Subtitle size");
   await size.fill("1.5");

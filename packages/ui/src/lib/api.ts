@@ -115,8 +115,14 @@ export const api = {
   setSetting: (key: SettingKey, value: string) => invoke("setting_set", { key, value }),
   /** The subtitle choice the active profile made in the player: `null` = off, `""` = on (no language known). */
   rememberSubtitles: (lang: string | null) => invoke("subs_remember", { lang }),
-  playerPrefs: async () => readPlayerPrefs(await invoke("setting_get", { key: "player" })),
-  savePlayerPrefs: (p: PlayerPrefs) => invoke("setting_set", { key: "player", value: JSON.stringify(p) }),
+  /** The player's preferences: this device's and the active profile's in one object. The core
+   * decides where each one lives (R-SET-6). */
+  playerPrefs: async () => readPlayerPrefs(await invoke("player_prefs_get")),
+  /** Saves only what changed; `null` puts one back to its default. */
+  savePlayerPrefs: (changes: { [K in keyof PlayerPrefs]: PlayerPrefs[K] | null }) => invoke("player_prefs_set", { changes }),
+  /** The language of whoever is using Tutio: it follows their profile to every device. */
+  language: () => invoke("language_get"),
+  setLanguage: (language: string) => invoke("language_set", { language }),
   homePrefs: async () => readHomePrefs(await invoke("setting_get", { key: "home" })),
   saveHomePrefs: (p: HomePrefs) => invoke("setting_set", { key: "home", value: JSON.stringify(p) }),
 

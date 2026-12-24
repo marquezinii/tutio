@@ -10,16 +10,14 @@ const listeners = new Set<Listener>();
 const LENGTH = 42 * 60;
 const state = { time: 0, paused: false, volume: 100, muted: false, aid: 1, sid: 2 as number | "no" };
 let clock: ReturnType<typeof setInterval> | undefined;
-let loadTimer: ReturnType<typeof setTimeout> | undefined;
-let pictureTimer: ReturnType<typeof setTimeout> | undefined;
-let stalled = false;
-const test = { prepare: 0, resumes: [] as (number | null)[] };
+let opening: ReturnType<typeof setTimeout>[] = [];
+// The files asked for so far, each by where it was to start; the last one is playing.
+const starts: (number | null)[] = [];
+// The source stopped sending: the film stands still until it does again.
+let dry = false;
 
 const emit = (e: PlayerEvent) => listeners.forEach((l) => l(e));
-const prop = (name: string, value: unknown) => {
-  if (name === "time-pos" && typeof value === "number") state.time = value;
-  emit({ type: "property", name, value });
-};
+const prop = (name: string, value: unknown) => emit({ type: "property", name, value });
 
 // A recap, the opening and the credits, as chapters (mpv's `chapter-list`).
 const CHAPTERS: Chapter[] = [
@@ -41,11 +39,16 @@ export function mockSkipSegments(chapters: Chapter[], duration: number): SkipSeg
   });
 }
 
+// Two releases of the title, taking turns: the same dubs under other numbers, codes and names.
+const AUDIO = [
+  [["eng", "English 5.1"], ["por", "Português"], ["pt-BR", "Português (Brasil)"]],
+  [["por", "Dublado"], ["en", "Original"]],
+];
+
 function tracks() {
+  const audio = AUDIO[(starts.length + 1) % 2];
   return [
-    { id: 1, type: "audio", lang: "eng", title: "English 5.1", selected: state.aid === 1 },
-    { id: 2, type: "audio", lang: "por", title: "Português", selected: state.aid === 2 },
-    { id: 3, type: "audio", lang: "pt-BR", title: "Português (Brasil)", selected: state.aid === 3 },
+    ...audio.map(([lang, title], i) => ({ id: i + 1, type: "audio", lang, title, selected: state.aid === i + 1 })),
     { id: 1, type: "sub", lang: "eng", selected: state.sid === 1 },
     { id: 2, type: "sub", lang: "por", selected: state.sid === 2 },
     { id: 3, type: "sub", lang: "spa", selected: state.sid === 3 },
@@ -67,7 +70,7 @@ function reportEnd() {
 }
 
 function tick() {
-  if (state.paused || atEnd || stalled) return;
+  if (state.paused || atEnd || dry) return;
   state.time = Math.min(LENGTH, state.time + 1);
   prop("time-pos", state.time);
   prop("demuxer-cache-time", Math.min(LENGTH, state.time + 240));
@@ -76,15 +79,14 @@ function tick() {
 
 export async function mockPlay(resumeAt: number | null): Promise<PlaybackInfo> {
   mockStop();
-  stalled = false;
-  test.prepare++;
-  test.resumes.push(resumeAt);
+  starts.push(resumeAt);
   await new Promise((r) => setTimeout(r, 900));
   state.time = resumeAt ?? 0;
+  state.aid = 1;
   state.paused = false;
   atEnd = false;
   // Like the real engine, the file's events come after `play` has answered.
-  loadTimer = setTimeout(started, 50);
+  opening = [setTimeout(started, 50)];
   return { url: "https://example.invalid/preview.mkv" };
 }
 
@@ -98,51 +100,40 @@ function started() {
   prop("pause", false);
   // Two moving positions count as a picture, like a real stream's first frames.
   prop("time-pos", state.time);
-  pictureTimer = setTimeout(() => {
+  opening.push(setTimeout(() => {
     emit({ type: "playbackRestart" });
     tick();
-  }, 300);
+  }, 300));
   clock = setInterval(tick, 1000);
 }
 
-/** The link playing drops, as a dead stream would: `tutioMock.fail()` in the browser console. */
+/** The source stops sending, or sends again: like the engines, it is said once, as it changes. */
+function mockWait(on: boolean) {
+  dry = on;
+  prop("paused-for-cache", on);
+}
+
+/** The link playing drops, as a dead stream would. */
 function mockFail() {
   mockStop();
   emit({ type: "endFile", reason: "error", error: "connection lost (mock)" });
 }
-
-/** Buffering, a late track list and a resume, as the real engines report them. No real source URL
- * appears in this test-only state: the title and its seconds are all the tests need. */
-function mockStall() {
-  stalled = true;
-  prop("paused-for-cache", true);
-}
-function mockResume() {
-  stalled = false;
-  prop("paused-for-cache", false);
-  tick();
-}
-function mockLateTracks() {
-  prop("track-list", tracks());
-}
-const mockApi = {
+/** What a test, or the browser's console, can make of the film playing: `tutioMock.fail()`. */
+const controls = {
   fail: mockFail,
-  stall: mockStall,
-  resume: mockResume,
-  tracks: mockLateTracks,
-  snapshot: () => ({ ...test, time: state.time }),
+  wait: mockWait,
+  /** The list of tracks comes again, as it does when subtitles arrive. */
+  tracks: () => prop("track-list", tracks()),
+  now: () => ({ starts: [...starts], time: state.time }),
 };
-const globalMock = globalThis as { tutioMock?: object };
-Object.assign((globalMock.tutioMock ??= {}), mockApi);
-if (typeof location !== "undefined" && new URLSearchParams(location.search).has("stall")) {
-  setTimeout(mockStall, 2000);
-}
+export type MockControls = typeof controls;
+(globalThis as { tutioMock?: unknown }).tutioMock = controls;
 
 export function mockStop() {
   clearInterval(clock);
-  clearTimeout(loadTimer);
-  clearTimeout(pictureTimer);
   clock = undefined;
+  opening.forEach(clearTimeout);
+  dry = false;
 }
 
 export function mockCommand(args: string[]) {

@@ -141,7 +141,7 @@ export function buildApp({ url, key, out = join(root, "dist"), web = null }) {
     .replace("{{SYNC_URL}}", esc(origin))
     .replace("{{SYNC_KEY}}", esc(key));
   writeFileSync(join(out, "account.html"), html);
-  for (const f of ["ui.mjs", "account.mjs", "strings.mjs", "account.css"]) cpSync(join(root, "src", f), join(out, f));
+  for (const f of ["ui.mjs", "dom.mjs", "view.mjs", "account.mjs", "strings.mjs", "account.css"]) cpSync(join(root, "src", f), join(out, f));
   cpSync(join(site, "public/favicon.png"), join(out, "favicon.png"));
   cpSync(join(site, "public/img/mark-dark.png"), join(out, "mark-dark.png"));
   cpSync(join(site, "public/fonts"), join(out, "fonts"), { recursive: true });

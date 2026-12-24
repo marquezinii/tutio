@@ -2,13 +2,13 @@
 
 use super::subtitles::subs_choice;
 use crate::state::AppState;
-use tutio_core::keys;
 use tutio_core::player_prefs::PlayerPrefs;
 use tutio_core::sound::SoundMode;
 use tutio_core::subtitles::{self, default_langs};
 
 pub(crate) fn player_prefs(state: &AppState) -> PlayerPrefs {
-    PlayerPrefs::read(&state.store.lock().unwrap())
+    let active = state.profile();
+    PlayerPrefs::read(&state.store.lock().unwrap(), active)
 }
 
 /// Puts a sound mode in force, for what plays now and everything after it. The players get its
@@ -28,7 +28,7 @@ pub(super) fn apply_player_prefs(
 ) {
     let prefs = player_prefs(state);
     let sound = prefs.sound();
-    let language = state.setting(keys::LANGUAGE).unwrap_or_default();
+    let language = state.language();
     let set = |k: &str, v: &str| {
         if let Err(e) = player.set_property(k, v) {
             tracing::warn!(property = k, error = %e, "could not apply player preference");
@@ -146,7 +146,7 @@ mod tests {
     use super::*;
     use crate::player::{BoxFuture, Player, SharedPlayer};
     use std::sync::{Arc, Mutex};
-    use tutio_core::Store;
+    use tutio_core::{Store, keys};
 
     /// A player that only remembers what it was told, in order.
     #[derive(Default)]

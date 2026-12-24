@@ -23,9 +23,13 @@
   </nav>
 </header>
 <main id="main" class="wrap">
-  <h1 data-heading>Minha conta</h1>
-  <div id="app" aria-live="polite">
-    <noscript><p class="note">Esta página precisa de JavaScript para entrar na sua conta. · This page needs JavaScript to sign in to your account.</p></noscript>
+  <nav class="side" data-side hidden></nav>
+  <div class="content">
+    <h1 data-heading tabindex="-1">Minha conta</h1>
+    <p class="status" data-flash role="status"></p>
+    <div id="app">
+      <noscript><p class="note">Esta página precisa de JavaScript para entrar na sua conta. · This page needs JavaScript to sign in to your account.</p></noscript>
+    </div>
   </div>
 </main>
 </body>

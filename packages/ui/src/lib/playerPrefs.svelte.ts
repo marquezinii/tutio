@@ -1,5 +1,6 @@
 // The player preferences, one copy for every page (Settings edits them, the player and the
-// source choice read them). Saved as the `player` setting; read by the backend too.
+// source choice read them). Part of them is the profile's and follows it to every device, the
+// rest stays on this one: the backend keeps each where it lives (R-SET-6).
 import { api } from "./api";
 import { editablePrefs } from "./prefs";
 import type { PlayerPrefs } from "./types";
@@ -20,16 +21,27 @@ export const PLAYER_DEFAULTS: PlayerPrefs = {
 
 export const playerPrefs: PlayerPrefs = $state({ ...PLAYER_DEFAULTS });
 
-const store = editablePrefs(playerPrefs, PLAYER_DEFAULTS, api.playerPrefs, api.savePlayerPrefs);
+/** Only what changed goes out: the profile's part syncs, and sending all of it again would
+ * write this device's older copy over a change made on another one. */
+function changes(next: PlayerPrefs, saved: PlayerPrefs) {
+  const changed: Record<string, unknown> = {};
+  for (const key of new Set([...Object.keys(next), ...Object.keys(saved)]) as Set<keyof PlayerPrefs>)
+    if (next[key] !== saved[key]) changed[key] = next[key] ?? null;
+  return changed;
+}
 
-/** Read the saved preferences (unreadable ones count as unset). */
+const store = editablePrefs(playerPrefs, PLAYER_DEFAULTS, api.playerPrefs, (next, saved) =>
+  api.savePlayerPrefs(changes(next, saved)),
+);
+
+/** Read the saved preferences: at the start, when somebody else watches, after a sync. */
 export async function loadPlayerPrefs(): Promise<PlayerPrefs> {
   await store.load();
   return playerPrefs;
 }
 
 /**
- * Change some preferences and save them all, in order. When the saved copy hasn't been read yet
+ * Change some preferences and save those, in order. When the saved copy hasn't been read yet
  * (still loading, or the app didn't answer the first time) it is read first, so the change lands
  * on it and not on the defaults; false (nothing saved) when it still can't be read. A change
  * that couldn't be saved goes back to what is, and the error is thrown.

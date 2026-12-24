@@ -1,6 +1,7 @@
 import { api } from "./api";
-import { LOCALES, locale, setLocale, t, tn } from "./i18n/index.svelte";
+import { t, tn } from "./i18n/index.svelte";
 import { loadPlayerPrefs } from "./playerPrefs.svelte";
+import { showSavedLanguage } from "./savedLanguage";
 import { loadProfiles } from "./session.svelte";
 import { loadUi } from "./ui.svelte";
 
@@ -20,11 +21,4 @@ export async function restoreBackup(file: File): Promise<{ text: string; complet
   const lists = r.profiles.reduce((n, p) => n + p.listsLeftOut, 0);
   if (lists) missing.push(tn("settings.listsLeftOut", lists));
   return missing.length ? { text: `${text}. ${missing.join(" ")}`, complete: false } : { text, complete: true };
-}
-
-/** The language as saved. One that can't be loaded now is there at the next start. */
-async function showSavedLanguage() {
-  const saved = await api.setting("language").catch(() => null);
-  const known = LOCALES.find((l) => l.code === saved);
-  if (known && known.code !== locale()) await setLocale(known.code).catch(() => {});
 }

@@ -120,7 +120,7 @@ async function open(page: Page, prefs: object = {}) {
       const heard: Harness["events"] = [];
       events.webListen("player", (e: { payload: Harness["events"][number] }) => heard.push(e.payload));
       player.playerWorker(async (cmd: string, args: { mode?: string }) => {
-        if (cmd === "setting_get") return JSON.stringify(prefs);
+        if (cmd === "player_prefs_get") return prefs;
         if (cmd !== "web_sound") return [];
         const shape = (modes as Record<string, unknown>)[args.mode ?? ""];
         if (!shape) throw "player_command_refused";

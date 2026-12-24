@@ -132,6 +132,23 @@ function addProfile(name: string, color: string, avatar: string | null): Profile
   profiles = [...profiles, p];
   return p;
 }
+// A person's preferences (crates/tutio-core/src/store/prefs.rs, R-SET-6): these follow the profile,
+// the player's others stay on the device. Both are kept as the backend keeps them.
+const PROFILE_FIELDS = ["audioLangs", "subLangs", "subsOff", "subScale", "subColor", "subStyle", "subPos", "subBold", "autoNext", "autoSkip"];
+type Saved = Record<string, unknown>;
+const prefsKey = (id = active) => `account.prefs.${find(id)!.uid}`;
+const readObject = (key: string): Saved => JSON.parse(settings.get(key) ?? "{}");
+function layOver(key: string, changes: Saved) {
+  const saved = readObject(key);
+  for (const [field, value] of Object.entries(changes)) {
+    if (value === null) delete saved[field];
+    else saved[field] = value;
+  }
+  settings.set(key, JSON.stringify(saved));
+}
+const only = (saved: Saved, persons: boolean) =>
+  Object.fromEntries(Object.entries(saved).filter(([field]) => PROFILE_FIELDS.includes(field) === persons));
+const languageOf = (id = active) => (readObject(prefsKey(id)).lang as string | undefined) ?? settings.get("language") ?? null;
 const tell = (event: string) => {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(`mock:${event}`));
 };
@@ -230,13 +247,14 @@ function exportBackup(): string {
       color: p.color,
       avatar: p.avatar,
       position: p.position,
+      prefs: readObject(prefsKey(p.id)),
       library: [...own.library.values()],
       progress: [...own.progress.values()],
       watched: [...own.watched].map((itemId) => ({ itemId })),
       lists: own.lists.map((l) => ({ name: l.name, items: [...l.items.values()] })),
     };
   });
-  const kept = [...settings].filter(([k]) => !k.startsWith("mock.") && k !== "account.addons_locked");
+  const kept = [...settings].filter(([k]) => !k.startsWith("mock.") && !k.startsWith("account."));
   backup = JSON.stringify({ format: "tutio-backup", version: 1, exportedAt: 0, addons: [], profiles: people, settings: Object.fromEntries(kept) });
   return "Documents/tutio-backup.json";
 }
@@ -255,7 +273,9 @@ function restoreBackup(json: string): ImportReport {
   for (const p of file.profiles) {
     const same = profiles.find((x) => x.name.toLowerCase() === p.name.trim().toLowerCase());
     if (!same && profiles.length >= MAX_PROFILES) continue;
-    const own = ownOf((same ?? addProfile(p.name, p.color ?? "#8CA0C8", p.avatar ?? null)).id);
+    const { id } = same ?? addProfile(p.name, p.color ?? "#8CA0C8", p.avatar ?? null);
+    layOver(prefsKey(id), { ...p.prefs, ...readObject(prefsKey(id)) });
+    const own = ownOf(id);
     for (const i of p.library ?? []) own.library.set(i.metaId, i);
     for (const i of p.progress ?? []) if (!own.progress.has(i.videoId)) own.progress.set(i.videoId, i);
     for (const i of p.watched ?? []) own.watched.add(i.itemId);
@@ -438,7 +458,10 @@ const handlers: Handlers = {
   profiles_list: () => ({ profiles, active }),
   profile_create: ({ name, color, avatar }) => {
     if (isKids()) throw new Error("kids_profile");
-    return addProfile(name, color, avatar);
+    const made = addProfile(name, color, avatar);
+    // In the language of whoever made it.
+    layOver(prefsKey(made.id), { lang: languageOf() });
+    return made;
   },
   profile_update: ({ id, name, color, avatar }) => {
     if (isKids()) throw new Error("kids_profile");
@@ -452,6 +475,7 @@ const handlers: Handlers = {
     if (familyLocked() && active !== id && active !== mainId()) throw new Error("main_only");
     if (active === id) use(mainId());
     put.delete(id);
+    settings.delete(prefsKey(id));
     for (const key of trackers.keys()) if (key.startsWith(`${id}|`)) trackers.delete(key);
     profiles = profiles.filter((p) => p.id !== id);
   },
@@ -527,11 +551,20 @@ const handlers: Handlers = {
   },
   setting_get: ({ key }) => settings.get(key) ?? null,
   setting_set: ({ key, value }) => {
-    // The backend's rule, short: a kids profile keeps the language (R-PROF-10).
-    if (isKids() && key === "language" && settings.has(key) && settings.get(key) !== value) throw new Error("kids_profile");
-    // The family lock is set on the account's web page only (R-ADD-4).
-    if (key === "account.addons_locked") throw new Error("account_page");
+    // What the account keeps has its own ways in: its web page, a profile's preferences.
+    if (key.startsWith("account.")) throw new Error(key === "account.addons_locked" ? "account_page" : "not_allowed");
     settings.set(key, value);
+  },
+  player_prefs_get: () => ({ ...only(readObject("player"), false), ...only(readObject(prefsKey()), true) }),
+  player_prefs_set: ({ changes }) => {
+    layOver(prefsKey(), only(changes as Saved, true));
+    layOver("player", only(changes as Saved, false));
+  },
+  language_get: () => languageOf(),
+  language_set: ({ language }) => {
+    // The backend's rule: a kids profile keeps its language (R-PROF-10).
+    if (isKids() && languageOf() !== language) throw new Error("kids_profile");
+    layOver(prefsKey(), { lang: language });
   },
   import_origins: () => ({
     nuvio: [
@@ -758,14 +791,14 @@ function mockUpdate(): RetOf<"update_status"> {
   };
 }
 
-// `?fail=library_add,setting_set:language` in the first address: those commands fail (a
+// `?fail=library_add,setting_set:ui` in the first address: those commands fail (a
 // setting only for that key), to see and test how the screens tell a failed save. Read once:
 // moving between pages drops the query.
 const failing = new Set(
   (typeof location !== "undefined" ? (new URLSearchParams(location.search).get("fail") ?? "") : "").split(",").filter(Boolean),
 );
 // `tutioMock.works("library_list")` in the console: that one stops failing, to try again.
-Object.assign(((globalThis as { tutioMock?: object }).tutioMock ??= {}), { works: (cmd: string) => failing.delete(cmd) });
+Object.assign((globalThis as { tutioMock?: object }).tutioMock ?? {}, { works: (cmd: string) => failing.delete(cmd) });
 
 export async function mockInvoke<K extends CommandName>(cmd: K, ...args: ArgsOf<K> extends void ? [] : [ArgsOf<K>]): Promise<RetOf<K>> {
   const key = (args[0] as { key?: unknown } | undefined)?.key;

@@ -60,6 +60,7 @@ const PLAYER: Readers<PlayerPrefs> = {
   seekStep: amount,
   startFullscreen: flag,
   autoNext: flag,
+  autoSkip: flag,
   torrents: oneOf("allow", "avoid", "never"),
   maxSizeGb: amount,
   hideCam: flag,
@@ -68,8 +69,8 @@ const PLAYER: Readers<PlayerPrefs> = {
   quality: oneOf("best", "fhd", "hd"),
 };
 
-/** The `player` setting. */
-export const readPlayerPrefs = (raw: string | null | undefined): PlayerPrefs => readFields(savedObject(raw), PLAYER);
+/** What `player_prefs_get` answers. */
+export const readPlayerPrefs = (saved: unknown): PlayerPrefs => readFields(isObject(saved) ? saved : {}, PLAYER);
 
 /** The `home` setting. */
 export const readHomePrefs = (raw: string | null | undefined): HomePrefs =>

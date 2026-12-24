@@ -80,6 +80,36 @@ async fn signing_in_trades_the_password_for_a_session() {
 }
 
 #[tokio::test]
+async fn whatever_starts_or_renews_a_session_says_which_device_it_is() {
+    let s = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(tokens("t1")))
+        .mount(&s)
+        .await;
+    // The app's own client, whose User-Agent the system replaces rather than joins.
+    let app = tutio_core::addon::AddonClient::new(std::time::Duration::from_secs(5));
+    let c = cloud(&s);
+    c.sign_in(app.http(), "a@b.c", "secret123").await.unwrap();
+    c.refresh(app.http(), &session()).await.unwrap();
+    c.sign_in_with_code(app.http(), "a@b.c", "12345678")
+        .await
+        .unwrap();
+    let sent = s.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 3);
+    let version = env!("CARGO_PKG_VERSION");
+    for r in sent {
+        let said: Vec<_> = r.headers.get_all("user-agent").iter().collect();
+        assert_eq!(said.len(), 1, "{}", r.url);
+        let said = said[0].to_str().unwrap();
+        assert!(
+            said.starts_with(&format!("Tutio/{version} (")) && said.ends_with(')'),
+            "{}: {said}",
+            r.url
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_wrong_password_and_a_dead_refresh_are_told_apart() {
     let s = MockServer::start().await;
     Mock::given(method("POST"))

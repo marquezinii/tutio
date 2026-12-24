@@ -342,13 +342,9 @@ impl Web {
         if let (Some(c), Some(s)) = (cloud, session) {
             c.sign_out(self.client.http(), &s).await;
         }
-        let language = self
-            .store
-            .lock()
-            .unwrap()
-            .setting(keys::LANGUAGE)
-            .ok()
-            .flatten();
+        // The language on the screen stays, as `Store::forget_account` keeps it in the apps.
+        let active = self.profile();
+        let language = self.store.lock().unwrap().language(active).ok().flatten();
         if let Err(e) = self.empty_store() {
             self.host.emit("addons-changed");
             self.host.emit("sync-changed");

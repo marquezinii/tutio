@@ -92,7 +92,7 @@ const CONTACT = "contact@tutio.online";
 const WEB_APP = "https://app.tutio.online/";
 // When each text last changed: one can change without the other.
 const UPDATED = {
-  privacy: { "pt-BR": "22 de dezembro de 2026", en: "December 22, 2026" },
+  privacy: { "pt-BR": "23 de dezembro de 2026", en: "December 23, 2026" },
   terms: { "pt-BR": "20 de dezembro de 2026", en: "December 20, 2026" },
 };
 
@@ -230,7 +230,7 @@ const L = {
       ],
       [
         "Como ponho um PIN ou um perfil infantil?",
-        'Em <a href="/conta">Minha conta</a>, aqui no site, entrando com a sua conta do Tutio: cada perfil pode ter um PIN de 4 a 6 números, e qualquer um, menos o principal, pode virar infantil (só títulos para crianças). Os aparelhos recebem na próxima sincronização. Lá também se troca a senha e se exclui a conta. Sem conta não há PIN nem perfil infantil.',
+        'Em <a href="/conta">Minha conta</a>, aqui no site, entrando com a sua conta do Tutio: cada perfil pode ter um PIN de 4 a 6 números, e qualquer um, menos o principal, pode virar infantil (só títulos para crianças). Os aparelhos recebem na próxima sincronização. Lá também se muda o idioma e as legendas de cada um, se vê o histórico e os aparelhos conectados, se troca o e-mail ou a senha e se exclui a conta. Sem conta não há PIN nem perfil infantil.',
       ],
       [
         "O Windows disse que o app é desconhecido. É seguro?",
@@ -381,7 +381,7 @@ const L = {
       ],
       [
         "How do I set a PIN or a kids profile?",
-        'In <a href="/en/account">My account</a>, here on the website, signed in with your Tutio account: each profile can have a PIN of 4 to 6 digits, and any profile but the main one can be a kids profile (children\'s titles only). Devices get it on their next sync. That\'s also where you change the password and delete the account. Without an account there\'s no PIN or kids profile.',
+        'In <a href="/en/account">My account</a>, here on the website, signed in with your Tutio account: each profile can have a PIN of 4 to 6 digits, and any profile but the main one can be a kids profile (children\'s titles only). Devices get it on their next sync. That\'s also where you change each person\'s language and subtitles, see the history and the devices signed in, change the email or the password and delete the account. Without an account there\'s no PIN or kids profile.',
       ],
       [
         "Windows says the app is unrecognised. Is it safe?",
@@ -419,7 +419,8 @@ const LEGAL = {
 <p>Se você criar uma conta, guardamos:</p>
 <ul>
 <li>seu e-mail e sua senha (a senha é guardada de forma criptografada e ninguém consegue lê-la);</li>
-<li>o que sincroniza: perfis (nome, cor, avatar, o PIN guardado só como hash e se é infantil), biblioteca, listas, progresso de cada vídeo, marcas de visto, endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada (idioma, player, aparência e as outras preferências ficam só no aparelho);</li>
+<li>o que sincroniza: perfis (nome, cor, avatar, o PIN guardado só como hash e se é infantil), biblioteca, listas, progresso de cada vídeo, marcas de visto, endereços dos add-ons, qual é o perfil principal, se a trava dos add-ons está ligada e o que cada perfil escolheu de idioma, áudio, legendas, próximo episódio e pular aberturas (qualidade, som, aparência e as outras preferências ficam só no aparelho);</li>
+<li>os aparelhos conectados: para cada um, o programa e o sistema (por exemplo, "Tutio, Windows"), quando entrou, quando foi visto pela última vez e o endereço IP de então. Serve para você reconhecer e tirar um aparelho em Minha conta (que não mostra o IP) e para a segurança do login; some quando o aparelho sai da conta;</li>
 <li>o idioma do app, para mandar os e-mails da conta no seu idioma;</li>
 <li>o endereço IP de quem cria uma conta, para impedir cadastros em massa: ele deixa de valer depois de dois dias e é apagado no primeiro cadastro que alguém fizer depois disso.</li>
 </ul>
@@ -435,8 +436,8 @@ const LEGAL = {
 <p>A página <b>Minha conta</b> (app.tutio.online/account) fala direto do seu navegador com o servidor da conta. A sessão dela é separada: fica só na aba aberta e some ao fechá-la. O PIN é transformado em hash no navegador antes de sair dele.</p>
 <p>Em app.tutio.online, o Tutio não usa cookies nem estatísticas de visita.</p>
 <h2>Para que usamos</h2>
-<p>Só para fazer a sincronização funcionar, proteger o serviço contra abuso e mandar e-mails da própria conta (código para confirmar o cadastro, código para entrar sem digitar a senha, código para criar nova senha e aviso de senha alterada). Não há anúncios, venda de dados nem criação de perfil de consumo.</p>
-<p>Bases legais (art. 7º da LGPD): execução do serviço que você pediu ao criar a conta (inciso V) e legítimo interesse na segurança do serviço (inciso IX), no caso do IP do cadastro.</p>
+<p>Só para fazer a sincronização funcionar, proteger o serviço contra abuso e mandar e-mails da própria conta (código para confirmar o cadastro, código para entrar sem digitar a senha, código para criar nova senha, códigos para trocar o e-mail e aviso de senha alterada). Não há anúncios, venda de dados nem criação de perfil de consumo.</p>
+<p>Bases legais (art. 7º da LGPD): execução do serviço que você pediu ao criar a conta (inciso V) e legítimo interesse na segurança do serviço (inciso IX), no caso do IP do cadastro e do dos aparelhos conectados.</p>
 <h2>Com quem compartilhamos</h2>
 <p>Usamos fornecedores que processam dados em nosso nome, sob contrato:</p>
 <ul>
@@ -449,7 +450,7 @@ const LEGAL = {
 <h2>Por quanto tempo</h2>
 <p>Enquanto a conta existir. Ao excluir a conta em Minha conta (tutio.online/conta), tudo o que estava guardado nela é apagado na hora. Cópias de segurança dos fornecedores podem manter dados por alguns dias antes de serem descartadas.</p>
 <h2>Seus direitos</h2>
-<p>Você pode, a qualquer momento: ver e corrigir seus dados no próprio app, levar seus dados com o backup em Ajustes, excluir a conta em Minha conta (tutio.online/conta) e pedir informações sobre o tratamento. Para qualquer pedido, escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>. Você também pode reclamar na Autoridade Nacional de Proteção de Dados (ANPD).</p>
+<p>Você pode, a qualquer momento: ver e corrigir seus dados no próprio app e em Minha conta (tutio.online/conta), levar seus dados com o backup em Ajustes, baixar ou limpar o histórico e excluir a conta em Minha conta e pedir informações sobre o tratamento. Para qualquer pedido, escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>. Você também pode reclamar na Autoridade Nacional de Proteção de Dados (ANPD).</p>
 <h2>Crianças</h2>
 <p>A conta deve ser criada por um adulto. Perfis de crianças ficam dentro da conta de um adulto, que decide o que é instalado.</p>
 <h2>Mudanças</h2>
@@ -500,7 +501,8 @@ const LEGAL = {
 <p>If you create an account, we keep:</p>
 <ul>
 <li>your email and password (the password is stored encrypted and nobody can read it);</li>
-<li>what syncs: profiles (name, colour, avatar, the PIN kept only as a hash and whether it's a kids profile), library, lists, progress in each video, seen marks, add-on addresses, which profile is the main one and whether the add-on lock is on (language, player, appearance and the other preferences stay on the device);</li>
+<li>what syncs: profiles (name, colour, avatar, the PIN kept only as a hash and whether it's a kids profile), library, lists, progress in each video, seen marks, add-on addresses, which profile is the main one, whether the add-on lock is on and what each profile chose for language, audio, subtitles, the next episode and skipping intros (quality, sound, appearance and the other preferences stay on the device);</li>
+<li>the devices signed in: for each one, the program and the system (for example, "Tutio, Windows"), when it signed in, when it was last seen and the IP address it had then. It lets you recognise a device and sign it out in My account (which doesn't show the IP) and keeps sign-in secure; it goes when the device signs out;</li>
 <li>the app language, so account emails arrive in it;</li>
 <li>the IP address of whoever creates an account, to stop mass sign-ups: it stops counting after two days and is erased at the first sign-up anyone makes after that.</li>
 </ul>
@@ -516,7 +518,7 @@ const LEGAL = {
 <p>The <b>My account</b> page (app.tutio.online/account) talks straight from your browser to the account's server. Its session is separate: it stays only in the open tab and goes when you close it. A PIN is turned into a hash in the browser before it leaves.</p>
 <p>On app.tutio.online, Tutio uses no cookies or visit statistics.</p>
 <h2>What we use it for</h2>
-<p>Only to make sync work, to protect the service from abuse and to send the account's own emails (a code to confirm the sign-up, a code to sign in without typing the password, a code to set a new password and a notice when it changes). There are no ads, no data sales and no profiling.</p>
+<p>Only to make sync work, to protect the service from abuse and to send the account's own emails (a code to confirm the sign-up, a code to sign in without typing the password, a code to set a new password, codes to change the email and a notice when the password changes). There are no ads, no data sales and no profiling.</p>
 <h2>Who we share it with</h2>
 <p>We use providers that process data on our behalf, under contract:</p>
 <ul>
@@ -528,7 +530,7 @@ const LEGAL = {
 <h2>How long</h2>
 <p>For as long as the account exists. Deleting the account in My account (tutio.online/account) erases everything stored for it at once. Providers' backups may keep data for a few days before it's discarded.</p>
 <h2>Your rights</h2>
-<p>At any time you can see and correct your data in the app, take it with you through the backup in Settings, delete the account in My account (tutio.online/account) and ask how it's handled. For any request, write to <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
+<p>At any time you can see and correct your data in the app and in My account (tutio.online/account), take it with you through the backup in Settings, download or clear the history and delete the account in My account, and ask how it's handled. For any request, write to <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Children</h2>
 <p>Accounts must be created by an adult. Children's profiles live inside an adult's account, who decides what gets installed.</p>
 <h2>Changes</h2>

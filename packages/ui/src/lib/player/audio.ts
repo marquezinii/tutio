@@ -1,94 +1,108 @@
-// The file's real audio tracks, not a source's free-text language hint. `pt`/`por` may be either
-// Brazilian or European Portuguese: never call them Brazilian without a regional code or label.
-export interface AudioTrackInfo {
+// Which dub plays. Each player already starts a file in the languages Settings asks for, by the
+// tracks' codes (mpv's `alang`, Media3's preferred languages). Two things a code doesn't say are
+// settled here, once per file, for every player alike:
+// - which Portuguese a track is in: most files tag both the Brazilian and the European dub "por",
+//   and only the track's name tells them apart;
+// - the track the person picked in the last file, which has other numbers and names in this one.
+import { baseLang } from "#lib/langs.ts";
+
+export interface AudioTrack {
   id: number;
-  type: "audio" | "sub" | "video";
-  lang?: string;
-  title?: string;
+  type: string;
+  lang?: string | null;
+  title?: string | null;
   selected?: boolean;
 }
 
-export interface AudioPreference {
-  language?: string;
-  label?: string;
+/** Whose Portuguese: Brazil's, Portugal's, or null when the track doesn't say. */
+type Region = "BR" | "PT" | null;
+
+/** A picked track, by what another file's tracks can be compared with. */
+export interface PickedDub {
+  lang: string | null;
+  region: Region;
+  title: string;
+  aside: boolean;
 }
 
-const normalized = (value?: string) => value?.trim().toLowerCase() ?? "";
-const aliases: Record<string, string> = {
-  eng: "en", por: "pt", pob: "pt", pb: "pt", spa: "es", spl: "es", spn: "es", fre: "fr", fra: "fr", ger: "de", deu: "de",
-  ita: "it", jpn: "ja", kor: "ko", chi: "zh", zho: "zh", rus: "ru", dut: "nl", nld: "nl", pol: "pl", tur: "tr", ara: "ar",
-};
-const base = (code: string) => aliases[code.split(/[-_]/)[0]] ?? code.split(/[-_]/)[0];
-const regional = (code: string) => ["pt-br", "pt_br", "pob", "pb"].includes(code);
-const generic = (code: string) => ["pt", "por", "pt-pt"].includes(code);
+const nameOf = (track: AudioTrack) => (track.title ?? "").trim().toLowerCase();
 
-function brazilian(track: AudioTrackInfo): boolean {
-  const code = normalized(track.lang);
-  if (regional(code)) return true;
-  // A regional label can disambiguate generic Portuguese, never an unknown or European track.
-  if (!generic(code) || code === "pt-pt") return false;
-  const label = normalized(track.title);
-  return /portugu[êe]s \(brasil\)|portugu[êe]s brasileiro|brazilian portuguese|pt-br/.test(label);
-}
+/** The director talking over the film, or a voice describing it: never what a language asks for. */
+const isAside = (track: AudioTrack) => /[ck]omment|coment[aá]|des[ck]ri|\bad\b/.test(nameOf(track));
 
-const portuguese = (code: string) => regional(code) || generic(code);
-const portugueseTrack = (track: AudioTrackInfo) => track.type === "audio" && generic(normalized(track.lang));
-
-/** The best real track: regional PT first, generic PT next, other wishes in their listed order. */
-export function bestAudioTrack<T extends AudioTrackInfo>(preferences: string, tracks: T[]): T | null {
-  const wanted = preferences.split(",").map(normalized).filter(Boolean);
-  const brazilWanted = wanted.some(regional);
-  const genericWanted = wanted.some(generic);
-  let portugueseDone = false;
-  for (const code of wanted) {
-    if (portuguese(code)) {
-      if (portugueseDone) continue;
-      portugueseDone = true;
-      // Portuguese has two tiers, taken at the first Portuguese wish's position. If only a
-      // regional code was requested, generic (especially European) Portuguese is not a match.
-      const brazil = tracks.find(brazilian);
-      if (brazilWanted && brazil) return brazil;
-      const fallback = tracks.find(portugueseTrack);
-      if (genericWanted && fallback) return fallback;
-      continue;
-    }
-    const track = tracks.find((track) => track.type === "audio" && base(normalized(track.lang)) === base(code));
-    if (track) return track;
-  }
+function regionOf(code: string | null | undefined, name = ""): Region {
+  const tag = (code ?? "").trim().toLowerCase().replaceAll("_", "-");
+  if (["pt-br", "pob", "pb"].includes(tag)) return "BR";
+  if (tag === "pt-pt") return "PT";
+  // The name only settles what the code left open: it never makes a track Portuguese.
+  if (baseLang(tag) !== "pt") return null;
+  if (/portugal|europe|\bpt[-_]?pt\b/.test(name)) return "PT";
+  // "Dublado" is Brazil's word for it: Portugal says "dobrado".
+  if (/brasil|brazil|\bbr\b|pt_?br|dublad|dublag/.test(name)) return "BR";
   return null;
 }
 
-/** A manual choice survives late track-list updates by meaning, not by an id another file reuses. */
-export function rememberAudioChoice<T extends AudioTrackInfo>(tracks: T[], chosenId: number): AudioPreference | null {
-  const chosen = tracks.find((track) => track.id === chosenId && track.type === "audio");
-  return chosen ? { language: chosen.lang, label: chosen.title } : null;
+/** The Portuguese asked for: the one Settings names, else the app language's. */
+export function wantedRegion(audioLangs: string | undefined, locale: string): Region {
+  const asked = (audioLangs ?? "").split(",").filter((code) => code.trim());
+  return regionOf(asked.length ? asked.find((code) => baseLang(code) === "pt") : locale);
 }
 
-/** The same default list the core gives each app language (subtitles::default_langs). */
-export function defaultAudioLanguages(language: string): string {
-  return ({ "pt-BR": "pt-BR,pob,pt,por,en,eng", es: "es,spa,en,eng", fr: "fr,fre,fra,en,eng", de: "de,ger,deu,en,eng" } as Record<string, string>)[language] ?? "en,eng";
+export class DubChoice {
+  /** The Portuguese asked for (`wantedRegion`). */
+  region: Region = null;
+  /** Kept for the title's next source, and for the next episode. */
+  picked: PickedDub | null;
+  private settledFor = 0;
+
+  constructor(picked: PickedDub | null = null) {
+    this.picked = picked;
+  }
+
+  /** The person chose `track` in the file of this attempt. */
+  pick(attempt: number, track: AudioTrack): void {
+    this.settledFor = attempt;
+    this.picked = { lang: baseLang(track.lang), region: regionOf(track.lang, nameOf(track)), title: nameOf(track), aside: isAside(track) };
+  }
+
+  /**
+   * The track to change to in this attempt's file, or null to leave what plays. Answers once per
+   * file, when the player has one selected: a later list (subtitles arriving) changes nothing.
+   */
+  settle<T extends AudioTrack>(attempt: number, tracks: T[]): T | null {
+    const audio = tracks.filter((track) => track.type === "audio");
+    const playing = audio.find((track) => track.selected);
+    if (!playing || this.settledFor === attempt) return null;
+    this.settledFor = attempt;
+    const best = this.likePicked(audio, playing) ?? this.ofRegion(audio, playing);
+    return best === playing ? null : best;
+  }
+
+  /** The closest to the picked track: same language, then the same kind, name and Portuguese. */
+  private likePicked<T extends AudioTrack>(audio: T[], playing: T): T | null {
+    const like = this.picked;
+    if (!like) return null;
+    // A track that names no language can only be known by its name.
+    const region = like.region ?? this.region;
+    const same = audio.filter((track) => baseLang(track.lang) === like.lang && (like.lang || (like.title && nameOf(track) === like.title)));
+    return best(same, playing, (track) =>
+      (isAside(track) === like.aside ? 4 : 0) + (nameOf(track) === like.title ? 2 : 0) + (regionOf(track.lang, nameOf(track)) === region ? 1 : 0));
+  }
+
+  /** Portuguese is playing, from the wrong side of the Atlantic (or no one knows), and there is better. */
+  private ofRegion<T extends AudioTrack>(audio: T[], playing: T): T | null {
+    if (!this.region || baseLang(playing.lang) !== "pt") return null;
+    return best(audio.filter((track) => baseLang(track.lang) === "pt"), playing, (track) => {
+      if (isAside(track)) return 0;
+      const region = regionOf(track.lang, nameOf(track));
+      return region === this.region ? 3 : region === null ? 2 : 1;
+    });
+  }
 }
 
-/** One automatic selection per source attempt. Manual meaning survives across those attempts. */
-export class AudioAutoChoice<T extends AudioTrackInfo> {
-  private attempted = 0;
-  private remembered: AudioPreference | null = null;
-
-  constructor(public preferences: string) {}
-
-  choose(attempt: number, tracks: T[]): T | null {
-    if (attempt <= this.attempted || !tracks.some((track) => track.type === "audio")) return null;
-    // Lock before the player answers: some engines report the selected list synchronously.
-    // Only move forward: a late old-source event can never reopen the current attempt's gate.
-    this.attempted = Math.max(this.attempted, attempt);
-    if (this.remembered) {
-      return tracks.find((track) => track.type === "audio" && normalized(track.lang) === normalized(this.remembered?.language) && normalized(track.title) === normalized(this.remembered?.label)) ?? null;
-    }
-    return bestAudioTrack(this.preferences, tracks);
-  }
-
-  manual(attempt: number, tracks: T[], id: number): void {
-    this.attempted = attempt;
-    this.remembered = rememberAudioChoice(tracks, id);
-  }
+/** The highest score; between equals, the one playing (the player had its reasons), then the first. */
+function best<T>(tracks: T[], playing: T, score: (track: T) => number): T | null {
+  const top = Math.max(...tracks.map(score));
+  const winners = tracks.filter((track) => score(track) === top);
+  return winners.includes(playing) ? playing : (winners[0] ?? null);
 }

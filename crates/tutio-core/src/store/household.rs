@@ -143,8 +143,9 @@ impl Store {
     }
 
     /// Whether `active` may save setting `key` as `value`. A kids profile may not change what
-    /// decides its titles (R-PROF-10): the app language (whose country rates them; the very
-    /// first one, before any is saved, is still written) nor "Titles and posters in your
+    /// decides its titles (R-PROF-10): the device's language (whose country rates them; the very
+    /// first one, before any is saved, is still written; its own is
+    /// [`Self::choose_language`]'s) nor "Titles and posters in your
     /// language", without which nothing is rated. Nor switch on Discord's "Watching": a kids
     /// profile connects nothing (the integrations design, 2026-12-20). Its other preferences
     /// stay its own.
@@ -166,7 +167,8 @@ impl Store {
 
     /// Why the interface may not save setting `key` as `value` while `active` is in use, as the
     /// code it shows; `None` when it may. `not_allowed`: the device's secrets (the session, the
-    /// sync server, the active profile) have their own commands with their own rules.
+    /// sync server, the active profile) and a profile's preferences have their own commands with
+    /// their own rules.
     /// `account_page`: the family lock is set on the account's page only (R-ADD-4).
     /// `main_only`: account-wide choices (synced to the whole family) are the main profile's.
     /// `kids_profile`: what a kids profile may not change ([`Self::may_set_setting`]).
@@ -176,7 +178,7 @@ impl Store {
         key: &str,
         value: &str,
     ) -> Result<Option<&'static str>> {
-        if keys::is_device_secret(key) {
+        if keys::is_device_secret(key) || key.starts_with(keys::PROFILE_PREFS_PREFIX) {
             return Ok(Some("not_allowed"));
         }
         if keys::set_on_account_page(key) {
@@ -525,7 +527,13 @@ mod tests {
     fn the_page_saves_only_what_its_profile_may() {
         let s = Store::open_in_memory().unwrap();
         // The device's secrets have their own commands, for everyone.
-        for key in ["sync.session", "sync.url", "sync.key", "active_profile"] {
+        for key in [
+            "sync.session",
+            "sync.url",
+            "sync.key",
+            "active_profile",
+            "account.prefs.u",
+        ] {
             assert_eq!(
                 s.page_setting_refusal(P, key, "x").unwrap(),
                 Some("not_allowed"),

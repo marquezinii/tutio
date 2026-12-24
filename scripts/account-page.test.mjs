@@ -13,7 +13,13 @@ import {
   Account,
   AccountError,
   FAMILY_LOCK_KEY,
+  LANG_FIELD,
   MAIN_PROFILE_KEY,
+  MAX_PROFILES,
+  MAX_PROFILE_NAME,
+  PROFILE_COLOR,
+  PROFILE_FIELDS,
+  PROFILE_PREFS_PREFIX,
   PIN_ITERATIONS,
   REAUTH_AFTER_SECS,
   SESSION_KEY,
@@ -22,7 +28,9 @@ import {
   mainProfileUid,
   passwordProblem,
   profileAvatar,
+  profileName,
 } from "../site/app/src/account.mjs";
+import { FINISHED_AT, deviceOf, historyCsv, watchHistory } from "../site/app/src/view.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const VECTOR = "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw==$hp5sg1DFvrCsw5n7qsO2DSIEM4lrJqZHc00NjxWG4fo=";
@@ -108,6 +116,32 @@ test("the page and the core agree on the PIN's rules and the account keys", () =
   assert.ok(keys.includes(`pub const MAIN_PROFILE: &str = "${MAIN_PROFILE_KEY}";`));
   assert.ok(keys.includes(`pub const FAMILY_LOCK: &str = "${FAMILY_LOCK_KEY}";`));
   assert.ok(read("crates/tutio-core/src/store/household.rs").includes('PROFILE_ORDER: &str = "position, uid"'));
+});
+
+/** The strings between quotes in what `re` captures of a file. */
+const words = (path, re) => [...read(path).match(re)[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+
+test("the page, the core and the mock keep the same list of what follows a person", () => {
+  assert.deepEqual(words("crates/tutio-core/src/store/prefs.rs", /PROFILE_FIELDS: \[&str; \d+\] = \[([^\]]+)\]/), PROFILE_FIELDS);
+  assert.deepEqual(words("packages/ui/src/lib/mock.ts", /const PROFILE_FIELDS = \[([^\]]+)\]/), PROFILE_FIELDS);
+  assert.ok(read("crates/tutio-core/src/store/prefs.rs").includes(`const LANG: &str = "${LANG_FIELD}";`));
+  assert.ok(read("crates/tutio-core/src/keys.rs").includes(`PROFILE_PREFS_PREFIX: &str = "${PROFILE_PREFS_PREFIX}";`));
+});
+
+test("the page offers the languages the apps do, and keeps the core's numbers", () => {
+  const pairs = (path, re) => [...read(path).match(re)[1].matchAll(/\["([^"]+)", "([^"]+)"\]/g)].map((m) => [m[1], m[2]]);
+  const ui = "site/app/src/ui.mjs";
+  assert.deepEqual(pairs(ui, /const LANG_CHOICES = \[([\s\S]*?)\n\];/), pairs("packages/ui/src/lib/langChoices.ts", /LANG_CHOICES[^=]*= \[([\s\S]*?)\n\];/));
+  const locales = [...read("packages/ui/src/lib/i18n/index.svelte.ts").matchAll(/\{ code: "([^"]+)", label: "([^"]+)" \}/g)].map((m) => [m[1], m[2]]);
+  assert.equal(locales.length, 5);
+  assert.deepEqual(pairs(ui, /const LOCALES = \[([\s\S]*?)\n\];/), locales);
+  const colors = (path) => [...read(path).match(/const SUB_COLORS[^=]*= \[([\s\S]*?)\n\s*\];/)[1].matchAll(/"(#\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(colors(ui), colors("packages/ui/src/routes/settings/+page.svelte"));
+  assert.equal(MAX_PROFILES, Number(read("crates/tutio-core/src/store/mod.rs").match(/MAX_PROFILES: usize = (\d+)/)[1]));
+  const household = read("crates/tutio-core/src/store/household.rs");
+  assert.equal(MAX_PROFILE_NAME, Number(household.match(/MAX_PROFILE_NAME: usize = (\d+)/)[1]));
+  assert.ok(household.includes(`PROFILE_COLOR: &str = "${PROFILE_COLOR}"`));
+  assert.equal(FINISHED_AT, Number(read("crates/tutio-core/src/store/model.rs").match(/FINISHED_AT: f64 = ([\d.]+)/)[1]));
 });
 
 test("a new PIN goes out hashed, salted at random, with only the pin column", async () => {
@@ -301,7 +335,7 @@ test("a device writing the lock between the read and the write: tried again, the
   assert.equal((await acc.setFamilyLock(true)).value, "1");
   assert.equal(server.calls.filter((c) => c.method === "POST" && c.path === "/rest/v1/settings").length, 2);
   races = 2;
-  await rejects(acc.setFamilyLock(true), "lock_race");
+  await rejects(acc.setFamilyLock(true), "setting_race");
 });
 
 test("household changes ask for the password again after five minutes", async () => {
@@ -328,6 +362,234 @@ test("household changes ask for the password again after five minutes", async ()
   await acc.reauth("pw");
   assert.ok(!acc.needsReauth());
   await acc.setPin("a", "1234");
+});
+
+test("typing the password again leaves no second session behind", async () => {
+  let n = 0;
+  const { acc, server } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer("user-1", "ana@example.com", ++n),
+    "POST /auth/v1/logout": () => undefined,
+  });
+  await acc.signIn("ana@example.com", "pw");
+  await acc.reauth("pw");
+  const out = server.calls.filter((c) => c.path === "/auth/v1/logout");
+  assert.deepEqual(out.map((c) => [c.query, c.headers.Authorization]), [["?scope=local", "Bearer access-1"]]);
+  assert.equal(acc.session.accessToken, "access-2");
+});
+
+/** A server holding these rows, as the page's writes expect it. */
+function rowsServer(tables) {
+  const hit = (table, q) => {
+    const wanted = [...new URLSearchParams(q)].filter(([, v]) => v.startsWith("eq.")).map(([k, v]) => [k, v.slice(3)]);
+    return tables[table].filter((r) => wanted.every(([k, v]) => String(r[k] ?? false) === v));
+  };
+  const routes = { "POST /auth/v1/token?grant_type=password": () => tokenAnswer() };
+  for (const table of Object.keys(tables)) {
+    const path = `/rest/v1/${table}`;
+    routes[`GET ${path}`] = (c) => {
+      const q = new URLSearchParams(c.query);
+      const from = Number(q.get("offset") ?? 0);
+      const newest = q.get("order") === "updated_at.desc";
+      const rows = q.get("key")?.startsWith("like.") ? tables[table] : hit(table, c.query);
+      return (newest ? [...rows].sort((a, b) => b.updated_at - a.updated_at) : rows).slice(from, from + Number(q.get("limit") ?? 1000));
+    };
+    routes[`PATCH ${path}`] = (c) => hit(table, c.query).filter((r) => c.body.updated_at >= r.updated_at).map((r) => Object.assign(r, c.body));
+    routes[`POST ${path}`] = (c) => {
+      for (const row of c.body) {
+        const key = table === "settings" ? "key" : "uid";
+        const same = tables[table].find((r) => r[key] === row[key]);
+        if (same) Object.assign(same, row);
+        else tables[table].push({ ...row });
+      }
+    };
+  }
+  return routes;
+}
+const person = (uid, position, more = {}) => ({ uid, name: uid.toUpperCase(), color: "#fff", avatar: "a01", position, pin: null, kids: false, updated_at: 7, ...more });
+
+test("a preference goes over what the server holds, field by field, one change at a time", async () => {
+  const key = `${PROFILE_PREFS_PREFIX}a`;
+  const settings = [{ key, value: '{"lang":"pt-BR","newer":[1],"subsOff":true}', updated_at: 2_000_000 }];
+  const { acc, server, clock } = account(rowsServer({ settings }));
+  await acc.signIn("ana@example.com", "pw");
+  const a = { uid: "a", kids: false };
+  const [first, second] = await Promise.all([acc.setPrefs(a, { autoSkip: true }), acc.setPrefs(a, { subsOff: null, lang: "fr" })]);
+  assert.deepEqual(first, { lang: "pt-BR", newer: [1], subsOff: true, autoSkip: true });
+  assert.deepEqual(second, { lang: "fr", newer: [1], autoSkip: true });
+  assert.deepEqual(JSON.parse(settings[0].value), second);
+  assert.equal(settings[0].updated_at, 2_000_002, "each one dated after the one before, whatever this clock says");
+  const sent = server.calls.filter((c) => c.method === "POST" && c.path === "/rest/v1/settings");
+  assert.deepEqual(Object.keys(sent[0].body[0]), ["key", "value", "updated_at"]);
+  // What can't be read is replaced, as in the core.
+  settings[0].value = "{";
+  assert.deepEqual(await acc.setPrefs(a, { autoNext: false }), { autoNext: false });
+  // Long after signing in, only a kids profile's language asks for the password (R-PROF-10).
+  clock.now += REAUTH_AFTER_SECS + 1;
+  await acc.setPrefs(a, { lang: "de" });
+  await acc.setPrefs({ uid: "a", kids: true }, { autoNext: true });
+  await rejects(acc.setPrefs({ uid: "a", kids: true }, { lang: "en" }), "reauth_needed");
+  // One that failed doesn't hold the next.
+  assert.deepEqual(await acc.setPrefs(a, { autoNext: null }), { lang: "de" });
+});
+
+test("each profile is read with what it chose", async () => {
+  const { acc } = account(rowsServer({ profiles: [person("a", 0), person("b", 1)], settings: [{ key: `${PROFILE_PREFS_PREFIX}b`, value: '{"lang":"es"}', updated_at: 1 }] }));
+  await acc.signIn("ana@example.com", "pw");
+  assert.deepEqual((await acc.household()).profiles.map((p) => p.prefs), [{}, { lang: "es" }]);
+});
+
+test("a profile's name and portrait are dated after the server's copy, so the change wins", async () => {
+  const profiles = [person("a", 0, { updated_at: 3_000_000 })];
+  const { acc } = account(rowsServer({ profiles }));
+  await acc.signIn("ana@example.com", "pw");
+  await acc.renameProfile("a", { name: `  ${"é".repeat(60)}`, avatar: "a09" });
+  assert.equal(profiles[0].name, "é".repeat(MAX_PROFILE_NAME));
+  assert.equal(profiles[0].avatar, "a09");
+  assert.equal(profiles[0].updated_at, 3_000_001);
+  await rejects(acc.renameProfile("a", { name: "   ", avatar: "a09" }), "name_empty");
+  await rejects(acc.renameProfile("gone", { name: "X", avatar: "a09" }), "profile_gone");
+  assert.equal(profileName(" Ana "), "Ana");
+});
+
+test("a new profile goes last, with its language there before it", async () => {
+  const profiles = [person("a", 0), person("b", 4)];
+  const settings = [];
+  const { acc, server, clock } = account(rowsServer({ profiles, settings }));
+  await acc.signIn("ana@example.com", "pw");
+  const uid = await acc.createProfile({ name: "Bia", avatar: "a03", kids: true, lang: "es" });
+  assert.match(uid, /^[0-9a-f]{32}$/);
+  assert.deepEqual(profiles[2], { uid, name: "Bia", color: PROFILE_COLOR, avatar: "a03", position: 5, kids: true, updated_at: clock.now, deleted: false });
+  assert.deepEqual(settings, [{ key: PROFILE_PREFS_PREFIX + uid, value: '{"lang":"es"}', updated_at: clock.now }]);
+  const writes = server.calls.filter((c) => c.method === "POST" && c.path.startsWith("/rest/")).map((c) => c.path);
+  assert.deepEqual(writes, ["/rest/v1/settings", "/rest/v1/profiles"]);
+  for (let i = profiles.length; i < MAX_PROFILES; i++) profiles.push(person(`x${i}`, i));
+  await rejects(acc.createProfile({ name: "Nine", avatar: "a03", lang: "es" }), "profile_limit");
+  clock.now += REAUTH_AFTER_SECS + 1;
+  await rejects(acc.createProfile({ name: "Late", avatar: "a03", lang: "es" }), "reauth_needed");
+});
+
+test("a profile is deleted with a mark the apps follow; never the main one", async () => {
+  const profiles = [person("a", 0), person("b", 1)];
+  const { acc, clock } = account(rowsServer({ profiles, settings: [] }));
+  await acc.signIn("ana@example.com", "pw");
+  await rejects(acc.deleteProfile("a"), "main_profile_delete");
+  await acc.deleteProfile("b");
+  assert.deepEqual([profiles[1].deleted, profiles[1].updated_at], [true, clock.now]);
+  clock.now += REAUTH_AFTER_SECS + 1;
+  await rejects(acc.deleteProfile("b"), "reauth_needed");
+});
+
+test("taking a title out of the history marks its rows, dated after the newest", async () => {
+  const progress = [
+    { profile_uid: "a", video_id: "s:1:1", meta_id: "s", updated_at: 5 },
+    { profile_uid: "a", video_id: "s:1:2", meta_id: "s", updated_at: 4_000_000 },
+    { profile_uid: "b", video_id: "s:1:1", meta_id: "s", updated_at: 5 },
+  ];
+  const watched = [
+    { profile_uid: "a", item_id: "m", meta_id: "m", updated_at: 5 },
+    { profile_uid: "a", item_id: "s:1:1", meta_id: "s", updated_at: 5 },
+  ];
+  const { acc, clock } = account(rowsServer({ progress, watched }));
+  await acc.signIn("ana@example.com", "pw");
+  await acc.forgetWatched("a", "s");
+  assert.deepEqual(progress.map((r) => [r.deleted ?? false, r.updated_at]), [[true, 4_000_001], [true, 4_000_001], [false, 5]]);
+  assert.deepEqual(watched.map((r) => [r.deleted ?? false, r.updated_at]), [[false, 5], [true, clock.now]]);
+  // All of it asks for a recent password; one title doesn't.
+  clock.now += REAUTH_AFTER_SECS + 1;
+  await rejects(acc.forgetWatched("a"), "reauth_needed");
+  await acc.forgetWatched("a", "m");
+  assert.equal(watched[0].deleted, true);
+});
+
+test("a long history comes a page at a time, whole", async () => {
+  const watched = Array.from({ length: 2300 }, (_, i) => ({ profile_uid: "a", item_id: `m${i}`, meta_id: `m${i}`, meta_type: "movie", name: "M", marked_at: i, updated_at: i }));
+  const { acc, server } = account(rowsServer({ progress: [], watched }));
+  await acc.signIn("ana@example.com", "pw");
+  assert.equal((await acc.watchedBy("a")).watched.length, 2300);
+  const asked = server.calls.filter((c) => c.path === "/rest/v1/watched");
+  assert.equal(asked.length, 3);
+  assert.match(asked[0].query, /order=marked_at\.desc,item_id\.asc/, "no ties: a page could repeat or miss a row");
+});
+
+test("the devices: listed when the server can, one or all of the others signed out", async () => {
+  let known = false;
+  const { acc, server } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    "POST /rest/v1/rpc/tutio_sessions": () => (known ? [{ id: "s1" }] : new Response('{"code":"PGRST202"}', { status: 404 })),
+    "POST /rest/v1/rpc/tutio_end_session": () => undefined,
+    "POST /auth/v1/logout": () => undefined,
+  });
+  await acc.signIn("ana@example.com", "pw");
+  assert.equal(await acc.devices(), null);
+  known = true;
+  assert.deepEqual(await acc.devices(), [{ id: "s1" }]);
+  await acc.signOutDevice("s1");
+  assert.deepEqual(server.calls.at(-1).body, { p_session: "s1" });
+  await acc.signOutOthers();
+  assert.equal(server.calls.at(-1).query, "?scope=others");
+  assert.ok(acc.session, "this tab stays in");
+});
+
+test("the email moves only after both codes, and the tab goes on under the new one", async () => {
+  const { acc, server } = account({
+    "POST /auth/v1/token?grant_type=password": () => tokenAnswer(),
+    "PUT /auth/v1/user": (c) => (c.body.email === "taken@example.com" ? new Response('{"error_code":"email_exists","msg":"x"}', { status: 422 }) : {}),
+    "POST /auth/v1/verify": (c) => (c.body.email === "ana@example.com" ? { msg: "proceed to confirm the other", code: 200 } : tokenAnswer("user-1", "ana@new.example", 2)),
+    "POST /auth/v1/logout": () => undefined,
+  });
+  await acc.signIn("ana@example.com", "pw");
+  await rejects(acc.requestEmailChange("taken@example.com"), "email_exists");
+  await acc.requestEmailChange(" ana@new.example ");
+  assert.deepEqual(server.calls.at(-1).body, { email: "ana@new.example" });
+  assert.equal(await acc.confirmEmail("ana@example.com", "1234 5678"), false);
+  assert.deepEqual(server.calls.at(-1).body, { type: "email_change", email: "ana@example.com", token: "12345678" });
+  assert.equal(acc.session.email, "ana@example.com");
+  assert.equal(await acc.confirmEmail("ana@new.example", "87654321"), true);
+  assert.equal(acc.session.email, "ana@new.example");
+});
+
+test("the history shows one line per title: what was finished, and where the rest stopped", () => {
+  const at = (video_id, position_secs, updated_at, meta_type = "series") => ({ video_id, meta_id: video_id.split(":")[0], meta_type, name: video_id, position_secs, duration_secs: 100, updated_at });
+  const seen = (item_id, marked_at, meta_type = "series") => ({ item_id, meta_id: item_id.split(":")[0], meta_type, name: item_id, marked_at });
+  const list = watchHistory({
+    progress: [at("s:1:2", 95, 30), at("s:1:3", 40, 50), at("s:1:4", 10, 40), at("m", 50, 20, "movie"), at("m2", 30, 5, "movie")],
+    watched: [seen("s:1:1", 10), seen("s:1:2", 30), seen("w", 60), seen("m2", 6, "movie")],
+  });
+  assert.deepEqual(
+    list.map((t) => [t.metaId, t.at, t.episodes, t.whole, t.stopped]),
+    [
+      ["w", 60, 0, true, null],
+      ["s", 50, 2, false, 0.4], // the last one stopped, not the furthest
+      ["m", 20, 0, false, 0.5],
+      ["m2", 6, 0, true, null], // seen already: watching it again isn't unfinished
+    ],
+  );
+  assert.deepEqual(watchHistory({ progress: [], watched: [] }), []);
+});
+
+test("the CSV opens in a spreadsheet as text, never as a formula", () => {
+  const labels = { date: "Date", title: "Title", episode: "Episode", type: "Type", state: "State", seen: "Watched", types: { movie: "Movie" } };
+  const csv = historyCsv(
+    {
+      progress: [{ video_id: "tt1:2:10", meta_type: "other", name: '=HYPERLINK("x")', position_secs: 0, duration_secs: 0, updated_at: 2_000 }],
+      watched: [{ item_id: "tt2", meta_type: "movie", name: "+1, two", marked_at: 100_000 }],
+    },
+    labels,
+  );
+  const lines = csv.split("\r\n");
+  assert.equal(lines[0], '\ufeff"Date","Title","Episode","Type","State"');
+  assert.match(lines[1], /^"1970-01-0\d \d\d:46","'\+1, two","","Movie","Watched"$/);
+  assert.match(lines[2], /^"[^"]+","'=HYPERLINK\(""x""\)","S2 E10","other","0%"$/);
+});
+
+test("each session is named by what its User-Agent says", () => {
+  const on = (ua) => Object.values(deviceOf(ua));
+  assert.deepEqual(on("Tutio/1.90.2026 (Windows)"), ["Tutio", "Windows"]);
+  assert.deepEqual(on("Tutio/1.90.2026"), ["Tutio", ""]);
+  assert.deepEqual(on("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0"), ["Edge", "Windows"]);
+  assert.deepEqual(on("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1"), ["Safari", "iOS"]);
+  assert.deepEqual(on("Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0"), ["Firefox", "Linux"]);
+  assert.deepEqual(on(null), ["", ""]);
 });
 
 test("an emailed code signs in and re-confirms too, never making an account", async () => {
@@ -444,7 +706,7 @@ test("storage used is counted per table without reading rows", async () => {
 });
 
 test("server text reaches the page only as text, and the page runs no inline code", () => {
-  for (const file of ["site/app/src/account.mjs", "site/app/src/ui.mjs"]) {
+  for (const file of ["account", "ui", "dom", "view"].map((f) => `site/app/src/${f}.mjs`)) {
     const src = read(file);
     assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/, file);
   }
@@ -464,6 +726,10 @@ test("the app host's build: strict CSP naming only the sync server, kept out of 
     const files = readdirSync(out).sort();
     for (const f of ["_headers", "_redirects", "account.css", "account.html", "account.mjs", "robots.txt", "strings.mjs", "ui.mjs"]) {
       assert.ok(files.includes(f), f);
+    }
+    // Every module the page asks for is there.
+    for (const m of files.filter((f) => f.endsWith(".mjs"))) {
+      for (const [, asked] of readFileSync(join(out, m), "utf8").matchAll(/from "\.\/([^"]+)"/g)) assert.ok(files.includes(asked), `${m} asks for ${asked}`);
     }
     const headers = readFileSync(join(out, "_headers"), "utf8");
     const csp = headers.match(/Content-Security-Policy: (.+)/)[1];
@@ -553,11 +819,20 @@ test("ci runs these checks when a file they read changes", () => {
     "crates/tutio-core/src/store/pin.rs",
     "crates/tutio-core/src/store/household.rs",
     "crates/tutio-core/src/keys.rs",
+    "crates/tutio-core/src/store/prefs.rs",
+    "crates/tutio-core/src/store/mod.rs",
+    "crates/tutio-core/src/store/model.rs",
     "supabase/migrations/20261206000000_tutio_sync.sql",
     "supabase/migrations/20261220000000_profile_pin.sql",
     "site/app/src/account.mjs",
     "site/app/build.mjs",
     "packages/ui/src/lib/avatars.ts",
+    "packages/ui/src/lib/mock.ts",
+    "packages/ui/src/lib/langChoices.ts",
+    "packages/ui/src/lib/i18n/index.svelte.ts",
+    "packages/ui/src/routes/settings/+page.svelte",
+    "site/app/src/ui.mjs",
+    "site/app/src/view.mjs",
   ];
   const globs = ciFilter("tooling");
   const missing = read.filter((p) => !globs.some((g) => globMatches(g, p)));

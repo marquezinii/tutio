@@ -214,7 +214,7 @@ impl Web {
         if !st.may_manage_device(active).map_err(err)? {
             return Err("kids_profile".into());
         }
-        st.create_profile(name, color, avatar).map_err(err)
+        st.add_profile(active, name, color, avatar).map_err(err)
     }
 
     pub(crate) fn profile_update(
@@ -458,6 +458,36 @@ impl Web {
             return Err(code.into());
         }
         st.set_setting(key, value).map_err(err)
+    }
+
+    /// The player's preferences in force for whoever is using Tutio (`Store::player_prefs`).
+    pub(crate) fn player_prefs_get(&self) -> Result<Value, String> {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        st.player_prefs(active).map(Value::Object).map_err(err)
+    }
+
+    /// `changes`: the preferences that changed, `null` for one back to its default (R-SET-6).
+    pub(crate) fn player_prefs_set(&self, changes: Value) -> Result<(), String> {
+        let Value::Object(changes) = changes else {
+            return Err("invalid_prefs".into());
+        };
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        st.save_player_prefs(active, changes).map_err(err)
+    }
+
+    /// The language of whoever is using Tutio; none before the first visit settled one.
+    pub(crate) fn language_get(&self) -> Result<Option<String>, String> {
+        let active = self.profile();
+        self.store.lock().unwrap().language(active).map_err(err)
+    }
+
+    /// Whoever is using Tutio changes their language; a kids profile can't (`kids_profile`).
+    pub(crate) fn language_set(&self, language: &str) -> Result<(), String> {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        st.choose_language(active, language).map_err(err)
     }
 
     /// The subtitle choice made in the player, for the active profile (`None` = off).

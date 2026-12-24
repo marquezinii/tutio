@@ -706,7 +706,7 @@ impl TmdbService {
         };
         let country = {
             let st = store.lock().unwrap();
-            let language = st.setting(keys::LANGUAGE).ok().flatten();
+            let language = st.language(profile).ok().flatten();
             kids::country_for(language.as_deref().unwrap_or("en"))
         };
         let items: Vec<TitleRef> = items
@@ -942,7 +942,7 @@ impl TmdbService {
     /// empty when it couldn't be asked or answered for less than half of them (half a picture
     /// would put the wrong title first). What was answered is kept, so the next letter typed
     /// finds it here.
-    pub async fn renown(&self, store: &Mutex<Store>, items: &[TitleRef]) -> Known {
+    pub async fn renown(&self, store: &Mutex<Store>, profile: i64, items: &[TitleRef]) -> Known {
         let Some(tmdb) = self.tmdb.as_ref() else {
             return Known::new();
         };
@@ -951,7 +951,7 @@ impl TmdbService {
             if !kids::tmdb_switch_on(st.setting(keys::UI).ok().flatten().as_deref()) {
                 return Known::new();
             }
-            let language = st.setting(keys::LANGUAGE).ok().flatten();
+            let language = st.language(profile).ok().flatten();
             let locale = language.unwrap_or_else(|| "en".to_owned());
             let mut known = Known::new();
             let mut missing = Vec::new();

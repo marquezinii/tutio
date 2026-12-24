@@ -457,12 +457,7 @@ function unload(v: HTMLVideoElement) {
 
 /** The player preferences Settings saved (the subset a `<video>` can follow). */
 async function prefs(): Promise<PlayerPrefs> {
-  const raw = (await ask("setting_get", { key: "player" }).catch(() => null)) as string | null;
-  try {
-    return readPlayerPrefs(raw);
-  } catch {
-    return {};
-  }
+  return readPlayerPrefs(await ask("player_prefs_get", {}).catch(() => null));
 }
 
 /** Settings' subtitle look, as the cues' style (mpv's sub-scale, sub-color, sub-style, sub-bold). */

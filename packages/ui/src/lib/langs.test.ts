@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { genreLabel } from "./genres";
-import { languageName, trackLabel } from "./langs";
+import { baseLang, languageName, trackLabel } from "./langs";
+
+describe("baseLang", () => {
+  it("is one for every spelling and region of a language", () => {
+    for (const code of ["por", "pob", "pb", "pt", "pt-BR", "pt_br", " PT-pt "]) expect(baseLang(code), code).toBe("pt");
+    for (const code of ["spa", "spl", "es-419"]) expect(baseLang(code), code).toBe("es");
+    expect(baseLang("jpn")).toBe("ja");
+  });
+  it("is null when the code names no language", () => {
+    for (const code of ["und", "", "  ", null, undefined]) expect(baseLang(code)).toBeNull();
+  });
+});
 
 describe("languageName", () => {
   it("track_codes_are_shown_by_name_in_the_apps_language", () => {

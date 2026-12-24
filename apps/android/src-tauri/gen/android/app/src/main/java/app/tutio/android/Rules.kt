@@ -53,44 +53,6 @@ internal object MediaRules {
   fun languageList(s: String): Array<String> =
     s.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray()
 
-  data class AudioTrack(val language: String?, val label: String?)
-
-  /** Mirrors core's audio_tracks::preferred_audio_index: no separate Android language scoring. */
-  fun preferredAudioIndex(preferences: String, tracks: List<AudioTrack>, normalize: (String) -> String? = ::baseLang): Int? {
-    fun regional(code: String) = code in listOf("pt-br", "pt_br", "pob", "pb")
-    fun generic(code: String) = code in listOf("pt", "por", "pt-pt")
-    fun portuguese(code: String) = regional(code) || generic(code)
-    fun brazil(track: AudioTrack): Boolean {
-      val code = track.language?.trim()?.lowercase().orEmpty()
-      if (regional(code)) return true
-      if (code !in listOf("pt", "por")) return false
-      val label = track.label?.lowercase().orEmpty()
-      return "português (brasil)" in label || "portugues (brasil)" in label ||
-        "português brasileiro" in label || "portugues brasileiro" in label ||
-        "brazilian portuguese" in label || "pt-br" in label
-    }
-    val wanted = preferences.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-    val brazilWanted = wanted.any(::regional)
-    val genericWanted = wanted.any(::generic)
-    var portugueseDone = false
-    for (code in wanted) {
-      if (portuguese(code)) {
-        if (portugueseDone) continue
-        portugueseDone = true
-        if (brazilWanted) tracks.indexOfFirst(::brazil).takeIf { it >= 0 }?.let { return it }
-        if (genericWanted) tracks.indexOfFirst { generic(it.language?.trim()?.lowercase().orEmpty()) }.takeIf { it >= 0 }?.let { return it }
-        continue
-      }
-      tracks.indexOfFirst { track ->
-        track.language?.let { language -> normalize(language) == normalize(code) } == true
-      }.takeIf { it >= 0 }?.let { return it }
-    }
-    return null
-  }
-
-  fun preferredAudioTrack(preferences: String, tracks: List<AudioTrack>, normalize: (String) -> String? = ::baseLang): AudioTrack? =
-    preferredAudioIndex(preferences, tracks, normalize)?.let(tracks::get)
-
   /**
    * Where a seek lands (ms), never before the start nor past the end: [seconds] counted from
    * the start, or from [position] when [relative]; with [percent] (keys 0-9), that share of the

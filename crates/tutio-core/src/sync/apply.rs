@@ -8,7 +8,7 @@ use super::{
     ProgressRow, SettingRow, WatchedRow, misspelled_live, normal_spelling, normalised_addons,
 };
 use crate::error::Result;
-use crate::store::Store;
+use crate::store::{CARRIED_OVER, Store};
 
 impl Store {
     /// When this device deleted `key`, if it did (a pulled row older than that stays deleted).
@@ -93,6 +93,10 @@ impl Store {
             }
             let local_at = local.map(|(_, at, dirty)| (at, dirty));
             if !Self::is_news(local_at, stone, r.updated_at, r.deleted) {
+                if local.is_some() && r.deleted {
+                    // Changed here after the deletion: it goes back to the account.
+                    self.send_prefs_again(&r.uid)?;
+                }
                 continue;
             }
             match (local.map(|(id, ..)| id), r.deleted) {
@@ -105,6 +109,7 @@ impl Store {
                                 "UPDATE profiles SET updated_at = ?2, dirty = 1 WHERE id = ?1",
                             )?
                             .execute(params![id, r.updated_at.saturating_add(1)])?;
+                        self.send_prefs_again(&r.uid)?;
                     } else {
                         self.erase_profile(id)?;
                         n += 1;
@@ -563,7 +568,9 @@ impl Store {
 
     /// Apply account settings from the cloud (newest wins). Ties follow the server, as for
     /// the other tables (see `is_news`): two devices setting the main profile in the same
-    /// second end up with the value the server kept, unless ours is still to be sent.
+    /// second end up with the value the server kept, unless ours is still to be sent; and that
+    /// one gives way too when nobody chose it (`CARRIED_OVER`), or the second device to update
+    /// would replace what the first one brought.
     ///
     /// What only the account's page sets (the family lock) is taken as the account holds it,
     /// whatever its date, as a profile's PIN is (`adopt_profile_lock`): this device never sends
@@ -592,10 +599,11 @@ impl Store {
                      ON CONFLICT(key) DO UPDATE SET value = excluded.value,
                        updated_at = excluded.updated_at, dirty = 0
                      WHERE excluded.updated_at > settings.updated_at
-                        OR (excluded.updated_at = settings.updated_at AND settings.dirty = 0
+                        OR (excluded.updated_at = settings.updated_at
+                            AND (settings.dirty = 0 OR settings.updated_at = ?4)
                             AND settings.value IS NOT excluded.value)",
                 )?
-                .execute(params![r.key, r.value, r.updated_at])?;
+                .execute(params![r.key, r.value, r.updated_at, CARRIED_OVER])?;
         }
         Ok(n)
     }

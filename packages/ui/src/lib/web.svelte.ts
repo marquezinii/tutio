@@ -300,9 +300,6 @@ playerWorker(askWorker);
 const SYNC_EVERY = 120_000;
 let syncStart: ReturnType<typeof setTimeout> | undefined;
 let syncing: ReturnType<typeof setInterval> | undefined;
-const syncOnWake = () => {
-  if (!document.hidden && worker) send("sync_background", {}).catch(() => {});
-};
 
 function stopBackgroundSync() {
   if (syncStart !== undefined) {
@@ -313,14 +310,14 @@ function stopBackgroundSync() {
     clearInterval(syncing);
     syncing = undefined;
   }
-  removeEventListener("online", syncOnWake);
-  document.removeEventListener("visibilitychange", syncOnWake);
 }
 
 /** Shortly after opening, then every two minutes while the page is on screen. */
 function startBackgroundSync() {
   if (syncing) return;
-  const tick = syncOnWake;
+  const tick = () => {
+    if (!document.hidden && worker) send("sync_background", {}).catch(() => {});
+  };
   syncStart = setTimeout(() => {
     syncStart = undefined;
     tick();
@@ -328,8 +325,4 @@ function startBackgroundSync() {
   syncing = setInterval(tick, SYNC_EVERY);
   // Back on the internet: what was done without it goes up now.
   addEventListener("online", tick);
-  // Coming back from another app or a hidden tab catches up immediately; the two-minute timer
-  // alone would leave another device's last position invisible for too long. Calls coalesce in
-  // the worker's existing sync lock.
-  document.addEventListener("visibilitychange", tick);
 }

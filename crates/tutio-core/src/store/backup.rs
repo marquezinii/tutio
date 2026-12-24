@@ -125,6 +125,7 @@ impl Store {
                     })
                     .collect::<Result<_>>()?,
                 taste: self.taste_marks(p.id)?,
+                prefs: self.profile_prefs(p.id)?,
             });
         }
         let mut settings = BTreeMap::new();
@@ -404,6 +405,40 @@ mod tests {
         // A file from before lists reads as none.
         let old: ProfileData = serde_json::from_str(r#"{"name":"Ana"}"#).unwrap();
         assert!(old.lists.is_empty());
+    }
+
+    /// Each person's language and subtitles go inside them, never under a uid that means nothing
+    /// on another device.
+    #[test]
+    fn a_persons_preferences_travel_inside_them() {
+        let s = Store::open_in_memory().unwrap();
+        s.set_setting(crate::keys::LANGUAGE, "en").unwrap();
+        s.choose_language(P, "pt-BR").unwrap();
+        let changes = serde_json::json!({"subScale": 1.5, "volume": 70});
+        s.save_player_prefs(P, changes.as_object().unwrap().clone())
+            .unwrap();
+        s.create_profile("Ana", "#fff", None).unwrap();
+        let json = serde_json::to_string(&s.export().unwrap()).unwrap();
+        assert!(!json.contains("account.prefs"), "{json}");
+        let back: Backup = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            serde_json::to_string(&back.profiles[0].prefs).unwrap(),
+            r#"{"lang":"pt-BR","subScale":1.5}"#
+        );
+        assert!(back.profiles[1].prefs.is_empty());
+
+        let other = Store::open_in_memory().unwrap();
+        let changes = serde_json::json!({"subBold": true, "subScale": 3});
+        other
+            .save_player_prefs(P, changes.as_object().unwrap().clone())
+            .unwrap();
+        let prefs = back.profiles[0].prefs.clone();
+        other.save_profile_prefs(P, prefs).unwrap();
+        assert_eq!(
+            serde_json::to_string(&other.profile_prefs(P).unwrap()).unwrap(),
+            r#"{"lang":"pt-BR","subBold":true,"subScale":1.5}"#,
+            "what the file says comes back; the rest stays"
+        );
     }
 
     /// A backup carries no PIN (R-SET-3): PINs belong to the account and its web page, and a

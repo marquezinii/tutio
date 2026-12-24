@@ -193,6 +193,10 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::library::watched_set,
             commands::settings::setting_get,
             commands::settings::setting_set,
+            commands::settings::player_prefs_get,
+            commands::settings::player_prefs_set,
+            commands::settings::language_get,
+            commands::settings::language_set,
             commands::playback::subtitles::subs_remember,
             commands::backup::import_origins,
             commands::backup::import_nuvio,
@@ -407,7 +411,6 @@ async fn on_screen(
 fn spawn_sync_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-        let mut wake = tutio_core::sync::SyncWake::default();
         loop {
             let signed_in = app
                 .state::<state::AppState>()
@@ -416,10 +419,7 @@ fn spawn_sync_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<'s
                 .unwrap()
                 .is_some();
             let foreground = on_screen(&app, in_foreground).await;
-            let returned = wake.wake(foreground);
-            // Catch up right when the app comes back, not up to two minutes later. Cycles are
-            // serialised already, so a periodic tick arriving at the same time only waits.
-            if signed_in && (foreground || returned) && !QUITTING.load(Ordering::SeqCst) {
+            if signed_in && foreground && !QUITTING.load(Ordering::SeqCst) {
                 let _ = commands::sync::run_sync(&app).await;
             }
             tokio::time::sleep(std::time::Duration::from_secs(120)).await;

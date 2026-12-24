@@ -112,6 +112,8 @@ export type RustCommands = {
   import_origins: { args: void; ret: ImportOriginsOut };
   import_stremio: { args: { email?: string | null; password?: string | null; authKey?: string | null }; ret: ImportReportOut };
   kids_status: { args: void; ret: KidsStatusOut };
+  language_get: { args: void; ret: string | null };
+  language_set: { args: { language: string }; ret: void };
   library_add: { args: { metaId: string; metaType: string; name: string; poster?: string | null }; ret: void };
   library_list: { args: void; ret: LibraryItemOut[] };
   library_remove: { args: { metaId: string }; ret: void };
@@ -130,6 +132,8 @@ export type RustCommands = {
   person: { args: { name: string; personId?: number | null; title: TitleRefIn; locale: string }; ret: PersonOut | null };
   play: { args: { request: PlayRequestIn }; ret: PlaybackInfoOut };
   player_command: { args: { args: string[] }; ret: void };
+  player_prefs_get: { args: void; ret: unknown };
+  player_prefs_set: { args: { changes: unknown }; ret: void };
   player_set: { args: { name: string; value: string }; ret: void };
   player_stop: { args: void; ret: void };
   prefetch_sources: { args: { kind: string; id: string }; ret: number };

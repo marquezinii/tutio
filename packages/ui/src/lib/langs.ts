@@ -7,11 +7,23 @@ const ALIASES: Record<string, string> = {
   hun: "hu", cze: "cs", ces: "cs", rum: "ro", ron: "ro", tha: "th", vie: "vi", ukr: "uk",
 };
 
+/** "und" (undetermined) and friends name no language. */
+const NAMELESS = ["und", "unk", "mul", "zxx", "root"];
+
+/** The language under a code, whatever its spelling or region: "por", "pob" and "pt-BR" are all
+ * "pt". Null when the code names none. */
+export function baseLang(code: string | undefined | null): string | null {
+  const raw = (code ?? "").trim().toLowerCase().replaceAll("_", "-");
+  if (!raw || NAMELESS.includes(raw)) return null;
+  const first = raw.split("-")[0];
+  return (ALIASES[first] ?? first).split("-")[0];
+}
+
 export function languageName(code: string | undefined | null, locale: string): string | null {
   if (!code) return null;
   const raw = code.trim();
-  // "und" (undetermined) and friends say nothing: let the title or "Track N" speak.
-  if (!raw || ["und", "unk", "mul", "zxx", "root"].includes(raw.toLowerCase())) return null;
+  // Let the title or "Track N" speak.
+  if (!raw || NAMELESS.includes(raw.toLowerCase())) return null;
   // "ms-ind", "zh-yue": a macrolanguage and the language itself, as Android's player writes
   // some of them. Intl refuses that form, so name the language (the second part).
   const extlang = /^[a-z]{2,3}-([a-z]{3})$/i.exec(raw)?.[1];

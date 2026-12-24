@@ -16,7 +16,9 @@
   import WebNotice from "#lib/components/WebNotice.svelte";
   import { net } from "#lib/net.svelte.ts";
   import { CONTACT } from "#lib/feedback.ts";
-  import { locale, setLocale, systemLocale, t, LOCALES, type Locale } from "#lib/i18n/index.svelte.ts";
+  import { untrack } from "svelte";
+  import { locale, setLocale, systemLocale, t } from "#lib/i18n/index.svelte.ts";
+  import { showSavedLanguage, startLanguage } from "#lib/savedLanguage.ts";
   import { gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
   import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
   import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
@@ -75,21 +77,21 @@
     }
   }
 
-  // First launch follows the system language (English when unsupported) and remembers it.
   async function initLocale() {
-    try {
-      const saved = (await api.setting("language")) as Locale | null;
-      const known = LOCALES.some((l) => l.code === saved);
-      const chosen = known && saved ? saved : systemLocale();
-      if (!known) await api.setSetting("language", chosen);
-      await setLocale(chosen);
-      if (!known) await nameDefaultProfile();
-    } catch {
-      await setLocale(systemLocale()).catch(() => {});
-    } finally {
-      localeReady = true;
-    }
+    if (await startLanguage()) await nameDefaultProfile().catch(() => {});
+    localeReady = true;
   }
+
+  // What a profile keeps for itself (R-SET-6): read again when somebody else starts watching.
+  const loadPersonal = () => Promise.all([loadPlayerPrefs(), showSavedLanguage()]);
+  let personalOf: string | null = null;
+  $effect(() => {
+    if (!session.ready) return;
+    const who = viewer();
+    // The first one's was read at the start.
+    if (personalOf !== null && personalOf !== who) untrack(loadPersonal);
+    personalOf = who;
+  });
 
   // Before the first paint, so the phone's sizes don't jump in; in a browser it follows the window.
   if (typeof document !== "undefined") document.documentElement.classList.toggle("mobile", layout.mobile);
@@ -176,6 +178,7 @@
     // with it clears the rest (`loadProfiles`).
     const offSync = listen("sync-changed", () => {
       cacheExpire();
+      void loadPersonal();
       loadProfiles().catch(() => {});
     });
     const offAddons = listen("addons-changed", cacheClear);

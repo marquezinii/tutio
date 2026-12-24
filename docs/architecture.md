@@ -61,7 +61,7 @@ flowchart LR
 | `apps/web` | The worker that owns the database (a Web Lock, one tab at a time), the service worker that keeps the program in the browser (`sw.js`: R-UPD-4) and the build that puts core, workers and interface together, within N-11's 2 MB | Ship the wasm in the apps' bundle: the interface only names `/tutio-worker.js` and `/sw.js` in web mode. Keep in the service worker anything but the program: what add-ons, TMDB and the sync server answer never passes through it, nor does the account page |
 | `apps/desktop`, `apps/android` | What only one platform has: its player, its updater, its own commands | Reach the core except through the shell |
 | `supabase/` | The sync server's tables, limits, row-level security and triggers | Trust the client: limits and the newest-row rule are enforced again there |
-| `site/app` | The account page: the only writer of a profile's PIN and kids mark and of the family lock; password and deletion | Share an origin with the public site, load a script it doesn't serve itself, or put server text in as HTML |
+| `site/app` | The account page: the only writer of a profile's PIN and kids mark and of the family lock; email, password, devices and deletion. It also edits what belongs to a person (ADR 0008) | Share an origin with the public site, load a script it doesn't serve itself, or put server text in as HTML |
 
 ## Dependency rules (and the test that keeps each)
 
@@ -173,11 +173,8 @@ flowchart TB
 - `AppState` split by job (playback, sync, TMDB): it touches every command.
 - One language table and one password rule, each now repeated per layer; one reader of
   `generate_handler!`.
-- The Android side-subtitle composite (`SideSubtitleMediaSource.kt`) still reopens the primary
-  for each debounced batch. Its children do not yet join the already-playing period, and
-  `SingleSampleMediaSource` does not match the renderer's default legacy-decoding setting in
-  Media3 1.9.4. The attempted progressive replacement was reverted unfinished; exact evidence
-  and follow-up are in `CLAUDE_PENDENCY.md`.
+- Add-on subtitles that arrive mid-film rebuild the player's source on Android
+  (`PlayerPlugin.kt`, `addSubtitle`).
 - Someone with many networks (four /24s) can use up a day of sign-ups. A CAPTCHA or a proof of work
   would close it: a product decision.
 - A torrent reopened while it closes can be removed under it, for `btmh`-only magnets.

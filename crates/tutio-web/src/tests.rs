@@ -278,6 +278,54 @@ async fn kids_profiles_and_secrets_are_kept_out() {
     );
 }
 
+/// Preferences are read whole and saved by what changed, each where it lives (R-SET-6).
+#[tokio::test]
+async fn preferences_and_language_go_through_their_own_commands() {
+    let (web, _) = web();
+    let set = |changes: Value| {
+        let web = &web;
+        async move { call(web, "player_prefs_set", json!({ "changes": changes })).await }
+    };
+    set(json!({"volume": 40, "subScale": 2})).await.unwrap();
+    set(json!({"subScale": null, "autoNext": false}))
+        .await
+        .unwrap();
+    assert_eq!(set(json!([1])).await, Err("invalid_prefs".into()));
+    assert_eq!(
+        call(&web, "player_prefs_get", json!({})).await,
+        Ok(json!({"volume": 40, "autoNext": false}))
+    );
+    assert_eq!(call(&web, "language_get", json!({})).await, Ok(Value::Null));
+    call(&web, "language_set", json!({"language": "fr"}))
+        .await
+        .unwrap();
+    // Someone added now starts in it; a kids profile can't leave it.
+    let kid = call(
+        &web,
+        "profile_create",
+        json!({"name": "Kid", "color": "#fff", "avatar": null}),
+    )
+    .await
+    .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    web.store
+        .lock()
+        .unwrap()
+        .set_account_kids(kid, true)
+        .unwrap();
+    *web.profile.lock().unwrap() = kid;
+    assert_eq!(call(&web, "language_get", json!({})).await, Ok(json!("fr")));
+    assert_eq!(
+        call(&web, "language_set", json!({"language": "en"})).await,
+        Err("kids_profile".into())
+    );
+    assert_eq!(
+        call(&web, "player_prefs_get", json!({})).await,
+        Ok(json!({"volume": 40}))
+    );
+}
+
 /// The default add-ons are installed in the background, never before the first answer.
 #[tokio::test]
 async fn the_default_addons_install_in_the_background() {
@@ -370,7 +418,8 @@ async fn signing_out_empties_the_browser() {
     });
     {
         let st = web.store.lock().unwrap();
-        st.set_setting(keys::LANGUAGE, "pt-BR").unwrap();
+        st.set_setting(keys::LANGUAGE, "en").unwrap();
+        st.choose_language(web.profile(), "pt-BR").unwrap();
         st.add_to_library(web.profile(), "tt1", "movie", "One", None)
             .unwrap();
     }

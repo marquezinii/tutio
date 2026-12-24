@@ -54,7 +54,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.common.VideoSize
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -111,9 +110,6 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private var wantSub: Pair<String, String>? = null
   // True while subtitles follow the automatic choice (`sid=auto`), false once a track was picked.
   private var autoSub = true
-  private var audioChoice = AudioAutoChoice("en,eng")
-  private var audioAttempt = 0
-  private var pendingAutomaticAudio = -1
   private var loadedSent = false
   private var lastDuration = -1.0
   private var volume = 100.0
@@ -150,8 +146,6 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private var freshAudioForCall = false
   // Set when the address doesn't say what it is and the first try didn't recognise it.
   private var forcedMime: String? = null
-  private var mediaSource: SideSubtitleMediaSource? = null
-  private var mediaSourceFactory: androidx.media3.datasource.DataSource.Factory? = null
 
   // Subtitle look, merged from the page's partial updates (mpv property names translated in Rust).
   private val subStyle = JSONObject()
@@ -350,7 +344,6 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     override fun onTracksChanged(tracks: Tracks) {
-      applyPreferredAudio(tracks)
       applyWantedSub(tracks)
       if (dropMatchingSubs(tracks)) return
       sendTracks(tracks)
@@ -411,37 +404,6 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   }
 
   private fun baseLang(l: String?): String? = MediaRules.baseLang(l)
-
-  /** A regional preference applies once, after real tracks arrive; a manual choice always wins. */
-  private fun applyPreferredAudio(tracks: Tracks) {
-    val p = player ?: return
-    val audio = numbered(tracks, C.TRACK_TYPE_AUDIO)
-    val wanted = audioChoice.choose(audioAttempt, audio.map {
-      val f = it.group.getTrackFormat(it.index)
-      MediaRules.AudioTrack(f.language, f.label)
-    }) ?: return
-    // The whole track is the key: `por` can occur on both a generic and a Brazilian-labeled track.
-    val found = audio.firstOrNull {
-      val f = it.group.getTrackFormat(it.index)
-      f.language == wanted.language && f.label == wanted.label
-    } ?: return
-    if (found.group.isTrackSelected(found.index)) return
-    // This property change reports new tracks immediately, before selectTrack would otherwise
-    // be mistaken for a person's manual choice.
-    pendingAutomaticAudio = audio.indexOf(found) + 1
-    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-      .setOverrideForType(TrackSelectionOverride(found.group.mediaTrackGroup, found.index))
-      .build()
-  }
-
-  /** The UI and the shell's own audio selection must not become a manual choice on fallback. */
-  private fun isAutomaticAudio(id: Int): Boolean {
-    if (id < 0 || id == pendingAutomaticAudio) {
-      pendingAutomaticAudio = -1
-      return true
-    }
-    return false
-  }
 
   /**
    * Like mpv's `subs-with-matching-audio=forced` on desktop: an automatically chosen subtitle
@@ -590,12 +552,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
         else -> throw IOException("unsupported address")
       }
     }
-    // The primary is built once. Later subtitle batches are children only: unlike the old
-    // full-source replacement, this keeps the video's buffer and current position intact.
-    mediaSourceFactory = sources
-    val composite = SideSubtitleMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).createMediaSource(item))
-    mediaSource = composite
-    p.setMediaSource(composite, startMs)
+    p.setMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).createMediaSource(item), startMs)
     p.prepare()
     p.playWhenReady = playWhenReady
   }
@@ -767,7 +724,6 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       sideSubs.clear()
       wantSub = null
       forcedMime = null
-      audioAttempt++
       loadedSent = false
       started = false
       ended = false
@@ -897,10 +853,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       val args = invoke.getArgs()
       val b = p.trackSelectionParameters.buildUpon()
       fun list(s: String) = MediaRules.languageList(s)
-      if (args.has("audio")) {
-        audioChoice.updatePreferences(args.getString("audio"))
-        b.setPreferredAudioLanguages(*list(args.getString("audio")))
-      }
+      if (args.has("audio")) b.setPreferredAudioLanguages(*list(args.getString("audio")))
       if (args.has("subs")) b.setPreferredTextLanguages(*list(args.getString("subs")))
       p.trackSelectionParameters = b.build()
       invoke.resolve()
@@ -923,14 +876,6 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
         } else {
           val id = args.getInt("id")
           if (type == C.TRACK_TYPE_TEXT) autoSub = id <= 0
-          else {
-            // `aid=auto` comes from the shell as a file opens, never from the person: don't
-            // mistake it for a manual track or erase what they chose on the previous source.
-            if (id > 0 && !isAutomaticAudio(id)) numbered(p.currentTracks, C.TRACK_TYPE_AUDIO).getOrNull(id - 1)?.let {
-              val f = it.group.getTrackFormat(it.index)
-              audioChoice.manual(audioAttempt, MediaRules.AudioTrack(f.language, f.label))
-            }
-          }
           b.setTrackTypeDisabled(type, false).clearOverridesOfType(type)
           if (id > 0) {
             numbered(p.currentTracks, type).getOrNull(id - 1)?.let {
@@ -956,18 +901,12 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       // A local file (the usual case) or a web address.
       val uri = if (subUrl.startsWith("/")) Uri.fromFile(File(subUrl)) else Uri.parse(subUrl)
       if (sideSubs.none { it.uri == uri }) {
-        val sub = MediaItem.SubtitleConfiguration.Builder(uri)
+        sideSubs += MediaItem.SubtitleConfiguration.Builder(uri)
           .setMimeType(subtitleMime(subUrl))
           .setLanguage(lang.ifEmpty { null })
           .setLabel(title.ifEmpty { null })
           .build()
-        sideSubs += sub
-        mediaSourceFactory?.let { factory ->
-          mediaSource?.addSubtitles(listOf(SingleSampleMediaSource.Factory(factory).createMediaSource(sub, C.TIME_UNSET)))
-        }
         if (args.optBoolean("select")) wantSub = lang to title
-        // A batch of answers is still debounced so the player doesn't rebuild its track list
-        // dozens of times, but it no longer rebuilds the media source itself.
         main.removeCallbacks(rebuild)
         main.postDelayed(rebuild, 400)
       }

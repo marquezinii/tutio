@@ -66,12 +66,18 @@ jobs:
               - apps/web/sw.js
               - apps/web/public/**
               - packages/ui/src/app.html
-              # The account page shows the portraits these rules pick (account-page.test.mjs).
+              # The account page shows the portraits these rules pick, and offers what the apps'
+              # Settings do (account-page.test.mjs).
               - packages/ui/src/lib/avatars.ts
+              - packages/ui/src/lib/langChoices.ts
+              - packages/ui/src/lib/mock.ts
+              - packages/ui/src/lib/i18n/index.svelte.ts
+              - packages/ui/src/routes/settings/+page.svelte
               # The sign-up function, run under Node by signup-function.test.mjs.
               - supabase/functions/**
               # The account emails, checked against their generator by email-templates.test.mjs.
               - supabase/templates/**
+              - supabase/config.jsonc
               # The PIN's documented test vector, which account-page.test.mjs hashes like the page.
               - docs/domain-model.md
               # Command lists and the capabilities that allow them (commands.test.mjs).

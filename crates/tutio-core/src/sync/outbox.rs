@@ -441,6 +441,11 @@ impl Store {
             // The family lock is the account page's: read on every pull, never sent (as a
             // profile's PIN), so no device's copy can undo the page's choice.
             .filter(|r: &SettingRow| !crate::keys::set_on_account_page(&r.key))
+            // A profile's preferences wait here with the profile.
+            .filter(|r| {
+                let of = r.key.strip_prefix(crate::keys::PROFILE_PREFS_PREFIX);
+                !of.is_some_and(|uid| held_back.iter().any(|h| h == uid))
+            })
             .collect();
         out.library.retain(|r| !held_back.contains(&r.profile_uid));
         out.progress.retain(|r| !held_back.contains(&r.profile_uid));

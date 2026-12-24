@@ -35,11 +35,8 @@ describe("saved preferences", () => {
   });
 
   it("a_player_preference_of_the_wrong_type_reads_as_unset", async () => {
-    mockInvoke.mockResolvedValueOnce('{"audioLangs":["en"],"subLangs":5,"quality":"8k","volume":80,"later":true}');
+    mockInvoke.mockResolvedValueOnce({ audioLangs: ["en"], subLangs: 5, quality: "8k", volume: 80, later: true });
     expect(await api.playerPrefs()).toEqual({ volume: 80, later: true });
-    // Damaged text is told apart from a read that failed (lib/prefs.ts).
-    mockInvoke.mockResolvedValueOnce("{oops");
-    await expect(api.playerPrefs()).rejects.toBeInstanceOf(SyntaxError);
   });
 });
 
@@ -117,17 +114,17 @@ describe("arguments sent to the backend", () => {
 });
 
 describe("saved preferences", () => {
-  it("unset_preferences_read_as_empty_and_are_saved_as_json", async () => {
-    mockInvoke.mockResolvedValueOnce(null).mockResolvedValueOnce('{"rows":["a"]}');
-    expect(await api.playerPrefs()).toEqual({});
-    expect(await api.homePrefs()).toEqual({ rows: ["a"] });
-    await api.savePlayerPrefs({ volume: 50 } as never);
-    expect(mockInvoke).toHaveBeenLastCalledWith("setting_set", { key: "player", value: '{"volume":50}' });
+  it("the_players_come_as_one_object_and_go_out_as_what_changed", async () => {
+    mockInvoke.mockResolvedValueOnce({ volume: 40 });
+    expect(await api.playerPrefs()).toEqual({ volume: 40 });
+    await api.savePlayerPrefs({ volume: 50, subLangs: null });
+    expect(mockInvoke).toHaveBeenLastCalledWith("player_prefs_set", { changes: { volume: 50, subLangs: null } });
   });
 
-  it("unreadable_saved_preferences_throw_a_syntax_error", async () => {
-    mockInvoke.mockResolvedValueOnce("{bad");
-    await expect(api.playerPrefs()).rejects.toBeInstanceOf(SyntaxError);
+  it("the_homes_are_saved_as_json", async () => {
+    mockInvoke.mockResolvedValueOnce('{"rows":["a"]}').mockResolvedValueOnce("{bad");
+    expect(await api.homePrefs()).toEqual({ rows: ["a"] });
+    await expect(api.homePrefs()).rejects.toBeInstanceOf(SyntaxError);
   });
 });
 

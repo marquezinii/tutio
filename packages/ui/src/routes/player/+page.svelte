@@ -22,11 +22,12 @@
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
+  import { autoSkipper } from "#lib/player/autoSkip.ts";
   import { countdown } from "#lib/player/countdown.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { StallWatch } from "#lib/player/stall.ts";
-  import { AudioAutoChoice, defaultAudioLanguages } from "#lib/player/audio.ts";
+  import { DubChoice, wantedRegion } from "#lib/player/audio.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
   import { focusIn, menuKey } from "#lib/a11y.ts";
   import { isAndroid } from "#lib/platform.ts";
@@ -196,6 +197,8 @@
   // Preferences from Settings → Playback.
   let step = $state(10);
   let autoNext = true;
+  let autoSkip = false;
+  const skipper = autoSkipper();
   // "Up next" card at the end of an episode: counts down, then plays the next one.
   let upNext = $state<{ video: Video; secs: number } | null>(null);
   let callOffUpNext = () => {};
@@ -240,12 +243,19 @@
   // link (its stop/unload) and must not be credited to, or blamed on, the new one.
   let attemptLive = false;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
-  const stalled = new StallWatch((mine) => {
-    if (mine === attempt && gotPicture && !paused && !exiting && !ending) failed(t("player.stalled"));
+  // Once playing, the wait for more has a limit too. In manual mode nobody else would step in:
+  // the film goes on waiting, as asked, and the person decides.
+  const stalled = new StallWatch(() => {
+    if (fallback && !exiting && !ending) failed(t("player.stalled"));
   });
-  // Once per file, when its real tracks arrive. A later track-list (subtitles, new audio
-  // metadata) must not put the default language back over a choice the person made.
-  let autoAudio = $state(new AudioAutoChoice<Track>("en,eng"));
+  $effect(() => stalled.hold("offline", !net.online));
+  /** The source being tried is over with, one way or another: neither clock may speak of it. */
+  function stopClocks() {
+    clearTimeout(watchdog);
+    stalled.reset();
+  }
+  const dub = new DubChoice(request?.dub);
+
   const audioTracks = $derived(tracks.filter((tr) => tr.type === "audio"));
   const subTracks = $derived(tracks.filter((tr) => tr.type === "sub"));
   // Some add-ons (anime) number no seasons: "Episode 5", not "S0 E5" (which is an extra). Null
@@ -307,7 +317,7 @@
     noLinks = false;
     tried.push(streamKey(c.stream));
     const mine = ++attempt;
-    stalled.recovered();
+    stalled.reset();
     // The previous link's tracks (and its last subtitle) mean nothing for this one.
     tracks = [];
     lastSub = null;
@@ -316,6 +326,7 @@
     chapters = [];
     segments = [];
     segmentsAsked = "";
+    skipper.reset();
     gotPicture = false;
     lastPos = null;
     playedFrom = null;
@@ -369,8 +380,7 @@
    * are still tried.
    */
   function cannotStart(reason: string, engineOnly: boolean) {
-    clearTimeout(watchdog);
-    stalled.recovered();
+    stopClocks();
     failedAttempt = attempt;
     attempt++;
     attemptLive = false;
@@ -390,8 +400,7 @@
   let failedAttempt = -1;
   /** `clip`: it was a "downloading…" clip, whose position is no place in the title. */
   async function failed(reason: string, clip = false) {
-    clearTimeout(watchdog);
-    stalled.recovered();
+    stopClocks();
     if (exiting || !request || failedAttempt === attempt) return;
     failedAttempt = attempt;
     lastFailure = reason;
@@ -421,6 +430,7 @@
     if (gotPicture) return;
     gotPicture = true;
     clearTimeout(watchdog);
+    stalled.hold("opening", false);
     creditDue = Date.now() - attemptStart;
     creditFrom = null;
     settleCredit();
@@ -602,7 +612,7 @@
     switch (e.type) {
       case "playbackRestart":
         showVideo();
-        stalled.recovered();
+        stalled.moved();
         // Also after a seek: Discord's elapsed time starts from the new place.
         tellDiscord();
         break;
@@ -622,7 +632,7 @@
             // (Android sends no playbackRestart for audio-only streams). A position that
             // doesn't move is only where a resume asked to start, maybe on a stalled link.
             if (lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
-            if (lastPos !== null && e.value !== lastPos) stalled.recovered();
+            if (e.value !== lastPos) stalled.moved();
             lastPos = e.value;
             time = e.value;
             if (gotPicture) playedFrom ??= e.value;
@@ -655,7 +665,7 @@
             break;
           case "pause":
             paused = !!e.value;
-            if (paused) stalled.pause();
+            stalled.hold("paused", paused);
             tellDiscord();
             if (paused) {
               showUi = true;
@@ -663,11 +673,10 @@
             } else if (gotPicture) saveProgress(true, "playing");
             break;
           case "paused-for-cache":
-            if (status !== "error" && gotPicture && typeof e.value === "boolean") {
-              status = e.value ? "buffering" : "playing";
-              if (e.value && !paused && !ending && !document.hidden) stalled.buffering(attempt);
-              else stalled.recovered();
-            }
+            if (typeof e.value !== "boolean") break;
+            // Before the picture too: a player that starts out waiting doesn't say it again.
+            stalled.buffering(e.value);
+            if (status !== "error" && gotPicture) status = e.value ? "buffering" : "playing";
             break;
           case "volume":
             volume = engine.volume = Math.round((e.value as number) ?? 100);
@@ -711,18 +720,9 @@
             if (e.value === true) flash("volume", t("sound.passthroughRefused"), 4000);
             break;
           case "track-list": {
-            const listed = Array.isArray(e.value) ? (e.value as Track[]) : [];
-            // The default language may only be chosen once per attempt; a manual choice wins after
-            // that, and is remembered by language+label for the next automatic source.
-            const selected = listed.find((tr) => tr.type === "audio" && tr.selected);
-            const wanted = autoAudio.choose(attempt, listed);
-            if (wanted && wanted.id !== selected?.id) {
-              const mine = attempt;
-              api.playerSet("aid", wanted.id).then(() => {
-                if (mine === attempt) tracks = listed.map((track) => track.type === "audio" ? { ...track, selected: track.id === wanted.id } : track);
-              }).catch(() => {});
-            }
-            tracks = listed;
+            tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];
+            const better = dub.settle(attempt, tracks);
+            if (better) api.playerSet("aid", better.id).catch(() => {});
             lastSub = tracks.find((tr) => tr.type === "sub" && tr.selected)?.id ?? lastSub;
             break;
           }
@@ -766,7 +766,6 @@
   async function ended() {
     // mpv reports the end twice (eof-reached and end-file).
     if (ending || exiting) return;
-    stalled.recovered();
     // Over before it could be told from a clip (it never said how long it is): a few seconds
     // of "downloading…", not the title.
     if (creditDue !== null) {
@@ -834,8 +833,7 @@
     callOffUpNext();
     upNext = null;
     exiting = true;
-    clearTimeout(watchdog);
-    stalled.dispose();
+    stopClocks();
     if (!fallback) {
       // Manual mode: let the person pick the next episode's source.
       await api.playerStop().catch(() => {});
@@ -855,7 +853,7 @@
       await api.playerStop().catch(() => {});
       return;
     }
-    queuePlayback({ meta: request.meta, video: v, videoId: v.id, speed, binge });
+    queuePlayback({ meta: request.meta, video: v, videoId: v.id, speed, binge, dub: dub.picked ?? undefined });
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replace: true });
   }
 
@@ -955,6 +953,14 @@
   );
   const SKIP_LABEL = { intro: "player.skipIntro", recap: "player.skipRecap", credits: "player.skipCredits" } as const;
 
+  // Openings and recaps go by themselves for whoever asked for it in Settings.
+  $effect(() => {
+    const now = time;
+    if (!autoSkip || !gotPicture || upNext || !segments.length) return;
+    const part = skipper.next(segments, now);
+    if (part) untrack(() => command("seek", part.end, "absolute"));
+  });
+
   /** To the end of the part playing. Credits that run to the end reach it, as watching would. */
   function skipSegment() {
     const s = skippable;
@@ -1023,8 +1029,7 @@
   async function exit() {
     if (exiting) return;
     exiting = true;
-    clearTimeout(watchdog);
-    stalled.dispose();
+    stopClocks();
     await saveProgress(true, "stopped");
     await api.playerStop().catch(() => {});
     // Left during the credits: the next episode waits in "Continue watching". Not awaited:
@@ -1043,8 +1048,7 @@
   /** Leave for another page in place of this one (the player is not a page to come back to). */
   async function leaveFor(to: string) {
     exiting = true;
-    clearTimeout(watchdog);
-    stalled.dispose();
+    stopClocks();
     await saveProgress(true, "stopped");
     await api.playerStop().catch(() => {});
     if (fullscreen) await setFull(false).catch(() => {});
@@ -1056,7 +1060,7 @@
     flash("info", String(e).includes("player_busy") ? errorText(e) : t("player.changeFailed"), 2500);
   }
   const command = (...args: (string | number)[]) => {
-    if (args[0] === "seek") stalled.recovered();
+    if (args[0] === "seek") stalled.moved();
     sendToPlayer(api.playerCommand(...args), playerFailed);
   };
   /** Not before the first picture: a film paused while it loads never shows one, and the wait for
@@ -1064,10 +1068,7 @@
   const togglePause = () => {
     if (gotPicture || paused) command("cycle", "pause");
   };
-  const seek = (secs: number) => {
-    stalled.recovered();
-    command("seek", secs, "relative");
-  };
+  const seek = (secs: number) => command("seek", secs, "relative");
 
   // The system's own controls over the film, in a browser: lock screen, media keys, headphones,
   // the picture-in-picture window.
@@ -1103,9 +1104,8 @@
   }
   function selectTrack(kind: "aid" | "sid", id: number | "no") {
     sendToPlayer(api.playerSet(kind, String(id)), playerFailed);
-    if (kind === "aid" && typeof id === "number") {
-      autoAudio.manual(attempt, tracks, id);
-    }
+    const picked = kind === "aid" && audioTracks.find((tr) => tr.id === id);
+    if (picked) dub.pick(attempt, picked);
     menu = null;
     // Like Netflix: the profile's next titles start the way it left subtitles (off, or on in
     // that language) instead of switching them back on by themselves.
@@ -1260,7 +1260,6 @@
     // A browser's tab waits for nobody: the place is saved as it goes out of sight (a phone may
     // end it there), and as it closes, sent too, if there is still time.
     const hiding = () => {
-      stalled.visible(!document.hidden);
       if (document.hidden) saveProgress(true);
     };
     const closing = () => {
@@ -1274,7 +1273,7 @@
       while (performance.now() < until);
     };
     if (inWeb) {
-    document.addEventListener("visibilitychange", hiding);
+      document.addEventListener("visibilitychange", hiding);
       addEventListener("pagehide", closing);
       addEventListener("pagehide", lastMoment);
     }
@@ -1316,7 +1315,8 @@
       fallback = prefs.sourceMode !== "manual";
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
-      autoAudio.preferences = prefs.audioLangs?.trim() || defaultAudioLanguages(locale());
+      autoSkip = prefs.autoSkip === true;
+      dub.region = wantedRegion(prefs.audioLangs, locale());
       fullscreen = await isFull().catch(() => false);
       if (exiting) return;
       if (inTauri && (prefs.startFullscreen || isAndroid) && !fullscreen) {
@@ -1361,7 +1361,7 @@
       removeEventListener("pagehide", closing);
       removeEventListener("pagehide", lastMoment);
       tellDiscord();
-      clearTimeout(watchdog);
+      stopClocks();
       hideVideo();
       clearInterval(statsTimer);
       callOffUpNext();

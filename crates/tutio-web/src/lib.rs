@@ -123,6 +123,10 @@ pub const COMMANDS: &[&str] = &[
     "watched_set",
     "setting_get",
     "setting_set",
+    "player_prefs_get",
+    "player_prefs_set",
+    "language_get",
+    "language_set",
     "subs_remember",
     "source_stats_clear",
     "import_origins",
@@ -394,6 +398,10 @@ impl Web {
             "setting_set" => {
                 ok(self.setting_set(&arg::<String>(a, "key")?, &arg::<String>(a, "value")?)?)
             }
+            "player_prefs_get" => ok(self.player_prefs_get()?),
+            "player_prefs_set" => ok(self.player_prefs_set(arg(a, "changes")?)?),
+            "language_get" => ok(self.language_get()?),
+            "language_set" => ok(self.language_set(&arg::<String>(a, "language")?)?),
             "subs_remember" => {
                 ok(self.subs_remember(arg::<Option<String>>(a, "lang")?.as_deref())?)
             }

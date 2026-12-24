@@ -105,6 +105,40 @@ const COPY = {
       ignore: "Das warst nicht du? Ignoriere diese E-Mail: Dein Passwort bleibt gleich.",
     },
   },
+  // The account page's change of address: one code to each address, so neither a stolen session
+  // nor a typing mistake is enough to move the account. The same email goes to both.
+  email_change: {
+    en: {
+      title: "Your code to change your Tutio email",
+      intro: "Someone (hopefully you) wants the Tutio account {{ .Email }} to use {{ .NewEmail }} from now on. Each address got its own code. Type this one on the account page:",
+      expiry: "The code works once, for 15 minutes.",
+      ignore: "Didn't ask for it? Ignore this email: nothing changes without both codes. If the account is yours, change its password.",
+    },
+    "pt-BR": {
+      title: "Seu código para trocar o e-mail do Tutio",
+      intro: "Alguém (esperamos que você) quer que a conta do Tutio {{ .Email }} passe a usar {{ .NewEmail }}. Cada endereço recebeu o seu código. Digite este na página da conta:",
+      expiry: "O código vale uma vez, por 15 minutos.",
+      ignore: "Não foi você? Ignore este e-mail: nada muda sem os dois códigos. Se a conta é sua, troque a senha.",
+    },
+    es: {
+      title: "Tu código para cambiar el correo de Tutio",
+      intro: "Alguien (esperamos que tú) quiere que la cuenta de Tutio {{ .Email }} pase a usar {{ .NewEmail }}. Cada dirección recibió su código. Escribe este en la página de la cuenta:",
+      expiry: "El código sirve una vez, durante 15 minutos.",
+      ignore: "¿No lo pediste? Ignora este correo: nada cambia sin los dos códigos. Si la cuenta es tuya, cambia la contraseña.",
+    },
+    fr: {
+      title: "Votre code pour changer l'e-mail de votre compte Tutio",
+      intro: "Quelqu'un (vous, espérons-le) veut que le compte Tutio {{ .Email }} utilise désormais {{ .NewEmail }}. Chaque adresse a reçu son code. Saisissez celui-ci sur la page du compte :",
+      expiry: "Le code ne sert qu'une fois, pendant 15 minutes.",
+      ignore: "Ce n'était pas vous ? Ignorez cet e-mail : rien ne change sans les deux codes. Si le compte est le vôtre, changez son mot de passe.",
+    },
+    de: {
+      title: "Dein Code, um die E-Mail-Adresse bei Tutio zu ändern",
+      intro: "Jemand (hoffentlich du) möchte, dass das Tutio-Konto {{ .Email }} künftig {{ .NewEmail }} verwendet. Jede Adresse hat ihren eigenen Code bekommen. Gib diesen auf der Kontoseite ein:",
+      expiry: "Der Code gilt einmal, 15 Minuten lang.",
+      ignore: "Das warst nicht du? Ignoriere diese E-Mail: Ohne beide Codes ändert sich nichts. Wenn das Konto dir gehört, ändere das Passwort.",
+    },
+  },
   password_changed: {
     en: {
       title: "Your password was changed",
@@ -141,7 +175,7 @@ const COPY = {
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 // Template actions ({{ .Email }}) must survive escaping.
-const text = (s) => esc(s).replace(/\{\{ \.Email \}\}/g, "<b>{{ .Email }}</b>");
+const text = (s) => esc(s).replace(/\{\{ \.(New)?Email \}\}/g, "<b>$&</b>");
 
 function body(c, withCode) {
   const code = withCode
@@ -187,5 +221,6 @@ function build(kind, withCode) {
 writeFileSync("supabase/templates/invite.html", build("invite", true));
 writeFileSync("supabase/templates/recovery.html", build("recovery", true));
 writeFileSync("supabase/templates/magic_link.html", build("magic_link", true));
+writeFileSync("supabase/templates/email_change.html", build("email_change", true));
 writeFileSync("supabase/templates/password_changed.html", build("password_changed", false));
-console.log("supabase/templates: invite.html, recovery.html, magic_link.html, password_changed.html");
+console.log("supabase/templates: invite.html, recovery.html, magic_link.html, email_change.html, password_changed.html");

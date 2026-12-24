@@ -9,25 +9,36 @@
 
 ## Pending
 
-- **The server, the site and the web app have the 2026-12-23 round; the apps don't yet.** Put live
-  2026-12-23 with the maintainer's OK, who wants no public release for now: `dev` stays off
-  `main` until they ask. The web app with the account page is `84e74bcb` (CI's artifact of
-  `42318f1`; before: `527d963a`): Tutio in the browser installs (PWA), opens without internet and
-  updates itself (R-UPD-4 to R-UPD-6). The site is `b0013b03` (only an unused image left; before:
-  `7ab1a44c`). Supabase is at migration `20261222000000`, with the `tutio-signup` function of
-  2026-12-23 (version 6: an unexpected error answers 503 with its CORS headers; deploy it with
-  `--no-verify-jwt`) and the settings and emails of `supabase/config.jsonc` (`pnpm supabase config
-  diff` finds none different). Checked live: the site's pages, downloads and feeds, one CSP per
-  address, 404 with `no-store` for missing files, every file of the web app against the service
-  worker's hashes, and in Chromium the home, a title, the library kept over a reload and without
-  internet, that it can be installed, and the account page refusing a wrong password. Not checked:
-  signing in with a real account, and an update of the installed web app from one deploy to the next.
-  The account page tells people to export a backup before signing out of a deleted account, because
-  the public apps still erase what is on the device. Never tried on real hardware: an Android
+- **The server, the site and the web app have everything up to 2026-12-24; the apps don't yet.**
+  Put live with the maintainer's OK, who wants no public release for now: `dev` stays off `main`
+  until they ask. Live now:
+  - Supabase: migration `20261223000000` (the list of devices; a deleted profile's preferences go
+    with it), the `tutio-signup` function of 2026-12-23 (version 6: an unexpected error answers
+    503 with its CORS headers; deploy it with `--no-verify-jwt`) and the settings and emails of
+    `supabase/config.jsonc` (`pnpm supabase config diff` finds none different).
+    `enable_confirmations` **stays on**: without it one code, the new address's, is enough to move
+    an account (R-SYNC-17).
+  - The web app with the account page: `59ec5933`, CI's artifact of `30cc4b8` (before: `84e74bcb`).
+  - The site: `7a348878` (before: `b0013b03`).
+
+  Checked live: the web app's files against CI's and the site's against the build, one CSP per
+  address, 404 with `no-store` for missing files, the redirects to the account page, both functions
+  refusing whoever isn't signed in, and in Chromium the home, the program kept and opened without
+  internet, and the account page's sign-in in both languages and at 360 px. Not checked: signing in
+  with a real account, so none of the new account page's screens over the live server (they pass
+  over the local stack), nor an update of the installed web app from one deploy to the next.
+
+  The apps get their part with the next release: their Settings and "My account" already point to
+  the new page. Apps from before it keep their own language and subtitles on the device, and still
+  erase what is on it when signing out of a deleted account, which is why the account page tells
+  people to export a backup first. Never tried on real hardware: an Android
   phone (performance, sound, picture-in-picture on Android 8), an iPhone or Safari, installing the
   web app on either and its film on the lock screen, a sound card with more than two channels, and
   Trakt, SIMKL and Discord live. Known and left: on Android, seeking into the last subtitle line
   doesn't show it, and 4.0 audio may use the wrong speakers (Media3 gives only the channel count).
+- **Pushing to Supabase from here**: the CLI works on the local stack unless told `--remote`
+  (`pnpm supabase db push --remote --dry-run`, then without it), and `config push` needs
+  `RESEND_API_KEY` in its shell.
 - **Going back from a web app deploy**: every visitor keeps the program now, so an earlier deploy
   only works if it has `/sw.js` too (`84e74bcb` is the first). To undo the service worker itself,
   deploy a `sw.js` that clears the caches and unregisters itself; a missing file would leave the

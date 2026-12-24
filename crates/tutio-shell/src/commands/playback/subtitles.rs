@@ -76,7 +76,7 @@ pub(super) async fn addon_subtitles(
     let state = app.state::<crate::state::AppState>();
     let addons: Vec<Addon> = state.enabled_addons().await;
     let prefs = player_prefs(&state);
-    let language = state.setting(keys::LANGUAGE).unwrap_or_default();
+    let language = state.language();
     let choice = subs_choice(&state);
     let wanted = subtitles::wanted_langs(&subtitles::sub_langs_for(
         prefs.sub_langs.as_deref(),

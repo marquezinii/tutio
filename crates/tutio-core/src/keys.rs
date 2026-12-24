@@ -20,6 +20,16 @@ pub const MAIN_PROFILE: &str = "account.owner";
 /// account's web page (see [`set_on_account_page`]).
 pub const FAMILY_LOCK: &str = "account.addons_locked";
 
+/// Prefix of every [`profile_prefs`].
+pub const PROFILE_PREFS_PREFIX: &str = "account.prefs.";
+
+/// What the profile with `uid` chose for itself (JSON of `store::prefs`: its language, audio,
+/// subtitles and the next episode), the same on every device of the account. The account's web
+/// page writes it too.
+pub fn profile_prefs(uid: &str) -> String {
+    format!("{PROFILE_PREFS_PREFIX}{uid}")
+}
+
 /// The profile in use on this device (its local id).
 pub const ACTIVE_PROFILE: &str = "active_profile";
 
@@ -83,10 +93,12 @@ pub fn pin_tries(profile: i64) -> String {
 /// needs (`kids::tmdb_switch_on`).
 pub const UI: &str = "ui";
 
-/// The player's preferences (JSON).
+/// The player's preferences that belong to this device (JSON). The person's are in
+/// [`profile_prefs`]; `store::prefs` puts both together.
 pub const PLAYER: &str = "player";
 
-/// The language titles and art are asked in.
+/// The language this device opened in the first time: the one of whoever chose none of their own
+/// ([`profile_prefs`]).
 pub const LANGUAGE: &str = "language";
 
 /// Set once the welcome screen was answered on this device (written by the interface).
@@ -128,12 +140,14 @@ pub fn is_device_secret(key: &str) -> bool {
 /// sign-in, not choices keyed by its local profile ids (`subs.choice.<id>` would name other
 /// people elsewhere), and not the main profile: it names a profile uid, and backups carry no
 /// uids, so restoring it would point at nobody and hand the main profile to the first one. Nor
-/// what only the account's page sets: an old backup would turn the family lock back. Nor
+/// what only the account's page sets: an old backup would turn the family lock back. Nor a
+/// profile's preferences by its uid: they go inside the profile (`ProfileData::prefs`). Nor
 /// Discord's switch: nothing goes out to another service unless asked for on that device.
 pub fn travels_in_backup(key: &str) -> bool {
     !is_device_secret(key)
         && !key.starts_with(SUBS_CHOICE_PREFIX)
         && key != MAIN_PROFILE
+        && !key.starts_with(PROFILE_PREFS_PREFIX)
         && !set_on_account_page(key)
         && key != DISCORD_PRESENCE
 }
@@ -155,6 +169,10 @@ mod tests {
         assert_eq!(ACCOUNT_PREFIX, "account.");
         assert_eq!(MAIN_PROFILE, "account.owner");
         assert_eq!(FAMILY_LOCK, "account.addons_locked");
+        assert_eq!(profile_prefs("u"), "account.prefs.u");
+        assert!(profile_prefs("u").starts_with(PROFILE_PREFS_PREFIX));
+        // The server's key has room for 64 characters, a profile's uid included.
+        assert!(profile_prefs(&"f".repeat(32)).len() <= 64);
         assert_eq!(ACTIVE_PROFILE, "active_profile");
         assert_eq!(SYNC_SESSION, "sync.session");
         assert_eq!(SYNC_URL, "sync.url");
@@ -213,6 +231,7 @@ mod tests {
             ACTIVE_PROFILE,
             MAIN_PROFILE,
             FAMILY_LOCK,
+            &profile_prefs("u"),
             &subs_choice(2),
             DISCORD_PRESENCE,
         ] {
@@ -239,6 +258,7 @@ mod tests {
             "active_profile",
             "subs.choice.3",
             "account.owner",
+            "account.prefs.u",
         ] {
             assert!(!restored_from_backup(key, true), "{key}");
             assert!(!restored_from_backup(key, false), "{key}");

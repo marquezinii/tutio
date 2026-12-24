@@ -226,6 +226,13 @@ impl AppState {
         self.store.lock().unwrap().setting(key).ok().flatten()
     }
 
+    /// The language of whoever is using Tutio (`Store::language`); empty until one is settled.
+    pub fn language(&self) -> String {
+        let active = self.profile();
+        let store = self.store.lock().unwrap();
+        store.language(active).ok().flatten().unwrap_or_default()
+    }
+
     /// After a sync the active profile may be gone: the first one takes its place
     /// (`Store::replace_missing_profile`). Returns true when it switched.
     pub fn ensure_active_profile(&self) -> bool {

@@ -89,23 +89,23 @@ release is published; each GitHub release also lists every commit.
 - It opens with Tutio's mark while the program downloads, and says so when that takes too long.
 
 ### Watching
-- A source that stalls for 30 seconds after starting tries another one from where it stopped;
-  pausing, seeking or leaving the screen doesn't trigger a switch.
-- Brazilian Portuguese audio is picked from the file's real track language and label, ahead of
-  generic Portuguese when preferred. Your own track choice always wins and carries over a fallback.
-- Android: your manual audio choice survives the preference being reapplied on a fallback.
-  Late subtitles still need their own follow-up; see `CLAUDE_PENDENCY.md`.- Sync starts when you come back to Tutio, and Settings shows when changes (including deletions
-  and account settings) haven't reached your account yet.
-- The first-launch guide uses shorter, action-led words in all five languages, with no new steps.
-
+- **A film that stops halfway doesn't leave you waiting.** When a source sends nothing for
+  30 seconds, Tutio moves on to another one from the same second. It never does while you're
+  paused or offline, nor with a source you picked yourself.
+- **The right Portuguese.** Many files carry a Brazilian and a European dub under the same code:
+  Tutio now reads the track's name too and plays yours. An audio track you pick by hand is kept
+  when the source changes and in the next episode, and a director's commentary or an audio
+  description only plays if you choose it.
+- Android: subtitles that arrive while the film is playing no longer make it load again. Those
+  that come with the source follow the same choices as the subtitle add-ons'.
 - **Sound without distortion, and sound modes.** A surround film on two speakers no longer
   distorts in loud scenes, nor does a volume above 100 %, which Android now has too (up to
   130 %). *Clearer voices* brings voices forward and holds back music and effects; *Night*
   brings whispers up and explosions down. *Original* leaves the film as it was mixed. Choose in
-  the player, next to the audio tracks, or in Settings › Playback; "Even out the volume" became
+  the player, next to the audio tracks, or in Settings › Video and sound; "Even out the volume" became
   Night. In the browser the modes work with the sources that allow it.
 - Windows: Dolby and DTS can go straight to a receiver or soundbar that decodes them (Settings
-  › Playback, off by default). A device that refuses them gets the sound decoded, and Tutio
+  › Video and sound, off by default). A device that refuses them gets the sound decoded, and Tutio
   says so.
 - The cast, with faces and characters, on the title's page and during the film: a button at the
   top of the player opens it, guests of the episode first, and choosing someone shows who they
@@ -150,7 +150,7 @@ release is published; each GitHub release also lists every commit.
 - "Skip intro", "Skip recap" and "Skip credits": a button appears while one plays (S on a
   keyboard). It comes from the file's own chapters on Windows and, for anime from add-ons that
   use MyAnimeList or Kitsu codes, from AniSkip's community times (on Windows and Android). Using
-  AniSkip tells it which anime and episode is playing; Settings › Playback turns it off. At the
+  AniSkip tells it which anime and episode is playing; Settings › Video and sound turns it off. At the
   end of an episode, "Up next" takes over from "Skip credits".
 - Resuming a title can no longer leave a black screen with no other source tried.
 - The next episode starts where you left it if you had started it before.
@@ -159,7 +159,7 @@ release is published; each GitHub release also lists every commit.
   PT-BR" releases keep their subtitles on.
 - Android: the Back button closes an open player menu or the "Up next" card before leaving the
   film; live channels that fall behind jump back to live.
-- Windows: Settings › Playback can show what you're watching on Discord ("Watching" with the
+- Windows: Settings › Video and sound can show what you're watching on Discord ("Watching" with the
   title, the episode and the time watched), through the Discord app on the same computer.
   Off until you switch it on, for that computer only, never from a kids profile, and gone when
   you pause or leave the player.
@@ -174,6 +174,8 @@ release is published; each GitHub release also lists every commit.
   approves Tutio's app.
 
 ### Your data
+- Settings says when something you changed on this device hasn't reached your account yet,
+  including what you deleted.
 - The privacy policy (tutio.online/en/privacy) covers what is new here and who gets what: TMDB is
   asked for titles like the ones you like (the suggestions themselves are worked out on your
   device), Discord and SIMKL hear what you watch only if you switch them on, and the account now
@@ -223,7 +225,7 @@ release is published; each GitHub release also lists every commit.
 - Titles, synopses, posters and logos in the app's language when an official version exists
   (from TMDB): "Esqueceram de Mim" instead of "Home Alone" in Portuguese. Without one, the
   original stays. Your library and progress keep the original names, so other devices in
-  other languages are unaffected. Settings › Language turns it off.
+  other languages are unaffected. Settings › Appearance turns it off.
 - "Who's watching?" and the welcome screen no longer open with a white frame around the first
   button on the computer.
 - Android: the home highlight is a card you swipe sideways, with Movies, Series and
@@ -277,12 +279,22 @@ release is published; each GitHub release also lists every commit.
   the browser before it leaves, and search engines are asked not to list it.
 
 ### Settings
+- **Your language and subtitles go with you.** Each profile has its own language for Tutio,
+  audio and subtitle languages, subtitle look, "Play the next episode" and "Skip intros and
+  recaps", the same on every device of the account. Changing yours no longer changes anyone
+  else's. Quality, data use, sound and appearance stay with each device, which is what they
+  depend on; Settings is now in three groups that say which is which.
+- **Skip intros and recaps** by itself, when Tutio knows where they are: off until you turn it
+  on. Go back into one and it plays; the credits are always yours to skip.
 - **My account, on the web, as on Netflix.** At tutio.online/account you sign in with your
-  password or an emailed code and set each profile's PIN, mark kids profiles, turn the family
-  add-on lock on or off, change the password, see how much of the account is in use and
-  delete the account. The app shows and enforces all of it; Settings no longer has the lock
-  switch or "Delete account", only a "Manage on tutio.online" link. Without an account there's
-  no lock, PIN or kids profile. It shows each profile's portrait, and opens Tutio in the browser.
+  password or an emailed code. For each profile: name and picture, language, playback and
+  subtitles, PIN, whether it's a kids profile, and its history, where you can take a title out,
+  clear it all or download it. Create and delete profiles there too. For the account: change
+  the email (with a code to the old address and one to the new) or the password, see the devices signed
+  in and sign one out, turn the family add-on lock on or off, see how much is in use, and delete
+  the account. PINs, kids profiles, the lock, the password and the account itself are changed
+  only there; Settings no longer has the lock switch or "Delete account". Without an account
+  there's no lock, PIN or kids profile. "My account" is in the profile menu.
 - Signing in can take a code by email instead of the password, so a family member's device
   joins without anyone typing the password there; signed in, Settings › Account and sync
   shows how to add such a device (nothing secret on screen).

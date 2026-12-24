@@ -1,6 +1,7 @@
 import { goto } from "$app/navigation";
 import { playerPrefs } from "./playerPrefs.svelte";
 import { viewer } from "./session.svelte";
+import type { PickedDub } from "./player/audio";
 import type { Binge, Candidate, MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
 import { t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
@@ -19,6 +20,8 @@ interface PlaybackRequest {
   speed?: number;
   /** The link the previous episode played from: automatic mode prefers the same release. */
   binge?: Binge;
+  /** The audio track picked by hand in the previous episode: this one's closest is played. */
+  dub?: PickedDub;
   meta: MetaPreview;
   video?: Video;
   videoId: string;

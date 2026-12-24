@@ -1,9 +1,11 @@
 // The account page's logic, without the page: signing in (password or emailed code), keeping
-// the session in sessionStorage, and the writes only this page makes (a profile's PIN and kids
-// mark, the family add-on lock, the password, deleting the account). It talks to the sync
-// server as the app does (crates/tutio-core/src/sync/auth.rs and rest.rs), and its writes follow
-// sync's row versioning (docs/domain-model.md, supabase/migrations/20261220000000_profile_pin.sql)
-// so devices pick them up on their next pull and an old device's push can't undo them.
+// the session in sessionStorage, and the writes. Some only this page makes (R-SYNC-13: a
+// profile's PIN and kids mark, the family add-on lock, the email and password, which devices stay
+// signed in, deleting the account); the rest the apps make too (profiles, each person's
+// preferences, what they watched). It talks to the sync server as the app does
+// (crates/tutio-core/src/sync/auth.rs and rest.rs), and its writes follow sync's row versioning
+// (docs/domain-model.md, supabase/migrations/20261220000000_profile_pin.sql) so devices pick them
+// up on their next pull and an old device's push can't undo them.
 //
 // Nothing here touches the DOM: the browser passes its own fetch, sessionStorage, clock and
 // WebCrypto, and the tests (scripts/account-page.test.mjs) pass fakes.
@@ -18,6 +20,35 @@ export const PIN_PATTERN = /^[0-9]{4,6}$/;
 /** The account settings this page reads (crates/tutio-core/src/keys.rs). */
 export const MAIN_PROFILE_KEY = "account.owner";
 export const FAMILY_LOCK_KEY = "account.addons_locked";
+/** Each profile's preferences are the setting with this name and its uid (`PROFILE_PREFS_PREFIX`). */
+export const PROFILE_PREFS_PREFIX = "account.prefs.";
+/**
+ * What follows a person to every device (R-SET-6): `PROFILE_FIELDS` in
+ * crates/tutio-core/src/store/prefs.rs, and the language next to them.
+ */
+export const PROFILE_FIELDS = [
+  "audioLangs",
+  "subLangs",
+  "subsOff",
+  "subScale",
+  "subColor",
+  "subStyle",
+  "subPos",
+  "subBold",
+  "autoNext",
+  "autoSkip",
+];
+/** The language Tutio speaks to a profile, in the same object. */
+export const LANG_FIELD = "lang";
+
+/** Profiles an account may have, and the longest name (`MAX_PROFILES`, `MAX_PROFILE_NAME`). */
+export const MAX_PROFILES = 8;
+export const MAX_PROFILE_NAME = 48;
+/** The colour behind a letter nobody chose one for (`PROFILE_COLOR` in store/household.rs). */
+export const PROFILE_COLOR = "#8CA0C8";
+
+/** Rows asked for at a time: PostgREST answers at most a thousand. */
+const PAGE = 1000;
 
 /** A sign-in older than this asks for the password again before a household change. */
 export const REAUTH_AFTER_SECS = 5 * 60;
@@ -94,6 +125,21 @@ export function profileAvatar(avatar, uid) {
   return `a${String(((h >>> 0) % AVATARS) + 1).padStart(2, "0")}`;
 }
 
+/** A profile name as the apps keep it: trimmed, cut at the longest, "" for none (`profile_name`). */
+export function profileName(raw) {
+  return [...String(raw ?? "").trim()].slice(0, MAX_PROFILE_NAME).join("").trimEnd();
+}
+
+/** The object a saved setting holds; empty when it holds something else, as the apps read it. */
+export function savedObject(raw) {
+  try {
+    const value = JSON.parse(raw ?? "{}");
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
 /** Profiles in the household's order (`PROFILE_ORDER` in store/household.rs: position, uid). */
 export function sortProfiles(profiles) {
   return [...profiles].sort((a, b) => a.position - b.position || (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0));
@@ -134,6 +180,8 @@ export function errorCode(status, body) {
       return "same_password";
     case "email_address_invalid":
       return "invalid_email";
+    case "email_exists":
+      return "email_exists";
     case "validation_failed":
       if (message.includes("password")) return message.includes("long") ? "password_too_long" : "weak_password";
       if (message.includes("email")) return "invalid_email";
@@ -147,6 +195,7 @@ export function errorCode(status, body) {
       return "session_expired";
   }
   if (message.includes("invalid login credentials")) return "invalid_credentials";
+  if (message.includes("row limit reached for profiles")) return "profile_limit";
   if (status === 401 || status === 403) return "session_expired";
   if (status === 429) return "too_many_requests";
   return "failed";
@@ -298,7 +347,18 @@ export class Account {
     if (t.user?.id !== old.userId) throw new AccountError("session_expired", "another account");
     const s = this.toSession(t, this.now());
     this.save(s);
+    // The one it replaces would stay in the account's list of devices for good.
+    void this.endSession(old);
     return s;
+  }
+
+  /** Signs `session` out on the server. Best effort: the tab forgot it either way. */
+  async endSession(session) {
+    try {
+      await this.request("auth/v1/logout?scope=local", { method: "POST", token: session.accessToken });
+    } catch {
+      // Without an answer, the server lets the token run out.
+    }
   }
 
   /** The session with a token good for two more minutes at least, refreshed if needed. */
@@ -329,8 +389,11 @@ export class Account {
         this.save(next);
         return next;
       } catch (e) {
+        // Typing the password again ended the session this was refreshing: the newer one is good.
+        const now = this.session;
+        if (now && now.refreshToken !== tokenUsed && now.userId === s.userId) return now;
         if (
-          this.session?.refreshToken === tokenUsed &&
+          now?.refreshToken === tokenUsed &&
           (e.code === "session_expired" || e.code === "invalid_credentials")
         ) {
           this.save(null);
@@ -355,12 +418,7 @@ export class Account {
   async signOut() {
     const s = this.session;
     this.save(null);
-    if (!s) return;
-    try {
-      await this.request("auth/v1/logout?scope=local", { method: "POST", token: s.accessToken });
-    } catch {
-      // The tab forgot the session; the server lets the token run out.
-    }
+    if (s) await this.endSession(s);
   }
 
   // ---- reading the household ------------------------------------------------------
@@ -370,14 +428,25 @@ export class Account {
     return this.read(await this.request(path, { token: s.accessToken }));
   }
 
-  /** The account's live profiles (household order) and settings, and which profile is main. */
+  /** Every row `path` finds, a page at a time (`order` must leave no ties, or pages overlap). */
+  async getAll(path, order) {
+    const all = [];
+    for (;;) {
+      const rows = await this.get(`${path}&order=${order}&limit=${PAGE}&offset=${all.length}`);
+      all.push(...rows);
+      if (rows.length < PAGE) return all;
+    }
+  }
+
+  /** The account's live profiles (household order), what each one chose, and which one is main. */
   async household() {
     const [rows, settings] = await Promise.all([
-      this.get("rest/v1/profiles?select=uid,name,color,avatar,position,pin,kids&deleted=eq.false&order=position.asc,uid.asc"),
       this.get(
-        `rest/v1/settings?select=key,value,updated_at&key=in.(${MAIN_PROFILE_KEY},${FAMILY_LOCK_KEY})`,
+        "rest/v1/profiles?select=uid,name,color,avatar,position,pin,kids&deleted=eq.false&order=position.asc,uid.asc",
       ),
+      this.get("rest/v1/settings?select=key,value,updated_at&key=like.account.*"),
     ]);
+    const setting = (key) => settings.find((r) => r.key === key);
     const profiles = sortProfiles(
       rows.map((r) => ({
         uid: r.uid,
@@ -387,17 +456,41 @@ export class Account {
         position: Number(r.position) || 0,
         hasPin: typeof r.pin === "string" && r.pin !== "",
         kids: r.kids === true,
+        prefs: savedObject(setting(PROFILE_PREFS_PREFIX + r.uid)?.value),
       })),
     );
-    const owner = settings.find((r) => r.key === MAIN_PROFILE_KEY)?.value ?? null;
-    const lock = settings.find((r) => r.key === FAMILY_LOCK_KEY);
-    const mainUid = mainProfileUid(profiles, owner);
+    const lock = setting(FAMILY_LOCK_KEY);
+    const mainUid = mainProfileUid(profiles, setting(MAIN_PROFILE_KEY)?.value ?? null);
     for (const p of profiles) {
       p.main = p.uid === mainUid;
       // The app never follows a kids mark on the main profile (`is_kids`): shown as it acts.
       if (p.main) p.kids = false;
     }
     return { email: this.session?.email ?? "", profiles, mainUid, locked: lock?.value === "1", lockUpdatedAt: Number(lock?.updated_at ?? 0) };
+  }
+
+  /** What `uid` watched on every device: its places in videos and its seen marks, as rows. */
+  async watchedBy(uid) {
+    const own = `profile_uid=eq.${encodeURIComponent(uid)}&deleted=eq.false`;
+    const [progress, watched] = await Promise.all([
+      this.getAll(
+        `rest/v1/progress?select=video_id,meta_id,meta_type,name,position_secs,duration_secs,updated_at&${own}`,
+        "updated_at.desc,video_id.asc",
+      ),
+      this.getAll(`rest/v1/watched?select=item_id,meta_id,meta_type,name,marked_at&${own}`, "marked_at.desc,item_id.asc"),
+    ]);
+    return { progress, watched };
+  }
+
+  /**
+   * The devices signed in to the account (`tutio_sessions`, supabase/migrations), this tab
+   * included; null on a server that doesn't tell yet.
+   */
+  async devices() {
+    const s = await this.fresh();
+    const res = await this.request("rest/v1/rpc/tutio_sessions", { method: "POST", token: s.accessToken, body: {} });
+    if (res.status === 404) return null;
+    return this.read(res);
   }
 
   /** Live rows per synced table, against the account's caps: what the account takes up. */
@@ -458,37 +551,204 @@ export class Account {
   }
 
   /**
-   * The family add-on lock: the `account.addons_locked` row, "1" or "0". Devices take a setting
-   * only when it is newer than theirs and the server drops an older write without a word, so the
-   * row is dated after both this clock and the server's copy, and read back: a device that wrote
-   * between the read and the write wins that race, and the write is tried once more.
+   * One of the account's settings, from what the server holds (`change` gets it, or null).
+   * Devices take a setting only when it is newer than theirs and the server drops an older write
+   * without a word, so the row is dated after both this clock and the server's copy, and read
+   * back: a device that wrote between the read and the write wins that race, and the write is
+   * tried once more, over what that device wrote.
    */
-  async setFamilyLock(on) {
-    this.requireRecent();
-    const value = on ? "1" : "0";
+  async writeSetting(key, change) {
+    const path = `rest/v1/settings?select=value,updated_at&key=eq.${encodeURIComponent(key)}`;
     for (let attempt = 0; attempt < 2; attempt++) {
+      const known = (await this.get(path))?.[0];
+      const value = change(known?.value ?? null);
+      const updatedAt = Math.max(this.now(), Number(known?.updated_at ?? 0) + 1);
       const s = await this.fresh();
-      const rows = await this.read(
-        await this.request(`rest/v1/settings?select=value,updated_at&key=eq.${FAMILY_LOCK_KEY}`, { token: s.accessToken }),
-      );
-      const known = Number(rows?.[0]?.updated_at ?? 0);
-      const updatedAt = Math.max(this.now(), known + 1);
       await this.read(
         // The row as a device's push sends it (`SettingRow` in sync/wire.rs), upserted the same way.
         await this.request("rest/v1/settings", {
           method: "POST",
           token: s.accessToken,
           prefer: "resolution=merge-duplicates,return=minimal",
-          body: [{ key: FAMILY_LOCK_KEY, value, updated_at: updatedAt }],
+          body: [{ key, value, updated_at: updatedAt }],
         }),
       );
-      const now = await this.read(
-        await this.request(`rest/v1/settings?select=value,updated_at&key=eq.${FAMILY_LOCK_KEY}`, { token: s.accessToken }),
-      );
-      const row = now?.[0];
+      const row = (await this.get(path))?.[0];
       if (row && row.value === value && Number(row.updated_at) >= updatedAt) return { value, updatedAt: Number(row.updated_at) };
     }
-    throw new AccountError("lock_race");
+    throw new AccountError("setting_race");
+  }
+
+  /** The family add-on lock: the `account.addons_locked` row, "1" or "0". */
+  async setFamilyLock(on) {
+    this.requireRecent();
+    return this.writeSetting(FAMILY_LOCK_KEY, () => (on ? "1" : "0"));
+  }
+
+  /**
+   * Changes some of what a profile chose (R-SET-6): `null` takes a choice out, back to its
+   * default. What this page doesn't know about, a newer app's choices, stays. The changes go one
+   * after another: two at once would each write over the other's.
+   */
+  setPrefs(profile, changes) {
+    const run = async () => {
+      // The language's country rates a kids profile's titles (R-PROF-10): asked for as the kids
+      // mark is, so whoever finds the page open can't loosen it.
+      if (profile.kids && LANG_FIELD in changes) this.requireRecent();
+      const saved = await this.writeSetting(PROFILE_PREFS_PREFIX + profile.uid, (raw) => {
+        const prefs = { ...savedObject(raw), ...changes };
+        for (const [field, value] of Object.entries(prefs)) if (value === null) delete prefs[field];
+        return JSON.stringify(prefs);
+      });
+      return savedObject(saved.value);
+    };
+    const turn = (this.prefsTurn ?? Promise.resolve()).then(run, run);
+    this.prefsTurn = turn;
+    return turn;
+  }
+
+  /**
+   * A change the apps make too (name, portrait, deleting): unlike a PIN it has a date, and the
+   * newest one wins on every device, so it is dated after the server's copy.
+   */
+  async editProfile(uid, change) {
+    const own = `uid=eq.${encodeURIComponent(uid)}&deleted=eq.false`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const known = (await this.get(`rest/v1/profiles?select=updated_at&${own}`))?.[0];
+      if (!known) break;
+      const s = await this.fresh();
+      const rows = await this.read(
+        await this.request(`rest/v1/profiles?${own}`, {
+          method: "PATCH",
+          token: s.accessToken,
+          prefer: "return=representation",
+          body: { ...change, updated_at: Math.max(this.now(), Number(known.updated_at) + 1) },
+        }),
+      );
+      // None: a device changed it between the read and the write, or deleted it. Asked again.
+      if (rows?.length === 1) return rows[0];
+    }
+    throw new AccountError("profile_gone");
+  }
+
+  /** The profile's name and portrait ("a01"…, or "initial" for the plain letter). */
+  async renameProfile(uid, { name, avatar }) {
+    const kept = profileName(name);
+    if (!kept) throw new AccountError("name_empty");
+    return this.editProfile(uid, { name: kept, avatar });
+  }
+
+  /**
+   * A new profile, in `lang` from its first launch (R-PROF-1: the language of whoever made it).
+   * The language goes first: without the profile it is a row nobody reads, and the profile
+   * without it would open in whatever each device speaks. Returns its uid.
+   */
+  async createProfile({ name, avatar, kids = false, lang }) {
+    this.requireRecent();
+    const kept = profileName(name);
+    if (!kept) throw new AccountError("name_empty");
+    const { profiles } = await this.household();
+    if (profiles.length >= MAX_PROFILES) throw new AccountError("profile_limit");
+    // As the apps make one: 16 random bytes, in hexadecimal.
+    const uid = [...this.crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    await this.writeSetting(PROFILE_PREFS_PREFIX + uid, () => JSON.stringify({ [LANG_FIELD]: lang }));
+    const s = await this.fresh();
+    await this.read(
+      await this.request("rest/v1/profiles", {
+        method: "POST",
+        token: s.accessToken,
+        prefer: "return=minimal",
+        body: [
+          {
+            uid,
+            name: kept,
+            color: PROFILE_COLOR,
+            avatar,
+            position: Math.max(-1, ...profiles.map((p) => p.position)) + 1,
+            kids,
+            updated_at: this.now(),
+            deleted: false,
+          },
+        ],
+      }),
+    );
+    return uid;
+  }
+
+  /**
+   * Delete a profile and what it kept (the server marks its library, lists and history deleted
+   * with it, `tutio_profile_cascade`). Never the main one (R-PROF-3).
+   */
+  async deleteProfile(uid) {
+    this.requireRecent();
+    const { mainUid } = await this.household();
+    if (uid === mainUid) throw new AccountError("main_profile_delete");
+    await this.editProfile(uid, { deleted: true });
+  }
+
+  /**
+   * Takes a title out of what `uid` watched, on every device; without `metaId`, all of it. The
+   * rows stay as deletion marks dated after each of them, which is how a device learns of it; one
+   * watched again meanwhile is newer and stays.
+   */
+  async forgetWatched(uid, metaId = null) {
+    if (metaId === null) this.requireRecent();
+    const title = metaId === null ? "" : `&meta_id=eq.${encodeURIComponent(metaId)}`;
+    const own = `profile_uid=eq.${encodeURIComponent(uid)}&deleted=eq.false${title}`;
+    for (const table of ["progress", "watched"]) {
+      const newest = (await this.get(`rest/v1/${table}?select=updated_at&${own}&order=updated_at.desc&limit=1`))?.[0];
+      if (!newest) continue;
+      const s = await this.fresh();
+      await this.read(
+        await this.request(`rest/v1/${table}?${own}`, {
+          method: "PATCH",
+          token: s.accessToken,
+          prefer: "return=minimal",
+          body: { deleted: true, updated_at: Math.max(this.now(), Number(newest.updated_at) + 1) },
+        }),
+      );
+    }
+  }
+
+  /** Signs one device out of the account; what is already on it stays there. */
+  async signOutDevice(id) {
+    this.requireRecent();
+    const s = await this.fresh();
+    await this.read(await this.request("rest/v1/rpc/tutio_end_session", { method: "POST", token: s.accessToken, body: { p_session: id } }));
+  }
+
+  /** Signs every other device out, keeping this tab in. */
+  async signOutOthers() {
+    this.requireRecent();
+    const s = await this.fresh();
+    await this.read(await this.request("auth/v1/logout?scope=others", { method: "POST", token: s.accessToken }));
+  }
+
+  /**
+   * Asks for the account to move to another address. Nothing changes until the codes emailed to
+   * both (`double_confirm_changes` in supabase/config.jsonc) come back in `confirmEmail`.
+   */
+  async requestEmailChange(email) {
+    this.requireRecent();
+    const s = await this.fresh();
+    await this.read(await this.request("auth/v1/user", { method: "PUT", token: s.accessToken, body: { email: email.trim() } }));
+  }
+
+  /**
+   * One of the two codes, typed for the address it was sent to. True once the account has moved:
+   * the server answers the second code with a session under the new address.
+   */
+  async confirmEmail(address, code) {
+    const res = await this.request("auth/v1/verify", {
+      method: "POST",
+      body: { type: "email_change", email: address.trim(), token: code.replace(/\s+/g, "") },
+    });
+    const t = await this.read(res);
+    if (!t?.access_token) return false;
+    const old = this.session;
+    if (!old) throw new AccountError("session_expired");
+    this.adoptReauth(old, t);
+    return true;
   }
 
   /** A new password, after the current one is typed again (and checked by signing in with it). */

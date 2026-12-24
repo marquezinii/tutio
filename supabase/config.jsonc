@@ -260,7 +260,10 @@
       // addresses. If disabled, only the new email is required to confirm.
       "double_confirm_changes": true,
       // If enabled, users need to confirm their email address before signing in.
-      "enable_confirmations": false,
+      // On for double_confirm_changes above: with this off GoTrue skips the second code, and the
+      // one sent to the new address alone moves the account. Sign-up doesn't go through here
+      // (tutio-signup confirms the address), so nothing else depends on it.
+      "enable_confirmations": true,
       // If enabled, users will need to reauthenticate or have logged in recently to change their password.
       "secure_password_change": false,
       // If enabled, users will need to provide their current password to change their password, unless
@@ -302,6 +305,11 @@
         "magic_link": {
           "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Seu código para entrar no Tutio: {{ .Token }}{{ else if eq $l \"es\" }}Tu código para entrar en Tutio: {{ .Token }}{{ else if eq $l \"fr\" }}Votre code de connexion Tutio : {{ .Token }}{{ else if eq $l \"de\" }}Dein Tutio-Anmeldecode: {{ .Token }}{{ else }}Your Tutio sign-in code: {{ .Token }}{{ end }}",
           "content_path": "./supabase/templates/magic_link.html"
+        },
+        // The account page's change of address (R-SYNC-17): a code to each address.
+        "email_change": {
+          "subject": "{{ $l := or .Data.locale \"en\" }}{{ if eq $l \"pt-BR\" }}Seu código para trocar o e-mail do Tutio: {{ .Token }}{{ else if eq $l \"es\" }}Tu código para cambiar el correo de Tutio: {{ .Token }}{{ else if eq $l \"fr\" }}Votre code pour changer d'e-mail Tutio : {{ .Token }}{{ else if eq $l \"de\" }}Dein Code für die neue Tutio-E-Mail: {{ .Token }}{{ else }}Your code to change your Tutio email: {{ .Token }}{{ end }}",
+          "content_path": "./supabase/templates/email_change.html"
         }
       },
       "notification": {
