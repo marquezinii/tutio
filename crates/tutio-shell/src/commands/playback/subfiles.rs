@@ -13,6 +13,8 @@ use futures::StreamExt;
 use tauri::{AppHandle, Manager};
 use tutio_core::AddonClient;
 use tutio_core::subtitle_files;
+use tutio_core::subtitles::AddonSubtitle;
+use tutio_core::types::Subtitle;
 
 use crate::player::SharedPlayer;
 use crate::state::AppState;
@@ -29,6 +31,25 @@ pub(super) struct SubFile {
     /// Headers for this download. Only the stream's own subtitles on the video's own server
     /// get the video's; everything else is fetched with none.
     pub headers: Vec<(String, String)>,
+}
+
+impl SubFile {
+    /// `sub` as it goes on, downloaded with `headers`. The stream's own have no add-on to be named
+    /// after: their language is what they are.
+    pub(super) fn new(sub: AddonSubtitle, headers: Vec<(String, String)>) -> Self {
+        let Subtitle { url, lang, .. } = sub.subtitle;
+        Self {
+            title: if sub.addon_name.is_empty() {
+                lang.clone()
+            } else {
+                sub.addon_name
+            },
+            url,
+            lang,
+            select: sub.select,
+            headers,
+        }
+    }
 }
 
 /// Downloads at once: up to 24 subtitles arrive together, and a slow server only holds its own.
@@ -76,7 +97,8 @@ pub(super) fn fresh_dir(app: &AppHandle, generation: u64) -> Option<PathBuf> {
 }
 
 /// Downloads `subs`, a few at a time, then adds the ones that arrived, in order, unless a newer
-/// title started meanwhile. `prefix` keeps the file names of one title's batches apart.
+/// title started meanwhile. `prefix` keeps the file names of one title's batches apart. Answers
+/// whether one of them was switched on.
 pub(super) async fn put_on(
     state: &AppState,
     player: &SharedPlayer,
@@ -84,9 +106,9 @@ pub(super) async fn put_on(
     dir: &Path,
     prefix: &str,
     subs: Vec<SubFile>,
-) {
+) -> bool {
     if subs.is_empty() {
-        return;
+        return false;
     }
     // Owned futures: the task that runs them must be `Send` for any lifetime.
     let downloads: Vec<_> = subs
@@ -108,7 +130,7 @@ pub(super) async fn put_on(
     // would show them there). Adding a local file is quick, so holding it costs nothing.
     let _turn = state.play_lock.lock().unwrap();
     if state.play_gen.load(Ordering::SeqCst) != generation {
-        return;
+        return false;
     }
     for (i, (s, file)) in subs.iter().zip(&files).enumerate() {
         let Some(path) = file.as_deref().and_then(Path::to_str) else {
@@ -119,6 +141,7 @@ pub(super) async fn put_on(
             tracing::warn!(error = %e, "could not add a subtitle");
         }
     }
+    chosen.is_some()
 }
 
 /// The subtitle to switch on: the first one allowed to be that actually downloaded.
@@ -174,6 +197,27 @@ mod tests {
         assert!(
             headers_for_sub("http://127.0.0.1:1234/x", "https://s.example/1.srt", &h).is_empty()
         );
+    }
+
+    #[test]
+    fn a_subtitle_is_named_after_who_gave_it() {
+        let from = |addon: &str| {
+            let subtitle = Subtitle {
+                id: None,
+                url: "https://s.example/1.srt".into(),
+                lang: "pob".into(),
+            };
+            let sub = AddonSubtitle {
+                addon_name: addon.into(),
+                subtitle,
+                select: true,
+            };
+            SubFile::new(sub, Vec::new())
+        };
+        assert_eq!(from("OpenSubtitles").title, "OpenSubtitles");
+        // The stream's own.
+        assert_eq!(from("").title, "pob");
+        assert!(from("").select);
     }
 
     #[test]

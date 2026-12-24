@@ -26,6 +26,16 @@ class RulesTest {
   }
 
   @Test
+  fun a_subtitle_slot_is_known_by_its_track() {
+    for (n in listOf(0, 7, SideRules.SLOTS - 1)) {
+      assertEquals(n, SideRules.slot(SideRules.name(n)))
+      assertEquals(n, SideRules.slot("3:" + SideRules.name(n)))
+    }
+    // The video's own tracks: a file's, a playlist's rendition, one with no id.
+    for (id in listOf("3", "0:3", "subs:Portuguese", "subs:2", "tutio-sub:", "", null)) assertNull(id, SideRules.slot(id))
+  }
+
+  @Test
   fun a_link_names_its_stream_type_in_a_segment_or_a_query() {
     // Media3 recognizes the endings itself.
     assertNull(MediaRules.streamMime("/a/index.M3U8", listOf("a", "index.M3U8")))

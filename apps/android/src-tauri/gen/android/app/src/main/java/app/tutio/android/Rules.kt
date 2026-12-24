@@ -74,6 +74,22 @@ internal object MediaRules {
   fun plays(asked: Boolean, onScreen: Boolean, videoOpen: Boolean) = asked && onScreen && videoOpen
 }
 
+/** The empty tracks every film opens with, for the subtitles that arrive later (SideSubtitles.kt). */
+internal object SideRules {
+  /** As many as a film ever gets: its own and the subtitle add-ons', each up to the core's
+   * `MAX_ADDON_SUBTITLES` (scripts/model.test.mjs compares them). */
+  const val SLOTS = 48
+
+  const val SCHEME = "tutio-sub"
+
+  /** A slot's address, and its track's id. */
+  fun name(slot: Int) = "$SCHEME:$slot"
+
+  /** The slot an address or a track's id names, null for any other. Media3 puts the place of the
+   * track's source before its id: "3:tutio-sub:2". */
+  fun slot(name: String?): Int? = name?.substringAfterLast("$SCHEME:", "")?.toIntOrNull()
+}
+
 /** Picture-in-picture (the film in a small window over other apps): plain numbers, no Android. */
 internal object PipRules {
   /** Phones have it from Android 8 (API 26); Android 7 kept it for TVs. */

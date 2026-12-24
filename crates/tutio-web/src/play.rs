@@ -174,9 +174,9 @@ impl Web {
             .map_err(err)
     }
 
-    /// The subtitles for the title playing: the source's own first, then the subtitle add-ons'
-    /// (the person's languages first, one maybe switched on, `tutio_core::subtitles`), each
-    /// downloaded and turned into WebVTT. Those that fail to download or convert are left out.
+    /// The subtitles for the title playing: the source's own first, then the subtitle add-ons',
+    /// each with the person's languages first, one maybe switched on (`tutio_core::subtitles`),
+    /// all downloaded and turned into WebVTT. Those that fail to download or convert are left out.
     pub(crate) async fn web_subtitles(&self, a: &Value) -> Result<Vec<WebSubtitle>, String> {
         let kind: Option<String> = arg(a, "kind")?;
         let video_id: Option<String> = arg(a, "videoId")?;
@@ -199,11 +199,7 @@ impl Web {
             &choice,
             &language,
         ));
-        let mut list: Vec<(String, Subtitle, bool)> = own
-            .into_iter()
-            .filter(|s| fetchable(&s.url))
-            .map(|s| (s.lang.clone(), s, false))
-            .collect();
+        let mut ranked = subtitles::rank_addon_subtitles(vec![(String::new(), own)], &wanted);
         if let (Some(kind), Some(video_id)) = (kind, video_id) {
             let answers = subtitle_files::from_addons(
                 &self.client,
@@ -213,43 +209,45 @@ impl Web {
                 file_name.as_deref(),
             )
             .await;
-            let mut ranked = subtitles::rank_addon_subtitles(answers, &wanted);
-            // Only what a page may fetch (`autopick::browser_url_allowed`): an add-on's address
-            // never reaches this computer or the home network from here.
-            ranked.retain(|s| fetchable(&s.subtitle.url));
-            // A `<video>` has no subtitle of its own on: one may go on unless the person said
-            // no, or the audio is already in their language (`subtitles::switch_one_on`).
-            let audio = subtitles::audio_lang(None, file_name.as_deref(), &language);
-            let may_select = subtitles::wants_subs(&choice, prefs.subs_off == Some(true));
-            subtitles::switch_one_on(&mut ranked, &wanted, may_select, &audio);
-            list.extend(
-                ranked
-                    .into_iter()
-                    .map(|s| (s.addon_name, s.subtitle, s.select)),
-            );
+            ranked.extend(subtitles::rank_addon_subtitles(answers, &wanted));
         }
+        // Only what a page may fetch (`autopick::browser_url_allowed`): an add-on's address
+        // never reaches this computer or the home network from here.
+        ranked.retain(|s| fetchable(&s.subtitle.url));
+        // A `<video>` has no subtitle of its own on: one may go on unless the person said
+        // no, or the audio is already in their language (`subtitles::switch_one_on`).
+        let audio = subtitles::audio_lang(None, file_name.as_deref(), &language);
+        let may_select = subtitles::wants_subs(&choice, prefs.subs_off == Some(true));
+        subtitles::switch_one_on(&mut ranked, &wanted, may_select, &audio);
         let client = &self.client;
         let deadline = tutio_core::rt::Instant::now() + SUBTITLES_WAIT;
-        let converted: Vec<Option<String>> = futures::stream::iter(list.iter())
-            .map(|(_, s, _)| async move {
-                let fetch = subtitle_files::download(client, &s.url, &[]);
+        let converted: Vec<Option<String>> = futures::stream::iter(ranked.iter())
+            .map(|s| async move {
+                let url = &s.subtitle.url;
+                let fetch = subtitle_files::download(client, url, &[]);
                 let body = tutio_core::rt::timeout_at(deadline, fetch).await.ok()??;
-                subtitle_files::to_webvtt(&body, subtitle_files::format_of(&s.url, &body))
+                subtitle_files::to_webvtt(&body, subtitle_files::format_of(url, &body))
             })
             .buffered(PARALLEL)
             .collect()
             .await;
         // The first one allowed to go on that actually arrived does.
         let mut chosen = false;
-        Ok(list
+        Ok(ranked
             .into_iter()
             .zip(converted)
-            .filter_map(|((title, s, select), vtt)| {
+            .filter_map(|(s, vtt)| {
                 let vtt = vtt?;
-                let select = select && !chosen;
+                let select = s.select && !chosen;
                 chosen |= select;
+                let lang = s.subtitle.lang;
+                // The source's own have no add-on to be named after.
+                let title = match s.addon_name {
+                    name if name.is_empty() => lang.clone(),
+                    name => name,
+                };
                 Some(WebSubtitle {
-                    lang: s.lang,
+                    lang,
                     title,
                     select,
                     vtt,

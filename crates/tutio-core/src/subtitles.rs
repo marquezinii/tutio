@@ -183,7 +183,8 @@ pub const ADDON_SUBTITLES_PER_LANG: usize = 3;
 /// At most this many add-on subtitles in all.
 pub const MAX_ADDON_SUBTITLES: usize = 24;
 
-/// A subtitle from a subtitle add-on, with the add-on's name (the player menu shows it).
+/// A subtitle from outside the video, with the name of the subtitle add-on that gave it (the
+/// player menu shows it); empty for one that came with the stream playing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AddonSubtitle {
     pub addon_name: String,

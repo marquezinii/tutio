@@ -11,7 +11,7 @@ use tutio_stream::{FileHint, TorrentSource};
 use super::guards::{allowed_command, allowed_property, sound_mode, web_url};
 use super::prefs::{apply_player_prefs, set_sound};
 use super::subfiles::{SubFile, fresh_dir, headers_for_sub, put_on};
-use super::subtitles::{addon_subtitles, wait_until_loaded};
+use super::subtitles::{addon_subtitles, stream_subtitles, wait_until_loaded};
 use crate::commands::sync::spawn_sync;
 use crate::commands::{CmdResult, err};
 use crate::state::Shared;
@@ -224,21 +224,10 @@ pub async fn play(
     }
     // Subtitles go on once the new file is loaded: `loadfile` returns before that, and a
     // `sub-add` sent right away lands on the file being replaced and is lost with it.
-    let stream_subs: Vec<SubFile> = stream
-        .subtitles
-        .iter()
-        .filter(|s| web_url(&s.url))
-        .map(|s| SubFile {
-            url: s.url.clone(),
-            title: s.lang.clone(),
-            lang: s.lang.clone(),
-            select: false,
-            headers: headers_for_sub(&url, &s.url, &video_headers),
-        })
-        .collect();
+    let own_subs = stream.subtitles.clone();
     let addon_query = request.kind.zip(request.video_id);
     let has_headers = !video_headers.is_empty();
-    if has_headers || !stream_subs.is_empty() || addon_query.is_some() {
+    if has_headers || !own_subs.is_empty() || addon_query.is_some() {
         let handle = app.clone();
         let loaded_url = url.clone();
         tauri::async_runtime::spawn(async move {
@@ -252,7 +241,7 @@ pub async fn play(
                     let _ = player.set_property("http-header-fields", "");
                 }
             }
-            if !loaded || (stream_subs.is_empty() && addon_query.is_none()) {
+            if !loaded || (own_subs.is_empty() && addon_query.is_none()) {
                 return;
             }
             let dir_handle = handle.clone();
@@ -264,27 +253,31 @@ pub async fn play(
             else {
                 return;
             };
-            let mut pending = stream_subs;
-            // On Android each batch of subtitles rebuilds the video source (the buffer is
-            // dropped, a stall): the stream's own then wait for the add-ons' and go on with
-            // them. mpv takes them as they come, so they show in the menu right away.
-            if !cfg!(target_os = "android") {
-                put_on(
-                    &state,
-                    &player,
-                    generation,
-                    &dir,
-                    "s",
-                    std::mem::take(&mut pending),
-                )
-                .await;
-            }
-            if let Some((kind, video_id)) = addon_query {
-                pending.extend(
-                    addon_subtitles(&handle, &player, generation, kind, video_id, name).await,
-                );
-            }
-            put_on(&state, &player, generation, &dir, "a", pending).await;
+            let name = name.as_deref();
+            // The stream's own right away: they are there for this very file, and in the menu
+            // while the add-ons answer.
+            let own = stream_subtitles(&state, &player, own_subs, name)
+                .await
+                .into_iter()
+                .map(|s| {
+                    let headers = headers_for_sub(&loaded_url, &s.subtitle.url, &video_headers);
+                    SubFile::new(s, headers)
+                })
+                .collect();
+            let one_is_on = put_on(&state, &player, generation, &dir, "s", own).await;
+            let Some((kind, video_id)) = addon_query else {
+                return;
+            };
+            let others = addon_subtitles(&state, &player, generation, kind, video_id, name)
+                .await
+                .into_iter()
+                .map(|mut s| {
+                    s.select &= !one_is_on;
+                    // Other add-ons' servers never get the video's headers.
+                    SubFile::new(s, Vec::new())
+                })
+                .collect();
+            put_on(&state, &player, generation, &dir, "a", others).await;
         });
     }
     Ok(PlaybackInfo {

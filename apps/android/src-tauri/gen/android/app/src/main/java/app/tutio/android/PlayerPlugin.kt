@@ -54,6 +54,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.common.VideoSize
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -105,9 +106,11 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   private var url: String? = null
   private var headers: Map<String, String> = emptyMap()
-  private val sideSubs = mutableListOf<MediaItem.SubtitleConfiguration>()
-  /** Language/label of a side-loaded subtitle to switch on once the tracks are known. */
-  private var wantSub: Pair<String, String>? = null
+  private val sideSubs = SideSubtitles()
+  /** A subtitle from outside the video to switch on once the tracks are known. */
+  private var wantSub: SideSubtitles.File? = null
+  // This video can't take slots for subtitles from outside (a DASH film in several periods).
+  private var noSideSubs = false
   // True while subtitles follow the automatic choice (`sid=auto`), false once a track was picked.
   private var autoSub = true
   private var loadedSent = false
@@ -174,7 +177,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       main.postDelayed(this, 500)
     }
   }
-  private val rebuild = Runnable { rebuildSource() }
+  private val subsArrived = Runnable { player?.let { showTracks(it.currentTracks) } }
 
   override fun load(webView: WebView) {
     current = this
@@ -317,6 +320,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
       property("pause", !playWhenReady)
+      // Told as the wait begins, but one that began while paused was none of the page's concern.
+      if (player?.playbackState == Player.STATE_BUFFERING) property("paused-for-cache", playWhenReady)
       keepScreenOn()
       updatePip()
     }
@@ -340,14 +345,15 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
         prepare(player?.currentPosition ?: 0L, player?.playWhenReady ?: onScreen())
         return
       }
+      if (error.cause is MergingMediaSource.IllegalMergeException && !noSideSubs && url != null) {
+        noSideSubs = true
+        reopen()
+        return
+      }
       endFile("error", "${error.errorCodeName}: ${error.message ?: ""}".trim())
     }
 
-    override fun onTracksChanged(tracks: Tracks) {
-      applyWantedSub(tracks)
-      if (dropMatchingSubs(tracks)) return
-      sendTracks(tracks)
-    }
+    override fun onTracksChanged(tracks: Tracks) = showTracks(tracks)
 
     override fun onPlaybackParametersChanged(params: androidx.media3.common.PlaybackParameters) =
       property("speed", params.speed.toDouble())
@@ -367,16 +373,35 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   // ---- tracks ---------------------------------------------------------------------
 
-  private data class Ref(val group: Tracks.Group, val index: Int)
+  /** A track, with `side` when it is a subtitle from outside the video: that one knows what the
+   * track, made before it arrived, couldn't say. */
+  private class Ref(val group: Tracks.Group, val index: Int, val side: SideSubtitles.File?) {
+    private val format get() = group.getTrackFormat(index)
+    val title get() = if (side != null) side.title else format.label
+    val lang get() = if (side != null) side.lang else format.language
+    val forced get() = format.selectionFlags and C.SELECTION_FLAG_FORCED != 0
+    val selected get() = group.isTrackSelected(index)
+  }
 
-  /** mpv numbering: tracks of each type counted from 1. */
+  /** mpv numbering: tracks of each type counted from 1. A slot still empty is no track. */
   private fun numbered(tracks: Tracks, type: Int): List<Ref> {
     val out = mutableListOf<Ref>()
     for (g in tracks.groups) {
       if (g.type != type) continue
-      for (i in 0 until g.length) if (g.isTrackSupported(i)) out += Ref(g, i)
+      for (i in 0 until g.length) {
+        val f = g.getTrackFormat(i)
+        val side = sideSubs.of(f)
+        if (g.isTrackSupported(i) && (side != null || SideRules.slot(f.id) == null)) out += Ref(g, i, side)
+      }
     }
     return out
+  }
+
+  /** The tracks changed, or subtitles took their slots. */
+  private fun showTracks(tracks: Tracks) {
+    applyWantedSub(tracks)
+    if (dropMatchingSubs(tracks)) return
+    sendTracks(tracks)
   }
 
   private fun sendTracks(tracks: Tracks) {
@@ -385,17 +410,15 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     var sid: Any = "no"
     for ((type, name) in listOf(C.TRACK_TYPE_AUDIO to "audio", C.TRACK_TYPE_TEXT to "sub", C.TRACK_TYPE_VIDEO to "video")) {
       numbered(tracks, type).forEachIndexed { n, ref ->
-        val f = ref.group.getTrackFormat(ref.index)
-        val selected = ref.group.isTrackSelected(ref.index)
         val o = JSObject()
         o.put("id", n + 1)
         o.put("type", name)
-        f.label?.let { o.put("title", it) }
-        f.language?.let { o.put("lang", it) }
-        o.put("selected", selected)
+        ref.title?.let { o.put("title", it) }
+        ref.lang?.let { o.put("lang", it) }
+        o.put("selected", ref.selected)
         list.put(o)
-        if (selected && type == C.TRACK_TYPE_AUDIO) aid = n + 1
-        if (selected && type == C.TRACK_TYPE_TEXT) sid = n + 1
+        if (ref.selected && type == C.TRACK_TYPE_AUDIO) aid = n + 1
+        if (ref.selected && type == C.TRACK_TYPE_TEXT) sid = n + 1
       }
     }
     property("track-list", list)
@@ -414,11 +437,9 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private fun dropMatchingSubs(tracks: Tracks): Boolean {
     if (!autoSub) return false
     val p = player ?: return false
-    val audio = numbered(tracks, C.TRACK_TYPE_AUDIO).firstOrNull { it.group.isTrackSelected(it.index) }
-      ?.let { baseLang(it.group.getTrackFormat(it.index).language) } ?: return false
-    val text = numbered(tracks, C.TRACK_TYPE_TEXT).firstOrNull { it.group.isTrackSelected(it.index) }
-      ?.let { it.group.getTrackFormat(it.index) } ?: return false
-    if (text.selectionFlags and C.SELECTION_FLAG_FORCED != 0 || baseLang(text.language) != audio) return false
+    val audio = baseLang(numbered(tracks, C.TRACK_TYPE_AUDIO).firstOrNull { it.selected }?.lang) ?: return false
+    val text = numbered(tracks, C.TRACK_TYPE_TEXT).firstOrNull { it.selected } ?: return false
+    if (text.forced || baseLang(text.lang) != audio) return false
     autoSub = false
     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
       .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -427,12 +448,9 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   }
 
   private fun applyWantedSub(tracks: Tracks) {
-    val (lang, label) = wantSub ?: return
+    val wanted = wantSub ?: return
     val p = player ?: return
-    val ref = numbered(tracks, C.TRACK_TYPE_TEXT).firstOrNull {
-      val f = it.group.getTrackFormat(it.index)
-      f.label == label && (lang.isEmpty() || baseLang(f.language) == baseLang(lang))
-    } ?: return
+    val ref = numbered(tracks, C.TRACK_TYPE_TEXT).firstOrNull { it.side === wanted } ?: return
     wantSub = null
     autoSub = false
     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -534,7 +552,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     val item = MediaItem.Builder()
       .setUri(u)
       .setMimeType(forcedMime ?: streamMime(u))
-      .setSubtitleConfigurations(sideSubs.toList())
+      .setSubtitleConfigurations(if (noSideSubs) emptyList() else sideSubs.slots())
       .build()
     // Subtitles are local files (downloaded by the Rust side): read from disk, they can't fail
     // mid-film or receive the add-on's headers. Web addresses still go through `http`. Nothing
@@ -542,23 +560,25 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     // can't make the player read the app's own files.
     val subtitleDir = File(activity.cacheDir, "subtitles").canonicalPath + File.separator
     val sources = ResolvingDataSource.Factory(DefaultDataSource.Factory(activity, http)) { spec ->
-      when (spec.uri.scheme?.lowercase()) {
-        "http", "https" -> spec
+      val uri = sideSubs.resolve(spec.uri)
+      when (uri.scheme?.lowercase()) {
+        "http", "https" -> {}
         "file" -> {
-          val path = spec.uri.path?.let { File(it).canonicalPath }
+          val path = uri.path?.let { File(it).canonicalPath }
           if (path == null || !path.startsWith(subtitleDir)) throw IOException("file outside the subtitle cache")
-          spec
         }
         else -> throw IOException("unsupported address")
       }
+      if (uri == spec.uri) spec else spec.withUri(uri)
     }
-    p.setMediaSource(DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).createMediaSource(item), startMs)
+    val factory = DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).setSubtitleParserFactory(sideSubs.parsers())
+    p.setMediaSource(factory.createMediaSource(item), startMs)
     p.prepare()
     p.playWhenReady = playWhenReady
   }
 
-  /** Subtitles added after the start: one rebuild for a burst of them, at the same spot. */
-  private fun rebuildSource() {
+  /** The same video again, at the same spot. Its buffer is lost: a stall, for want of another way. */
+  private fun reopen() {
     val p = player ?: return
     if (url == null) return
     prepare(p.currentPosition, p.playWhenReady)
@@ -708,7 +728,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private fun askSound(change: () -> Unit) {
     val before = sound.touches()
     change()
-    if (undecoded && !before && sound.touches() && url != null) rebuildSource()
+    if (undecoded && !before && sound.touches() && url != null) reopen()
   }
 
   // ---- commands -------------------------------------------------------------------
@@ -721,16 +741,13 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       url = args.getString("url")
       val h = args.optJSONObject("headers")
       headers = h?.keys()?.asSequence()?.associateWith { h.getString(it) } ?: emptyMap()
-      sideSubs.clear()
-      wantSub = null
-      forcedMime = null
+      newFile(p)
       loadedSent = false
       started = false
       ended = false
       lastDuration = -1.0
       // Each file has its own timing: a delay set for the last one means nothing here.
       subShift.us = 0L
-      main.removeCallbacks(rebuild)
       val start = args.optDouble("start", 0.0).let { if (it.isNaN()) 0.0 else it }
       showHost(true)
       watching = true
@@ -754,16 +771,26 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     }
   }
 
+  /** Nothing of the last file's stays. A subtitle picked in it least of all: the slot it was in is
+   * a track of the next file too, and an empty one can't be switched on. */
+  private fun newFile(p: ExoPlayer?) {
+    main.removeCallbacks(subsArrived)
+    sideSubs.clear()
+    wantSub = null
+    forcedMime = null
+    noSideSubs = false
+    p?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).build() }
+  }
+
   @Command
   fun stop(invoke: Invoke) {
     main.removeCallbacks(ticker)
-    main.removeCallbacks(rebuild)
     player?.let {
       it.stop()
       it.clearMediaItems()
     }
     url = null
-    sideSubs.clear()
+    newFile(player)
     subtitleView?.setCues(emptyList())
     resumeOnGain = false
     abandonFocus()
@@ -900,15 +927,12 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       val lang = args.optString("lang", "")
       // A local file (the usual case) or a web address.
       val uri = if (subUrl.startsWith("/")) Uri.fromFile(File(subUrl)) else Uri.parse(subUrl)
-      if (sideSubs.none { it.uri == uri }) {
-        sideSubs += MediaItem.SubtitleConfiguration.Builder(uri)
-          .setMimeType(subtitleMime(subUrl))
-          .setLanguage(lang.ifEmpty { null })
-          .setLabel(title.ifEmpty { null })
-          .build()
-        if (args.optBoolean("select")) wantSub = lang to title
-        main.removeCallbacks(rebuild)
-        main.postDelayed(rebuild, 400)
+      val file = SideSubtitles.File(uri, subtitleMime(subUrl), title.ifEmpty { null }, lang.ifEmpty { null })
+      if (sideSubs.add(file)) {
+        if (args.optBoolean("select")) wantSub = file
+        // A batch of them is told to the page once.
+        main.removeCallbacks(subsArrived)
+        main.postDelayed(subsArrived, 100)
       }
       invoke.resolve()
     } catch (e: Exception) {
@@ -962,12 +986,10 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     var sid: Any = "no"
     var audioLang: Any = JSONObject.NULL
     numbered(p.currentTracks, C.TRACK_TYPE_AUDIO).forEach { r ->
-      if (r.group.isTrackSelected(r.index)) {
-        r.group.getTrackFormat(r.index).language?.let { audioLang = it }
-      }
+      if (r.selected) r.lang?.let { audioLang = it }
     }
     numbered(p.currentTracks, C.TRACK_TYPE_TEXT).forEachIndexed { n, r ->
-      if (r.group.isTrackSelected(r.index)) sid = n + 1
+      if (r.selected) sid = n + 1
     }
     o.put("sid", sid)
     o.put("audioLang", audioLang)
@@ -1209,7 +1231,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     pipReceiver?.let { runCatching { activity.applicationContext.unregisterReceiver(it) } }
     pipReceiver = null
     main.removeCallbacks(ticker)
-    main.removeCallbacks(rebuild)
+    main.removeCallbacks(subsArrived)
     watching = false
     abandonFocus()
     player?.removeListener(listener)

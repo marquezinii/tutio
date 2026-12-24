@@ -31,6 +31,8 @@ function latest(re) {
   return found;
 }
 
+const ANDROID_RULES = "apps/android/src-tauri/gen/android/app/src/main/java/app/tutio/android/Rules.kt";
+
 const READ_HERE = [
   "packages/ui/src/lib/episodes.ts",
   "packages/ui/src/lib/playback.svelte.ts",
@@ -39,6 +41,8 @@ const READ_HERE = [
   "crates/tutio-core/src/store/household.rs",
   "crates/tutio-core/src/store/lists.rs",
   "crates/tutio-core/src/autopick/mod.rs",
+  "crates/tutio-core/src/subtitles.rs",
+  ANDROID_RULES,
   ...MIGRATIONS,
 ];
 
@@ -46,6 +50,13 @@ test("a video is finished at the same share in the interface and the core", () =
   const ui = one("packages/ui/src/lib/episodes.ts", /export const FINISHED = ([\d.]+);/);
   const core = one("crates/tutio-core/src/store/model.rs", /pub const FINISHED_AT: f64 = ([\d.]+);/);
   assert.equal(Number(ui), Number(core), "FINISHED (interface) differs from FINISHED_AT (core)");
+});
+
+test("Android has room for every subtitle a film can get", () => {
+  // The stream's own and the subtitle add-ons', each ranked and cut by the core.
+  const core = one("crates/tutio-core/src/subtitles.rs", /pub const MAX_ADDON_SUBTITLES: usize = (\d+);/);
+  const slots = one(ANDROID_RULES, /const val SLOTS = (\d+)/);
+  assert.equal(Number(slots), 2 * Number(core), "SideRules.SLOTS (Android) isn't twice MAX_ADDON_SUBTITLES (core)");
 });
 
 test("the server keeps as many profiles as the core allows", () => {

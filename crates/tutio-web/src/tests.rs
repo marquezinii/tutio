@@ -968,7 +968,7 @@ async fn a_browser_is_offered_only_sources_it_plays() {
 /// downloaded is left out.
 #[tokio::test]
 async fn subtitles_come_as_webvtt_with_one_switched_on() {
-    let (web, _, _server) = with_video_addon().await;
+    let (web, _, server) = with_video_addon().await;
     web.store
         .lock()
         .unwrap()
@@ -989,6 +989,28 @@ async fn subtitles_come_as_webvtt_with_one_switched_on() {
     assert_eq!(
         subs[0]["vtt"],
         "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOlá\n\n"
+    );
+    // One that came with the source, made for its file, goes first, under its language's name.
+    let own = format!("{}/subs/pt.srt?own", server.uri());
+    let subs = call(
+        &web,
+        "web_subtitles",
+        json!({"kind": "movie", "videoId": "tt1", "fileName": "Film.2020.1080p.mp4", "streamSubtitles": [{"url": own, "lang": "pob"}]}),
+    )
+    .await
+    .unwrap();
+    let list: Vec<_> = subs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (&s["title"], &s["select"]))
+        .collect();
+    assert_eq!(
+        list,
+        [
+            (&json!("pob"), &json!(true)),
+            (&json!("Videos"), &json!(false))
+        ]
     );
     // "Subtitles off" in the player is remembered: none goes on next time.
     call(&web, "subs_remember", json!({"lang": null}))
