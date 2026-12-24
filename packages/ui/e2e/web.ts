@@ -78,6 +78,7 @@ export const source = (file: string) => ({
   addonName: "Films",
   score: 1,
   resolution: 720,
+  servers: [] as string[],
 });
 
 /** Sets the stage in `context`: every page of it is the web version, with `films` to play. */

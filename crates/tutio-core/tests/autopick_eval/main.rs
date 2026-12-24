@@ -426,6 +426,17 @@ fn alternatives() {
         serial.add(s, &sim::play(s, Strategy::V2));
     }
     rows.push(("v2, one link at a time".into(), serial));
+    // Not a what-if: the title's page asks the addons as it opens.
+    for ahead in [3000, 6000] {
+        let mut t = Totals::default();
+        for s in &corpus {
+            t.add(s, &sim::play_after(s, Strategy::V2, ahead));
+        }
+        rows.push((
+            format!("v2, the title's page open for {} s", ahead / 1000),
+            t,
+        ));
+    }
     for width in [2, 3] {
         let mut t = Totals::default();
         for s in &corpus {

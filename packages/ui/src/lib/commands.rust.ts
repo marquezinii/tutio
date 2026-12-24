@@ -10,7 +10,7 @@ export type BlockedOut = "permission" | "autoblocker" | "restricted" | "confirm"
 export type BusyOut = "checking" | "downloading";
 export type CalendarEpisodeOut = { metaId: string; metaType: string; name: string; poster: string | null; videoId: string; season: number | null; episode: number | null; title: string | null; released: string; releasedAt: number; seen: boolean };
 export type CalendarOut = { episodes: CalendarEpisodeOut[]; followed: number; missing: number; newEpisodes: string[] };
-export type CandidateOut = { stream: StreamOut; addonUrl: string; addonName: string; score: number; resolution: number };
+export type CandidateOut = { stream: StreamOut; addonUrl: string; addonName: string; score: number; resolution: number; servers: string[] };
 export type CastMemberOut = { id: number; name: string; character: string | null; photo: string | null };
 export type CastOfOut = "title" | "season";
 export type CatalogPageOut = { items: MetaPreviewOut[]; sent: number };
@@ -149,7 +149,7 @@ export type RustCommands = {
   setting_get: { args: { key: string }; ret: string | null };
   setting_set: { args: { key: string; value: string }; ret: void };
   skip_segments: { args: { kind: string; videoId: string; chapters: ChapterIn[]; duration: number }; ret: SegmentOut[] };
-  source_report: { args: { addonUrl: string; ok: boolean; ms: number; torrent?: boolean | null; sourceKey?: string | null }; ret: void };
+  source_report: { args: { addonUrl: string; ok: boolean; ms: number; torrent?: boolean | null; sourceKey?: string | null; servers?: string[] | null }; ret: void };
   source_stats_clear: { args: void; ret: void };
   start_error: { args: void; ret: string | null };
   streams: { args: { kind: string; id: string; onResult: Channel<AddonResultOut<StreamOut[]>> }; ret: number };

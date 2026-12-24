@@ -7,7 +7,7 @@
   import { castOfTitle, peopleOn, personLink } from "#lib/cast.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
-  import { onBack } from "#lib/net.svelte.ts";
+  import { net, onBack } from "#lib/net.svelte.ts";
   import {
     FINISHED,
     episodeWindow,
@@ -140,6 +140,28 @@
   // The episode to watch is only announced: Watch says when it comes and starts no search
   // (R-LIB-5). A saved place means it is out, whatever its date says.
   const waiting = $derived(!resumable && !!nextEpisode && upcoming(nextEpisode));
+  /** Whoever stays this long on a title's page may watch it... */
+  const ASK_AHEAD_MS = 600;
+  /** ...and this long after marking an episode as seen: others may be marked right after it. */
+  const ASK_AFTER_MARKS_MS = 5000;
+  let askedAhead = "";
+  // The add-ons are asked as the page opens: Watch then starts at once, with even the slow ones
+  // heard (a play before they all answered joins in, R-PLAY-2). Not with the list on screen,
+  // which asks them itself, nor for an episode that isn't out.
+  $effect(() => {
+    const [kind, videoId] = [meta?.type, startId];
+    if (!kind || !videoId || showList || waiting || !net.online) return;
+    const title = `${kind}/${id}`;
+    const marking = askedAhead === title && !selected;
+    const timer = setTimeout(
+      () => {
+        askedAhead = title;
+        void api.prefetchSources(kind, videoId);
+      },
+      marking ? ASK_AFTER_MARKS_MS : ASK_AHEAD_MS,
+    );
+    return () => clearTimeout(timer);
+  });
   // The season was picked by hand: loading what was watched must not move it.
   let seasonPicked = false;
   function pickSeason(s: number) {

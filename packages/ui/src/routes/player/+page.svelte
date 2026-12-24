@@ -225,11 +225,14 @@
   let attempt = 0;
   let queue: Candidate[] = [];
   const tried: string[] = [];
-  // Batches asked of automatic mode. When every link of the first one failed, a second one
-  // (without the links tried) may still hold one that works: the backend hands over a dozen at
-  // a time, and add-ons that answered late are in the next.
-  let fetches = 0;
-  let lastBatch = 0;
+  // Torrents left out because their engine couldn't start: not tried, and not offered again.
+  const skipped: string[] = [];
+  /** How many sources automatic mode tries before it says that none works. */
+  const MAX_TRIES = 24;
+  /** How long a new search may take while there still are sources from the last one. */
+  const REASK_MS = 2000;
+  // Bumped by every search for the next source: one overtaken by a later one plays nothing.
+  let searches = 0;
   // The title's length from its page ("45 min"): tells a "downloading…" clip from the episode.
   let runtimeMins: number | undefined;
   // The next episode's links were gathered ahead (once, in automatic mode).
@@ -320,23 +323,40 @@
   // The last search ran and found no link at all: "another source" leads nowhere, the add-ons do.
   let noLinks = $state(false);
 
+  /**
+   * The next source to try. Automatic mode asks for the best ones left after every failure,
+   * instead of going down the first list: what failed (its add-on, its server) changes the
+   * order, and more add-ons have answered by then. The backend keeps what was gathered.
+   */
   async function next() {
     if (!request || exiting) return;
     disarm();
-    if (!queue.length && fallback && (fetches === 0 || (fetches === 1 && lastBatch > 0))) {
+    const search = ++searches;
+    if (fallback && tried.length >= MAX_TRIES) queue = [];
+    else if (fallback && (!queue.length || tried.length)) {
       status = "opening";
-      if (fetches === 0) message = t("player.finding");
-      fetches++;
+      // With nothing at hand this may take as long as the add-ons do: not under the last error.
+      if (!queue.length) message = t("player.finding");
       searchFailure = "";
-      queue = await api.autoSources(request.meta.type, request.videoId, tried, request.binge ?? null).catch((e) => {
+      const asked = api.autoSources(request.meta.type, request.videoId, [...tried, ...skipped], request.binge ?? null).catch((e) => {
         searchFailure = errorTextOr(e, "err.unexpected");
         return [];
       });
-      lastBatch = queue.length;
-      if (exiting) return;
+      const found = await (queue.length ? Promise.race([asked, new Promise<Candidate[]>((r) => setTimeout(() => r([]), REASK_MS))]) : asked);
+      if (exiting || search !== searches) return;
+      // No answer, or none in time (long into a film the add-ons are asked anew, and may be
+      // down by then): what was left of the last one is still worth trying.
+      if (found.length) queue = found;
     }
     let c = queue.shift();
-    while (c && engineDown && isTorrent(c)) c = queue.shift();
+    if (engineDown && c && isTorrent(c)) {
+      while (c && isTorrent(c)) {
+        skipped.push(streamKey(c.stream));
+        c = queue.shift();
+      }
+      // Only torrents in this answer: the web sources may come after them.
+      if (!c && fallback && !searchFailure) return next();
+    }
     if (!c) {
       status = "error";
       // Not one link to try: no add-on gives videos for this title (often none gives any).
@@ -442,7 +462,7 @@
     // Without a network no source is to blame (R-PLAY-14), and the next ones would fail the
     // same way: the offline screen waits, and starts again from here once there is one.
     const online = net.online;
-    if (current && online) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream));
+    if (current && online) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream), current.servers);
     // A live channel has no place to go on from: the next link's window is another one.
     if (!LIVE_TYPES.has(request.meta.type) && time > 1 && !clip && !keepsSavedPlace(resumeAt, playedFrom, time)) {
       resumeAt = time; // a link that died mid-film continues where it stopped
@@ -485,7 +505,7 @@
     if (creditDue === null || !current) return;
     const played = creditFrom === null ? null : time - creditFrom;
     if (!pastClip(clipLimit(), duration, played)) return;
-    api.sourceReport(current.addonUrl, true, creditDue, isTorrent(current), streamKey(current.stream));
+    api.sourceReport(current.addonUrl, true, creditDue, isTorrent(current), streamKey(current.stream), current.servers);
     creditDue = null;
   }
 
@@ -512,15 +532,15 @@
 
   /** The sources a title starts with: the one picked, or none yet (automatic mode looks for them). */
   const picked = (): Candidate[] =>
-    request?.stream ? [{ stream: request.stream, addonUrl: request.addonUrl ?? "", addonName: request.addonName ?? "", score: 0, resolution: 0 }] : [];
+    request?.stream ? [{ stream: request.stream, addonUrl: request.addonUrl ?? "", addonName: request.addonName ?? "", score: 0, resolution: 0, servers: [] }] : [];
 
   /** Everything failed for want of internet: the same title again, from where it stopped, by
    * itself once there is. */
   const offline = $derived(status === "error" && !net.online);
   let wasOffline = false;
   function startAgain() {
-    fetches = 0;
     tried.length = 0;
+    skipped.length = 0;
     queue = picked();
     next();
   }

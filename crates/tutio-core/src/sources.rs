@@ -3,28 +3,25 @@
 //! and the reports that teach the ranking what plays here. The ranking itself is
 //! [`crate::autopick`]; this is what the apps' shell and the browser's commands share.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::Addon;
 use crate::addon::AddonClient;
-use crate::autopick::{self, BrowserCaps, Candidate, Found, History, Origin, Prefs, Timing};
-use crate::rt::{self, BoxFuture, Instant};
+use crate::autopick::{self, BrowserCaps, Candidate, Found, Gathering, History, Prefs, Timing};
+use crate::rt::BoxFuture;
 use crate::store::Store;
 use crate::types::Stream;
 
-/// Gathered sources stay usable this long: the next episode's, gathered during the credits, or
-/// the rest of a title's when the first batch failed. Debrid links expire after hours.
+/// Gathered sources stay usable this long: a title's from when its page opened, the next
+/// episode's from the credits, or the rest when the first batch failed. Debrid links expire after
+/// hours.
 const FRESH_FOR: Duration = Duration::from_secs(10 * 60);
-/// Titles kept at once (this one and the next episode, with room to spare).
-const KEEP: usize = 6;
+/// Titles kept at once (this one, the next episode and the pages opened on the way).
+const KEEP: usize = 8;
 /// At most this many sources go to the player at once; it asks again (without the ones it
 /// tried) when they all failed.
 pub const BATCH: usize = 12;
-
-/// One title's sources: its key, when they were gathered, and what every add-on answered.
-type Entry = (String, Instant, Arc<Vec<Found>>);
 
 /// One title's sources, as a device asks for them.
 #[derive(Clone, Copy)]
@@ -51,77 +48,34 @@ impl Ask<'_> {
         format!("{}|{}|{}", self.kind, self.id, order.join(","))
     }
 
-    /// Whether this device would try the source at all: the settings leave it in, and in a
-    /// browser the `<video>` plays it.
-    fn usable(&self, s: &Stream) -> bool {
-        autopick::score(s, &Origin::default(), self.prefs).is_some()
-            && self
-                .browser
-                .is_none_or(|caps| autopick::browser_playable(s, caps).is_ok())
+    /// Whether a browser's `<video>` plays the source (the apps play them all).
+    fn plays(&self, s: &Stream) -> bool {
+        self.browser
+            .is_none_or(|caps| autopick::browser_playable(s, caps).is_ok())
     }
 }
 
-/// Sources gathered lately, so a prefetch or a second batch doesn't ask every add-on again.
-#[derive(Default)]
+/// Sources gathered lately, or being gathered: a play joins the gathering its title's page
+/// started, and a second batch doesn't ask every add-on again.
 pub struct SourceCache {
-    entries: Mutex<Vec<Entry>>,
-    /// One gathering per title at a time: a play that comes while the prefetch of the same
-    /// episode is still asking waits for it instead of asking twice.
-    busy: Mutex<HashMap<String, Arc<async_lock::Mutex<()>>>>,
+    /// By [`Ask::key`], the oldest first.
+    entries: Mutex<Vec<(String, Arc<Gathering>)>>,
+    /// How long an add-on that failed is left alone before a later play asks it again.
+    ask_again_after: Duration,
+}
+
+impl Default for SourceCache {
+    fn default() -> Self {
+        Self::asking_again_after(Duration::from_secs(30))
+    }
 }
 
 impl SourceCache {
-    /// The title's sources, when gathered lately. Nothing at all is worth no memory: the next
-    /// try asks again.
-    pub fn get(&self, key: &str) -> Option<Arc<Vec<Found>>> {
-        let mut entries = self.entries.lock().unwrap();
-        entries.retain(|(_, at, _)| at.elapsed() < FRESH_FOR);
-        entries
-            .iter()
-            .find(|(k, _, found)| k == key && found.iter().any(|f| !f.streams.is_empty()))
-            .map(|(_, _, found)| found.clone())
-    }
-
-    /// Keep what was gathered for `key`; the moment returned names this gathering (see
-    /// [`Self::merge`]).
-    pub fn put(&self, key: String, found: Arc<Vec<Found>>) -> Instant {
-        let mut entries = self.entries.lock().unwrap();
-        entries.retain(|(k, _, _)| *k != key);
-        let at = Instant::now();
-        entries.push((key, at, found));
-        if entries.len() > KEEP {
-            entries.remove(0);
+    pub fn asking_again_after(ask_again_after: Duration) -> Self {
+        Self {
+            entries: Mutex::default(),
+            ask_again_after,
         }
-        at
-    }
-
-    /// Add the sources of add-ons that answered after the wait to the gathering made at `at`,
-    /// if it is still kept (not cleared, nor replaced by a newer one). It stays as fresh as it
-    /// was: debrid links expire from when they were asked for.
-    pub fn merge(&self, key: &str, at: Instant, late: Vec<Found>) {
-        let late: Vec<Found> = late.into_iter().filter(|f| !f.streams.is_empty()).collect();
-        if late.is_empty() {
-            return;
-        }
-        let mut entries = self.entries.lock().unwrap();
-        let Some((_, _, found)) = entries.iter_mut().find(|(k, t, _)| k == key && *t == at) else {
-            return;
-        };
-        let mut all: Vec<Found> = found.as_ref().clone();
-        let new: Vec<Found> = late
-            .into_iter()
-            .filter(|f| !all.iter().any(|g| g.position == f.position))
-            .collect();
-        all.extend(new);
-        all.sort_by_key(|f| f.position);
-        *found = Arc::new(all);
-    }
-
-    fn lock_for(&self, key: &str) -> Arc<async_lock::Mutex<()>> {
-        let mut busy = self.busy.lock().unwrap();
-        // Locks nobody holds or waits for are dropped as new ones come.
-        busy.retain(|_, l| Arc::strong_count(l) > 1);
-        busy.entry(key.to_owned()).or_default().clone()
     }
 
     /// Forget what was gathered (the add-on list changed, or Settings cleared the history).
@@ -129,76 +83,52 @@ impl SourceCache {
         self.entries.lock().unwrap().clear();
     }
 
-    /// Every enabled add-on's sources for the title: from here when gathered lately, else asked
-    /// now (waiting as [`Ask::timing`] says). The add-ons still asking when the wait ends add
-    /// their sources here as they come, for the next batch or the next try, through the future
-    /// returned with them: the caller runs it in the background.
-    pub async fn found_for(
-        self: &Arc<Self>,
-        ask: Ask<'_>,
-    ) -> (Arc<Vec<Found>>, Option<BoxFuture<()>>) {
+    /// The title's gathering: the one under way or done lately, else a new one, whose requests
+    /// `spawn` runs in the background. One that found nothing at all is worth no memory: the
+    /// next try asks again. The add-ons that failed in one kept are asked again, beside whatever
+    /// the others had.
+    pub fn gathering(&self, ask: &Ask<'_>, spawn: impl FnOnce(BoxFuture<()>)) -> Arc<Gathering> {
         let key = ask.key();
-        let lock = self.lock_for(&key);
-        let _gathering = lock.lock().await;
-        if let Some(found) = self.get(&key) {
-            return (found, None);
+        let mut entries = self.entries.lock().unwrap();
+        entries.retain(|(_, g)| g.age() < FRESH_FOR && !g.came_to_nothing());
+        let kept = entries.iter().find(|(k, _)| *k == key);
+        if let Some(g) = kept.map(|(_, g)| g.clone()) {
+            drop(entries);
+            if let Some(work) = g.ask_failed(ask.client, ask.kind, ask.id, self.ask_again_after) {
+                spawn(work);
+            }
+            return g;
         }
-        let gathered = autopick::gather(
-            ask.client,
-            ask.addons,
-            ask.kind,
-            ask.id,
-            ask.timing,
-            |s| ask.usable(s),
-            |s| autopick::good_enough(s, ask.prefs),
-        )
-        .await;
-        let found = Arc::new(gathered.found);
-        let at = self.put(key.clone(), found.clone());
-        let later = gathered.late.map(|late| {
-            let cache = self.clone();
-            // Apart from the gathering's own lock: a play that the gathered sources already
-            // serve must not wait for these.
-            let pending = self.lock_for(&late_key(&key)).try_lock_arc();
-            rt::boxed(async move {
-                cache.merge(&key, at, late.await);
-                drop(pending);
-            })
-        });
-        (found, later)
+        let (gathering, work) = Gathering::start(ask.client, ask.addons, ask.kind, ask.id);
+        entries.push((key, gathering.clone()));
+        if entries.len() > KEEP {
+            entries.remove(0);
+        }
+        drop(entries);
+        spawn(work);
+        gathering
     }
 
-    /// Automatic mode's next [`batch`] for the title, without the sources in `exclude`.
-    /// `spawn` runs the late add-ons' answers in the background (see [`Self::found_for`]); a
-    /// batch with nothing left waits for them rather than give up while one is still asking.
+    /// Automatic mode's next [`batch`] for the title, without the sources in `exclude`: it
+    /// waits for slower add-ons as [`Ask::timing`] says, and for every one while there is
+    /// nothing left to try.
     pub async fn auto_batch(
-        self: &Arc<Self>,
+        &self,
         ask: Ask<'_>,
         exclude: &[String],
-        history: impl FnOnce() -> History,
+        history: &History,
         spawn: impl FnOnce(BoxFuture<()>),
     ) -> Vec<Candidate> {
-        let (found, later) = self.found_for(ask).await;
-        if let Some(later) = later {
-            spawn(later);
-        }
-        let history = history();
-        let next = batch(&found, &history, ask.prefs, exclude, ask.browser);
-        if !next.is_empty() {
-            return next;
-        }
-        let key = ask.key();
-        // Held while late answers are on their way (free at once when none are).
-        self.lock_for(&late_key(&key)).lock().await;
-        self.get(&key).map_or(next, |found| {
-            batch(&found, &history, ask.prefs, exclude, ask.browser)
-        })
+        let gathering = self.gathering(&ask, spawn);
+        let found = gathering
+            .wait(ask.timing, |f| {
+                autopick::worth(f, history, ask.prefs, |s| {
+                    !tried(s, exclude) && ask.plays(s)
+                })
+            })
+            .await;
+        batch(&found, history, ask.prefs, exclude, ask.browser)
     }
-}
-
-/// The lock of `key`'s late answers, among the cache's locks.
-fn late_key(key: &str) -> String {
-    format!("late|{key}")
 }
 
 /// Whether the player already tried this source, named as the player names it (`streamKey`,
@@ -219,12 +149,22 @@ pub fn batch(
     exclude: &[String],
     browser: Option<&BrowserCaps>,
 ) -> Vec<Candidate> {
-    autopick::rank(found, history, prefs)
-        .into_iter()
-        .filter(|c| !tried(&c.stream, exclude))
-        .filter(|c| browser.is_none_or(|caps| autopick::browser_playable(&c.stream, caps).is_ok()))
-        .take(BATCH)
-        .collect()
+    let left = |s: &Stream| {
+        !tried(s, exclude) && browser.is_none_or(|caps| autopick::browser_playable(s, caps).is_ok())
+    };
+    let mut next = autopick::rank(found, history, prefs);
+    next.retain(|c| left(&c.stream));
+    if next.is_empty() && !exclude.is_empty() {
+        // What was tried may have ruled out the rest (it named the episode, they named another):
+        // now that it failed, they are the last resort.
+        let mut rest = found.to_vec();
+        for f in &mut rest {
+            f.streams.retain(|s| left(s));
+        }
+        next = autopick::rank(&rest, history, prefs);
+    }
+    next.truncate(BATCH);
+    next
 }
 
 /// What played here before, for the ranking; nothing when it can't be read (logged).
@@ -235,91 +175,51 @@ pub fn history(store: &Store) -> History {
     })
 }
 
+/// How one attempt went.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Report<'a> {
+    pub addon_url: &'a str,
+    pub ok: bool,
+    /// Time to picture, when it played.
+    pub ms: u64,
+    /// Which kind of source it was, so an add-on's torrents and direct sources are judged
+    /// apart.
+    pub torrent: Option<bool>,
+    /// The source's key (`streamKey`), so one that failed is tried after the others next time.
+    pub source_key: Option<&'a str>,
+    /// [`Candidate::servers`], so a server behind the add-on is judged apart from the others.
+    pub servers: &'a [String],
+}
+
 /// The player reports how each attempt went; this is what makes automatic mode learn.
-/// `torrent`: which kind of source it was, so an add-on's torrents and direct sources are
-/// judged apart. `source_key`: the source's key (`streamKey`), so one that failed is tried after
-/// the others next time.
-pub fn report(
-    store: &Store,
-    addon_url: &str,
-    ok: bool,
-    ms: u64,
-    torrent: Option<bool>,
-    source_key: Option<&str>,
-) -> crate::error::Result<()> {
-    if let Some(key) = source_key.filter(|k| !k.is_empty()) {
-        store.record_source_attempt(key, ok)?;
+pub fn report(store: &Store, r: Report<'_>) -> crate::error::Result<()> {
+    if let Some(key) = r.source_key.filter(|k| !k.is_empty()) {
+        store.record_source_attempt(key, r.ok)?;
     }
-    if addon_url.is_empty() {
+    if r.addon_url.is_empty() {
         return Ok(());
     }
-    let key = match torrent {
-        Some(torrent) => autopick::addon_key(addon_url, torrent),
-        None => addon_url.to_owned(),
+    let Some(torrent) = r.torrent else {
+        return store.record_addon_attempt(r.addon_url, r.ok, r.ms);
     };
-    store.record_addon_attempt(&key, ok, ms)
+    // A server already known to be failing says nothing new about the add-on.
+    let known = !r.ok
+        && history(store)
+            .server(r.addon_url, torrent, r.servers)
+            .is_some_and(|s| s.fail >= 0.5 && s.fail > s.ok);
+    for name in r.servers {
+        let key = autopick::server_key(r.addon_url, torrent, name);
+        store.record_addon_attempt(&key, r.ok, r.ms)?;
+    }
+    if known {
+        return Ok(());
+    }
+    store.record_addon_attempt(&autopick::addon_key(r.addon_url, torrent), r.ok, r.ms)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_cache_keeps_recent_titles_only() {
-        let cache = SourceCache::default();
-        for i in 0..=KEEP {
-            cache.put(format!("k{i}"), Arc::new(vec![links(0, 1)]));
-        }
-        assert!(cache.get("k0").is_none(), "the oldest went");
-        assert!(cache.get(&format!("k{KEEP}")).is_some());
-        cache.clear();
-        assert!(cache.get(&format!("k{KEEP}")).is_none());
-        // Locks nobody holds are dropped; held ones stay.
-        drop(cache.lock_for("a"));
-        let _held = cache.lock_for("b");
-        drop(cache.lock_for("c"));
-        let busy = cache.busy.lock().unwrap();
-        assert!(!busy.contains_key("a") && busy.contains_key("b"));
-    }
-
-    fn links(position: usize, n: usize) -> Found {
-        let stream: Stream =
-            serde_json::from_value(serde_json::json!({ "url": format!("https://x/{position}") }))
-                .unwrap();
-        Found {
-            addon_url: format!("addon{position}"),
-            addon_name: String::new(),
-            position,
-            streams: vec![stream; n],
-        }
-    }
-
-    #[test]
-    fn late_answers_join_their_own_gathering_only() {
-        let cache = SourceCache::default();
-        // The window heard nothing: no memory of it, the next try asks again...
-        let at = cache.put("t".into(), Arc::new(vec![]));
-        assert!(cache.get("t").is_none());
-        // ...unless the slow add-ons bring sources before that.
-        cache.merge("t", at, vec![links(2, 1), links(1, 0)]);
-        let found = cache.get("t").unwrap();
-        assert_eq!(found.iter().map(|f| f.position).collect::<Vec<_>>(), [2]);
-        // In the person's add-on order, and never twice the same add-on.
-        cache.merge("t", at, vec![links(0, 1), links(2, 3)]);
-        let found = cache.get("t").unwrap();
-        let positions: Vec<_> = found
-            .iter()
-            .map(|f| (f.position, f.streams.len()))
-            .collect();
-        assert_eq!(positions, [(0, 1), (2, 1)]);
-        // A newer gathering of the title, or a cleared cache, takes no late answers of the old.
-        let newer = cache.put("t".into(), Arc::new(vec![links(0, 1)]));
-        cache.merge("t", at, vec![links(5, 1)]);
-        assert_eq!(cache.get("t").unwrap().len(), 1);
-        cache.clear();
-        cache.merge("t", newer, vec![links(5, 1)]);
-        assert!(cache.get("t").is_none());
-    }
 
     #[test]
     fn a_tried_source_is_known_by_the_key_the_player_uses() {
@@ -385,16 +285,20 @@ mod tests {
     #[test]
     fn reports_teach_both_the_source_and_its_add_on() {
         let store = Store::open_in_memory().unwrap();
-        report(
-            &store,
-            "https://a/manifest.json",
-            false,
-            0,
-            Some(true),
-            Some("abc:1"),
-        )
-        .unwrap();
-        report(&store, "", true, 10, None, Some("")).unwrap();
+        let failed = Report {
+            addon_url: "https://a/manifest.json",
+            torrent: Some(true),
+            source_key: Some("abc:1"),
+            ..Default::default()
+        };
+        report(&store, failed).unwrap();
+        let unnamed = Report {
+            ok: true,
+            ms: 10,
+            source_key: Some(""),
+            ..Default::default()
+        };
+        report(&store, unnamed).unwrap();
         let history = history(&store);
         assert!(history.sources.contains_key("abc:1"));
         assert!(
@@ -403,5 +307,36 @@ mod tests {
                 .contains_key(&autopick::addon_key("https://a/manifest.json", true))
         );
         assert_eq!(history.addons.len(), 1, "no record for an empty add-on");
+    }
+
+    /// The same broken server, night after night, costs its add-on one failure.
+    #[test]
+    fn a_broken_server_counts_once_against_its_add_on() {
+        let store = Store::open_in_memory().unwrap();
+        let servers = ["myembed".to_owned()];
+        let attempt = |ok: bool, servers: &[String]| {
+            let r = Report {
+                addon_url: "a",
+                ok,
+                ms: 900,
+                torrent: Some(false),
+                servers,
+                ..Default::default()
+            };
+            report(&store, r).unwrap();
+            history(&store)
+        };
+        attempt(false, &servers);
+        attempt(false, &servers);
+        let h = attempt(false, &servers);
+        assert!((h.addon("a", false).unwrap().fail - 1.0).abs() < 1e-6);
+        assert!(h.server("a", false, &servers).unwrap().fail > 2.5);
+        // Another server's failure is news; so is the broken one playing again.
+        let h = attempt(false, &["argon".to_owned()]);
+        assert!(h.addon("a", false).unwrap().fail > 1.8);
+        let h = attempt(true, &servers);
+        assert!((h.addon("a", false).unwrap().ok - 1.0).abs() < 1e-6);
+        // Clearing forgets them; time does too.
+        assert!(h.server("a", true, &servers).is_none());
     }
 }

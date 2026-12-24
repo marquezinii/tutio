@@ -3,7 +3,7 @@ import type { Candidate, Stream } from "../types";
 import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "./attempt";
 
 const stream = (over: Partial<Stream> = {}): Stream => ({ sources: [], subtitles: [], behaviorHints: { notWebReady: false }, ...over });
-const candidate = (over: Partial<Candidate> = {}): Candidate => ({ stream: stream(), addonUrl: "https://a/manifest.json", addonName: "Add-on", score: 0, resolution: 0, ...over });
+const candidate = (over: Partial<Candidate> = {}): Candidate => ({ stream: stream(), addonUrl: "https://a/manifest.json", addonName: "Add-on", score: 0, resolution: 0, servers: [], ...over });
 
 describe("candidateLabel", () => {
   it("the_addon_and_the_resolution_automatic_mode_read", () => {

@@ -9,6 +9,8 @@ pub struct Traits {
     /// Vertical resolution: 2160, 1440, 1080, 720, or 480 for any standard definition; 0 when
     /// the label doesn't say.
     pub resolution: u32,
+    /// The resolution is only a word ("Full HD"), not a pixel count: sites write it on 720p too.
+    pub vague: bool,
     pub seeders: Option<u32>,
     pub size_gb: Option<f64>,
     /// A cinema recording (CAM, TS, screener).
@@ -57,6 +59,9 @@ pub enum Release {
 /// (a range for `S01E01-E03`), and `(first season, last season)` for season-only tags.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct EpisodeTags {
+    /// They come only from the form add-ons use to repeat what was asked (`T04·E21`): a word
+    /// on the source, not on the other labels.
+    pub asked: bool,
     pub episodes: Vec<(u32, u32, u32)>,
     pub seasons: Vec<(u32, u32)>,
 }
@@ -227,26 +232,7 @@ pub(super) fn playable(s: &Stream) -> bool {
 /// Reads a stream's labels (name, title, description, file name) into [`Traits`].
 pub fn traits(s: &Stream) -> Traits {
     let text = label(s);
-    // A pixel count says what the file is; "4K" can be the source ("4K Remastered 1080p").
-    let resolution = if has_word(&text, "2160p") {
-        2160
-    } else if has_word(&text, "1440p") {
-        1440
-    } else if has_word(&text, "1080p") {
-        1080
-    } else if has_word(&text, "720p") {
-        720
-    } else if ["480p", "576p", "360p"].iter().any(|w| has_word(&text, w)) {
-        480
-    } else if ["4k", "uhd"].iter().any(|w| has_word(&text, w)) {
-        2160
-    } else if has_word(&text, "fhd") {
-        1080
-    } else if has_word(&text, "sd") {
-        480
-    } else {
-        0
-    };
+    let (resolution, vague) = resolution(&text);
     // `.ts` at the end of a file name is a container (MPEG-TS), not a telesync.
     let tags = text
         .split(|c: char| c.is_whitespace())
@@ -269,6 +255,7 @@ pub fn traits(s: &Stream) -> Traits {
         .iter()
         .any(|w| has_word(&tags, w));
     let seeders = number_after(&text, "👤")
+        .or_else(|| number_after(&text, "👥"))
         .or_else(|| number_after(&text, "seeders"))
         .or_else(|| number_after(&text, "seeds"))
         .map(|n| n as u32);
@@ -278,12 +265,18 @@ pub fn traits(s: &Stream) -> Traits {
         .video_size
         .filter(|&bytes| bytes > 0)
         .map(|b| b as f64 / 1e9)
-        .or_else(|| size_after(&text, "💾"));
+        .or_else(|| size_after(&text, "💾"))
+        .or_else(|| {
+            text.split_once("📦")
+                .and_then(|(_, after)| loose_size(after))
+        })
+        .or_else(|| loose_size(&text));
     let torrent = is_torrent(s);
     let any = |words: &[&str]| words.iter().any(|w| has_word(&text, w));
     let hdr = any(&["hdr", "hdr10", "hdr10plus"]);
     Traits {
         resolution,
+        vague,
         seeders,
         size_gb,
         low_quality,
@@ -297,6 +290,129 @@ pub fn traits(s: &Stream) -> Traits {
         hevc_10bit: any(&["x265", "h265", "h.265", "hevc"])
             && any(&["10bit", "10-bit", "10 bit", "hi10", "hi10p"]),
     }
+}
+
+/// The picture's height class a label names. A frame ("1280×534") is measured on the file, so it
+/// beats a badge; a pixel count says what the file is, while "4K" can be the source ("4K
+/// Remastered 1080p"). True when it is only a word ([`Traits::vague`]).
+fn resolution(text: &str) -> (u32, bool) {
+    if let Some((width, height)) = frame(text) {
+        // Wide films are cut in height, square pictures in width: the larger class is theirs.
+        let class = match (width, height) {
+            (3000.., _) | (_, 2000..) => 2160,
+            (2300.., _) | (_, 1300..) => 1440,
+            (1700.., _) | (_, 1000..) => 1080,
+            (1100.., _) | (_, 700..) => 720,
+            _ => 480,
+        };
+        return (class, false);
+    }
+    let any = |words: &[&str]| words.iter().any(|w| has_word(text, w));
+    for usual in [2160, 1440, 1080, 720] {
+        if has_word(text, &format!("{usual}p")) {
+            return (usual, false);
+        }
+    }
+    if any(&["480p", "540p", "576p", "360p"]) {
+        (480, false)
+    } else if let Some(lines) = odd_lines(text) {
+        (lines, false)
+    } else if any(&["4k", "uhd", "ultra hd", "ultrahd"]) {
+        (2160, false)
+    } else if any(&["fhd", "full hd", "fullhd"]) {
+        (1080, true)
+    } else if has_word(text, "sd") {
+        (480, true)
+    } else if has_word(text, "hd") {
+        (720, true)
+    } else {
+        (0, true)
+    }
+}
+
+/// The sides of a frame written `1920x804` or `1280×534`.
+fn frame(text: &str) -> Option<(u32, u32)> {
+    text.match_indices(['x', '×']).find_map(|(i, x)| {
+        let digits = |s: &str| (3..=4).contains(&s.len()).then(|| s.parse::<u32>().ok())?;
+        let before = &text[..i];
+        let start = before.rfind(|c: char| !c.is_ascii_digit()).map_or(0, |at| {
+            at + before[at..].chars().next().map_or(1, char::len_utf8)
+        });
+        let after = &text[i + x.len()..];
+        let end = after
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(after.len());
+        let whole = !before[..start].ends_with(char::is_alphanumeric)
+            && !after[end..].starts_with(char::is_alphanumeric);
+        let (width, height) = (digits(&before[start..])?, digits(&after[..end])?);
+        (whole && width > height && height >= 200).then_some((width, height))
+    })
+}
+
+/// The class of a height written as the file has it (`404p`, `534p`, `796p`): wide films are
+/// cut short of their class's usual count.
+fn odd_lines(text: &str) -> Option<u32> {
+    text.split(|c: char| !c.is_alphanumeric()).find_map(|word| {
+        let digits = word.strip_suffix('p')?;
+        let lines: u32 = (3..=4)
+            .contains(&digits.len())
+            .then(|| digits.parse().ok())??;
+        match lines {
+            200..=519 => Some(480),
+            520..=779 => Some(720),
+            780..=1200 => Some(1080),
+            1201..=1599 => Some(1440),
+            1600..=2200 => Some(2160),
+            _ => None,
+        }
+    })
+}
+
+/// A size with no mark of its own ("1080P / 1.8 GB", "~838 MB"), in GB: the first number right
+/// before a unit. In a file's name it is stuck to what comes before ("x264.1.4GB").
+fn loose_size(text: &str) -> Option<f64> {
+    ["gb", "gib", "mb", "mib", "tb"]
+        .iter()
+        .flat_map(|unit| text.match_indices(unit).map(move |(i, _)| (i, *unit)))
+        .filter(|&(i, unit)| {
+            // "10 mbps" and "8 mb/s" are speeds.
+            let after = &text[i + unit.len()..];
+            !after.starts_with(char::is_alphanumeric) && !after.starts_with("/s")
+        })
+        .filter_map(|(i, unit)| {
+            let number = last_number(text[..i].trim_end_matches(' '))?;
+            let gb = match unit {
+                "tb" => number * 1024.0,
+                "mb" | "mib" => number / 1024.0,
+                _ => number,
+            };
+            // More than any pack: misread.
+            (gb < 2048.0).then_some((i, gb))
+        })
+        .min_by_key(|&(i, _)| i)
+        .map(|(_, gb)| gb)
+}
+
+/// The number `text` ends with, with its decimals. What stands before a point may belong to
+/// something else: a year, a codec ("h.264"), another number ("5.1.2.4").
+fn last_number(text: &str) -> Option<f64> {
+    let digits = |s: &str| s.len() - s.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let decimals = &text[text.len() - digits(text)..];
+    if decimals.is_empty() {
+        return None;
+    }
+    let before = &text[..text.len() - decimals.len()];
+    let alone = || decimals.parse().ok();
+    let Some(whole) = before.strip_suffix(['.', ',']) else {
+        return alone();
+    };
+    let int = &whole[whole.len() - digits(whole)..];
+    let ahead = whole[..whole.len() - int.len()].chars().next_back();
+    let codec = ["264", "265"].contains(&int);
+    if !(1..=3).contains(&int.len()) || codec || ahead.is_some_and(char::is_alphanumeric) {
+        return alone();
+    }
+    format!("{int}.{decimals}").parse().ok()
 }
 
 /// What a debrid addon says about its copy, in the link's name (the film's title is never
@@ -359,6 +475,11 @@ fn release(tags: &str) -> Release {
     }
 }
 
+/// What joins the first and the last of a run, in the app's languages.
+const JOINTS: &[&str] = &[
+    "-", "–", "~", "&", "to", "a", "à", "ao", "até", "e", "y", "al", "bis", "et", "und",
+];
+
 /// Episode and season tags: `s01e03`, `s01e01-e03`, `s01e01e02`, `1x03`, `s01`, `s01-s03`,
 /// `season 2` (and the same word in the app's other languages).
 fn episode_tags(text: &str) -> EpisodeTags {
@@ -378,15 +499,59 @@ fn episode_tags(text: &str) -> EpisodeTags {
     };
     let ends = |i: usize| c.get(i).is_none_or(|ch| !ch.is_alphanumeric());
     let at = |i: usize, ch: char| c.get(i) == Some(&ch);
+    // The `e` of "s04 e21" and "t04·e21", past what stands between the two.
+    let episode_mark = |j: usize| {
+        let gap = c[j.min(c.len())..]
+            .iter()
+            .take_while(|ch| matches!(ch, ' ' | '.' | '·' | '_' | '-' | ':'))
+            .count();
+        (gap <= 3 && at(j + gap, 'e') && number(j + gap + 1, 3).is_some()).then_some(j + gap)
+    };
+    // Where a run of episodes goes on after a joint with room around it ("e01 - e10", "e01 to
+    // e10", "e01 ao e10"): at the `e`, or the `s` of its season.
+    let run_on = |k: usize| {
+        let blank = |i: usize| i + c[i..].iter().take_while(|ch| **ch == ' ').count();
+        let joint = blank(k);
+        let after = if matches!(c.get(joint), Some('-' | '~' | '–')) {
+            joint + 1
+        } else {
+            let word: String = c[joint..]
+                .iter()
+                .take_while(|ch| ch.is_alphabetic())
+                .collect();
+            if joint == k || !JOINTS.contains(&word.as_str()) {
+                return None;
+            }
+            joint + word.chars().count()
+        };
+        let next = blank(after);
+        let episode = |i: usize| at(i, 'e') && number(i + 1, 3).is_some();
+        let named = at(next, 's') && number(next + 1, 2).is_some_and(|(_, m)| episode(m));
+        (next > joint && (episode(next) || named)).then_some(next)
+    };
+    // `t04·e21`, Portuguese for the same: add-ons write there the episode asked for, so it
+    // only speaks when the file's own name says nothing.
+    let mut asked = Vec::new();
     let mut i = 0;
     while i < c.len() {
         if i > 0 && c[i - 1].is_alphanumeric() {
             i += 1;
             continue;
         }
+        if c[i] == 't'
+            && let Some((season, j)) = number(i + 1, 2)
+            && let Some(j) = episode_mark(j)
+            && let Some((episode, k)) = number(j + 1, 3)
+            && ends(k)
+        {
+            asked.push((season, episode, episode));
+            i = k;
+            continue;
+        }
         if c[i] == 's'
             && let Some((season, j)) = number(i + 1, 2)
         {
+            let j = episode_mark(j).unwrap_or(j);
             if at(j, 'e')
                 && let Some((first, mut k)) = number(j + 1, 3)
             {
@@ -394,7 +559,7 @@ fn episode_tags(text: &str) -> EpisodeTags {
                 // s01e01-e02-e03, s01e01-s01e03.
                 let mut last = first;
                 loop {
-                    let mut r = k;
+                    let mut r = run_on(k).unwrap_or(k);
                     if at(r, '-') {
                         r += 1;
                     }
@@ -501,6 +666,47 @@ fn episode_tags(text: &str) -> EpisodeTags {
             tags.seasons.push((first, last));
         }
     }
+    // "4ª Temporada", "4th Season", and runs: "1ª a 5ª Temporada", "1ª, 2ª e 3ª Temporada".
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let ordinal = |word: &str| -> Option<u32> {
+        let word = word.trim_end_matches(',');
+        ["ª", "º", "a", "st", "nd", "rd", "th"]
+            .iter()
+            .find_map(|end| word.strip_suffix(end))
+            .filter(|n| (1..=2).contains(&n.len()))?
+            .parse()
+            .ok()
+    };
+    for (i, word) in words.iter().enumerate().skip(1) {
+        if !["temporada", "season"].contains(&word.trim_end_matches(['.', ',', ')', ']'])) {
+            continue;
+        }
+        let Some(last) = ordinal(words[i - 1]) else {
+            continue;
+        };
+        let (mut first, mut at) = (last, i - 1);
+        while at > 0 {
+            // "1ª, 2ª": the comma is the joint.
+            let joined = words[at - 1].ends_with(',') || JOINTS.contains(&words[at - 1]);
+            let before = if words[at - 1].ends_with(',') {
+                Some(at - 1)
+            } else {
+                at.checked_sub(2)
+            };
+            match before
+                .filter(|_| joined)
+                .and_then(|b| Some((b, ordinal(words[b])?)))
+            {
+                Some((b, n)) if n <= first => (first, at) = (n, b),
+                _ => break,
+            }
+        }
+        tags.seasons.push((first, last));
+    }
+    if tags.episodes.is_empty() && tags.seasons.is_empty() {
+        tags.asked = !asked.is_empty();
+        tags.episodes = asked;
+    }
     tags
 }
 
@@ -541,6 +747,118 @@ mod tests {
         // A .ts file is a container, not a telesync; a TS release still is.
         assert!(!traits(&http("Site\nEpisode.01.ts", "https://x/3")).low_quality);
         assert!(traits(&http("Movie.2024.TS.x264", "https://x/4")).low_quality);
+    }
+
+    /// Labels as Brazilian web add-ons write them (seen in real answers, December 2026).
+    #[test]
+    fn reads_labels_of_web_add_ons() {
+        let read = |label: &str| traits(&http(label, "https://x/1"));
+        // The frame says what the file is, whatever the badge says.
+        let t =
+            read("Site 1080p\n🎞️ 1280×534 · H.264 · 1.7 Mbps\n📦 ~1.75 GB · HTTP MP4 · ⏱️ 2h28m");
+        assert_eq!((t.resolution, t.size_gb), (720, Some(1.75)));
+        let t = read("Site\n720p\n🎞️ 1920x804 · 4.2 Mbps\n📦 ~838 MB · HTTP MP4");
+        assert_eq!(t.resolution, 1080);
+        assert!((t.size_gb.unwrap() - 838.0 / 1024.0).abs() < 1e-9);
+        for (label, resolution) in [
+            ("Fonte Full HD", 1080),
+            ("Filme FullHD Dublado", 1080),
+            ("DUBLADO 5.1 MKV BLURAY ULTRA HD", 2160),
+            ("DUBLADO 1080P FULL HD", 1080),
+            ("Embed 404p", 480),
+            ("Embed 796p", 1080),
+            ("Embed 534p", 720),
+            // A standard small format, not a 720p cut short.
+            ("Show.E05.540p-NEXT", 480),
+            // Square pictures (old series, anime): their class is their height's.
+            ("Site 1080p\n1440×1080 · H.264", 1080),
+            ("Show (BD 1440x1080 HEVC)", 1080),
+            ("Show 960x720", 720),
+            ("Film 2880x2160", 2160),
+            ("Show 720x576", 480),
+            ("Site HD", 720),
+            ("Site Auto", 0),
+            ("Movie x264 HDTV", 0),
+        ] {
+            assert_eq!(read(label).resolution, resolution, "{label}");
+        }
+        // Peers and sizes without the usual marks.
+        let t = traits(&torrent("Site 1080p\n📦 11.59 GB · MKV · 👥 15", "a"));
+        assert_eq!((t.seeders, t.size_gb), (Some(15), Some(11.59)));
+        let t = traits(&torrent("BluRay 1080p | MKV | 11.6 GB | Dual Áudio", "b"));
+        assert_eq!(t.size_gb, Some(11.6));
+        let t = traits(&torrent("DUBLADO MP4 1080P / 800 MB", "c"));
+        assert_eq!(t.size_gb, Some(800.0 / 1024.0));
+        // Sizes stuck to the rest of a file's name.
+        for (label, gb) in [
+            ("Movie.2023.1080p.x264.1.4GB-GRP", 1.4),
+            ("Movie.2023.1.4GB.WEBRip", 1.4),
+            ("Movie.2019.2GB.WEBRip", 2.0),
+            ("Movie.DDP5.1.2.4GB", 2.4),
+            ("Movie.H.264.3GB", 3.0),
+            ("Movie.720p.x264.700MB-GRP", 700.0 / 1024.0),
+            ("Movie.720p.H.264.700MB-GRP", 700.0 / 1024.0),
+            ("Movie 1080p 983.43 MB", 983.43 / 1024.0),
+            ("Movie.x264.9GB\n📦 1.4 GB", 1.4),
+        ] {
+            let read = traits(&torrent(label, "d")).size_gb.expect(label);
+            assert!((read - gb).abs() < 1e-6, "{label}: {read}");
+        }
+        // Nor is a speed.
+        assert_eq!(read("Site 1080p · 8 Mb/s").size_gb, None);
+        assert_eq!(read("Site 1080p · 12.5 MB/s · 📦 2 GB").size_gb, Some(2.0));
+        // A bit rate is no size, and a marked size wins over a loose one.
+        assert_eq!(read("Site 1080p 10 Mbps 5.1").size_gb, None);
+        assert_eq!(read("Pack 50 GB 1080p 💾 2 GB").size_gb, Some(2.0));
+        assert!(read("DUBLADO MP4 HDCAM GRAVADO NO CINEMA").low_quality);
+    }
+
+    /// `T04·E21` is how Portuguese labels say it. Add-ons write there the episode that was
+    /// asked for, next to the file's own name: the file's word goes first.
+    #[test]
+    fn reads_portuguese_episode_tags() {
+        let fit = |label: &str| traits(&http(label, "https://x/1")).episodes.fit(4, 21);
+        for label in [
+            "Série\n🌀 T04·E21",
+            "Série\n📺 T04 E21",
+            "Serie T4E21",
+            "Show S04 E21",
+            "Show S04.E21 720p",
+        ] {
+            assert_eq!(fit(label), EpisodeFit::Match, "{label}");
+        }
+        assert_eq!(fit("Série\n🌀 T04·E20"), EpisodeFit::Mismatch);
+        assert_eq!(
+            fit("Show.S04E20.1080p.mkv\n🥏 T04·E21"),
+            EpisodeFit::Mismatch
+        );
+        assert_eq!(fit("Show.S04.1080p.WEB-DL\n🥏 T04·E21"), EpisodeFit::Pack);
+        assert_eq!(fit("Show 4ª Temporada 1080p"), EpisodeFit::Pack);
+        assert_eq!(fit("Show 3ª Temporada 1080p"), EpisodeFit::OtherSeason);
+        assert_eq!(fit("Show 4th Season"), EpisodeFit::Pack);
+        // A film's name is no tag.
+        assert_eq!(fit("T2 Trainspotting 1080p"), EpisodeFit::Unknown);
+        // Whole runs, the number first.
+        for label in [
+            "Show 1ª a 5ª Temporada Completa Dublado 1080p",
+            "Show 1ª à 8ª Temporada",
+            "Show 3ª, 4ª e 5ª Temporada",
+            "Show 1st to 5th Season",
+            "Show 1ª - 5ª Temporada",
+        ] {
+            assert_eq!(fit(label), EpisodeFit::Pack, "{label}");
+        }
+        assert_eq!(fit("Show 1ª a 3ª Temporada"), EpisodeFit::OtherSeason);
+        // Runs of episodes with room around them.
+        for label in [
+            "Show S04 E01 - E24 1080p",
+            "Show S04 E20 to E22",
+            "Show S04 E01 ao E24",
+            "Show S04E01 - S04E24",
+        ] {
+            assert_eq!(fit(label), EpisodeFit::Match, "{label}");
+        }
+        assert_eq!(fit("Show S04 E20 - 1080p"), EpisodeFit::Mismatch);
     }
 
     /// Thousands separators are read as such, decimal commas as decimals.

@@ -192,12 +192,18 @@ impl Store {
         Ok(())
     }
 
-    /// Drop link records nobody played for `max_age_secs` (called at startup).
+    /// Drop the records of links, and of the servers behind add-ons, nobody played for
+    /// `max_age_secs` (called at startup). An add-on's own stays.
     pub fn prune_source_records(&self, max_age_secs: i64) -> Result<usize> {
-        Ok(self.conn.execute(
-            "DELETE FROM link_stats WHERE updated_at < ?1",
-            [now() - max_age_secs],
-        )?)
+        let before = now() - max_age_secs;
+        let servers = self.conn.execute(
+            "DELETE FROM source_stats WHERE updated_at < ?1 AND instr(addon, ?2) > 0",
+            params![before, crate::autopick::SERVER_MARK],
+        )?;
+        let links = self
+            .conn
+            .execute("DELETE FROM link_stats WHERE updated_at < ?1", [before])?;
+        Ok(links + servers)
     }
 
     pub fn clear_source_history(&self) -> Result<()> {

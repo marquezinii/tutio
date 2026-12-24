@@ -17,7 +17,7 @@ test.describe("the next episode", () => {
     await page.keyboard.press("6");
     await expect.poll(() => position(page)).toBeGreaterThan(48.5);
     await expect(nextButton(page)).toHaveCount(0);
-    expect(core.asked.some((a) => a.cmd === "prefetch_sources")).toBe(false);
+    expect(core.asked.some((a) => a.cmd === "prefetch_sources" && a.args.id === "tt5000:1:2")).toBe(false);
     await toCredits(page);
     await page.keyboard.press("ArrowRight");
     // The end leaves the player; "Continue watching" keeps the series, waiting for that episode.
@@ -271,6 +271,49 @@ test.describe("when a source fails", () => {
     await expect(pause(page)).toBeVisible();
     await expect.poll(() => position(page)).toBeGreaterThan(300);
     expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
+  });
+
+  // What just failed changes the order of the rest, and more add-ons have answered by then: the
+  // sources are asked for again after each failure, not only when the first batch runs out.
+  test("the next source is chosen knowing what failed", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": { body: "not a film" }, "b.wav": {}, "c.wav": {} });
+    const of = (file: string) => ({ ...source(file), servers: [`server ${file[0]}`] });
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [of("b.wav")] : [of("a.wav"), of("c.wav")]);
+    await watch(page);
+    await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
+    // The server behind the add-on takes the blame by name.
+    expect(blamed(core).map((a) => a.args.servers)).toEqual([["server a"]]);
+  });
+
+  // Asking again fails: what was left of the last answer is still there to try.
+  test("a search that fails leaves the sources already found", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": { body: "not a film" }, "c.wav": {} });
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => {
+      if (exclude.length) throw new Error("busy");
+      return [source("a.wav"), source("c.wav")];
+    };
+    await watch(page);
+    await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/c.wav`);
+  });
+
+  // The add-ons are all down by the time the film's source dies: nobody says no, there is just
+  // nothing in the answer.
+  test("an empty answer leaves the sources already found too", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": { body: "not a film" }, "c.wav": {} });
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("a.wav"), source("c.wav")]);
+    await watch(page);
+    await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/c.wav`);
+  });
+
+  test("a slow second search doesn't hold up a source already found", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": { body: "not a film" }, "c.wav": {} });
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? new Promise(() => {}) : [source("a.wav"), source("c.wav")]);
+    await watch(page);
+    await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/c.wav`);
   });
 
   // Add-ons that answer late are in the second batch, however short the first one was.

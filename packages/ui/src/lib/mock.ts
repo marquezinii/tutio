@@ -418,6 +418,7 @@ const handlers: Handlers = {
         addonName: "Preview",
         score: 1,
         resolution: res,
+        servers: [],
       }))
       .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`))),
   prefetch_sources: () => 0,

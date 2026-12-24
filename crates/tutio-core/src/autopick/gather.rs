@@ -1,9 +1,15 @@
 //! Asking every add-on for a title's streams at once, without waiting on the slow ones once
 //! there is something to play.
+//!
+//! A gathering is shared: the title's page starts one before anybody presses play, and whoever
+//! wants the sources joins it with their own patience ([`Gathering::wait`]). The waits count from
+//! when each answer came, so a play pressed a few seconds later finds them already over.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
+use futures::channel::oneshot;
 use futures::stream::FuturesUnordered;
 
 use super::Found;
@@ -11,36 +17,26 @@ use crate::addon::{Addon, AddonClient, Resource};
 use crate::rt::{self, BoxFuture, Instant};
 use crate::types::Stream;
 
-/// How long [`gather`] waits for slower addons once one has brought something to play. Until
-/// then it waits for every addon, each request with its own time limit.
+/// How long [`Gathering::wait`] waits for slower addons once one has brought something to play.
+/// Until then it waits for every addon, each request with its own time limit.
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
-    /// After a link worth playing at once arrived ([`good_enough`](super::good_enough)).
+    /// After a link nothing slower could beat ([`Worth::Best`]).
+    pub grace_best: Duration,
+    /// After a link worth playing at once ([`Worth::Good`]).
     pub grace: Duration,
-    /// After the first usable link arrived, when none is that good yet: a fast addon that
-    /// only has a cinema recording or a dub for someone else must not cut off a slower addon
-    /// that has the real thing.
+    /// After the first usable link, when none is that good yet: a fast addon that only has a
+    /// cinema recording or a dub for someone else must not cut off a slower addon that has the
+    /// real thing.
     pub grace_weak: Duration,
-    /// Never longer than this in all; no addon that failed is asked again after it.
+    /// Never longer than this in all, counted from when the addons were asked.
     pub limit: Duration,
-}
-
-impl Timing {
-    /// For a gathering nobody waits on (the next episode's, during this one's credits): every
-    /// addon gets until the limit.
-    pub fn patient() -> Self {
-        let limit = Self::default().limit;
-        Self {
-            grace: limit,
-            grace_weak: limit,
-            limit,
-        }
-    }
 }
 
 impl Default for Timing {
     fn default() -> Self {
         Self {
+            grace_best: Duration::from_secs(1),
             grace: Duration::from_millis(2500),
             grace_weak: Duration::from_secs(6),
             limit: Duration::from_secs(12),
@@ -48,124 +44,243 @@ impl Default for Timing {
     }
 }
 
-/// What [`gather`] heard inside its window, and what is still on its way.
-pub struct Gathered {
-    /// The addons that answered with links in time, in the person's order.
-    pub found: Vec<Found>,
-    /// The addons still asking when the wait ended (a second try for one that failed among
-    /// them): their links, as they come (each request has its own time limit). Nobody waits on it: the
-    /// caller keeps them for the title's next batch or next try.
-    pub late: Option<BoxFuture<Vec<Found>>>,
+/// What an addon's answer is worth to whoever waits ([`worth`](super::worth)), least first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Worth {
+    /// Nothing this device would try: no reason to stop waiting.
+    #[default]
+    Nothing,
+    /// Something may play, but better may come.
+    Usable,
+    /// Worth playing at once.
+    Good,
+    /// All the person asked for: nothing slower could be better.
+    Best,
 }
 
-/// A failed addon is asked once more after this long (it may have been a passing hiccup).
+/// A failed addon is asked once more after this long (it may have been a passing hiccup)...
 const RETRY_AFTER: Duration = Duration::from_millis(1500);
+/// ...unless it took this long to fail.
+const RETRY_UNTIL: Duration = Duration::from_secs(12);
 
-type Answer = (usize, Addon, crate::error::Result<Vec<Stream>>);
+/// One title's sources, as the add-ons answer.
+pub struct Gathering {
+    started: Instant,
+    state: Mutex<State>,
+}
 
-/// Ask every addon that can serve `id` at once; one that fails is asked once more. Returns when
-/// all answered, or once a `usable` link (one this device would try) is in: `grace` after one
-/// that is also `good` arrived, `grace_weak` after the first one did, or at `limit`. The addons
-/// that hadn't answered by then go on in [`Gathered::late`].
-pub async fn gather(
+struct State {
+    /// The answers that had links, in the order they came, and when.
+    answers: Vec<(Instant, Found)>,
+    /// Requests on their first try: with something to play, a second one isn't waited for.
+    first: usize,
+    /// Every request still out.
+    pending: usize,
+    /// The addons that gave no answer in the end, and when the last of them gave up.
+    failed: Vec<(usize, Addon)>,
+    failed_at: Option<Instant>,
+    /// Told of every answer.
+    waiting: Vec<oneshot::Sender<()>>,
+}
+
+impl State {
+    fn tell(&mut self) {
+        for w in self.waiting.drain(..) {
+            // One that gave up waiting (its time ran out) is gone.
+            let _ = w.send(());
+        }
+    }
+}
+
+/// Nobody waits for ever, even if the requests are dropped half way (the app is closing).
+struct Finish(Arc<Gathering>);
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap();
+        (state.first, state.pending) = (0, 0);
+        state.tell();
+    }
+}
+
+/// One request's outcome: the addon's place, the addon, whether it was its second try.
+type Answer = (usize, Addon, bool, crate::error::Result<Vec<Stream>>);
+
+fn ask(
     client: &AddonClient,
-    addons: &[Addon],
-    kind: &str,
-    id: &str,
-    timing: Timing,
-    usable: impl Fn(&Stream) -> bool,
-    good: impl Fn(&Stream) -> bool,
-) -> Gathered {
-    let started = Instant::now();
-    // Each request owns what it needs, so the slow ones can outlive this call.
-    let ask = |position: usize, addon: Addon, after: Duration| -> BoxFuture<Answer> {
+    (kind, id): (&str, &str),
+    position: usize,
+    addon: Addon,
+    again: bool,
+) -> BoxFuture<Answer> {
+    // It owns what it needs, so it can outlive its caller.
+    let (client, kind, id) = (client.clone(), kind.to_owned(), id.to_owned());
+    rt::boxed(async move {
+        if again {
+            rt::sleep(RETRY_AFTER).await;
+        }
+        let r = client.streams(&addon, &kind, &id).await;
+        (position, addon, again, r)
+    })
+}
+
+impl Gathering {
+    /// Ask every addon that can serve `id` at once; one that fails is asked once more. The
+    /// future does the asking: the caller runs it in the background, whoever waits.
+    pub fn start(
+        client: &AddonClient,
+        addons: &[Addon],
+        kind: &str,
+        id: &str,
+    ) -> (Arc<Self>, BoxFuture<()>) {
+        let jobs = addons
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.supports(Resource::Stream, kind, id))
+            .map(|(position, a)| ask(client, (kind, id), position, a.clone(), false))
+            .collect::<FuturesUnordered<_>>();
+        let gathering = Arc::new(Self {
+            started: Instant::now(),
+            state: Mutex::new(State {
+                answers: Vec::new(),
+                first: jobs.len(),
+                pending: jobs.len(),
+                failed: Vec::new(),
+                failed_at: None,
+                waiting: Vec::new(),
+            }),
+        });
+        let work = gathering.clone().hear(client, (kind, id), jobs);
+        (gathering, work)
+    }
+
+    /// The addons that failed `after` ago or more asked again, once every other answered: one
+    /// that was down when the title's page opened isn't lost to the play a minute later. Their
+    /// answers join the rest, and nobody with something to play waits for them.
+    pub fn ask_failed(
+        self: &Arc<Self>,
+        client: &AddonClient,
+        kind: &str,
+        id: &str,
+        after: Duration,
+    ) -> Option<BoxFuture<()>> {
+        let mut state = self.state.lock().unwrap();
+        let ready = state.failed_at.is_some_and(|at| at.elapsed() >= after);
+        if state.pending > 0 || !ready {
+            return None;
+        }
+        let jobs = std::mem::take(&mut state.failed)
+            .into_iter()
+            .map(|(position, addon)| ask(client, (kind, id), position, addon, false))
+            .collect::<FuturesUnordered<_>>();
+        state.pending = jobs.len();
+        state.failed_at = None;
+        drop(state);
+        Some(self.clone().hear(client, (kind, id), jobs))
+    }
+
+    /// Takes in the answers of `jobs`, asking once more the ones that fail.
+    fn hear(
+        self: Arc<Self>,
+        client: &AddonClient,
+        (kind, id): (&str, &str),
+        mut jobs: FuturesUnordered<BoxFuture<Answer>>,
+    ) -> BoxFuture<()> {
+        let done = Finish(self);
         let (client, kind, id) = (client.clone(), kind.to_owned(), id.to_owned());
         rt::boxed(async move {
-            if !after.is_zero() {
-                rt::sleep(after).await;
-            }
-            let r = client.streams(&addon, &kind, &id).await;
-            (position, addon, r)
-        })
-    };
-    let mut jobs = addons
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a.supports(Resource::Stream, kind, id))
-        .map(|(position, a)| ask(position, a.clone(), Duration::ZERO))
-        .collect::<FuturesUnordered<_>>();
-    let mut found = Vec::new();
-    // The addons already asked again, by position.
-    let mut retried = Vec::new();
-    let mut deadline = started + timing.limit;
-    let (mut weak, mut strong) = (false, false);
-    // Requests still on their first try: with something to play, a retry isn't waited for.
-    let mut first = jobs.len();
-    loop {
-        if (weak || strong) && first == 0 {
-            break;
-        }
-        // With nothing to play yet there is no wait to cut short: any addon still asking may
-        // be the one that has it.
-        let next = if weak || strong {
-            rt::timeout_at(deadline, jobs.next()).await.ok().flatten()
-        } else {
-            jobs.next().await
-        };
-        let Some((position, addon, result)) = next else {
-            break;
-        };
-        if !retried.contains(&position) {
-            first -= 1;
-        }
-        match result {
-            Ok(streams) if !streams.is_empty() => {
-                // Only links this device would try start the countdown for slower add-ons.
-                if !strong && streams.iter().any(|s| usable(s) && good(s)) {
-                    strong = true;
-                    deadline = deadline.min(Instant::now() + timing.grace);
-                } else if !weak && streams.iter().any(&usable) {
-                    weak = true;
-                    deadline = deadline.min(Instant::now() + timing.grace_weak);
+            while let Some((position, addon, again, result)) = jobs.next().await {
+                let mut state = done.0.state.lock().unwrap();
+                if !again {
+                    // Those asked again later were never counted.
+                    state.first = state.first.saturating_sub(1);
                 }
-                found.push(answer(position, &addon, streams));
+                match result {
+                    Ok(streams) if !streams.is_empty() => state.answers.push((
+                        Instant::now(),
+                        Found {
+                            addon_url: addon.transport_url.clone(),
+                            addon_name: addon.manifest.name.clone(),
+                            position,
+                            streams,
+                        },
+                    )),
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::debug!(addon = %addon.manifest.id, error = %e, "no streams");
+                        if !again && done.0.started.elapsed() < RETRY_UNTIL {
+                            jobs.push(ask(&client, (&kind, &id), position, addon, true));
+                        } else {
+                            state.failed.push((position, addon));
+                            state.failed_at = Some(Instant::now());
+                        }
+                    }
+                }
+                state.pending = jobs.len();
+                state.tell();
             }
-            Ok(_) => {}
-            Err(e) => {
-                tracing::debug!(addon = %addon.manifest.id, error = %e, "no streams");
-                if started.elapsed() < timing.limit && !retried.contains(&position) {
-                    retried.push(position);
-                    jobs.push(ask(position, addon, RETRY_AFTER));
+        })
+    }
+
+    pub fn age(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    /// Every addon answered (or gave up) and none had a link: worth no memory.
+    pub fn came_to_nothing(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.pending == 0 && state.answers.is_empty()
+    }
+
+    /// The answers so far, in the person's addon order (the order they came in is luck).
+    fn found(state: &State) -> Vec<Found> {
+        let mut found: Vec<Found> = state.answers.iter().map(|(_, f)| f.clone()).collect();
+        found.sort_by_key(|f| f.position);
+        found
+    }
+
+    /// The sources, once waiting longer isn't worth it: every addon answered, or one brought
+    /// something `worth` playing and the others had their time ([`Timing`]) since. With
+    /// nothing worth playing yet there is no wait to cut short: any addon still asking may be
+    /// the one that has it.
+    pub async fn wait(&self, timing: Timing, worth: impl Fn(&Found) -> Worth) -> Vec<Found> {
+        let (mut judged, mut deadline) = (0, None::<Instant>);
+        loop {
+            let answer = {
+                let mut state = self.state.lock().unwrap();
+                for (came, found) in &state.answers[judged..] {
+                    let grace = match worth(found) {
+                        Worth::Nothing => continue,
+                        Worth::Usable => timing.grace_weak,
+                        Worth::Good => timing.grace,
+                        Worth::Best => timing.grace_best,
+                    };
+                    let until = (*came + grace).min(self.started + timing.limit);
+                    deadline = Some(deadline.map_or(until, |d| d.min(until)));
+                }
+                judged = state.answers.len();
+                let over =
+                    deadline.is_some_and(|until| state.first == 0 || until <= Instant::now());
+                if over || state.pending == 0 {
+                    return Self::found(&state);
+                }
+                let (tell, told) = oneshot::channel();
+                state.waiting.push(tell);
+                told
+            };
+            match deadline {
+                Some(until) => {
+                    let _ = rt::timeout_at(until, answer).await;
+                }
+                None => {
+                    let _ = answer.await;
                 }
             }
         }
     }
-    // The order addons answered in is luck: keep the person's order.
-    found.sort_by_key(|f| f.position);
-    let late = (!jobs.is_empty()).then(|| {
-        rt::boxed(async move {
-            let mut late = Vec::new();
-            while let Some((position, addon, result)) = jobs.next().await {
-                match result {
-                    Ok(streams) if !streams.is_empty() => {
-                        late.push(answer(position, &addon, streams));
-                    }
-                    Ok(_) => {}
-                    Err(e) => tracing::debug!(addon = %addon.manifest.id, error = %e, "no streams"),
-                }
-            }
-            late.sort_by_key(|f| f.position);
-            late
-        })
-    });
-    Gathered { found, late }
-}
 
-fn answer(position: usize, addon: &Addon, streams: Vec<Stream>) -> Found {
-    Found {
-        addon_url: addon.transport_url.clone(),
-        addon_name: addon.manifest.name.clone(),
-        position,
-        streams,
+    /// Everything, once every addon answered.
+    pub async fn wait_for_all(&self) -> Vec<Found> {
+        self.wait(Timing::default(), |_| Worth::Nothing).await
     }
 }

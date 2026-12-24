@@ -183,7 +183,7 @@ export type Commands = {
   auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null }, Candidate[]>;
   prefetch_sources: Cmd<{ kind: string; id: string }, number>;
   source_report: Cmd<
-    { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; sourceKey: string | null },
+    { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; sourceKey: string | null; servers: string[] | null },
     void
   >;
   source_stats_clear: Cmd<None, void>;

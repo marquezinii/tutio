@@ -4,7 +4,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tutio_core::autopick::{BrowserCaps, History, Prefs, Timing, gather, good_enough};
+use tutio_core::autopick::{
+    BrowserCaps, Found, Gathering, History, Prefs, Timing, Worth, good_enough,
+};
 use tutio_core::sources::{Ask, SourceCache};
 use tutio_core::types::Stream;
 use tutio_core::{Addon, AddonClient};
@@ -45,13 +47,51 @@ const TORRENT: &str = r#"[{"infoHash":"abc","name":"Fast\nMovie 1080p WEB-DL ðŸ‘
 const DEBRID: &str =
     r#"[{"url":"https://cdn.example.com/ok.mp4","name":"Slow\nMovie 1080p WEB-DL"}]"#;
 
-/// Every source is one this device can play.
+/// Every source is one this device can play, and worth it.
 fn any(_: &Stream) -> bool {
     true
 }
 
+/// What a wait heard, and the gathering that goes on.
+struct Heard {
+    found: Vec<Found>,
+    gathering: Arc<Gathering>,
+}
+
+impl Heard {
+    /// How many add-ons with sources came after the wait.
+    async fn late(&self) -> usize {
+        self.gathering.wait_for_all().await.len() - self.found.len()
+    }
+}
+
+/// Asks every add-on and waits as somebody pressing play at once would.
+async fn gather(
+    client: &AddonClient,
+    addons: &[Addon],
+    kind: &str,
+    id: &str,
+    timing: Timing,
+    usable: impl Fn(&Stream) -> bool,
+    good: impl Fn(&Stream) -> bool,
+) -> Heard {
+    let (gathering, work) = Gathering::start(client, addons, kind, id);
+    tokio::spawn(work);
+    let worth = |f: &Found| {
+        let of = |s: &Stream| match (usable(s), good(s)) {
+            (false, _) => Worth::Nothing,
+            (true, false) => Worth::Usable,
+            (true, true) => Worth::Good,
+        };
+        f.streams.iter().map(of).max().unwrap_or_default()
+    };
+    let found = gathering.wait(timing, worth).await;
+    Heard { found, gathering }
+}
+
 fn timing() -> Timing {
     Timing {
+        grace_best: Duration::from_millis(50),
         grace: Duration::from_millis(200),
         grace_weak: Duration::from_millis(2500),
         limit: Duration::from_secs(5),
@@ -149,13 +189,13 @@ async fn a_slow_answer_comes_late_instead_of_never() {
     .await;
     assert!(started.elapsed() < Duration::from_millis(1000));
     assert_eq!(gathered.found.len(), 1);
-    let late = gathered.late.expect("the slow addon is still asking").await;
-    assert_eq!(late.len(), 1);
-    assert_eq!(late[0].position, 1);
+    assert_eq!(gathered.late().await, 1);
+    let all = gathered.gathering.wait_for_all().await;
+    assert_eq!(all.iter().map(|f| f.position).collect::<Vec<_>>(), [0, 1]);
     // Everyone answered in time: nothing left to come.
     let (_c, quick) = addon(&client, GOOD, Duration::ZERO).await;
     let gathered = gather(&client, &[quick], "movie", "tt1", timing(), any, any).await;
-    assert!(gathered.late.is_none());
+    assert_eq!(gathered.late().await, 0);
 }
 
 /// An add-on answering 429 `times` times, then `GOOD`.
@@ -200,7 +240,7 @@ async fn a_failed_addon_is_asked_once_more() {
     let (_s, addon) = flaky(&client, 1).await;
     let gathered = gather(&client, &[addon], "movie", "tt1", timing(), any, any).await;
     assert_eq!(gathered.found.len(), 1);
-    assert!(gathered.late.is_none());
+    assert_eq!(gathered.late().await, 0);
 }
 
 /// Once, not for ever: one that fails again is given up on.
@@ -210,7 +250,7 @@ async fn a_failed_addon_is_asked_only_once_more() {
     let (server, addon) = flaky(&client, 5).await;
     let gathered = gather(&client, &[addon], "movie", "tt1", timing(), any, any).await;
     assert!(gathered.found.is_empty());
-    assert!(gathered.late.is_none());
+    assert_eq!(gathered.late().await, 0);
     assert_eq!(stream_requests(&server).await, 2);
 }
 
@@ -238,8 +278,7 @@ async fn a_retry_beside_a_good_source_is_not_waited_for() {
         started.elapsed()
     );
     assert_eq!(gathered.found.len(), 1);
-    let late = gathered.late.expect("asked once more").await;
-    assert_eq!(late.len(), 1);
+    assert_eq!(gathered.late().await, 1);
     assert_eq!(stream_requests(&server).await, 2);
 }
 
@@ -264,6 +303,7 @@ async fn a_source_this_device_cannot_play_does_not_end_the_wait() {
     let (_a, torrents) = addon(&client, TORRENT, Duration::ZERO).await;
     let (_b, debrid) = addon(&client, DEBRID, Duration::from_millis(900)).await;
     let short = Timing {
+        grace_best: Duration::from_millis(50),
         grace: Duration::from_millis(100),
         grace_weak: Duration::from_millis(300),
         limit: Duration::from_secs(5),
@@ -285,6 +325,7 @@ async fn a_source_this_device_cannot_play_does_not_end_the_wait() {
 /// Short waits, so the tests don't take the app's seconds.
 fn quick() -> Timing {
     Timing {
+        grace_best: Duration::from_millis(50),
         grace: Duration::from_millis(100),
         grace_weak: Duration::from_millis(300),
         limit: Duration::from_secs(5),
@@ -293,8 +334,8 @@ fn quick() -> Timing {
 
 async fn next_batch(cache: &Arc<SourceCache>, ask: Ask<'_>, exclude: &[String]) -> Vec<String> {
     cache
-        .auto_batch(ask, exclude, History::default, |later| {
-            tokio::spawn(later);
+        .auto_batch(ask, exclude, &History::default(), |work| {
+            tokio::spawn(work);
         })
         .await
         .into_iter()
@@ -364,22 +405,118 @@ async fn an_emptied_batch_waits_for_the_add_ons_still_asking() {
     assert!(next_batch(&cache, ask, &both).await.is_empty());
 }
 
-/// Nobody waits on a prefetch: every addon gets until the limit.
+/// The title's page asks the add-ons as it opens; a play pressed meanwhile joins that gathering
+/// with its own patience: nobody is asked twice, and the wait that already went by counts.
 #[tokio::test]
-async fn a_patient_gathering_hears_everyone() {
+async fn a_play_joins_the_gathering_its_page_started() {
     let client = AddonClient::default();
-    let (_a, fast) = addon(&client, GOOD, Duration::ZERO).await;
-    let (_b, slow) = addon(&client, CAM, Duration::from_millis(3000)).await;
-    let gathered = gather(
-        &client,
-        &[fast, slow],
-        "movie",
-        "tt1",
-        Timing::patient(),
-        any,
-        any,
-    )
-    .await;
-    assert_eq!(gathered.found.len(), 2);
-    assert!(gathered.late.is_none());
+    let (fast_server, fast) = addon(&client, GOOD, Duration::ZERO).await;
+    let (_b, slow) = addon(&client, CAM, Duration::from_millis(2500)).await;
+    let addons = [fast, slow];
+    let prefs = Prefs::default();
+    let ask = Ask {
+        client: &client,
+        addons: &addons,
+        kind: "movie",
+        id: "tt1",
+        prefs: &prefs,
+        browser: None,
+        timing: Timing {
+            grace_best: Duration::from_millis(600),
+            ..Timing::default()
+        },
+    };
+    let cache: Arc<SourceCache> = Arc::default();
+    let page = cache.gathering(&ask, |work| {
+        tokio::spawn(work);
+    });
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let started = Instant::now();
+    assert_eq!(next_batch(&cache, ask, &[]).await, ["https://cdn/ok.mkv"]);
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "{:?}",
+        started.elapsed()
+    );
+    // The page's gathering heard the slow one too, for whoever asks later.
+    assert_eq!(page.wait_for_all().await.len(), 2);
+    assert_eq!(next_batch(&cache, ask, &[]).await.len(), 2);
+    assert_eq!(stream_requests(&fast_server).await, 1);
+    cache.clear();
+    assert_eq!(next_batch(&cache, ask, &[]).await, ["https://cdn/ok.mkv"]);
+    assert_eq!(
+        stream_requests(&fast_server).await,
+        2,
+        "forgotten: asked anew"
+    );
+}
+
+/// An answer with nothing in it is no memory to keep: the next try asks again.
+#[tokio::test]
+async fn a_title_nobody_had_is_asked_for_again() {
+    let client = AddonClient::default();
+    let (server, empty) = addon(&client, "[]", Duration::ZERO).await;
+    let addons = [empty];
+    let prefs = Prefs::default();
+    let ask = Ask {
+        client: &client,
+        addons: &addons,
+        kind: "movie",
+        id: "tt1",
+        prefs: &prefs,
+        browser: None,
+        timing: quick(),
+    };
+    let cache: Arc<SourceCache> = Arc::default();
+    assert!(next_batch(&cache, ask, &[]).await.is_empty());
+    assert!(next_batch(&cache, ask, &[]).await.is_empty());
+    assert_eq!(stream_requests(&server).await, 2);
+}
+
+/// The app closing (the requests dropped half way) leaves nobody waiting.
+#[tokio::test]
+async fn a_gathering_cut_short_lets_go_of_whoever_waits() {
+    let client = AddonClient::default();
+    let (_a, slow) = addon(&client, GOOD, Duration::from_secs(30)).await;
+    let (gathering, work) = Gathering::start(&client, &[slow], "movie", "tt1");
+    let task = tokio::spawn(work);
+    let waiting = tokio::spawn(async move { gathering.wait_for_all().await.len() });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    task.abort();
+    let heard = tokio::time::timeout(Duration::from_secs(2), waiting).await;
+    assert_eq!(heard.expect("let go").unwrap(), 0);
+}
+
+/// An add-on that was down when the title's page opened is asked again by a later play, which
+/// doesn't wait for it when it has something to play; the others aren't asked twice.
+#[tokio::test]
+async fn an_add_on_that_was_down_is_asked_again_later() {
+    let client = AddonClient::default();
+    let (good_server, good) = addon(&client, CAM, Duration::ZERO).await;
+    // Down for its first try and its second.
+    let (down_server, down) = flaky(&client, 2).await;
+    let addons = [good, down];
+    let prefs = Prefs::default();
+    let ask = Ask {
+        client: &client,
+        addons: &addons,
+        kind: "movie",
+        id: "tt1",
+        prefs: &prefs,
+        browser: None,
+        timing: quick(),
+    };
+    let cache: Arc<SourceCache> = Arc::new(SourceCache::asking_again_after(Duration::ZERO));
+    let page = cache.gathering(&ask, |work| {
+        tokio::spawn(work);
+    });
+    assert_eq!(page.wait_for_all().await.len(), 1);
+    let started = Instant::now();
+    assert_eq!(next_batch(&cache, ask, &[]).await, ["https://cdn/cam.mp4"]);
+    assert!(started.elapsed() < Duration::from_millis(500));
+    // It is back: the next choice has it.
+    assert_eq!(page.wait_for_all().await.len(), 2);
+    assert_eq!(next_batch(&cache, ask, &[]).await.len(), 2);
+    assert_eq!(stream_requests(&down_server).await, 3);
+    assert_eq!(stream_requests(&good_server).await, 1);
 }

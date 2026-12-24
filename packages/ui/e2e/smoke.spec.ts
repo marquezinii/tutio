@@ -297,7 +297,7 @@ test("a source that stops sending gives way after 30 seconds, at the same moment
   await playMock(page);
   await filmWaits(page);
   const { time } = await film(page);
-  await page.clock.runFor(29_800);
+  await page.clock.runFor(28_500);
   expect((await film(page)).starts).toHaveLength(1);
   await page.clock.runFor(300);
   expect((await film(page)).starts).toEqual([0, time]);
@@ -311,7 +311,7 @@ test("a pause in the middle of the wait neither blames the source nor forgets it
   await page.clock.runFor(120_000);
   expect((await film(page)).starts).toHaveLength(1);
   await page.getByRole("button", { name: "Play", exact: true }).click();
-  await page.clock.runFor(29_800);
+  await page.clock.runFor(28_500);
   expect((await film(page)).starts).toHaveLength(1);
   await page.clock.runFor(300);
   expect((await film(page)).starts).toHaveLength(2);

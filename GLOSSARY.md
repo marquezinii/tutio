@@ -155,6 +155,12 @@ One way to play a **Title** or **Episode** that a **Source add-on** offers: a we
 torrent, with its picture quality and language.
 _Avoid_: link, stream, server, mirror
 
+**Server** (servidor):
+Where a **Source add-on** keeps the files behind some of its **Sources**, by the name its labels
+give it. Many web add-ons offer the same **Title** from a dozen; automatic mode judges each apart.
+Never shown to people as a word of ours.
+_Avoid_: mirror, host
+
 **Subtitles** (legendas):
 Text tracks for a video, coming from the file itself or from a subtitles **Add-on**.
 _Avoid_: captions, CC

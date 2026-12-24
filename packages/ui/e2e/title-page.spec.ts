@@ -303,3 +303,38 @@ test.describe("on a phone", () => {
       .toBe(true);
   });
 });
+
+// The add-ons are asked as the page opens, so that Watch finds the sources there (R-PLAY-2).
+test("a title's page asks for the sources of what Watch would play", async ({ page, context }) => {
+  const core = await webVersion(context);
+  const asked = () => core.asked.filter((a) => a.cmd === "prefetch_sources").map((a) => a.args);
+  const show = series();
+  core.answers.meta = show;
+  core.answers.watched_for = ["tt5000:1:1"];
+  await page.goto(`/detail/series/${show.id}`);
+  await expect(page.getByRole("button", { name: "Watch S1 E2" })).toBeVisible();
+  await expect.poll(asked).toEqual([{ kind: "series", id: "tt5000:1:2" }]);
+  // Someone only passing by asks nothing.
+  await page.goto("/");
+  core.asked.length = 0;
+  await page.goto(`/detail/series/${show.id}`);
+  await expect(page.getByRole("button", { name: "Watch S1 E2" })).toBeVisible();
+  await page.goBack();
+  await page.waitForTimeout(1200);
+  expect(asked()).toEqual([]);
+});
+
+test("a page with nothing to play yet, or whose sources are picked by hand, asks for none ahead", async ({ page, context }) => {
+  const core = await webVersion(context);
+  const asked = () => core.asked.filter((a) => a.cmd === "prefetch_sources");
+  core.answers.meta = series([{ season: 1, episode: 1, released: iso(7) }]);
+  await page.goto("/detail/series/tt5000");
+  await expect(page.locator(".main-acts").getByRole("button", { name: /^Coming/ })).toBeDisabled();
+  await page.waitForTimeout(1200);
+  expect(asked()).toEqual([]);
+  core.answers.meta = series();
+  await page.goto("/detail/series/tt5000?pick=1");
+  await expect.poll(() => core.asked.some((a) => a.cmd === "watched_for")).toBe(true);
+  await page.waitForTimeout(1200);
+  expect(asked()).toEqual([]);
+});

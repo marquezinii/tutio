@@ -899,6 +899,23 @@ async fn with_video_addon() -> (Rc<Web>, Page, MockServer) {
     (web, page, server)
 }
 
+/// Runs `call` while the page's background tasks run too, as they do in a browser.
+async fn beside_its_tasks<T>(page: &Page, call: impl Future<Output = T>) -> T {
+    let tasks = async {
+        loop {
+            let task = page.tasks.borrow_mut().pop();
+            match task {
+                Some(task) => task.await,
+                None => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+            }
+        }
+    };
+    tokio::select! {
+        out = call => out,
+        () = tasks => unreachable!("it never ends"),
+    }
+}
+
 /// The manual list and automatic mode offer only what this browser plays: no torrent, no
 /// http, and HEVC only where it decodes it.
 #[tokio::test]
@@ -922,10 +939,13 @@ async fn a_browser_is_offered_only_sources_it_plays() {
         .collect();
     assert_eq!(urls, ["https://cdn.example.com/film.mp4"]);
 
-    let batch = call(
-        &web,
-        "auto_sources",
-        json!({"kind": "movie", "id": "tt1", "exclude": null, "binge": null}),
+    let batch = beside_its_tasks(
+        &page,
+        call(
+            &web,
+            "auto_sources",
+            json!({"kind": "movie", "id": "tt1", "exclude": null, "binge": null}),
+        ),
     )
     .await
     .unwrap();

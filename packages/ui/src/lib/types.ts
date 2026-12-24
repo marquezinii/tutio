@@ -438,6 +438,8 @@ export interface Candidate {
   addonName: string;
   score: number;
   resolution: number;
+  /** What the server behind the add-on goes by, for the report of how it went. */
+  servers: string[];
 }
 
 export interface AddonsAccess {

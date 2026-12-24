@@ -89,6 +89,12 @@ release is published; each GitHub release also lists every commit.
 - It opens with Tutio's mark while the program downloads, and says so when that takes too long.
 
 ### Watching
+- **Playing starts sooner.** In automatic mode Tutio looks for sources as soon as you open a
+  title's page, so pressing Watch finds them ready, with your slowest add-on heard too.
+- **A better first choice.** Automatic mode reads many more add-ons' labels (Brazilian ones
+  above all), learns which of an add-on's servers work for you instead of blaming the whole add-on, and
+  after a failure chooses again among everything that has arrived. Torrents with almost nobody
+  sharing no longer go ahead of a direct source.
 - **A film that stops halfway doesn't leave you waiting.** When a source sends nothing for
   30 seconds, Tutio moves on to another one from the same second. It never does while you're
   paused or offline, nor with a source you picked yourself.

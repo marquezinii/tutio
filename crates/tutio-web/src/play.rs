@@ -115,15 +115,16 @@ impl Web {
             browser: Some(&caps),
             timing: Timing::default(),
         };
-        let history = || sources::history(&self.store.lock().unwrap());
+        let history = sources::history(&self.store.lock().unwrap());
         let exclude = exclude.unwrap_or_default();
         Ok(self
             .sources
-            .auto_batch(ask, &exclude, history, |later| self.host.spawn(later))
+            .auto_batch(ask, &exclude, &history, |work| self.host.spawn(work))
             .await)
     }
 
-    /// Gathers `id`'s sources ahead of time (the next episode, during this one's credits).
+    /// Gathers `id`'s sources ahead of time (the title whose page is open, or the next episode
+    /// during this one's credits): a play meanwhile joins it.
     /// Answers how many add-ons had any.
     pub(crate) async fn prefetch_sources(self: &Rc<Self>, a: &Value) -> Result<usize, String> {
         let (kind, id): (String, String) = (arg(a, "kind")?, arg(a, "id")?);
@@ -139,13 +140,10 @@ impl Web {
             id: &id,
             prefs: &prefs,
             browser: Some(&caps),
-            timing: Timing::patient(),
+            timing: Timing::default(),
         };
-        let (found, later) = self.sources.found_for(ask).await;
-        if let Some(later) = later {
-            self.host.spawn(later);
-        }
-        Ok(found.iter().filter(|f| !f.streams.is_empty()).count())
+        let gathering = self.sources.gathering(&ask, |work| self.host.spawn(work));
+        Ok(gathering.wait_for_all().await.len())
     }
 
     pub(crate) fn source_report(&self, a: &Value) -> Result<(), String> {
@@ -154,15 +152,16 @@ impl Web {
         let ms: u64 = arg(a, "ms")?;
         let torrent: Option<bool> = arg(a, "torrent")?;
         let source_key: Option<String> = arg(a, "sourceKey")?;
-        sources::report(
-            &self.store.lock().unwrap(),
-            &addon_url,
+        let servers: Option<Vec<String>> = arg(a, "servers")?;
+        let report = sources::Report {
+            addon_url: &addon_url,
             ok,
             ms,
             torrent,
-            source_key.as_deref(),
-        )
-        .map_err(err)
+            source_key: source_key.as_deref(),
+            servers: servers.as_deref().unwrap_or_default(),
+        };
+        sources::report(&self.store.lock().unwrap(), report).map_err(err)
     }
 
     pub(crate) fn source_stats_clear(&self) -> Result<(), String> {
