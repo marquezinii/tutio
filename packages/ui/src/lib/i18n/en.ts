@@ -558,6 +558,7 @@ export const en = {
   "settings.hideCam": "Hide cinema recordings",
   "settings.hideCamHint": "CAM, TS and screeners are skipped instead of tried last.",
   "settings.audioLang": "Audio language",
+  "settings.audioLangHint": "For example, pt-BR,pob,pt,por,en picks Brazilian Portuguese when the file identifies it. You can always change tracks in the player.",
   "settings.langApp": "Same as the app",
   "settings.autoNext": "Play the next episode",
   "settings.autoNextHint": "When an episode ends, the next one starts after a short countdown.",

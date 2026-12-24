@@ -6,6 +6,7 @@
 
 pub mod addon;
 pub mod aggregate;
+pub mod audio_tracks;
 pub mod autopick;
 pub mod calendar;
 pub mod clock;

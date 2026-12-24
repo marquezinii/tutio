@@ -59,6 +59,43 @@ class RulesTest {
   }
 
   @Test
+  fun brazilian_audio_is_chosen_only_from_real_marks() {
+    val tracks = listOf(
+      MediaRules.AudioTrack("eng", "English"),
+      MediaRules.AudioTrack("por", "Português"),
+      MediaRules.AudioTrack("pt-BR", "Português (Brasil)"),
+    )
+    fun prefer(preferences: String, list: List<MediaRules.AudioTrack>) = MediaRules.preferredAudioTrack(preferences, list) { code ->
+      mapOf("eng" to "en", "por" to "pt", "pob" to "pt")[code] ?: code
+    }
+    assertEquals("pt-BR", prefer("pt-BR,pob,pt,por,en", tracks)?.language)
+    assertEquals("por", prefer("pt,por,en", tracks)?.language)
+    assertEquals("eng", prefer("en,por", tracks)?.language)
+    assertEquals("pt-BR", prefer("pt,en,pt-BR", tracks)?.language)
+    assertEquals("eng", prefer("en,pt,pt-BR", tracks)?.language)
+    assertNull(prefer("pt-BR,pob", tracks.subList(0, 1)))
+    assertEquals("pt-PT", prefer("pt,en", listOf(MediaRules.AudioTrack("und", null), MediaRules.AudioTrack("pt-PT", "Portugal")))?.language)
+    assertNull(prefer("pt-BR", listOf(MediaRules.AudioTrack("pt-PT", "Português (Brasil)"))))
+  }
+
+  @Test
+  fun automatic_audio_applies_once_per_file_and_a_manual_choice_crosses_sources() {
+    val tracks = listOf(
+      MediaRules.AudioTrack("eng", "English"),
+      MediaRules.AudioTrack("pt-BR", "Português (Brasil)"),
+    )
+    val choice = AudioAutoChoice("pt-BR,en") { code -> mapOf("eng" to "en")[code] ?: code }
+    assertTrue(choice.choose(1, tracks) == tracks[1])
+    choice.manual(1, tracks[0])
+    assertNull(choice.choose(1, tracks))
+    choice.manual(1, tracks[0])
+    assertTrue(choice.choose(2, tracks) == tracks[0])
+    choice.manual(2, tracks[0])
+    assertNull("an old source can't choose in the new one", choice.choose(1, tracks))
+    assertNull("late track metadata doesn't choose again", choice.choose(2, tracks))
+  }
+
+  @Test
   fun a_seek_lands_inside_the_title() {
     // A minute into a ten-minute title, unless said otherwise.
     fun target(seconds: Double, relative: Boolean = false, percent: Double? = null, duration: Long? = 600_000L) =

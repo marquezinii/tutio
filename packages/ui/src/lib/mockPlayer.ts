@@ -38,6 +38,7 @@ function tracks() {
   return [
     { id: 1, type: "audio", lang: "eng", title: "English 5.1", selected: state.aid === 1 },
     { id: 2, type: "audio", lang: "por", title: "Português", selected: state.aid === 2 },
+    { id: 3, type: "audio", lang: "pt-BR", title: "Português (Brasil)", selected: state.aid === 3 },
     { id: 1, type: "sub", lang: "eng", selected: state.sid === 1 },
     { id: 2, type: "sub", lang: "por", selected: state.sid === 2 },
     { id: 3, type: "sub", lang: "spa", selected: state.sid === 3 },

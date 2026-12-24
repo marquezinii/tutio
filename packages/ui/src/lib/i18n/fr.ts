@@ -549,6 +549,7 @@ export default {
   "settings.hideCam": "Masquer les enregistrements de cinéma",
   "settings.hideCamHint": "Les CAM, TS et screeners sont ignorés au lieu d'être essayés en dernier.",
   "settings.audioLang": "Langue de l'audio",
+  "settings.audioLangHint": "Par exemple, pt-BR,pob,pt,por,en choisit le portugais brésilien quand le fichier l'identifie. Vous pouvez changer de piste pendant la vidéo.",
   "settings.langApp": "Comme l'application",
   "settings.autoNext": "Lire l'épisode suivant",
   "settings.autoNextHint": "Quand un épisode se termine, le suivant démarre après un court décompte.",

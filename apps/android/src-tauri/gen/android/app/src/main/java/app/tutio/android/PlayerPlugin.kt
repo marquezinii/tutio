@@ -111,6 +111,9 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private var wantSub: Pair<String, String>? = null
   // True while subtitles follow the automatic choice (`sid=auto`), false once a track was picked.
   private var autoSub = true
+  private var audioChoice = AudioAutoChoice("en,eng")
+  private var audioAttempt = 0
+  private var pendingAutomaticAudio = -1
   private var loadedSent = false
   private var lastDuration = -1.0
   private var volume = 100.0
@@ -347,6 +350,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     override fun onTracksChanged(tracks: Tracks) {
+      applyPreferredAudio(tracks)
       applyWantedSub(tracks)
       if (dropMatchingSubs(tracks)) return
       sendTracks(tracks)
@@ -407,6 +411,37 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   }
 
   private fun baseLang(l: String?): String? = MediaRules.baseLang(l)
+
+  /** A regional preference applies once, after real tracks arrive; a manual choice always wins. */
+  private fun applyPreferredAudio(tracks: Tracks) {
+    val p = player ?: return
+    val audio = numbered(tracks, C.TRACK_TYPE_AUDIO)
+    val wanted = audioChoice.choose(audioAttempt, audio.map {
+      val f = it.group.getTrackFormat(it.index)
+      MediaRules.AudioTrack(f.language, f.label)
+    }) ?: return
+    // The whole track is the key: `por` can occur on both a generic and a Brazilian-labeled track.
+    val found = audio.firstOrNull {
+      val f = it.group.getTrackFormat(it.index)
+      f.language == wanted.language && f.label == wanted.label
+    } ?: return
+    if (found.group.isTrackSelected(found.index)) return
+    // This property change reports new tracks immediately, before selectTrack would otherwise
+    // be mistaken for a person's manual choice.
+    pendingAutomaticAudio = audio.indexOf(found) + 1
+    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+      .setOverrideForType(TrackSelectionOverride(found.group.mediaTrackGroup, found.index))
+      .build()
+  }
+
+  /** The UI and the shell's own audio selection must not become a manual choice on fallback. */
+  private fun isAutomaticAudio(id: Int): Boolean {
+    if (id < 0 || id == pendingAutomaticAudio) {
+      pendingAutomaticAudio = -1
+      return true
+    }
+    return false
+  }
 
   /**
    * Like mpv's `subs-with-matching-audio=forced` on desktop: an automatically chosen subtitle
@@ -732,6 +767,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       sideSubs.clear()
       wantSub = null
       forcedMime = null
+      audioAttempt++
       loadedSent = false
       started = false
       ended = false
@@ -861,7 +897,10 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       val args = invoke.getArgs()
       val b = p.trackSelectionParameters.buildUpon()
       fun list(s: String) = MediaRules.languageList(s)
-      if (args.has("audio")) b.setPreferredAudioLanguages(*list(args.getString("audio")))
+      if (args.has("audio")) {
+        audioChoice = AudioAutoChoice(args.getString("audio"))
+        b.setPreferredAudioLanguages(*list(args.getString("audio")))
+      }
       if (args.has("subs")) b.setPreferredTextLanguages(*list(args.getString("subs")))
       p.trackSelectionParameters = b.build()
       invoke.resolve()
@@ -884,6 +923,14 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
         } else {
           val id = args.getInt("id")
           if (type == C.TRACK_TYPE_TEXT) autoSub = id <= 0
+          else {
+            // `aid=auto` comes from the shell as a file opens, never from the person: don't
+            // mistake it for a manual track or erase what they chose on the previous source.
+            if (id > 0 && !isAutomaticAudio(id)) numbered(p.currentTracks, C.TRACK_TYPE_AUDIO).getOrNull(id - 1)?.let {
+              val f = it.group.getTrackFormat(it.index)
+              audioChoice.manual(audioAttempt, MediaRules.AudioTrack(f.language, f.label))
+            }
+          }
           b.setTrackTypeDisabled(type, false).clearOverridesOfType(type)
           if (id > 0) {
             numbered(p.currentTracks, type).getOrNull(id - 1)?.let {

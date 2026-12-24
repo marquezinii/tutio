@@ -577,6 +577,7 @@
         {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
         {#if !isKnownLang(prefs.audioLangs)}<option value={prefs.audioLangs}>{prefs.audioLangs}</option>{/if}
       </select>
+      <span class="hint audio-hint">{t("settings.audioLangHint")}</span>
 
       <span class="grid-label">{t("settings.autoNext")}</span>
       <label class="switch">
@@ -957,6 +958,9 @@
     .layout {
       grid-template-columns: minmax(0, 1fr);
     }
+    .audio-hint {
+      grid-column: 1;
+    }
     /* No room for a column: the sections become one line that stays under the top bar. */
     .side {
       z-index: 5;
@@ -1316,6 +1320,11 @@
   .hint {
     font-size: 13px;
     color: var(--slate);
+  }
+  .audio-hint {
+    grid-column: 2;
+    max-width: 52ch;
+    margin-top: -8px;
   }
   .rows {
     list-style: none;

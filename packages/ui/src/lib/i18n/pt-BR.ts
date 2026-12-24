@@ -549,6 +549,7 @@ export default {
   "settings.hideCam": "Esconder gravações de cinema",
   "settings.hideCamHint": "CAM, TS e screeners são ignorados em vez de ficarem por último.",
   "settings.audioLang": "Idioma do áudio",
+  "settings.audioLangHint": "Por exemplo, pt-BR,pob,pt,por,en escolhe a dublagem brasileira quando o arquivo a identifica. Você pode trocar a faixa durante o vídeo.",
   "settings.langApp": "Igual ao do app",
   "settings.autoNext": "Tocar o próximo episódio",
   "settings.autoNextHint": "Quando um episódio acaba, o próximo começa depois de uma contagem curta.",

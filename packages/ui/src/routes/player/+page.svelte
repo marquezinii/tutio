@@ -26,6 +26,7 @@
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { StallWatch } from "#lib/player/stall.ts";
+  import { AudioAutoChoice, defaultAudioLanguages } from "#lib/player/audio.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
   import { focusIn, menuKey } from "#lib/a11y.ts";
   import { isAndroid } from "#lib/platform.ts";
@@ -242,7 +243,9 @@
   const stalled = new StallWatch((mine) => {
     if (mine === attempt && gotPicture && !paused && !exiting && !ending) failed(t("player.stalled"));
   });
-
+  // Once per file, when its real tracks arrive. A later track-list (subtitles, new audio
+  // metadata) must not put the default language back over a choice the person made.
+  let autoAudio = $state(new AudioAutoChoice<Track>("en,eng"));
   const audioTracks = $derived(tracks.filter((tr) => tr.type === "audio"));
   const subTracks = $derived(tracks.filter((tr) => tr.type === "sub"));
   // Some add-ons (anime) number no seasons: "Episode 5", not "S0 E5" (which is an extra). Null
@@ -707,10 +710,22 @@
             // Windows: this device didn't take Dolby or DTS as they are; the film goes on decoded.
             if (e.value === true) flash("volume", t("sound.passthroughRefused"), 4000);
             break;
-          case "track-list":
-            tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];
+          case "track-list": {
+            const listed = Array.isArray(e.value) ? (e.value as Track[]) : [];
+            // The default language may only be chosen once per attempt; a manual choice wins after
+            // that, and is remembered by language+label for the next automatic source.
+            const selected = listed.find((tr) => tr.type === "audio" && tr.selected);
+            const wanted = autoAudio.choose(attempt, listed);
+            if (wanted && wanted.id !== selected?.id) {
+              const mine = attempt;
+              api.playerSet("aid", wanted.id).then(() => {
+                if (mine === attempt) tracks = listed.map((track) => track.type === "audio" ? { ...track, selected: track.id === wanted.id } : track);
+              }).catch(() => {});
+            }
+            tracks = listed;
             lastSub = tracks.find((tr) => tr.type === "sub" && tr.selected)?.id ?? lastSub;
             break;
+          }
           case "eof-reached":
             // keep-open=yes means mpv pauses on the last frame instead of sending end-file.
             if (e.value === true && status !== "error" && gotPicture) ended();
@@ -1088,6 +1103,9 @@
   }
   function selectTrack(kind: "aid" | "sid", id: number | "no") {
     sendToPlayer(api.playerSet(kind, String(id)), playerFailed);
+    if (kind === "aid" && typeof id === "number") {
+      autoAudio.manual(attempt, tracks, id);
+    }
     menu = null;
     // Like Netflix: the profile's next titles start the way it left subtitles (off, or on in
     // that language) instead of switching them back on by themselves.
@@ -1298,6 +1316,7 @@
       fallback = prefs.sourceMode !== "manual";
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
+      autoAudio.preferences = prefs.audioLangs?.trim() || defaultAudioLanguages(locale());
       fullscreen = await isFull().catch(() => false);
       if (exiting) return;
       if (inTauri && (prefs.startFullscreen || isAndroid) && !fullscreen) {

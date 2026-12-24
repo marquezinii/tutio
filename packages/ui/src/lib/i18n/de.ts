@@ -549,6 +549,7 @@ export default {
   "settings.hideCam": "Kinoaufnahmen ausblenden",
   "settings.hideCamHint": "CAM, TS und Screener werden übersprungen statt zuletzt versucht.",
   "settings.audioLang": "Audiosprache",
+  "settings.audioLangHint": "Zum Beispiel wählt pt-BR,pob,pt,por,en brasilianisches Portugiesisch, wenn die Datei es erkennt. Die Spur kannst du im Player wechseln.",
   "settings.langApp": "Wie die App",
   "settings.autoNext": "Nächste Folge abspielen",
   "settings.autoNextHint": "Wenn eine Folge endet, startet die nächste nach einem kurzen Countdown.",
