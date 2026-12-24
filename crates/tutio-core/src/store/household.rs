@@ -432,7 +432,7 @@ mod tests {
         s.set_account_kids(kid, true).unwrap();
         // Saving the same one again settles nothing.
         s.set_setting(keys::LANGUAGE, "pt-BR").unwrap();
-        assert_eq!(s.setting(keys::LANGUAGE_RATING).unwrap(), None);
+        assert_eq!(s.profile_prefs(kid).unwrap().len(), 0);
         s.set_setting(keys::LANGUAGE, "en").unwrap();
         s.set_setting(keys::LANGUAGE, "fr").unwrap();
         // Its screen follows the device; the country that rates its titles doesn't.
@@ -449,12 +449,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rated(kid).as_deref(), Some("pt-BR"));
-        // The interface can neither read nor move it.
+        // It is the profile's alone: one marked afterwards is rated by the language of then.
+        let later = s.create_profile("Teen", PROFILE_COLOR, None).unwrap().id;
+        s.set_account_kids(later, true).unwrap();
+        assert_eq!(rated(later).as_deref(), Some("fr"));
+        // The interface can neither read nor move it, and it leaves with the account.
+        let uid = s
+            .profiles()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == kid)
+            .unwrap()
+            .uid;
+        let key = keys::language_rating(&uid);
+        assert_eq!(s.setting(&key).unwrap().as_deref(), Some("pt-BR"));
         assert_eq!(
-            s.page_setting_refusal(P, keys::LANGUAGE_RATING, "en")
-                .unwrap(),
+            s.page_setting_refusal(P, &key, "en").unwrap(),
             Some("not_allowed")
         );
+        s.forget_account("Me", &[]).unwrap();
+        assert_eq!(s.setting(&key).unwrap(), None);
     }
 
     /// A kids profile can't change the language or the TMDB switch, which decide its titles.

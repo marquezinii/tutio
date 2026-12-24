@@ -105,10 +105,14 @@ pub const LANGUAGE: &str = "language";
 /// interface, R-SET-1).
 pub const LANGUAGE_SYSTEM: &str = "language.system";
 
-/// The device's language from before it first changed with a kids profile around: whose country
-/// rates the titles of a kids profile that chose none, so following the system's (R-SET-1) never
+pub const LANGUAGE_RATING_PREFIX: &str = "language.rating.";
+
+/// The device's language from before it first changed under a kids profile, keyed by its uid:
+/// whose country rates its titles while it chose none, so following the system's (R-SET-1) never
 /// moves their rating (R-PROF-10). The core's alone: the interface can't read or set it.
-pub const LANGUAGE_RATING: &str = "language.rating";
+pub fn language_rating(uid: &str) -> String {
+    format!("{LANGUAGE_RATING_PREFIX}{uid}")
+}
 
 /// Set once the welcome screen was answered on this device (written by the interface).
 pub const WELCOME_DONE: &str = "welcome_done";
@@ -146,7 +150,7 @@ pub fn is_device_secret(key: &str) -> bool {
     key.starts_with(SYNC_PREFIX)
         || key == ACTIVE_PROFILE
         || key.starts_with(PIN_TRIES_PREFIX)
-        || key == LANGUAGE_RATING
+        || key.starts_with(LANGUAGE_RATING_PREFIX)
 }
 
 /// Whether a setting goes into a backup file and comes back from one. Not this device's
@@ -199,8 +203,9 @@ mod tests {
         assert_eq!(UI, "ui");
         assert_eq!(LANGUAGE, "language");
         assert_eq!(LANGUAGE_SYSTEM, "language.system");
-        assert_eq!(LANGUAGE_RATING, "language.rating");
-        assert!(is_device_secret(LANGUAGE_RATING) && !travels_in_backup(LANGUAGE_RATING));
+        let rating = language_rating("abc");
+        assert_eq!(rating, "language.rating.abc");
+        assert!(is_device_secret(&rating) && !travels_in_backup(&rating));
         assert_eq!(WELCOME_DONE, "welcome_done");
         assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");
         assert_eq!(DEFAULTS_OPENSUBTITLES, "defaults.opensubtitles");

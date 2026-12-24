@@ -212,12 +212,14 @@ impl Store {
             }
             self.conn.execute(
                 "DELETE FROM settings WHERE key IN (?1, ?2)
-                   OR key = ?3 || (SELECT uid FROM profiles WHERE id = ?4)",
+                   OR key IN (SELECT ?3 || uid FROM profiles WHERE id = ?4)
+                   OR key IN (SELECT ?5 || uid FROM profiles WHERE id = ?4)",
                 params![
                     crate::keys::subs_choice(id),
                     crate::keys::pin_tries(id),
                     crate::keys::PROFILE_PREFS_PREFIX,
-                    id
+                    id,
+                    crate::keys::LANGUAGE_RATING_PREFIX
                 ],
             )?;
             self.conn

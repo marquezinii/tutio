@@ -152,27 +152,30 @@ impl Store {
     }
 
     /// The language whose country rates a kids `profile`'s titles (R-PROF-10): its own, else
-    /// the device's from before it first changed by itself ([`keys::LANGUAGE_RATING`]).
+    /// the device's from before it changed under it ([`keys::language_rating`]).
     pub fn rating_language(&self, profile: i64) -> Result<Option<String>> {
         if !self.profile_prefs(profile)?.contains_key(LANG)
-            && let Some(kept) = self.setting(keys::LANGUAGE_RATING)?
+            && let Some(uid) = self.uid_of(profile)?
+            && let Some(kept) = self.setting(&keys::language_rating(&uid))?
         {
             return Ok(Some(kept));
         }
         self.language(profile)
     }
 
-    /// Before the device's language becomes `new`: with a kids profile around, the one it was
-    /// is kept to go on rating its titles ([`Self::rating_language`]).
+    /// Before the device's language becomes `new`: each kids profile keeps the one it was, if
+    /// it kept none yet, to go on rating its titles ([`Self::rating_language`]).
     pub(super) fn keep_rating_language(&self, new: &str) -> Result<()> {
-        if self.setting(keys::LANGUAGE_RATING)?.is_none()
-            && let Some(was) = self.setting(keys::LANGUAGE)?
-            && was != new
-        {
-            for p in self.profiles()? {
-                if self.is_kids(p.id)? {
-                    return self.set_setting(keys::LANGUAGE_RATING, &was);
-                }
+        let Some(was) = self.setting(keys::LANGUAGE)?.filter(|was| was != new) else {
+            return Ok(());
+        };
+        for p in self.profiles()? {
+            let key = keys::language_rating(&p.uid);
+            if !self.is_kids(p.id)? {
+                self.conn
+                    .execute("DELETE FROM settings WHERE key = ?1", [&key])?;
+            } else if self.setting(&key)?.is_none() {
+                self.set_setting(&key, &was)?;
             }
         }
         Ok(())

@@ -113,7 +113,7 @@ impl Store {
         tx.execute(
             "DELETE FROM settings WHERE key LIKE ?1 || '%' OR key LIKE ?2 || '%'
                OR key LIKE ?3 || '%' OR key LIKE ?4 || '%'
-               OR key LIKE ?5 || '%' OR key LIKE ?6 || '%' OR key = ?7",
+               OR key LIKE ?5 || '%' OR key LIKE ?6 || '%' OR key = ?7 OR key LIKE ?8 || '%'",
             [
                 keys::CURSOR_PREFIX,
                 keys::PENDING_ADDONS_PREFIX,
@@ -122,6 +122,7 @@ impl Store {
                 keys::SUBS_CHOICE_PREFIX,
                 keys::PIN_TRIES_PREFIX,
                 keys::ACTIVE_PROFILE,
+                keys::LANGUAGE_RATING_PREFIX,
             ],
         )?;
         tx.execute(
