@@ -229,9 +229,9 @@
     // What the person has of the title, by the id it is kept under.
     let kept = "";
     let seenLoad: Promise<void>;
-    const lookUp = (as: string) => {
+    const lookUp = (as: string, alsoKnownAs?: string) => {
       kept = as;
-      library.open(as);
+      library.open(as, alsoKnownAs);
       seen = new Set();
       touched = new TouchedMarks();
       seenLoad = api
@@ -249,8 +249,9 @@
       .then((m) => {
         if (stale) return false;
         meta = m;
-        // Its IMDb id took the place of the one in the address (`AddonClient::meta`).
-        if (m.id !== metaId) lookUp(m.id);
+        // Its IMDb id took the place of the one in the address (`AddonClient::meta`), which a
+        // card saved it to the library by.
+        if (m.id !== metaId) lookUp(m.id, metaId);
         const target = wanted ? m.videos.find((v) => v.id === wanted) : undefined;
         season = target ? (target.season ?? 0) : (seasons[0]?.season ?? null);
         openedAt = target?.id ?? null;
