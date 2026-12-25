@@ -11,6 +11,10 @@ const ADDON_HALF_LIFE: i64 = 30 * 24 * 3600;
 /// week, and a debrid service that was down comes back.
 const SOURCE_HALF_LIFE: i64 = 3 * 24 * 3600;
 
+/// Runs at every start, so it goes by the index (v23): the date is stored after the value, and
+/// without it every cached page would be read from disk to find the old ones.
+const PRUNE: &str = "DELETE FROM cache WHERE fetched_at < ?1";
+
 /// How much of a record `age_secs` old still counts (1 when new, ½ after `half_life`).
 /// A clock moved back counts as new.
 fn faded(age_secs: i64, half_life: i64) -> f64 {
@@ -51,10 +55,7 @@ impl Store {
 
     /// Drop cache entries older than `max_age_secs` (called at startup).
     pub fn cache_prune(&self, max_age_secs: i64) -> Result<usize> {
-        Ok(self.conn.execute(
-            "DELETE FROM cache WHERE fetched_at < ?1",
-            [now() - max_age_secs],
-        )?)
+        Ok(self.conn.execute(PRUNE, [now() - max_age_secs])?)
     }
 
     // ---- automatic source choice: what played here ----------------------------------
@@ -230,6 +231,16 @@ mod tests {
             1,
             "everything is older than the future"
         );
+    }
+
+    #[test]
+    fn pruning_reads_only_what_is_old() {
+        let s = Store::open_in_memory().unwrap();
+        let plan: String = s
+            .conn
+            .query_row(&format!("EXPLAIN QUERY PLAN {PRUNE}"), [0], |r| r.get(3))
+            .unwrap();
+        assert!(plan.contains("INDEX cache_fetched"), "{plan}");
     }
 
     #[test]

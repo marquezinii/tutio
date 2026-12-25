@@ -581,6 +581,18 @@ test("a title found by another id is the one in the library, with its marks and 
   await expect(page.getByRole("button", { name: "Seen", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("a title saved by the id of its card is in the library on its page, and can leave it there", async ({ page, context }) => {
+  const core = await webVersion(context, { "tt4000": {} });
+  let saved = ["tmdb:7", "tt1"];
+  core.answers.library_list = () => saved.map((metaId) => ({ metaId, metaType: "movie", name: MOVIE.name, poster: null, addedAt: 1 }));
+  core.answers.library_remove = ({ metaId }: { metaId: string }) => void (saved = saved.filter((id) => id !== metaId));
+  await page.goto("/detail/movie/tmdb:7");
+  await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "In library" }).click();
+  await expect(page.getByRole("button", { name: "Library", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => saved).toEqual(["tt1"]);
+});
+
 test("after the volume slider, a button click lets it fold again", async ({ page, context }) => {
   await webVersion(context, { "a.wav": {} });
   await watch(page);

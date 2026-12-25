@@ -2,7 +2,8 @@ import { api } from "./api";
 import { cached, listMs } from "./cache";
 import type { MetaPreview } from "./types";
 
-const HOUR = 60 * 60_000;
+/** As long as `api.catalog` holds a list: the first answer may be an old copy being renewed. */
+const KEPT_MS = 2 * 60_000;
 
 /**
  * What's popular, shown on Search while the box is empty: the top titles of the first movie
@@ -12,7 +13,7 @@ const HOUR = 60 * 60_000;
  */
 export async function loadTrending(): Promise<MetaPreview[]> {
   try {
-    return await cached("trending", listMs(6 * HOUR), async () => {
+    return await cached("trending", listMs(KEPT_MS), async () => {
       const board = await api.board();
       const c = board.find((x) => x.type === "movie") ?? board[0];
       // No add-on yet (first launch installs one in the background): ask again next time

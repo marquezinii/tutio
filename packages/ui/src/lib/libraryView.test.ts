@@ -16,6 +16,14 @@ it("finds_a_title_by_the_name_shown_and_by_the_add_ons", () => {
   expect(ids({ query: " TUBA " })).toEqual(["tt2"]);
 });
 
+it("accents_never_count_against_what_was_typed", () => {
+  expect(ids({ query: "chefao" })).toEqual(["tt1"]);
+  expect(ids({ query: "tubarao" })).toEqual(["tt2"]);
+  expect(ids({ query: "gódfáther" })).toEqual(["tt1"]);
+  // Only an accent so far (a dead key): nothing typed yet.
+  expect(ids({ query: "\u0301" })).toHaveLength(3);
+});
+
 it("sorts_from_a_to_z_by_the_name_shown", () => {
   expect(ids({ sort: "name" })).toEqual(["tt3", "tt1", "tt2"]);
 });

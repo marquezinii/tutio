@@ -13,6 +13,9 @@ interface View {
   locale: string;
 }
 
+/** As names are compared here: without accents or capitals (R-DESC-4 says the same of the search). */
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
 export function shownTitles(items: LibraryItem[], { kind, query, sort, nameOf: read, locale }: View): LibraryItem[] {
   // Each name once: sorting compares it with a dozen others, and the list is sorted again as
   // each few official names arrive.
@@ -22,8 +25,8 @@ export function shownTitles(items: LibraryItem[], { kind, query, sort, nameOf: r
     if (name === undefined) names.set(i, (name = read(i)));
     return name;
   };
-  const q = query.trim().toLocaleLowerCase();
-  const called = (name: string) => name.toLocaleLowerCase().includes(q);
+  const q = fold(query).trim();
+  const called = (name: string) => fold(name).includes(q);
   const list = items.filter((i) => (kind === "all" || i.metaType === kind) && (!q || called(nameOf(i)) || called(i.name)));
   if (sort === "name") {
     const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });

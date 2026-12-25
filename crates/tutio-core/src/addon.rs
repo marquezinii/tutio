@@ -1,5 +1,7 @@
 //! Installed addons and the HTTP client that talks to them.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -8,6 +10,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::error::{Error, Result};
+use crate::rt::Instant;
 use crate::tmdb::is_imdb;
 use crate::types::{
     CatalogResponse, FullCatalogResponse, Manifest, ManifestResource, Meta, MetaPreview,
@@ -221,7 +224,14 @@ pub struct AddonClient {
     /// The limit of a request that sets none of its own. Each request carries it: a browser's
     /// fetch has no client-wide limit (a native client also enforces it itself).
     timeout: Duration,
+    /// The catalogs that let a search wait to its limit ([`Self::catalog_within`]): when, and the
+    /// last thing they were asked and didn't answer.
+    hung: Arc<Mutex<HashMap<String, (Instant, String)>>>,
 }
+
+/// How long a catalog that hung is given less time to answer a search, and how much less.
+const HUNG_FOR: Duration = Duration::from_secs(30);
+const HUNG_SHARE: u32 = 4;
 
 impl Default for AddonClient {
     fn default() -> Self {
@@ -249,7 +259,11 @@ impl AddonClient {
             .user_agent(concat!("Tutio/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("static reqwest configuration is valid");
-        Self { http, timeout }
+        Self {
+            http,
+            timeout,
+            hung: Arc::default(),
+        }
     }
 
     /// In a browser: no client-wide or connect limit (fetch has neither; each request gets
@@ -259,7 +273,11 @@ impl AddonClient {
         let http = reqwest::Client::builder()
             .build()
             .expect("static reqwest configuration is valid");
-        Self { http, timeout }
+        Self {
+            http,
+            timeout,
+            hung: Arc::default(),
+        }
     }
 
     /// The shared HTTP client (connection pool), for other API calls such as imports.
@@ -347,7 +365,10 @@ impl AddonClient {
     }
 
     /// [`Self::catalog`] with its own time limit, for searches that fan out to many catalogs:
-    /// one slow add-on mustn't hold back every row.
+    /// one slow add-on mustn't hold back every row. One that hangs (free hosting asleep) takes
+    /// the whole limit once, not at every letter: for the next [`HUNG_FOR`] it gets a quarter of
+    /// it, until it answers in time again. Asked for the same thing once more ("Try again") it
+    /// gets all of it: the person is waiting for that answer, and a quarter just wasn't enough.
     pub async fn catalog_within(
         &self,
         addon: &Addon,
@@ -356,14 +377,25 @@ impl AddonClient {
         extra: &[(&str, &str)],
         limit: Duration,
     ) -> Result<Vec<MetaPreview>> {
-        crate::rt::timeout(limit, self.catalog(addon, kind, id, extra))
-            .await
-            .unwrap_or_else(|_| {
-                Err(Error::Invalid(format!(
-                    "request_failed: {} took too long to answer",
-                    crate::error::redact(&addon.transport_url)
-                )))
-            })
+        let key = format!("{}|{kind}|{id}", addon.transport_url);
+        let asked = format!("{extra:?}");
+        let hurried = (self.hung.lock().unwrap().get(&key))
+            .is_some_and(|(at, last)| at.elapsed() < HUNG_FOR && *last != asked);
+        let given = if hurried { limit / HUNG_SHARE } else { limit };
+        if let Ok(answer) = crate::rt::timeout(given, self.catalog(addon, kind, id, extra)).await {
+            self.hung.lock().unwrap().remove(&key);
+            return answer;
+        }
+        let mut hung = self.hung.lock().unwrap();
+        if !hurried {
+            hung.insert(key, (Instant::now(), asked));
+        } else if let Some((_, last)) = hung.get_mut(&key) {
+            *last = asked;
+        }
+        Err(Error::Invalid(format!(
+            "request_failed: {} took too long to answer",
+            crate::error::redact(&addon.transport_url)
+        )))
     }
 
     /// A catalog with everything its items say (cast, country, episodes), for the Discover page's

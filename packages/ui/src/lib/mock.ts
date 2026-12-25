@@ -459,19 +459,22 @@ const handlers: Handlers = {
     const q = encodeURIComponent(query);
     const rows = await Promise.all(
       (["movie", "series"] as const).map(async (type) => {
-        const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top/search=${q}.json`).catch(() => ({ metas: [] }));
+        const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top/search=${q}.json`).catch(() => null);
         return {
           catalog: { transportUrl: CINEMETA, addonName: "Cinemeta", type, id: "top", name: "Busca" },
-          result: { addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize).filter(forKids) },
+          result: r
+            ? { addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize).filter(forKids) }
+            : { addonName: "Cinemeta", status: "err" as const, message: "request_failed" },
         };
       }),
     );
     const plain = (s: string) => s.toLowerCase().replace(/^(the|an?) /, "").replace(/[^\p{L}\p{N}]/gu, "");
     const typed = plain(query);
-    const called = rows.flatMap((r) => r.result.data.filter((m) => plain(m.name) === typed).slice(0, 1));
-    const opens = rows.flatMap((r) => r.result.data.filter((m) => plain(m.name).startsWith(typed)).slice(0, 1));
+    const found = (r: (typeof rows)[number]) => (r.result.status === "ok" ? r.result.data : []);
+    const called = rows.flatMap((r) => found(r).filter((m) => plain(m.name) === typed).slice(0, 1));
+    const opens = rows.flatMap((r) => found(r).filter((m) => plain(m.name).startsWith(typed)).slice(0, 1));
     const top = called.length ? called : opens.slice(0, 1);
-    const holds = (r: (typeof rows)[number]) => Number(r.result.data.some((m) => m.id === top[0]?.id));
+    const holds = (r: (typeof rows)[number]) => Number(found(r).some((m) => m.id === top[0]?.id));
     return { top, rows: rows.sort((a, b) => holds(b) - holds(a)) };
   },
   profiles_list: () => ({ profiles, active }),

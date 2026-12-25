@@ -154,6 +154,17 @@ pub fn board_catalogs(addons: &[Addon]) -> Vec<CatalogRef> {
         .collect()
 }
 
+/// How long a list kept for `age` seconds waits for the fresh one before it is shown. Home paints
+/// from what the device keeps, and a list a day or two old does no harm; after more days away it
+/// would be another week's Top 10, so the add-on gets a moment first.
+pub fn catalog_wait(age: i64) -> Duration {
+    if age > 3 * 86_400 {
+        Duration::from_secs(2)
+    } else {
+        Duration::ZERO
+    }
+}
+
 /// Streams from every addon that supports the item, yielded in completion order.
 pub fn streams_from_all<'a>(
     client: &'a AddonClient,
@@ -205,7 +216,8 @@ pub async fn first_meta(
     Err(last_err.unwrap_or_else(|| Error::Invalid(format!("no_details: {id}"))))
 }
 
-/// How long one catalog gets to answer a search before its row shows as failed.
+/// How long one catalog gets to answer a search before its row shows as failed (less right after
+/// it hung: [`AddonClient::catalog_within`]).
 const SEARCH_LIMIT: Duration = Duration::from_secs(4);
 
 /// Search every catalog that supports the `search` extra, in parallel.
@@ -395,6 +407,19 @@ mod tests {
                 row("B", "series", "new", "new"),
             ]
         );
+    }
+
+    /// Whoever opens the app most days never waits; after a longer time away the lists get a
+    /// moment to be today's.
+    #[test]
+    fn only_a_list_from_days_ago_waits_for_the_fresh_one() {
+        let hour = 3600;
+        for age in [-5, 0, hour, 24 * hour, 72 * hour] {
+            assert_eq!(catalog_wait(age), Duration::ZERO, "{age}");
+        }
+        for age in [72 * hour + 1, 30 * 24 * hour] {
+            assert_eq!(catalog_wait(age), Duration::from_secs(2), "{age}");
+        }
     }
 
     /// A search asks every catalog that takes `search`, each as its own row: named by the

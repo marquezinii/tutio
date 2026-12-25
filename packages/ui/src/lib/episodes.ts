@@ -1,3 +1,4 @@
+import { isDayOnly } from "./i18n/index.svelte";
 import type { Video } from "./types";
 
 /** A video counts as watched past this share of its length (same as the backend's). */
@@ -113,7 +114,7 @@ export function seasonSummaries(videos: Video[], seen: Set<string>, now = Date.n
     dates.sort((a, b) => Date.parse(a) - Date.parse(b));
     const count = { season, total: own.length, seen: own.filter((v) => seen.has(v.id)).length };
     // An announced season often has a date for its first episode only: the others come after it.
-    return dates.length ? { ...count, from: dates[0], to: dates.at(-1), soon: Date.parse(dates[0]) > now } : count;
+    return dates.length ? { ...count, from: dates[0], to: dates.at(-1), soon: outAt(dates[0]) > now } : count;
   });
 }
 
@@ -173,8 +174,19 @@ export function airedEpisodes(videos: Video[], now = Date.now()): Set<string> {
   return aired;
 }
 
+/**
+ * When something dated `released` comes out. A day without an hour is written as midnight UTC,
+ * still the evening before in the Americas: there it comes with this device's day, the one its
+ * date is shown as.
+ */
+function outAt(released: string): number {
+  const at = Date.parse(released);
+  if (!isDayOnly(released)) return at;
+  const [year, month, day] = released.slice(0, 10).split("-").map(Number);
+  return Math.max(at, new Date(year, month - 1, day).getTime());
+}
+
 /** An episode announced but not out yet (no add-on has it to play). */
 export function upcoming(v: Video, now = Date.now()): boolean {
-  const at = v.released ? Date.parse(v.released) : Number.NaN;
-  return at > now;
+  return !!v.released && outAt(v.released) > now;
 }

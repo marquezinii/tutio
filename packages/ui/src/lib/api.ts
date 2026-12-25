@@ -190,8 +190,10 @@ export const api = {
 
   board: () => invoke("board"),
   discoverCatalogs: () => invoke("discover_catalogs"),
+  /** Kept here only long enough for one screen's requests to share an answer. The database keeps
+   * the lists: its last copy comes at once, maybe old, and the fresh one is there by the next look. */
   catalog: (c: CatalogRef, genre?: string) =>
-    cached(JSON.stringify(["cat", c.transportUrl, c.type, c.id, genre ?? ""]), listMs(15 * MIN), () =>
+    cached(JSON.stringify(["cat", c.transportUrl, c.type, c.id, genre ?? ""]), listMs(2 * MIN), () =>
       invoke("catalog", {
         transportUrl: c.transportUrl,
         kind: c.type,

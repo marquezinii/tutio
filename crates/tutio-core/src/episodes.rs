@@ -178,6 +178,18 @@ fn out_since(at: i64, since: i64) -> bool {
     }
 }
 
+/// Whether something dated `at` is out at `now`. A day without an hour is out from noon UTC: its
+/// midnight is still the evening before in the Americas, where the title page says "Coming"
+/// until the day begins (`upcoming` in `packages/ui/src/lib/episodes.ts`). The core doesn't know
+/// the device's time zone; by noon the day has begun in all of them.
+fn is_out(at: i64, now: i64) -> bool {
+    if at % DAY == 0 {
+        at + DAY / 2 <= now
+    } else {
+        at <= now
+    }
+}
+
 /// The series has a **new episode** at `now`: one of its own (never an extra) that is out,
 /// isn't marked as seen, comes after the last one the profile watched (in watching order) and
 /// came out after the last time the profile watched or marked anything of it. A series only
@@ -194,7 +206,7 @@ pub fn has_new_episode(series: &FollowedSeries, videos: &[Video], now: i64) -> b
     own[last.map_or(0, |i| i + 1)..].iter().any(|v| {
         !series.seen.contains(&v.id)
             && released(v)
-                .is_some_and(|at| out_since(at, since) && at <= now && Some(at) != with_last)
+                .is_some_and(|at| out_since(at, since) && is_out(at, now) && Some(at) != with_last)
     })
 }
 
@@ -401,6 +413,16 @@ pub(crate) mod tests {
             f.last_activity = Some(secs("2027-01-16T01:00:00Z"));
             assert!(!has_new_episode(&f, &videos, now + 2 * DAY), "{released}");
         }
+        // That same evening it is not out yet: a card never says so before the title page does.
+        let videos = vec![
+            video("tt1:1:1", Some(1), 1, Some("2027-01-08")),
+            video("tt1:1:2", Some(1), 2, Some("2027-01-15")),
+        ];
+        let mut f = followed("tt1");
+        f.watched.insert("tt1:1:1".into());
+        f.last_activity = Some(secs("2027-01-14T01:00:00Z"));
+        assert!(!has_new_episode(&f, &videos, secs("2027-01-15T00:30:00Z")));
+        assert!(has_new_episode(&f, &videos, secs("2027-01-15T12:00:00Z")));
         // With an hour, the hour decides.
         let timed = vec![
             video("tt1:1:1", Some(1), 1, Some("2027-01-08T02:00:00Z")),

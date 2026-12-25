@@ -509,6 +509,30 @@ async fn signing_out_empties_the_browser() {
     );
 }
 
+/// How long an old copy lets the fresh one go first depends on its age; what comes later than
+/// that is there the next time.
+#[tokio::test]
+async fn an_old_copy_waits_for_the_fresh_one_as_long_as_its_age_says() {
+    use std::time::Duration;
+    let (web, page) = web();
+    let asked = async |wait: fn(i64) -> Duration| {
+        web.store.lock().unwrap().cache_put("list", "1").unwrap();
+        let fresh = async { Ok::<i32, String>(2) };
+        let shown = web.cached("list".into(), -1, wait, fresh);
+        let behind = async {
+            tokio::task::yield_now().await;
+            let tasks: Vec<_> = page.tasks.borrow_mut().drain(..).collect();
+            futures::future::join_all(tasks).await;
+        };
+        let (shown, ()) = tokio::join!(shown, behind);
+        let kept = web.store.lock().unwrap().cache_get("list").unwrap();
+        (shown.unwrap(), kept.unwrap().0)
+    };
+    let new = |age: i64| Duration::from_secs(if age < 60 { 5 } else { 0 });
+    assert_eq!(asked(new).await, (2, "2".to_owned()));
+    assert_eq!(asked(|_| Duration::ZERO).await, (1, "2".to_owned()));
+}
+
 /// An answer that was on its way when the person signed out belongs to the account that left:
 /// its add-ons' addresses (some with personal keys) don't land in the database that comes after.
 #[tokio::test]
@@ -552,7 +576,7 @@ async fn an_answer_that_comes_after_signing_out_is_not_kept() {
         page.map(|p| p.len()).map_err(|e| e.to_string())
     };
     let shown = web
-        .cached("old".into(), -1, std::time::Duration::ZERO, again)
+        .cached("old".into(), -1, |_| std::time::Duration::ZERO, again)
         .await;
     assert_eq!(shown, Ok(1));
     let behind: Vec<_> = page.tasks.borrow_mut().drain(..).collect();

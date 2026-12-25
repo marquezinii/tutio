@@ -1077,6 +1077,115 @@ test("typing on keeps the results on screen until the next ones arrive", async (
   expect(await row.boundingBox()).toEqual(before);
 });
 
+// The rows outlive the search they were built for: the next one's best titles are at their start.
+test("a new search starts its rows from the beginning", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await search(page, "show");
+  const row = page.locator(".results .scroll-x").first();
+  const scrolled = () => row.evaluate((el) => el.scrollLeft);
+  await row.evaluate((el) => el.scrollTo({ left: 400, behavior: "instant" }));
+  expect(await scrolled()).toBeGreaterThan(200);
+  await page.getByRole("textbox", { name: "Search" }).fill("show 1");
+  await expect(page.getByRole("status").filter({ hasText: "“show 1”" })).toBeAttached();
+  await expect.poll(scrolled).toBe(0);
+});
+
+// Typing already brought the results: Enter only says the words are the ones meant.
+test("Enter keeps the results that are there, offline too, and puts a phone's keyboard away", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await search(page, "show 3");
+  let asked = 0;
+  await page.route(/\/catalog\/.*search=/, (route) => {
+    asked++;
+    return route.abort();
+  });
+  const box = page.getByRole("textbox", { name: "Search" });
+  await expect(box).toHaveAttribute("enterkeyhint", "search");
+  await box.press("Enter");
+  await expect(box).not.toBeFocused();
+  await expect(topResult(page)).toBeVisible();
+  expect(asked).toBe(0);
+  // It is kept among the recent ones.
+  await page.getByRole("button", { name: "Clear" }).first().click();
+  await expect(page.getByRole("button", { name: "show 3", exact: true })).toBeVisible();
+  // With a mouse and a keyboard the box keeps the focus, to go on typing.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await box.fill("film");
+  await box.press("Enter");
+  await expect(page.getByText("Your add-ons couldn't be reached")).toBeVisible();
+  await expect(box).toBeFocused();
+});
+
+// An Android keyboard still holds the last word when its search key is pressed: that key is meant
+// all the same. One that a keyboard keeps for itself (picking a Japanese word) comes as code 229.
+test("a phone's search key counts with the last word still underlined", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await page.getByRole("link", { name: "Search" }).locator("visible=true").first().click();
+  const box = page.getByRole("textbox", { name: "Search" });
+  await expect(box).toBeFocused();
+  const keyboard = await page.context().newCDPSession(page);
+  await keyboard.send("Input.imeSetComposition", { text: "show 3", selectionStart: 6, selectionEnd: 6 });
+  await expect(topResult(page)).toBeVisible();
+  await keyboard.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
+  await expect(box).toBeFocused();
+  await box.press("Enter");
+  await expect(box).not.toBeFocused();
+  await expect(box).toHaveValue("show 3");
+  await expect(topResult(page)).toBeVisible();
+});
+
+// Half of the search never answered: said under what was found, and under "nothing found".
+test("a catalog that fails in a search is said, with a way to try again", async ({ page }) => {
+  await openHome(page);
+  let down = true;
+  await page.route(/\/catalog\/(movie|series)\/.*search=/, (route) => {
+    const films = route.request().url().includes("/movie/");
+    if (down && !films) return route.abort();
+    return down && route.request().url().includes("zzz") ? route.fulfill({ json: { metas: [] } }) : route.fallback();
+  });
+  await search(page, "film 2");
+  const failed = page.getByText("Couldn't load this catalog from Cinemeta.");
+  await expect(failed).toHaveCount(1);
+  await expect(page.locator(".results h2").filter({ hasText: "Series" })).toHaveCount(0);
+  // Offline by the time it is tried again: what was found stays.
+  const offline = /\/catalog\/.*search=/;
+  await page.route(offline, (route) => route.abort());
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".box.busy")).toHaveCount(0);
+  await expect(topResult(page).getByRole("link", { name: /Film 2/ })).toBeVisible();
+  await expect(failed).toHaveCount(1);
+  await page.unroute(offline);
+  const box = page.getByRole("textbox", { name: "Search" });
+  await box.fill("zzz");
+  await expect(page.getByText("Nothing found for “zzz”")).toBeVisible();
+  await expect(failed).toHaveCount(1);
+  down = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".results h2").filter({ hasText: "Series" })).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
+// The popular titles under the empty box are a way out of Search like the results.
+for (const touch of [false, true]) {
+  test(`going back from a popular title finds its card${touch ? " on a phone" : ""}`, async ({ page }) => {
+    await page.setViewportSize(touch ? { width: 390, height: 500 } : { width: 1280, height: 420 });
+    await openHome(page);
+    await page.getByRole("link", { name: "Search" }).locator("visible=true").first().click();
+    const card = page.getByRole("region", { name: "Popular right now" }).getByRole("link", { name: /Film 8/ });
+    await card.scrollIntoViewIfNeeded();
+    const left = await page.evaluate(() => scrollY);
+    expect(left).toBeGreaterThan(50);
+    await card.click();
+    await expect(page.getByRole("heading", { name: "Film 8", level: 1 })).toBeVisible();
+    await page.goBack();
+    await expect(card).toBeFocused();
+    await expect.poll(() => page.evaluate((y) => Math.abs(scrollY - y), left)).toBeLessThan(3);
+  });
+}
+
 // The page offers only what the backend allows: another profile can't edit the main one,
 // and the family lock's switch is the main profile's alone.
 test("settings offer another profile no edit of the main one", async ({ page }) => {
