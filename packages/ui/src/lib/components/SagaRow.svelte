@@ -64,9 +64,16 @@
   .saga {
     --node: 24px;
     --under: 12px;
-    /* The shelf's own guess for a row of posters, with the line over them and longer names. */
-    --shelf-h: calc(var(--poster-w) * 1.5 + 106px + var(--node) + var(--under));
     animation: arrive 420ms var(--ease-out) both;
+  }
+  /* Gone back to, the page is as it was left: nothing arrives. */
+  :global(main.came-back) .saga {
+    animation: none;
+  }
+  /* Its real height from the start, not the shelf's guess for a row off the screen: names here
+     take one line or three, and what is under it must not move once it is drawn. */
+  .saga :global(.shelf) {
+    content-visibility: visible;
   }
   @keyframes arrive {
     from {
@@ -164,12 +171,13 @@
   li.here :global(.card .name) {
     color: var(--snow);
   }
-  /* The films of a saga begin alike: what tells them apart is at the end of the name. */
+  /* The films of a saga begin alike: what tells them apart is at the end of the name, on the
+     third line in some languages ("Harry Potter e as Relíquias da Morte: Parte 1"). */
   li :global(.card .name) {
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
     line-height: 1.35;
     white-space: normal;
     text-wrap: pretty;
@@ -194,9 +202,5 @@
   :global(html.mobile) .step {
     gap: 6px;
     font-size: 12px;
-  }
-  :global(html.mobile) li :global(.card .name) {
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
   }
 </style>

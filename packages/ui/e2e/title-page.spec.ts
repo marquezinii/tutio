@@ -1,5 +1,5 @@
 import { devices, expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { series, webVersion } from "./web";
+import { series, webVersion, type Core } from "./web";
 
 // The page of a movie or series: what it shows of the title, and the way to its sources.
 // The titles come from a small fixed Cinemeta (`about` changes what it says of one).
@@ -327,7 +327,8 @@ test.describe("a film's saga", () => {
     core.answers.meta = ({ id }: { id: string }) => FILMS.find((f) => f.id === id);
     core.answers.saga = answer;
     await page.goto(`/detail/movie/${FILMS[n - 1].id}`);
-    await expect(page.getByRole("heading", { name: FILMS[n - 1].name, level: 1 })).toBeVisible();
+    // The first page of a run: the server may still be building it.
+    await expect(page.getByRole("heading", { name: FILMS[n - 1].name, level: 1 })).toBeVisible({ timeout: 20_000 });
     return core;
   }
 
@@ -376,6 +377,63 @@ test.describe("a film's saga", () => {
     await page.getByRole("button", { name: "Seen", exact: true }).click();
     await expect.poll(() => core.asked.filter((a) => a.cmd === "saga").length).toBe(3);
     await expect(place(page, 4)).toContainText("Next to watch");
+  });
+
+  /** Scrolled down to "More like this", under where the saga goes; its first poster. */
+  async function moreLikeThis(page: Page) {
+    const poster = page.locator(".similar a.card").first();
+    await page.locator(".similar").scrollIntoViewIfNeeded();
+    await expect(poster).toBeVisible();
+    await page.evaluate(() => scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+    return poster;
+  }
+  const others = (core: Core) => {
+    core.answers.discover_catalogs = [{ transportUrl: "https://addon.example/manifest.json", addonName: "Films", type: "movie", id: "top", name: "Popular", genres: ["Action"] }];
+    core.answers.catalog = [MOVIE, ...FILMS.slice(4)].map((f, i) => ({ id: i ? `tt900${i}` : f.id, type: "movie", name: `Similar ${i}` }));
+  };
+
+  test("comes in without moving the row being read under it", async ({ page, context }) => {
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    const core = await webVersion(context);
+    others(core);
+    core.answers.meta = FILMS[2];
+    core.answers.saga = async () => (await held, saga("tt8003", [], "tt8004"));
+    await page.goto("/detail/movie/tt8003");
+    const poster = await moreLikeThis(page);
+    const at = (await poster.boundingBox())!.y;
+    answer();
+    await expect(row(page)).toBeAttached();
+    // Its entrance is over.
+    await expect(row(page).locator("..")).toHaveCSS("opacity", "1");
+    expect(Math.abs((await poster.boundingBox())!.y - at)).toBeLessThan(2);
+  });
+
+  test("is there as it was when going back to the film", async ({ page, context }) => {
+    const core = await webVersion(context);
+    others(core);
+    core.answers.meta = ({ id }: { id: string }) => FILMS.find((f) => f.id === id) ?? { ...FILMS[0], ...MOVIE };
+    core.answers.saga = ({ title }: { title: { id: string } }) => (title.id === "tt8003" ? saga("tt8003", [], "tt8004") : null);
+    await page.goto("/detail/movie/tt8003");
+    await expect(row(page)).toBeAttached();
+    const poster = await moreLikeThis(page);
+    const at = (await poster.boundingBox())!.y;
+    await poster.click();
+    await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
+    // A film on its own doesn't get the row of the one before it.
+    await expect.poll(() => core.asked.filter((a) => a.cmd === "saga").length).toBe(2);
+    await expect(row(page)).toHaveCount(0);
+    // Asked again, for what was seen meanwhile: the answer isn't what the page waits for.
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    core.answers.saga = async () => (await held, saga("tt8003", ["tt8004"], "tt8005"));
+    await page.goBack();
+    await expect(place(page, 4)).toContainText("Next to watch");
+    await expect.poll(async () => Math.abs((await poster.boundingBox())!.y - at)).toBeLessThan(2);
+    answer();
+    await expect(place(page, 5)).toContainText("Next to watch");
+    expect(Math.abs((await poster.boundingBox())!.y - at)).toBeLessThan(2);
   });
 
   test("is not there for a film on its own, and a series never asks", async ({ page, context }) => {
