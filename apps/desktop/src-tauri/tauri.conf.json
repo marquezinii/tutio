@@ -20,6 +20,7 @@
         "minWidth": 960,
         "minHeight": 600,
         "center": true,
+        "preventOverflow": { "width": 48, "height": 48 },
         "decorations": false,
         "transparent": false,
         "shadow": true,

@@ -13,3 +13,16 @@ test("the_browsers_own_keys_are_off", () => {
   assert.equal(others.length, 0);
   assert.equal(main.browserAcceleratorKeys, false);
 });
+
+test("the_first_window_fits_the_screen_with_its_buttons", () => {
+  // The page's own bar is the only frame: past the screen's edge there is no way to close Tutio.
+  assert.equal(main.decorations, false);
+  assert.equal(main.center, true);
+  // 1920x1080 at 150% leaves 1280x672 for a 1360x820 window. The runtime makes it fit, less this
+  // margin (physical pixels): Windows adds an invisible frame of some 12 px on each side of a
+  // window placed without it, so a margin of 0 would push the close button off by one.
+  assert.ok(main.preventOverflow?.width >= 32 && main.preventOverflow?.height >= 32);
+  // Below the smallest it takes, nothing can make it fit: no larger than a 1366x768 screen has.
+  assert.ok(main.minWidth <= 1366 - main.preventOverflow.width);
+  assert.ok(main.minHeight <= 768 - 48 - main.preventOverflow.height);
+});
