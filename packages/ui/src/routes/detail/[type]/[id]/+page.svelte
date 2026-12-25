@@ -4,7 +4,7 @@
   import { genreLabel } from "#lib/genres.ts";
   import { outcome } from "#lib/outcome.ts";
   import { trailerList, type Trailer } from "#lib/trailer.ts";
-  import { castOfTitle, peopleOn, personLink } from "#lib/cast.ts";
+  import { castOfTitle, peopleOn, personLink, titleRef } from "#lib/cast.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { net, onBack } from "#lib/net.svelte.ts";
@@ -29,6 +29,7 @@
   import SeasonPicker from "#lib/components/SeasonPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
+  import SagaRow from "#lib/components/SagaRow.svelte";
   import Face from "#lib/components/Face.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import TitleLogo from "#lib/components/TitleLogo.svelte";
@@ -45,7 +46,7 @@
   } from "#lib/playback.svelte.ts";
   import { isKids } from "#lib/session.svelte.ts";
   import { tick, untrack } from "svelte";
-  import type { CastMember, DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
+  import type { CastMember, DiscoverCatalog, Meta, Progress, Saga, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -404,6 +405,7 @@
       // Back to what is saved: a read that landed after this change knows it better than
       // the screen before the change did.
       await saveMarks(() => api.setWatched(items, on), ids, () => marks.savedBefore(rev, prev), screen);
+      marksSaved++;
     } catch (e) {
       // Those marks went back to what is saved: a read still out may set them again.
       marks.release(ids, rev);
@@ -503,6 +505,28 @@
   function openTrailer() {
     if (trailers.length) playingTrailers = [...trailers];
   }
+
+  // The saga a film is part of (R-DESC-12). Its row comes when the answer does, below what is on
+  // screen, and it is asked again once a mark is saved: another film may be the next one.
+  let saga = $state.raw<Saga | null>(null);
+  let marksSaved = $state(0);
+  $effect(() => {
+    void marksSaved;
+    if (meta?.type !== "movie" || !ui.localizedArt) {
+      saga = null;
+      return;
+    }
+    let stale = false;
+    api
+      .saga(titleRef(meta), locale())
+      .then((found) => {
+        if (!stale && found) saga = found;
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  });
 
   // "More like this": the same kind of title in its first genre a catalog can filter by,
   // Cinemeta's popular list first. Loaded once; the row itself waits until it scrolls in.
@@ -834,6 +858,9 @@
       {/if}
     </div>
 
+    {#if saga}
+      <div class="saga"><SagaRow {saga} /></div>
+    {/if}
     {#if similar}
       {#key meta.id}
         <div class="similar">
@@ -1119,8 +1146,12 @@
       opacity: 0;
     }
   }
+  .saga,
   .similar {
     margin-top: -12px;
+  }
+  .saga:last-child,
+  .similar {
     padding-bottom: 24px;
   }
   .credits {
@@ -1778,6 +1809,7 @@
   :global(html.mobile) .more-acts :global(.picker > .btn):active {
     background: rgba(245, 245, 245, 0.1);
   }
+  :global(html.mobile) .saga,
   :global(html.mobile) .similar {
     margin-top: 0;
   }

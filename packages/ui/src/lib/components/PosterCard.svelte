@@ -7,7 +7,17 @@
   import { onBack } from "#lib/net.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
 
-  let { meta }: { meta: MetaPreview } = $props();
+  let {
+    meta,
+    current = false,
+    about,
+  }: {
+    meta: MetaPreview;
+    /** The title whose page this is: shown among others, and no link. */
+    current?: boolean;
+    /** The id of the element that says more about it here (its place in a saga). */
+    about?: string;
+  } = $props();
   let loaded = $state(false);
   let failed = $state(false);
   let attempt = $state(0);
@@ -47,7 +57,15 @@
   const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
-<a class="card" class:landscape href={link} title={name} use:onVisible={shown}>
+<a
+  class="card"
+  class:landscape
+  href={current ? undefined : link}
+  aria-current={current ? "page" : undefined}
+  aria-describedby={about}
+  title={name}
+  use:onVisible={shown}
+>
   <div class="art" class:skeleton={seen && !loaded && !failed && sources.length > 0}>
     {#if hold}
       <!-- Waiting for the title in the app's language (a few milliseconds when known). -->
