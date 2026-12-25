@@ -193,6 +193,16 @@ impl Web {
         }));
     }
 
+    /// Reads the installed add-ons' manifests again (R-ADD-10). Signing out meanwhile keeps
+    /// nothing of theirs: only an add-on still here is touched.
+    pub(crate) async fn refresh_manifests(&self) {
+        match tutio_core::manifests::refresh(&self.client, &self.store).await {
+            Ok(true) if self.reload_addons().is_ok() => self.host.emit("addons-changed"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "could not read the add-ons' manifests again"),
+        }
+    }
+
     // ---- profiles -------------------------------------------------------------------------
 
     pub(crate) fn profiles_list(&self) -> Result<ProfilesState, String> {

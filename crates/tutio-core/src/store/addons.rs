@@ -2,9 +2,19 @@
 
 use rusqlite::params;
 
-use super::{AddonEntry, Store};
+use super::{AddonEntry, Store, now};
 use crate::addon::Addon;
 use crate::error::Result;
+use crate::types::Manifest;
+
+/// How long an add-on's manifest is taken as it was read (R-ADD-10): a little under a day, so
+/// whoever opens Tutio every evening at the same hour gets it every evening.
+const MANIFEST_FRESH_SECS: i64 = 20 * 3600;
+
+/// Where the cache remembers when an add-on's manifest was last read again.
+fn manifest_read(transport_url: &str) -> String {
+    format!("manifest|{transport_url}")
+}
 
 impl Store {
     /// Every installed addon in user order, enabled or not.
@@ -49,6 +59,46 @@ impl Store {
         )?;
         // Installed again after a removal: the removal must not be synced any more.
         self.clear_tombstone(0, "addon", &addon.transport_url)
+    }
+
+    /// The add-ons in use whose manifest is due to be read again ([`crate::manifests`]).
+    pub fn manifests_due(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT transport_url FROM addons WHERE enabled = 1
+               AND NOT EXISTS (SELECT 1 FROM cache WHERE key = ?1 || transport_url
+                               AND fetched_at BETWEEN ?2 AND ?3)
+             ORDER BY position",
+        )?;
+        let now = now();
+        let rows = stmt.query_map(
+            params![manifest_read(""), now - MANIFEST_FRESH_SECS, now],
+            |r| r.get(0),
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// What the add-on at `transport_url` says of itself now. True when it replaced the copy
+    /// kept here: an add-on removed meanwhile stays out, and an answer that isn't the add-on as
+    /// it was set up (another id, asking to be configured, nothing to offer) is a server with a
+    /// problem. It is no choice of the person's: nothing to sync.
+    pub fn refresh_manifest(&self, transport_url: &str, fresh: &Manifest) -> Result<bool> {
+        let installed = self.addons()?;
+        let Some(kept) = installed.iter().find(|a| a.transport_url == transport_url) else {
+            return Ok(false);
+        };
+        let kept = &kept.manifest;
+        self.cache_put(&manifest_read(transport_url), "1")?;
+        let lost_its_setup = fresh.behavior_hints.configuration_required
+            && !kept.behavior_hints.configuration_required;
+        let offers_nothing = fresh.resources.is_empty() && !kept.resources.is_empty();
+        if fresh.id != kept.id || lost_its_setup || offers_nothing || fresh == kept {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "UPDATE addons SET manifest = ?2 WHERE transport_url = ?1",
+            params![transport_url, serde_json::to_string(fresh)?],
+        )?;
+        Ok(true)
     }
 
     /// An add-on Tutio installed by itself (Cinemeta, OpenSubtitles) carries no decision of the

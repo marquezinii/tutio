@@ -122,6 +122,34 @@ pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
     tutio_core::sync::cloud_config(store, built_server())
 }
 
+/// The state, once setup handed it to Tauri: `manage` comes after `init` returns, and a task
+/// `init` started would panic on `state()` before that (with panic=abort, closing the app).
+async fn managed(app: &AppHandle) -> tauri::State<'_, AppState> {
+    loop {
+        if let Some(state) = app.try_state::<AppState>() {
+            return state;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// A little after opening, reads the installed add-ons' manifests again (R-ADD-10): what one
+/// gained since then (a year, a catalog) shows at once.
+fn refresh_manifests(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(tutio_core::manifests::AFTER_START).await;
+        let state = managed(&handle).await;
+        match tutio_core::manifests::refresh(&state.client, &state.store).await {
+            Ok(true) if state.reload_addons().await.is_ok() => {
+                let _ = handle.emit("addons-changed", ());
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "could not read the add-ons' manifests again"),
+        }
+    });
+}
+
 impl AppState {
     pub fn init(app: &AppHandle, new_player: NewPlayer) -> anyhow::Result<Self> {
         let data_dir = app.path().app_data_dir()?;
@@ -171,6 +199,9 @@ impl AppState {
             new_player,
         };
         state.offer_default_addons(app);
+        if state.addons.try_read().is_ok_and(|a| !a.is_empty()) {
+            refresh_manifests(app);
+        }
         Ok(state)
     }
 
@@ -197,14 +228,7 @@ impl AppState {
         }
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            // This runs before setup hands the state to Tauri (`manage` comes after `init`
-            // returns); `state()` would panic, and with panic=abort close the app.
-            let state = loop {
-                if let Some(state) = handle.try_state::<AppState>() {
-                    break state;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            };
+            let state = managed(&handle).await;
             for url in defaults {
                 match state.install_addon(url).await {
                     Ok(_) => {

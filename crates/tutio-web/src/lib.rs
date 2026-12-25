@@ -244,9 +244,17 @@ impl Web {
         tutio_core::sync::cloud_config(store, built)
     }
 
-    /// What runs once the state exists: the default add-ons still pending (R-ADD-1).
+    /// What runs once the state exists: the default add-ons still pending (R-ADD-1) and, a
+    /// little later, what the installed ones gained (R-ADD-10).
     pub fn start(self: &Rc<Self>) {
         self.offer_default_addons();
+        if !self.addons.lock().unwrap().is_empty() {
+            let web = self.clone();
+            self.host.spawn(Box::pin(async move {
+                tutio_core::rt::sleep(tutio_core::manifests::AFTER_START).await;
+                web.refresh_manifests().await;
+            }));
+        }
     }
 
     /// One command, as the interface calls it: its name and its arguments object. The answer

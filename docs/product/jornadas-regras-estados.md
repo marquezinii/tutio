@@ -148,6 +148,7 @@ explica o perfil principal (esperar a P-4).
 | R-ADD-9 | Instalar de novo um add-on que estava desligado o liga | `shell/state.rs` `install_addon` |
 
 ### Reprodução e modo automático (R-PLAY)
+| R-ADD-10 | **O que um add-on ganha depois de instalado chega sozinho** (um ano novo na lista, um catálogo, um tipo de título): pouco depois de abrir, o app relê o manifesto dos add-ons ligados, no máximo uma vez por dia cada um. Fica a cópia guardada se o add-on não responder, se responder por outro (`id` diferente), se pedir configuração que não pedia ou se não oferecer mais nada. Um add-on removido nesse meio-tempo não volta. Não é escolha de ninguém: nada sobe para a conta | `core/manifests.rs` `refresh`; `core/store/addons.rs` `refresh_manifest` |
 
 | ID | Regra | Onde |
 |---|---|---|

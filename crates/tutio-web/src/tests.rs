@@ -357,6 +357,38 @@ async fn addon_server() -> MockServer {
     server
 }
 
+/// What an add-on gained since it was installed arrives some time after Tutio opens, and the
+/// screens are told only then.
+#[tokio::test]
+async fn an_installed_addon_is_read_again_after_opening() {
+    let server = MockServer::start().await;
+    let answers = |catalogs: Value| {
+        Mock::given(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "a", "name": "A", "resources": ["catalog"], "types": ["movie"],
+                "catalogs": catalogs
+            })))
+            .mount(&server)
+    };
+    answers(json!([])).await;
+    let (web, page) = web();
+    let url = format!("{}/manifest.json", server.uri());
+    call(&web, "addon_install", json!({"url": url}))
+        .await
+        .unwrap();
+    server.reset().await;
+    answers(json!([{"type": "movie", "id": "new", "name": "New"}])).await;
+
+    web.start();
+    assert_eq!(page.tasks.borrow().len(), 2, "the default add-ons and this");
+    web.refresh_manifests().await;
+    let board = call(&web, "board", json!({})).await.unwrap();
+    assert_eq!(board[0]["id"], "new");
+    assert_eq!(*page.events.borrow(), ["addons-changed"]);
+    web.refresh_manifests().await;
+    assert_eq!(page.events.borrow().len(), 1, "nothing new to show");
+}
+
 /// Installing an add-on puts it on the home's rows; its catalog is asked once and then
 /// painted from the database.
 #[tokio::test]
