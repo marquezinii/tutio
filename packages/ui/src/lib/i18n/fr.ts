@@ -420,6 +420,7 @@ export default {
   "install.button": "Installer",
   "net.offline": "Vous êtes hors ligne. Votre bibliothèque est toujours là.",
   "net.offlineWatch": "Vous êtes hors ligne. Connectez-vous à internet et réessayez.",
+  "net.offlineWait": "Vous êtes hors ligne. La lecture reprendra toute seule au retour de la connexion.",
   "detail.failedText": "L’extension n’a pas répondu. Vérifiez votre connexion et réessayez.",
   "catalog.top": "Populaires",
   "catalog.year": "Nouveautés",

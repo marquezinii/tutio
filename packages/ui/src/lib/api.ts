@@ -302,6 +302,8 @@ export const api = {
   /** Desktop: what plays now (`null`: nothing). The backend decides whether Discord hears it. */
   discordPresence: (now: NowPlaying | null) => invoke("discord_presence", { now }),
   torrentStats: () => invoke("torrent_stats"),
+  torrentRest: () => invoke("torrent_rest"),
+  torrentResume: () => invoke("torrent_resume"),
   /** "Skip intro / recap / credits": the file's chapters and, for anime, AniSkip's times. */
   skipSegments: (kind: string, videoId: string, chapters: Chapter[], duration: number) =>
     invoke("skip_segments", { kind, videoId, chapters, duration }),

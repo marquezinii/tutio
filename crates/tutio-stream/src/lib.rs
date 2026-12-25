@@ -656,9 +656,7 @@ impl StreamEngine {
             .update_only_files(handle, &HashSet::from([file_idx]))
             .await
             .context("selecting file")?;
-        if handle.is_paused() {
-            session.unpause(handle).await.context("starting torrent")?;
-        }
+        self.wake(handle).await.context("starting torrent")?;
         Ok((file_idx, files.swap_remove(file_idx).0))
     }
 
@@ -674,6 +672,58 @@ impl StreamEngine {
             peers: live.snapshot.peer_stats.live,
             speed: live.download_speed.to_string(),
         })
+    }
+
+    /// Starts a torrent that is paused; one already running stays as it is.
+    async fn wake(&self, handle: &Arc<librqbit::ManagedTorrent>) -> Result<()> {
+        if !handle.is_paused() {
+            return Ok(());
+        }
+        match self.state.session.unpause(handle).await {
+            // Somebody else started it meanwhile.
+            Err(_) if !handle.is_paused() => Ok(()),
+            woken => woken,
+        }
+    }
+
+    /// Stops the traffic of a torrent both ways until it is [resumed](Self::resume) or opened
+    /// again. What was downloaded stays, and so does a stream the player has open.
+    pub async fn rest(&self, info_hash: &str) -> Result<()> {
+        match self.torrent(info_hash) {
+            Some(handle) if handle.live().is_some() => self
+                .state
+                .session
+                .pause(&handle)
+                .await
+                .context("pausing torrent"),
+            _ => Ok(()),
+        }
+    }
+
+    /// Back from a [`rest`](Self::rest), or this device's network is back. The peers lost with
+    /// the network sleep for longer at each try, and their addresses are ignored meanwhile,
+    /// whoever sends them: a torrent left with nobody starts over, asking the trackers and the
+    /// DHT anew.
+    pub async fn resume(&self, info_hash: &str) -> Result<()> {
+        // Held meanwhile: started after a close deleted it, it would run on with nobody to stop it.
+        let held = |h: &mut Holders| h.count.contains_key(info_hash) && h.hold(info_hash);
+        if !held(&mut self.holders.lock().unwrap_or_else(|e| e.into_inner())) {
+            return Ok(());
+        }
+        let resumed = async {
+            let Some(handle) = self.torrent(info_hash) else {
+                return Ok(());
+            };
+            let stats = handle.stats();
+            let peers = stats.live.map(|l| l.snapshot.peer_stats.live);
+            if left_alone(peers, stats.finished) {
+                self.rest(info_hash).await?;
+            }
+            self.wake(&handle).await.context("resuming torrent")
+        }
+        .await;
+        self.close(info_hash).await?;
+        resumed
     }
 
     /// Let go of one [`open`](Self::open). The torrent stops and its data is deleted once
@@ -802,6 +852,12 @@ fn adding_failed(e: anyhow::Error) -> anyhow::Error {
     } else {
         e.context("adding torrent")
     }
+}
+
+/// Whether a torrent has to start over to find somebody: running (`peers` connected now, `None`
+/// while it isn't), with data still to come and nobody to get it from.
+fn left_alone(peers: Option<u32>, finished: bool) -> bool {
+    peers == Some(0) && !finished
 }
 
 /// The addresses of the peers connected now.
@@ -1054,6 +1110,14 @@ mod tests {
         }
         holder.stop().await;
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn only_a_torrent_left_with_nobody_starts_over() {
+        assert!(left_alone(Some(0), false));
+        assert!(!left_alone(Some(1), false), "somebody is there");
+        assert!(!left_alone(Some(0), true), "nothing more to come");
+        assert!(!left_alone(None, false), "not running");
     }
 
     #[test]

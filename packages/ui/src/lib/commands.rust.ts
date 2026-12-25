@@ -170,6 +170,8 @@ export type RustCommands = {
   taste_starters: { args: void; ret: MetaPreviewOut[] };
   taste_unmark: { args: { metaId: string }; ret: void };
   title_cast: { args: { title: TitleRefIn; episode?: EpisodeRefIn | null }; ret: TitleCastOut | null };
+  torrent_rest: { args: void; ret: void };
+  torrent_resume: { args: void; ret: void };
   torrent_stats: { args: void; ret: LiveStatsOut | null };
   tracker_cancel: { args: { service: string }; ret: void };
   tracker_connect: { args: { service: string }; ret: ConnectCodeOut };

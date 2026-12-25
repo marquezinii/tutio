@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use librqbit::spawn_utils::BlockingSpawner;
 use librqbit::{CreateTorrentOptions, ListenerOptions, create_torrent};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout};
 
 use super::*;
@@ -151,6 +153,10 @@ impl Swarm {
         .await
         .is_ok()
     }
+
+    fn downloaded(&self, engine: &StreamEngine) -> u64 {
+        engine.torrent(&self.hash).unwrap().stats().progress_bytes
+    }
 }
 
 impl Drop for Swarm {
@@ -164,6 +170,26 @@ fn film(range: std::ops::Range<usize>) -> Vec<u8> {
     range.map(|i| (i % 251) as u8).collect()
 }
 
+/// Asks the engine for the film as a player does, and leaves the answer's headers read.
+async fn watch(opened: &OpenedStream) -> TcpStream {
+    let (host, path) = opened
+        .url
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once('/')
+        .unwrap();
+    let mut conn = TcpStream::connect(host).await.unwrap();
+    conn.write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut headers = Vec::new();
+    while !headers.ends_with(b"\r\n\r\n") {
+        headers.push(timeout(SOON, conn.read_u8()).await.unwrap().unwrap());
+    }
+    assert!(headers.starts_with(b"HTTP/1.1 200"));
+    conn
+}
+
 fn alone() -> SessionOptions {
     SessionOptions {
         dht: None,
@@ -174,6 +200,81 @@ fn alone() -> SessionOptions {
 }
 
 const SOON: Duration = Duration::from_secs(5);
+
+/// The network goes away and comes back: librqbit puts every lost peer to sleep, for longer at
+/// each try (10 s at the least), and ignores their addresses meanwhile. Told that the network is
+/// back, the engine looks for them at once, and what was downloaded stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_torrent_finds_its_peers_again_when_the_network_comes_back() {
+    let swarm = Swarm::new("network").await;
+    let seeder = swarm.seeder(0, Some(SLOW)).await;
+    let port = seeder.listen_addr().unwrap().port();
+    let engine = swarm.engine().await;
+    swarm.open(&engine, &seeder).await;
+    assert!(swarm.peers(&engine, 1, SOON).await);
+    timeout(SOON, async {
+        while swarm.downloaded(&engine) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("nothing came");
+
+    // With a peer at hand there is nothing to look for: the one it has is kept.
+    engine.resume(&swarm.hash).await.unwrap();
+    assert_eq!(engine.stats(&swarm.hash).unwrap().peers, 1);
+
+    seeder.stop().await;
+    assert!(swarm.peers(&engine, 0, SOON).await);
+    let had = swarm.downloaded(&engine);
+    let seeder = swarm.seeder(port, Some(SLOW)).await;
+    engine.resume(&swarm.hash).await.unwrap();
+    assert!(swarm.peers(&engine, 1, SOON).await, "the peer sleeps on");
+    assert!(swarm.downloaded(&engine) >= had, "what was there is kept");
+
+    engine.shutdown().await;
+    seeder.stop().await;
+}
+
+/// The app left the screen with the film paused: nothing comes and nothing goes until it is
+/// back. The player's open connection then carries on from where it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resting_torrent_moves_nothing_until_it_is_resumed() {
+    let swarm = Swarm::new("rest").await;
+    let seeder = swarm.seeder(0, Some(SLOW)).await;
+    let engine = swarm.engine().await;
+    let opened = swarm.open(&engine, &seeder).await;
+    let mut player = watch(&opened).await;
+    let mut start = vec![0; 32 << 10];
+    timeout(SOON, player.read_exact(&mut start))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(start, film(0..32 << 10));
+
+    engine.rest(&swarm.hash).await.unwrap();
+    engine.rest(&swarm.hash).await.unwrap(); // already resting: nothing to do
+    assert_eq!(engine.stats(&swarm.hash), None, "nobody is connected");
+    let had = swarm.downloaded(&engine);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(swarm.downloaded(&engine), had);
+
+    engine.resume(&swarm.hash).await.unwrap();
+    let mut more = vec![0; 256 << 10];
+    timeout(SOON * 2, player.read_exact(&mut more))
+        .await
+        .expect("the stream never went on")
+        .unwrap();
+    assert_eq!(more, film(32 << 10..288 << 10));
+
+    // Closed while resting, it goes with its data as any other.
+    engine.rest(&swarm.hash).await.unwrap();
+    engine.close(&swarm.hash).await.unwrap();
+    assert!(engine.torrent(&swarm.hash).is_none());
+    assert!(!swarm.root.join("torrents").join(&swarm.hash).exists());
+    engine.shutdown().await;
+    seeder.stop().await;
+}
 
 /// Back and Watch again: the torrent file and the peers are at hand, so the film opens without
 /// asking anybody for its metadata. (Here nobody could even be asked: no DHT, no tracker.)

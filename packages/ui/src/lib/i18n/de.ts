@@ -420,6 +420,7 @@ export default {
   "install.button": "Installieren",
   "net.offline": "Du bist offline. Deine Mediathek ist weiter hier.",
   "net.offlineWatch": "Du bist offline. Verbinde dich mit dem Internet und versuch es noch einmal.",
+  "net.offlineWait": "Du bist offline. Die Wiedergabe geht von selbst weiter, sobald du wieder verbunden bist.",
   "detail.failedText": "Das Add-on hat nicht geantwortet. Prüfe deine Verbindung und versuch es noch einmal.",
   "catalog.top": "Beliebt",
   "catalog.year": "Neuerscheinungen",

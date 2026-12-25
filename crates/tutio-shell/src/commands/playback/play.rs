@@ -1,5 +1,6 @@
 //! Starting and stopping a title (torrent or web link) and the player controls the page uses.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
@@ -395,18 +396,70 @@ pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
 
 #[tauri::command]
 pub fn torrent_stats(state: Shared<'_>) -> Option<tutio_stream::LiveStats> {
+    let (engine, hash) = playing_torrent(&state)?;
+    engine.stats(&hash)
+}
+
+fn playing_torrent(state: &AppState) -> Option<(Arc<tutio_stream::StreamEngine>, String)> {
     let hash = state.active_torrent.lock().unwrap().clone()?;
-    state.running_engine()?.stats(&hash)
+    Some((state.running_engine()?, hash))
+}
+
+/// How long the player screen may be out of sight before its torrent stops: a glance at a
+/// message costs it nothing, a film left paused in a pocket doesn't use up the data plan.
+const REST_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The player screen went out of sight with the film paused (Android): its torrent stops, both
+/// ways, unless the person is back within [`REST_AFTER`]. Answers once that time is over.
+#[tauri::command]
+pub async fn torrent_rest(state: Shared<'_>) -> CmdResult<()> {
+    let Some(_turn) = still_gone_after(&state, REST_AFTER).await else {
+        return Ok(());
+    };
+    match playing_torrent(&state) {
+        Some((engine, hash)) => engine.rest(&hash).await.map_err(err),
+        None => Ok(()),
+    }
+}
+
+/// The player screen is back, or this device's network is: the torrent goes on, looking for
+/// peers anew when it has none.
+#[tauri::command]
+pub async fn torrent_resume(state: Shared<'_>) -> CmdResult<()> {
+    let mut turn = state.torrent_turn.lock().await;
+    *turn += 1;
+    match playing_torrent(&state) {
+        Some((engine, hash)) => engine.resume(&hash).await.map_err(err),
+        None => Ok(()),
+    }
+}
+
+/// Waits this long; then the turn, when nobody came back, left again or played anything else
+/// meanwhile.
+async fn still_gone_after(
+    state: &AppState,
+    wait: std::time::Duration,
+) -> Option<tokio::sync::MutexGuard<'_, u64>> {
+    let playing = state.play_gen.load(Ordering::SeqCst);
+    let mine = {
+        let mut turn = state.torrent_turn.lock().await;
+        *turn += 1;
+        *turn
+    };
+    tokio::time::sleep(wait).await;
+    let turn = state.torrent_turn.lock().await;
+    (*turn == mine && state.play_gen.load(Ordering::SeqCst) == playing).then_some(turn)
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     use tutio_core::Store;
 
-    use super::{header_fields, make_room};
+    use super::{header_fields, make_room, still_gone_after};
     use crate::player::{FakePlayer, SharedPlayer};
     use crate::state::AppState;
 
@@ -438,6 +491,32 @@ mod tests {
         // Nothing held, or no telling whether it is another one: there is nothing to let go.
         assert_eq!(try_room(None, 5, Some(&new)), (false, None, Vec::new()));
         assert_eq!(try_room(Some(&old), 5, None), kept(&old));
+    }
+
+    /// The torrent stops only for whoever is still away when the time is over.
+    #[tokio::test]
+    async fn coming_back_or_playing_something_calls_the_rest_off() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let wait = Duration::from_millis(50);
+        assert!(still_gone_after(&state, wait).await.is_some());
+
+        let back = async { *state.torrent_turn.lock().await += 1 };
+        assert!(
+            tokio::join!(still_gone_after(&state, wait), back)
+                .0
+                .is_none()
+        );
+
+        let played = async { state.play_gen.fetch_add(1, Ordering::SeqCst) };
+        assert!(
+            tokio::join!(still_gone_after(&state, wait), played)
+                .0
+                .is_none()
+        );
+
+        // Left, back and left again: one rest, not two.
+        let left = || async { still_gone_after(&state, wait).await.is_some() };
+        assert_eq!(tokio::join!(left(), left()), (false, true));
     }
 
     #[test]

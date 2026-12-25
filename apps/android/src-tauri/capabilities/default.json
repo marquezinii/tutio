@@ -89,6 +89,8 @@
     "allow-sync-sign-out",
     "allow-sync-sign-up",
     "allow-sync-status",
+    "allow-torrent-rest",
+    "allow-torrent-resume",
     "allow-torrent-stats",
     "allow-tracker-cancel",
     "allow-tracker-connect",

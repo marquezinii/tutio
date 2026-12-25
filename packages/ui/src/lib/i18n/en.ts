@@ -429,6 +429,7 @@ export const en = {
   "install.button": "Install",
   "net.offline": "You're offline. Your library is still here.",
   "net.offlineWatch": "You're offline. Connect to the internet and try again.",
+  "net.offlineWait": "You're offline. Playback goes on by itself once you're connected.",
   "detail.failedText": "The add-on didn't answer. Check your connection and try again.",
   "catalog.top": "Popular",
   "catalog.year": "New releases",

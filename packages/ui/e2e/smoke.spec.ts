@@ -70,15 +70,17 @@ interface HomeOptions {
   noSource?: boolean;
   /** The connected services hold more history than the account can still sync (R-TRK-4). */
   fullHistory?: boolean;
+  /** The sources are torrents. */
+  torrents?: boolean;
 }
 
 /** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
 async function openHome(
   page: Page,
-  { wide = false, episodes = false, fail = "", touch = false, noSource = false, fullHistory = false }: HomeOptions = {},
+  { wide = false, episodes = false, fail = "", touch = false, noSource = false, fullHistory = false, torrents = false }: HomeOptions = {},
 ) {
   await fixedCinemeta(page, wide, episodes);
-  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory"]
+  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory", torrents && "torrents"]
     .filter(Boolean)
     .join("&");
   await page.goto(`/?${query}`);
@@ -280,9 +282,9 @@ test("a link that drops mid-film is replaced, and the player says so", async ({ 
 
 /** A film on the stand-in player (mockPlayer.ts), whose clock, waits and tracks the test drives: half
  * a minute of a dead source takes no time. */
-async function playMock(page: Page) {
+async function playMock(page: Page, options?: HomeOptions) {
   await page.clock.install();
-  await openHome(page);
+  await openHome(page, options);
   await page.locator('a.card[href*="/movie/"]').first().click();
   await page.getByRole("button", { name: "Watch", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
@@ -327,6 +329,28 @@ test("without a network the film waits for it instead of trying other sources", 
   await filmWaits(page, false);
   await page.clock.runFor(120_000);
   expect((await film(page)).starts).toHaveLength(1);
+});
+
+// The peers lost with the network sleep for minutes, longer than the player waits.
+test("back on the network, the player says so and its torrent looks for its peers anew", async ({ page, context }) => {
+  await playMock(page, { torrents: true });
+  await context.setOffline(true);
+  await filmWaits(page);
+  await expect(page.getByRole("status").filter({ hasText: "You're offline" })).toBeVisible();
+  expect((await film(page)).torrent).toEqual([]);
+  await context.setOffline(false);
+  await expect(page.getByText("You're offline")).toHaveCount(0);
+  await expect.poll(async () => (await film(page)).torrent).toEqual(["resume"]);
+});
+
+test("a web source has no torrent to wake", async ({ page, context }) => {
+  await playMock(page);
+  await context.setOffline(true);
+  await filmWaits(page);
+  await expect(page.getByRole("status").filter({ hasText: "You're offline" })).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText("You're offline")).toHaveCount(0);
+  expect((await film(page)).torrent).toEqual([]);
 });
 
 // mpv stays paused on the last frame: seeking back from there means "keep watching".
@@ -375,6 +399,24 @@ test.describe("in the Android app", () => {
     expect((await film(page)).starts).toHaveLength(1);
     await page.clock.runFor(15_000);
     await expect.poll(async () => (await film(page)).starts.length).toBe(2);
+  });
+
+  test("the torrent rests while the app is off screen, and goes on when it is back", async ({ page }) => {
+    await playMock(page, { torrents: true });
+    await offScreen(page, true);
+    await expect.poll(async () => (await film(page)).torrent).toEqual(["rest"]);
+    await offScreen(page, false);
+    await expect.poll(async () => (await film(page)).torrent).toEqual(["rest", "resume"]);
+  });
+
+  test("a torrent that opens while the app is off screen rests too", async ({ page }) => {
+    await openHome(page, { torrents: true });
+    await page.locator('a.card[href*="/movie/"]').first().click();
+    await page.getByRole("button", { name: "Watch", exact: true }).click();
+    await expect.poll(async () => (await film(page)).starts.length).toBe(1);
+    // Leaving says so once; the source, once it opened, says it again.
+    await offScreen(page, true);
+    await expect.poll(async () => (await film(page)).torrent).toEqual(["rest", "rest"]);
   });
 });
 

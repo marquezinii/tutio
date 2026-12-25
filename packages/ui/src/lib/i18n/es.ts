@@ -420,6 +420,7 @@ export default {
   "install.button": "Instalar",
   "net.offline": "No tienes conexión. Tu biblioteca sigue aquí.",
   "net.offlineWatch": "No tienes conexión. Conéctate a internet y vuelve a intentarlo.",
+  "net.offlineWait": "No tienes conexión. El vídeo seguirá solo cuando vuelva.",
   "detail.failedText": "El complemento no respondió. Revisa tu conexión y vuelve a intentarlo.",
   "catalog.top": "Populares",
   "catalog.year": "Estrenos",

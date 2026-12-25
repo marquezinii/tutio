@@ -420,6 +420,7 @@ export default {
   "install.button": "Instalar",
   "net.offline": "Você está sem internet. Sua biblioteca continua aqui.",
   "net.offlineWatch": "Você está sem internet. Conecte-se e tente de novo.",
+  "net.offlineWait": "Você está sem internet. O vídeo continua sozinho quando a conexão voltar.",
   "detail.failedText": "O addon não respondeu. Confira sua conexão e tente de novo.",
   "catalog.top": "Populares",
   "catalog.year": "Lançamentos",
