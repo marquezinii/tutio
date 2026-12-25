@@ -60,7 +60,8 @@
   let sentinel: HTMLElement;
 
   function load() {
-    Promise.all([api.catalog(catalog, genre), hideSeen ? seenFilter() : null])
+    const list = api.catalog(catalog, genre);
+    Promise.all([list, hideSeen ? seenFilter(list) : null])
       .then(([r, hidden]) => {
         // Some add-ons list a title twice: the row shows it once.
         const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);

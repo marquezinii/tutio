@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { t } from "#lib/i18n/index.svelte.ts";
   import Icon from "./Icon.svelte";
 
   // Over a poster's lower corner: the title was seen (R-LIB-11). Quieter than the new episode
-  // badge, and the art keeps its light. Inside the card's link, so a screen reader says it.
+  // badge, and the art keeps its light. Only the picture of it: the card's link says it, after
+  // the name ("Seen It" is another film than "It").
 </script>
 
-<span class="seen"><Icon name="check" size={13} /><span class="sr">{t("action.seen")}</span></span>
+<span class="seen" aria-hidden="true"><Icon name="check" size={13} /></span>
 
 <style>
   .seen {
@@ -34,7 +34,6 @@
   @keyframes arrive {
     from {
       opacity: 0;
-      transform: scale(0.7);
     }
   }
   :global(html.mobile) .seen {
@@ -42,13 +41,5 @@
     bottom: 5px;
     width: 20px;
     height: 20px;
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 </style>

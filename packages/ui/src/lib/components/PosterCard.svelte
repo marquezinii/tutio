@@ -50,7 +50,7 @@
   const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
-<a class="card" class:landscape href={link} title={name} use:onVisible={shown}>
+<a class="card" class:landscape href={link} title={name} aria-label={watched ? `${name}, ${t("action.seen")}` : undefined} use:onVisible={shown}>
   <div class="art" class:skeleton={seen && !loaded && !failed && sources.length > 0}>
     {#if hold}
       <!-- Waiting for the title in the app's language (a few milliseconds when known). -->

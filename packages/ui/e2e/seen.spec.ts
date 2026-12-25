@@ -9,7 +9,7 @@ const titles = (type: string, skip = 0) =>
     type,
     name: `${type === "movie" ? "Film" : "Show"} ${skip + i + 1}`,
     releaseInfo: "2024",
-    genres: ["Drama"],
+    genres: ["Drama", "Family"],
     background: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
   }));
 const films = (from: number, to: number) =>
@@ -111,6 +111,46 @@ test("a row with everything seen takes no place", async ({ page }) => {
   await expect(row(page, "Top rated movies")).toHaveCount(0);
 });
 
+// A film finished from the highlights: going back, it isn't there for a moment and then gone.
+test("going back to Home, what was just seen is already out of the highlights", async ({ page }) => {
+  await open(page, "tt1000");
+  await hideSeen(page);
+  await nav(page, "Home");
+  await expect(page.getByRole("button", { name: "Featured 1: Film 2" })).toBeVisible();
+  await row(page, "Top 10 movies").getByRole("link", { name: "Number 2: Film 2" }).click();
+  await page.getByRole("button", { name: "Mark as seen" }).click();
+  await expect(page.getByRole("button", { name: "Seen", exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const shown = new Set<string>();
+    Object.assign(window, { shown });
+    new MutationObserver(() => {
+      for (const b of document.querySelectorAll(".hero button")) shown.add(b.getAttribute("aria-label") ?? "");
+    }).observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Featured 1: Film 3" })).toBeVisible();
+  const shown = await page.evaluate(() => [...(window as unknown as { shown: Set<string> }).shown]);
+  expect(shown.filter((name) => /Film 2\b/.test(name))).toEqual([]);
+});
+
+// Children watch the same film again and again, and the switch on this device is a grown-up's.
+test("a kids profile keeps what it has seen, and isn't offered to hide it", async ({ page }) => {
+  await open(page, "tt1000");
+  await hideSeen(page);
+  await page.getByRole("button", { name: /^Profile: Felipe/ }).click();
+  await page.getByRole("menuitemradio", { name: /Bia/ }).click();
+  const first = row(page, "Top 10 movies").getByRole("link", { name: "Number 1: Film 1", exact: true });
+  await first.click();
+  await page.getByRole("button", { name: "Mark as seen" }).click();
+  await expect(page.getByRole("button", { name: "Seen", exact: true })).toBeVisible();
+  await nav(page, "Discover");
+  await nav(page, "Explore");
+  await expect(page.locator(".poster-grid").getByRole("link", { name: /Film 1\b.*Seen/ })).toBeVisible();
+  await nav(page, "Settings");
+  await expect(page.getByRole("checkbox", { name: /Reduce motion/ })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /Hide what I've seen/ })).toHaveCount(0);
+});
+
 test("Explore leaves out what was seen, says so and shows it when asked", async ({ page }) => {
   await open(page, films(1, 8), { pages: 2 });
   await hideSeen(page);
@@ -123,7 +163,7 @@ test("Explore leaves out what was seen, says so and shows it when asked", async 
   await expect(page.getByText("That's everything: 8 titles.")).toBeVisible();
   await expect(page.getByText("Titles you've seen are hidden")).toBeVisible();
   await page.getByRole("button", { name: "Show them" }).click();
-  await expect(grid.getByRole("link", { name: /Film 1\b.*Seen/ })).toBeVisible();
+  await expect(grid.getByRole("link", { name: "Film 1, Seen", exact: true })).toBeVisible();
   await expect(page.getByText("That's everything: 16 titles.")).toBeVisible();
   await page.getByRole("button", { name: "Hide them" }).click();
   await expect(grid.getByRole("link", { name: /Film 1\b/ })).toHaveCount(0);
@@ -131,6 +171,21 @@ test("Explore leaves out what was seen, says so and shows it when asked", async 
   await page.keyboard.press("Control+k");
   await page.getByRole("textbox", { name: "Search" }).fill("Film");
   await expect(page.locator("main, .page").getByRole("link", { name: /Film 1\b.*Seen/ }).first()).toBeVisible();
+});
+
+// Six pages in a row already seen: it stops asking the add-on by itself, but that isn't the end.
+test("after many seen titles in a row Explore offers to keep looking", async ({ page }) => {
+  await open(page, films(1, 7 * PER_PAGE), { pages: 8 });
+  await hideSeen(page);
+  await nav(page, "Discover");
+  await nav(page, "Explore");
+  await expect(page.getByText("Many titles in a row that you've already seen.")).toBeVisible();
+  await expect(page.getByText(/everything/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Keep looking" }).focus();
+  await page.keyboard.press("Enter");
+  // The button is gone: the first title found has the focus.
+  await expect(page.locator(".poster-grid").getByRole("link", { name: "Film 57" })).toBeFocused();
+  await expect(page.getByText("That's everything: 8 titles.")).toBeVisible();
 });
 
 test("the library tells what is left to watch from what was seen", async ({ page }) => {

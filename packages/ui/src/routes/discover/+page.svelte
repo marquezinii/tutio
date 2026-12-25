@@ -63,8 +63,10 @@
   beforeNavigate(() => keep({ catalogs, choice, items, hideSeen: ui.hideSeen, hidden, showSeen, hiddenPages, done, offset }));
   // Pages in a row with nothing to show: a kids profile sees none of it, or all of it was seen
   // (see loadMore).
-  let hiddenPages = back?.hiddenPages ?? 0;
+  let hiddenPages = $state(back?.hiddenPages ?? 0);
   const MAX_HIDDEN_PAGES = 5;
+  // There may be more past them: the person says whether to go on.
+  const resting = $derived(!done && hiddenPages > MAX_HIDDEN_PAGES);
 
   const types = $derived([...new Set((catalogs ?? []).map((c) => c.type))].sort((a, b) => typeRank(a) - typeRank(b)));
   const forType = $derived((catalogs ?? []).filter((c) => c.type === choice.type));
@@ -138,11 +140,12 @@
 
   async function loadMore(c = current, g = genre) {
     // After a failure only the Retry button asks again (no request loop while offline).
-    if (!c || loading || done || failed) return;
+    if (!c || loading || done || failed || resting) return;
     const gen = generation;
     loading = true;
     try {
-      const [{ items: page, sent }, isHidden] = await Promise.all([api.catalogPage(c, offset, g || undefined), seenFilter()]);
+      const list = api.catalogPage(c, offset, g || undefined);
+      const [{ items: page, sent }, isHidden] = await Promise.all([list, seenFilter(list)]);
       if (gen !== generation) return;
       offset += sent;
       // Each title once, also when the add-on lists it twice in the same page.
@@ -157,10 +160,12 @@
       if (left.length) hidden = new Set([...hidden, ...left.map((m) => m.id)]);
       items = [...items, ...fresh];
       // Catalogs without paging answer once; an empty or repeated page means the end. A page a
-      // kids profile sees none of, or whose titles were all seen, goes on to the next, a few
-      // times at most (an add-on that ignores `skip` would send the same page forever).
+      // kids profile sees none of goes on to the next, a few times at most (an add-on that
+      // ignores `skip` would send the same page forever). So does one whose titles were all
+      // seen, but there the end isn't known: it rests, and asks whether to go on.
       hiddenPages = sent > 0 && fresh.length === (showSeen ? 0 : left.length) ? hiddenPages + 1 : 0;
-      if (!c.paged || sent === 0 || (page.length > 0 && fresh.length === 0) || hiddenPages > MAX_HIDDEN_PAGES) done = true;
+      const none = page.length === 0 && hiddenPages > MAX_HIDDEN_PAGES;
+      if (!c.paged || sent === 0 || (page.length > 0 && fresh.length === 0) || none) done = true;
     } catch {
       if (gen === generation) failed = true;
     } finally {
@@ -178,13 +183,30 @@
 
   function toggleSeen() {
     showSeen = !showSeen;
-    // It had stopped only because page after page was seen: there may be more to show.
-    if (showSeen && hiddenPages > MAX_HIDDEN_PAGES) {
-      hiddenPages = 0;
-      done = false;
-    }
+    keepLooking();
+  }
+  function keepLooking() {
+    hiddenPages = 0;
     loadMore();
   }
+
+  // Its button leaves as it is pressed. From the keyboard, the first title found takes the
+  // focus, or what is said when there was none.
+  let grid = $state<HTMLElement>();
+  let lookedFrom = -1;
+  function pressKeepLooking(e: MouseEvent) {
+    lookedFrom = e.detail === 0 ? shown.length : -1;
+    keepLooking();
+  }
+  $effect(() => {
+    const found = shown.length > lookedFrom;
+    const over = resting || done || failed;
+    if (lookedFrom < 0 || !(found || over)) return;
+    const first = grid?.querySelectorAll<HTMLElement>("a.card")[lookedFrom];
+    const to = first ?? grid?.nextElementSibling?.querySelector("button");
+    lookedFrom = -1;
+    if (document.activeElement === document.body) to?.focus({ preventScroll: true });
+  });
 
   let moreTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => () => clearTimeout(moreTimer));
@@ -290,11 +312,12 @@
       </p>
     {/if}
 
-    <div class="poster-grid">
+    <div class="poster-grid" bind:this={grid}>
       {#each shown as meta (meta.id)}
         <PosterCard {meta} />
       {/each}
-      {#if loading}
+      <!-- Between two pages with nothing to show the placeholders stay, or they would blink. -->
+      {#if loading || (hiddenPages > 0 && !resting && !done && !failed)}
         {#each Array(shown.length ? 6 : 18) as _, i (i)}<div class="ph skeleton"></div>{/each}
       {/if}
     </div>
@@ -303,6 +326,11 @@
       <div class="end">
         <p class="muted">{t("row.failed", { addon: current?.addonName ?? "" })}</p>
         <button class="btn" onclick={() => { failed = false; loadMore(); }}>{t("common.retry")}</button>
+      </div>
+    {:else if resting}
+      <div class="end">
+        <p class="muted">{t("seen.manyHere")}</p>
+        <button class="btn" onclick={pressKeepLooking}>{t("seen.keepLooking")}</button>
       </div>
     {:else if done && items.length && !shown.length}
       <p class="muted end">{t("seen.allHere")}</p>
