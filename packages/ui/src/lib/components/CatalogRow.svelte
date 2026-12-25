@@ -14,6 +14,7 @@
   import { untrack } from "svelte";
   import PosterCard from "./PosterCard.svelte";
   import RankCard from "./RankCard.svelte";
+  import { seenFilter } from "#lib/seenTitles.svelte.ts";
   import { request } from "#lib/localize.svelte.ts";
   import Shelf from "./Shelf.svelte";
 
@@ -30,6 +31,7 @@
     ranked = false,
     exclude,
     from = 0,
+    hideSeen = false,
   }: {
     catalog: CatalogRef;
     genre?: string;
@@ -41,6 +43,8 @@
     exclude?: string;
     /** Leave out the first titles (already shown above in a "Top 10" row of the same list). */
     from?: number;
+    /** Leave out what the profile has seen, when it asked for that (R-LIB-12). */
+    hideSeen?: boolean;
   } = $props();
 
   // Raw: the add-on's answer is only ever replaced whole, never changed in place.
@@ -56,12 +60,12 @@
   let sentinel: HTMLElement;
 
   function load() {
-    api
-      .catalog(catalog, genre)
-      .then((r) => {
+    Promise.all([api.catalog(catalog, genre), hideSeen ? seenFilter() : null])
+      .then(([r, hidden]) => {
         // Some add-ons list a title twice: the row shows it once.
         const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);
-        items = ranked ? once.slice(0, 10) : once.slice(from);
+        const row = ranked ? once.slice(0, 10) : once.slice(from);
+        items = hidden ? row.filter((m) => !hidden(m.id)) : row;
         if (items.length) cameEmpty.delete(asked);
         else cameEmpty.add(asked);
         // The cards in view ask anyway; asking for the first ones together saves calls.

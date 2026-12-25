@@ -2,7 +2,7 @@
   import { lastView } from "#lib/lastView.ts";
 
   type Choice = { type: string; catalog: string; genre: string };
-  const openView = lastView<{ catalogs: DiscoverCatalog[] | null; choice: Choice; items: MetaPreview[]; done: boolean; offset: number }>();
+  const openView = lastView<{ catalogs: DiscoverCatalog[] | null; choice: Choice; items: MetaPreview[]; hideSeen: boolean; hidden: ReadonlySet<string>; showSeen: boolean; hiddenPages: number; done: boolean; offset: number }>();
 </script>
 
 <script lang="ts">
@@ -12,6 +12,7 @@
   import { api } from "#lib/api.ts";
   import { catalogName, exploreKey, typeRank } from "#lib/catalogs.ts";
   import DiscoverHead from "#lib/components/DiscoverHead.svelte";
+  import Icon from "#lib/components/Icon.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import ScrollRow from "#lib/components/ScrollRow.svelte";
   import { genreLabel } from "#lib/genres.ts";
@@ -19,8 +20,10 @@
   import { inTab } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { savedObject, text } from "#lib/saved.ts";
+  import { seenFilter } from "#lib/seenTitles.svelte.ts";
   import { isKids, viewerStorageKey } from "#lib/session.svelte.ts";
   import type { DiscoverCatalog, MetaPreview } from "#lib/types.ts";
+  import { ui } from "#lib/ui.svelte.ts";
 
   const savedKey = viewerStorageKey("discover");
 
@@ -36,10 +39,18 @@
     return null;
   }
 
-  const { back, keep } = openView();
+  const { back: kept, keep } = openView();
+  // "Hide what I've seen" switched since (back from Settings): the grid starts over.
+  const back = kept?.hideSeen === ui.hideSeen ? kept : null;
   let catalogs = $state.raw<DiscoverCatalog[] | null>(back?.catalogs ?? null);
   let choice = $state<Choice>(back?.choice ?? { type: "movie", catalog: "", genre: "" });
   let items = $state.raw<MetaPreview[]>(back?.items ?? []);
+  // Which of them "Hide what I've seen" leaves out (R-LIB-12), told as each page came: a title
+  // finished since then stays on screen until the next visit.
+  let hidden = $state.raw<ReadonlySet<string>>(back?.hidden ?? new Set());
+  // Shown after all, for this visit.
+  let showSeen = $state(back?.showSeen ?? false);
+  const shown = $derived(showSeen || !hidden.size ? items : items.filter((m) => !hidden.has(m.id)));
   let loading = $state(false);
   let done = $state(back?.done ?? false);
   let failed = $state(false);
@@ -49,9 +60,11 @@
   // Items the add-on has sent so far, repeats included (the backend keeps them so this
   // count matches the add-on's own): the next page's `skip`.
   let offset = back?.offset ?? 0;
-  beforeNavigate(() => keep({ catalogs, choice, items, done, offset }));
-  // Pages in a row a kids profile saw none of (see loadMore).
-  let hiddenPages = 0;
+  beforeNavigate(() => keep({ catalogs, choice, items, hideSeen: ui.hideSeen, hidden, showSeen, hiddenPages, done, offset }));
+  // Pages in a row with nothing to show: a kids profile sees none of it, or all of it was seen
+  // (see loadMore).
+  let hiddenPages = back?.hiddenPages ?? 0;
+  const MAX_HIDDEN_PAGES = 5;
 
   const types = $derived([...new Set((catalogs ?? []).map((c) => c.type))].sort((a, b) => typeRank(a) - typeRank(b)));
   const forType = $derived((catalogs ?? []).filter((c) => c.type === choice.type));
@@ -115,6 +128,7 @@
       offset = 0;
       hiddenPages = 0;
       items = [];
+      hidden = new Set();
       done = false;
       failed = false;
       loading = false;
@@ -128,7 +142,7 @@
     const gen = generation;
     loading = true;
     try {
-      const { items: page, sent } = await api.catalogPage(c, offset, g || undefined);
+      const [{ items: page, sent }, isHidden] = await Promise.all([api.catalogPage(c, offset, g || undefined), seenFilter()]);
       if (gen !== generation) return;
       offset += sent;
       // Each title once, also when the add-on lists it twice in the same page.
@@ -139,12 +153,14 @@
         seen.add(m.id);
         fresh.push(m);
       }
+      const left = isHidden ? fresh.filter((m) => isHidden(m.id)) : [];
+      if (left.length) hidden = new Set([...hidden, ...left.map((m) => m.id)]);
       items = [...items, ...fresh];
       // Catalogs without paging answer once; an empty or repeated page means the end. A page a
-      // kids profile sees none of goes on to the next, a few times at most (an add-on that
-      // ignores `skip` would send the same page forever).
-      hiddenPages = page.length === 0 && sent > 0 ? hiddenPages + 1 : 0;
-      if (!c.paged || sent === 0 || (page.length > 0 && fresh.length === 0) || hiddenPages > 5) done = true;
+      // kids profile sees none of, or whose titles were all seen, goes on to the next, a few
+      // times at most (an add-on that ignores `skip` would send the same page forever).
+      hiddenPages = sent > 0 && fresh.length === (showSeen ? 0 : left.length) ? hiddenPages + 1 : 0;
+      if (!c.paged || sent === 0 || (page.length > 0 && fresh.length === 0) || hiddenPages > MAX_HIDDEN_PAGES) done = true;
     } catch {
       if (gen === generation) failed = true;
     } finally {
@@ -158,6 +174,16 @@
         }, 50);
       }
     }
+  }
+
+  function toggleSeen() {
+    showSeen = !showSeen;
+    // It had stopped only because page after page was seen: there may be more to show.
+    if (showSeen && hiddenPages > MAX_HIDDEN_PAGES) {
+      hiddenPages = 0;
+      done = false;
+    }
+    loadMore();
   }
 
   let moreTimer: ReturnType<typeof setTimeout> | undefined;
@@ -256,12 +282,20 @@
       </div>
     {/if}
 
+    {#if hidden.size}
+      <p class="seen-note">
+        <Icon name={showSeen ? "eye" : "hide"} size={15} />
+        <span>{t(showSeen ? "seen.shownHere" : "seen.hiddenHere")}</span>
+        <button onclick={toggleSeen}>{t(showSeen ? "seen.hideHere" : "seen.showHere")}</button>
+      </p>
+    {/if}
+
     <div class="poster-grid">
-      {#each items as meta, i (`${meta.id}:${i}`)}
+      {#each shown as meta (meta.id)}
         <PosterCard {meta} />
       {/each}
       {#if loading}
-        {#each Array(items.length ? 6 : 18) as _, i (i)}<div class="ph skeleton"></div>{/each}
+        {#each Array(shown.length ? 6 : 18) as _, i (i)}<div class="ph skeleton"></div>{/each}
       {/if}
     </div>
 
@@ -270,6 +304,8 @@
         <p class="muted">{t("row.failed", { addon: current?.addonName ?? "" })}</p>
         <button class="btn" onclick={() => { failed = false; loadMore(); }}>{t("common.retry")}</button>
       </div>
+    {:else if done && items.length && !shown.length}
+      <p class="muted end">{t("seen.allHere")}</p>
     {:else if done && items.length === 0}
       <div class="end">
         <p class="muted">{t("discover.empty")}</p>
@@ -278,7 +314,7 @@
         {/if}
       </div>
     {:else if done}
-      <p class="muted end">{tn("discover.end", items.length)}</p>
+      <p class="muted end">{tn("discover.end", shown.length)}</p>
     {/if}
     <div bind:this={sentinel} class="sentinel" aria-hidden="true"></div>
   {/if}
@@ -357,6 +393,25 @@
   }
   .chips button.active {
     border-color: var(--snow);
+  }
+  .seen-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: -8px 0 18px;
+    color: var(--slate);
+    font-size: 13.5px;
+  }
+  .seen-note button {
+    /* A thumb's worth of height, without a taller line. */
+    margin: -12px 0;
+    padding: 12px 4px;
+    color: var(--slate-2);
+    font-weight: 650;
+    transition: color var(--t-fast);
+  }
+  .seen-note button:hover {
+    color: var(--snow);
   }
   .ph {
     aspect-ratio: 2 / 3;

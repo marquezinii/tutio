@@ -793,6 +793,7 @@
         <span class="hint">{t("settings.reduceMotionHint")}</span>
       </label>
     </div>
+    <div class="after">{@render lookSwitch("hideSeen", "settings.hideSeen", "settings.hideSeenHint")}</div>
     {#if !kids && canLocalize()}
       <div class="after">{@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}</div>
     {/if}

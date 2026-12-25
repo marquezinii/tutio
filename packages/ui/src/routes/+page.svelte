@@ -29,6 +29,7 @@
   import Icon from "#lib/components/Icon.svelte";
   import ResumeCard from "#lib/components/ResumeCard.svelte";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
+  import { refreshSeen, seenFilter } from "#lib/seenTitles.svelte.ts";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import { layout } from "#lib/layout.svelte.ts";
@@ -103,11 +104,16 @@
     saved = newestFirst(lib);
     // The hero shows the top of the first catalog that has wide artwork. A refresh keeps the
     // current one up until the new answer is in, so a sync doesn't flash the placeholder.
-    const picked = await pickFeatured(board, (c) => api.catalog(c), () => mine !== loadSeq);
+    const unseen = async (c: CatalogRef) => {
+      const [list, hidden] = await Promise.all([api.catalog(c), seenFilter()]);
+      return hidden ? list.filter((m) => !hidden(m.id)) : list;
+    };
+    const picked = await pickFeatured(board, unseen, () => mine !== loadSeq);
     if (picked === undefined) return;
     featured = picked;
     // After the rows: the marks may ask add-ons for title pages older than 12 hours.
-    refreshNewEpisodes().catch(() => {});
+    // Those pages then say which series were seen whole.
+    refreshNewEpisodes().then(() => refreshSeen(), () => {});
     if (!reported) {
       reported = true;
       requestAnimationFrame(() => api.appReady("home"));
@@ -272,7 +278,7 @@
     {/if}
 
     {#each rows as row, i (`${row.key}:${i}`)}
-      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} />
+      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} hideSeen={!row.ranked} />
     {/each}
   </div>
 {/if}

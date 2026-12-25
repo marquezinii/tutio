@@ -3,6 +3,7 @@
   import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
   import { typeLabelOne } from "#lib/playback.svelte.ts";
+  import { showsSeen } from "#lib/seenTitles.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
   import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
   import Icon from "./Icon.svelte";
@@ -57,6 +58,7 @@
       {#if year}<span>{year}</span>{/if}
       {#if meta.imdbRating}<span class="rating"><Icon name="star" size={13} fill />{meta.imdbRating}</span>{/if}
       {#if hasNewEpisode(meta.id)}<span class="new-ep">{t("badge.newEpisode")}</span>{/if}
+      {#if showsSeen(meta.id)}<span class="rating"><Icon name="check" size={13} />{t("action.seen")}</span>{/if}
     </p>
     <span class="btn primary go"><Icon name="tplay" size={16} fill />{t("action.watch")}</span>
   </div>
