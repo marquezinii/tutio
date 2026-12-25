@@ -34,6 +34,28 @@ export function pastClip(limit: number, duration: number, playedSecs: number | n
   return true;
 }
 
+/** How long a source has to have played for a drop to be worth opening it again (see `reopens`). */
+const PROVEN_MS = 2 * 60_000;
+
+/**
+ * Whether a source that ended early or broke is opened again, once, before another takes its
+ * place: it played well for a while, so the connection dropped, not the source. `shownMs`: how long
+ * ago its picture came, null when it never did. `before`: it was opened again already.
+ */
+export function reopens(shownMs: number | null, before: boolean): boolean {
+  return !before && shownMs !== null && shownMs >= PROVEN_MS;
+}
+
+/**
+ * What the error screen says once no source is left, as a text's key; null leaves the last
+ * failure's own words. `noRoom`: how many of the `tried` didn't fit on this device.
+ */
+export function noneLeft(tried: number, noRoom: number, engineDown: boolean): "player.noneWorked" | "player.noneFit" | null {
+  // Without the torrent engine, its reason says more than "none of n worked".
+  if (tried < 2 || engineDown) return null;
+  return noRoom ? "player.noneFit" : "player.noneWorked";
+}
+
 /**
  * Whether the place saved before is still worth more than where the film is: a source that only
  * plays from its start began at `from` seconds instead of at `savedAt`, and saving would write

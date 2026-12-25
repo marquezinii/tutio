@@ -317,6 +317,25 @@ test("a pause in the middle of the wait neither blames the source nor forgets it
   await expect.poll(async () => (await film(page)).starts.length).toBe(2);
 });
 
+// The connection dropped, not the source: it is opened again before another takes its place.
+test("a source that played well for a while is opened again once when it drops", async ({ page }) => {
+  await playMock(page);
+  const fail = () => page.evaluate(() => (window as unknown as Mock).tutioMock.fail());
+  await page.clock.runFor(125_000);
+  const { time } = await film(page);
+  await fail();
+  await expect(page.getByRole("status").filter({ hasText: "Going back to where it stopped" })).toBeVisible();
+  await page.clock.runFor(3000);
+  await expect.poll(async () => (await film(page)).starts).toEqual([0, time]);
+  await expect(page.getByText("Preview · 1080p")).toBeVisible();
+  // Once: the next time another one goes on.
+  await page.clock.runFor(125_000);
+  await fail();
+  await expect(page.getByRole("status").filter({ hasText: "Trying another" })).toBeVisible();
+  await page.clock.runFor(3000);
+  await expect(page.getByText("Preview · 720p")).toBeVisible();
+});
+
 test("without a network the film waits for it instead of trying other sources", async ({ page, context }) => {
   await playMock(page);
   await context.setOffline(true);

@@ -273,6 +273,46 @@ test.describe("when a source fails", () => {
     expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
   });
 
+  // A Wi-Fi with nothing behind it (a login page, a dead line) still says that it is online.
+  test("connected to a network that leads nowhere, nothing is blamed either", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {}, "b.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    core.answers.addons_answer = false;
+    await drop(page);
+    await expect(page.getByRole("alert")).toContainText("nothing answers");
+    expect(blamed(core)).toEqual([]);
+    core.answers.addons_answer = true;
+    await expect(pause(page)).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
+    expect(blamed(core)).toEqual([]);
+  });
+
+  // "No add-on has a source" would send the person to change add-ons that are only asleep.
+  test("add-ons that didn't answer are asked again, not replaced", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {} });
+    core.answers.auto_sources = () => {
+      throw "sources_unanswered";
+    };
+    await watch(page);
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("didn't answer");
+    await expect(alert.getByRole("link", { name: "Get the app" })).toHaveCount(0);
+    core.answers.auto_sources = () => [source("a.wav")];
+    await alert.getByRole("button", { name: "Try again" }).click();
+    await expect(pause(page)).toBeVisible();
+  });
+
+  test("the engine's own words stay out of the screen", async ({ page, context }) => {
+    await webVersion(context, { "a.wav": { body: "not a film" } });
+    await watch(page);
+    await expect(page.getByRole("alert")).toContainText("This source can't be played.");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
   // What just failed changes the order of the rest, and more add-ons have answered by then: the
   // sources are asked for again after each failure, not only when the first batch runs out.
   test("the next source is chosen knowing what failed", async ({ page, context }) => {

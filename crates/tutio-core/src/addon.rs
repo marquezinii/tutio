@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -230,6 +232,9 @@ impl Default for AddonClient {
 /// catalogs and title pages keep the client's shorter limit.
 pub const STREAMS_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long [`AddonClient::any_answers`] waits before it calls the internet gone.
+const ANYBODY_WITHIN: Duration = Duration::from_secs(4);
+
 /// Largest add-on answer read: catalogs, metas and stream lists stay far below this.
 pub const MAX_ADDON_BODY: usize = 16 * 1024 * 1024;
 
@@ -270,10 +275,15 @@ impl AddonClient {
         url: &str,
         limit: Option<Duration>,
     ) -> Result<T> {
-        let res = self
-            .http
-            .get(url)
-            .timeout(limit.unwrap_or(self.timeout))
+        let request = self.http.get(url).timeout(limit.unwrap_or(self.timeout));
+        Self::read_json(request, url).await
+    }
+
+    async fn read_json<T: DeserializeOwned>(
+        request: reqwest::RequestBuilder,
+        url: &str,
+    ) -> Result<T> {
+        let res = request
             .send()
             .await
             .map_err(|e| Error::http(url.to_owned(), e))?;
@@ -283,6 +293,30 @@ impl AddonClient {
         }
         let bytes = read_capped(res, url, MAX_ADDON_BODY).await?;
         parse(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
+    }
+
+    /// Whether the internet answers: a device on a Wi-Fi with nothing behind it (a hotel's login
+    /// page, a dead line) says that it is online, and every source would be blamed for that. Any
+    /// add-on's manifest will do, and nothing else: a login page answers 200 to everything.
+    /// With nobody to ask, yes.
+    pub async fn any_answers(&self, addons: &[Addon]) -> bool {
+        let mut asked = addons
+            .iter()
+            .map(|a| async move {
+                let request = self.http.get(&a.transport_url).timeout(ANYBODY_WITHIN);
+                // A browser would answer from its cache, internet or not.
+                #[cfg(target_arch = "wasm32")]
+                let request = request.fetch_cache_no_store();
+                let manifest = Self::read_json::<Manifest>(request, &a.transport_url).await;
+                manifest.is_ok()
+            })
+            .collect::<FuturesUnordered<_>>();
+        while let Some(answers) = asked.next().await {
+            if answers {
+                return true;
+            }
+        }
+        addons.is_empty()
     }
 
     /// Fetch and validate a manifest, returning an installable [`Addon`].

@@ -101,6 +101,14 @@ release is published; each GitHub release also lists every commit.
 - **A film that stops halfway doesn't leave you waiting.** When a source sends nothing for
   30 seconds, Tutio moves on to another one from the same second. It never does while you're
   paused or offline, nor with a source you picked yourself.
+- **When it won't play, Tutio says what is wrong.** On a Wi-Fi with no internet behind it (a hotel's
+  login page, a dead line) it waits and goes on by itself, instead of running through every
+  source and blaming them all. Add-ons that didn't answer are no longer reported as "no source":
+  you can try again on the spot. A device short of space is told so.
+- A film that had been playing well and loses its connection goes back to the same source, where it
+  stopped, before any other is tried. The screen after a failure has a Try again button.
+- "Pick a source myself" starts with what the title's page already found, without asking those
+  add-ons twice.
 - **The right Portuguese.** Many files carry a Brazilian and a European dub under the same code:
   Tutio now reads the track's name too and plays yours. An audio track you pick by hand is kept
   when the source changes and in the next episode, and a director's commentary or an audio

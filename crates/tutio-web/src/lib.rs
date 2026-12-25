@@ -82,6 +82,7 @@ pub const COMMANDS: &[&str] = &[
     "catalog_page",
     "streams",
     "auto_sources",
+    "addons_answer",
     "prefetch_sources",
     "source_report",
     "skip_segments",
@@ -288,6 +289,7 @@ impl Web {
             // Playing.
             "streams" => ok(self.streams(a).await?),
             "auto_sources" => ok(self.auto_sources(a).await?),
+            "addons_answer" => ok(self.addons_answer().await),
             "prefetch_sources" => ok(self.prefetch_sources(a).await?),
             "source_report" => ok(self.source_report(a)?),
             "skip_segments" => ok(self.skip_segments(a).await?),

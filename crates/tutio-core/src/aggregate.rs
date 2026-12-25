@@ -30,7 +30,7 @@ pub enum Outcome<T> {
 }
 
 impl<T> AddonResult<T> {
-    fn new(addon: &Addon, result: Result<T>) -> Self {
+    pub(crate) fn new(addon: &Addon, result: Result<T>) -> Self {
         Self {
             addon_name: addon.manifest.name.clone(),
             addon_url: addon.transport_url.clone(),

@@ -190,7 +190,8 @@ pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -
     .map_err(err)
 }
 
-/// Streams arrive on `on_result` addon by addon, so fast addons show up immediately.
+/// Streams arrive on `on_result` addon by addon, so fast addons show up immediately; what the
+/// title's page already gathered comes first, and those addons aren't asked twice.
 #[tauri::command]
 pub async fn streams(
     state: Shared<'_>,
@@ -200,13 +201,17 @@ pub async fn streams(
 ) -> CmdResult<usize> {
     state.check_kids_title(&kind, &id).await?;
     let addons = state.enabled_addons().await;
+    let (kept, left) = state.sources.gathered(&addons, &kind, &id);
+    let mut count = kept.len();
+    for result in kept {
+        on_result.send(result).map_err(err)?;
+    }
     let mut results = std::pin::pin!(aggregate::streams_from_all(
         &state.client,
-        &addons,
+        &left,
         &kind,
         &id
     ));
-    let mut count = 0;
     while let Some(result) = results.next().await {
         count += 1;
         on_result.send(result).map_err(err)?;

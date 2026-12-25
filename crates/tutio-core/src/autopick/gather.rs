@@ -233,6 +233,17 @@ impl Gathering {
         state.pending == 0 && (state.answers.is_empty() || useless(&Self::found(&state)))
     }
 
+    /// Every addon had its say, and some never answered.
+    pub fn unanswered(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.pending == 0 && !state.failed.is_empty()
+    }
+
+    /// The answers that had links so far.
+    pub fn so_far(&self) -> Vec<Found> {
+        Self::found(&self.state.lock().unwrap())
+    }
+
     /// The answers so far, in the person's addon order (the order they came in is luck).
     fn found(state: &State) -> Vec<Found> {
         let mut found: Vec<Found> = state.answers.iter().map(|(_, f)| f.clone()).collect();

@@ -421,6 +421,7 @@ const handlers: Handlers = {
         servers: [],
       }))
       .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`))),
+  addons_answer: () => true,
   prefetch_sources: () => 0,
   calendar: ({ retry }) => {
     const followed = mockFollowed();

@@ -99,6 +99,7 @@ export async function webVersion(context: BrowserContext, films: Record<string, 
       catalog: [{ id: MOVIE.id, type: MOVIE.type, name: MOVIE.name }],
       catalog_page: { items: [{ id: MOVIE.id, type: MOVIE.type, name: MOVIE.name }], sent: 1 },
       auto_sources: ({ exclude }: { exclude: string[] }) => Object.keys(films).filter((f) => !exclude.includes(`${FILMS}/${f}`)).map(source),
+      addons_answer: true,
       web_sound: { voiceDb: 0, restDb: 0, rest: null, surround: null },
     },
   };

@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use crate::Addon;
 use crate::addon::AddonClient;
+use crate::aggregate::AddonResult;
 use crate::autopick::{self, BrowserCaps, Candidate, Found, Gathering, History, Prefs, Timing};
+use crate::error::{Error, Result};
 use crate::rt::BoxFuture;
 use crate::store::Store;
 use crate::types::Stream;
@@ -22,6 +24,13 @@ const KEEP: usize = 8;
 /// At most this many sources go to the player at once; it asks again (without the ones it
 /// tried) when they all failed.
 pub const BATCH: usize = 12;
+
+/// What a title's gathering is kept by. The add-on list is part of it: one turned off must not
+/// keep serving sources.
+fn key(addons: &[Addon], kind: &str, id: &str) -> String {
+    let order: Vec<&str> = addons.iter().map(|a| a.transport_url.as_str()).collect();
+    format!("{kind}|{id}|{}", order.join(","))
+}
 
 /// One title's sources, as a device asks for them.
 #[derive(Clone, Copy)]
@@ -38,14 +47,8 @@ pub struct Ask<'a> {
 }
 
 impl Ask<'_> {
-    /// The add-on list is part of the key: one turned off must not keep serving sources.
     fn key(&self) -> String {
-        let order: Vec<&str> = self
-            .addons
-            .iter()
-            .map(|a| a.transport_url.as_str())
-            .collect();
-        format!("{}|{}|{}", self.kind, self.id, order.join(","))
+        key(self.addons, self.kind, self.id)
     }
 
     /// Whether there is nothing at all to try in `found`, whatever failed already.
@@ -90,8 +93,8 @@ impl SourceCache {
 
     /// The title's gathering: the one under way or done lately, else a new one, whose requests
     /// `spawn` runs in the background. One that found nothing, or nothing this device would try,
-    /// is worth no memory: the next try asks again. The add-ons that failed in one kept are asked again, beside whatever
-    /// the others had.
+    /// is worth no memory: the next try asks again. The add-ons that failed in one kept are asked
+    /// again, beside whatever the others had.
     pub fn gathering(&self, ask: &Ask<'_>, spawn: impl FnOnce(BoxFuture<()>)) -> Arc<Gathering> {
         let key = ask.key();
         let mut entries = self.entries.lock().unwrap();
@@ -116,16 +119,45 @@ impl SourceCache {
         gathering
     }
 
+    /// For the list the person opens on a title's page: the answers its gathering has so far, and
+    /// the add-ons still to ask (those that failed or had nothing among them). It gathers
+    /// nothing itself.
+    pub fn gathered(
+        &self,
+        addons: &[Addon],
+        kind: &str,
+        id: &str,
+    ) -> (Vec<AddonResult<Vec<Stream>>>, Vec<Addon>) {
+        let key = key(addons, kind, id);
+        let entries = self.entries.lock().unwrap();
+        let kept = entries
+            .iter()
+            .find(|(k, g)| *k == key && g.age() < FRESH_FOR);
+        let mut found = kept.map(|(_, g)| g.so_far()).unwrap_or_default();
+        let (mut answers, mut left) = (Vec::new(), Vec::new());
+        for addon in addons {
+            match found
+                .iter()
+                .position(|f| f.addon_url == addon.transport_url)
+            {
+                Some(i) => answers.push(AddonResult::new(addon, Ok(found.swap_remove(i).streams))),
+                None => left.push(addon.clone()),
+            }
+        }
+        (answers, left)
+    }
+
     /// Automatic mode's next [`batch`] for the title, without the sources in `exclude`: it
     /// waits for slower add-ons as [`Ask::timing`] says, and for every one while there is
-    /// nothing left to try.
+    /// nothing left to try. With nothing to try at all and add-ons that never answered, it is
+    /// an error (`sources_unanswered`): nobody said that there is no source.
     pub async fn auto_batch(
         &self,
         ask: Ask<'_>,
         exclude: &[String],
         history: &History,
         spawn: impl FnOnce(BoxFuture<()>),
-    ) -> Vec<Candidate> {
+    ) -> Result<Vec<Candidate>> {
         let gathering = self.gathering(&ask, spawn);
         let found = gathering
             .wait(ask.timing, |f| {
@@ -134,7 +166,11 @@ impl SourceCache {
                 })
             })
             .await;
-        batch(&found, history, ask.prefs, exclude, ask.browser)
+        let next = batch(&found, history, ask.prefs, exclude, ask.browser);
+        if next.is_empty() && exclude.is_empty() && gathering.unanswered() {
+            return Err(Error::Invalid("sources_unanswered".into()));
+        }
+        Ok(next)
     }
 }
 
@@ -199,7 +235,7 @@ pub struct Report<'a> {
 }
 
 /// The player reports how each attempt went; this is what makes automatic mode learn.
-pub fn report(store: &Store, r: Report<'_>) -> crate::error::Result<()> {
+pub fn report(store: &Store, r: Report<'_>) -> Result<()> {
     if let Some(key) = r.source_key.filter(|k| !k.is_empty()) {
         store.record_source_attempt(key, r.ok)?;
     }

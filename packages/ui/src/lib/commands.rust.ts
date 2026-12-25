@@ -90,6 +90,7 @@ export type RustCommands = {
   addon_install: { args: { url: string }; ret: AddonOut };
   addon_remove: { args: { transportUrl: string }; ret: void };
   addon_set_enabled: { args: { transportUrl: string; enabled: boolean }; ret: void };
+  addons_answer: { args: void; ret: boolean };
   addons_editable: { args: void; ret: AddonsAccessOut };
   addons_list: { args: void; ret: AddonOut[] };
   addons_reorder: { args: { transportUrls: string[] }; ret: void };

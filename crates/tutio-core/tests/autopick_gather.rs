@@ -338,6 +338,7 @@ async fn next_batch(cache: &Arc<SourceCache>, ask: Ask<'_>, exclude: &[String]) 
             tokio::spawn(work);
         })
         .await
+        .unwrap()
         .into_iter()
         .filter_map(|c| c.stream.url)
         .collect()
@@ -548,4 +549,99 @@ async fn nothing_playable_is_no_memory_to_keep() {
     });
     assert_eq!(page.wait_for_all().await.len(), 1);
     assert_eq!(next_batch(&cache, ask, &[]).await, ["https://cdn/ok.mkv"]);
+}
+
+/// An add-on that is down: it answers nothing but errors.
+async fn broken(client: &AddonClient) -> (MockServer, Addon) {
+    let (s, a) = addon(client, GOOD, Duration::ZERO).await;
+    s.reset().await;
+    (s, a)
+}
+
+/// "No add-on has a source" is only true once they said so: when nothing came and some never
+/// answered, the player says that instead, and offers to try again.
+#[tokio::test]
+async fn silence_is_not_an_answer() {
+    let client = AddonClient::default();
+    let (_a, empty) = addon(&client, "[]", Duration::ZERO).await;
+    let (_b, down) = broken(&client).await;
+    let prefs = Prefs::default();
+    let asked = async |addons: &[Addon], exclude: &[String]| {
+        let ask = Ask {
+            client: &client,
+            addons,
+            kind: "movie",
+            id: "tt1",
+            prefs: &prefs,
+            browser: None,
+            timing: quick(),
+        };
+        let cache: Arc<SourceCache> = Arc::default();
+        cache
+            .auto_batch(ask, exclude, &History::default(), |work| {
+                tokio::spawn(work);
+            })
+            .await
+            .map(|c| c.len())
+            .map_err(|e| e.to_string())
+    };
+    let unanswered = Err("sources_unanswered".to_owned());
+    assert_eq!(asked(std::slice::from_ref(&down), &[]).await, unanswered);
+    assert_eq!(asked(&[empty.clone(), down.clone()], &[]).await, unanswered);
+    assert_eq!(asked(std::slice::from_ref(&empty), &[]).await, Ok(0));
+    // Something was tried already: why it failed says more.
+    assert_eq!(asked(&[down], &["x".into()]).await, Ok(0));
+}
+
+/// The list the person opens starts with what the page already gathered; an add-on that failed
+/// or had nothing is asked again, and nothing is gathered just by looking.
+#[tokio::test]
+async fn the_list_reuses_what_was_gathered() {
+    let client = AddonClient::default();
+    let (_a, good) = addon(&client, GOOD, Duration::ZERO).await;
+    let (_b, empty) = addon(&client, "[]", Duration::ZERO).await;
+    let (_c, down) = broken(&client).await;
+    let addons = [good.clone(), empty, down];
+    let prefs = Prefs::default();
+    let cache: Arc<SourceCache> = Arc::default();
+    let (kept, left) = cache.gathered(&addons, "movie", "tt1");
+    assert_eq!((kept.len(), left.len()), (0, 3));
+    let ask = Ask {
+        client: &client,
+        addons: &addons,
+        kind: "movie",
+        id: "tt1",
+        prefs: &prefs,
+        browser: None,
+        timing: quick(),
+    };
+    let page = cache.gathering(&ask, |work| {
+        tokio::spawn(work);
+    });
+    page.wait_for_all().await;
+    let (kept, left) = cache.gathered(&addons, "movie", "tt1");
+    let urls: Vec<_> = kept.iter().map(|r| r.addon_url.clone()).collect();
+    assert_eq!(urls, [good.transport_url]);
+    assert_eq!(left, addons[1..]);
+    let (kept, left) = cache.gathered(&addons, "movie", "tt2");
+    assert_eq!((kept.len(), left.len()), (0, 3));
+}
+
+/// A Wi-Fi with no internet behind it: a hotel's login page answers everything with 200 and a
+/// page of its own. Only an add-on's manifest counts as an answer.
+#[tokio::test]
+async fn a_login_page_is_not_the_internet() {
+    let client = AddonClient::default();
+    let (portal, behind_it) = addon(&client, GOOD, Duration::ZERO).await;
+    portal.reset().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("<html>Log in</html>", "text/html"))
+        .mount(&portal)
+        .await;
+    let (_b, down) = broken(&client).await;
+    let (_c, fine) = addon(&client, GOOD, Duration::ZERO).await;
+    assert!(!client.any_answers(&[behind_it.clone(), down.clone()]).await);
+    assert!(client.any_answers(&[behind_it, down, fine]).await);
+    // Nobody to ask: nothing says that the internet is gone.
+    assert!(client.any_answers(&[]).await);
 }

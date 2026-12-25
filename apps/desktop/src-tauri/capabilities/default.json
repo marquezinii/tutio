@@ -17,6 +17,7 @@
     "allow-addon-install",
     "allow-addon-remove",
     "allow-addon-set-enabled",
+    "allow-addons-answer",
     "allow-addons-editable",
     "allow-addons-list",
     "allow-addons-reorder",

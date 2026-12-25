@@ -166,6 +166,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::browse::streams,
             commands::calendar::calendar,
             commands::sources::auto_sources,
+            commands::sources::addons_answer,
             commands::sources::prefetch_sources,
             commands::sources::source_report,
             commands::sources::source_stats_clear,

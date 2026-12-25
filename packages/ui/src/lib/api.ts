@@ -223,6 +223,8 @@ export const api = {
    */
   autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null) =>
     invoke("auto_sources", { kind: type, id, exclude, binge }),
+  /** Whether anything answers out there; a check that can't be made says yes (nobody waits on it). */
+  addonsAnswer: () => invoke("addons_answer").catch(() => true),
   /** Gather `id`'s links ahead of time (the title whose page is open, or the next episode during
    * the credits): a play meanwhile joins in. */
   prefetchSources: (type: string, id: string) =>

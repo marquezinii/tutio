@@ -181,6 +181,7 @@ export type Commands = {
   app_ready: Cmd<{ stage: string }, void>;
   start_error: Cmd<None, string | null>;
   auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null }, Candidate[]>;
+  addons_answer: Cmd<None, boolean>;
   prefetch_sources: Cmd<{ kind: string; id: string }, number>;
   source_report: Cmd<
     { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; sourceKey: string | null; servers: string[] | null },
@@ -307,6 +308,7 @@ const names: { [K in CommandName]: true } = {
   app_ready: true,
   start_error: true,
   auto_sources: true,
+  addons_answer: true,
   prefetch_sources: true,
   source_report: true,
   source_stats_clear: true,
