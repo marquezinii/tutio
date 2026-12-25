@@ -25,6 +25,7 @@ import type {
   Localized,
   Meta,
   MetaPreview,
+  Mood,
   ForYou,
   Person,
   PlaybackInfo,
@@ -37,6 +38,7 @@ import type {
   SyncInfo,
   TasteMark,
   TitleCast,
+  Tonight,
   Trailers,
 } from "./types";
 
@@ -196,6 +198,7 @@ export type Commands = {
   title_cast: Cmd<{ title: LocalizeItem; episode: EpisodeRef | null }, TitleCast | null>;
   person: Cmd<{ name: string; personId: number | null; title: LocalizeItem; locale: string }, Person | null>;
   for_you: Cmd<{ refresh: boolean }, ForYou>;
+  tonight: Cmd<{ minutes: number | null; mood: Mood | null; refresh: boolean }, Tonight>;
   taste_starters: Cmd<None, MetaPreview[]>;
   taste_marks: Cmd<None, TasteMark[]>;
   taste_mark: Cmd<{ mark: TasteMark }, void>;
@@ -319,6 +322,7 @@ const names: { [K in CommandName]: true } = {
   title_cast: true,
   person: true,
   for_you: true,
+  tonight: true,
   taste_starters: true,
   taste_marks: true,
   taste_mark: true,

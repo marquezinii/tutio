@@ -1,8 +1,11 @@
-//! The Discover page's "For you" (R-DESC-5, R-DESC-7 to R-DESC-10): the rules are `tutio_core::for_you`'s
-//! and `tutio_core::taste`'s. Everything here is about the active profile.
+//! The Discover page's "For you" (R-DESC-5, R-DESC-7 to R-DESC-10) and Tonight (R-DESC-12): the
+//! rules are `tutio_core::for_you`'s and `tutio_core::taste`'s. Everything here is about the
+//! active profile.
 
+use tutio_core::for_you::tonight::{self, Tonight, Wish};
 use tutio_core::for_you::{self, ForYou, Sources};
 use tutio_core::store::TasteMark;
+use tutio_core::taste::tonight::Mood;
 use tutio_core::types::MetaPreview;
 
 use super::{CmdResult, err};
@@ -24,6 +27,31 @@ pub async fn for_you(state: Shared<'_>, refresh: bool) -> CmdResult<ForYou> {
         for_you::refresh(from, profile).await.map_err(err)
     } else {
         for_you::answer(from, profile).await.map_err(err)
+    }
+}
+
+/// Titles for tonight, for the time there is (in minutes) and a mood, both optional. Without
+/// `refresh`, from what this device keeps; with it, what is missing is asked for first.
+#[tauri::command]
+pub async fn tonight(
+    state: Shared<'_>,
+    minutes: Option<u32>,
+    mood: Option<Mood>,
+    refresh: bool,
+) -> CmdResult<Tonight> {
+    let profile = state.profile();
+    let addons = state.enabled_addons().await;
+    let from = Sources {
+        store: &state.store,
+        client: &state.client,
+        addons: &addons,
+        tmdb: &state.tmdb,
+    };
+    let wish = Wish { minutes, mood };
+    if refresh {
+        tonight::refresh(from, profile, wish).await.map_err(err)
+    } else {
+        tonight::answer(from, profile, wish).await.map_err(err)
     }
 }
 

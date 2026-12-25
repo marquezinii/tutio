@@ -4,6 +4,8 @@
 import { perCache } from "./cache";
 import { genreLabel } from "./genres";
 import { locale, t, tn, type Locale } from "./i18n/index.svelte";
+import { runtimeText } from "./playback.svelte";
+import { soon } from "./soon";
 import type { ForYou, Match, MetaPreview, Reason, SuggestionRow, TasteMark } from "./types";
 
 export interface ForYouBackend {
@@ -212,13 +214,6 @@ export class ForYouVisit {
   }
 }
 
-/** The answer if it comes within `ms`, else `null` (it goes on by itself). */
-function soon<T>(answer: Promise<T>, ms: number): Promise<T | null> {
-  let timer: ReturnType<typeof setTimeout>;
-  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), ms)));
-  return Promise.race([answer.catch(() => null), late]).finally(() => clearTimeout(timer));
-}
-
 /** A genre in the middle of a sentence: "Filmes de terror", "Películas de guerra". */
 function genreInText(genre: string, lang: Locale): string {
   if (lang === "es" && genre === "War") return "guerra";
@@ -233,6 +228,23 @@ function languageName(code: string, lang: Locale): string {
   } catch {
     return code;
   }
+}
+
+/** A length in minutes: "45 min", "1h 30m". */
+export const lengthText = (minutes: number) =>
+  minutes < 60
+    ? new Intl.NumberFormat(locale(), { style: "unit", unit: "minute", unitDisplay: "short" }).format(minutes)
+    : runtimeText(`${minutes} min`);
+
+/** How long ago something was saved, by days, months or years: "yesterday", "3 weeks ago". */
+function longAgo(seconds: number, lang: Locale): string {
+  const days = Math.max(0, Math.floor((Date.now() / 1000 - seconds) / 86_400));
+  // Only days have words that fit in the sentence ("Salvo mês passado" doesn't).
+  const ago = (n: number, unit: "day" | "week" | "month" | "year") =>
+    new Intl.RelativeTimeFormat(lang, { numeric: unit === "day" ? "auto" : "always" }).format(-Math.floor(n), unit);
+  if (days < 14) return ago(days, "day");
+  if (days < 61) return ago(days / 7, "week");
+  return days < 730 ? ago(days / 30.44, "month") : ago(days / 365, "year");
 }
 
 /** A title of the profile, by the name the app shows it with. */
@@ -270,5 +282,18 @@ export function reasonText(reason: Reason, shares: string[], nameOf: NameOf): { 
       return { text: t("forYou.why.origin", { language: languageName(reason.language, lang), n: reason.count }), note: "" };
     case "popular":
       return { text: t("forYou.why.popular"), note: t("forYou.popularNote") };
+    case "unfinished":
+      return { text: t("forYou.why.unfinished", { time: lengthText(reason.minutes) }), note: "" };
+    case "next":
+      return { text: t("resume.upNext"), note: "" };
+    case "saved": {
+      const text = reason.at ? t("forYou.why.saved", { when: longAgo(reason.at, lang) }) : t("forYou.why.savedOnce");
+      // "vor 3 Wochen gespeichert" starts the sentence in German.
+      return { text: text.charAt(0).toLocaleUpperCase(lang) + text.slice(1), note: "" };
+    }
+    case "unlike": {
+      const either = new Intl.ListFormat(lang, { type: "disjunction" }).format(reason.titles.map(nameOf));
+      return { text: t("forYou.why.unlike", { titles: either }), note: t("forYou.why.unlikeNote") };
+    }
   }
 }

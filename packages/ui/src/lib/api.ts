@@ -20,6 +20,7 @@ import type {
   EpisodeRef,
   LocalizeItem,
   MetaPreview,
+  Mood,
   Progress,
   Stream,
   TasteMark,
@@ -252,6 +253,8 @@ export const api = {
     invoke("person", { name, personId, title, locale }),
   /** The "For you" page: from this device at once, or (`refresh`) asking for new titles. */
   forYou: (refresh: boolean) => invoke("for_you", { refresh }),
+  /** Tonight's answers, up to `minutes` and in a `mood` (null: any), in the same two steps. */
+  tonight: (minutes: number | null, mood: Mood | null, refresh: boolean) => invoke("tonight", { minutes, mood, refresh }),
   tasteStarters: () => invoke("taste_starters"),
   tasteMarks: () => invoke("taste_marks"),
   tasteMark: (m: MetaPreview, opinion: TasteMark["opinion"]) =>

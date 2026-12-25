@@ -12,6 +12,8 @@ export interface UiPrefs {
   heroAutoplay: boolean;
   /** Fewer transitions and no moving hero, on top of the system setting. */
   reduceMotion: boolean;
+  /** Show the way to "Tonight" on the home screen. */
+  showTonight: boolean;
   /** Show the "Continue watching" row on the home screen. */
   showContinue: boolean;
   /** "New in <year>" rows for movies and series. */
@@ -30,6 +32,7 @@ const DEFAULTS: UiPrefs = {
   posterSize: "medium",
   heroAutoplay: true,
   reduceMotion: false,
+  showTonight: true,
   showContinue: true,
   showReleases: true,
   showGenres: true,
@@ -42,6 +45,7 @@ const READERS: Readers<UiPrefs> = {
   posterSize: oneOf("small", "medium", "large"),
   heroAutoplay: flag,
   reduceMotion: flag,
+  showTonight: flag,
   showContinue: flag,
   showReleases: flag,
   showGenres: flag,

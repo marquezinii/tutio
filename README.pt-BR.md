@@ -81,6 +81,7 @@ menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória n
 |---|---|
 | **Fontes automáticas** | Ordena as fontes pela qualidade que você prefere (até 1080p por padrão, 4K ou economia de dados), seeders, seu idioma e o histórico de cada addon; pula falhas sozinho |
 | **Para você** | Sugestões a partir do que cada perfil assiste, com o motivo de cada uma ("Porque você terminou Dark"). Calculadas no seu aparelho; "Não tenho interesse" muda o resultado na hora |
+| **Para hoje** | Quanto tempo você tem e do que está com vontade, em dois toques: três títulos que cabem, cada um com o motivo e a hora em que terminaria. Ou deixe o Tutio surpreender você |
 | **Explorar** | Todo o catálogo dos seus addons (o Cinemeta traz o catálogo de filmes e séries do IMDb) por popularidade, ano de lançamento ou nota, com filtro de gênero, rolagem infinita e capas nítidas |
 | **Modo manual** | Prefere escolher? Todas as fontes, agrupadas por addon, a um clique |
 | **Perfis** | Até 8, cada um com biblioteca, progresso e marcações próprios; 42 avatares ilustrados prontos, pessoas de todos os jeitos |
@@ -151,8 +152,8 @@ usam filmes abertos da Blender Foundation (CC-BY).
   seu idioma, e o elenco, vêm do TMDB, que recebe o código do título e o idioma (e, como qualquer site, o
   pedido do seu aparelho); dá para desligar. O gosto de cada perfil, para as sugestões do Descobrir,
   é calculado no aparelho e nunca é enviado: o TMDB recebe os códigos de alguns títulos de que ele
-  gostou, e gêneros e pessoas para procurar, com a mesma opção. (O site,
-  tutio.online, conta visitas com o Cloudflare Web Analytics, que não usa cookies.)
+  gostou, gêneros e pessoas para procurar e, em Para hoje, uma duração máxima, com a mesma opção.
+  (O site, tutio.online, conta visitas com o Cloudflare Web Analytics, que não usa cookies.)
 
 ## Compilar o código
 

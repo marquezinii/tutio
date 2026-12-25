@@ -195,6 +195,17 @@ The half of **Discover** that suggests **Titles** by the **Profile**'s **Taste**
 its **Reason**.
 _Avoid_: recommended, personalized feed
 
+**Tonight** (Para hoje):
+The screen that answers "what do I watch now?": how long there is and a **Mood**, and three
+**Titles** that fit, each with its **Reason**. In the other languages: Para hoy, Pour ce soir, Für
+heute.
+_Avoid_: picker, wizard, roulette
+
+**Mood** (vontade):
+What somebody feels like watching in **Tonight** (a laugh, suspense, another world). A rule over
+genres, not a genre.
+_Avoid_: vibe, category, filter
+
 **Explore** (Explorar):
 The half of **Discover** for browsing each **Catalog** by genre, beyond what **Home** shows.
 _Avoid_: discover (the whole), browse
@@ -208,6 +219,10 @@ _Avoid_: preferences (those are settings), profile, algorithm
 The true fact of a **Profile**'s history that a suggestion is there for: "Because you finished
 Dark".
 _Avoid_: explanation, label
+
+**Safe bet** (aposta certa):
+The first answer of **Tonight**: of what fits, what is closest to the **Taste** and well rated.
+_Avoid_: best match (that opens **For you**), top pick
 
 **Best match** (melhor opção):
 The one **Title** that opens **For you**. A search's first answer is its **Top result**.

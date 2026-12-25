@@ -5,6 +5,7 @@ describe("the navigation's current entry", () => {
   it("discover_covers_for_you_and_explore", () => {
     expect(inSection("/for-you", "/for-you")).toBe(true);
     expect(inSection("/discover", "/for-you")).toBe(true);
+    expect(inSection("/tonight", "/for-you")).toBe(true);
     expect(inSection("/library", "/for-you")).toBe(false);
   });
 

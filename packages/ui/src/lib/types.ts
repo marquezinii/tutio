@@ -298,7 +298,15 @@ export type Reason =
   | { why: "person"; name: string; directs: boolean; titles: { id: string; type: string; name: string }[] }
   | { why: "genre"; genre: string; type: string; decade: number | null; finished: boolean; count: number }
   | { why: "origin"; language: string; count: number }
-  | { why: "popular" };
+  | { why: "popular" }
+  /** Begun: what is left of it. */
+  | { why: "unfinished"; minutes: number }
+  /** The next episode of a series being watched. */
+  | { why: "next" }
+  /** In the library or a list, since when (seconds). */
+  | { why: "saved"; at: number | null }
+  /** Nothing like what the profile watched last. */
+  | { why: "unlike"; titles: { id: string; type: string; name: string }[] };
 
 export interface Match {
   meta: MetaPreview;
@@ -329,6 +337,31 @@ export interface ForYou {
   /** No add-on that lists titles is on. */
   noCatalogs: boolean;
   /** It went through a kids profile's filter (the interface may learn of the mark later). */
+  kids: boolean;
+  blocked: KidsStatus["blocked"];
+}
+
+export type Mood = "laugh" | "edge" | "scared" | "light" | "moved" | "world" | "learn";
+
+/** One answer for tonight. */
+export interface TonightPick extends Match {
+  place: "safe" | "unfinished" | "saved" | "different" | "more";
+  /** How long it takes from here on: null when nobody said. */
+  minutes: number | null;
+  /** Its place in "Continue watching". */
+  resume: Progress | null;
+}
+
+/** The answers for an evening (the core's `for_you/tonight.rs`), the ones to show first. */
+export interface Tonight {
+  picks: TonightPick[];
+  knows: ForYou["knows"];
+  /** The moods this profile can ask for. */
+  moods: Mood[];
+  /** Asking may bring more or better ones. */
+  stale: boolean;
+  offline: boolean;
+  noCatalogs: boolean;
   kids: boolean;
   blocked: KidsStatus["blocked"];
 }
