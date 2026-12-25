@@ -563,3 +563,30 @@ async fn the_other_tables_are_read_together_after_the_profiles() {
     assert!(first - asked[0].1 >= ROUND_TRIP, "{asked:?}");
     assert!(last - first < ROUND_TRIP, "{asked:?}");
 }
+
+/// A batch of 500 rows on a slow uplink takes longer than an answer is worth waiting for: cut
+/// off, the same batch would be sent again on every sync and never arrive.
+#[tokio::test]
+async fn a_push_may_take_longer_than_the_other_requests() {
+    use std::time::Duration;
+    use wiremock::matchers::method;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(201).set_delay(Duration::from_millis(1500)))
+        .mount(&server)
+        .await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .build()
+        .unwrap();
+    let out = sync_once(&http, &cloud_at(&server), &session(), &store)
+        .await
+        .unwrap();
+    assert!(out.push_error.is_none(), "{:?}", out.push_error);
+    assert!(out.report.pushed > 0);
+}
