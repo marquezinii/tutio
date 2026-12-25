@@ -1,15 +1,14 @@
 <script lang="ts">
-  import { genreLabel } from "#lib/genres.ts";
-  import { locale, t } from "#lib/i18n/index.svelte.ts";
-  import { anyTitle, yearOf, type Filters } from "#lib/refine.ts";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import { anyTitle, genresOf, ratingOf, yearOf, type Filters } from "#lib/refine.ts";
   import type { MetaPreview } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
 
   let { items, filters = $bindable() }: { items: MetaPreview[]; filters: Filters } = $props();
-  const genres = $derived([...new Set([...items.flatMap((m) => m.genres), filters.genre].filter(Boolean))]
-    .sort((a, b) => genreLabel(a, locale()).localeCompare(genreLabel(b, locale()), locale())));
+  // What was chosen stays a choice, also when a new page no longer has any of it.
+  const genres = $derived([...new Set([...genresOf(items), filters.genre].filter(Boolean))]);
   const years = $derived([...new Set([...items.map(yearOf), filters.year].filter(Boolean))].sort().reverse());
-  const rated = $derived(items.some((m) => m.imdbRating));
+  const rated = $derived(items.some((m) => ratingOf(m) !== null));
 </script>
 
 {#if genres.length || years.length || rated || filters.rating}
@@ -18,7 +17,7 @@
       <select aria-label={t("discover.genre")} value={filters.genre}
         onchange={(e) => (filters = { ...filters, genre: e.currentTarget.value })}>
         <option value="">{t("discover.genre")}</option>
-        {#each genres as genre (genre)}<option value={genre}>{genreLabel(genre, locale())}</option>{/each}
+        {#each genres as genre (genre)}<option value={genre}>{genre}</option>{/each}
       </select>
     {/if}
     {#if years.length}
@@ -29,9 +28,9 @@
       </select>
     {/if}
     {#if rated || filters.rating}
-      <select aria-label={t("filter.rating")} value={filters.rating}
+      <select aria-label={t("forYou.rating")} value={filters.rating}
         onchange={(e) => (filters = { ...filters, rating: Number(e.currentTarget.value) })}>
-        <option value={0}>{t("filter.rating")}</option>
+        <option value={0}>{t("forYou.rating")}</option>
         {#each [6, 7, 8, 9] as score (score)}<option value={score}>IMDb {score}+</option>{/each}
       </select>
     {/if}
@@ -53,5 +52,8 @@
     font-size: 14px;
     max-width: 100%;
     cursor: pointer;
+  }
+  :global(html.mobile) .refine > * {
+    min-height: 44px;
   }
 </style>

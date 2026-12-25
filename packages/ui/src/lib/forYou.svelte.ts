@@ -1,10 +1,10 @@
-// The "For you" page's state (R-DESC-5, R-DESC-7 to R-DESC-10): what it shows while the backend looks for
+// The "For you" page's state (R-DESC-5, R-DESC-7 to R-DESC-10, R-DESC-13): what it shows while the backend looks for
 // titles, what a "not interested" does at once, and the words of each reason. The rules
 // (taste, ranking, what is true) are the core's (`taste`, `for_you.rs`).
-import { anyTitle, matches } from "./refine";
 import { perCache } from "./cache";
 import { genreLabel } from "./genres";
 import { locale, t, tn, type Locale } from "./i18n/index.svelte";
+import { anyTitle, matches, ratingOf, type Filters } from "./refine";
 import type { ForYou, Match, MetaPreview, Reason, SuggestionRow, TasteMark } from "./types";
 
 export interface ForYouBackend {
@@ -19,9 +19,10 @@ const FRESH_WAIT_MS = 2500;
 
 /** The last page shown, per profile and whether it was filtered for a kids one, as the answer
  * itself says: right after a sync the backend knows of the kids mark before the interface.
- * Coming back from a title paints it at once, in place. */
+ * Coming back from a title paints it at once, in place, with the filters it had. */
 const pages = perCache(() => ({
   shown: new Map<string, ForYou>(),
+  filters: new Map<string, Filters>(),
   looking: new Map<string, Promise<ForYou>>(),
 }));
 
@@ -65,6 +66,7 @@ export class ForYouVisit {
   searching = $state(false);
   /** Titles refused on this visit: gone at once, back on undo. */
   #gone = $state.raw<ReadonlySet<string>>(new Set());
+  #filters = $state.raw<Filters>(anyTitle);
   #turn = 0;
   readonly #who: string;
   readonly #pages = pages();
@@ -73,10 +75,22 @@ export class ForYouVisit {
     private backend: ForYouBackend,
     private profile: number,
     kids: boolean,
+    /** Gone back to: with the filters it was left with. */
+    back = false,
     private waitMs = FRESH_WAIT_MS,
   ) {
     this.#who = keyOf(profile, kids);
     this.page = this.#kept = this.#pages.shown.get(this.#who) ?? null;
+    if (!back) this.#pages.filters.delete(this.#who);
+    this.#filters = this.#pages.filters.get(this.#who) ?? anyTitle;
+  }
+
+  get filters(): Filters {
+    return this.#filters;
+  }
+  set filters(filters: Filters) {
+    this.#filters = filters;
+    this.#pages.filters.set(this.#who, filters);
   }
 
   /** What to show; `adjusting`: the person asked to change the picks and refusals. */
@@ -97,14 +111,14 @@ export class ForYouVisit {
     return (this.page ?? this.#kept)?.blocked ?? null;
   }
 
-  /** The best match on show: the first one still wanted. With all of them refused, the rows
-   * give the next, by their own reason: never a page without its opening while titles are left. */
-  filters = $state.raw(anyTitle);
-  readonly best = $derived(this.select(false));
-  readonly highlight = $derived(this.select(true));
+  /** The first title still wanted, whatever the filters say: there is a page to show. */
+  readonly best = $derived(this.#first(anyTitle));
+  /** The best match on show, the first one the filters let through. With all of them refused, the
+   * rows give the next, by their own reason: never a page without its opening while titles are left. */
+  readonly highlight = $derived(this.#first(this.#filters));
 
-  private select(filtered: boolean): Match | null {
-    const wanted = (m: MetaPreview) => !this.#gone.has(m.id) && (!filtered || matches(m, this.filters));
+  #first(filters: Filters): Match | null {
+    const wanted = (m: MetaPreview) => !this.#gone.has(m.id) && matches(m, filters);
     const best = this.page?.best.find((b) => wanted(b.meta));
     if (best) return best;
     for (const { items, reason, shares } of this.page?.rows ?? []) {
@@ -118,8 +132,17 @@ export class ForYouVisit {
   readonly rows = $derived.by((): SuggestionRow[] => {
     const best = this.highlight?.meta.id;
     return (this.page?.rows ?? [])
-      .map((r) => ({ ...r, items: r.items.filter((m) => m.id !== best && !this.#gone.has(m.id) && matches(m, this.filters)) }))
+      .map((r) => ({ ...r, items: r.items.filter((m) => m.id !== best && !this.#gone.has(m.id) && matches(m, this.#filters)) }))
       .filter((r) => r.items.length > 0);
+  });
+
+  /** How many titles only the rating leaves out, for having none: TMDB's suggestions come without
+   * IMDb's, which says nothing about them. */
+  readonly unrated = $derived.by(() => {
+    if (!this.#filters.rating) return 0;
+    const others = { ...this.#filters, rating: 0 };
+    const all = [...(this.page?.best.map((b) => b.meta) ?? []), ...(this.page?.rows.flatMap((r) => r.items) ?? [])];
+    return new Set(all.filter((m) => !this.#gone.has(m.id) && ratingOf(m) === null && matches(m, others)).map((m) => m.id)).size;
   });
 
   /** Opens the page, or reads it again (the history, the add-ons or the picks changed). */
