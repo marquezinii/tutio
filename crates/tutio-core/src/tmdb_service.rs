@@ -35,9 +35,13 @@ pub const PARALLEL: usize = 6;
 /// Failures in a row after which TMDB rests (offline, the token revoked): every card would
 /// otherwise wait on its own timeout.
 pub const GIVE_UP_AFTER: u32 = 4;
-/// How long TMDB isn't asked after giving up. Then one more failure is enough to rest again,
-/// so a revoked token costs a few requests every few minutes, and only while cards ask.
+/// How long TMDB isn't asked after giving up (it refuses, or lets requests run out of time).
+/// Then one more failure is enough to rest again, so a revoked token costs a few requests every
+/// few minutes, and only while cards ask.
 const REST: Duration = Duration::from_secs(5 * 60);
+/// The rest when requests failed at once without reaching TMDB: no internet, often just for the
+/// moment Wi-Fi takes to connect. Trying again costs nothing then.
+const OFFLINE_REST: Duration = Duration::from_secs(20);
 /// How long "TMDB doesn't know this IMDb id" is believed: new releases get their IMDb link on
 /// TMDB days after they show up in catalogs.
 pub const UNKNOWN_MAX_AGE: i64 = 2 * 24 * 3600;
@@ -89,7 +93,7 @@ impl TitleRef {
 }
 
 /// Whether TMDB is being asked: failures in a row past [`GIVE_UP_AFTER`] make it rest for a
-/// few minutes, a success forgets them.
+/// while, a success forgets them.
 #[derive(Debug, Default)]
 pub struct Breaker {
     failures: u32,
@@ -105,15 +109,16 @@ impl Breaker {
         *self = Self::default();
     }
 
-    /// Counts a failure; true when this one makes it give up after asking normally (to log
-    /// once, not for every request that was already out).
-    pub fn failed(&mut self, now: Instant) -> bool {
+    /// Counts a failure, which makes it `rest` once there are too many; true when this one makes
+    /// it give up after asking normally (to log once, not for every request that was already out).
+    pub fn failed(&mut self, now: Instant, rest: Duration) -> bool {
         self.failures += 1;
         if self.failures < GIVE_UP_AFTER {
             return false;
         }
         let was_asking = self.resting_until.is_none();
-        self.resting_until = Some(now + REST);
+        // A request that was still out never cuts a longer rest short.
+        self.resting_until = self.resting_until.max(Some(now + rest));
         // After the rest, the first failure sends it back to rest.
         self.failures = GIVE_UP_AFTER - 1;
         was_asking
@@ -122,6 +127,15 @@ impl Breaker {
     #[cfg(test)]
     fn failures(&self) -> u32 {
         self.failures
+    }
+}
+
+/// How long to rest after `e`. Running out of time isn't being offline: a network that blocks
+/// TMDB would make every screen wait again and again.
+fn rest_after(e: &Error) -> Duration {
+    match e {
+        Error::Http(_, e) if !e.is_timeout() => OFFLINE_REST,
+        _ => REST,
     }
 }
 
@@ -275,7 +289,12 @@ impl TmdbService {
             }
             Err(Error::Status(_, 404 | 422)) => Some(T::default()),
             Err(e) => {
-                if self.breaker.lock().unwrap().failed(Instant::now()) {
+                if self
+                    .breaker
+                    .lock()
+                    .unwrap()
+                    .failed(Instant::now(), rest_after(&e))
+                {
                     tracing::warn!(error = %e, "TMDB keeps failing: titles stay as the add-ons send them for a while");
                 }
                 None
@@ -1010,7 +1029,7 @@ impl TmdbService {
             let mut too_slow = self.too_slow.lock().unwrap();
             if in_time || !found.is_empty() {
                 too_slow.succeeded();
-            } else if too_slow.failed(Instant::now()) {
+            } else if too_slow.failed(Instant::now(), REST) {
                 tracing::info!("TMDB is too slow for search: ordered without it for a while");
             }
             for (item, r) in found {

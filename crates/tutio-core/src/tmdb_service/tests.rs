@@ -17,27 +17,71 @@ fn giving_up_on_tmdb_lasts_a_rest_not_the_whole_run() {
     let mut b = Breaker::default();
     assert!(b.allows(t0));
     for n in 1..GIVE_UP_AFTER {
-        assert!(!b.failed(t0), "{n}");
+        assert!(!b.failed(t0, REST), "{n}");
         assert!(b.allows(t0));
     }
-    assert!(b.failed(t0), "gives up (and says so) once");
+    assert!(b.failed(t0, REST), "gives up (and says so) once");
     assert!(!b.allows(t0));
     assert!(!b.allows(t0 + REST - Duration::from_secs(1)));
-    // A request still in flight failing meanwhile doesn't log again.
-    assert!(!b.failed(t0));
+    // A request still in flight failing meanwhile doesn't log again, nor cuts the rest short.
+    assert!(!b.failed(t0, OFFLINE_REST));
+    assert!(!b.allows(t0 + REST - Duration::from_secs(1)));
     let later = t0 + REST * 2;
     assert!(b.allows(later), "tried again after the rest");
     // One more failure right away is enough to rest again.
-    b.failed(later);
+    b.failed(later, REST);
     assert!(!b.allows(later));
     // A success forgets the failures.
     let after = later + REST * 2;
     assert!(b.allows(after));
     b.succeeded();
     for _ in 1..GIVE_UP_AFTER {
-        b.failed(after);
+        b.failed(after, REST);
     }
     assert!(b.allows(after));
+}
+
+/// A phone that opens while Wi-Fi is still connecting fails at once and is back in seconds: a
+/// kids profile isn't left with nothing for minutes. A TMDB that refuses, or that only lets
+/// requests run out of time (a network that blocks it), gets the whole rest: every screen would
+/// wait for it again and again.
+#[tokio::test]
+async fn without_internet_tmdb_rests_only_for_a_moment() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(found(serde_json::json!({})).set_delay(Duration::from_secs(20)))
+        .mount(&server)
+        .await;
+    let url = "https://api.themoviedb.org/3/x";
+    let client = reqwest::Client::new();
+    let offline = async || Error::http(url, client.get("nowhere").send().await.unwrap_err());
+    let slow = client
+        .get(server.uri())
+        .timeout(Duration::from_millis(50))
+        .send();
+    let slow = Error::http(url, slow.await.unwrap_err());
+    let rests = |failures: Vec<Error>| {
+        let service = TmdbService::new(None);
+        for e in failures {
+            service.tally::<u32>(Err(e));
+        }
+        assert!(!service.allows(), "rests at first");
+        let breaker = service.breaker.lock().unwrap();
+        let soon = Instant::now() + OFFLINE_REST;
+        !breaker.allows(soon)
+    };
+    let mut failures = Vec::new();
+    for _ in 0..GIVE_UP_AFTER {
+        failures.push(offline().await);
+    }
+    assert!(!rests(failures), "asked again in a moment");
+    for last in [slow, Error::Status(url.into(), 503)] {
+        let mut failures = vec![last];
+        for _ in 1..GIVE_UP_AFTER {
+            failures.insert(0, offline().await);
+        }
+        assert!(rests(failures), "the whole rest");
+    }
 }
 
 /// Where TMDB's id comes from without asking the network, in order: what the add-on sent, a
