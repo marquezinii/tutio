@@ -606,11 +606,11 @@ test("settings connect Trakt with a code, show who is connected, and disconnect"
   // The first question fails (on a phone, the network can go while the browser is in front):
   // it says so and asks again.
   await expect(trakt.getByText("Trying again")).toBeVisible();
-  // The mock approves on its second poll.
-  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
+  // The mock approves on its second poll. The history there comes in by itself, and says when it
+  // is in.
+  await expect(trakt.getByText("Your history there is coming in.")).toBeVisible({ timeout: 10_000 });
+  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible();
   await expect(trakt.getByText("5055CC52")).toHaveCount(0);
-  // The history there comes in by itself, and says when it is in.
-  await expect(trakt.getByText("Your history there is coming in.")).toBeVisible();
   await expect(trakt.getByText("Brought in: 12 watched, 2 in progress.")).toBeVisible();
   await expect(trakt.getByText(/History brought in/)).toBeVisible();
   await trakt.getByRole("button", { name: "Import now" }).click();

@@ -671,7 +671,7 @@ const handlers: Handlers = {
   tracker_import: async ({ service }) => {
     const c = trackers.get(trackerKey(service));
     if (!c) throw new Error("tracker_not_connected");
-    await wait(600);
+    await wait(2000);
     c.importedAt = Math.floor(Date.now() / 1000);
     c.leftOut = fullHistory ? 4210 : 0;
     tell("sync-changed");
