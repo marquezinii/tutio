@@ -171,7 +171,7 @@ impl Web {
         }
     }
 
-    /// Titles for tonight (R-DESC-12), the same two ways.
+    /// Titles for tonight (R-DESC-16), the same two ways.
     pub(crate) async fn tonight(&self, wish: Wish, refresh: bool) -> Result<Tonight, String> {
         let (addons, profile) = (self.enabled_addons(), self.profile());
         let from = self.title_sources(&addons);

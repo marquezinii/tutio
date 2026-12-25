@@ -1,4 +1,4 @@
-//! The Discover page's "For you" (R-DESC-5, R-DESC-7 to R-DESC-10) and Tonight (R-DESC-12): the
+//! The Discover page's "For you" (R-DESC-5, R-DESC-7 to R-DESC-10) and Tonight (R-DESC-16): the
 //! rules are `tutio_core::for_you`'s and `tutio_core::taste`'s. Everything here is about the
 //! active profile.
 

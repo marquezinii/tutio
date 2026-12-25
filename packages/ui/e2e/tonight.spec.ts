@@ -1,6 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 
-// "Tonight" (R-DESC-12) over the mock's stand-in (src/lib/mockForYou.ts) and a small fixed Cinemeta
+// "Tonight" (R-DESC-16) over the mock's stand-in (src/lib/mockForYou.ts) and a small fixed Cinemeta
 // whose titles say how long they are. The rules themselves are the core's (`taste/tonight.rs`).
 const KINDS: Record<string, { name: string; genres: string[]; minutes: number }[]> = {
   movie: [
