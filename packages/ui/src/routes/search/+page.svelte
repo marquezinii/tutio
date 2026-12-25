@@ -18,6 +18,7 @@
   import { api } from "#lib/api.ts";
   import { loadTrending } from "#lib/trending.ts";
   import Icon from "#lib/components/Icon.svelte";
+  import KidsReason from "#lib/components/KidsReason.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import TopResult from "#lib/components/TopResult.svelte";
@@ -216,9 +217,13 @@
     {/if}
   {:else if answer && answer.state !== "found"}
     <div class="empty" role="status">
-      <p class="muted hint">
-        {answer.state === "nobody" ? t("search.noSearch") : answer.state === "failed" ? t("search.failed") : t("search.none", { q: answer.query })}
-      </p>
+      {#if answer.state === "empty"}
+        <KidsReason about={answer}>
+          <p class="muted hint">{t("search.none", { q: answer.query })}</p>
+        </KidsReason>
+      {:else}
+        <p class="muted hint">{answer.state === "nobody" ? t("search.noSearch") : t("search.failed")}</p>
+      {/if}
       {#if answer.state === "nobody" && !isKids()}
         <a class="btn" href="/addons">{t("detail.manageAddons")}</a>
       {:else if answer.state === "failed"}
@@ -341,6 +346,12 @@
   }
   input::placeholder {
     color: var(--slate);
+  }
+  .empty {
+    margin-top: 22px;
+  }
+  .empty .hint {
+    margin-top: 0;
   }
   .empty .btn {
     margin-top: 14px;

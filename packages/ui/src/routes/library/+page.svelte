@@ -10,6 +10,7 @@
   import { api, listen } from "#lib/api.ts";
   import { typeRank } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
+  import KidsReason from "#lib/components/KidsReason.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import { shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
   import { localized, request } from "#lib/localize.svelte.ts";
@@ -248,15 +249,19 @@
     </div>
   {:else if items.length === 0 && current}
     <div class="empty">
-      <h2>{t("lists.emptyTitle")}</h2>
-      <p class="muted">{t("lists.emptyText")}</p>
-      <a class="btn primary" href="/discover">{t("library.explore")}</a>
+      <KidsReason about={items}>
+        <h2>{t("lists.emptyTitle")}</h2>
+        <p class="muted">{t("lists.emptyText")}</p>
+        <a class="btn primary" href="/discover">{t("library.explore")}</a>
+      </KidsReason>
     </div>
   {:else if items.length === 0}
     <div class="empty">
-      <h2>{t("library.emptyTitle")}</h2>
-      <p class="muted">{t("library.emptyText")}</p>
-      <a class="btn primary" href="/discover">{t("library.explore")}</a>
+      <KidsReason about={items}>
+        <h2>{t("library.emptyTitle")}</h2>
+        <p class="muted">{t("library.emptyText")}</p>
+        <a class="btn primary" href="/discover">{t("library.explore")}</a>
+      </KidsReason>
     </div>
   {:else}
     {#if shown.length}

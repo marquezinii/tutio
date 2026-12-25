@@ -179,6 +179,35 @@ test("a kids home left empty by TMDB says why, and fills itself once it is back"
   await expect(nothingToShow(page)).toHaveCount(0);
 });
 
+test("a kids profile is told when ratings, not titles, are missing", async ({ page }) => {
+  await open(page, { who: "Bia", at: "/?seed&kidsblocked" });
+  await page.getByRole("link", { name: "Library" }).first().click();
+  await expect(page.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+  await expect(nothingToShow(page)).toBeVisible();
+  await expect(page.getByText("Your library is empty")).toHaveCount(0);
+  await expect(page.locator("main").getByRole("link", { name: "Explore" })).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Search" }).first().click();
+  await page.locator("main input").fill("film");
+  await expect(page).toHaveURL(/\/search/);
+  await expect(nothingToShow(page)).toBeVisible();
+  await expect(page.getByText("Nothing found")).toHaveCount(0);
+
+  // Each search says how things are by then.
+  await tmdbAnswers(page, true);
+  await page.route(/\/catalog\/.*search=/, (route) => route.fulfill({ json: { metas: [] } }));
+  await page.locator("main input").fill("nothing like it");
+  await expect(page.getByText("Nothing found")).toBeVisible();
+  await expect(nothingToShow(page)).toHaveCount(0);
+
+  await tmdbAnswers(page, false);
+  await discover(page).click();
+  await page.getByRole("link", { name: "Explore" }).click();
+  await expect(page).toHaveURL(/\/discover/);
+  await expect(nothingToShow(page)).toBeVisible();
+  await expect(page.getByText("No titles here")).toHaveCount(0);
+});
+
 /** Another device put the kids mark on Bia (id 5), or took it off, and it just synced. */
 const markKids = (page: Page, kids: boolean) =>
   page.evaluate((on) => dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 5, kids: on }] })), kids);
