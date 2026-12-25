@@ -67,6 +67,25 @@ it("a_film_paused_goes_up_and_one_playing_waits_its_turn", async () => {
   expect(syncs()).toBe(1);
 });
 
+it("a_sync_sent_meanwhile_took_it_along", async () => {
+  await web.webInvoke("library_add", film);
+  await web.webInvoke("sync_now");
+  // Leaving the player: the place it stopped at, and a sync right behind it.
+  const saved = web.webInvoke("progress_save", { progress: place, playback: "stopped" });
+  const sent = web.askWorker("sync_background", {});
+  await Promise.all([saved, sent]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(asked).toEqual(["library_add", "sync_now", "progress_save", "sync_background"]);
+});
+
+it("an_addon_that_finished_installing_after_a_sync_was_sent_still_goes_up", async () => {
+  const installing = web.webInvoke("addon_install", { url: "https://a.example/manifest.json" });
+  const sent = web.askWorker("sync_background", {});
+  await Promise.all([installing, sent]);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked).toEqual(["addon_install", "sync_background", "sync_background"]);
+});
+
 it("what_changes_nothing_on_the_account_starts_none", async () => {
   await web.webInvoke("library_list");
   await web.webInvoke("setting_set", { key: "calm", value: "1" });

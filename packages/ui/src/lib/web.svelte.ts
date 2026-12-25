@@ -298,6 +298,12 @@ async function send(cmd: string, args: unknown): Promise<unknown> {
   await opened;
   const w = worker;
   if (!w) throw closedReason;
+  // What was changed before a sync goes with it.
+  if (cmd === "sync_background" || cmd === "sync_now") {
+    syncsSent++;
+    clearTimeout(syncDue);
+    syncDue = undefined;
+  }
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
@@ -326,8 +332,11 @@ export async function webInvoke<K extends CommandName>(cmd: K, args?: ArgsOf<K>)
   const local = LOCAL[cmd] as ((a: unknown) => RetOf<K>) | undefined;
   if (local) return local(args);
   if (UNSUPPORTED.includes(cmd)) throw "web_unsupported";
+  const before = syncsSent;
   const answer = await send(cmd, args);
-  if (goesUpSoon(cmd, args)) syncSoon();
+  // The place a film stopped at is written as soon as it is asked: the sync that leaving the
+  // player sends right behind it has it. An add-on may still be installing when one goes.
+  if (goesUpSoon(cmd, args) && !(cmd === "progress_save" && syncsSent > before)) syncSoon();
   if (cmd === "backup_export") {
     const file = answer as { name: string; json: string };
     return download(file.name, file.json) as RetOf<K>;
@@ -347,6 +356,7 @@ let syncing: ReturnType<typeof setInterval> | undefined;
 /** How long after a change the page sends it. */
 const SYNC_SOON = 4000;
 let syncDue: ReturnType<typeof setTimeout> | undefined;
+let syncsSent = 0;
 
 /** Sends what was just changed: a tab that closes waits for no sync, and the next one could be the
  * next visit. Not put off by further changes, which go with it. */
