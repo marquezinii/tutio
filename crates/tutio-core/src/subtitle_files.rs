@@ -141,6 +141,18 @@ fn utf16(body: &[u8]) -> Option<String> {
     )
 }
 
+/// A subtitle file for a player that only reads UTF-8 and UTF-16 with its mark (Android's
+/// Media3): any other text is taken for Windows-1252, as [`to_webvtt`] does. Formats that say
+/// their own encoding stay as they are.
+pub fn as_utf8(body: Vec<u8>, format: &str) -> Vec<u8> {
+    let plain = matches!(format, "srt" | "ass" | "ssa" | "vtt");
+    let marked = matches!(body[..], [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
+    if !plain || marked || std::str::from_utf8(&body).is_ok() {
+        return body;
+    }
+    decode(&body).into_bytes()
+}
+
 /// Latin-1, but for the row Windows gave to curly quotes, dashes and the ellipsis.
 fn windows_1252(byte: u8) -> char {
     const HIGH: [char; 32] = [
@@ -525,6 +537,24 @@ mod tests {
                 "{sign}"
             );
         }
+    }
+
+    /// Media3 takes for UTF-8 whatever has no UTF-16 mark.
+    #[test]
+    fn an_old_text_subtitle_becomes_utf8_and_others_stay() {
+        let old = b"1\n00:00:01,000 --> 00:00:02,000\nCora\xe7\xe3o \x96 \x93\xc9\x94\n";
+        let read = "1\n00:00:01,000 --> 00:00:02,000\nCoração – “É”\n".as_bytes();
+        for format in ["srt", "ass", "ssa", "vtt"] {
+            assert_eq!(as_utf8(old.to_vec(), format), read, "{format}");
+            assert_eq!(as_utf8(read.to_vec(), format), read, "{format}");
+        }
+        let marked: Vec<u8> = "\u{feff}Coração"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(as_utf8(marked.clone(), "srt"), marked);
+        // XML says its own encoding, which has to stay true.
+        assert_eq!(as_utf8(old.to_vec(), "ttml"), old);
     }
 
     #[test]
