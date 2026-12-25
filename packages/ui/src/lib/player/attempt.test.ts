@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candidate, Stream } from "../types";
-import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "./attempt";
+import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, samePlace, sourcesPage } from "./attempt";
 
 const stream = (over: Partial<Stream> = {}): Stream => ({ sources: [], subtitles: [], behaviorHints: { notWebReady: false }, ...over });
 const candidate = (over: Partial<Candidate> = {}): Candidate => ({ stream: stream(), addonUrl: "https://a/manifest.json", addonName: "Add-on", score: 0, resolution: 0, servers: [], ...over });
@@ -58,6 +58,27 @@ describe("pastClip", () => {
     expect(pastClip(60, 0, 59.9)).toBe(false);
     expect(pastClip(60, 0, 60)).toBe(true);
     expect(pastClip(120, 0, 60)).toBe(false);
+  });
+});
+
+describe("samePlace", () => {
+  const saved = { time: 1200, finished: false, stream: "a" };
+  it("nothing_new_to_save_until_the_film_moves", () => {
+    expect(samePlace(saved, saved)).toBe(true);
+    expect(samePlace(saved, { ...saved, time: 1200.9 })).toBe(true);
+    expect(samePlace(saved, { ...saved, time: 1201 })).toBe(false);
+    expect(samePlace(saved, { ...saved, time: 1190 })).toBe(false);
+  });
+  it("a_place_never_saved_is_saved", () => {
+    expect(samePlace(null, saved)).toBe(false);
+  });
+  it("another_source_is_worth_saving_and_none_is_not", () => {
+    expect(samePlace(saved, { ...saved, stream: "b" })).toBe(false);
+    // Still opening, or none that worked: nothing to resume with, the row keeps the one it has.
+    expect(samePlace(saved, { ...saved, stream: null })).toBe(true);
+  });
+  it("coming_to_its_end_is_saved_however_close", () => {
+    expect(samePlace(saved, { ...saved, time: 1200.2, finished: true })).toBe(false);
   });
 });
 

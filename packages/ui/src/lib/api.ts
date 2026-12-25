@@ -263,8 +263,8 @@ export const api = {
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),
   /** `profile`: the uid of whoever is watching, for a save that may come after a switch. */
-  saveProgress: (progress: Progress, playback: Playback | null = null, profile: string | null = null) =>
-    invoke("progress_save", { progress, playback, profile }),
+  saveProgress: (progress: Progress, playback: Playback | null = null, profile: string | null = null, unmoved: boolean | null = null) =>
+    invoke("progress_save", { progress, playback, profile, unmoved }),
   library: () => invoke("library_list"),
   addToLibrary: (m: MetaPreview) =>
     invoke("library_add", {

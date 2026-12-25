@@ -500,7 +500,8 @@ const handlers: Handlers = {
   },
   continue_watching: () => [...progress.values()],
   progress_get: ({ videoId }) => progress.get(videoId) ?? null,
-  progress_save: ({ progress: p, profile }) => {
+  progress_save: ({ progress: p, profile, unmoved }) => {
+    if (unmoved) return;
     const owner = profile ? profiles.find((x) => x.uid === profile)?.id : active;
     if (owner !== undefined) ownOf(owner).progress.set(p.videoId, p);
   },

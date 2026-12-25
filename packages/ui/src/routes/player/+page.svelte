@@ -23,7 +23,7 @@
   import type { Playback } from "#lib/commands.ts";
   import { FINISHED, endOf, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
-  import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
+  import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, samePlace, sourcesPage, type SavedPlace } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { autoSkipper } from "#lib/player/autoSkip.ts";
   import { countdown } from "#lib/player/countdown.ts";
@@ -44,7 +44,7 @@
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, queuePlayback, takePlayback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
-  import type { Candidate, Chapter, PlayerEvent, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
+  import type { Candidate, Chapter, PlayerEvent, Progress, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
 
   interface Track {
     id: number;
@@ -209,6 +209,8 @@
   let peers = $state<string | null>(null);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSaved = 0;
+  // The place the last save that went through left (see `samePlace`).
+  let savedPlace: SavedPlace | null = null;
   // Preferences from Settings → Playback.
   let step = $state(10);
   let autoNext = true;
@@ -583,6 +585,9 @@
 
   // The next episode was already queued for the credits the film is in now.
   let queuedAtCredits = false;
+  // Which one these credits have in the queue: put there again as this page is left, a film paused
+  // in them would bring it back over what another device watched since.
+  let queuedNext: string | null = null;
 
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
   // `doing` tells Trakt and SIMKL, when the profile connected them, what the player is
@@ -602,14 +607,23 @@
     // app or the tab from here on runs nothing that could do it (R-LIB-5).
     const credits = finished && !queuedAtCredits && gotPicture && !!request.video;
     if (!force && !credits && now - lastSaved < 10_000) return Promise.resolve();
+    // Only a link that actually played is worth resuming with.
+    const stream = gotPicture && current ? current.stream : null;
+    const row = progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream });
+    const place: SavedPlace = { time, finished, stream: stream && streamKey(stream) };
+    if (!credits && samePlace(savedPlace, place)) {
+      // The row stays as it is (it may be another device's by now). The services still hear that
+      // the film stopped, or plays again; a browser has none to tell.
+      return force && !inWeb ? api.saveProgress(row, doing, ownerUid, true).catch(() => {}) : Promise.resolve();
+    }
     lastSaved = now;
     // Saved short of them, this episode is the title's latest again: the next time queues anew.
     queuedAtCredits = finished && (queuedAtCredits || credits);
-    // Only a link that actually played is worth resuming with.
-    const stream = gotPicture && current ? current.stream : null;
-    const saved = api
-      .saveProgress(progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream }), doing, ownerUid)
-      .catch(() => {});
+    if (!finished) queuedNext = null;
+    const saved = api.saveProgress(row, doing, ownerUid).then(
+      () => void (savedPlace = place),
+      () => {},
+    );
     // This episode's own save first: a finished one keeps its date on the later saves, so the
     // next one stays the title's latest.
     if (credits) void saved.then(() => queueNext(listedNext));
@@ -819,12 +833,17 @@
   /**
    * An episode was watched to the credits: "Continue watching" moves on to the next one (at
    * the start, or where it was left), like Netflix and Stremio, instead of dropping the series.
-   * Asked as the credits start and again on every way out: the last one asked is the one there.
+   * Asked as the credits start and again on every way out, for one that isn't there yet: the last
+   * one asked is the one there.
    */
   async function queueNext(known?: Video | null) {
     if (owner !== viewer() || !request?.video || duration <= 0 || time / duration < FINISHED) return;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
-    if (!next || !request || owner !== viewer()) return;
+    if (!next || !request || owner !== viewer() || next.id === queuedNext) return;
+    const queue = (row: Progress) => {
+      queuedNext = next.id;
+      return api.saveProgress(row, null, ownerUid).catch(() => void (queuedNext = null));
+    };
     const started = await api.progress(next.id).catch(() => null);
     if (owner !== viewer()) return;
     if (started && started.positionSecs > 0) {
@@ -832,10 +851,10 @@
       // again as the title's latest, or the one that just finished would drop the series. Already
       // finished: it doesn't come back.
       const finished = started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
-      if (!finished) await api.saveProgress(started, null, ownerUid).catch(() => {});
+      if (!finished) await queue(started);
       return;
     }
-    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }), null, ownerUid).catch(() => {});
+    await queue(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }));
   }
 
   /** The title finished: offer the next episode, or leave. */
