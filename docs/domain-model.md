@@ -28,7 +28,7 @@ erDiagram
 ```
 
 Without an account, the device is the household: the same entities, nothing leaves it.
-“Continue watching” and “Watch history” are views of progress and seen marks
+"Continue watching" and "Watch history" are views of progress and seen marks
 (`core/store/progress.rs`, `continue_watching` and `watch_history`). History groups by
 profile and title. The card's `addedAt` carries the last positive playback or seen-mark
 time in Unix seconds. No stream is returned. Forgetting a title writes the existing

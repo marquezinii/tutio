@@ -1,13 +1,6 @@
 import type { Messages } from "./en";
 
 export default {
-  "err.viewer_changed": "Das Profil hat sich geändert. Prüfe die Auswahl erneut.",
-  "family.idle": "Nach Inaktivität nach dem Profil fragen",
-  "family.hint": "Auf diesem Gerät nach einer Pause zur Profilauswahl zurückkehren. Der Player läuft ungestört. Geschützte Profile fragen erneut nach der PIN.",
-  "family.temporary": "Die Auswahl gilt nur bis zum Schließen der App.",
-  "family.never": "Nie",
-  "family.now": "Jetzt Profil wählen",
-
   "nav.home": "Start",
   "nav.search": "Suchen",
   "nav.library": "Mediathek",
@@ -207,6 +200,10 @@ export default {
   "settings.homeNotSaved": "Die Reihen des Startbildschirms konnten nicht gespeichert werden. Versuche es gleich noch einmal.",
   "settings.home": "Startseite",
   "settings.homeText": "Wähle, welche Reihen auf der Startseite erscheinen. Sie folgen der Reihenfolge der Add-ons.",
+  "settings.whoText": "Nach einer Weile ohne Nutzung kann Tutio wieder fragen, wer schaut. Ein Video wird nie unterbrochen, und ein Profil mit PIN fragt sie erneut ab.",
+  "settings.whoAfter": "Wieder fragen nach",
+  "settings.whoNever": "Nie",
+  "settings.whoNotKept": "Die Auswahl gilt nur, bis du Tutio schließt.",
   "settings.noCatalogs": "Keine Kataloge installiert.",
   "settings.language": "Sprache",
   "settings.languageText": "Die Sprache von Tutio für dieses Profil. Solange du keine wählst, folgt sie der deines Geräts.",
@@ -428,6 +425,7 @@ export default {
   "err.backup_invalid": "Diese Datei konnte nicht gelesen werden.",
   "err.backup_wrong_format": "Diese Datei ist kein Tutio-Backup.",
   "err.profile_limit": "Du hast das Limit von 8 Profilen erreicht.",
+  "err.viewer_changed": "Das Profil hat sich geändert. Prüfe die Auswahl erneut.",
   "err.youtube_unsupported": "YouTube-Quellen werden noch nicht unterstützt.",
   "err.no_playable_source": "Diese Quelle lässt sich nicht abspielen.",
   "err.player_unavailable": "Der Videoplayer konnte nicht starten. Eine Neuinstallation von Tutio behebt das meist; vielleicht hat ein Virenscanner eine seiner Dateien entfernt.",

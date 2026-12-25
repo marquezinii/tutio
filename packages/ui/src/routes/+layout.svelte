@@ -241,7 +241,7 @@
     void viewer();
     return watchIdle(idle.minutes, () => {
       answerPin(null);
-      askWhoIsWatching();
+      askWhoIsWatching(null);
     });
   });
 

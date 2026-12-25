@@ -10,15 +10,31 @@ export function setIdle(minutes: number) {
   return onDevice.set(KEY, String(minutes));
 }
 
+let last = 0;
+let open = 0;
+
+/**
+ * For a trailer (its clicks never leave YouTube's frame) and a form that waits for an email or
+ * holds something half done: no inactivity while it is open. Returns what to call as it closes.
+ */
+export function busyWhileOpen() {
+  open++;
+  return () => {
+    open--;
+    last = Date.now();
+  };
+}
+
 /** Background timers can be suspended. Check elapsed wall time before accepting new input. */
 export function watchIdle(minutes: number, expired: () => void) {
-  let last = Date.now();
+  last = Date.now();
   let done = false;
   const delay = minutes * 60_000;
   let timer: ReturnType<typeof setTimeout>;
   function check() {
     clearTimeout(timer);
     if (done) return;
+    if (open) last = Date.now();
     const left = last + delay - Date.now();
     if (left > 0) timer = setTimeout(check, left);
     else {

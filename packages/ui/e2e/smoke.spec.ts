@@ -1316,6 +1316,9 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toHaveCount(0);
   // Nor to Trakt or SIMKL.
   await expect(page.getByRole("heading", { name: "Connected services" })).toHaveCount(0);
+  // Nor when to ask who is watching.
+  await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Ask again after" })).toHaveCount(0);
   // Nor a list of titles in or out of the library.
   await page.getByRole("link", { name: "Library", exact: true }).first().click();
   await expect(page.getByRole("button", { name: "Watch history" })).toBeVisible();
@@ -1661,16 +1664,50 @@ test("a search nobody answers still finds what is in the history", async ({ page
   await expect(page.getByRole("heading", { name: "Library and watch history" })).toBeVisible();
 });
 
-test("a shared device can ask for the viewer again now", async ({ page }) => {
-  await openHome(page);
-  await page.getByRole("link", { name: "Settings" }).first().click();
-  await page.getByLabel(/Ask who.s watching after inactivity/).selectOption("5");
-  await page.getByRole("button", { name: "Choose profile now" }).click();
-  await expect(page.getByRole("dialog", { name: "Who's watching?" })).toBeVisible();
-  await page.getByRole("button", { name: /Ana/ }).first().click();
-  await page.getByRole("link", { name: "Library", exact: true }).first().click();
-  await page.getByRole("button", { name: "Watch history" }).click();
-  await expect(page.getByText(/Titles you play or mark/)).toBeVisible();
+// Nobody touched it for a while: who is watching is asked again (R-PROF-4).
+test.describe("after a while without use", () => {
+  const gate = (page: Page) => page.getByRole("dialog", { name: "Who's watching?" });
+  async function open(page: Page) {
+    await page.clock.install();
+    await openHome(page);
+    await page.getByRole("link", { name: "Settings" }).first().click();
+    await page.getByRole("combobox", { name: "Ask again after" }).selectOption("5");
+    await page.getByRole("link", { name: "Library", exact: true }).first().click();
+    await page.getByRole("button", { name: "Watch history" }).click();
+    await page.locator(".activity").getByRole("link", { name: /Show 2/ }).click();
+    await expect(page.getByRole("heading", { name: "Show 2", level: 1 })).toBeVisible();
+  }
+
+  test("the same person goes on from the same page, another one starts at home", async ({ page }) => {
+    await open(page);
+    await page.clock.runFor("04:50");
+    await expect(gate(page)).toHaveCount(0);
+    await page.clock.runFor("00:20");
+    await gate(page).getByRole("button", { name: /Felipe/ }).click();
+    await expect(page.getByRole("heading", { name: "Show 2", level: 1 })).toBeVisible();
+    await page.clock.runFor("05:10");
+    await gate(page).getByRole("button", { name: /Ana/ }).click();
+    await expect(page.getByRole("heading", { name: "Show 2", level: 1 })).toHaveCount(0);
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    // And with a history of their own.
+    await page.getByRole("link", { name: "Library", exact: true }).first().click();
+    await page.getByRole("button", { name: "Watch history" }).click();
+    await expect(page.getByText(/Titles you play or mark/)).toBeVisible();
+  });
+
+  test("a list being imported isn't thrown away", async ({ page }) => {
+    await open(page);
+    await page.getByRole("link", { name: "Library", exact: true }).first().click();
+    await page.getByRole("link", { name: "Import list" }).click();
+    const box = page.getByLabel("Or paste a list here");
+    await box.fill("Const,Title,Title Type");
+    await page.clock.runFor("20:00");
+    await expect(gate(page)).toHaveCount(0);
+    await expect(box).toHaveValue("Const,Title,Title Type");
+    await box.fill("");
+    await page.clock.runFor("05:10");
+    await expect(gate(page)).toBeVisible();
+  });
 });
 
 // What the profile keeps is found too (R-DESC-12): "Show 2" is in the preview's history, and here

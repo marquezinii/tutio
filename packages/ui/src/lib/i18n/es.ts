@@ -1,13 +1,6 @@
 import type { Messages } from "./en";
 
 export default {
-  "err.viewer_changed": "El perfil cambió. Revisa la selección.",
-  "family.idle": "Preguntar quién está viendo tras un período de inactividad",
-  "family.hint": "En este dispositivo, vuelve a la selección de perfil tras una pausa. No se interrumpe el reproductor. Los perfiles protegidos vuelven a pedir el PIN.",
-  "family.temporary": "La opción solo dura hasta cerrar la aplicación.",
-  "family.never": "Nunca",
-  "family.now": "Elegir perfil ahora",
-
   "nav.home": "Inicio",
   "nav.search": "Buscar",
   "nav.library": "Biblioteca",
@@ -207,6 +200,10 @@ export default {
   "settings.homeNotSaved": "No se pudieron guardar las filas de la pantalla de inicio. Inténtalo de nuevo en un momento.",
   "settings.home": "Pantalla de inicio",
   "settings.homeText": "Elige qué filas aparecen en Inicio. Siguen el orden de los complementos.",
+  "settings.whoText": "Tras un rato sin uso, Tutio puede volver a preguntar quién está viendo. Nunca interrumpe un video, y un perfil con PIN lo pide otra vez.",
+  "settings.whoAfter": "Volver a preguntar tras",
+  "settings.whoNever": "Nunca",
+  "settings.whoNotKept": "La elección solo dura hasta que cierres Tutio.",
   "settings.noCatalogs": "No hay catálogos instalados.",
   "settings.language": "Idioma",
   "settings.languageText": "El idioma de Tutio para este perfil. Mientras no elijas uno, sigue el del dispositivo.",
@@ -428,6 +425,7 @@ export default {
   "err.backup_invalid": "No se pudo leer este archivo.",
   "err.backup_wrong_format": "Este archivo no es una copia de seguridad de Tutio.",
   "err.profile_limit": "Llegaste al límite de 8 perfiles.",
+  "err.viewer_changed": "El perfil cambió. Revisa la selección.",
   "err.youtube_unsupported": "Todavía no se admiten fuentes de YouTube.",
   "err.no_playable_source": "Esta fuente no se puede reproducir.",
   "err.player_unavailable": "El reproductor de vídeo no pudo iniciarse. Reinstalar Tutio suele solucionarlo; puede que un antivirus haya eliminado uno de sus archivos.",

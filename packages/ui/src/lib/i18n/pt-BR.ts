@@ -1,13 +1,6 @@
 import type { Messages } from "./en";
 
 export default {
-  "err.viewer_changed": "O perfil mudou. Confira a seleção de novo.",
-  "family.idle": "Perguntar quem está assistindo após inatividade",
-  "family.hint": "Neste aparelho, volte à seleção de perfis após uma pausa. O player continua sem interrupção. Perfis protegidos pedem o PIN de novo.",
-  "family.temporary": "A escolha vale só até fechar o app.",
-  "family.never": "Nunca",
-  "family.now": "Escolher perfil agora",
-
   "nav.home": "Início",
   "nav.search": "Buscar",
   "nav.library": "Biblioteca",
@@ -207,6 +200,10 @@ export default {
   "settings.homeNotSaved": "Não deu para salvar as fileiras da tela inicial. Tente de novo daqui a pouco.",
   "settings.home": "Tela inicial",
   "settings.homeText": "Escolha quais fileiras aparecem no Início. A ordem segue a dos addons.",
+  "settings.whoText": "Depois de um tempo sem uso, o Tutio pode perguntar de novo quem está assistindo. Nunca interrompe um vídeo, e um perfil com PIN pede o PIN outra vez.",
+  "settings.whoAfter": "Perguntar de novo após",
+  "settings.whoNever": "Nunca",
+  "settings.whoNotKept": "A escolha vale só até você fechar o Tutio.",
   "settings.noCatalogs": "Nenhum catálogo instalado.",
   "settings.language": "Idioma",
   "settings.languageText": "O idioma do Tutio para este perfil. Enquanto você não escolher um, vale o do aparelho.",
@@ -428,6 +425,7 @@ export default {
   "err.backup_invalid": "Não foi possível ler este arquivo.",
   "err.backup_wrong_format": "Este arquivo não é um backup do Tutio.",
   "err.profile_limit": "Você chegou ao limite de 8 perfis.",
+  "err.viewer_changed": "O perfil mudou. Confira a seleção de novo.",
   "err.youtube_unsupported": "Fontes do YouTube ainda não são suportadas.",
   "err.no_playable_source": "Esta fonte não pode ser reproduzida.",
   "err.player_unavailable": "O player de vídeo não conseguiu iniciar. Reinstalar o Tutio costuma resolver; um antivírus pode ter removido um dos arquivos dele.",

@@ -13,7 +13,7 @@
   import { LOCALES, errorTextOr, locale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { idle, idleOptions, setIdle } from "#lib/idle.svelte.ts";
-  import { MAX_PROFILES, activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "#lib/session.svelte.ts";
+  import { MAX_PROFILES, activeProfile, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { openOnboarding } from "#lib/onboarding.svelte.ts";
   import { restoreBackup } from "#lib/restore.ts";
   import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
@@ -60,6 +60,9 @@
 
   // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
   const kids = $derived(isKids());
+  // Somebody to choose, or a PIN to ask, and a grown-up to decide it.
+  const asksWho = $derived(!kids && (session.profiles.length > 1 || !!activeProfile()?.locked));
+  const minutes = $derived(new Intl.NumberFormat(locale(), { style: "unit", unit: "minute" }));
   let servicesShown = $state(false);
   type Section = [string, MessageKey];
   const none: Section[] = [];
@@ -85,6 +88,7 @@
         ["video", "settings.video"],
         ["aparencia", "settings.appearance"],
         ["inicio", "settings.home"],
+        ...(asksWho ? ([["quem", "profile.whoIsWatching"]] as Section[]) : none),
         ["atualizacoes", inWeb ? "settings.webApp" : "settings.updates"],
         ...(kids ? none : ([["dados", "settings.data"]] as Section[])),
         // Keyboard shortcuts only mean something where there is a keyboard.
@@ -493,20 +497,6 @@
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
 
-    {#if !kids && (session.profiles.length > 1 || activeProfile()?.locked)}
-      <div class="family">
-        <h3>{t("family.idle")}</h3>
-        <p class="small muted">{t("family.hint")}</p>
-        <select class="field" aria-label={t("family.idle")} value={idle.minutes}
-          onchange={(e) => { if (!setIdle(Number(e.currentTarget.value))) flash(t("family.temporary")); }}>
-          {#each idleOptions as n (n)}
-            <option value={n}>{n ? n + " min" : t("family.never")}</option>
-          {/each}
-        </select>
-        <button class="btn small" onclick={() => askWhoIsWatching()}>{t("family.now")}</button>
-      </div>
-    {/if}
-
     {#if access && !kids && (access.isMain || session.profiles.length > 1)}
       <div class="family">
         <h3>{t("settings.familyAddons")}</h3>
@@ -841,6 +831,21 @@
       <p class="muted">{t("settings.noCatalogs")}</p>
     {/if}
   </section>
+
+  {#if asksWho}
+    <section id="quem">
+      <header>
+        <h2>{t("profile.whoIsWatching")}</h2>
+        <p>{t("settings.whoText")}</p>
+      </header>
+      <div class="grid">
+        <label for="who">{t("settings.whoAfter")}</label>
+        <select id="who" class="field select" value={idle.minutes} onchange={(e) => setIdle(Number(e.currentTarget.value)) || flash(t("settings.whoNotKept"))}>
+          {#each idleOptions as n (n)}<option value={n}>{n ? minutes.format(n) : t("settings.whoNever")}</option>{/each}
+        </select>
+      </div>
+    </section>
+  {/if}
 
   <section id="atualizacoes">
     <header>

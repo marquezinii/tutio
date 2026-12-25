@@ -1,13 +1,6 @@
 // English: the fallback for every missing key and unsupported system language.
 export const en = {
   // navigation & chrome
-  "err.viewer_changed": "The profile changed. Review your selection again.",
-  "family.idle": "Ask who’s watching after inactivity",
-  "family.hint": "On this device, return to profile selection after a break. The player is never interrupted. Locked profiles require their PIN again.",
-  "family.temporary": "This choice only lasts until you close the app.",
-  "family.never": "Never",
-  "family.now": "Choose profile now",
-
   "nav.home": "Home",
   "nav.search": "Search",
   "nav.library": "Library",
@@ -213,6 +206,10 @@ export const en = {
   "settings.homeNotSaved": "Couldn't save the home screen rows. Try again in a moment.",
   "settings.home": "Home screen",
   "settings.homeText": "Choose which rows show on Home. They follow the add-on order.",
+  "settings.whoText": "After a while without use, Tutio can ask who's watching again. It never interrupts a video, and a profile with a PIN asks for it again.",
+  "settings.whoAfter": "Ask again after",
+  "settings.whoNever": "Never",
+  "settings.whoNotKept": "This choice only lasts until you close Tutio.",
   "settings.noCatalogs": "No catalogs installed.",
   "settings.language": "Language",
   "settings.languageText": "The language Tutio uses for this profile. Until you choose one, it follows your device's.",
@@ -437,6 +434,7 @@ export const en = {
   "err.backup_invalid": "This file couldn't be read.",
   "err.backup_wrong_format": "This file isn't a Tutio backup.",
   "err.profile_limit": "You've reached the limit of 8 profiles.",
+  "err.viewer_changed": "The profile changed. Review your selection again.",
   "err.youtube_unsupported": "YouTube sources aren't supported yet.",
   "err.no_playable_source": "This source can't be played.",
   "err.player_unavailable": "The video player couldn't start. Reinstalling Tutio usually fixes this; an antivirus may have removed one of its files.",

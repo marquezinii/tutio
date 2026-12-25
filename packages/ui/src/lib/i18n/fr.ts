@@ -1,13 +1,6 @@
 import type { Messages } from "./en";
 
 export default {
-  "err.viewer_changed": "Le profil a changé. Vérifiez à nouveau votre sélection.",
-  "family.idle": "Demander qui regarde après une période d’inactivité",
-  "family.hint": "Sur cet appareil, revenez au choix du profil après une pause, sans interrompre le lecteur. Les profils protégés redemandent leur code.",
-  "family.temporary": "Ce choix reste actif jusqu’à la fermeture de l’application.",
-  "family.never": "Jamais",
-  "family.now": "Choisir un profil maintenant",
-
   "nav.home": "Accueil",
   "nav.search": "Rechercher",
   "nav.library": "Bibliothèque",
@@ -207,6 +200,10 @@ export default {
   "settings.homeNotSaved": "Impossible d’enregistrer les rangées de l’écran d’accueil. Réessayez dans un instant.",
   "settings.home": "Écran d'accueil",
   "settings.homeText": "Choisissez les rangées affichées sur l'accueil. Elles suivent l'ordre des extensions.",
+  "settings.whoText": "Après un moment sans utilisation, Tutio peut redemander qui regarde. Il n'interrompt jamais une vidéo, et un profil avec un code PIN le redemande.",
+  "settings.whoAfter": "Redemander après",
+  "settings.whoNever": "Jamais",
+  "settings.whoNotKept": "Ce choix ne dure que jusqu'à la fermeture de Tutio.",
   "settings.noCatalogs": "Aucun catalogue installé.",
   "settings.language": "Langue",
   "settings.languageText": "La langue de Tutio pour ce profil. Tant que vous n'en choisissez pas, elle suit celle de l'appareil.",
@@ -428,6 +425,7 @@ export default {
   "err.backup_invalid": "Impossible de lire ce fichier.",
   "err.backup_wrong_format": "Ce fichier n'est pas une sauvegarde Tutio.",
   "err.profile_limit": "Vous avez atteint la limite de 8 profils.",
+  "err.viewer_changed": "Le profil a changé. Vérifiez à nouveau votre sélection.",
   "err.youtube_unsupported": "Les sources YouTube ne sont pas encore prises en charge.",
   "err.no_playable_source": "Cette source ne peut pas être lue.",
   "err.player_unavailable": "Le lecteur vidéo n'a pas pu démarrer. Réinstaller Tutio règle en général le problème ; un antivirus a peut-être supprimé l'un de ses fichiers.",

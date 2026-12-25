@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { AWAY_MS, api } from "#lib/api.ts";
   import { activeProfile } from "#lib/session.svelte.ts";
+  import { busyWhileOpen } from "#lib/idle.svelte.ts";
   import { errorTextOr, t, tn } from "#lib/i18n/index.svelte.ts";
   import { MAX_FILE, readWatchlist } from "#lib/watchlist.ts";
 
@@ -18,6 +19,9 @@
   // Each step takes the place of the one before it: the keyboard and the screen reader go along.
   let told = $state<HTMLElement>();
   let picker = $state<HTMLInputElement>();
+
+  const begun = $derived(!!preview || !!paste.trim());
+  $effect(() => (begun ? busyWhileOpen() : undefined));
 
   const summary = $derived(
     preview &&
