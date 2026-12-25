@@ -295,15 +295,16 @@ impl AddonClient {
         url: &str,
         limit: Option<Duration>,
     ) -> Result<T> {
-        let request = self.http.get(url).timeout(limit.unwrap_or(self.timeout));
-        Self::read_json(request, url).await
+        Self::read_json(self.http.get(url), url, limit.unwrap_or(self.timeout)).await
     }
 
     async fn read_json<T: DeserializeOwned>(
         request: reqwest::RequestBuilder,
         url: &str,
+        limit: Duration,
     ) -> Result<T> {
         let res = request
+            .timeout(limit)
             .send()
             .await
             .map_err(|e| Error::http(url.to_owned(), e))?;
@@ -323,12 +324,13 @@ impl AddonClient {
         let mut asked = addons
             .iter()
             .map(|a| async move {
-                let request = self.http.get(&a.transport_url).timeout(ANYBODY_WITHIN);
+                let request = self.http.get(&a.transport_url);
                 // A browser would answer from its cache, internet or not.
                 #[cfg(target_arch = "wasm32")]
                 let request = request.fetch_cache_no_store();
-                let manifest = Self::read_json::<Manifest>(request, &a.transport_url).await;
-                manifest.is_ok()
+                Self::read_json::<Manifest>(request, &a.transport_url, ANYBODY_WITHIN)
+                    .await
+                    .is_ok()
             })
             .collect::<FuturesUnordered<_>>();
         while let Some(answers) = asked.next().await {
