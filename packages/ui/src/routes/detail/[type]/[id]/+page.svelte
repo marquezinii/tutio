@@ -30,6 +30,7 @@
   import ListPicker from "#lib/components/ListPicker.svelte";
   import SeasonPicker from "#lib/components/SeasonPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
+  import { noteSeen, refreshSeen } from "#lib/seenTitles.svelte.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
   import SagaRow from "#lib/components/SagaRow.svelte";
   import Face from "#lib/components/Face.svelte";
@@ -406,6 +407,7 @@
       get: () => seen,
       set: (marks: Set<string>) => ((seen = marks), (earlier = [])),
     };
+    noteSeen(items, on);
     try {
       // Back to what is saved: a read that landed after this change knows it better than
       // the screen before the change did.
@@ -415,6 +417,8 @@
       // Those marks went back to what is saved: a read still out may set them again.
       marks.release(ids, rev);
       notify(errorTextOr(e, "err.unexpected"));
+    } finally {
+      void refreshSeen(true);
     }
   }
 

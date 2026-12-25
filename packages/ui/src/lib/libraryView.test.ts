@@ -8,7 +8,7 @@ const items = [item("tt1", "The Godfather", 1), item("tt2", "Jaws", 2), item("tt
 const inPortuguese: Record<string, string> = { tt1: "O Poderoso Chefão", tt2: "Tubarão" };
 const nameOf = (i: LibraryItem) => inPortuguese[i.metaId] ?? i.name;
 const ids = (view: Partial<Parameters<typeof shownTitles>[1]>) =>
-  shownTitles(items, { kind: "all", query: "", sort: "recent", nameOf, locale: "pt-BR", ...view }).map((i) => i.metaId);
+  shownTitles(items, { kind: "all", query: "", seen: "all", sort: "recent", nameOf, isSeen: () => false, locale: "pt-BR", ...view }).map((i) => i.metaId);
 
 it("finds_a_title_by_the_name_shown_and_by_the_add_ons", () => {
   expect(ids({ query: "poderoso" })).toEqual(["tt1"]);
@@ -33,8 +33,18 @@ it("looks_each_name_up_once", () => {
   const many = Array.from({ length: 50 }, (_, i) => item(`tt${i}`, `Film ${(i * 7) % 50}`, i));
   let read = 0;
   const counted = (i: LibraryItem) => (read++, i.name);
-  shownTitles(many, { kind: "all", query: "film", sort: "name", nameOf: counted, locale: "en" });
+  shownTitles(many, { kind: "all", seen: "all", isSeen: () => false, query: "film", sort: "name", nameOf: counted, locale: "en" });
   expect(read).toBe(many.length);
+});
+
+it("tells_what_is_left_to_watch_from_what_was_seen", () => {
+  const isSeen = (id: string) => id !== "tt2";
+  expect(ids({ isSeen })).toEqual(["tt3", "tt2", "tt1"]);
+  expect(ids({ isSeen, seen: "toWatch" })).toEqual(["tt2"]);
+  expect(ids({ isSeen, seen: "seen" })).toEqual(["tt3", "tt1"]);
+  // Together with the other choices.
+  expect(ids({ isSeen, seen: "seen", kind: "movie", query: "poderoso" })).toEqual(["tt1"]);
+  expect(ids({ isSeen, seen: "seen", sort: "oldest" })).toEqual(["tt1", "tt3"]);
 });
 
 it("keeps_the_date_order_and_the_kind_picked", () => {

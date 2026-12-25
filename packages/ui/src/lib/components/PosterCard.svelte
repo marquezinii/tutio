@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { MetaPreview } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
+  import SeenCheck from "./SeenCheck.svelte";
   import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
   import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
+  import { showsSeen } from "#lib/seenTitles.svelte.ts";
   import { onBack } from "#lib/net.svelte.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
 
@@ -51,6 +53,8 @@
   });
   const landscape = $derived(meta.posterShape === "landscape");
   const year = $derived(meta.releaseInfo?.split(/[–-]/)[0]?.trim());
+  // A saga's row says it itself, on the line above the poster.
+  const watched = $derived(!about && showsSeen(meta.id));
   const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
@@ -61,6 +65,7 @@
   aria-current={current ? "page" : undefined}
   aria-describedby={about}
   title={name}
+  aria-label={watched ? `${name}, ${t("action.seen")}` : undefined}
   use:onVisible={shown}
 >
   <div class="art" class:skeleton={seen && !loaded && !failed && sources.length > 0}>
@@ -82,11 +87,12 @@
     {#if hasNewEpisode(meta.id)}<span class="new-ep">{t("badge.newEpisode")}</span>{/if}
     {#if meta.imdbRating || year}
       <!-- Pointer hover: the rating and year rise over the artwork's foot. -->
-      <div class="peek" aria-hidden="true">
+      <div class="peek" class:beside={watched} aria-hidden="true">
         {#if meta.imdbRating}<span class="rating"><Icon name="star" size={12} fill />{meta.imdbRating}</span>{/if}
         {#if year}<span>{year}</span>{/if}
       </div>
     {/if}
+    {#if watched}<SeenCheck />{/if}
   </div>
   <div class="name">{name}</div>
 </a>
@@ -205,6 +211,10 @@
       opacity var(--t-med) var(--ease-out),
       transform var(--t-med) var(--ease-out);
     pointer-events: none;
+  }
+  /* The seen check has that corner. */
+  .peek.beside {
+    padding-right: 34px;
   }
   .rating {
     display: inline-flex;

@@ -149,6 +149,7 @@ export type RustCommands = {
   progress_save: { args: { progress: ProgressIn; playback?: string | null; profile?: string | null; unmoved?: boolean | null }; ret: void };
   saga: { args: { title: TitleRefIn; locale: string }; ret: SagaOut | null };
   search: { args: { query: string }; ret: SearchResultsOut };
+  seen_titles: { args: void; ret: string[] };
   setting_get: { args: { key: string }; ret: string | null };
   setting_set: { args: { key: string; value: string }; ret: void };
   skip_segments: { args: { kind: string; videoId: string; chapters: ChapterIn[]; duration: number }; ret: SegmentOut[] };

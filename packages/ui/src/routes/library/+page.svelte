@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import { lastView } from "#lib/lastView.ts";
 
-  const openView = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; filter: string; query: string }>();
+  const openView = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; filter: string; seen: LibrarySeen; query: string }>();
 </script>
 
 <script lang="ts">
@@ -12,10 +12,12 @@
   import Icon from "#lib/components/Icon.svelte";
   import KidsReason from "#lib/components/KidsReason.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
-  import { shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
+  import ScrollRow from "#lib/components/ScrollRow.svelte";
+  import { shownTitles, type LibrarySeen, type LibrarySort as Sort } from "#lib/libraryView.ts";
   import { localized, request } from "#lib/localize.svelte.ts";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
+  import { showsSeen } from "#lib/seenTitles.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import type { CustomList, LibraryItem } from "#lib/types.ts";
 
@@ -33,12 +35,13 @@
   let failed = $state(false);
   let attempt = $state(0);
   let filter = $state(back?.filter ?? "all");
+  let seen = $state<LibrarySeen>(back?.seen ?? "all");
   let query = $state(back?.query ?? "");
   let sort = $state<Sort>(SORTS.find((s) => s === onDevice.get(SORT_KEY)) ?? "recent");
   // The library, or one of the profile's own lists (R-LIB-8): `source` is that list's uid.
   let lists = $state.raw<CustomList[]>(back?.lists ?? []);
   let source = $state<string | null>(back?.source ?? null);
-  beforeNavigate(() => keep({ items, lists, source, filter, query }));
+  beforeNavigate(() => keep({ items, lists, source, filter, seen, query }));
   const current = $derived(lists.find((l) => l.uid === source) ?? null);
   let naming = $state<"new" | "rename" | null>(null);
   let draft = $state("");
@@ -95,7 +98,7 @@
 
   function pick(uid: string | null) {
     source = uid;
-    filter = "all";
+    filter = seen = "all";
     query = "";
     naming = null;
     armed = false;
@@ -156,7 +159,10 @@
   const kinds = $derived([...new Set((items ?? []).map((i) => i.metaType))].sort((a, b) => typeRank(a) - typeRank(b)));
   const titled = (i: LibraryItem) => ({ type: i.metaType, id: i.metaId });
   const nameOf = (i: LibraryItem) => localized(titled(i))?.name ?? i.name;
-  const shown = $derived(shownTitles(items ?? [], { kind: filter, query, sort, nameOf, locale: locale() }));
+  const shown = $derived(shownTitles(items ?? [], { kind: filter, seen, query, sort, nameOf, isSeen: showsSeen, locale: locale() }));
+  // Worth telling apart when there are both; once picked, there to be put back.
+  const bothSeen = $derived(seen !== "all" || new Set((items ?? []).map((i) => showsSeen(i.metaId))).size > 1);
+  const unfiltered = $derived(filter === "all" && seen === "all");
   // The cards ask for their names as they come into view; finding and sorting need them all.
   $effect(() => {
     if (items && items.length <= MAX_NAMES && (query.trim() || sort === "name")) request(...items.map(titled));
@@ -206,14 +212,24 @@
   {/if}
   {#if items && items.length}
   <div class="bar">
-      {#if kinds.length > 1}
-        <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
-        <div class="filters" role="group" aria-label={t("library.filter")}>
-          {#each ["all", ...kinds.filter((k) => k !== "all")] as key (key)}
-            <button aria-pressed={filter === key} class:active={filter === key} onclick={() => (filter = key)}>
-              {key === "all" ? t("library.all") : typeLabel(key)}
+      {#if kinds.length > 1 || bothSeen}
+        <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have.
+             "All" is no choice at all: it is on alone, and puts the others back. -->
+        <div class="filters">
+        <ScrollRow label={t("library.filter")} current={filter}>
+          <button aria-pressed={unfiltered} class:active={unfiltered} onclick={() => (filter = seen = "all")}>{t("library.all")}</button>
+          {#each kinds.length > 1 ? kinds.filter((k) => k !== "all") : [] as key (key)}
+            <button aria-pressed={filter === key} class:active={filter === key} onclick={() => (filter = filter === key ? "all" : key)}>
+              {typeLabel(key)}
             </button>
           {/each}
+          {#if bothSeen}
+            {#if kinds.length > 1}<span class="between" aria-hidden="true"></span>{/if}
+            {#each [["toWatch", t("library.toWatch")], ["seen", t("library.seen")]] as const as [key, label] (key)}
+              <button aria-pressed={seen === key} class:active={seen === key} onclick={() => (seen = seen === key ? "all" : key)}>{label}</button>
+            {/each}
+          {/if}
+        </ScrollRow>
         </div>
       {/if}
       <div class="tools">
@@ -277,7 +293,7 @@
       <button class="btn" onclick={() => (query = "")}>{t("library.clearSearch")}</button>
     {:else}
       <p class="muted">{t("library.noneInCategory")}</p>
-      <button class="btn" onclick={() => (filter = "all")}>{t("library.showAll")}</button>
+      <button class="btn" onclick={() => (filter = seen = "all")}>{t("library.showAll")}</button>
     {/if}
   {/if}
 </div>
@@ -337,11 +353,18 @@
     margin: 0;
   }
   .filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    /* One line, also on a phone: it scrolls instead of stacking. */
+    min-width: 0;
+  }
+  .between {
+    flex: 0 0 1px;
+    align-self: center;
+    height: 20px;
+    margin: 0 4px;
+    background: var(--line);
   }
   .filters button {
+    flex: none;
     padding: 8px 16px;
     border-radius: 999px;
     background: var(--ink-3);

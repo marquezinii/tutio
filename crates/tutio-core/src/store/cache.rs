@@ -45,6 +45,15 @@ impl Store {
         Ok(())
     }
 
+    /// The keys of the title pages kept here (`calendar::title_page_key`), without reading them.
+    pub fn title_page_keys(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key FROM cache WHERE key >= 'meta|' AND key < 'meta}'")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Forget every cached catalog and title page (they are fetched again on demand), and what
     /// the Discover page gathered from them. What a profile said there stays.
     pub fn cache_clear(&self) -> Result<usize> {

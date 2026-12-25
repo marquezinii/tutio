@@ -252,6 +252,44 @@ async fn the_library_and_history_belong_to_the_active_profile() {
         .unwrap();
 }
 
+/// The posters' check: the active profile's own seen titles, a series by its saved page. A kids
+/// profile gets its own marks, nobody else's.
+#[tokio::test]
+async fn the_titles_seen_are_the_active_profiles() {
+    let (web, _) = web();
+    let mark = |item: &str, title: &str, kind: &str| json!({"itemId": item, "metaId": title, "metaType": kind, "name": title, "markedAt": 0});
+    let see = |items: Value| call(&web, "watched_set", json!({"items": items, "seen": true}));
+    let (film, episode) = (
+        mark("tt1", "tt1", "movie"),
+        mark("tt2:1:1", "tt2", "series"),
+    );
+    see(json!([film, episode])).await.unwrap();
+    let seen = || call(&web, "seen_titles", json!({}));
+    assert_eq!(seen().await.unwrap(), json!(["tt1"]));
+    let page = json!({
+        "id": "tt2", "type": "series", "name": "Two",
+        "videos": [{"id": "tt2:1:1", "season": 1, "episode": 1, "released": "2020-01-01"}]
+    });
+    web.store
+        .lock()
+        .unwrap()
+        .cache_put("meta|series|tt2|https://a", &page.to_string())
+        .unwrap();
+    assert_eq!(seen().await.unwrap(), json!(["tt1", "tt2"]));
+
+    let ana = json!({"name": "Ana", "color": "#fff", "avatar": null});
+    let ana = call(&web, "profile_create", ana).await.unwrap()["id"].clone();
+    call(&web, "profile_switch", json!({"id": ana, "pin": null}))
+        .await
+        .unwrap();
+    let id = ana.as_i64().unwrap();
+    let store = || web.store.lock().unwrap();
+    store().set_account_kids(id, true).unwrap();
+    assert_eq!(seen().await.unwrap(), json!([]));
+    see(json!([mark("tt3", "tt3", "movie")])).await.unwrap();
+    assert_eq!(seen().await.unwrap(), json!(["tt3"]));
+}
+
 /// The player says whose video it is: its last save, after somebody else took the screen, is
 /// still for who was watching; and for nobody once that profile is gone.
 #[tokio::test]

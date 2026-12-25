@@ -22,6 +22,7 @@ pub mod relevance;
 pub mod rt;
 pub mod saga;
 pub mod search;
+pub mod seen;
 pub mod skip;
 pub mod sound;
 pub mod sources;

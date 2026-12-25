@@ -4,6 +4,8 @@
   import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
   import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { onBack } from "#lib/net.svelte.ts";
+  import { showsSeen } from "#lib/seenTitles.svelte.ts";
+  import SeenCheck from "./SeenCheck.svelte";
 
   /** A "Top 10" entry: a big outlined rank number with the poster tucked against it. */
   let { meta, rank }: { meta: MetaPreview; rank: number } = $props();
@@ -36,10 +38,12 @@
   onBack(() => {
     if (failed) [attempt, failed] = [0, false];
   });
+  const watched = $derived(showsSeen(meta.id));
+  const label = $derived(t("home.rank", { n: rank, name }));
   const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
-<a class="card rank" class:wide={rank >= 10} href={link} title={name} aria-label={t("home.rank", { n: rank, name })} use:onVisible={shown}>
+<a class="card rank" class:wide={rank >= 10} href={link} title={name} aria-label={watched ? `${label}, ${t("action.seen")}` : label} use:onVisible={shown}>
   <span class="n" aria-hidden="true">{rank}</span>
   <div class="art" class:skeleton={seen && !loaded && !failed && sources.length > 0}>
     {#if hold}
@@ -49,6 +53,7 @@
     {:else}
       <span class="fallback">{name}</span>
     {/if}
+    {#if watched}<SeenCheck />{/if}
   </div>
 </a>
 

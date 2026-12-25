@@ -32,6 +32,7 @@
   import Icon from "#lib/components/Icon.svelte";
   import ResumeCard from "#lib/components/ResumeCard.svelte";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
+  import { refreshSeen, seenFilter, seenNow } from "#lib/seenTitles.svelte.ts";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import { layout } from "#lib/layout.svelte.ts";
@@ -43,6 +44,13 @@
   import { isKids } from "#lib/session.svelte.ts";
 
   const { back, keep } = openView();
+  /** The highlights as they were left, without what was seen since (R-LIB-12). */
+  function leftToSee(list: MetaPreview[] | null) {
+    const hidden = seenNow();
+    if (!list?.length || !hidden) return list;
+    const left = list.filter((m) => !hidden(m.id));
+    return left.length ? left : null;
+  }
   let catalogs = $state.raw<CatalogRef[] | null>(back?.catalogs ?? null);
   // Rows the add-ons offer before the person hid some: none at all means "install one".
   let offered = $state(back?.offered ?? 0);
@@ -58,7 +66,7 @@
   );
   // The hero's titles. `null`: still looking (placeholder); `[]`: none of the rows has wide
   // artwork (or they failed), so there's no hero and the rows start at the top.
-  let featured = $state.raw<MetaPreview[] | null>(back?.featured ?? null);
+  let featured = $state.raw<MetaPreview[] | null>(leftToSee(back?.featured ?? null));
   let importHint = $state(back?.importHint ?? false);
   // None of the add-ons gives videos (a first launch brings only catalogs and subtitles): the
   // rows fill with posters, but Watch would find nothing. Said up front, with the way out.
@@ -112,11 +120,17 @@
     saved = newestFirst(lib);
     // The hero shows the top of the first catalog that has wide artwork. A refresh keeps the
     // current one up until the new answer is in, so a sync doesn't flash the placeholder.
-    const picked = await pickFeatured(board, (c) => api.catalog(c), () => mine !== loadSeq);
+    const unseen = async (c: CatalogRef) => {
+      const list = api.catalog(c);
+      const [all, hidden] = await Promise.all([list, seenFilter(list)]);
+      return hidden ? all.filter((m) => !hidden(m.id)) : all;
+    };
+    const picked = await pickFeatured(board, unseen, () => mine !== loadSeq);
     if (picked === undefined) return;
     featured = picked;
     // After the rows: the marks may ask add-ons for title pages older than 12 hours.
-    refreshNewEpisodes().catch(() => {});
+    // Those pages then say which series were seen whole.
+    refreshNewEpisodes().then(() => refreshSeen(), () => {});
     if (!reported) {
       reported = true;
       requestAnimationFrame(() => api.appReady("home"));
@@ -306,7 +320,7 @@
     {/if}
 
     {#each rows as row, i (`${row.key}:${i}:${rowsAsked}`)}
-      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} />
+      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} hideSeen={!row.ranked} />
     {/each}
   </div>
 {/if}

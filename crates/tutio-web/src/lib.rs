@@ -123,6 +123,7 @@ pub const COMMANDS: &[&str] = &[
     "list_remove",
     "watched_for",
     "watched_set",
+    "seen_titles",
     "setting_get",
     "setting_set",
     "player_prefs_get",
@@ -409,6 +410,9 @@ impl Web {
             }
             "watched_for" => ok(self.watched_for(&arg::<String>(a, "metaId")?)?),
             "watched_set" => ok(self.watched_set(arg(a, "items")?, arg(a, "seen")?)?),
+            "seen_titles" => {
+                ok(tutio_core::seen::seen_titles(&self.store, self.profile()).map_err(err)?)
+            }
             // Settings.
             "setting_get" => ok(self.setting_get(&arg::<String>(a, "key")?)?),
             "setting_set" => {
