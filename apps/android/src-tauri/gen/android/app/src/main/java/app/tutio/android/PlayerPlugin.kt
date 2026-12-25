@@ -55,6 +55,8 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.common.VideoSize
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -498,6 +500,9 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
         false, // focus handled below ("audio focus")
       )
       .setHandleAudioBecomingNoisy(true)
+      // How long a source may take is the page's to say (R-PLAY-14): Media3 would end the film
+      // after ten minutes of waiting.
+      .setStuckBufferingDetectionTimeoutMs(Int.MAX_VALUE)
       .build()
     p.setVideoSurfaceView(surface)
     p.addListener(listener)
@@ -541,6 +546,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private fun prepare(startMs: Long, playWhenReady: Boolean) {
     val p = player ?: return
     val u = url ?: return
+    val torrent = EngineRules.serves(u)
     // Media3 sets User-Agent after the request headers, so an add-on's own one (some servers
     // check it) has to go through setUserAgent or it is replaced.
     val agent = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
@@ -548,7 +554,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       .setUserAgent(agent ?: "Tutio")
       .setAllowCrossProtocolRedirects(true)
       .setConnectTimeoutMs(15_000)
-      .setReadTimeoutMs(20_000)
+      .setReadTimeoutMs(if (torrent) EngineRules.READ_TIMEOUT_MS else 20_000)
       .setDefaultRequestProperties(headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
     val item = MediaItem.Builder()
       .setUri(u)
@@ -573,9 +579,16 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       if (uri == spec.uri) spec else spec.withUri(uri)
     }
     val factory = DefaultMediaSourceFactory(activity).setDataSourceFactory(sources).setSubtitleParserFactory(sideSubs.parsers())
+    if (torrent) factory.setLoadErrorHandlingPolicy(waitForPieces)
     p.setMediaSource(factory.createMediaSource(item), MediaRules.startPosition(startMs, live))
     p.prepare()
     p.playWhenReady = playWhenReady
+  }
+
+  /** The count of failures ends no load here: [EngineRules] does. */
+  private val waitForPieces = object : DefaultLoadErrorHandlingPolicy(Int.MAX_VALUE) {
+    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo) =
+      EngineRules.retryDelayMs(info.exception, info.errorCount, super.getRetryDelayMsFor(info))
   }
 
   /** The same video again, at the same spot. Its buffer is lost: a stall, for want of another way. */

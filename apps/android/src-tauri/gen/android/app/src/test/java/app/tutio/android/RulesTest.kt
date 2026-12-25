@@ -3,6 +3,9 @@ package app.tutio.android
 import android.content.pm.PackageInstaller
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +27,29 @@ class RulesTest {
     assertEquals("eng", base("ENG"))
     assertNull(base(null))
     assertNull(base("  "))
+  }
+
+  @Test
+  fun only_this_phones_engine_is_waited_for_without_end() {
+    assertTrue(EngineRules.serves("http://127.0.0.1:50123/token/hash/0"))
+    for (url in listOf("https://127.0.0.1.example/f.mkv", "http://127.0.0.1.example/f.mkv", "https://a.example/?u=http://127.0.0.1:1/f"))
+      assertFalse(url, EngineRules.serves(url))
+  }
+
+  @Test
+  fun a_torrent_with_no_new_piece_is_asked_again_for_as_long_as_it_takes() {
+    // As Media3 hands it over: the timeout is the cause of its own exception.
+    val silent = IOException(SocketTimeoutException("timeout"))
+    for (n in listOf(1, 4, 5000)) assertEquals(250L, EngineRules.retryDelayMs(silent, n, 5000L))
+  }
+
+  @Test
+  fun an_engine_that_is_gone_fails_after_a_few_tries() {
+    val refused = IOException(ConnectException("refused"))
+    for (n in 1..3) assertEquals(1000L, EngineRules.retryDelayMs(refused, n, 1000L))
+    assertEquals(C.TIME_UNSET, EngineRules.retryDelayMs(refused, 4, 3000L))
+    // What Media3 never tries again.
+    assertEquals(C.TIME_UNSET, EngineRules.retryDelayMs(IOException("broken file"), 1, C.TIME_UNSET))
   }
 
   @Test
