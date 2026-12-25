@@ -169,9 +169,13 @@ export function mockListen(event: string, cb: (e: { event: string; id: number; p
 }
 if (typeof window !== "undefined")
   window.addEventListener("mock:sync-changed", (e) => changeProfiles((e as CustomEvent<Partial<Profile>[] | null>).detail ?? []));
-/** Fields of profiles as the account's page or another device left them. */
-export function changeProfiles(changed: Partial<Profile>[]) {
-  profiles = profiles.map((p) => ({ ...p, ...changed.find((c) => c.id === p.id) }));
+/** Fields of profiles, or their language, as the account's page or another device left them. */
+export function changeProfiles(changed: (Partial<Profile> & { lang?: string })[]) {
+  profiles = profiles.map((p) => {
+    const { lang, ...fields } = changed.find((c) => c.id === p.id) ?? {};
+    if (lang) layOver(prefsKey(p.id), { lang });
+    return { ...p, ...fields };
+  });
 }
 // `mock:family-lock` (detail: on or off): the lock was switched on the account's page.
 if (typeof window !== "undefined")
@@ -378,7 +382,8 @@ const handlers: Handlers = {
     const trailerStreams = trailers.map((x) => ({ ytId: (x.ytId as string) ?? null, title: (x.title as string) ?? null, sources: [], subtitles: [], behaviorHints: { notWebReady: false } }));
     return { ...normalize(m as unknown as MetaPreview), cast: list(m.cast), director: list(m.director), videos, trailerStreams };
   },
-  localize: ({ items, locale }) => items.map((i) => MOCK_L10N[`${locale}|${i.kind}|${i.id}`] ?? {}),
+  localize: ({ items, locale }) =>
+    items.map((i) => (tmdbRests ? null : (MOCK_L10N[`${locale}|${i.kind}|${i.id}`] ?? {}))),
   localize_available: () => true,
   // No TMDB token in the preview: the add-on's own trailers.
   trailers: () => null,
