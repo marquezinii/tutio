@@ -408,6 +408,25 @@ fn a_subtitle_cannot_open_other_files() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// What decides whether the file's own subtitle gives its place to one in the person's language.
+#[test]
+fn the_player_says_which_language_the_subtitle_on_is_in() {
+    let Some((p, rx)) = player() else { return };
+    p.load("av://lavfi:testsrc=duration=60:size=64x48:rate=10", None)
+        .unwrap();
+    wait_for(&rx, 20, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
+    let on = || p.get_property("current-tracks/sub/lang").unwrap();
+    assert_eq!(on(), None);
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("language.srt");
+    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nHi\n").unwrap();
+    let file = file.to_str().unwrap();
+    p.command(&["sub-add", file, "select", "Subs", "eng"])
+        .unwrap();
+    assert_eq!(on().as_deref(), Some("eng"));
+    p.command(&["sub-add", file, "select", "Subs", ""]).unwrap();
+    assert_eq!(on(), None);
+}
+
 /// 20 s of silence as Dolby Digital 5.1: one encoded frame (`silence.ac3`), over and over.
 fn dolby() -> PathBuf {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))

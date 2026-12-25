@@ -235,12 +235,16 @@ pub fn rank_addon_subtitles(
 /// dub the file name gives away ([`dubbed_hint`]), else English (untagged audio is usually the
 /// original).
 pub fn audio_lang(reported: Option<&str>, file_name: Option<&str>, language: &str) -> String {
-    reported
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !matches!(*l, "und" | "unknown"))
-        .map(base_lang)
+    said_lang(reported)
         .or_else(|| dubbed_hint(file_name, language))
         .unwrap_or_else(|| "en".into())
+}
+
+/// The language a track says it is in, as [`base_lang`], if it does.
+fn said_lang(code: Option<&str>) -> Option<String> {
+    code.map(str::trim)
+        .filter(|l| !l.is_empty() && !matches!(*l, "und" | "unknown"))
+        .map(base_lang)
 }
 
 /// Whether the person wants subtitles on as a title starts: their last choice, else the
@@ -253,9 +257,17 @@ pub fn wants_subs(choice: &SubsChoice, subs_off: bool) -> bool {
     }
 }
 
+/// Whether the subtitle on, which the player chose by itself, gives its place to one in the
+/// person's own language: when it says it is in another one (the file's English, on because the
+/// list of languages ends there). One that doesn't say its language (`on`) may be theirs, and
+/// stays. Someone who prefers English and picked it in the menu has it first in `wanted`.
+pub fn gives_way(on: Option<&str>, wanted: &[String]) -> bool {
+    matches!((said_lang(on), wanted.first()), (Some(on), Some(own)) if on != base_lang(own))
+}
+
 /// Marks which add-on subtitles go on once they arrive. Only when `may_select` (the person
-/// wants subtitles, didn't pick a track meanwhile and none is on), and only in the person's
-/// own language (the first of `wanted`: English, the list's fallback, on a Portuguese dub would
+/// wants subtitles, didn't pick a track meanwhile and none is on, or only one that
+/// [`gives_way`]), and only in the person's own language (the first of `wanted`: English, the list's fallback, on a Portuguese dub would
 /// be noise) and not the language already spoken (`audio`, from [`audio_lang`]). Any of those
 /// may be marked: the first that downloads goes on.
 pub fn switch_one_on(subs: &mut [AddonSubtitle], wanted: &[String], may_select: bool, audio: &str) {
@@ -480,6 +492,26 @@ mod tests {
         assert_eq!(on(&subs), [false, false]);
         switch_one_on(&mut subs, &wanted, false, "en");
         assert_eq!(on(&subs), [false, false]);
+    }
+
+    #[test]
+    fn the_files_fallback_gives_way_to_the_persons_own_language() {
+        let wanted = wanted_langs(default_langs("pt-BR"));
+        // An anime with English subtitles inside: Portuguese ones from an add-on take over.
+        assert!(gives_way(Some("eng"), &wanted));
+        assert!(gives_way(Some("jpn"), &wanted));
+        // Already in the person's language, whichever code says so.
+        assert!(!gives_way(Some("por"), &wanted));
+        assert!(!gives_way(Some("pt-PT"), &wanted));
+        // One that doesn't say its language may be the person's.
+        for unsaid in [None, Some(""), Some("und"), Some(" unknown ")] {
+            assert!(!gives_way(unsaid, &wanted), "{unsaid:?}");
+        }
+        // English picked in the last title comes first in this one.
+        let picked = SubsChoice::On("eng".into());
+        let wanted = wanted_langs(&sub_langs_for(None, &picked, "pt-BR"));
+        assert!(!gives_way(Some("en"), &wanted));
+        assert!(!gives_way(Some("eng"), &[]));
     }
 
     #[test]
