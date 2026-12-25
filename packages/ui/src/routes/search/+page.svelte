@@ -57,7 +57,7 @@
   // Every kind at a glance: one line per row. One list only (or one kind picked): all of it.
   const lines = $derived(!!view && view.kind === "" && view.rows.length > 1);
 
-  // The library and the watch history, found by name on this device (R-DESC-12): what the catalogs
+  // The library and the watch history, found by name on this device (R-DESC-14): what the catalogs
   // leave out, and all there is when none of them answers.
   let own = $state.raw(memo.own);
   $effect(() => {

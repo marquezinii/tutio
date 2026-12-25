@@ -1710,7 +1710,7 @@ test.describe("after a while without use", () => {
   });
 });
 
-// What the profile keeps is found too (R-DESC-12): "Show 2" is in the preview's history, and here
+// What the profile keeps is found too (R-DESC-14): "Show 2" is in the preview's history, and here
 // the series list only brings it when asked by its whole name.
 async function withoutShow2(page: Page) {
   await page.route(/\/catalog\/series\/.*search=/, (route) => {

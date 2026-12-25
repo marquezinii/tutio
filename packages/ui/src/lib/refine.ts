@@ -1,4 +1,4 @@
-// Narrowing titles already on screen by genre, first year and IMDb rating (R-DESC-13).
+// Narrowing titles already on screen by genre, first year and IMDb rating (R-DESC-15).
 import { genreLabel } from "./genres";
 import { locale } from "./i18n/index.svelte";
 import type { MetaPreview } from "./types";

@@ -1,6 +1,6 @@
 // What the search page shows of an answer: the kinds of title there are, and what is left of
 // the top result and the rows once one is picked. The order is the backend's (R-DESC-4). And what
-// the profile keeps by those words (R-DESC-12).
+// the profile keeps by those words (R-DESC-14).
 import { rowKey, typeRank } from "./catalogs";
 import type { SearchResults } from "./commands";
 import { shownTitles } from "./libraryView";
