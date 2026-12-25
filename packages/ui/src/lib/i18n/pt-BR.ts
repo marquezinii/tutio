@@ -464,7 +464,7 @@ export default {
   "settings.sourceHistoryHint": "O Tutio lembra quais addons funcionam bem neste aparelho.",
   "settings.sourceHistoryCleared": "Histórico das fontes apagado.",
   "settings.familyAddons": "Addons para a família toda",
-  "settings.familyAddonsText": "Todos os perfis usam os mesmos addons, gerenciados por {main}. Ninguém mais precisa instalar nada, neste aparelho ou em qualquer aparelho conectado a esta conta.",
+  "settings.familyAddonsText": "Todos os perfis usam os mesmos addons: instale uma vez e vale para todos.",
   "settings.addonLockedBy": "Os addons são gerenciados por {main}.",
   "settings.addonLockOff": "Qualquer perfil pode mudar os addons. A trava é ligada na página da sua conta.",
   "addons.lockedBy": "Estes addons são gerenciados por {main}. Você pode usar, mas só {main} pode mudar.",

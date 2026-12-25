@@ -464,7 +464,7 @@ export default {
   "settings.sourceHistoryHint": "Tutio recuerda qué complementos funcionan bien en este dispositivo.",
   "settings.sourceHistoryCleared": "Historial de fuentes borrado.",
   "settings.familyAddons": "Complementos para toda la familia",
-  "settings.familyAddonsText": "Todos los perfiles usan los mismos complementos, gestionados por {main}. Nadie más tiene que instalar nada, en este dispositivo ni en otro con esta cuenta.",
+  "settings.familyAddonsText": "Todos los perfiles usan los mismos complementos: instálalos una vez y valen para todos.",
   "settings.addonLockedBy": "Los complementos los gestiona {main}.",
   "settings.addonLockOff": "Cualquier perfil puede cambiar los complementos. El bloqueo se activa en la página de tu cuenta.",
   "addons.lockedBy": "Estos complementos los gestiona {main}. Puedes usarlos, pero solo {main} puede cambiarlos.",

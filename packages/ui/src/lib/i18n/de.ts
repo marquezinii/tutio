@@ -467,7 +467,7 @@ export default {
   "settings.sourceHistoryHint": "Tutio merkt sich, welche Add-ons auf diesem Gerät gut laufen.",
   "settings.sourceHistoryCleared": "Quellenverlauf gelöscht.",
   "settings.familyAddons": "Add-ons für die ganze Familie",
-  "settings.familyAddonsText": "Alle Profile nutzen dieselben Add-ons, verwaltet von {main}. Niemand sonst muss etwas installieren, auf diesem Gerät oder jedem Gerät mit diesem Konto.",
+  "settings.familyAddonsText": "Alle Profile nutzen dieselben Add-ons: einmal installieren, und alle haben sie.",
   "settings.addonLockedBy": "Die Add-ons verwaltet {main}.",
   "settings.addonLockOff": "Jedes Profil kann Add-ons ändern. Die Sperre schaltest du auf der Seite deines Kontos ein.",
   "addons.lockedBy": "Diese Add-ons verwaltet {main}. Du kannst sie nutzen, aber nur {main} kann sie ändern.",

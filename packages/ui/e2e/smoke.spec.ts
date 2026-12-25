@@ -1426,10 +1426,12 @@ test("Settings follows the account: the family lock, and signing in and out", as
   await page.keyboard.press("Escape");
   const open = page.getByText("Anyone can change add-ons. The lock is switched on your account's page.");
   await expect(open).toBeVisible();
+  // Only the lock makes the main profile their manager (R-ADD-4).
+  await expect(page.locator("#perfis").getByText(/managed by/)).toHaveCount(0);
   // Switched on the account's page, and it just synced.
   await page.evaluate(() => dispatchEvent(new CustomEvent("mock:family-lock", { detail: true })));
   await expect(open).toHaveCount(0);
-  await expect(page.locator("#perfis .lockinfo")).toBeVisible();
+  await expect(page.locator("#perfis .lockinfo")).toHaveText("Add-ons are managed by Felipe.");
   await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
   await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
   await expect(manage).toHaveCount(0);

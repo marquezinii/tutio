@@ -493,7 +493,7 @@
     {#if access && !kids && (access.isMain || session.profiles.length > 1)}
       <div class="family">
         <h3>{t("settings.familyAddons")}</h3>
-        <p class="muted small">{t("settings.familyAddonsText", { main: access.mainName })}</p>
+        <p class="muted small">{t("settings.familyAddonsText")}</p>
         <!-- The lock is the account's, switched on its web page (R-ADD-4); the app shows and
              enforces it. -->
         {#if access.locked}

@@ -466,7 +466,7 @@ export default {
   "settings.sourceHistoryHint": "Tutio retient quelles extensions fonctionnent bien sur cet appareil.",
   "settings.sourceHistoryCleared": "Historique des sources effacé.",
   "settings.familyAddons": "Des extensions pour toute la famille",
-  "settings.familyAddonsText": "Tous les profils utilisent les mêmes extensions, gérées par {main}. Personne d'autre n'a rien à installer, sur cet appareil comme sur tout appareil connecté à ce compte.",
+  "settings.familyAddonsText": "Tous les profils utilisent les mêmes extensions : installez-les une fois, elles servent à tous.",
   "settings.addonLockedBy": "Les extensions sont gérées par {main}.",
   "settings.addonLockOff": "Tous les profils peuvent modifier les extensions. Le verrou s'active sur la page de votre compte.",
   "addons.lockedBy": "Ces extensions sont gérées par {main}. Vous pouvez les utiliser, mais seul {main} peut les modifier.",

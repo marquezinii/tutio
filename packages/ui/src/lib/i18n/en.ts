@@ -473,7 +473,7 @@ export const en = {
   "settings.sourceHistoryHint": "Tutio remembers which add-ons play well on this device.",
   "settings.sourceHistoryCleared": "Source history cleared.",
   "settings.familyAddons": "Add-ons for the whole family",
-  "settings.familyAddonsText": "Every profile uses the same add-ons, managed by {main}. Nobody else needs to install anything, on this device or any device signed in to this account.",
+  "settings.familyAddonsText": "Every profile uses the same add-ons: install one once and everyone has it.",
   "settings.addonLockedBy": "Add-ons are managed by {main}.",
   "settings.addonLockOff": "Anyone can change add-ons. The lock is switched on your account's page.",
   "addons.lockedBy": "These add-ons are managed by {main}. You can use them, but only {main} can change them.",
