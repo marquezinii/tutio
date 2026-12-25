@@ -12,6 +12,7 @@
 //! sends a wrong TMDB id for an IMDb id only mislabels its own card.
 
 mod gate;
+mod saga;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -251,6 +252,10 @@ fn ratings_key(kind: &str, id: u64) -> Option<String> {
     Some(format!("ratings|{}|{id}", tmdb::media(kind)?))
 }
 
+fn imdb_key(title: &CreditCandidate) -> String {
+    format!("imdbid|{}|{}", title.media, title.tmdb_id)
+}
+
 fn cached_ratings(store: &Store, kind: &str, id: u64) -> Option<Ratings> {
     let (json, age) = store.cache_get(&ratings_key(kind, id)?).ok()??;
     let ratings: Ratings = serde_json::from_str(&json).ok()?;
@@ -347,6 +352,24 @@ impl TmdbService {
                 Some(found)
             }
         }
+    }
+
+    /// The same for one title a screen asks about: a known id costs no turn.
+    async fn id_in_turn(
+        &self,
+        store: &Mutex<Store>,
+        tmdb: &Tmdb,
+        item: &TitleRef,
+    ) -> Option<Option<u64>> {
+        let known = known_id(&store.lock().unwrap(), item);
+        if known.is_some() {
+            return known;
+        }
+        let _turn = self.gate.acquire().await;
+        if !self.allows() {
+            return None;
+        }
+        self.resolve_id(store, tmdb, item).await
     }
 
     /// One answer per item, in order: what changes in `locale` (all fields empty when nothing
@@ -599,7 +622,7 @@ impl TmdbService {
         tmdb: &Tmdb,
         c: CreditCandidate,
     ) -> Option<Option<PersonCredit>> {
-        let key = format!("imdbid|{}|{}", c.media, c.tmdb_id);
+        let key = imdb_key(&c);
         let cached = store.lock().unwrap().cache_get(&key).ok().flatten();
         let known = match cached {
             Some((v, _)) if !v.is_empty() => Some(Some(v)),
@@ -640,17 +663,7 @@ impl TmdbService {
     ) -> Option<TitleCast> {
         let tmdb = self.tmdb.as_ref()?;
         let media = tmdb::media(&title.kind)?;
-        let known = known_id(&store.lock().unwrap(), title);
-        let id = match known {
-            Some(id) => id,
-            None => {
-                let _turn = self.gate.acquire().await;
-                if !self.allows() {
-                    return None;
-                }
-                self.resolve_id(store, tmdb, title).await?
-            }
-        }?;
+        let id = self.id_in_turn(store, tmdb, title).await??;
         // Season 0 is extras to TMDB, and every episode to an add-on that numbers no seasons:
         // no season's cast to show there.
         let episode = episode.filter(|e| media == "tv" && e.season > 0);
@@ -695,11 +708,23 @@ impl TmdbService {
         complete: impl Fn(&T) -> bool,
         ask: impl Future<Output = crate::Result<T>>,
     ) -> Option<T> {
+        let believed = |found: &T, age| age <= NO_CAST_MAX_AGE || complete(found);
+        self.kept_while(store, key, believed, ask).await
+    }
+
+    /// The same, asked again once it isn't `believed` at its age (in seconds).
+    async fn kept_while<T: Default + Serialize + serde::de::DeserializeOwned>(
+        &self,
+        store: &Mutex<Store>,
+        key: &str,
+        believed: impl Fn(&T, i64) -> bool,
+        ask: impl Future<Output = crate::Result<T>>,
+    ) -> Option<T> {
         // The answer, and whether it is still believed.
         let read = || -> Option<(T, bool)> {
             let (json, age) = store.lock().unwrap().cache_get(key).ok()??;
             let found: T = serde_json::from_str(&json).ok()?;
-            let believed = age <= NO_CAST_MAX_AGE || complete(&found);
+            let believed = believed(&found, age);
             (age <= MAX_AGE).then_some((found, believed))
         };
         if let Some((found, true)) = read() {
@@ -904,8 +929,13 @@ impl TmdbService {
     /// Whether TMDB may be asked for suggestions now: the build has a token, "Titles and posters
     /// in your language" is on (the one switch for asking TMDB anything) and it isn't resting.
     pub fn may_suggest(&self, store: &Mutex<Store>) -> bool {
+        self.switched_on(store) && self.allows()
+    }
+
+    /// The build has a token and the switch is on: what is kept may be shown, resting or not.
+    fn switched_on(&self, store: &Mutex<Store>) -> bool {
         let ui = store.lock().unwrap().setting(keys::UI).ok().flatten();
-        self.available() && kids::tmdb_switch_on(ui.as_deref()) && self.allows()
+        self.available() && kids::tmdb_switch_on(ui.as_deref())
     }
 
     /// The answer kept under `key`, else asked (and kept). `None`: it couldn't be asked.
@@ -990,6 +1020,17 @@ impl TmdbService {
         store: &Mutex<Store>,
         titles: Vec<(&'static str, u64)>,
     ) -> Vec<Option<String>> {
+        let found = self.imdb_answers(store, titles).await;
+        found.into_iter().map(Option::flatten).collect()
+    }
+
+    /// The same, telling the two apart: `Some(None)` has none, `None` couldn't be asked. An old
+    /// "none" that can't be asked about again is still what TMDB said.
+    async fn imdb_answers(
+        &self,
+        store: &Mutex<Store>,
+        titles: Vec<(&'static str, u64)>,
+    ) -> Vec<Option<Option<String>>> {
         let Some(tmdb) = self.tmdb.as_ref() else {
             return vec![None; titles.len()];
         };
@@ -1004,9 +1045,15 @@ impl TmdbService {
             })
             .collect();
         futures::stream::iter(titles)
-            .map(|title| self.with_imdb(store, tmdb, title))
+            .map(|title| async move {
+                let key = imdb_key(&title);
+                let found = self.with_imdb(store, tmdb, title).await;
+                found.map(|credit| credit.map(|c| c.id)).or_else(|| {
+                    let (kept, _) = store.lock().unwrap().cache_get(&key).ok()??;
+                    kept.is_empty().then_some(None)
+                })
+            })
             .buffered(PARALLEL)
-            .map(|found| found.flatten().map(|credit| credit.id))
             .collect()
             .await
     }

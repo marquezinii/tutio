@@ -103,6 +103,20 @@ export interface TitleCast {
   of: "title" | "season";
 }
 
+/** The saga a film is part of, as the profile may see it (crates/tutio-core/src/saga.rs). */
+export interface Saga {
+  /** TMDB's name for it, in the app's language when it has one. */
+  name: string;
+  /** Its films in the order they came out: two or more. */
+  parts: MetaPreview[];
+  /** The film asked about, by its id in `parts` (not always the id the page knows it by). */
+  current?: string | null;
+  /** The ids in `parts` the profile has seen. */
+  seen: string[];
+  /** The one to watch next. */
+  next?: string | null;
+}
+
 /** An episode as the add-on numbers and dates it. */
 export interface EpisodeRef {
   season: number;

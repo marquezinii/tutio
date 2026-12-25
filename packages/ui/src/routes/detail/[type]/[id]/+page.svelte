@@ -4,7 +4,8 @@
   import { genreLabel } from "#lib/genres.ts";
   import { outcome } from "#lib/outcome.ts";
   import { trailerList, type Trailer } from "#lib/trailer.ts";
-  import { castOfTitle, peopleOn, personLink } from "#lib/cast.ts";
+  import { lastSaga } from "#lib/lastSaga.ts";
+  import { castOfTitle, peopleOn, personLink, titleRef } from "#lib/cast.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { net, onBack } from "#lib/net.svelte.ts";
@@ -30,6 +31,7 @@
   import SeasonPicker from "#lib/components/SeasonPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
+  import SagaRow from "#lib/components/SagaRow.svelte";
   import Face from "#lib/components/Face.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import TitleLogo from "#lib/components/TitleLogo.svelte";
@@ -46,7 +48,7 @@
   } from "#lib/playback.svelte.ts";
   import { isKids } from "#lib/session.svelte.ts";
   import { tick, untrack } from "svelte";
-  import type { CastMember, DiscoverCatalog, Meta, Progress, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
+  import type { CastMember, DiscoverCatalog, Meta, Progress, Saga, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -407,6 +409,7 @@
       // Back to what is saved: a read that landed after this change knows it better than
       // the screen before the change did.
       await saveMarks(() => api.setWatched(items, on), ids, () => marks.savedBefore(rev, prev), screen);
+      marksSaved++;
     } catch (e) {
       // Those marks went back to what is saved: a read still out may set them again.
       marks.release(ids, rev);
@@ -505,6 +508,43 @@
   // The trailer plays over the page, inside Tutio (YouTube's app is a button away in it).
   function openTrailer() {
     if (trailers.length) playingTrailers = [...trailers];
+  }
+
+  // The saga a film is part of (R-DESC-12). Its row comes when the answer does, and it is asked
+  // again once a mark is saved: another film may be the next one. A film gone back to has the row
+  // it had at once, or the scroll would stop short of where it was.
+  let saga = $state.raw<Saga | null>(null);
+  let marksSaved = $state(0);
+  let similarEl = $state<HTMLElement>();
+  $effect(() => {
+    void marksSaved;
+    if (meta?.type !== "movie" || !ui.localizedArt) {
+      saga = null;
+      return;
+    }
+    let stale = false;
+    const last = lastSaga(meta.id, locale());
+    if (last.saga) saga = last.saga;
+    api
+      .saga(titleRef(meta), locale())
+      .then((found) => {
+        if (!found) return;
+        last.keep(found);
+        if (!stale) showSaga(found);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  });
+
+  /** The row goes in above "More like this": whoever has scrolled down to that one keeps it still. */
+  async function showSaga(found: Saga) {
+    const below = saga ? undefined : similarEl?.getBoundingClientRect();
+    saga = found;
+    if (!below || !scrollY || (below.top + below.bottom) / 2 > innerHeight) return;
+    await tick();
+    if (similarEl) scrollBy({ top: similarEl.getBoundingClientRect().top - below.top, behavior: "instant" });
   }
 
   // "More like this": the same kind of title in its first genre a catalog can filter by,
@@ -837,9 +877,12 @@
       {/if}
     </div>
 
+    {#if saga}
+      <div class="saga"><SagaRow {saga} /></div>
+    {/if}
     {#if similar}
       {#key meta.id}
-        <div class="similar">
+        <div class="similar" bind:this={similarEl}>
           <CatalogRow catalog={similar.catalog} genre={similar.genre} title={t("detail.moreLike")} note="" more={similar.more} exclude={meta.id} />
         </div>
       {/key}
@@ -1122,8 +1165,12 @@
       opacity: 0;
     }
   }
+  .saga,
   .similar {
     margin-top: -12px;
+  }
+  .saga:last-child,
+  .similar {
     padding-bottom: 24px;
   }
   .credits {
@@ -1781,6 +1828,7 @@
   :global(html.mobile) .more-acts :global(.picker > .btn):active {
     background: rgba(245, 245, 245, 0.1);
   }
+  :global(html.mobile) .saga,
   :global(html.mobile) .similar {
     margin-top: 0;
   }

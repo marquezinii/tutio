@@ -1,5 +1,5 @@
-import { devices, expect, test, type Page } from "@playwright/test";
-import { series, webVersion } from "./web";
+import { devices, expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { series, webVersion, type Core } from "./web";
 
 // The page of a movie or series: what it shows of the title, and the way to its sources.
 // The titles come from a small fixed Cinemeta (`about` changes what it says of one).
@@ -304,6 +304,152 @@ test.describe("on a phone", () => {
         return p.y + p.height <= b.y;
       })
       .toBe(true);
+  });
+});
+
+// The saga a film is part of (R-DESC-12): the core decides the order and the next one, the page
+// shows them.
+test.describe("a film's saga", () => {
+  const FILMS = ["The First", "The Second", "The Third", "The Fourth", "The Fifth", "The Sixth", "The Seventh", "The Eighth"].map((name, i) => ({
+    ...MOVIE,
+    id: `tt800${i + 1}`,
+    name,
+    releaseInfo: String(2001 + i),
+    cast: [],
+    director: [],
+    videos: [],
+    trailerStreams: [],
+  }));
+  const saga = (current: string, seen: string[], next: string | null) => ({ name: "The Long Road", parts: FILMS, current, seen, next });
+  const row = (page: Page) => page.locator("section", { has: page.getByRole("heading", { name: /^The Long Road/ }) });
+  const place = (page: Page, n: number) => row(page).getByRole("listitem").nth(n - 1);
+
+  /** The page of the film in that place, with what the core says of its saga. */
+  async function film(page: Page, context: BrowserContext, n: number, answer: unknown) {
+    const core = await webVersion(context);
+    core.answers.meta = ({ id }: { id: string }) => FILMS.find((f) => f.id === id);
+    core.answers.saga = answer;
+    await page.goto(`/detail/movie/${FILMS[n - 1].id}`);
+    // The first page of a run: the server may still be building it.
+    await expect(page.getByRole("heading", { name: FILMS[n - 1].name, level: 1 })).toBeVisible({ timeout: 20_000 });
+    return core;
+  }
+
+  test("is there in order, with this film in the middle and the next one marked", async ({ page, context }) => {
+    // Narrow enough for the row to have films past both edges.
+    await page.setViewportSize({ width: 900, height: 700 });
+    const core = await film(page, context, 5, saga("tt8005", ["tt8001"], "tt8006"));
+    await expect(row(page).getByRole("heading")).toHaveText(/1\sof\s8\sseen/);
+    await expect(row(page).getByRole("listitem")).toHaveCount(8);
+    await expect(row(page).locator(".name")).toHaveText(FILMS.map((f) => f.name));
+    expect(core.asked.filter((a) => a.cmd === "saga").map((a) => a.args)).toMatchObject([{ title: { kind: "movie", id: "tt8005" }, locale: "en" }]);
+
+    // Seven links; this film's own poster isn't one.
+    await expect(row(page).getByRole("listitem").getByRole("link")).toHaveCount(7);
+    await expect(place(page, 5).getByRole("link")).toHaveCount(0);
+    await expect(place(page, 5).locator('[aria-current="page"]')).toHaveCount(1);
+    await expect(place(page, 5)).toContainText("This movie");
+    await expect(place(page, 6)).toContainText("Next to watch");
+    // What the drawing says, a screen reader hears.
+    await expect(place(page, 1).getByRole("link")).toHaveAccessibleDescription("1 of 8, Seen, 2001");
+    await expect(place(page, 6).getByRole("link")).toHaveAccessibleDescription("6 of 8, Next to watch");
+
+    // The row opened on this film, and the page didn't move for it.
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    await place(page, 5).scrollIntoViewIfNeeded();
+    const [shelf, here] = [(await row(page).boundingBox())!, (await place(page, 5).boundingBox())!];
+    expect(Math.abs(here.x + here.width / 2 - (shelf.x + shelf.width / 2))).toBeLessThan(4);
+
+    core.answers.saga = saga("tt8006", ["tt8001"], "tt8007");
+    await place(page, 6).getByRole("link").click();
+    await expect(page.getByRole("heading", { name: "The Sixth", level: 1 })).toBeVisible();
+    await expect(place(page, 6)).toContainText("This movie");
+  });
+
+  test("moves its mark when a film is marked as seen", async ({ page, context }) => {
+    const core = await film(page, context, 2, saga("tt8002", [], "tt8003"));
+    await expect(row(page).getByRole("heading")).toHaveText(/8\smovies/);
+    await expect(place(page, 3)).toContainText("Next to watch");
+    core.answers.saga = saga("tt8002", ["tt8002", "tt8003"], "tt8004");
+    await page.getByRole("button", { name: "Mark as seen" }).click();
+    await expect(place(page, 4)).toContainText("Next to watch");
+    await expect(place(page, 3)).not.toContainText("Next to watch");
+    await expect(row(page).getByRole("heading")).toHaveText(/2\sof\s8\sseen/);
+    // An answer that doesn't come leaves the row as it was.
+    core.answers.saga = null;
+    await page.getByRole("button", { name: "Seen", exact: true }).click();
+    await expect.poll(() => core.asked.filter((a) => a.cmd === "saga").length).toBe(3);
+    await expect(place(page, 4)).toContainText("Next to watch");
+  });
+
+  /** Scrolled down to "More like this", under where the saga goes; its first poster. */
+  async function moreLikeThis(page: Page) {
+    const poster = page.locator(".similar a.card").first();
+    await page.locator(".similar").scrollIntoViewIfNeeded();
+    await expect(poster).toBeVisible();
+    await page.evaluate(() => scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+    return poster;
+  }
+  const others = (core: Core) => {
+    core.answers.discover_catalogs = [{ transportUrl: "https://addon.example/manifest.json", addonName: "Films", type: "movie", id: "top", name: "Popular", genres: ["Action"] }];
+    core.answers.catalog = [MOVIE, ...FILMS.slice(4)].map((f, i) => ({ id: i ? `tt900${i}` : f.id, type: "movie", name: `Similar ${i}` }));
+  };
+
+  test("comes in without moving the row being read under it", async ({ page, context }) => {
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    const core = await webVersion(context);
+    others(core);
+    core.answers.meta = FILMS[2];
+    core.answers.saga = async () => (await held, saga("tt8003", [], "tt8004"));
+    await page.goto("/detail/movie/tt8003");
+    const poster = await moreLikeThis(page);
+    const at = (await poster.boundingBox())!.y;
+    answer();
+    await expect(row(page)).toBeAttached();
+    // Its entrance is over.
+    await expect(row(page).locator("..")).toHaveCSS("opacity", "1");
+    expect(Math.abs((await poster.boundingBox())!.y - at)).toBeLessThan(2);
+  });
+
+  test("is there as it was when going back to the film", async ({ page, context }) => {
+    const core = await webVersion(context);
+    others(core);
+    core.answers.meta = ({ id }: { id: string }) => FILMS.find((f) => f.id === id) ?? { ...FILMS[0], ...MOVIE };
+    core.answers.saga = ({ title }: { title: { id: string } }) => (title.id === "tt8003" ? saga("tt8003", [], "tt8004") : null);
+    await page.goto("/detail/movie/tt8003");
+    await expect(row(page)).toBeAttached();
+    const poster = await moreLikeThis(page);
+    const at = (await poster.boundingBox())!.y;
+    await poster.click();
+    await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
+    // A film on its own doesn't get the row of the one before it.
+    await expect.poll(() => core.asked.filter((a) => a.cmd === "saga").length).toBe(2);
+    await expect(row(page)).toHaveCount(0);
+    // Asked again, for what was seen meanwhile: the answer isn't what the page waits for.
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    core.answers.saga = async () => (await held, saga("tt8003", ["tt8004"], "tt8005"));
+    await page.goBack();
+    await expect(place(page, 4)).toContainText("Next to watch");
+    await expect.poll(async () => Math.abs((await poster.boundingBox())!.y - at)).toBeLessThan(2);
+    answer();
+    await expect(place(page, 5)).toContainText("Next to watch");
+    expect(Math.abs((await poster.boundingBox())!.y - at)).toBeLessThan(2);
+  });
+
+  test("is not there for a film on its own, and a series never asks", async ({ page, context }) => {
+    const core = await film(page, context, 1, null);
+    await expect.poll(() => core.asked.filter((a) => a.cmd === "saga").length).toBe(1);
+    await expect(row(page)).toHaveCount(0);
+    core.asked.length = 0;
+    core.answers.meta = series();
+    core.answers.saga = saga("tt8001", [], "tt8002");
+    await page.goto("/detail/series/tt5000");
+    await expect(page.getByRole("button", { name: "Watch S1 E1" })).toBeVisible();
+    await expect(row(page)).toHaveCount(0);
+    expect(core.asked.filter((a) => a.cmd === "saga")).toEqual([]);
   });
 });
 

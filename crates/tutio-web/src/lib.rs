@@ -94,6 +94,7 @@ pub const COMMANDS: &[&str] = &[
     "trailers",
     "title_cast",
     "person",
+    "saga",
     "for_you",
     "taste_starters",
     "taste_marks",
@@ -333,6 +334,11 @@ impl Web {
                     .tmdb
                     .person(&self.store, profile, &name, known, &title, &locale)
                     .await)
+            }
+            "saga" => {
+                let (title, locale): (TitleRef, String) = (arg(a, "title")?, arg(a, "locale")?);
+                let profile = self.profile();
+                ok(self.tmdb.saga(&self.store, profile, &title, &locale).await)
             }
             // For you (R-DESC-5, R-DESC-7 to R-DESC-10).
             "for_you" => ok(self.for_you(arg(a, "refresh")?).await?),
