@@ -146,6 +146,7 @@ export type RustCommands = {
   progress_remove: { args: { metaId: string }; ret: void };
   progress_save: { args: { progress: ProgressIn; playback?: string | null; profile?: string | null }; ret: void };
   search: { args: { query: string }; ret: SearchResultsOut };
+  seen_titles: { args: void; ret: string[] };
   setting_get: { args: { key: string }; ret: string | null };
   setting_set: { args: { key: string; value: string }; ret: void };
   skip_segments: { args: { kind: string; videoId: string; chapters: ChapterIn[]; duration: number }; ret: SegmentOut[] };

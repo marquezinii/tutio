@@ -29,7 +29,8 @@ erDiagram
 
 Without an account, the device is the household: the same entities, nothing leaves it.
 "Continue watching" is not stored: it is a query over progress and seen marks
-(`core/store/progress.rs` `continue_watching`).
+(`core/store/progress.rs` `continue_watching`). Neither is "this series was seen whole": it is
+worked out from the seen marks and the title pages the device keeps (`core/seen.rs`, R-LIB-11).
 
 ## Identity
 

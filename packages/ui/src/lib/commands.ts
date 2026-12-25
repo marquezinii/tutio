@@ -223,6 +223,7 @@ export type Commands = {
   list_remove: Cmd<{ uid: string; metaId: string }, void>;
   watched_for: Cmd<{ metaId: string }, string[]>;
   watched_set: Cmd<{ items: SeenMark[]; seen: boolean }, void>;
+  seen_titles: Cmd<None, string[]>;
   setting_get: Cmd<{ key: string }, string | null>;
   setting_set: Cmd<{ key: string; value: string }, void>;
   player_prefs_get: Cmd<None, unknown>;
@@ -346,6 +347,7 @@ const names: { [K in CommandName]: true } = {
   list_remove: true,
   watched_for: true,
   watched_set: true,
+  seen_titles: true,
   setting_get: true,
   setting_set: true,
   player_prefs_get: true,

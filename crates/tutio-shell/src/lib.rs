@@ -191,6 +191,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::library::progress_remove,
             commands::library::watched_for,
             commands::library::watched_set,
+            commands::library::seen_titles,
             commands::settings::setting_get,
             commands::settings::setting_set,
             commands::settings::player_prefs_get,

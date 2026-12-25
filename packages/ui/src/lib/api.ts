@@ -109,6 +109,8 @@ export const api = {
 
   watchedFor: (metaId: string) => invoke("watched_for", { metaId }),
   setWatched: (items: SeenMark[], seen: boolean) => invoke("watched_set", { items, seen }),
+  /** The ids of the films and whole series the profile has seen (lib/seenTitles.svelte.ts). */
+  seenTitles: () => invoke("seen_titles"),
   removeProgress: (metaId: string) => invoke("progress_remove", { metaId }),
 
   setting: (key: SettingKey) => invoke("setting_get", { key }),

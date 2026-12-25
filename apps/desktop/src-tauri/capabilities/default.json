@@ -78,6 +78,7 @@
     "allow-progress-remove",
     "allow-progress-save",
     "allow-search",
+    "allow-seen-titles",
     "allow-setting-get",
     "allow-setting-set",
     "allow-skip-segments",

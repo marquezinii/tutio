@@ -3,6 +3,7 @@
 // and reviewed with real artwork. Never bundled in production builds.
 import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
+import { seriesEpisodes, upcoming } from "./episodes";
 import { mockForYou } from "./mockForYou";
 import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
 import type {
@@ -19,6 +20,7 @@ import type {
   Progress,
   SyncInfo,
   TitleCast,
+  Video,
 } from "./types";
 
 const base = (u: string) => u.replace(/\/manifest\.json$/, "");
@@ -108,6 +110,11 @@ let profiles: Profile[] = fresh
       { id: 5, uid: "e", name: "Bia", color: "#9B8CD4", avatar: null, position: 4, kids: true },
     ];
 let active = 1;
+// `?seen=tt1000,tt2001`: titles the first profile has already seen.
+if (typeof location !== "undefined")
+  for (const id of new URLSearchParams(location.search).get("seen")?.split(",") ?? []) if (id) watched.add(id);
+/** The episodes of the series opened so far: the backend's saved title pages. */
+const pages = new Map<string, Video[]>();
 let wrongPins = 0;
 let pinPausedUntil = 0;
 
@@ -363,6 +370,7 @@ const handlers: Handlers = {
       episode: Number(v.episode ?? v.number) || null,
       season: Number(v.season) || 0,
     }));
+    if (kind !== "movie") pages.set(id, videos as unknown as Video[]);
     const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
     const trailers = (Array.isArray(m.trailerStreams) ? m.trailerStreams : []) as Record<string, unknown>[];
     const trailerStreams = trailers.map((x) => ({ ytId: (x.ytId as string) ?? null, title: (x.title as string) ?? null, sources: [], subtitles: [], behaviorHints: { notWebReady: false } }));
@@ -549,6 +557,15 @@ const handlers: Handlers = {
       if (seen) watched.add(it.itemId);
       else watched.delete(it.itemId);
     }
+  },
+  // The backend's rule, short (crates/tutio-core/src/seen.rs): a film by its mark, a series by the
+  // episodes out, once its page was opened.
+  seen_titles: () => {
+    const whole = [...pages].filter(([, videos]) => {
+      const out = seriesEpisodes(videos).filter((v) => !upcoming(v));
+      return out.length > 0 && out.every((v) => watched.has(v.id));
+    });
+    return [...[...watched].filter((id) => !id.includes(":")), ...whole.map(([id]) => id)];
   },
   setting_get: ({ key }) => settings.get(key) ?? null,
   setting_set: ({ key, value }) => {

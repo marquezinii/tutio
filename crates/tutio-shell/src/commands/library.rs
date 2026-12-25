@@ -1,9 +1,10 @@
 //! The active profile's library, playback positions and seen marks.
 
+use tauri::Manager;
 use tutio_core::store::{CustomList, LibraryItem, Progress, SeenMark};
 
 use super::{CmdResult, err};
-use crate::state::Shared;
+use crate::state::{AppState, Shared};
 use tutio_core::tmdb_service::TitleRef;
 
 /// A title of the profile's history, as the kids filter asks about it.
@@ -242,6 +243,20 @@ pub fn watched_for(state: Shared<'_>, meta_id: String) -> CmdResult<Vec<String>>
         .unwrap()
         .seen_marks_for(p, &meta_id)
         .map_err(err)
+}
+
+/// The titles the profile has seen (R-LIB-11), for the posters: ids only, as the cards have
+/// them, and the profile's own marks (a kids profile learns nothing new). Reading the title
+/// pages of a long history takes a moment, so off the async threads.
+#[tauri::command]
+pub async fn seen_titles(app: tauri::AppHandle, state: Shared<'_>) -> CmdResult<Vec<String>> {
+    let p = state.profile();
+    tauri::async_runtime::spawn_blocking(move || {
+        tutio_core::seen::seen_titles(&app.state::<AppState>().store, p)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
 }
 
 /// Marking seen also tells the services the profile connected (R-TRK-3); unmarking never
