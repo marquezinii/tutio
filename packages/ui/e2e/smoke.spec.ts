@@ -185,6 +185,12 @@ test("a trailer plays over the title's page, the next one when YouTube refuses o
   await expect(box).toBeVisible();
   await expect(box.locator("iframe")).toHaveAttribute("src", /\/embed\/secondTrail\?/);
   await expect(box.getByRole("button", { name: "Open on YouTube" })).toBeVisible();
+  // The window's own buttons stay above it and are the window's: a click there used to fall
+  // through to the backdrop and close the trailer. The rest of the bar is covered.
+  await page.getByRole("button", { name: "Maximize" }).click();
+  await expect(box).toBeVisible();
+  await expect(page.locator("header.bar nav")).toHaveAttribute("inert");
+  await box.getByRole("button", { name: "Open on YouTube" }).focus();
   await page.keyboard.press("Escape");
   await expect(box).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Trailer" })).toBeFocused();

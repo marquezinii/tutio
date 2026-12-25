@@ -4,6 +4,7 @@
   import { closeOnBack } from "#lib/back.ts";
   import { pinInput, pinReady } from "#lib/pin.ts";
   import { answerPin, pinPrompt } from "#lib/pin.svelte.ts";
+  import { isDesktopApp } from "#lib/platform.ts";
   import Avatar from "./Avatar.svelte";
 
   // Asks the PIN of the profile being chosen (lib/pin.svelte.ts); the backend checks it and
@@ -47,7 +48,7 @@
 
 {#if profile}
   <!-- Opens over another dialog ("Who's watching?"): kept out of that one's inert cover. -->
-  <div class="scrim" data-modal-keep>
+  <div class="scrim" class:windowed={isDesktopApp} data-modal-keep>
     <div class="pin" role="dialog" aria-modal="true" aria-labelledby="pin-title" use:modal={{ onEscape: () => answerPin(null) }}>
     <form onsubmit={submit}>
       <Avatar name={profile.name} color={profile.color} avatar={profile.avatar} size={72} />
@@ -93,6 +94,10 @@
     place-items: center;
     padding: var(--gutter);
     background: rgba(5, 7, 12, 0.78);
+  }
+  /* The Windows app: below the bar, which has the window's own buttons. */
+  .windowed {
+    top: var(--topbar-h);
   }
   .pin {
     width: min(360px, 100%);

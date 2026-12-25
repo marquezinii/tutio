@@ -77,7 +77,8 @@
   const isActive = (href: string) => inSection(page.url.pathname, href);
 </script>
 
-<!-- Bare, it stays usable under Welcome and "who's watching?": the window has no other frame. -->
+<!-- The window has no other frame: under a dialog its buttons and the bar they sit on (the drag
+     area) stay usable, and bare, under Welcome and "who's watching?", all of it does. -->
 <header class="bar" class:solid class:bare class:mobile={layout.mobile} class:web={inWeb} data-tauri-drag-region data-modal-keep={bare || undefined}>
   {#if !bare && layout.mobile}
     <!-- Phone: brand and profile; search and the sections live in the bottom bar. -->
@@ -181,7 +182,7 @@
   {/if}
   <!-- A browser tab has its own: no window to minimise or close. -->
   {#if !layout.mobile && !inWeb}
-  <div class="controls">
+  <div class="controls" data-modal-keep>
     <button aria-label={t("win.minimize")} onclick={() => win?.minimize()}><Icon name="minimize" size={16} /></button>
     <button aria-label={t("win.maximize")} onclick={() => win?.toggleMaximize()}><Icon name="maximize" size={13} /></button>
     <button class="close" aria-label={t("win.close")} onclick={() => win?.close()}><Icon name="close" size={16} /></button>
