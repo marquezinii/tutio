@@ -14,7 +14,7 @@ use tutio_core::player_prefs::PlayerPrefs;
 use tutio_core::skip::{Chapter, Segment, SkipTimes};
 use tutio_core::sources::Ask;
 use tutio_core::subtitles::{self, SubsChoice};
-use tutio_core::types::Subtitle;
+use tutio_core::types::Stream;
 use tutio_core::{keys, sources, subtitle_files};
 
 use crate::{Web, arg, err};
@@ -182,9 +182,8 @@ impl Web {
         let channel: String = arg(a, "channel")?;
         let kind: Option<String> = arg(a, "kind")?;
         let video_id: Option<String> = arg(a, "videoId")?;
-        let file_name: Option<String> = arg(a, "fileName")?;
-        let own: Vec<Subtitle> =
-            arg::<Option<Vec<Subtitle>>>(a, "streamSubtitles")?.unwrap_or_default();
+        let stream: Stream = arg(a, "stream")?;
+        let file_name = stream.behavior_hints.filename.as_deref();
         let language = self.language();
         let prefs = self.prefs();
         let choice = SubsChoice::from_setting(
@@ -201,14 +200,17 @@ impl Web {
             &choice,
             &language,
         ));
-        let mut ranked = subtitles::rank_addon_subtitles(vec![(String::new(), own)], &wanted);
+        let mut ranked = subtitles::rank_addon_subtitles(
+            vec![(String::new(), stream.subtitles.clone())],
+            &wanted,
+        );
         if let (Some(kind), Some(video_id)) = (kind, video_id) {
             let answers = subtitle_files::from_addons(
                 &self.client,
                 &self.enabled_addons(),
                 &kind,
                 &video_id,
-                file_name.as_deref(),
+                file_name,
             )
             .await;
             ranked.extend(subtitles::rank_addon_subtitles(answers, &wanted));
@@ -218,7 +220,7 @@ impl Web {
         ranked.retain(|s| fetchable(&s.subtitle.url));
         // A `<video>` has no subtitle of its own on: one may go on unless the person said
         // no, or the audio is already in their language (`subtitles::switch_one_on`).
-        let audio = subtitles::audio_lang(None, file_name.as_deref(), &language);
+        let audio = subtitles::audio_lang(None, stream.label().as_deref(), &language);
         let may_select = subtitles::wants_subs(&choice, prefs.subs_off == Some(true));
         subtitles::switch_one_on(&mut ranked, &wanted, may_select, &audio);
         let client = &self.client;

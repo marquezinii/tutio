@@ -240,17 +240,8 @@ pub async fn play(
         return Err("cancelled".into());
     }
 
-    // The file's name (or what the add-on calls the link) tells a local dub apart.
-    let name = file_name
-        .clone()
-        .or_else(|| stream.behavior_hints.filename.clone())
-        .or_else(|| {
-            let parts: Vec<&str> = [stream.name.as_deref(), stream.title.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect();
-            (!parts.is_empty()).then(|| parts.join(" "))
-        });
+    // Tells a local dub apart.
+    let name = file_name.clone().or_else(|| stream.label());
     let load_result: Result<(), String> = {
         // Still the current attempt? Checked together with prefs and load, under the lock a
         // stop also takes, so neither a stale attempt overwrites a newer title's prefs nor a

@@ -542,10 +542,8 @@ function start(v: HTMLVideoElement, mine: number) {
 /** Asks for the subtitles the source came with and for the add-ons' apart: neither waits for the
  * other (R-PLAY-10). */
 function addSubtitles(stream: Stream, kind: string | null, videoId: string | null, mine: number) {
-  const fileName = stream.behaviorHints.filename ?? null;
-  const own = stream.subtitles ?? [];
-  if (own.length) bringSubtitles({ kind: null, videoId: null, fileName, streamSubtitles: own }, mine);
-  if (kind && videoId) bringSubtitles({ kind, videoId, fileName, streamSubtitles: [] }, mine);
+  if (stream.subtitles?.length) bringSubtitles({ kind: null, videoId: null, stream }, mine);
+  if (kind && videoId) bringSubtitles({ kind, videoId, stream: { ...stream, subtitles: [] } }, mine);
 }
 
 /** The worker sends each subtitle as it is here, the best first, as a `subtitles` event under this

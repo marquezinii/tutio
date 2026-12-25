@@ -1006,7 +1006,7 @@ fn in_portuguese(web: &Web) {
 async fn subtitles_come_as_webvtt_with_one_switched_on() {
     let (web, page, server) = with_video_addon().await;
     in_portuguese(&web);
-    let asked = json!({"kind": "movie", "videoId": "tt1", "fileName": "Film.2020.1080p.mp4", "streamSubtitles": null});
+    let asked = json!({"kind": "movie", "videoId": "tt1", "stream": {"behaviorHints": {"filename": "Film.2020.1080p.mp4"}}});
     let subs = subtitles(&web, &page, asked).await;
     assert_eq!(subs.len(), 1, "{subs:?}");
     assert_eq!(subs[0]["lang"], "por");
@@ -1018,7 +1018,7 @@ async fn subtitles_come_as_webvtt_with_one_switched_on() {
     );
     // One that came with the source, made for its file, goes first, under its language's name.
     let own = format!("{}/subs/pt.srt?own", server.uri());
-    let asked = json!({"kind": "movie", "videoId": "tt1", "fileName": "Film.2020.1080p.mp4", "streamSubtitles": [{"url": own, "lang": "pob"}]});
+    let asked = json!({"kind": "movie", "videoId": "tt1", "stream": {"behaviorHints": {"filename": "Film.2020.1080p.mp4"}, "subtitles": [{"url": own, "lang": "pob"}]}});
     let subs = subtitles(&web, &page, asked).await;
     let list: Vec<_> = subs.iter().map(|s| (&s["title"], &s["select"])).collect();
     assert_eq!(
@@ -1032,10 +1032,28 @@ async fn subtitles_come_as_webvtt_with_one_switched_on() {
     call(&web, "subs_remember", json!({"lang": null}))
         .await
         .unwrap();
-    let asked =
-        json!({"kind": "movie", "videoId": "tt1", "fileName": null, "streamSubtitles": null});
+    let asked = json!({"kind": "movie", "videoId": "tt1", "stream": {}});
     let subs = subtitles(&web, &page, asked).await;
     assert_eq!(subs[0]["select"], false);
+}
+
+/// A `<video>` doesn't say what is spoken: without the file's name, what the add-on calls the
+/// source does, as in the apps (R-PLAY-10).
+#[tokio::test]
+async fn a_dub_named_only_by_the_source_gets_no_subtitles_on_top() {
+    let (web, page, server) = with_video_addon().await;
+    in_portuguese(&web);
+    for (title, on) in [("Filme Dublado 1080p", false), ("Filme 1080p", true)] {
+        let stream = json!({"name": "Videos", "title": title});
+        let asked = json!({"kind": "movie", "videoId": "tt1", "stream": stream});
+        let subs = subtitles(&web, &page, asked).await;
+        assert_eq!(subs[0]["lang"], "por");
+        assert_eq!(subs[0]["select"], on, "{title}");
+    }
+    // It is no file's name, and the add-ons are not told it is.
+    let asked = server.received_requests().await.unwrap();
+    let asked: Vec<_> = asked.iter().map(|r| r.url.path()).collect();
+    assert!(asked.contains(&"/subtitles/movie/tt1.json"), "{asked:?}");
 }
 
 /// The person's own language comes first, and doesn't wait for the others to download.
@@ -1051,7 +1069,8 @@ async fn a_slow_subtitle_holds_back_none_before_it() {
     let own = ["slow", "pt"].map(|name| {
         json!({"url": format!("{}/subs/{name}.srt", server.uri()), "lang": if name == "pt" { "pob" } else { "eng" }})
     });
-    let asked = json!({"channel": "c1", "kind": null, "videoId": null, "fileName": null, "streamSubtitles": own});
+    let asked =
+        json!({"channel": "c1", "kind": null, "videoId": null, "stream": {"subtitles": own}});
     page.payloads.borrow_mut().clear();
     let all = call(&web, "web_subtitles", asked);
     let all = tokio::time::timeout(std::time::Duration::from_secs(1), all).await;
