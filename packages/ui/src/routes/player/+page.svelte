@@ -1648,7 +1648,7 @@
 
     {#if controls}
       <div class="bottom">
-        <Seekbar {time} {duration} {buffered} onseek={(s) => command("seek", s, "absolute")} />
+        <Seekbar {time} {duration} {buffered} parts={segments} {chapters} onseek={(s) => command("seek", s, "absolute")} />
         <div class="bar">
           {#if !touchPlayer}
             <button class="ctl play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")} data-tip={paused ? t("player.play") : t("player.pause")}>

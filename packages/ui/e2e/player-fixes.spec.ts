@@ -493,6 +493,20 @@ test.describe("when the credits are known", () => {
     await expect.poll(() => position(page)).toBeGreaterThanOrEqual(500);
     await expect(go).toHaveCount(0);
   });
+
+  test("the timeline marks each part and names it", async ({ page, context }) => {
+    await credits(page, context, [{ kind: "intro", start: 30, end: 90, sure: true }, ...WITH_SCENE]);
+    const bar = page.getByRole("slider", { name: "Position" });
+    await expect(bar.locator("[data-part]")).toHaveCount(4);
+    const box = (await bar.boundingBox())!;
+    const at = (secs: number) => page.mouse.move(box.x + (box.width * secs) / 600, box.y + box.height / 2);
+    await at(60);
+    await expect(bar).toContainText("Intro");
+    await at(530);
+    await expect(bar).toContainText("Scene after the credits");
+    await at(200);
+    await expect(bar).not.toContainText(/Intro|credits/i);
+  });
 });
 
 test("the speeds are not covered by the button that skips the intro", async ({ page, context }) => {
