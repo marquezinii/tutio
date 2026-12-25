@@ -319,7 +319,7 @@ fn facts_come_from_a_title_page() {
     let meta: Meta = serde_json::from_value(serde_json::json!({
         "id": "tt1", "type": "series", "name": "A", "genres": ["Drama", "Science Fiction", "Short"],
         "cast": ["Josh O&apos;Connor", " ", "B"], "director": null, "country": "France, Belgium",
-        "releaseInfo": "2017–2020", "videos": [
+        "runtime": "1h 5min", "releaseInfo": "2017–2020", "videos": [
             { "id": "tt1:0:1", "season": 0, "episode": 1 },
             { "id": "tt1:1:1", "season": 1, "episode": 1 },
             { "id": "tt1:1:2", "season": 1, "episode": 2 }
@@ -335,8 +335,27 @@ fn facts_come_from_a_title_page() {
             year: Some(2017),
             origin: Some("fr".into()),
             episodes: 2,
+            minutes: Some(65),
         }
     );
+}
+
+/// The same cases as the interface's `runtimeMinutes` (`playback.test.ts`).
+#[test]
+fn a_length_is_read_as_add_ons_write_it() {
+    for (runtime, want) in [
+        ("45 min", Some(45)),
+        ("1h 30min", Some(90)),
+        ("2h", Some(120)),
+        ("2 h 5 m", Some(125)),
+        (" 90 ", Some(90)),
+        ("0 min", None),
+        ("", None),
+        ("N/A", None),
+        ("90 to 120", None),
+    ] {
+        assert_eq!(minutes_of(runtime), want, "{runtime:?}");
+    }
 }
 
 #[test]
