@@ -238,6 +238,104 @@ fn a_sequel_typed_by_its_number_is_the_sequel() {
     assert_eq!(with, ["one"]);
 }
 
+/// Films of one add-on's row as TMDB also names them (id, name, popularity, other names): what
+/// stands out for `typed`.
+fn stands_out_by_any_name(typed: &str, films: &[(&str, &str, f64, &[&str])]) -> Vec<String> {
+    let titles = films.iter().map(|f| title("movie", f.0, f.1, "2000"));
+    let rows = vec![row("a", "movie", Some(titles.collect()))];
+    let names: Vec<_> = films.iter().map(|f| ("movie", f.0, f.2, f.3)).collect();
+    let (top, _) = arrange(typed, rows, &known(&names));
+    top.into_iter().map(|m| m.id).collect()
+}
+
+/// Neither when the sequel has a subtitle of its own ("Terminator 2: Judgment Day"), nor when it
+/// is typed in the person's language, whose names only TMDB knows.
+#[test]
+fn a_sequel_with_a_subtitle_is_found_by_its_number_too() {
+    const TERMINATOR: &[(&str, &str, f64, &[&str])] = &[
+        ("one", "The Terminator", 60.0, &["O Exterminador do Futuro"]),
+        (
+            "genisys",
+            "Terminator Genisys",
+            30.0,
+            &["O Exterminador do Futuro: Gênesis"],
+        ),
+        (
+            "two",
+            "Terminator 2: Judgment Day",
+            50.0,
+            &["O Exterminador do Futuro 2: O Julgamento Final"],
+        ),
+    ];
+    const FURIOUS: &[(&str, &str, f64, &[&str])] = &[
+        (
+            "one",
+            "The Fast and the Furious",
+            45.0,
+            &["Velozes e Furiosos"],
+        ),
+        (
+            "three",
+            "The Fast and the Furious: Tokyo Drift",
+            30.0,
+            &["Velozes e Furiosos: Desafio em Tóquio"],
+        ),
+        (
+            "five",
+            "Fast Five",
+            35.0,
+            &["Velozes & Furiosos 5: Operação Rio"],
+        ),
+    ];
+    const STAR_WARS: &[(&str, &str, f64, &[&str])] = &[
+        (
+            "four",
+            "Star Wars: Episode IV - A New Hope",
+            60.0,
+            &["Guerra nas Estrelas"],
+        ),
+        (
+            "three",
+            "Star Wars: Episode III - Revenge of the Sith",
+            40.0,
+            &[],
+        ),
+        ("first", "Star Wars", 50.0, &[]),
+    ];
+    for (typed, films, expected) in [
+        ("terminator 2", TERMINATOR, "two"),
+        ("terminator ii", TERMINATOR, "two"),
+        ("exterminador do futuro 2", TERMINATOR, "two"),
+        ("velozes e furiosos 5", FURIOUS, "five"),
+        ("star wars 3", STAR_WARS, "three"),
+        ("star wars iii", STAR_WARS, "three"),
+        ("star wars episode 3", STAR_WARS, "three"),
+        ("star wars episode iii", STAR_WARS, "three"),
+        ("star wars episodio 3", STAR_WARS, "three"),
+        ("star wars 4", STAR_WARS, "four"),
+    ] {
+        assert_eq!(stands_out_by_any_name(typed, films), [expected], "{typed}");
+    }
+    // The year of the film that was meant is no sequel.
+    let dune = &[
+        ("new", "Dune", 90.0, &[][..]),
+        ("two", "Dune: Part Two", 95.0, &[][..]),
+    ];
+    assert_eq!(stands_out_by_any_name("dune 2021", dune), ["new"]);
+}
+
+/// Ten written "X" is not a one still being typed.
+#[test]
+fn a_number_is_typed_whole() {
+    let films = &[
+        ("one", "Saw", 40.0, &["Jogos Mortais"][..]),
+        ("ten", "Saw X", 45.0, &["Jogos Mortais X"][..]),
+    ];
+    assert_eq!(stands_out_by_any_name("saw 10", films), ["ten"]);
+    assert!(stands_out_by_any_name("saw 1", films).is_empty());
+    assert_eq!(stands_out_by_any_name("jogos mortais 1", films), ["one"]);
+}
+
 /// What the second spelling makes of a name, and what it leaves alone.
 #[test]
 fn a_number_is_spelled_one_way() {
@@ -250,6 +348,7 @@ fn a_number_is_spelled_one_way() {
         ("Duna: Parte Dois", "duna 2"),
         ("Dune, deuxième partie", "dune deuxieme partie"),
         ("Dead Reckoning Part One", "dead reckoning 1"),
+        ("Star Wars: Episódio III", "star wars 3"),
         // A number word alone is a word, and the first word is the name's own.
         ("Ocean's Eight", "oceans eight"),
         ("V for Vendetta", "v for vendetta"),

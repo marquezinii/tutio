@@ -117,9 +117,9 @@ const ARTICLES: [&str; 21] = [
 ];
 
 /// Words that only say a number follows: "The Godfather Part II" is typed "the godfather 2".
-const PARTS: [&str; 10] = [
+const PARTS: [&str; 12] = [
     "part", "parte", "partie", "teil", "chapter", "capitulo", "chapitre", "kapitel", "vol",
-    "volume",
+    "volume", "episode", "episodio",
 ];
 
 /// Numbers as titles write them, from 1: the roman one, then the word in the app's languages.
@@ -277,6 +277,17 @@ impl Name {
         Fit::Unlike
     }
 
+    /// [`Self::fit`] in the second spelling, which `typed` already is in. A number is typed whole:
+    /// "saw 1" is not the start of "Saw X".
+    fn fit_respelled(&self, typed: &Name) -> Fit {
+        let fit = self.respelled().fit(typed);
+        let number = |w: &String| w.ends_with(|c: char| c.is_ascii_digit());
+        if fit == Fit::Typing && typed.words.last().is_some_and(number) {
+            return Fit::Unlike;
+        }
+        fit
+    }
+
     /// The fit once a slip or two of the keyboard is forgiven (none in a short word: "dark" and
     /// "bark" are two names).
     fn fit_with_typos(&self, typed: &Name) -> Fit {
@@ -399,10 +410,10 @@ fn fame(m: &MetaPreview, r: &Renown) -> f64 {
 fn measure<'a>(query: &str, rows: &'a [SearchRow], known: &Known) -> Vec<Entry<'a>> {
     let typed = Name::new(query);
     let typed_respelled = typed.respelled();
-    let typed_whole = Name::joined(typed.bare());
-    let typed_len = typed_whole.chars().count() as f64;
-    // Whether some name opens with what was typed, and whether one is just that once respelled.
-    let (mut as_written, mut once_respelled) = (false, false);
+    let typed_len = Name::joined(typed.bare()).chars().count() as f64;
+    // Whether some name opens with what was typed: as it is written, in either spelling, and
+    // whether one is just that once respelled.
+    let (mut as_written, mut opened, mut once_respelled) = (false, false, false);
     let mut entries: Vec<Entry> = Vec::new();
     let mut lengths: Vec<f64> = Vec::new();
     let mut names: Vec<Vec<Name>> = Vec::new();
@@ -424,9 +435,10 @@ fn measure<'a>(query: &str, rows: &'a [SearchRow], known: &Known) -> Vec<Entry<'
                 .rev()
                 .max_by_key(|(fit, _)| *fit)
                 .expect("a title has a name");
-            let respelled = all.iter().map(|n| n.respelled().fit(&typed_respelled));
+            let respelled = all.iter().map(|n| n.fit_respelled(&typed_respelled));
             let respelled = respelled.max().unwrap_or(Fit::Unlike);
             as_written |= fit >= Fit::Typing;
+            opened |= fit.max(respelled) >= Fit::Typing;
             once_respelled |= respelled.whole();
             lengths.push(Name::joined(best.bare()).chars().count().max(1) as f64);
             entries.push(Entry {
@@ -447,17 +459,27 @@ fn measure<'a>(query: &str, rows: &'a [SearchRow], known: &Known) -> Vec<Entry<'
             e.fit = e.fit.max(forgiven.unwrap_or(Fit::Unlike));
         }
     }
+    let typed_whole = Name::joined(typed_respelled.bare());
+    // What was typed before its number: the "star wars" of "star wars 3".
+    let is_number = |w: &String| w.bytes().all(|b| b.is_ascii_digit());
+    let at = typed_respelled.words.iter().skip(1).position(is_number);
+    let saga = at.map(|at| Name::joined(bare(&typed_respelled.words[..=at])));
     for i in 0..entries.len() {
         if entries[i].at > 0 || entries[i].fit != Fit::Unlike {
             continue;
         }
         // The sequel that was typed is there: the first film, whose name the others continue, is
         // no other name of it. When a title is written as typed that is only sure of the names
-        // the typed one goes on from ("rocky iv" from "Rocky"): another film is called "Cidade
-        // de Deus" too, and City of God still is what most people mean by it.
-        let goes_on = typed_whole.starts_with(&Name::joined(names[i][0].bare()));
-        let settled = if as_written { goes_on } else { once_respelled };
-        if settled {
+        // the typed one goes on from ("rocky iv" from "Rocky") and of the other parts ("Star
+        // Wars: Episode IV" for "star wars 3"): another film is called "Cidade de Deus" too, and
+        // City of God still is what most people mean by it.
+        let same_saga = names[i].iter().any(|n| {
+            let name = Name::joined(n.respelled().bare());
+            !name.is_empty()
+                && (typed_whole.starts_with(&name)
+                    || saga.as_ref().is_some_and(|s| name.starts_with(s)))
+        });
+        if (opened && same_saga) || (once_respelled && !as_written) {
             continue;
         }
         let next = (i + 1..entries.len()).take(2);
