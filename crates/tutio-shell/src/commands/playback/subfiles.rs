@@ -52,7 +52,7 @@ impl SubFile {
     }
 }
 
-/// Downloads at once: up to 24 subtitles arrive together, and a slow server only holds its own.
+/// Downloads at once: up to 24 subtitles arrive together.
 const PARALLEL: usize = 4;
 
 /// The video's headers for one of the stream's own subtitles: only when it is on the video's
@@ -96,10 +96,10 @@ pub(super) fn fresh_dir(app: &AppHandle, generation: u64) -> Option<PathBuf> {
     Some(dir)
 }
 
-/// Downloads `subs`, a few at a time, then adds the ones that arrived, in order, unless a newer
-/// title started meanwhile. `prefix` keeps the file names of one title's batches apart. `picks`
-/// is `AppState::sub_picks` as it was when they were asked for. Answers whether one of them was
-/// switched on.
+/// Downloads `subs`, a few at a time, and adds each once it and those before it are here (the
+/// person's own language comes first, and never waits for the rest), until a newer title starts.
+/// `prefix` keeps the file names of one title's batches apart. `picks` is `AppState::sub_picks` as
+/// it was when they were asked for. Answers whether one of them was switched on.
 pub(super) async fn put_on(
     state: &AppState,
     player: &SharedPlayer,
@@ -109,9 +109,6 @@ pub(super) async fn put_on(
     subs: Vec<SubFile>,
     picks: u64,
 ) -> bool {
-    if subs.is_empty() {
-        return false;
-    }
     // Owned futures: the task that runs them must be `Send` for any lifetime.
     let downloads: Vec<_> = subs
         .iter()
@@ -123,37 +120,29 @@ pub(super) async fn put_on(
             async move { download(&client, &sub, stem).await }
         })
         .collect();
-    let files: Vec<Option<PathBuf>> = futures::stream::iter(downloads)
-        .buffered(PARALLEL)
-        .collect()
-        .await;
-    // Under the lock a new title takes to load, so these never land on the next title (Android
-    // would show them there). Adding a local file is quick, so holding it costs nothing.
-    let _turn = state.play_lock.lock().unwrap();
-    if state.play_gen.load(Ordering::SeqCst) != generation {
-        return false;
-    }
-    // Never over what the person picked in the menu meanwhile (R-PLAY-10): then all are only
-    // listed.
-    let chosen =
-        first_selectable(&subs, &files).filter(|_| state.sub_picks.load(Ordering::SeqCst) == picks);
-    for (i, (s, file)) in subs.iter().zip(&files).enumerate() {
+    let mut files = futures::stream::iter(downloads).buffered(PARALLEL);
+    let mut one_is_on = false;
+    for s in &subs {
+        let file = files.next().await.flatten();
         let Some(path) = file.as_deref().and_then(Path::to_str) else {
             continue;
         };
-        let flag = if chosen == Some(i) { "select" } else { "auto" };
-        if let Err(e) = player.command(&["sub-add", path, flag, &s.title, &s.lang]) {
-            tracing::warn!(error = %e, "could not add a subtitle");
+        // Under the lock a new title takes to load, so these never land on the next title (Android
+        // would show them there). Adding a local file is quick, so holding it costs nothing.
+        let _turn = state.play_lock.lock().unwrap();
+        if state.play_gen.load(Ordering::SeqCst) != generation {
+            break;
+        }
+        // The first allowed to be on that the player takes is. Never over what the person picked
+        // in the menu meanwhile (R-PLAY-10): then all are only listed.
+        let select = s.select && !one_is_on && state.sub_picks.load(Ordering::SeqCst) == picks;
+        let flag = if select { "select" } else { "auto" };
+        match player.command(&["sub-add", path, flag, &s.title, &s.lang]) {
+            Ok(()) => one_is_on |= select,
+            Err(e) => tracing::warn!(error = %e, "could not add a subtitle"),
         }
     }
-    chosen.is_some()
-}
-
-/// The subtitle to switch on: the first one allowed to be that actually downloaded.
-fn first_selectable(subs: &[SubFile], files: &[Option<PathBuf>]) -> Option<usize> {
-    subs.iter()
-        .zip(files)
-        .position(|(s, f)| s.select && f.is_some())
+    one_is_on
 }
 
 /// The subtitle as a file in `stem`'s folder, named for its format (mpv and Media3 tell the
@@ -229,74 +218,165 @@ mod tests {
         assert!(from("").select);
     }
 
-    /// Serves one small SRT to each of `times` requests.
-    fn subtitle_server(times: usize) -> String {
+    /// Serves `/ok.srt`, refuses `/gone.srt` and never answers `/slow.srt`.
+    fn subtitle_server() -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/1.srt", listener.local_addr().unwrap());
+        let base = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
-            for stream in listener.incoming().take(times) {
+            let mut unanswered = Vec::new();
+            for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let _ = stream.read(&mut [0; 4096]);
-                let body = "1\n00:00:01,000 --> 00:00:02,000\nhi\n";
+                let mut request = [0; 4096];
+                let n = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..n]);
+                if request.starts_with("GET /slow.srt") {
+                    unanswered.push(stream);
+                    continue;
+                }
+                let (status, body) = if request.starts_with("GET /ok.srt") {
+                    ("200 OK", "1\n00:00:01,000 --> 00:00:02,000\nhi\n")
+                } else {
+                    ("404 Not Found", "")
+                };
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
             }
         });
-        url
+        base
     }
 
-    #[test]
-    fn a_pick_made_while_subtitles_download_is_left_alone() {
-        let state = AppState::for_tests(tutio_core::Store::open_in_memory().unwrap());
-        let fake = Arc::new(FakePlayer::default());
-        let player: SharedPlayer = fake.clone();
-        let dir = std::env::temp_dir().join(format!("tutio-subs-test-{}", std::process::id()));
+    /// Puts `subs` on (a page of [`subtitle_server`] and whether it may be switched on, each) and
+    /// gives whether one went on, and how each reached the player: `select` or `auto`. `None` for
+    /// the first when it was still downloading after a second.
+    fn put(
+        state: &AppState,
+        player: &SharedPlayer,
+        fake: &FakePlayer,
+        subs: &[(&str, bool)],
+        picks: u64,
+    ) -> (Option<bool>, Vec<String>) {
+        static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let run = RUN.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("tutio-subs-{}-{run}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = SubFile {
-            url: subtitle_server(2),
-            ..sub(true)
-        };
+        let base = subtitle_server();
+        let subs = subs
+            .iter()
+            .map(|(page, select)| SubFile {
+                url: format!("{base}/{page}.srt"),
+                ..sub(*select)
+            })
+            .collect();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let added_with = |picks: u64| {
-            let on = runtime.block_on(put_on(
-                &state,
-                &player,
-                0,
-                &dir,
-                "s",
-                vec![file.clone()],
-                picks,
-            ));
-            let commands = std::mem::take(&mut *fake.0.lock().unwrap());
-            assert_eq!(commands.len(), 1, "added either way: {commands:?}");
-            (on, commands[0][2].clone())
-        };
+        let on = runtime.block_on(async {
+            let all = put_on(state, player, 0, &dir, "s", subs, picks);
+            tokio::time::timeout(std::time::Duration::from_secs(1), all).await
+        });
+        let _ = std::fs::remove_dir_all(dir);
+        let sent = std::mem::take(&mut *fake.0.lock().unwrap());
+        (on.ok(), sent.into_iter().map(|c| c[2].clone()).collect())
+    }
+
+    fn fake() -> (AppState, Arc<FakePlayer>, SharedPlayer) {
+        let fake = Arc::new(FakePlayer::default());
+        let store = tutio_core::Store::open_in_memory().unwrap();
+        (AppState::for_tests(store), fake.clone(), fake)
+    }
+
+    #[test]
+    fn a_pick_made_while_subtitles_download_is_left_alone() {
+        let (state, fake, player) = fake();
         let picks = state.sub_picks.load(Ordering::SeqCst);
-        assert_eq!(added_with(picks), (true, "select".into()));
+        let added = || put(&state, &player, &fake, &[("ok", true)], picks);
+        assert_eq!(added(), (Some(true), vec!["select".into()]));
         // "Off", picked in the menu while it was on its way.
         remember_pick(&state, None).unwrap();
-        assert_eq!(added_with(picks), (false, "auto".into()));
-        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!(added(), (Some(false), vec!["auto".into()]));
+        // Another title meanwhile: nothing of this one goes on.
+        state.play_gen.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(added(), (Some(false), vec![]));
     }
 
     #[test]
     fn the_first_subtitle_that_downloaded_is_switched_on() {
-        let subs = vec![sub(false), sub(true), sub(true)];
-        let got = |a: bool, b: bool, c: bool| {
-            [a, b, c]
-                .map(|ok| ok.then(|| PathBuf::from("x.srt")))
-                .to_vec()
-        };
-        assert_eq!(first_selectable(&subs, &got(true, true, true)), Some(1));
+        let (state, fake, player) = fake();
+        let sent = |subs: &[(&str, bool)]| put(&state, &player, &fake, subs, 0);
+        assert_eq!(
+            sent(&[("ok", false), ("ok", true), ("ok", true)]),
+            (
+                Some(true),
+                vec!["auto".into(), "select".into(), "auto".into()]
+            )
+        );
         // The one meant to go on failed: the next of its kind does.
-        assert_eq!(first_selectable(&subs, &got(true, false, true)), Some(2));
-        assert_eq!(first_selectable(&subs, &got(true, false, false)), None);
+        assert_eq!(
+            sent(&[("ok", false), ("gone", true), ("ok", true)]),
+            (Some(true), vec!["auto".into(), "select".into()])
+        );
+        assert_eq!(
+            sent(&[("ok", false), ("gone", true)]),
+            (Some(false), vec!["auto".into()])
+        );
+    }
+
+    /// The person's own language comes first: it is on screen while the others still download.
+    #[test]
+    fn a_slow_server_only_holds_its_own_subtitle() {
+        let (state, fake, player) = fake();
+        assert_eq!(
+            put(
+                &state,
+                &player,
+                &fake,
+                &[("ok", true), ("ok", false), ("slow", false)],
+                0
+            ),
+            (None, vec!["select".into(), "auto".into()])
+        );
+    }
+
+    /// Refuses the first subtitle it gets, as mpv does a file that is no subtitle.
+    struct Picky(Arc<FakePlayer>);
+
+    impl crate::player::Player for Picky {
+        fn set_property(&self, _: &str, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn command(&self, args: &[&str]) -> anyhow::Result<()> {
+            self.0.command(args)?;
+            let first = self.0.0.lock().unwrap().len() == 1;
+            anyhow::ensure!(!first, "no subtitle in it");
+            Ok(())
+        }
+        fn load(&self, _: &str, _: Option<f64>) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn get<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> crate::player::BoxFuture<'a, anyhow::Result<Option<String>>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    #[test]
+    fn a_file_the_player_refuses_leaves_the_turn_to_the_next() {
+        let (state, fake, _) = fake();
+        let player: SharedPlayer = Arc::new(Picky(fake.clone()));
+        assert_eq!(
+            put(&state, &player, &fake, &[("ok", true), ("ok", true)], 0),
+            (Some(true), vec!["select".into(), "select".into()])
+        );
+        assert_eq!(
+            put(&state, &player, &fake, &[("ok", true)], 0),
+            (Some(false), vec!["select".into()])
+        );
     }
 }
