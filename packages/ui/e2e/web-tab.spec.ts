@@ -177,6 +177,30 @@ test.describe("in the browser's own language", () => {
   });
 });
 
+// Tapped in a browser, a link that opens a site: the test only wants to know which.
+const opened = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { opened: string[] };
+    w.opened = [];
+    window.open = (url) => (w.opened.push(String(url)), null);
+  });
+
+test("an add-on that needs setting up says so and opens the page where that is done", async ({ context, page }) => {
+  const core = await webVersion(context);
+  core.answers.addon_install = () => {
+    throw "addon_needs_setup";
+  };
+  await page.goto("/addons");
+  await opened(page);
+  await page.getByLabel("Add-on address").fill("addon.example/manifest.json");
+  await page.getByRole("button", { name: "Install", exact: true }).first().click();
+  await expect(page.getByRole("alert")).toHaveText(/has to be set up first/);
+  // What was typed stays, and so does the way to the add-on's page.
+  await expect(page.getByLabel("Add-on address")).toHaveValue("addon.example/manifest.json");
+  await page.getByRole("button", { name: "Configure" }).click();
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual(["https://addon.example/configure"]);
+});
+
 // Nuvio is read from a folder on the computer, which a page can't open (J-1).
 test("importing in a browser is from Stremio alone", async ({ context, page }) => {
   const core = await webVersion(context);

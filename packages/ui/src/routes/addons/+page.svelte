@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
+  import { setupPage } from "#lib/addonSetup.ts";
   import { api, listen } from "#lib/api.ts";
   import { CINEMETA } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
@@ -45,13 +46,18 @@
     await load();
   }
 
+  let tried = $state("");
+  // The add-on just refused isn't set up yet: the page where that is done (R-ADD-11).
+  const toSetUp = $derived(error?.includes("addon_needs_setup") ? setupPage(tried) : null);
+  const add = (address: string) => ((tried = address), api.installAddon(address));
+
   async function install(e: SubmitEvent) {
     e.preventDefault();
     if (!url.trim()) return;
     busy = true;
     error = null;
     try {
-      await api.installAddon(url);
+      await add(url);
       url = "";
       await load();
     } catch (err) {
@@ -81,28 +87,12 @@
   let adding = $state<string | null>(null);
   async function addRecommended(r: (typeof RECOMMENDED)[number]) {
     adding = r.url;
-    await attempt(() => api.installAddon(r.url));
+    await attempt(() => add(r.url));
     adding = null;
   }
 
   const toggle = (a: Addon) => attempt(() => api.setAddonEnabled(a.transportUrl, !a.enabled));
 
-  /**
-   * An add-on's own settings page (keys, providers, languages), as Stremio opens it:
-   * `…/manifest.json` → `…/configure`, in the system browser. It hands back a new address,
-   * installed here like any other. Only https.
-   */
-  function configureUrl(a: Addon): string | null {
-    if (!a.manifest.behaviorHints.configurable) return null;
-    try {
-      const u = new URL(a.transportUrl);
-      if (u.protocol !== "https:" || !/\/manifest\.json$/.test(u.pathname)) return null;
-      u.pathname = u.pathname.replace(/\/manifest\.json$/, "/configure");
-      return u.toString();
-    } catch {
-      return null;
-    }
-  }
   function configure(url: string) {
     api.openLink(url).catch((e) => (error = String(e)));
   }
@@ -154,7 +144,15 @@
     </div>
   </form>
   {/if}
-  {#if error}<p class="err" role="alert">{errorTextOr(error, "err.unexpected")}</p>{/if}
+  {#if error}
+    <p class="err" role="alert">{errorTextOr(error, "err.unexpected")}</p>
+    {#if toSetUp}
+      {@const page = toSetUp}
+      <button class="btn small" onclick={() => configure(page)} title={t("addons.configureHint")}>
+        <Icon name="settings" size={16} />{t("addons.configure")}
+      </button>
+    {/if}
+  {/if}
 
   {#if loaded && addons.length === 0}
     <p class="muted empty">
@@ -199,7 +197,7 @@
           </div>
         </div>
         {#if editable}
-        {@const setup = configureUrl(a)}
+        {@const setup = a.manifest.behaviorHints.configurable ? setupPage(a.transportUrl) : null}
         {#if setup}
           <button class="btn small" onclick={() => configure(setup)} title={t("addons.configureHint")}>
             <Icon name="settings" size={16} /><span>{t("addons.configure")}</span>

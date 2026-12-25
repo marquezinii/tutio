@@ -348,7 +348,7 @@ impl AppState {
     }
 
     pub async fn install_addon(&self, url: &str) -> anyhow::Result<Addon> {
-        let addon = self.client.install(url).await?;
+        let addon = self.client.install_typed(url).await?;
         {
             let st = self.store.lock().unwrap();
             st.upsert_addon(&addon)?;

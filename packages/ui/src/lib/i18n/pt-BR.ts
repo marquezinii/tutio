@@ -380,6 +380,7 @@ export default {
   "err.stremio_credentials": "Informe e-mail e senha do Stremio, ou o authKey.",
   "err.stremio_refused": "O Stremio não aceitou. Confira o e-mail e a senha, ou o authKey.",
   "err.invalid_addon_url": "Isso não é o endereço de um addon. Ele começa com https:// e termina em manifest.json.",
+  "err.addon_needs_setup": "Este addon precisa ser configurado antes, na página dele. Termine lá e cole aqui o endereço que ele gerar.",
   "err.request_failed": "Não deu para conectar. Confira sua conexão e, se digitou um endereço, veja se está certo.",
   "err.storage_failed": "O Tutio não conseguiu ler ou salvar os dados neste aparelho. Veja se há espaço livre e tente de novo.",
   "err.unexpected": "Algo deu errado. Tente de novo daqui a pouco.",

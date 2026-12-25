@@ -357,6 +357,36 @@ async fn addon_server() -> MockServer {
     server
 }
 
+/// The bare address of an add-on that needs a key asks for it to be set up, and doesn't take the
+/// place of the copy that was (R-ADD-8 would remove it, on every device of the account).
+#[tokio::test]
+async fn an_addon_not_set_up_yet_is_refused_and_the_one_set_up_stays() {
+    let server = MockServer::start().await;
+    for (at, required) in [("/manifest.json", true), ("/key=1/manifest.json", false)] {
+        Mock::given(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "a", "name": "A", "resources": ["stream"], "types": ["movie"],
+                "behaviorHints": {"configurable": true, "configurationRequired": required}
+            })))
+            .mount(&server)
+            .await;
+    }
+    let (web, _) = web();
+    let install = |at: &str| {
+        let url = format!("{}{at}", server.uri());
+        call(&web, "addon_install", json!({ "url": url }))
+    };
+    install("/key=1/manifest.json").await.unwrap();
+    assert_eq!(
+        install("/manifest.json").await,
+        Err("addon_needs_setup".into())
+    );
+    assert_eq!(install("/configure").await, Err("addon_needs_setup".into()));
+    let addons = web.store.lock().unwrap().addons().unwrap();
+    assert_eq!(addons.len(), 1);
+    assert!(addons[0].transport_url.ends_with("/key=1/manifest.json"));
+}
+
 /// What an add-on gained since it was installed arrives some time after Tutio opens, and the
 /// screens are told only then.
 #[tokio::test]

@@ -380,6 +380,8 @@ export default {
   "err.stremio_credentials": "Saisissez l'e-mail et le mot de passe Stremio, ou l'authKey.",
   "err.stremio_refused": "Stremio a refusé. Vérifiez l'e-mail et le mot de passe, ou l'authKey.",
   "err.invalid_addon_url": "Ce n'est pas l'adresse d'une extension. Elle commence par https:// et se termine par manifest.json.",
+  "err.addon_needs_setup":
+    "Cette extension doit d'abord être configurée, sur sa propre page. Terminez là-bas, puis collez ici l'adresse qu'elle vous donne.",
   "err.request_failed": "Connexion impossible. Vérifiez votre connexion et, si vous avez saisi une adresse, qu'elle est correcte.",
   "err.storage_failed": "Tutio n'a pas pu lire ou enregistrer ses données sur cet appareil. Vérifiez qu'il reste de l'espace libre, puis réessayez.",
   "err.unexpected": "Un problème est survenu. Réessayez dans un instant.",

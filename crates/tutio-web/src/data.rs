@@ -55,7 +55,7 @@ impl Web {
     /// switches it back on: the list shows it on, so the store (and the account) must say so.
     pub(crate) async fn install_addon(&self, url: &str) -> Result<Addon, String> {
         let era = self.era.get();
-        let addon = self.client.install(url).await.map_err(err)?;
+        let addon = self.client.install_typed(url).await.map_err(err)?;
         // Signed out meanwhile: its address, maybe with a personal key, isn't for whoever uses
         // this browser next (R-SYNC-14).
         if era != self.era.get() {

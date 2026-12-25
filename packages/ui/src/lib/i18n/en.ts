@@ -389,6 +389,7 @@ export const en = {
   "err.stremio_credentials": "Enter your Stremio email and password, or the authKey.",
   "err.stremio_refused": "Stremio didn't accept that. Check your email and password, or the authKey.",
   "err.invalid_addon_url": "That isn't an add-on's address. It starts with https:// and ends in manifest.json.",
+  "err.addon_needs_setup": "This add-on has to be set up first, on its own page. Finish there, then paste the address it gives you here.",
   "err.request_failed": "Couldn't connect. Check your connection, and the address if you typed one.",
   "err.storage_failed": "Tutio couldn't read or save its data on this device. Check that there's free space, then try again.",
   "err.unexpected": "Something went wrong. Try again in a moment.",
