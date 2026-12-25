@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  airedEpisodes,
   FINISHED,
   LONG_SEASON,
   endOf,
@@ -220,5 +221,25 @@ describe("endOf", () => {
   });
   it("an unknown length is never a drop", () => {
     expect(endOf(10, 0)).toBe("finished");
+  });
+});
+
+describe("the episodes that are out", () => {
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  const ep = (season: number, episode: number, released?: string) => ({ id: `tt1:${season}:${episode}`, season, episode, released }) as Video;
+  const ids = (videos: Video[]) => [...airedEpisodes(videos, now)];
+
+  it("an undated one after an announced one isn't out either", () => {
+    const season = [ep(1, 1, "2026-12-01"), ep(1, 2, "2026-12-08"), ep(1, 3, "2026-12-31"), ep(1, 4), ep(1, 5), ep(2, 1)];
+    expect(ids(season)).toEqual(["tt1:1:1", "tt1:1:2"]);
+  });
+
+  it("without dates everything counts as out, and extras are judged by their own", () => {
+    expect(ids([ep(1, 1), ep(1, 2)])).toEqual(["tt1:1:1", "tt1:1:2"]);
+    expect(ids([ep(0, 1), ep(1, 1, "2026-12-31"), ep(1, 2)])).toEqual(["tt1:0:1"]);
+  });
+
+  it("one with its own past date is out, whatever comes before it", () => {
+    expect(ids([ep(1, 1, "2026-12-31"), ep(1, 2, "2026-12-01")])).toEqual(["tt1:1:2"]);
   });
 });

@@ -242,6 +242,8 @@
   let fallback = $state(true);
   let resumeAt: number | undefined;
   let attemptStart = 0;
+  // Android was elsewhere while this source opened: how long it took says nothing of the source.
+  let away = false;
   let gotPicture = false;
   // The picture came (this many ms after the attempt started) but the add-on isn't credited
   // yet: the link could still be a "downloading…" clip (see `settleCredit`).
@@ -311,8 +313,10 @@
   /** Starts the deadline over, or holds it (and the wait for peers) while off screen. */
   function runClock() {
     clearTimeout(watchdog);
-    if (offScreen()) peerlessSince = null;
-    else if (deadline) watchdog = setTimeout(() => failed(t("player.timeout")), deadline);
+    if (offScreen()) {
+      peerlessSince = null;
+      away = true;
+    } else if (deadline) watchdog = setTimeout(() => failed(t("player.timeout")), deadline);
   }
 
   // Why the last link failed: shown when it was the only one ("Finding the best source…"
@@ -392,6 +396,7 @@
     time = 0;
     buffered = 0;
     attemptStart = Date.now();
+    away = false;
     status = "opening";
     // Counted in links, not attempts: a failure also bumps `attempt`.
     message = tried.length > 1 ? t("player.tryingNext", { n: tried.length }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
@@ -491,7 +496,8 @@
     gotPicture = true;
     disarm();
     stalled.hold("opening", false);
-    creditDue = Date.now() - attemptStart;
+    // 0: played, in a time nobody knows.
+    creditDue = away ? 0 : Date.now() - attemptStart;
     creditFrom = null;
     settleCredit();
   }

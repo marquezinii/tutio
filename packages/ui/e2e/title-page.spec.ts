@@ -169,6 +169,7 @@ const WEEKLY = [
   { id: "tt7100:1:1", title: "One", season: 1, episode: 1, released: iso(-14) },
   { id: "tt7100:1:2", title: "Two", season: 1, episode: 2, released: iso(7) },
   { id: "tt7100:1:3", title: "Three", season: 1, episode: 3, released: iso(-1) },
+  { id: "tt7100:1:4", title: "Three and a half", season: 1, episode: 4 },
   { id: "tt7100:2:1", title: "Four", season: 2, episode: 1, released: iso(30) },
 ];
 
@@ -183,6 +184,8 @@ test("marking a season as seen leaves out what hasn't come out", async ({ page }
   await page.getByRole("button", { name: "Mark season as seen" }).click();
   await expect(rows.nth(0)).toHaveClass(/\bseen\b/);
   await expect(rows.nth(1)).not.toHaveClass(/\bseen\b/);
+  // One with no date after the one still to come isn't out either.
+  await expect(rows.nth(3)).not.toHaveClass(/\bseen\b/);
   await expect(page.getByRole("button", { name: "Unmark season" })).toBeVisible();
   // A season with nothing out has nothing to mark; a mark already there can still be taken off.
   await page.getByRole("button", { name: "Season 1", exact: true }).click();

@@ -100,7 +100,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 ## How the automatic mode decides
 
 For every title, Tutio queries all your enabled add-ons in parallel and waits a moment for the
-slow ones (12 seconds at most; later answers still join the next try). Each source gets a score:
+slow ones (12 seconds at most once there is something to play; later answers still join the next try). Each source gets a score:
 
 - **Picture**: the resolution you asked for wins; CAM/telesync rips are pushed to the bottom.
 - **Health**: direct sources start fast; torrents earn points for seeders and lose them when dead or huge.

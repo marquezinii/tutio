@@ -48,6 +48,11 @@ impl Ask<'_> {
         format!("{}|{}|{}", self.kind, self.id, order.join(","))
     }
 
+    /// Whether there is nothing at all to try in `found`, whatever failed already.
+    fn has_none(&self, found: &[Found]) -> bool {
+        batch(found, &History::default(), self.prefs, &[], self.browser).is_empty()
+    }
+
     /// Whether a browser's `<video>` plays the source (the apps play them all).
     fn plays(&self, s: &Stream) -> bool {
         self.browser
@@ -84,13 +89,15 @@ impl SourceCache {
     }
 
     /// The title's gathering: the one under way or done lately, else a new one, whose requests
-    /// `spawn` runs in the background. One that found nothing at all is worth no memory: the
-    /// next try asks again. The add-ons that failed in one kept are asked again, beside whatever
+    /// `spawn` runs in the background. One that found nothing, or nothing this device would try,
+    /// is worth no memory: the next try asks again. The add-ons that failed in one kept are asked again, beside whatever
     /// the others had.
     pub fn gathering(&self, ask: &Ask<'_>, spawn: impl FnOnce(BoxFuture<()>)) -> Arc<Gathering> {
         let key = ask.key();
         let mut entries = self.entries.lock().unwrap();
-        entries.retain(|(_, g)| g.age() < FRESH_FOR && !g.came_to_nothing());
+        entries.retain(|(k, g)| {
+            g.age() < FRESH_FOR && !g.came_to_nothing(|found| *k == key && ask.has_none(found))
+        });
         let kept = entries.iter().find(|(k, _)| *k == key);
         if let Some(g) = kept.map(|(_, g)| g.clone()) {
             drop(entries);
@@ -152,11 +159,11 @@ pub fn batch(
     let left = |s: &Stream| {
         !tried(s, exclude) && browser.is_none_or(|caps| autopick::browser_playable(s, caps).is_ok())
     };
-    let mut next = autopick::rank(found, history, prefs);
+    let mut next = autopick::rank_left(found, history, prefs, |s| tried(s, exclude));
     next.retain(|c| left(&c.stream));
-    if next.is_empty() && !exclude.is_empty() {
-        // What was tried may have ruled out the rest (it named the episode, they named another):
-        // now that it failed, they are the last resort.
+    if next.is_empty() && (browser.is_some() || !exclude.is_empty()) {
+        // What was tried, or what this browser can't play, may have ruled out the rest (it named
+        // the episode, they named another): now they are the last resort.
         let mut rest = found.to_vec();
         for f in &mut rest {
             f.streams.retain(|s| left(s));
@@ -280,6 +287,68 @@ mod tests {
             Some(&BrowserCaps::default()),
         );
         assert!(none.is_empty());
+    }
+
+    /// An add-on that is down today doesn't get every try, although the player asks anew after
+    /// each failure: what was tried of it counts against the next.
+    #[test]
+    fn a_broken_add_on_cannot_burn_every_try() {
+        let link = |addon: &str, i: usize, label: &str| -> Stream {
+            serde_json::from_value(
+                serde_json::json!({ "name": label, "url": format!("https://{addon}/{i}") }),
+            )
+            .unwrap()
+        };
+        let of = |addon: &str, position: usize, streams: Vec<Stream>| Found {
+            addon_url: addon.into(),
+            addon_name: addon.into(),
+            position,
+            streams,
+        };
+        let down = (0..30)
+            .map(|i| link("down", i, "[RD+] 1080p WEB-DL"))
+            .collect();
+        let found = [
+            of("down", 0, down),
+            of("fine", 1, vec![link("fine", 0, "Site 720p")]),
+        ];
+        let store = Store::open_in_memory().unwrap();
+        let mut tried: Vec<String> = Vec::new();
+        while !tried.iter().any(|t| t.contains("fine")) {
+            let next = batch(&found, &history(&store), &Prefs::default(), &tried, None);
+            let key = autopick::source_key(&next[0].stream);
+            // The report sinks the link itself: the next one of its add-on takes its place.
+            let failed = Report {
+                addon_url: &next[0].addon_url,
+                torrent: Some(false),
+                source_key: Some(&key),
+                ..Default::default()
+            };
+            report(&store, failed).unwrap();
+            tried.push(key);
+        }
+        assert!(tried.len() <= 5, "{} tries", tried.len());
+    }
+
+    /// In a browser, torrents that name the episode rule nothing out: it can't play them.
+    #[test]
+    fn what_a_browser_cannot_play_rules_nothing_out() {
+        let found = [Found {
+            addon_url: "a".into(),
+            addon_name: "A".into(),
+            position: 0,
+            streams: vec![
+                serde_json::from_value(serde_json::json!({ "infoHash": "abc", "title": "Show S02E05 1080p 👤 90" })).unwrap(),
+                serde_json::from_value(serde_json::json!({ "url": "https://c.example/x.mp4", "title": "Show S01E17 1080p" })).unwrap(),
+            ],
+        }];
+        let prefs = Prefs {
+            episode: Some((2, 5)),
+            ..Prefs::default()
+        };
+        let caps = BrowserCaps::default();
+        let next = batch(&found, &History::default(), &prefs, &[], Some(&caps));
+        assert_eq!(next.len(), 1);
     }
 
     #[test]

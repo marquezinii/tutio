@@ -226,10 +226,11 @@ impl Gathering {
         self.started.elapsed()
     }
 
-    /// Every addon answered (or gave up) and none had a link: worth no memory.
-    pub fn came_to_nothing(&self) -> bool {
+    /// Every addon answered (or gave up) and none had a link, or `useless` says so of what they
+    /// had: worth no memory.
+    pub fn came_to_nothing(&self, useless: impl FnOnce(&[Found]) -> bool) -> bool {
         let state = self.state.lock().unwrap();
-        state.pending == 0 && state.answers.is_empty()
+        state.pending == 0 && (state.answers.is_empty() || useless(&Self::found(&state)))
     }
 
     /// The answers so far, in the person's addon order (the order they came in is luck).

@@ -95,8 +95,9 @@ release is published; each GitHub release also lists every commit.
   title's page, so pressing Watch finds them ready, with your slowest add-on heard too.
 - **A better first choice.** Automatic mode reads many more add-ons' labels (Brazilian ones
   above all), learns which of an add-on's servers work for you instead of blaming the whole add-on, and
-  after a failure chooses again among everything that has arrived. Torrents with almost nobody
-  sharing no longer go ahead of a direct source.
+  after a failure chooses again among everything that has arrived, so an add-on that is down can't
+  use up every try. Subtitles in your language no longer pass for a dub, and torrents with almost
+  nobody sharing no longer go ahead of a direct source.
 - **A film that stops halfway doesn't leave you waiting.** When a source sends nothing for
   30 seconds, Tutio moves on to another one from the same second. It never does while you're
   paused or offline, nor with a source you picked yourself.
@@ -328,6 +329,9 @@ release is published; each GitHub release also lists every commit.
   device can't play.
 - A subtitle you pick, or turn off, while others are still downloading is no longer replaced
   when they arrive.
+- Marking a season as seen leaves out the episodes without a date that come after one still to air.
+- Making a child's profile on the account page keeps the family's language, in Spanish, French and
+  German homes too.
 - After clicking a player button with the mouse, Space pauses or plays instead of pressing
   that button again. On Windows, going back from the "Up next" card keeps the film playing.
 - Live TV opens at the live point: on Android no longer at the oldest moment the server keeps,

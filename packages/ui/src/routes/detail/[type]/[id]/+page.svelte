@@ -10,6 +10,7 @@
   import { net, onBack } from "#lib/net.svelte.ts";
   import {
     FINISHED,
+    airedEpisodes,
     episodeWindow,
     hasSeasons,
     resumeEpisode,
@@ -187,6 +188,8 @@
     await tick();
     episodesEl?.children[from]?.querySelector<HTMLElement>(".ep")?.focus({ preventScroll: true });
   }
+  // The episodes that are out: the others are never marked along with them.
+  const aired = $derived(airedEpisodes(meta?.videos ?? []));
   // After marking an episode, earlier ones still unmarked: offer to mark them too.
   let earlier = $state<Video[]>([]);
 
@@ -384,7 +387,7 @@
     // Catching up on a series: the episodes before this one were probably seen too.
     const main = seriesEpisodes(meta.videos);
     const at = main.findIndex((v) => v.id === itemId);
-    earlier = on && at > 0 ? main.slice(0, at).filter((v) => !next.has(v.id) && !upcoming(v)) : [];
+    earlier = on && at > 0 ? main.slice(0, at).filter((v) => !next.has(v.id) && aired.has(v.id)) : [];
     await saveSeen(seenMarks(meta, [itemId]), on, prev);
   }
 
@@ -422,7 +425,7 @@
 
   // Marking a season means what has come out of it; unmarking clears all of it, any mark made
   // by hand on an announced episode too.
-  const markable = $derived(episodes.filter((v) => !upcoming(v)));
+  const markable = $derived(episodes.filter((v) => aired.has(v.id)));
   const seasonMarked = $derived(markable.every((v) => seen.has(v.id)));
 
   async function toggleSeasonSeen() {
@@ -438,7 +441,7 @@
     seen = next;
     // Marking season 3 by hand: seasons 1 and 2 are likely seen too.
     const first = ordered.findIndex((v) => v.id === episodes[0]?.id);
-    earlier = !all && season && first > 0 ? ordered.slice(0, first).filter((v) => (v.season ?? 0) > 0 && !next.has(v.id) && !upcoming(v)) : [];
+    earlier = !all && season && first > 0 ? ordered.slice(0, first).filter((v) => (v.season ?? 0) > 0 && !next.has(v.id) && aired.has(v.id)) : [];
     await saveSeen(seenMarks(meta, targets.map((v) => v.id)), !all, prev);
   }
 

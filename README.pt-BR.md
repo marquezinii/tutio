@@ -98,7 +98,7 @@ menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória n
 ## Como o modo automático decide
 
 Para cada título, o Tutio consulta todos os seus addons ativos em paralelo e espera um pouco
-pelos lentos (no máximo 12 segundos; respostas atrasadas entram na tentativa seguinte). Cada
+pelos lentos (no máximo 12 segundos quando já há o que tocar; respostas atrasadas entram na tentativa seguinte). Cada
 fonte recebe uma nota:
 
 - **Imagem**: a resolução que você pediu ganha; gravações de cinema (CAM/TS) vão para o fim da fila.

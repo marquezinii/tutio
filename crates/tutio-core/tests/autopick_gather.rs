@@ -520,3 +520,32 @@ async fn an_add_on_that_was_down_is_asked_again_later() {
     assert_eq!(stream_requests(&down_server).await, 3);
     assert_eq!(stream_requests(&good_server).await, 1);
 }
+
+/// The page's gathering has only sources this device won't try, and the add-on with the good one
+/// was down: Watch, seconds later, asks again instead of saying that there is nothing.
+#[tokio::test]
+async fn nothing_playable_is_no_memory_to_keep() {
+    let client = AddonClient::default();
+    let (_a, torrents) = addon(&client, TORRENT, Duration::ZERO).await;
+    let (_b, down) = flaky(&client, 2).await;
+    let addons = [torrents, down];
+    let prefs = Prefs {
+        torrents: tutio_core::autopick::TorrentPolicy::Never,
+        ..Prefs::default()
+    };
+    let ask = Ask {
+        client: &client,
+        addons: &addons,
+        kind: "movie",
+        id: "tt1",
+        prefs: &prefs,
+        browser: None,
+        timing: quick(),
+    };
+    let cache: Arc<SourceCache> = Arc::default();
+    let page = cache.gathering(&ask, |work| {
+        tokio::spawn(work);
+    });
+    assert_eq!(page.wait_for_all().await.len(), 1);
+    assert_eq!(next_batch(&cache, ask, &[]).await, ["https://cdn/ok.mkv"]);
+}

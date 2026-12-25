@@ -251,6 +251,18 @@ test("the page speaks the language asked for, else the browser's, else English",
   assert.equal(pickLang("", []), "pt-BR", "a browser that says nothing gets the site's own");
 });
 
+// The page speaks two languages, the app five: what is written into a profile is the app's.
+test("a profile without a language gets the family's, not the page's", async () => {
+  const { appLanguage } = await import("../site/app/src/strings.mjs");
+  assert.equal(appLanguage(undefined, "en", ["de-DE", "de", "en"]), "de");
+  assert.equal(appLanguage(undefined, "en", ["es-AR"]), "es");
+  assert.equal(appLanguage(undefined, "en", ["fr", "en"]), "fr");
+  assert.equal(appLanguage(undefined, "pt-BR", ["en-US"]), "pt-BR", "the app opened the page in Portuguese");
+  assert.equal(appLanguage(undefined, "en", ["pt-BR"]), "pt-BR");
+  assert.equal(appLanguage(undefined, "en", ["ja", "ko"]), "en");
+  assert.equal(appLanguage("fr", "pt-BR", ["de"]), "fr", "the main profile's choice wins");
+});
+
 test("a missing file of the app is a 404 nobody keeps, never the app's page", async () => {
   const { default: worker } = await import("../site/app/worker.js");
   const asked = [];

@@ -155,6 +155,24 @@ export function seasonOf(videos: Video[], currentId: string): number | null {
   return at ? (at.season ?? 0) : (seasonList(videos)[0] ?? null);
 }
 
+/**
+ * The ids of the episodes that are out, for marking many as seen at once. An add-on often dates
+ * only the next one of a season: those after it, with no date, aren't out either. Without any
+ * date everything counts as out, and an extra is judged by its own alone.
+ */
+export function airedEpisodes(videos: Video[], now = Date.now()): Set<string> {
+  let ahead = false;
+  const aired = new Set<string>();
+  const main = seriesEpisodes(videos);
+  for (const v of main) {
+    if (upcoming(v, now)) ahead = true;
+    else if (!ahead || (v.released && !Number.isNaN(Date.parse(v.released)))) aired.add(v.id);
+  }
+  const own = new Set(main.map((v) => v.id));
+  for (const v of videos) if (!own.has(v.id) && !upcoming(v, now)) aired.add(v.id);
+  return aired;
+}
+
 /** An episode announced but not out yet (no add-on has it to play). */
 export function upcoming(v: Video, now = Date.now()): boolean {
   const at = v.released ? Date.parse(v.released) : Number.NaN;
