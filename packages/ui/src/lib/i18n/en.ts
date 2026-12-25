@@ -565,6 +565,7 @@ export const en = {
   "settings.torrentsAllow": "Use them normally",
   "settings.torrentsAvoid": "Only when there's no direct source",
   "settings.torrentsNever": "Never use torrents",
+  "settings.torrentsHint": "Watching a torrent also shares it: while it plays, Tutio sends parts of it to other people, who can see your IP address.",
   "settings.maxSize": "Biggest file allowed",
   "settings.noLimit": "No limit",
   "settings.upToGb": "Up to {n} GB",

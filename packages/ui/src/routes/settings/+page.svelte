@@ -542,7 +542,7 @@
         {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
         {#if !isKnownLang(prefs.audioLangs)}<option value={prefs.audioLangs}>{prefs.audioLangs}</option>{/if}
       </select>
-      <span class="hint audio-hint">{t("settings.audioLangHint")}</span>
+      <span class="hint under-hint">{t("settings.audioLangHint")}</span>
 
       <span class="grid-label">{t("settings.autoNext")}</span>
       <label class="switch">
@@ -669,11 +669,12 @@
       <!-- A browser reaches no torrent, so there is nothing to choose there. -->
       {#if !inWeb}
       <label for="torrents">{t("settings.torrents")}</label>
-      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)}>
+      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)} aria-describedby="torrents-hint">
         <option value="allow">{t("settings.torrentsAllow")}</option>
         <option value="avoid">{t("settings.torrentsAvoid")}</option>
         <option value="never">{t("settings.torrentsNever")}</option>
       </select>
+      <span class="hint under-hint" id="torrents-hint">{t("settings.torrentsHint")}</span>
       {/if}
       <label for="maxsize">{t("settings.maxSize")}</label>
       <select id="maxsize" class="field select" value={String(prefs.maxSizeGb ?? 0)} onchange={(e) => setPref("maxSizeGb", Number(e.currentTarget.value))}>
@@ -1388,7 +1389,7 @@
     color: var(--slate);
   }
   /* Under its choice: the last column, which on a phone is the only one. */
-  .audio-hint {
+  .under-hint {
     grid-column-end: -1;
     max-width: 52ch;
     margin-top: -8px;

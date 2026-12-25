@@ -536,6 +536,12 @@ test("a name in the cast opens the person's page, and their titles open", async 
   await expect(page).toHaveURL(/\/detail\/series\/tt200\d$/);
 });
 
+test("settings say that watching a torrent also shares it", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByLabel("Torrents")).toHaveAccessibleDescription(/also shares it.*your IP address/);
+});
+
 test("settings change the subtitle size", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();

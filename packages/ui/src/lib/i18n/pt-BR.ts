@@ -556,6 +556,7 @@ export default {
   "settings.torrentsAllow": "Usar normalmente",
   "settings.torrentsAvoid": "Só quando não houver fonte direta",
   "settings.torrentsNever": "Nunca usar torrents",
+  "settings.torrentsHint": "Assistir por torrent também compartilha: enquanto ele toca, o Tutio envia partes dele a outras pessoas, que podem ver o seu endereço IP.",
   "settings.maxSize": "Maior arquivo permitido",
   "settings.noLimit": "Sem limite",
   "settings.upToGb": "Até {n} GB",

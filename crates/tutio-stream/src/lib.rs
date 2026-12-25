@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,6 +19,7 @@ use axum::Router;
 use axum::routing::get;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::Id20;
+use librqbit::limits::LimitsConfig;
 use librqbit::storage::StorageFactoryExt;
 use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 use serde::Serialize;
@@ -27,6 +29,8 @@ mod select;
 mod server;
 mod source;
 mod storage;
+#[cfg(test)]
+mod swarm_tests;
 
 use select::pick_file;
 use server::serve_file;
@@ -53,6 +57,11 @@ fn fits_on_disk(len: u64, available: u64) -> bool {
     len.checked_add(DISK_RESERVE)
         .is_some_and(|need| need <= available)
 }
+
+/// The most a session sends to other people in a second, all torrents together. Whoever
+/// watches a torrent shares it too, and librqbit alone would fill the line: 2 Mbit/s leaves a
+/// small home upload room for calls, games and the download's own traffic.
+const UPLOAD_LIMIT: NonZeroU32 = NonZeroU32::new(256 << 10).unwrap();
 
 /// How the torrent being played is doing, for the player's line about it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -321,7 +330,11 @@ impl StreamEngine {
             .context("creating torrent cache directory")?;
 
         let session = start_session(&cache_dir, &cache_dir.with_file_name("dht.json")).await?;
+        Self::serve(session, cache_dir).await
+    }
 
+    /// An engine over a session already started, with its HTTP server.
+    async fn serve(session: Arc<Session>, cache_dir: PathBuf) -> Result<Self> {
         let token: Arc<str> = format!("{:032x}", rand::random::<u128>()).into();
         let state = ServerState {
             session,
@@ -696,6 +709,10 @@ fn session_options(dht_file: &Path, dht: DhtMode) -> SessionOptions {
             }),
         },
         default_storage_factory: Some(SafeStorageFactory.boxed()),
+        ratelimits: LimitsConfig {
+            upload_bps: Some(UPLOAD_LIMIT),
+            download_bps: None,
+        },
         ..Default::default()
     }
 }
@@ -894,18 +911,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let engine = StreamEngine {
-            state: ServerState {
-                session: session.clone(),
-                token: "t".into(),
-                live: Default::default(),
-            },
-            addr: ([127, 0, 0, 1], 0).into(),
-            cache_dir: cache,
-            server: tokio::spawn(async {}),
-            holders: Default::default(),
-            next_folder: AtomicU64::new(0),
-        };
+        let engine = StreamEngine::serve(session.clone(), cache).await.unwrap();
         assert_eq!(engine.stats("not a hash"), None);
         assert_eq!(engine.stats(&"ab".repeat(20)), None, "not added");
 
