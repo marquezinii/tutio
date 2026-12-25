@@ -148,7 +148,10 @@
     busy = true;
     const got = toAnswer(q, await api.search(q).catch(() => null));
     if (mine !== seq || who !== viewer()) return;
-    answer = memo.answer = got;
+    answer = got;
+    // Only results are worth coming back to: anything else is asked again, it may have changed (a
+    // kids profile's titles may only have been hidden, R-PROF-10).
+    memo.answer = got.state === "found" ? got : null;
     busy = false;
     if (deliberate && got.state === "found") remember(q);
   }

@@ -37,7 +37,9 @@
     return null;
   }
 
-  const { back, keep } = openView();
+  const { back: left, keep } = openView();
+  // Left empty, it is asked again: a kids profile's titles may only have been hidden (R-PROF-10).
+  const back = left?.items.length ? left : null;
   let catalogs = $state.raw<DiscoverCatalog[] | null>(back?.catalogs ?? null);
   let choice = $state<Choice>(back?.choice ?? { type: "movie", catalog: "", genre: "" });
   let items = $state.raw<MetaPreview[]>(back?.items ?? []);

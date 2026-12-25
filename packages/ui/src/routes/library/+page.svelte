@@ -26,7 +26,9 @@
   const SORTS: Sort[] = ["recent", "oldest", "name"];
 
   const { back, keep } = openView();
-  let items = $state.raw<LibraryItem[] | null>(back?.items ?? null);
+  // Left empty, it waits for the answer: a kids profile's titles may only have been hidden
+  // (R-PROF-10).
+  let items = $state.raw<LibraryItem[] | null>(back?.items?.length ? back.items : null);
   // The library (or list) couldn't be read, which isn't the same as empty.
   let failed = $state(false);
   let attempt = $state(0);

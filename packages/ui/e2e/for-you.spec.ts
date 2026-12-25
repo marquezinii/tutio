@@ -208,6 +208,31 @@ test("a kids profile is told when ratings, not titles, are missing", async ({ pa
   await expect(page.getByText("No titles here")).toHaveCount(0);
 });
 
+// An empty page kept from then would come back blaming the spelling, or the genre.
+test("pages a kids profile left empty are asked again when gone back to", async ({ page }) => {
+  await open(page, { who: "Bia", at: "/?seed&kidsblocked" });
+  const animation = page.locator("main").getByText("Animation Film 1", { exact: true }).first();
+  await discover(page).click();
+  await page.getByRole("link", { name: "Explore" }).click();
+  await expect(page).toHaveURL(/\/discover/);
+  await expect(nothingToShow(page)).toBeVisible();
+  await page.getByRole("link", { name: "Search" }).first().click();
+  await page.locator("main input").fill("film");
+  await expect(page).toHaveURL(/\/search/);
+  await expect(nothingToShow(page)).toBeVisible();
+  await page.getByRole("link", { name: "Library" }).first().click();
+  await expect(page.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+
+  await tmdbAnswers(page, true);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/search/);
+  await expect(page.locator("main input")).toHaveValue("film");
+  await expect(animation).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/discover/);
+  await expect(animation).toBeVisible();
+});
+
 /** Another device put the kids mark on Bia (id 5), or took it off, and it just synced. */
 const markKids = (page: Page, kids: boolean) =>
   page.evaluate((on) => dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 5, kids: on }] })), kids);
