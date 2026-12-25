@@ -85,11 +85,11 @@ fn the_tmdb_id_is_found_without_the_network_when_possible() {
 fn answers_are_keyed_by_tmdb_id_and_language() {
     assert_eq!(
         answer_key("pt-BR", "movie", 603).as_deref(),
-        Some("tmdb|pt-BR|movie|603")
+        Some("tmdb2|pt-BR|movie|603")
     );
     assert_eq!(
         answer_key("de", "series", 1399).as_deref(),
-        Some("tmdb|de|tv|1399")
+        Some("tmdb2|de|tv|1399")
     );
     assert_eq!(answer_key("de", "tv", 1399), None, "live channels");
     assert_eq!(answer_key("de", "channel", 1), None);
@@ -97,7 +97,7 @@ fn answers_are_keyed_by_tmdb_id_and_language() {
 
     let s = Store::open_in_memory().unwrap();
     assert_eq!(cached_answer(&s, "pt-BR", "movie", 603), None);
-    s.cache_put("tmdb|pt-BR|movie|603", "not json").unwrap();
+    s.cache_put("tmdb2|pt-BR|movie|603", "not json").unwrap();
     assert_eq!(
         cached_answer(&s, "pt-BR", "movie", 603),
         None,
@@ -105,12 +105,104 @@ fn answers_are_keyed_by_tmdb_id_and_language() {
     );
     let answer = Localized::default();
     s.cache_put(
-        "tmdb|pt-BR|movie|603",
+        "tmdb2|pt-BR|movie|603",
         &serde_json::to_string(&answer).unwrap(),
     )
     .unwrap();
-    assert_eq!(cached_answer(&s, "pt-BR", "movie", 603), Some(answer));
+    assert_eq!(
+        cached_answer(&s, "pt-BR", "movie", 603),
+        Some((answer, true))
+    );
     assert_eq!(cached_answer(&s, "es", "movie", 603), None, "per language");
+}
+
+/// As if everything kept had been asked `secs` ago.
+fn age(store: &Mutex<Store>, secs: i64) {
+    let store = store.lock().unwrap();
+    let sql = "UPDATE cache SET fetched_at = fetched_at - ?1";
+    store.conn.execute(sql, [secs]).unwrap();
+}
+
+const DAY: i64 = 24 * 3600;
+
+/// A new release gets its title, synopsis and poster in a language days after it shows up in the
+/// catalogs: what is still missing is asked for again, soon while there is nothing at all. A
+/// missing name or logo alone is common and says nothing.
+#[test]
+fn a_title_still_without_its_translation_is_asked_again_soon() {
+    let some = || Some("x".to_owned());
+    let full = Localized {
+        name: None,
+        description: some(),
+        poster: some(),
+        logo: None,
+    };
+    let no_poster = Localized {
+        name: some(),
+        poster: None,
+        ..full.clone()
+    };
+    let no_synopsis = Localized {
+        description: None,
+        ..full.clone()
+    };
+    let only_a_logo = Localized {
+        logo: some(),
+        ..Localized::default()
+    };
+    for (answer, days) in [
+        (Localized::default(), 2),
+        (only_a_logo, 2),
+        (no_poster, 7),
+        (no_synopsis, 7),
+        (full, 30),
+    ] {
+        let store = Mutex::new(Store::open_in_memory().unwrap());
+        let json = serde_json::to_string(&answer).unwrap();
+        put(&store, "tmdb2|pt-BR|movie|603", &json);
+        let kept = || cached_answer(&store.lock().unwrap(), "pt-BR", "movie", 603);
+        age(&store, days * DAY - 60);
+        assert_eq!(kept(), Some((answer.clone(), true)), "{answer:?}");
+        age(&store, 120);
+        let old = (days < 30).then(|| (answer.clone(), false));
+        assert_eq!(kept(), old, "{answer:?}");
+    }
+}
+
+/// A title asked for again keeps what it had while TMDB can't answer: failing, resting or
+/// offline never turns it back to the add-on's language.
+#[tokio::test]
+async fn an_old_answer_serves_while_tmdb_cannot_refresh_it() {
+    let server = MockServer::start().await;
+    let answer = serde_json::json!({ "translations": { "translations": [
+        { "iso_639_1": "pt", "iso_3166_1": "BR", "data": { "title": "Matrix" } },
+    ]}});
+    Mock::given(path("/movie/603"))
+        .respond_with(found(answer))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let service = tmdb_at(&server).await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let matrix = [item("movie", "tt0133093", Some("603"))];
+    let first = service.localize(&store, &matrix, "pt-BR").await;
+    assert_eq!(first[0].as_ref().unwrap().name.as_deref(), Some("Matrix"));
+    age(&store, 8 * DAY);
+    for _ in 0..GIVE_UP_AFTER {
+        assert_eq!(service.localize(&store, &matrix, "pt-BR").await, first);
+    }
+    let asked = server.received_requests().await.unwrap().len();
+    assert_eq!(asked, 1 + GIVE_UP_AFTER as usize, "each time tried anew");
+    assert!(!service.allows());
+    assert_eq!(service.localize(&store, &matrix, "pt-BR").await, first);
+    assert_eq!(server.received_requests().await.unwrap().len(), asked);
+    // Past the month nothing of TMDB's is shown any more.
+    age(&store, 30 * DAY);
+    assert_eq!(service.localize(&store, &matrix, "pt-BR").await, [None]);
 }
 
 /// Only the service failing counts towards giving up (network, refused token, server
@@ -538,13 +630,6 @@ mod cast {
             .await;
     }
 
-    /// As if everything kept had been asked `secs` ago.
-    fn age(store: &Mutex<Store>, secs: i64) {
-        let store = store.lock().unwrap();
-        let sql = "UPDATE cache SET fetched_at = fetched_at - ?1";
-        store.conn.execute(sql, [secs]).unwrap();
-    }
-
     fn names(list: &[CastMember]) -> Vec<&str> {
         list.iter().map(|m| m.name.as_str()).collect()
     }
@@ -556,8 +641,6 @@ mod cast {
             released: Some(released.into()),
         }
     }
-
-    const DAY: i64 = 24 * 3600;
 
     fn series_cast() -> serde_json::Value {
         json!({ "cast": [

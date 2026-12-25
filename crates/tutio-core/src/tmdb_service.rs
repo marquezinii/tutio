@@ -8,7 +8,7 @@
 //! The interface asks in batches for the cards it shows and lays the answers over the add-on's
 //! data when drawing: what is stored and synced (library, progress, seen marks) keeps the
 //! add-on's own names, so another device in another language never gets these. Answers are
-//! cached by TMDB's own id (`tmdb|pt-BR|movie|771`), never by the add-on's: an add-on that
+//! cached by TMDB's own id (`tmdb2|pt-BR|movie|771`), never by the add-on's: an add-on that
 //! sends a wrong TMDB id for an IMDb id only mislabels its own card.
 
 mod gate;
@@ -43,6 +43,10 @@ const REST: Duration = Duration::from_secs(5 * 60);
 pub const UNKNOWN_MAX_AGE: i64 = 2 * 24 * 3600;
 /// Localized answers and ratings are kept a month (the cache's own limit): they rarely change.
 const MAX_AGE: i64 = 30 * 24 * 3600;
+/// A localized answer without a poster or a synopsis is believed for a week, and one without a
+/// title either for two days: a new release gets its translation while it is in every "New" row.
+const PARTIAL_MAX_AGE: i64 = 7 * 24 * 3600;
+const UNTRANSLATED_MAX_AGE: i64 = 2 * 24 * 3600;
 /// Trailers are kept a week: new ones (a dubbed one, the final trailer) arrive around a premiere.
 const TRAILERS_MAX_AGE: i64 = 7 * 24 * 3600;
 /// "TMDB has no rating for it" is believed for two days: new releases get theirs later.
@@ -198,13 +202,23 @@ pub fn id_from_cache(value: &str, age: i64) -> Option<Option<u64>> {
     }
 }
 
+/// `tmdb2`: the answers kept under `tmdb` have no name for a title made in the app's language.
 fn answer_key(locale: &str, kind: &str, id: u64) -> Option<String> {
-    Some(format!("tmdb|{locale}|{}|{id}", tmdb::media(kind)?))
+    Some(format!("tmdb2|{locale}|{}|{id}", tmdb::media(kind)?))
 }
 
-fn cached_answer(store: &Store, locale: &str, kind: &str, id: u64) -> Option<Localized> {
+/// The answer kept, and whether it is still believed. One that isn't serves while TMDB can't
+/// be asked again, never past the month.
+fn cached_answer(store: &Store, locale: &str, kind: &str, id: u64) -> Option<(Localized, bool)> {
     let (json, age) = store.cache_get(&answer_key(locale, kind, id)?).ok()??;
-    (age <= MAX_AGE).then(|| serde_json::from_str(&json).ok())?
+    let answer: Localized = serde_json::from_str(&json).ok()?;
+    // A missing name or logo says nothing by itself: many titles are never translated.
+    let believed = match (&answer.name, &answer.description, &answer.poster) {
+        (_, Some(_), Some(_)) => MAX_AGE,
+        (None, None, None) => UNTRANSLATED_MAX_AGE,
+        _ => PARTIAL_MAX_AGE,
+    };
+    (age <= MAX_AGE).then_some((answer, age <= believed))
 }
 
 fn trailers_key(locale: &str, kind: &str, id: u64) -> Option<String> {
@@ -315,8 +329,12 @@ impl TmdbService {
                     // Not a movie or series, or TMDB doesn't know it: nothing changes.
                     Some(None) => answers[i] = Some(Localized::default()),
                     Some(Some(id)) => match cached_answer(&store, locale, &item.kind, id) {
-                        Some(answer) => answers[i] = Some(answer),
-                        None => missing.push(i),
+                        Some((answer, true)) => answers[i] = Some(answer),
+                        // An old one stands in unless a newer one comes.
+                        old => {
+                            answers[i] = old.map(|(answer, _)| answer);
+                            missing.push(i);
+                        }
                     },
                     None => missing.push(i),
                 }
@@ -337,7 +355,9 @@ impl TmdbService {
             .collect()
             .await;
         for (i, answer) in fetched {
-            answers[i] = answer;
+            if answer.is_some() {
+                answers[i] = answer;
+            }
         }
         answers
     }
@@ -358,7 +378,8 @@ impl TmdbService {
             return Some(Localized::default());
         };
         // Another batch may have fetched it meanwhile.
-        if let Some(answer) = cached_answer(&store.lock().unwrap(), locale, &item.kind, id) {
+        let kept = cached_answer(&store.lock().unwrap(), locale, &item.kind, id);
+        if let Some((answer, true)) = kept {
             return Some(answer);
         }
         let answer = self.tally(tmdb.localize(&item.kind, id, lang).await)?;
