@@ -175,6 +175,7 @@ impl Store {
         // As the account holds them: a row under another spelling is retired once its add-on
         // is installed here, which only its own address can tell.
         let changes = self.apply_addons(&rows.addons)?;
+        pulled += changes.changed;
         self.track_pending_addons(user_id, &rows.addons, &changes.install)?;
         pulled += self.apply_library(&rows.library)?;
         pulled += self.apply_progress(&rows.progress)?;
@@ -799,6 +800,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(installed(&st), [NORMAL]);
+    }
+
+    /// The screens load again only after a pull that counted something: an add-on removed,
+    /// switched off or moved on another device is one, and its rows read again are not.
+    #[test]
+    fn an_addon_removed_or_switched_elsewhere_counts_as_a_change() {
+        let st = Store::open_in_memory().unwrap();
+        let pull = |row: &AddonRow| {
+            let rows = pull_of(vec![row.clone()]);
+            st.apply_pull("u", &rows, &Default::default(), false)
+                .unwrap()
+        };
+        pull(&addon_row(NORMAL, 5, false));
+        install_pending(&st);
+
+        let off = AddonRow {
+            enabled: false,
+            ..addon_row(NORMAL, 6, false)
+        };
+        assert_eq!((pull(&off), pull(&off)), (1, 0), "switched off");
+        let gone = addon_row(NORMAL, 7, true);
+        assert_eq!((pull(&gone), pull(&gone)), (1, 0), "removed");
+        assert!(installed(&st).is_empty());
+        let never_here = addon_row("https://y.example/manifest.json", 7, true);
+        assert_eq!(pull(&never_here), 0, "nothing of it on screen");
     }
 
     /// A removal on another device takes the add-on out of the waiting list under whatever

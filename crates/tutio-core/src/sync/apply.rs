@@ -511,12 +511,14 @@ impl Store {
                              ON CONFLICT DO UPDATE SET deleted_at = excluded.deleted_at, dirty = 0",
                         )?
                         .execute(params![r.transport_url, r.updated_at])?;
-                    self.conn
+                    changes.changed += self
+                        .conn
                         .prepare_cached("DELETE FROM addons WHERE transport_url = ?1")?
                         .execute([&r.transport_url])?;
                 }
                 Some(_) => {
-                    self.conn
+                    changes.changed += self
+                        .conn
                         .prepare_cached(
                             "UPDATE addons
                              SET position = ?2, enabled = ?3, updated_at = ?4, dirty = 0
