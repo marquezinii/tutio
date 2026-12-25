@@ -205,7 +205,8 @@ pub async fn first_meta(
     Err(last_err.unwrap_or_else(|| Error::Invalid(format!("no_details: {id}"))))
 }
 
-/// How long one catalog gets to answer a search before its row shows as failed.
+/// How long one catalog gets to answer a search before its row shows as failed (less right after
+/// it hung: [`AddonClient::catalog_within`]).
 const SEARCH_LIMIT: Duration = Duration::from_secs(4);
 
 /// Search every catalog that supports the `search` extra, in parallel.
