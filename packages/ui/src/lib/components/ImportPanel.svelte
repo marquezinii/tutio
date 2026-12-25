@@ -7,13 +7,16 @@
   import type { ImportPreview, ImportReport } from "#lib/types.ts";
 
   /**
-   * Bringing data over from Nuvio, Stremio or IMDb CSV (J-4): the Import page, and step 1 of the
-   * first-launch guide. `oncontinue`: what the button after a finished import does (the page
-   * leaves it out: the button goes home).
+   * Bringing data over from Nuvio or Stremio (J-4), and lists of titles (R-IMP-4): the Import
+   * page, and step 1 of the first-launch guide. `oncontinue`: what the button after a finished
+   * import does (the page leaves it out: the button goes home). `list`: opens on the lists.
    */
-  let { oncontinue }: { oncontinue?: () => void } = $props();
+  let { oncontinue, list = false }: { oncontinue?: () => void; list?: boolean } = $props();
 
-  let source = $state<"nuvio" | "stremio" | "csv">("nuvio");
+  // A list brings nothing that plays, which is what the guide's step is for.
+  const lists = $derived(!oncontinue && !isKids());
+  // svelte-ignore state_referenced_locally
+  let source = $state<"nuvio" | "stremio" | "csv">(list && lists ? "csv" : "nuvio");
   let nuvio = $state<ImportPreview[] | null | undefined>(undefined);
   let separate = $state(true);
   let email = $state("");
@@ -81,7 +84,7 @@
       <span class="src-name">Stremio</span>
       <span class="src-note">{t("import.stremioNote")}</span>
     </button>
-    {#if !isKids()}
+    {#if lists}
       <button disabled={busy} aria-pressed={source === "csv"} class={{ active: source === "csv" }} onclick={() => (source = "csv")}>
         <span class="src-name">IMDb CSV</span>
         <span class="src-note">{t("csv.title")}</span>
@@ -89,8 +92,8 @@
     {/if}
   </div>
 
-  {#if source === "csv" && !isKids()}
-    <section class="panel"><WatchlistImport {oncontinue} /></section>
+  {#if source === "csv" && lists}
+    <section class="panel"><WatchlistImport /></section>
   {:else}
   <section class="panel">
     {#if source === "nuvio"}

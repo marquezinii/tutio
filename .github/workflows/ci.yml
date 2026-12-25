@@ -111,6 +111,7 @@ jobs:
               # Numbers the interface, the core and the server each keep (model.test.mjs).
               - packages/ui/src/lib/episodes.ts
               - packages/ui/src/lib/playback.svelte.ts
+              - packages/ui/src/lib/watchlist.ts
               - supabase/migrations/**
             # What the updater's signer is and reads: the job with the real key runs for no more.
             signer:

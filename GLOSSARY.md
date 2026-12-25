@@ -297,7 +297,8 @@ _Avoid_: backup, cloud save
 
 **Import** (importar):
 Bringing a person's **Profiles**, **Add-ons**, **Library**, **Progress** and **Seen marks** over
-from Stremio or Nuvio, added to what is there.
+from Stremio or Nuvio, added to what is there. A list of titles (IMDb's CSV, or one shared from
+another Tutio) brings **Library** titles only.
 _Avoid_: migration, sync
 
 **Backup** (backup):

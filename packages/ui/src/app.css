@@ -234,6 +234,13 @@ img {
     border-color var(--t-fast),
     background var(--t-fast);
 }
+textarea.field {
+  display: block;
+  height: auto;
+  padding: 12px 18px;
+  border-radius: var(--radius-m);
+  font: inherit;
+}
 .field:focus {
   border-color: rgba(245, 245, 245, 0.35);
   background: var(--ink-3);

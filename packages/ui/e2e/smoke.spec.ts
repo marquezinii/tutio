@@ -1063,6 +1063,8 @@ test("the first launch guides through add-ons, profiles and the account, then la
 
   // Importing happens in place, and its button moves on to the next step.
   await guide.getByRole("button", { name: /Import from Stremio or Nuvio/ }).click();
+  // A list of titles plays nothing, which is what this step is for.
+  await expect(guide.getByRole("button", { name: /IMDb CSV/ })).toHaveCount(0);
   await guide.getByRole("button", { name: "Import", exact: true }).click();
   await guide.getByRole("status").getByRole("button", { name: "Next" }).click();
 
@@ -1314,6 +1316,11 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toHaveCount(0);
   // Nor to Trakt or SIMKL.
   await expect(page.getByRole("heading", { name: "Connected services" })).toHaveCount(0);
+  // Nor a list of titles in or out of the library.
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "Watch history" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Import list" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Share list" })).toHaveCount(0);
 });
 
 // A profile's own lists: made from a title's page, then found in the library.
@@ -1502,21 +1509,59 @@ test("a failed settings read also restores the native controls", async ({ page }
   await expect(page.locator("#quality")).toHaveValue("fhd");
 });
 
-test("portable lists preview duplicates, import and share without profile data", async ({ page }) => {
+test("a list of titles goes in through the library, is reviewed first and can be shared", async ({ page }) => {
   await fixedCinemeta(page);
   await page.addInitScript(() => sessionStorage.setItem("tutio.profileChosen", "a"));
-  await page.goto("/import?seed");
-  await page.getByRole("button", { name: /IMDb CSV/ }).click();
-  const csv = "Const,Title,Title Type\r\ntt1234567,Noite,Movie";
-  await page.getByLabel("Paste a CSV list here").fill(csv + "\r\ntt1234567,Another,Movie\r\nbad,Broken,Movie");
-  await page.getByRole("button", { name: "Review titles" }).click();
-  await expect(page.getByText(/New \(1\).*Duplicates \(1\).*Invalid or unsupported \(1\)/)).toBeVisible();
-  await page.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(page.getByText(/Titles added to the library/)).toBeVisible();
+  await page.goto("/library?seed");
+  await page.getByRole("link", { name: "Import list" }).click();
+  await expect(page.getByRole("button", { name: /IMDb CSV/ })).toHaveAttribute("aria-pressed", "true");
+  const box = page.getByLabel("Or paste a list here");
+  const review = page.getByRole("button", { name: "Review titles" });
+  await box.fill("Name,Year\nNoite,1999");
+  await review.click();
+  await expect(page.getByRole("alert")).toHaveText(/columns Const, Title and Title Type/);
+  await page.getByLabel("Choose file").setInputFiles({ name: "big.csv", mimeType: "text/csv", buffer: Buffer.alloc(2_000_001, "x") });
+  await expect(page.getByRole("alert")).toHaveText(/limit is 2 MB/);
+  const rows = "Const,Title,Title Type\ntt1234567,Noite,Movie";
+  await box.fill(rows + "\ntt1234567,Another,Movie\nbad,Broken,Movie");
+  await review.press("Enter");
+  // Each step takes the keyboard along, and says only what there is to say.
+  const told = page.locator("p:focus");
+  await expect(told).toHaveText("1 new title · 1 repeated · 1 left out (not a movie or series with an IMDb ID)");
+  await page.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(page.getByLabel("Choose file")).toBeFocused();
+  await box.fill(rows);
+  await review.click();
+  await expect(told).toHaveText("1 new title");
+  await page.getByRole("button", { name: "Import", exact: true }).press("Enter");
+  await expect(told).toHaveText("1 title added to the library.");
   await page.locator("main").getByRole("link", { name: "Library", exact: true }).click();
   await expect(page.getByRole("link", { name: /Noite/ })).toBeVisible();
   await page.getByRole("button", { name: "Share list" }).click();
   await expect(page.getByRole("textbox", { name: "Share list" })).toHaveValue('Const,Title,Title Type\ntt1234567,"Noite",Movie');
+  await expect(page.getByText("it goes in under Library › Import list")).toBeVisible();
+});
+
+test("a long library is drawn as it is scrolled, and is as it was going back", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.addInitScript(() => sessionStorage.setItem("tutio.profileChosen", "a"));
+  await page.goto("/import?seed&from=list");
+  const titles = Array.from({ length: 300 }, (_, i) => `tt${1234567 + i},Noite ${i + 1},Movie`);
+  await page.getByLabel("Or paste a list here").fill(["Const,Title,Title Type", ...titles].join("\n"));
+  await page.getByRole("button", { name: "Review titles" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.locator("main").getByRole("link", { name: "Library", exact: true }).click();
+  const cards = page.locator(".poster-grid a.card");
+  await expect(cards.first()).toBeVisible();
+  expect(await cards.count()).toBeLessThan(200);
+  await expect(async () => {
+    await page.mouse.wheel(0, 20_000);
+    expect(await cards.count()).toBe(300);
+  }).toPass();
+  await cards.last().click();
+  await expect(page.locator("h1")).not.toHaveText("Library");
+  await page.goBack();
+  await expect(cards.last()).toBeInViewport();
 });
 
 async function openHistory(page: Page) {
@@ -1699,7 +1744,7 @@ test.describe("in Portuguese", () => {
     await page.addInitScript(() => sessionStorage.setItem("tutio.profileChosen", "a"));
     await page.goto("/import?seed&fail=search");
     await page.getByRole("button", { name: /IMDb CSV/ }).click();
-    await page.getByLabel("Cole uma lista CSV aqui").fill("Const,Title,Title Type\ntt0099785,Home Alone,Movie");
+    await page.getByLabel("Ou cole uma lista aqui").fill("Const,Title,Title Type\ntt0099785,Home Alone,Movie");
     await page.getByRole("button", { name: "Conferir títulos" }).click();
     await page.getByRole("button", { name: "Importar", exact: true }).click();
     await page.getByRole("link", { name: "Buscar" }).first().click();

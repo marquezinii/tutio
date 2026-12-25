@@ -5,6 +5,9 @@ use rusqlite::params;
 use super::{LibraryItem, Store, now};
 use crate::error::Result;
 
+/// The titles one import of a list takes; the interface leaves the rest for a next one.
+pub const MAX_IMPORTED: usize = 10_000;
+
 impl Store {
     pub fn library(&self, profile: i64) -> Result<Vec<LibraryItem>> {
         let mut stmt = self.conn.prepare(
@@ -23,7 +26,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Merge a portable watchlist. Only IMDb IDs, kinds and names cross this boundary.
+    /// Merge a portable list of titles. Only IMDb IDs, kinds and names cross this boundary.
     /// Never accept an image URL or timestamp from the file, or overwrite a saved title.
     pub fn import_watchlist(
         &self,
@@ -34,7 +37,7 @@ impl Store {
         use crate::error::Error;
         self.check_viewer(profile, uid)?;
         self.check_manage_device(profile)?;
-        if items.len() > 2500 {
+        if items.len() > MAX_IMPORTED {
             return Err(Error::Invalid("backup_invalid".into()));
         }
         self.atomically(|| {
@@ -148,6 +151,7 @@ mod tests {
             ..item.clone()
         };
         assert!(import(&[item.clone(), bad]).is_err());
+        assert!(import(&vec![item.clone(); MAX_IMPORTED + 1]).is_err());
         assert!(s.library(p.id).unwrap().is_empty());
         assert_eq!(import(&[item.clone(), item.clone()]).unwrap(), 1);
         assert_eq!(

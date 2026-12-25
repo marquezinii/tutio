@@ -16,7 +16,7 @@
   import Icon from "#lib/components/Icon.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import { MAX_NAMES, shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
-  import { localized, request } from "#lib/localize.svelte.ts";
+  import { localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
@@ -39,7 +39,9 @@
   let lists = $state.raw<CustomList[]>(back?.lists ?? []);
   let source = $state<string | null>(back?.source ?? null);
   let history = $state(back?.history ?? false);
-  let limit = $state(back?.limit ?? 60);
+  // Cards on screen: a library can hold thousands, drawn as the page is scrolled.
+  const ROUND = 120;
+  let limit = $state(back?.limit ?? ROUND);
   let sharing = $state(false);
   const owner = $derived(activeProfile());
   beforeNavigate(() => keep({ items, lists, source, history, limit, filter, query, watched }));
@@ -101,7 +103,7 @@
   function pick(uid: string | null, activity = false) {
     history = activity;
     watched = "recent";
-    limit = 60;
+    limit = ROUND;
     sharing = false;
     source = uid;
     filter = "all";
@@ -230,10 +232,13 @@
            five destinations. -->
       <a class="btn small" href="/library/calendar"><Icon name="calendar" size={16} />{t("calendar.title")}</a>
     {/if}
-    {#if !history && !!shown.length && !isKids()}
-      <button class="btn small" aria-expanded={sharing} onclick={() => (sharing = !sharing)}>
-        <Icon name="copy" size={16} />{t("csv.share")}
-      </button>
+    {#if !history && !isKids()}
+      {#if !current}<a class="btn small" href="/import?from=list"><Icon name="plus" size={16} />{t("csv.import")}</a>{/if}
+      {#if shown.length}
+        <button class="btn small" aria-expanded={sharing} onclick={() => (sharing = !sharing)}>
+          <Icon name="copy" size={16} />{t("csv.share")}
+        </button>
+      {/if}
     {/if}
   </div>
   <!-- The library first, then the profile's own lists, and a new one. -->
@@ -293,7 +298,7 @@
 
   {#if portable && !isKids()}
     <section class="share">
-      <p>{t("csv.shareHint", { n: portable.count, total: shown.length })}</p>
+      <p>{t("csv.shareHint", { n: portable.count, total: shown.length, where: `${t("library.title")} › ${t("csv.import")}` })}</p>
       {#if portable.count}
         <textarea class="field" aria-label={t("csv.share")} rows="3" readonly value={portable.text} onfocus={(e) => e.currentTarget.select()}></textarea>
         <button class="btn small" onclick={async () => {
@@ -335,7 +340,7 @@
   {:else}
     {#if shown.length}
       <div class="poster-grid" bind:this={grid}>
-        {#each history ? shown.slice(0, limit) : shown as it (it.metaId)}
+        {#each shown.slice(0, limit) as it (it.metaId)}
           {#if history}
             <HistoryCard
               meta={asMeta(it)}
@@ -348,8 +353,8 @@
           {/if}
         {/each}
       </div>
-      {#if history && shown.length > limit}
-        <button class="btn more" onclick={() => (limit += 60)}>{t("history.more")}</button>
+      {#if shown.length > limit}
+        {#key limit}<div use:onVisible={() => (limit += ROUND)}></div>{/key}
       {/if}
     {:else if query.trim()}
       <p class="muted">{t("search.none", { q: query.trim() })}</p>
@@ -363,9 +368,8 @@
 {#if note}<div class="toast" role="status">{note}</div>{/if}
 
 <style>
-  .more { margin-top: 24px; }
   .share { padding: 16px; margin-bottom: 22px; border-radius: var(--radius-m); background: var(--ink-2); }
-  .share textarea { display: block; width: 100%; margin: 10px 0; }
+  .share textarea { width: 100%; margin: 10px 0; }
   .share p { margin: 0; }
   .sources {
     display: flex;
