@@ -916,6 +916,8 @@
       <dt>{t("shortcut.full")}</dt><dd>{t("shortcut.fullDo")}</dd>
       <dt>Esc</dt><dd>{t("shortcut.escDo")}</dd>
       <dt>/ · Ctrl + K</dt><dd>{t("shortcut.searchDo")}</dd>
+      <!-- The Windows app's own; a browser has its keys for it. -->
+      {#if !inWeb}<dt>Ctrl + (+ / −)</dt><dd>{t("shortcut.zoomDo")}</dd>{/if}
     </dl>
   </section>
   {/if}

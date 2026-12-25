@@ -14,6 +14,7 @@
     "core:window:allow-start-dragging",
     "core:window:allow-set-fullscreen",
     "core:webview:allow-set-webview-background-color",
+    "core:webview:allow-set-webview-zoom",
     "allow-addon-install",
     "allow-addon-remove",
     "allow-addon-set-enabled",

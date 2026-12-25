@@ -3,12 +3,13 @@
   import "../app.css";
   import { goto, onNavigate } from "$app/navigation";
   import { navigating, page } from "$app/state";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import ProfileGate from "#lib/components/ProfileGate.svelte";
   import PinPrompt from "#lib/components/PinPrompt.svelte";
   import BottomNav from "#lib/components/BottomNav.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import { isAndroid, isDesktopApp } from "#lib/platform.ts";
-  import { keepsMenu, windowKey } from "#lib/windowInput.ts";
+  import { keepsMenu, wheelNotches, windowKey, zoomed, type Zoom } from "#lib/windowInput.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import Welcome from "#lib/components/Welcome.svelte";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
@@ -131,21 +132,35 @@
   // The Windows app: the window is no browser tab (lib/windowInput.ts).
   $effect(() => {
     if (!isDesktopApp) return;
+    let size = 1;
+    const zoom = (how: Zoom) => {
+      size = zoomed(size, how);
+      getCurrentWebview().setZoom(size).catch(() => {});
+    };
     const onKey = (e: KeyboardEvent) => {
       const action = windowKey(e);
       if (!action) return;
       e.preventDefault();
       if (action === "back") history.back();
-      else history.forward();
+      else if (action === "forward") history.forward();
+      else zoom(action);
+    };
+    // Ctrl + wheel, and a touchpad's pinch, which arrives as one.
+    const notches = wheelNotches();
+    const onWheel = (e: WheelEvent) => {
+      const turned = e.ctrlKey ? notches(e) : 0;
+      if (turned) zoom(turned > 0 ? "smaller" : "larger");
     };
     // While developing, the menu is how to inspect an element.
     const onMenu = (e: MouseEvent) => {
       if (!import.meta.env.DEV && !keepsMenu(e.target as Element | null)) e.preventDefault();
     };
     document.addEventListener("keydown", onKey);
+    document.addEventListener("wheel", onWheel, { passive: true });
     document.addEventListener("contextmenu", onMenu);
     return () => {
       document.removeEventListener("keydown", onKey);
+      document.removeEventListener("wheel", onWheel);
       document.removeEventListener("contextmenu", onMenu);
     };
   });

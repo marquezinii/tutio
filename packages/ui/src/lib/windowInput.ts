@@ -4,18 +4,52 @@
 
 interface KeyLike {
   key: string;
+  code: string;
   ctrlKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
   metaKey: boolean;
 }
 
+export type Zoom = "larger" | "smaller" | "normal";
+
 /** What a key means to the window itself, whatever page is open. */
-export function windowKey(e: KeyLike): "back" | "forward" | null {
+export function windowKey(e: KeyLike): "back" | "forward" | Zoom | null {
   if (e.key === "BrowserBack") return "back";
   if (e.key === "BrowserForward") return "forward";
+  if (e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (e.key === "+" || e.key === "=") return "larger";
+    if (e.key === "-") return "smaller";
+    // By its place: a French keyboard types à there.
+    if (e.key === "0" || e.code === "Digit0") return "normal";
+  }
   if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return null;
   return e.key === "ArrowLeft" ? "back" : e.key === "ArrowRight" ? "forward" : null;
+}
+
+/** A browser's own steps. */
+const ZOOMS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+
+/** The size of everything on screen after one step from `now` (1: as designed). */
+export function zoomed(now: number, how: Zoom): number {
+  if (how === "normal") return 1;
+  const larger = ZOOMS.filter((z) => z > now);
+  const smaller = ZOOMS.filter((z) => z < now);
+  return (how === "larger" ? larger[0] : smaller.at(-1)) ?? now;
+}
+
+/**
+ * Whole notches of a mouse wheel, down counting up. Touchpads send many small steps per swipe:
+ * the distance adds up first.
+ */
+export function wheelNotches(): (e: Pick<WheelEvent, "deltaY" | "deltaMode">) => number {
+  let far = 0;
+  return (e) => {
+    far += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    const notches = Math.trunc(far / 100);
+    far -= notches * 100;
+    return notches;
+  };
 }
 
 const NOT_TEXT = new Set(["button", "checkbox", "color", "file", "image", "radio", "range", "reset", "submit"]);

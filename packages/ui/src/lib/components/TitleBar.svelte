@@ -92,7 +92,12 @@
       <img src="/brand/mark-dark-bg.png" alt="" width="26" height="26" />
       <span>Tutio</span>
     </a>
-    <nav aria-label={t("nav.main")} data-tauri-drag-region>
+    <!-- Narrow, the links scroll (below): the one Tab reaches comes into view whole. -->
+    <nav
+      aria-label={t("nav.main")}
+      data-tauri-drag-region
+      onfocusin={(e) => (e.target as Element).scrollIntoView({ inline: "nearest", block: "nearest" })}
+    >
       {#each nav as item (item.href)}
         <a href={item.href} class:active={isActive(item.href)} aria-current={isActive(item.href) ? "page" : undefined}>
           {item.label()}
@@ -423,6 +428,19 @@
     }
     .brand span {
       display: none;
+    }
+  }
+  /* The Windows app enlarged in a small window (lib/windowInput.ts): the links scroll in what is
+     left, and everything else keeps its size. The window's buttons never go past the edge. */
+  @media (max-width: 860px) {
+    .bar > :not(.spacer, nav),
+    nav a {
+      flex-shrink: 0;
+    }
+    nav {
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
     }
   }
   @media (prefers-reduced-transparency: reduce) {

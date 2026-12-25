@@ -21,6 +21,7 @@
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
   import { castOfVideo, peopleOn } from "#lib/cast.ts";
   import { answerClosing, saveBeforeClosing } from "#lib/closing.ts";
+  import { wheelNotches } from "#lib/windowInput.ts";
   import type { Playback } from "#lib/commands.ts";
   import { FINISHED, endOf, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
@@ -1079,18 +1080,15 @@
   }
 
   /**
-   * Mouse wheel over the picture: 5% per notch (a menu's own list still scrolls). Touchpads
-   * send many small steps per swipe, so the distance adds up to whole notches first.
+   * Mouse wheel over the picture: 5% per notch (a menu's own list still scrolls). With Ctrl it
+   * is the size of the interface, not the volume (the window's in the app, a browser's own).
    */
-  let wheel = 0;
+  const wheel = wheelNotches();
   function onWheel(e: WheelEvent) {
-    if ((e.target as Element | null)?.closest?.(".menu")) return;
+    if (e.ctrlKey || (e.target as Element | null)?.closest?.(".menu")) return;
     poke();
-    wheel += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-    const notches = Math.trunc(wheel / 100);
-    if (!notches) return;
-    wheel -= notches * 100;
-    changeVolume(-notches * 5);
+    const notches = wheel(e);
+    if (notches) changeVolume(-notches * 5);
   }
 
   function changeVolume(delta: number) {

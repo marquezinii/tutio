@@ -170,6 +170,28 @@ test("a title opens and lists its sources", async ({ page }) => {
   await expect(sources.getByRole("link", { name: /add-ons/i })).toBeVisible();
 });
 
+test("enlarged in its smallest window, the Windows app keeps the window's buttons in sight", async ({ page }) => {
+  // The app has this layout at any width (lib/layout.svelte.ts); a browser this narrow, the phone's.
+  await page.route("**/layout.svelte.ts*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace(/PHONE_MAX = \d+/, "PHONE_MAX = 0") });
+  });
+  await openHome(page);
+  // 960x600 at 150% and at 200%.
+  for (const [width, height] of [[640, 400], [480, 300]]) {
+    await page.setViewportSize({ width, height });
+    for (const name of ["Minimize", "Maximize", "Close"]) {
+      await expect(page.locator("header.bar").getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    // The last of the links is still there for the keyboard, which brings it into view.
+    const links = page.locator("header.bar nav").getByRole("link");
+    const addons = links.filter({ hasText: "Add-ons" });
+    await links.first().focus();
+    await addons.focus();
+    await expect(addons).toBeInViewport({ ratio: 0.9 });
+  }
+});
+
 test("a trailer plays over the title's page, the next one when YouTube refuses one", async ({ page }) => {
   await openHome(page);
   // A stand-in for YouTube's player: it refuses the first trailer the way YouTube does when

@@ -692,6 +692,7 @@ export const en = {
   "shortcut.subsDo": "Subtitles on or off",
   "shortcut.nextDo": "Next episode",
   "shortcut.searchDo": "Search (outside the player)",
+  "shortcut.zoomDo": "Make everything larger or smaller (Ctrl + 0 resets it)",
   "addons.configure": "Configure",
   "addons.configureHint": "Opens the add-on's settings in your browser. Install the new address it gives you here.",
   "home.loadFailed": "Couldn't load your add-ons' catalogs.",

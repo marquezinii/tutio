@@ -683,6 +683,7 @@ export default {
   "shortcut.subsDo": "Ligar ou desligar legendas",
   "shortcut.nextDo": "Próximo episódio",
   "shortcut.searchDo": "Buscar (fora do player)",
+  "shortcut.zoomDo": "Aumentar ou diminuir tudo na tela (Ctrl + 0 volta ao normal)",
   "addons.configure": "Configurar",
   "addons.configureHint": "Abre as configurações do addon no navegador. Instale aqui o novo endereço que ele gerar.",
   "home.loadFailed": "Não foi possível carregar os catálogos dos seus addons.",

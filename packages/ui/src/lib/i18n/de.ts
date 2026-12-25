@@ -683,6 +683,7 @@ export default {
   "shortcut.subsDo": "Untertitel ein oder aus",
   "shortcut.nextDo": "Nächste Folge",
   "shortcut.searchDo": "Suchen (außerhalb des Players)",
+  "shortcut.zoomDo": "Alles größer oder kleiner anzeigen (Ctrl + 0 setzt es zurück)",
   "addons.configure": "Einrichten",
   "addons.configureHint": "Öffnet die Einstellungen des Add-ons im Browser. Die neue Adresse, die es dir gibt, hier installieren.",
   "home.loadFailed": "Die Kataloge deiner Add-ons konnten nicht geladen werden.",

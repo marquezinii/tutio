@@ -683,6 +683,7 @@ export default {
   "shortcut.subsDo": "Activer ou désactiver les sous-titres",
   "shortcut.nextDo": "Épisode suivant",
   "shortcut.searchDo": "Rechercher (hors du lecteur)",
+  "shortcut.zoomDo": "Agrandir ou réduire tout l’affichage (Ctrl + 0 rétablit la taille normale)",
   "addons.configure": "Configurer",
   "addons.configureHint": "Ouvre les réglages de l'extension dans le navigateur. Installez ici la nouvelle adresse qu'elle vous donne.",
   "home.loadFailed": "Impossible de charger les catalogues de vos extensions.",

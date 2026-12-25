@@ -683,6 +683,7 @@ export default {
   "shortcut.subsDo": "Activar o desactivar subtítulos",
   "shortcut.nextDo": "Siguiente episodio",
   "shortcut.searchDo": "Buscar (fuera del reproductor)",
+  "shortcut.zoomDo": "Agrandar o reducir todo en pantalla (Ctrl + 0 vuelve al tamaño normal)",
   "addons.configure": "Configurar",
   "addons.configureHint": "Abre los ajustes del complemento en el navegador. Instala aquí la nueva dirección que te dé.",
   "home.loadFailed": "No se pudieron cargar los catálogos de tus complementos.",
