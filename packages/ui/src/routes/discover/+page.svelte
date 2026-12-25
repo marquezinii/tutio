@@ -12,6 +12,7 @@
   import { api } from "#lib/api.ts";
   import { catalogName, exploreKey, typeRank } from "#lib/catalogs.ts";
   import DiscoverHead from "#lib/components/DiscoverHead.svelte";
+  import KidsReason from "#lib/components/KidsReason.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import ScrollRow from "#lib/components/ScrollRow.svelte";
   import { genreLabel } from "#lib/genres.ts";
@@ -36,7 +37,9 @@
     return null;
   }
 
-  const { back, keep } = openView();
+  const { back: left, keep } = openView();
+  // Left empty, it is asked again: a kids profile's titles may only have been hidden (R-PROF-10).
+  const back = left?.items.length ? left : null;
   let catalogs = $state.raw<DiscoverCatalog[] | null>(back?.catalogs ?? null);
   let choice = $state<Choice>(back?.choice ?? { type: "movie", catalog: "", genre: "" });
   let items = $state.raw<MetaPreview[]>(back?.items ?? []);
@@ -272,10 +275,12 @@
       </div>
     {:else if done && items.length === 0}
       <div class="end">
-        <p class="muted">{t("discover.empty")}</p>
-        {#if genre !== "" && !current?.genreRequired}
-          <button class="btn" onclick={() => pickGenre("")}>{t("discover.showAll")}</button>
-        {/if}
+        <KidsReason>
+          <p class="muted">{t("discover.empty")}</p>
+          {#if genre !== "" && !current?.genreRequired}
+            <button class="btn" onclick={() => pickGenre("")}>{t("discover.showAll")}</button>
+          {/if}
+        </KidsReason>
       </div>
     {:else if done}
       <p class="muted end">{tn("discover.end", items.length)}</p>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
   import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
   import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
@@ -11,24 +11,21 @@
   let failed = $state(false);
   let attempt = $state(0);
   const loc = $derived(localized(meta));
-  let gaveUp = $state(false);
+  /** The language it stopped waiting for. */
+  let gaveUp = $state("");
   // The loading shimmer only once the card is near the screen: a row's cards past its edge
   // wait there for a scroll, and an endless animation each kept the page drawing frames.
   let seen = $state(false);
-  const hold = $derived(loc === undefined && !gaveUp);
+  const hold = $derived(loc === undefined && gaveUp !== locale());
   const sources = $derived([...(loc?.poster ? [loc.poster] : []), ...artCandidates(meta.poster, meta.id)]);
   const name = $derived(loc?.name ?? meta.name);
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  $effect(() => () => {
-    clearTimeout(holdTimer);
-    clearTimeout(retryTimer);
-  });
+  $effect(() => () => clearTimeout(retryTimer));
   function shown() {
     seen = true;
     request(meta);
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => (gaveUp = true), HOLD_MS);
+    const timer = setTimeout(() => (gaveUp = locale()), HOLD_MS);
+    return () => clearTimeout(timer);
   }
   function retry() {
     if (attempt + 1 < sources.length) {

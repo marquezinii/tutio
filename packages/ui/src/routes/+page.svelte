@@ -15,12 +15,15 @@
   }>();
   // Report the launch time once, the first time Home has settled its hero (or that it has none).
   let reported = false;
+  /** How often an emptied kids home looks whether TMDB may be asked again (it reads a clock). */
+  const KIDS_CHECK_MS = 15_000;
 </script>
 
 <script lang="ts">
   import { beforeNavigate } from "$app/navigation";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { api, listen } from "#lib/api.ts";
+  import { cacheClear } from "#lib/cache.ts";
   import { rowKey } from "#lib/catalogs.ts";
   import { pickFeatured } from "#lib/featured.ts";
   import { buildRows } from "#lib/homeRows.ts";
@@ -63,6 +66,9 @@
   let pageY = $state(0);
   // A kids profile that can be shown nothing (no TMDB, the switch off, TMDB resting): said why.
   let kidsBlocked = $state<KidsStatus["blocked"]>(back?.kidsBlocked ?? null);
+  const whyNothing = async () => (isKids() ? (await api.kidsStatus().catch(() => null))?.blocked ?? null : null);
+  // Moves on when rows that came back empty are to be asked again.
+  let rowsAsked = $state(0);
   beforeNavigate(() =>
     keep({ catalogs, offered, discovered, resume, saved, featured, importHint, noSources, sourcesHintDismissed, kidsBlocked }),
   );
@@ -89,8 +95,10 @@
       api.addons().catch(() => null),
     ]);
     if (mine !== loadSeq) return;
-    kidsBlocked = isKids() ? await api.kidsStatus().then((s) => s.blocked, () => null) : null;
+    // A reason already up stays until the hero has been asked: only then is it known to be over.
+    const blocked = (await whyNothing()) ?? kidsBlocked;
     if (mine !== loadSeq) return;
+    kidsBlocked = blocked;
     noSources = installed !== null && nothingPlays(installed);
     boardFailed = all === null;
     if (all === null) return;
@@ -112,7 +120,32 @@
       reported = true;
       requestAnimationFrame(() => api.appReady("home"));
     }
+    // Asked again: TMDB may have gone to rest with this very load.
+    const now = await whyNothing();
+    if (mine !== loadSeq) return;
+    if (kidsBlocked && !now) rowsAsked++;
+    kidsBlocked = now;
   }
+
+  // TMDB rests for a while, then may be asked again: so are the hero and the rows. The pages'
+  // empty lists from meanwhile are no good either.
+  $effect(() => {
+    if (kidsBlocked !== "resting") return;
+    let timer = setTimeout(check, KIDS_CHECK_MS);
+    let over = false;
+    async function check() {
+      const still = await api.kidsStatus().then((s) => s.blocked === "resting", () => true);
+      if (!still && !over) {
+        cacheClear();
+        await load();
+      }
+      if (!over) timer = setTimeout(check, KIDS_CHECK_MS);
+    }
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  });
 
   // First run with Nuvio installed: offer to bring the data over, once.
   async function checkImportHint() {
@@ -271,7 +304,7 @@
       </Shelf>
     {/if}
 
-    {#each rows as row, i (`${row.key}:${i}`)}
+    {#each rows as row, i (`${row.key}:${i}:${rowsAsked}`)}
       <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} />
     {/each}
   </div>

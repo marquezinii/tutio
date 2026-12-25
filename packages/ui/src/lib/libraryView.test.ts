@@ -20,6 +20,15 @@ it("sorts_from_a_to_z_by_the_name_shown", () => {
   expect(ids({ sort: "name" })).toEqual(["tt3", "tt1", "tt2"]);
 });
 
+// The list is sorted again as each few names arrive, and a name on the card is not free to read.
+it("looks_each_name_up_once", () => {
+  const many = Array.from({ length: 50 }, (_, i) => item(`tt${i}`, `Film ${(i * 7) % 50}`, i));
+  let read = 0;
+  const counted = (i: LibraryItem) => (read++, i.name);
+  shownTitles(many, { kind: "all", query: "film", sort: "name", nameOf: counted, locale: "en" });
+  expect(read).toBe(many.length);
+});
+
 it("keeps_the_date_order_and_the_kind_picked", () => {
   expect(ids({})).toEqual(["tt3", "tt2", "tt1"]);
   expect(ids({ sort: "oldest", kind: "movie" })).toEqual(["tt1", "tt2"]);

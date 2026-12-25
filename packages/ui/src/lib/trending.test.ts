@@ -6,7 +6,7 @@ const catalog = vi.fn<(c: CatalogRef) => Promise<MetaPreview[]>>();
 vi.mock("./api", () => ({ api: { board, catalog } }));
 
 const { loadTrending } = await import("./trending");
-const { cacheClear } = await import("./cache");
+const { cacheClear, listsForKids } = await import("./cache");
 
 const movies = { transportUrl: "https://a/manifest.json", type: "movie", id: "top" } as CatalogRef;
 const series = { transportUrl: "https://a/manifest.json", type: "series", id: "top" } as CatalogRef;
@@ -36,6 +36,22 @@ describe("popular on search", () => {
     cacheClear();
     expect((await loadTrending()).map((m) => m.id)).toEqual(["new"]);
     expect(board).toHaveBeenCalledTimes(2);
+  });
+
+  // The titles of a kids profile whose rating wasn't known yet are missing from it.
+  it("a kids profile's is read again within a minute", async () => {
+    board.mockResolvedValue([movies]);
+    catalog.mockResolvedValueOnce([title("a")]).mockResolvedValueOnce([title("a"), title("b")]);
+    vi.useFakeTimers();
+    listsForKids(true);
+    try {
+      expect(await loadTrending()).toHaveLength(1);
+      vi.advanceTimersByTime(60_000);
+      expect(await loadTrending()).toHaveLength(2);
+    } finally {
+      listsForKids(false);
+      vi.useRealTimers();
+    }
   });
 
   // First launch installs the default add-on in the background: an empty board then must not

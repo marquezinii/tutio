@@ -8,12 +8,13 @@
 //! The interface asks in batches for the cards it shows and lays the answers over the add-on's
 //! data when drawing: what is stored and synced (library, progress, seen marks) keeps the
 //! add-on's own names, so another device in another language never gets these. Answers are
-//! cached by TMDB's own id (`tmdb|pt-BR|movie|771`), never by the add-on's: an add-on that
+//! cached by TMDB's own id (`tmdb2|pt-BR|movie|771`), never by the add-on's: an add-on that
 //! sends a wrong TMDB id for an IMDb id only mislabels its own card.
 
 mod gate;
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -35,14 +36,26 @@ pub const PARALLEL: usize = 6;
 /// Failures in a row after which TMDB rests (offline, the token revoked): every card would
 /// otherwise wait on its own timeout.
 pub const GIVE_UP_AFTER: u32 = 4;
-/// How long TMDB isn't asked after giving up. Then one more failure is enough to rest again,
-/// so a revoked token costs a few requests every few minutes, and only while cards ask.
+/// How long TMDB isn't asked after giving up (it refuses, or lets requests run out of time).
+/// Then one more failure is enough to rest again, so a revoked token costs a few requests every
+/// few minutes, and only while cards ask.
 const REST: Duration = Duration::from_secs(5 * 60);
+/// The rest when requests failed at once without reaching TMDB: no internet, often just for the
+/// moment Wi-Fi takes to connect. Trying again costs nothing then. Also when a kids profile's list
+/// got no answer in its time ([`KIDS_DEADLINE`]).
+const OFFLINE_REST: Duration = Duration::from_secs(20);
 /// How long "TMDB doesn't know this IMDb id" is believed: new releases get their IMDb link on
 /// TMDB days after they show up in catalogs.
 pub const UNKNOWN_MAX_AGE: i64 = 2 * 24 * 3600;
 /// Localized answers and ratings are kept a month (the cache's own limit): they rarely change.
 const MAX_AGE: i64 = 30 * 24 * 3600;
+/// A localized answer without a poster or a synopsis is believed for a week, and one without a
+/// title either for two days: a new release gets its translation while it is in every "New" row.
+const PARTIAL_MAX_AGE: i64 = 7 * 24 * 3600;
+const UNTRANSLATED_MAX_AGE: i64 = 2 * 24 * 3600;
+/// How long an answer kept longer than that waits for the newer one: the cards hold their art a
+/// little longer (`HOLD_MS`, packages/ui/src/lib/localize.svelte.ts).
+const OLD_ANSWER_WAIT: Duration = Duration::from_millis(800);
 /// Trailers are kept a week: new ones (a dubbed one, the final trailer) arrive around a premiere.
 const TRAILERS_MAX_AGE: i64 = 7 * 24 * 3600;
 /// "TMDB has no rating for it" is believed for two days: new releases get theirs later.
@@ -85,7 +98,7 @@ impl TitleRef {
 }
 
 /// Whether TMDB is being asked: failures in a row past [`GIVE_UP_AFTER`] make it rest for a
-/// few minutes, a success forgets them.
+/// while, a success forgets them.
 #[derive(Debug, Default)]
 pub struct Breaker {
     failures: u32,
@@ -101,15 +114,16 @@ impl Breaker {
         *self = Self::default();
     }
 
-    /// Counts a failure; true when this one makes it give up after asking normally (to log
-    /// once, not for every request that was already out).
-    pub fn failed(&mut self, now: Instant) -> bool {
+    /// Counts a failure, which makes it `rest` once there are too many; true when this one makes
+    /// it give up after asking normally (to log once, not for every request that was already out).
+    pub fn failed(&mut self, now: Instant, rest: Duration) -> bool {
         self.failures += 1;
         if self.failures < GIVE_UP_AFTER {
             return false;
         }
         let was_asking = self.resting_until.is_none();
-        self.resting_until = Some(now + REST);
+        // A request that was still out never cuts a longer rest short.
+        self.resting_until = self.resting_until.max(Some(now + rest));
         // After the rest, the first failure sends it back to rest.
         self.failures = GIVE_UP_AFTER - 1;
         was_asking
@@ -118,6 +132,15 @@ impl Breaker {
     #[cfg(test)]
     fn failures(&self) -> u32 {
         self.failures
+    }
+}
+
+/// How long to rest after `e`. Running out of time isn't being offline: a network that blocks
+/// TMDB would make every screen wait again and again.
+fn rest_after(e: &Error) -> Duration {
+    match e {
+        Error::Http(_, e) if !e.is_timeout() => OFFLINE_REST,
+        _ => REST,
     }
 }
 
@@ -150,6 +173,9 @@ pub struct TmdbService {
     /// Searches in a row that TMDB kept waiting for nothing: on a connection too slow for it,
     /// search stops asking for a while. Apart from `breaker`, whose requests may take longer.
     too_slow: Mutex<Breaker>,
+    /// Answers TMDB gave, whatever they said: how a list whose time is up knows a TMDB that says
+    /// nothing from one busy with other lists.
+    answers: AtomicUsize,
 }
 
 impl std::fmt::Debug for TmdbService {
@@ -198,13 +224,23 @@ pub fn id_from_cache(value: &str, age: i64) -> Option<Option<u64>> {
     }
 }
 
+/// `tmdb2`: the answers kept under `tmdb` have no name for a title made in the app's language.
 fn answer_key(locale: &str, kind: &str, id: u64) -> Option<String> {
-    Some(format!("tmdb|{locale}|{}|{id}", tmdb::media(kind)?))
+    Some(format!("tmdb2|{locale}|{}|{id}", tmdb::media(kind)?))
 }
 
-fn cached_answer(store: &Store, locale: &str, kind: &str, id: u64) -> Option<Localized> {
+/// The answer kept, and whether it is still believed. One that isn't serves while TMDB can't
+/// be asked again, never past the month.
+fn cached_answer(store: &Store, locale: &str, kind: &str, id: u64) -> Option<(Localized, bool)> {
     let (json, age) = store.cache_get(&answer_key(locale, kind, id)?).ok()??;
-    (age <= MAX_AGE).then(|| serde_json::from_str(&json).ok())?
+    let answer: Localized = serde_json::from_str(&json).ok()?;
+    // A missing name or logo says nothing by itself: many titles are never translated.
+    let believed = match (&answer.name, &answer.description, &answer.poster) {
+        (_, Some(_), Some(_)) => MAX_AGE,
+        (None, None, None) => UNTRANSLATED_MAX_AGE,
+        _ => PARTIAL_MAX_AGE,
+    };
+    (age <= MAX_AGE).then_some((answer, age <= believed))
 }
 
 fn trailers_key(locale: &str, kind: &str, id: u64) -> Option<String> {
@@ -237,6 +273,7 @@ impl TmdbService {
             gate: Gate::new(PARALLEL),
             breaker: Mutex::default(),
             too_slow: Mutex::default(),
+            answers: AtomicUsize::new(0),
         }
     }
 
@@ -254,6 +291,9 @@ impl TmdbService {
     /// have (404, 422: an add-on may send a wrong one) is that title's answer, "nothing in this
     /// language", so one add-on can't switch the feature off for everybody's cards.
     pub fn tally<T: Default>(&self, r: crate::Result<T>) -> Option<T> {
+        if !matches!(r, Err(Error::Http(..))) {
+            self.answers.fetch_add(1, Relaxed);
+        }
         match r {
             Ok(v) => {
                 self.breaker.lock().unwrap().succeeded();
@@ -261,11 +301,26 @@ impl TmdbService {
             }
             Err(Error::Status(_, 404 | 422)) => Some(T::default()),
             Err(e) => {
-                if self.breaker.lock().unwrap().failed(Instant::now()) {
+                if self
+                    .breaker
+                    .lock()
+                    .unwrap()
+                    .failed(Instant::now(), rest_after(&e))
+                {
                     tracing::warn!(error = %e, "TMDB keeps failing: titles stay as the add-ons send them for a while");
                 }
                 None
             }
+        }
+    }
+
+    /// Counts the `requests` a list gave up on, TMDB having said nothing to anyone meanwhile:
+    /// their own time limit, longer than a list waits, never gets to count them. The rest is the
+    /// short one: a connection only waking up is as silent as a network that blocks TMDB.
+    fn unanswered(&self, requests: usize) {
+        let mut breaker = self.breaker.lock().unwrap();
+        for _ in 0..requests {
+            breaker.failed(Instant::now(), OFFLINE_REST);
         }
     }
 
@@ -315,10 +370,15 @@ impl TmdbService {
                     // Not a movie or series, or TMDB doesn't know it: nothing changes.
                     Some(None) => answers[i] = Some(Localized::default()),
                     Some(Some(id)) => match cached_answer(&store, locale, &item.kind, id) {
-                        Some(answer) => answers[i] = Some(answer),
-                        None => missing.push(i),
+                        Some((answer, true)) => answers[i] = Some(answer),
+                        // An old one stands in unless a newer one comes, soon.
+                        Some((old, false)) => {
+                            answers[i] = Some(old);
+                            missing.push((i, true));
+                        }
+                        None => missing.push((i, false)),
                     },
-                    None => missing.push(i),
+                    None => missing.push((i, false)),
                 }
             }
         }
@@ -326,18 +386,28 @@ impl TmdbService {
             return answers;
         }
         let fetched: Vec<(usize, Option<Localized>)> = futures::stream::iter(missing)
-            .map(|i| {
+            .map(|(i, has_old)| {
                 let (lang, item) = (&lang, &items[i]);
-                async move {
+                let ask = async move {
                     let _turn = self.gate.acquire().await;
-                    (i, self.localize_one(store, tmdb, lang, locale, item).await)
+                    self.localize_one(store, tmdb, lang, locale, item).await
+                };
+                async move {
+                    let answer = if has_old {
+                        rt::timeout(OLD_ANSWER_WAIT, ask).await.ok().flatten()
+                    } else {
+                        ask.await
+                    };
+                    (i, answer)
                 }
             })
             .buffer_unordered(PARALLEL)
             .collect()
             .await;
         for (i, answer) in fetched {
-            answers[i] = answer;
+            if answer.is_some() {
+                answers[i] = answer;
+            }
         }
         answers
     }
@@ -358,7 +428,8 @@ impl TmdbService {
             return Some(Localized::default());
         };
         // Another batch may have fetched it meanwhile.
-        if let Some(answer) = cached_answer(&store.lock().unwrap(), locale, &item.kind, id) {
+        let kept = cached_answer(&store.lock().unwrap(), locale, &item.kind, id);
+        if let Some((answer, true)) = kept {
             return Some(answer);
         }
         let answer = self.tally(tmdb.localize(&item.kind, id, lang).await)?;
@@ -734,6 +805,7 @@ impl TmdbService {
             return Some(allowed);
         }
         let found = Mutex::new(Vec::new());
+        let (unknown, answers) = (missing.len(), self.answers.load(Relaxed));
         let work = futures::stream::iter(missing)
             .map(|i| {
                 let (item, found) = (&items[i], &found);
@@ -745,9 +817,14 @@ impl TmdbService {
             })
             .buffer_unordered(PARALLEL)
             .collect::<Vec<()>>();
-        let _ = rt::timeout(KIDS_DEADLINE, work).await;
+        let late = rt::timeout(KIDS_DEADLINE, work).await.is_err();
         for (i, r) in found.into_inner().unwrap() {
             allowed[i] = kids::for_children(&r, &country);
+        }
+        // Nothing to show and not a word from TMDB: that is why, and the profile is told. A list
+        // with something to show doesn't make the others hide theirs.
+        if late && self.answers.load(Relaxed) == answers && !allowed.contains(&true) {
+            self.unanswered(unknown.min(PARALLEL));
         }
         Some(allowed)
     }
@@ -989,7 +1066,7 @@ impl TmdbService {
             let mut too_slow = self.too_slow.lock().unwrap();
             if in_time || !found.is_empty() {
                 too_slow.succeeded();
-            } else if too_slow.failed(Instant::now()) {
+            } else if too_slow.failed(Instant::now(), REST) {
                 tracing::info!("TMDB is too slow for search: ordered without it for a while");
             }
             for (item, r) in found {

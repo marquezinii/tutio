@@ -1360,6 +1360,41 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Connected services" })).toHaveCount(0);
 });
 
+// Names in the app's language are asked for as a card comes near the screen (mock.ts knows one).
+async function homeAlone(page: Page, at: string) {
+  await fixedCinemeta(page);
+  await page.route(/\/catalog\/movie\//, (route) =>
+    route.fulfill({ json: { metas: [{ id: "tt0099785", type: "movie", name: "Home Alone", genres: ["Comedy"] }] } }),
+  );
+  await page.goto(at);
+  await page.getByRole("dialog").getByRole("button", { name: /Felipe/ }).click();
+  const card = page.locator('a.card[href="/detail/movie/tt0099785"]').first();
+  await expect(card).toHaveAttribute("title", "Home Alone");
+  return card;
+}
+
+test("cards on screen follow the language another device chose", async ({ page }) => {
+  const card = await homeAlone(page, "/?seed");
+  await page.evaluate(() =>
+    dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 1, lang: "pt-BR" }] })),
+  );
+  await expect(page.getByRole("link", { name: "Biblioteca" }).first()).toBeVisible();
+  await expect(card).toHaveAttribute("title", "Esqueceram de Mim");
+});
+
+test.describe("in Portuguese", () => {
+  test.use({ locale: "pt-BR" });
+  test("a card shown without internet gets its name once TMDB answers", async ({ page }) => {
+    await page.clock.install();
+    const card = await homeAlone(page, "/?seed&kidsblocked");
+    await page.clock.runFor(70_000);
+    await expect(card).toHaveAttribute("title", "Home Alone");
+    await page.evaluate(() => dispatchEvent(new CustomEvent("mock:tmdb", { detail: true })));
+    await page.clock.runFor(70_000);
+    await expect(card).toHaveAttribute("title", "Esqueceram de Mim");
+  });
+});
+
 // A profile's own lists: made from a title's page, then found in the library.
 test("a title goes into a new list and the library shows it", async ({ page }) => {
   await openHome(page);
