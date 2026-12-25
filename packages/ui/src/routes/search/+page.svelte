@@ -162,6 +162,18 @@
 
 <svelte:head><title>{t("nav.search")} | Tutio</title></svelte:head>
 
+<!-- Part of the search never answered, which isn't the same as finding nothing there. -->
+{#snippet missing(catalogs: Answer["failed"])}
+  {#if catalogs.length}
+    <div class="missing">
+      {#each catalogs as c (c.transportUrl)}
+        <p class="muted">{t("row.failed", { addon: c.addonName })}</p>
+      {/each}
+      <button class="link" onclick={() => run(true)}>{t("common.retry")}</button>
+    </div>
+  {/if}
+{/snippet}
+
 <div class="page">
   <div class="box" class:busy>
     <Icon name="search" size={22} />
@@ -224,6 +236,7 @@
       {:else if answer.state === "failed"}
         <button class="btn" onclick={() => run(true)}>{t("common.retry")}</button>
       {/if}
+      {@render missing(answer.failed)}
     </div>
   {:else if !answer}
     <!-- The first answer lands where these stand, so nothing jumps when it does. -->
@@ -284,6 +297,7 @@
           </section>
         {/if}
       {/each}
+      {@render missing(answer?.failed ?? [])}
     {/if}
   </div>
 </div>
@@ -349,6 +363,20 @@
     margin-top: 22px;
     font-size: 15px;
     max-width: 60ch;
+  }
+  .missing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    margin-top: 28px;
+    font-size: 13px;
+  }
+  .missing p {
+    margin: 0;
+  }
+  :global(html.mobile) .missing .link {
+    min-height: 44px;
   }
   .list {
     margin-top: 34px;

@@ -50,6 +50,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | Todas as fontes falharam | "Nenhuma das {n} fontes testadas funcionou agora." | Escolher outra fonte · Voltar |
 | Página de Addons vazia | "Nenhum addon ainda. O Tutio não tem filmes nem séries próprios…" (para quem não é o principal, com a trava: "{nome do principal} ainda não instalou nenhum addon") | Colar o endereço · Importar |
 | Lista de add-ons não carregou | "Não foi possível carregar os catálogos…" | Tentar de novo |
+| Busca: parte dos catálogos não respondeu | "Não foi possível carregar este catálogo de {addon}.", uma vez por add-on, abaixo do que foi achado ou do "nada encontrado" | Tentar de novo |
 | Fileiras todas escondidas | "Todas as fileiras estão escondidas." | Escolher fileiras (Ajustes) |
 | Biblioteca vazia | "Sua biblioteca está vazia" | Explorar títulos |
 | Biblioteca: categoria ou busca sem nada | "Nada nesta categoria ainda." / "Nada encontrado…" | Mostrar tudo / Limpar a busca |

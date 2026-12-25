@@ -1033,6 +1033,29 @@ test("typing on keeps the results on screen until the next ones arrive", async (
   expect(await row.boundingBox()).toEqual(before);
 });
 
+// Half of the search never answered: said under what was found, and under "nothing found".
+test("a catalog that fails in a search is said, with a way to try again", async ({ page }) => {
+  await openHome(page);
+  let down = true;
+  await page.route(/\/catalog\/(movie|series)\/.*search=/, (route) => {
+    const films = route.request().url().includes("/movie/");
+    if (down && !films) return route.abort();
+    return down && route.request().url().includes("zzz") ? route.fulfill({ json: { metas: [] } }) : route.fallback();
+  });
+  await search(page, "film 2");
+  const failed = page.getByText("Couldn't load this catalog from Cinemeta.");
+  await expect(failed).toHaveCount(1);
+  await expect(page.locator(".results h2").filter({ hasText: "Series" })).toHaveCount(0);
+  const box = page.getByRole("textbox", { name: "Search" });
+  await box.fill("zzz");
+  await expect(page.getByText("Nothing found for “zzz”")).toBeVisible();
+  await expect(failed).toHaveCount(1);
+  down = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".results h2").filter({ hasText: "Series" })).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
 // The page offers only what the backend allows: another profile can't edit the main one,
 // and the family lock's switch is the main profile's alone.
 test("settings offer another profile no edit of the main one", async ({ page }) => {
