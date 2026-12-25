@@ -1074,6 +1074,25 @@ test("Enter keeps the results that are there, offline too, and puts a phone's ke
   await expect(box).toBeFocused();
 });
 
+// An Android keyboard still holds the last word when its search key is pressed: that key is meant
+// all the same. One that a keyboard keeps for itself (picking a Japanese word) comes as code 229.
+test("a phone's search key counts with the last word still underlined", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await page.getByRole("link", { name: "Search" }).locator("visible=true").first().click();
+  const box = page.getByRole("textbox", { name: "Search" });
+  await expect(box).toBeFocused();
+  const keyboard = await page.context().newCDPSession(page);
+  await keyboard.send("Input.imeSetComposition", { text: "show 3", selectionStart: 6, selectionEnd: 6 });
+  await expect(topResult(page)).toBeVisible();
+  await keyboard.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
+  await expect(box).toBeFocused();
+  await box.press("Enter");
+  await expect(box).not.toBeFocused();
+  await expect(box).toHaveValue("show 3");
+  await expect(topResult(page)).toBeVisible();
+});
+
 // Half of the search never answered: said under what was found, and under "nothing found".
 test("a catalog that fails in a search is said, with a way to try again", async ({ page }) => {
   await openHome(page);
@@ -1087,6 +1106,14 @@ test("a catalog that fails in a search is said, with a way to try again", async 
   const failed = page.getByText("Couldn't load this catalog from Cinemeta.");
   await expect(failed).toHaveCount(1);
   await expect(page.locator(".results h2").filter({ hasText: "Series" })).toHaveCount(0);
+  // Offline by the time it is tried again: what was found stays.
+  const offline = /\/catalog\/.*search=/;
+  await page.route(offline, (route) => route.abort());
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".box.busy")).toHaveCount(0);
+  await expect(topResult(page).getByRole("link", { name: /Film 2/ })).toBeVisible();
+  await expect(failed).toHaveCount(1);
+  await page.unroute(offline);
   const box = page.getByRole("textbox", { name: "Search" });
   await box.fill("zzz");
   await expect(page.getByText("Nothing found for “zzz”")).toBeVisible();

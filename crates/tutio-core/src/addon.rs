@@ -220,8 +220,9 @@ pub struct AddonClient {
     /// The limit of a request that sets none of its own. Each request carries it: a browser's
     /// fetch has no client-wide limit (a native client also enforces it itself).
     timeout: Duration,
-    /// The catalogs that let a search wait to its limit ([`Self::catalog_within`]), and when.
-    hung: Arc<Mutex<HashMap<String, Instant>>>,
+    /// The catalogs that let a search wait to its limit ([`Self::catalog_within`]): when, and the
+    /// last thing they were asked and didn't answer.
+    hung: Arc<Mutex<HashMap<String, (Instant, String)>>>,
 }
 
 /// How long a catalog that hung is given less time to answer a search, and how much less.
@@ -330,7 +331,8 @@ impl AddonClient {
     /// [`Self::catalog`] with its own time limit, for searches that fan out to many catalogs:
     /// one slow add-on mustn't hold back every row. One that hangs (free hosting asleep) takes
     /// the whole limit once, not at every letter: for the next [`HUNG_FOR`] it gets a quarter of
-    /// it, until it answers in time again.
+    /// it, until it answers in time again. Asked for the same thing once more ("Try again") it
+    /// gets all of it: the person is waiting for that answer, and a quarter just wasn't enough.
     pub async fn catalog_within(
         &self,
         addon: &Addon,
@@ -340,14 +342,19 @@ impl AddonClient {
         limit: Duration,
     ) -> Result<Vec<MetaPreview>> {
         let key = format!("{}|{kind}|{id}", addon.transport_url);
-        let hung = (self.hung.lock().unwrap().get(&key)).is_some_and(|at| at.elapsed() < HUNG_FOR);
-        let given = if hung { limit / HUNG_SHARE } else { limit };
+        let asked = format!("{extra:?}");
+        let hurried = (self.hung.lock().unwrap().get(&key))
+            .is_some_and(|(at, last)| at.elapsed() < HUNG_FOR && *last != asked);
+        let given = if hurried { limit / HUNG_SHARE } else { limit };
         if let Ok(answer) = crate::rt::timeout(given, self.catalog(addon, kind, id, extra)).await {
             self.hung.lock().unwrap().remove(&key);
             return answer;
         }
-        if !hung {
-            self.hung.lock().unwrap().insert(key, Instant::now());
+        let mut hung = self.hung.lock().unwrap();
+        if !hurried {
+            hung.insert(key, (Instant::now(), asked));
+        } else if let Some((_, last)) = hung.get_mut(&key) {
+            *last = asked;
         }
         Err(Error::Invalid(format!(
             "request_failed: {} took too long to answer",

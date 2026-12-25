@@ -154,9 +154,11 @@
     busy = true;
     const got = toAnswer(q, await api.search(q).catch(() => null));
     if (mine !== seq || who !== viewer()) return;
-    const before = answer?.query;
-    answer = memo.answer = got;
     busy = false;
+    const before = answer?.query;
+    // Asked again and now out of reach altogether: what was found stays.
+    if (got.state === "failed" && before === q && answer?.state === "found") return;
+    answer = memo.answer = got;
     if (deliberate && got.state === "found") remember(q);
     if (before === undefined || before === q) return;
     // The rows on screen are the last search's, filled anew: the best titles are at their start.
@@ -165,8 +167,9 @@
   }
 
   function onKeydown(e: KeyboardEvent) {
-    // Still putting a word together (Japanese, Chinese…): the key is the keyboard's.
-    if (e.isComposing) return;
+    // Still putting a word together (Japanese, Chinese…): the key is the keyboard's. Not
+    // `isComposing`: Android holds every word that way, also when its search key is pressed.
+    if (e.keyCode === 229) return;
     if (e.key === "Enter") {
       clearTimeout(timer);
       // Typing already brought these results: nothing to ask again, or to lose offline.

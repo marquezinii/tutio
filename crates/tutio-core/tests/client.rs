@@ -314,37 +314,40 @@ async fn a_slow_catalog_gives_up_after_its_limit() {
 }
 
 // An add-on asleep on free hosting costs a search its whole limit once, not at every letter; one
-// that answers again gets its time back.
+// that answers again gets its time back, and so does one asked for the same words again.
 #[tokio::test]
 async fn a_catalog_that_hung_holds_back_only_the_first_search() {
     use std::time::{Duration, Instant};
     const LIMIT: Duration = Duration::from_secs(2);
     let s = server().await;
-    let answers = |delay: Duration, times: u64| {
+    let answers = |words: &str, delay: u64, times: u64| {
         let answer = ResponseTemplate::new(200)
             .set_body_raw(r#"{"metas":[]}"#, "application/json")
-            .set_delay(delay);
+            .set_delay(Duration::from_secs(delay));
         Mock::given(method("GET"))
-            .and(path("/catalog/movie/top.json"))
+            .and(path(format!("/catalog/movie/top/search={words}.json")))
             .respond_with(answer)
             .up_to_n_times(times)
     };
-    // Twice asleep, once awake, then slower than a hung catalog is given but within the limit.
-    let secs = Duration::from_secs;
-    answers(secs(9), 2).mount(&s).await;
-    answers(secs(0), 1).mount(&s).await;
-    answers(secs(1), 1).mount(&s).await;
     let client = AddonClient::default();
     let addon = client.install(&s.uri()).await.unwrap();
-    let ask = async || {
+    let ask = async |words: &str| {
         let started = Instant::now();
-        let answer = client.catalog_within(&addon, "movie", "top", &[], LIMIT);
+        let extra = [("search", words)];
+        let answer = client.catalog_within(&addon, "movie", "top", &extra, LIMIT);
         (answer.await.is_ok(), started.elapsed())
     };
-    let (ok, took) = ask().await;
+    // Slower than a catalog that hung is given, but within the limit.
+    const SLOW: u64 = 1;
+    answers("da", 9, 1).mount(&s).await;
+    answers("dar", 9, 1).mount(&s).await;
+    answers("dark", SLOW, 2).mount(&s).await;
+    let (ok, took) = ask("da").await;
     assert!(!ok && took >= LIMIT, "{took:?}");
-    let (ok, took) = ask().await;
-    assert!(!ok && took < LIMIT * 3 / 4, "asked again: {took:?}");
-    assert!(ask().await.0, "awake");
-    assert!(ask().await.0, "with all of its time again");
+    let (ok, took) = ask("dar").await;
+    assert!(!ok && took < LIMIT * 3 / 4, "the next letter: {took:?}");
+    assert!(!ask("dark").await.0, "and the one after it");
+    assert!(ask("dark").await.0, "Try again waits all of it");
+    answers("darkn", SLOW, 1).mount(&s).await;
+    assert!(ask("darkn").await.0, "awake: with all of its time again");
 }
