@@ -300,8 +300,9 @@ export default {
   "import.done": "Importation terminée",
   "import.profileLine": "{progress} en cours, {seen} vus, {library} dans la bibliothèque",
   "import.addonsLine": "{n} installées",
-  "import.addonsFailed.one": "Impossible d'installer {n} extension ({list}). Elle est peut-être hors ligne ; réessayez plus tard depuis la page Extensions.",
-  "import.addonsFailed.other": "Impossible d'installer {n} extensions ({list}). Elles sont peut-être hors ligne ; réessayez plus tard depuis la page Extensions.",
+  "import.addonsFailed.one": "Impossible d'installer {n} extension ({list}). Elle est peut-être hors ligne : importez ou restaurez à nouveau plus tard.",
+  "import.addonsFailed.other":
+    "Impossible d'installer {n} extensions ({list}). Elles sont peut-être hors ligne : importez ou restaurez à nouveau plus tard.",
   "import.goHome": "Aller à l'accueil",
 
   "welcome.back": "Retour",

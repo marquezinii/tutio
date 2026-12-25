@@ -307,8 +307,8 @@ export const en = {
   "import.done": "Import complete",
   "import.profileLine": "{progress} in progress, {seen} seen, {library} in library",
   "import.addonsLine": "{n} installed",
-  "import.addonsFailed.one": "Couldn't install {n} add-on ({list}). It may be offline; try installing it from the Add-ons page later.",
-  "import.addonsFailed.other": "Couldn't install {n} add-ons ({list}). They may be offline; try installing them from the Add-ons page later.",
+  "import.addonsFailed.one": "Couldn't install {n} add-on ({list}). It may be offline: import or restore again later.",
+  "import.addonsFailed.other": "Couldn't install {n} add-ons ({list}). They may be offline: import or restore again later.",
   "import.goHome": "Go to Home",
 
   // updates

@@ -269,6 +269,15 @@ impl Store {
     }
 }
 
+/// Whether `key` marks a stock add-on that `addons` (a backup's) has, switched on.
+pub(crate) fn marks_one_of(key: &str, addons: &[AddonEntry]) -> bool {
+    [crate::CINEMETA_URL, crate::OPENSUBTITLES_URL]
+        .into_iter()
+        .any(|url| {
+            default_marker(url) == key && addons.iter().any(|a| a.enabled && a.transport_url == url)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

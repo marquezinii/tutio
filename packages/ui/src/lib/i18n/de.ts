@@ -300,8 +300,10 @@ export default {
   "import.done": "Import abgeschlossen",
   "import.profileLine": "{progress} angefangen, {seen} gesehen, {library} in der Mediathek",
   "import.addonsLine": "{n} installiert",
-  "import.addonsFailed.one": "{n} Add-on konnte nicht installiert werden ({list}). Es ist vielleicht offline; versuche es später auf der Add-ons-Seite.",
-  "import.addonsFailed.other": "{n} Add-ons konnten nicht installiert werden ({list}). Sie sind vielleicht offline; versuche es später auf der Add-ons-Seite.",
+  "import.addonsFailed.one":
+    "{n} Add-on konnte nicht installiert werden ({list}). Es ist vielleicht offline: später noch einmal importieren oder wiederherstellen.",
+  "import.addonsFailed.other":
+    "{n} Add-ons konnten nicht installiert werden ({list}). Sie sind vielleicht offline: später noch einmal importieren oder wiederherstellen.",
   "import.goHome": "Zur Startseite",
 
   "welcome.back": "Zurück",

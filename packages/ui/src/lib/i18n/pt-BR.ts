@@ -300,8 +300,8 @@ export default {
   "import.done": "Importação concluída",
   "import.profileLine": "{progress} em andamento, {seen} vistos, {library} na biblioteca",
   "import.addonsLine": "{n} instalados",
-  "import.addonsFailed.one": "Não foi possível instalar {n} addon ({list}). Ele pode estar fora do ar; tente instalar pela página Addons mais tarde.",
-  "import.addonsFailed.other": "Não foi possível instalar {n} addons ({list}). Eles podem estar fora do ar; tente instalar pela página Addons mais tarde.",
+  "import.addonsFailed.one": "Não foi possível instalar {n} addon ({list}). Ele pode estar fora do ar: importe ou restaure de novo mais tarde.",
+  "import.addonsFailed.other": "Não foi possível instalar {n} addons ({list}). Eles podem estar fora do ar: importe ou restaure de novo mais tarde.",
   "import.goHome": "Ir para o início",
 
   "welcome.back": "Voltar",

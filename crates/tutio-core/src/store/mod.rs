@@ -21,6 +21,7 @@ mod taste;
 mod trackers;
 mod watched;
 
+pub(crate) use addons::marks_one_of;
 pub use followed::{EPISODIC, FollowedSeries};
 pub use household::{MAX_PROFILE_NAME, PROFILE_COLOR, profile_name, same_profile_name};
 pub(crate) use household::{PER_PROFILE_TABLES, PROFILE_ORDER};

@@ -300,8 +300,8 @@ export default {
   "import.done": "Importación terminada",
   "import.profileLine": "{progress} en curso, {seen} vistos, {library} en la biblioteca",
   "import.addonsLine": "{n} instalados",
-  "import.addonsFailed.one": "No se pudo instalar {n} complemento ({list}). Puede que esté caído; intenta instalarlo más tarde desde Complementos.",
-  "import.addonsFailed.other": "No se pudieron instalar {n} complementos ({list}). Puede que estén caídos; intenta instalarlos más tarde desde Complementos.",
+  "import.addonsFailed.one": "No se pudo instalar {n} complemento ({list}). Puede que esté caído: importa o restaura otra vez más tarde.",
+  "import.addonsFailed.other": "No se pudieron instalar {n} complementos ({list}). Puede que estén caídos: importa o restaura otra vez más tarde.",
   "import.goHome": "Ir a Inicio",
 
   "welcome.back": "Volver",
