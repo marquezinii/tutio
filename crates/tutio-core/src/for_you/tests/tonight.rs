@@ -154,6 +154,50 @@ async fn the_time_there_is() {
     assert_eq!(ids(&again), ids(&told));
 }
 
+/// A page that doesn't say how long a title is was asked once: with a limit it stays out, and
+/// nobody is asked for it again on every visit.
+#[tokio::test]
+async fn a_page_without_a_length_is_asked_once() {
+    let w = World::new().await.with_catalogs().await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/meta/[a-z]+/tt2"))
+        .respond_with(|req: &Request| {
+            let mut parts = req.url.path().split('/').skip(2);
+            let (kind, id) = (parts.next().unwrap(), parts.next().unwrap());
+            let meta = item(id.trim_end_matches(".json"), kind, &["Comedy"], 2010);
+            ResponseTemplate::new(200).set_body_json(json!({ "meta": meta }))
+        })
+        .mount(&w.addon)
+        .await;
+    let none = TmdbService::new(None);
+    let from = w.from(&none);
+    let short = wish(90, Mood::Laugh);
+    // As many visits as it takes to have read every page.
+    let mut before = 0;
+    for _ in 0..40 {
+        let told = refresh(from, P, short).await.unwrap();
+        assert!(told.picks.is_empty(), "{:?}", ids(&told));
+        let pages = w.asked("/meta").await;
+        if pages == before {
+            break;
+        }
+        before = pages;
+    }
+    let all = w.addon.received_requests().await.unwrap();
+    let mut pages: Vec<&str> = all
+        .iter()
+        .map(|r| r.url.path())
+        .filter(|p| p.starts_with("/meta"))
+        .collect();
+    let asked = pages.len();
+    assert!(asked > 0);
+    pages.sort_unstable();
+    pages.dedup();
+    assert_eq!(pages.len(), asked, "each page once");
+    let told = answer(from, P, short).await.unwrap();
+    assert!(!told.stale, "nothing is left to ask");
+}
+
 /// The library and "Continue watching" have their say, even with nobody to ask.
 #[tokio::test]
 async fn what_they_saved_or_left_half_way() {

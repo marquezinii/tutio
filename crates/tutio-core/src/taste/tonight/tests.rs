@@ -415,6 +415,31 @@ fn something_different_is() {
     assert!(all.iter().all(|p| p.place != Place::Different));
 }
 
+/// Unlike what they watch isn't enough to be offered: somebody has to say it is good. Its rating
+/// does, and without one, how well known it is.
+#[test]
+fn something_different_is_good_too() {
+    let with = |rating: Option<&str>, fame: f64| {
+        let comedy = title(
+            "comedy",
+            "movie",
+            facts(&["Comedy"], 2010, 90),
+            fame,
+            rating,
+        );
+        let crime = title("crime", "movie", facts(CRIME, 2010, 110), 0.9, Some("8.0"));
+        let all = Evening::default()
+            .finished(&[("f1", CRIME), ("f2", CRIME)])
+            .with(vec![crime, comedy])
+            .picks(None, None);
+        all.iter().any(|p| p.place == Place::Different)
+    };
+    assert!(with(Some("7.4"), 0.2));
+    assert!(!with(Some("6.4"), 0.9), "well known, and not liked");
+    assert!(with(None, 0.9));
+    assert!(!with(None, 0.2), "nobody says anything of it");
+}
+
 /// Nothing to go by: what is well known, and said to be just that.
 #[test]
 fn a_new_profile_gets_what_is_popular() {
@@ -455,6 +480,39 @@ fn what_they_know_dropped_or_refused_is_not_offered() {
     for id in ["bored", "credits", "laugh0", "f1", "soon"] {
         assert!(!ids(&all).contains(&id), "{id}");
     }
+}
+
+/// "Not interested" says something of what is like it, but it doesn't take a whole mood away: who
+/// asks for a scare after turning a few down gets one, the least like those first.
+#[test]
+fn a_mood_asked_for_is_answered_whatever_was_turned_down() {
+    let scary = |id: &str, genres: &[&str], year| {
+        title(id, "movie", facts(genres, year, 100), 0.5, Some("7.0"))
+    };
+    let slasher: &[&str] = &["Horror", "Thriller"];
+    let mut evening = Evening::default().with(vec![
+        scary("alike1", slasher, 2011),
+        scary("alike2", slasher, 2012),
+        scary("other", &["Horror", "Fantasy", "Romance"], 1978),
+        title(
+            "laugh",
+            "movie",
+            facts(&["Comedy"], 2010, 90),
+            0.5,
+            Some("7.0"),
+        ),
+    ]);
+    for id in ["no1", "no2", "no3"] {
+        evening = evening.said(id, facts(slasher, 2011, 100), Opinion::NotInterested);
+    }
+    assert_eq!(
+        ids(&evening.picks(None, Some(Mood::Scared))),
+        ["other", "alike2", "alike1"]
+    );
+    // Nobody asked for it: it isn't brought up.
+    let any = evening.picks(None, None);
+    assert!(ids(&any).contains(&"laugh"));
+    assert!(ids(&any).iter().all(|id| !id.starts_with("alike")));
 }
 
 /// The next episode of a series they are watching, when it fits.

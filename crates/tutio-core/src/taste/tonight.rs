@@ -22,8 +22,8 @@ pub const CREDITS: u32 = 5;
 const LONGEST_EPISODE: u32 = 150;
 /// How much of a mood a title must have to be shown under it, 0 to 1.
 const BELONGS: f64 = 0.4;
-/// A title turned down by its likeness to others ("not interested") isn't offered, whatever was
-/// asked: the same floor as the "popular" row's.
+/// A title turned down by its likeness to others ("not interested") isn't brought up: the same
+/// floor as the "popular" row's. Asked for by its mood, it only goes last.
 const FLOOR: f64 = -0.3;
 /// Below this likeness to each of the last titles watched, it is something different.
 const UNLIKE: f64 = 0.22;
@@ -386,7 +386,7 @@ fn lately(evidence: &[Evidence]) -> Vec<&Evidence> {
 
 impl Table<'_> {
     /// Out already, new to the profile, not turned down: the candidates, each scored once.
-    fn scored(&self) -> Vec<Scored<'_>> {
+    fn scored(&self, ask: &Ask) -> Vec<Scored<'_>> {
         let (liked, refused) = suggest::compared(self.evidence);
         let mut seen = HashSet::new();
         self.candidates
@@ -394,7 +394,7 @@ impl Table<'_> {
             .filter(|c| c.facts.year.is_none_or(|y| y <= self.this_year))
             .filter(|c| !self.known.has(&c.meta, c.facts.year) && seen.insert(&c.meta.id))
             .map(|c| suggest::score(c, self.taste, self.evidence, &liked, &refused))
-            .filter(|s| s.score > FLOOR)
+            .filter(|s| s.score > FLOOR || ask.mood.is_some())
             .collect()
     }
 
@@ -423,7 +423,7 @@ impl Table<'_> {
 /// The answers for tonight, in the order they are shown: one of each [`Place`] first (three fit
 /// on the screen), then the ones that take their place when the person turns one down.
 pub fn picks(table: &Table<'_>, ask: &Ask) -> Vec<Pick> {
-    let scored = table.scored();
+    let scored = table.scored(ask);
     let mut fits: Vec<Fit<'_, '_>> = scored
         .iter()
         .filter_map(|s| {
@@ -658,7 +658,7 @@ pub fn unread(
             .map(|(_, kind, id)| (kind.to_owned(), id.to_owned()))
             .collect::<Vec<_>>()
     };
-    let (saved, scored) = (table.saved(), table.scored());
+    let (saved, scored) = (table.saved(), table.scored(ask));
     // Few are saved, and each may be the answer: they get a third of the questions.
     let mut out = best(&mut saved.iter().map(|(s, _)| s), max.div_ceil(3));
     out.extend(best(&mut scored.iter(), max - out.len()));
