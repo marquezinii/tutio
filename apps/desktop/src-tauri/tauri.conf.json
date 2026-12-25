@@ -24,7 +24,8 @@
         "transparent": false,
         "shadow": true,
         "backgroundColor": "#0D1019",
-        "visible": true
+        "visible": true,
+        "browserAcceleratorKeys": false
       }
     ],
     "security": {

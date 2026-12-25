@@ -7,7 +7,8 @@
   import PinPrompt from "#lib/components/PinPrompt.svelte";
   import BottomNav from "#lib/components/BottomNav.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
-  import { isAndroid } from "#lib/platform.ts";
+  import { isAndroid, isDesktopApp } from "#lib/platform.ts";
+  import { keepsMenu, windowKey } from "#lib/windowInput.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import Welcome from "#lib/components/Welcome.svelte";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
@@ -127,6 +128,27 @@
       box?.select();
     } else goto("/search");
   }
+  // The Windows app: the window is no browser tab (lib/windowInput.ts).
+  $effect(() => {
+    if (!isDesktopApp) return;
+    const onKey = (e: KeyboardEvent) => {
+      const action = windowKey(e);
+      if (!action) return;
+      e.preventDefault();
+      if (action === "back") history.back();
+      else history.forward();
+    };
+    // While developing, the menu is how to inspect an element.
+    const onMenu = (e: MouseEvent) => {
+      if (!import.meta.env.DEV && !keepsMenu(e.target as Element | null)) e.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("contextmenu", onMenu);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("contextmenu", onMenu);
+    };
+  });
   $effect(() => {
     document.addEventListener("click", openOutside);
     document.addEventListener("keydown", searchShortcut);
