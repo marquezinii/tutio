@@ -168,3 +168,48 @@ test("a playlist that is dead is given up, each way tried once", async ({ page, 
   await expect(page.getByRole("alert")).toBeVisible({ timeout: 10_000 });
   expect(asked).toBe(2);
 });
+
+test("a playlist's own subtitles are off until chosen, and one is on at a time", async ({ page, context }) => {
+  const track = (name: string, lang: string, on: string) =>
+    `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="${name}",LANGUAGE="${lang}",DEFAULT=${on},AUTOSELECT=${on},URI="${FILMS}/${lang}.m3u8"\n`;
+  const master = `#EXTM3U\n${track("English", "en", "YES")}${track("Deutsch", "de", "NO")}#EXT-X-STREAM-INF:BANDWIDTH=100000,CODECS="mp4a.40.2",SUBTITLES="s"\n${FILMS}/sound.m3u8\n`;
+  const lines = `#EXTM3U\n#EXT-X-TARGETDURATION:120\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-DISCONTINUITY\n#EXTINF:120.0,\n${FILMS}/lines.vtt\n#EXT-X-ENDLIST\n`;
+  const vtt = "WEBVTT\n\n00:00.000 --> 01:50.000\nHello\n";
+  const core = await webVersion(context, {
+    ...hls("film.m3u8", master),
+    ...hls("sound.m3u8"),
+    ...hls("en.m3u8", lines),
+    ...hls("de.m3u8", lines),
+    "lines.vtt": { cors: true, whole: true, body: vtt, type: "text/vtt" },
+  });
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
+  // The add-ons' subtitle comes well after the playlist's own.
+  let answer!: () => void;
+  const late = new Promise<void>((resolve) => (answer = resolve));
+  core.answers.web_subtitles = async () => (await late, [{ lang: "spa", title: "Add-on", select: false, vtt }]);
+  await saysOfHls(page, "");
+  await watch(page);
+  await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+  const on = () => page.evaluate(() => [...document.querySelector("video")!.textTracks].filter((t) => t.mode === "showing").map((t) => t.label));
+  const pick = async (name: RegExp) => {
+    await page.getByRole("button", { name: "Audio & subtitles" }).click();
+    await page.getByRole("menuitemradio", { name }).click();
+  };
+  await page.waitForTimeout(500);
+  expect(await on()).toEqual([]);
+  await pick(/German/);
+  await expect.poll(on).toEqual(["Deutsch"]);
+  await expect.poll(() => page.evaluate(() => [...document.querySelector("video")!.textTracks].find((t) => t.mode === "showing")?.cues?.[0]?.startTime)).toBe(0);
+  await page.keyboard.press("x");
+  await expect.poll(() => page.evaluate(() => [...document.querySelector("video")!.textTracks].find((t) => t.mode === "showing")?.cues?.[0]?.startTime)).toBe(0.1);
+  answer();
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")!.textTracks.length)).toBe(3);
+  await page.waitForTimeout(500);
+  expect(await on()).toEqual(["Deutsch"]);
+  await pick(/Spanish/);
+  await expect.poll(on).toEqual(["Add-on"]);
+  await pick(/English/);
+  await expect.poll(on).toEqual(["English"]);
+  await pick(/^Off$/);
+  await expect.poll(on).toEqual([]);
+});

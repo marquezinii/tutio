@@ -6,8 +6,9 @@
 //
 // Subtitles come from the worker already as WebVTT (`web_subtitles`) and go on as text tracks.
 // HLS plays natively where the browser can (Safari, newer Chromium), else, or when it then doesn't,
-// through hls.js, loaded only then. The `<video>` carries no `crossorigin`: video hosts rarely send CORS headers. Only a
-// sound mode changes that, and only for a host that turned out to send them (`Way`, webSound.ts).
+// through hls.js, loaded only then. The `<video>` carries no `crossorigin`: video hosts rarely
+// send CORS headers. Only a sound mode changes that, and only for a host that turned out to send
+// them (`Way`, webSound.ts).
 import { soundMode } from "./player/sound";
 import type { SoundShape } from "./player/soundDsp";
 import { readPlayerPrefs } from "./saved";
@@ -39,11 +40,14 @@ let hls: Hls | null = null;
 /** Bumped by every play and stop: a late answer about an older title is dropped. */
 let generation = 0;
 let subs: { track: HTMLTrackElement; lang: string; title: string; url: string }[] = [];
-/** Which of them is on, counted from 1 (0: none). */
+/** A playlist's own subtitles, which hls.js keeps, are numbered from here: whatever else arrives
+ * later, none changes its number. */
+const PLAYLIST_SUBS = 1000;
+/** The subtitle that is on: one of `subs`, counted from 1, or of the playlist's own (0: none). */
 let subOn = 0;
 /** Picks made in the subtitle menu: what was picked while others downloaded stays (R-PLAY-10). */
 let subPicks = 0;
-/** Until when a track switched on or off is the browser's own doing (`addSubtitle`). */
+/** Until when a track switched on or off is the browser's own doing (`newTracks`). */
 let oursUntil = 0;
 let subtitlesAsked = 0;
 /** The subtitles' delay for the title playing, in seconds. */
@@ -140,6 +144,8 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
   way = how;
   hls?.destroy();
   hls = null;
+  // The playlist's own subtitles went with it.
+  if (subOn >= PLAYLIST_SUBS) subOn = 0;
   if (how === "cors") v.crossOrigin = "anonymous";
   else v.removeAttribute("crossorigin");
   if (how !== "hls") {
@@ -158,6 +164,15 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
     // for a source. Not when the browser can play the film by itself: at the first no, it does.
     if (data.fatal || (v.readyState === 0 && playsHls(v))) broke(v, data.details);
   });
+  // The playlist's own subtitles: none is on unless picked (hls.js starts with its default one).
+  h.on(Hls.Events.MANIFEST_PARSED, () => (h.subtitleTrack = -1));
+  h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+    if (mine !== generation || hls !== h) return;
+    newTracks();
+    prop("track-list", trackList());
+  });
+  h.on(Hls.Events.MEDIA_ATTACHED, newTracks);
+  h.on(Hls.Events.SUBTITLE_FRAG_PROCESSED, () => hls === h && applySubDelay());
   h.loadSource(url);
   h.attachMedia(v);
   hls = h;
@@ -445,6 +460,10 @@ function trackList() {
     title: s.title,
     selected: s.track.track.mode === "showing",
   }));
+  hls?.subtitleTracks.forEach((s, i) => {
+    const id = PLAYLIST_SUBS + i;
+    list.push({ id, type: "sub", lang: s.lang, title: s.name, selected: id === subOn });
+  });
   return list;
 }
 
@@ -582,23 +601,30 @@ function addSubtitle(s: WebSubtitle, picked: number) {
   track.addEventListener("load", applySubDelay);
   video.append(track);
   subs.push({ track, lang: s.lang, title: s.title, url });
-  oursUntil = performance.now() + 1000;
+  newTracks();
   showSub(s.select && !subOn && subPicks === picked ? subs.length : subOn);
   prop("track-list", trackList());
+}
+
+/** Tracks were just put on the `<video>`: for a moment the browser picks among them by itself. */
+function newTracks() {
+  oursUntil = performance.now() + 1000;
 }
 
 /** Puts one subtitle on and the others off. */
 function showSub(id: number) {
   subOn = id;
   subs.forEach((s, i) => (s.track.track.mode = i + 1 === id ? "showing" : "disabled"));
+  if (hls) hls.subtitleTrack = id >= PLAYLIST_SUBS ? id - PLAYLIST_SUBS : -1;
   applySubDelay();
 }
 
 /** Moves every cue there is (of the subtitles that were on so far) by the delay, from where it
  * was written. */
 function applySubDelay() {
-  for (const s of subs) {
-    const cues = s.track.track.cues;
+  const playlists = hls?.subtitleTracks.map((s) => s.trackNode) ?? [];
+  for (const node of [...subs.map((s) => s.track), ...playlists]) {
+    const cues = node?.track.cues;
     if (!cues) continue;
     for (const cue of Array.from(cues) as VTTCue[]) {
       const own = cueTimes.get(cue) ?? [cue.startTime, cue.endTime];
