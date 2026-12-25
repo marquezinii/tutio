@@ -129,6 +129,48 @@ async fn for_you_answers_and_keeps_opinions_per_profile() {
     assert_eq!(marks, json!([]));
 }
 
+/// The films of a saga, from what the browser keeps (nothing is asked), with the active profile's
+/// marks. In a build without TMDB there is none.
+#[tokio::test]
+async fn a_saga_comes_with_what_the_active_profile_has_seen() {
+    let ask = json!({ "title": { "kind": "movie", "id": "tt1", "tmdbId": "11" }, "locale": "en" });
+    let (without, _) = web();
+    let none = call(&without, "saga", ask.clone()).await.unwrap();
+    assert_eq!(none, Value::Null);
+
+    let (web, _) = web_with(Config {
+        tmdb_token: Some("token".into()),
+        ..Config::default()
+    });
+    let films = json!({ "name": "Two of Them", "parts": [
+        { "id": 12, "title": "Second", "release_date": "2002-01-01" },
+        { "id": 11, "title": "First", "release_date": "2001-01-01" },
+    ]});
+    for (key, value) in [
+        ("sagaof|11", "7"),
+        ("saga|en-US|7", films.to_string().as_str()),
+        ("imdbid|movie|11", "tt1"),
+        ("imdbid|movie|12", "tt2"),
+    ] {
+        web.store.lock().unwrap().cache_put(key, value).unwrap();
+    }
+    let saga = call(&web, "saga", ask.clone()).await.unwrap();
+    assert_eq!(saga["name"], "Two of Them");
+    assert_eq!(saga["parts"][0]["name"], "First");
+    assert_eq!(saga["parts"][1]["type"], "movie");
+    assert_eq!(saga["current"], "tt1");
+    assert_eq!(saga["next"], "tt2");
+    assert_eq!(saga["seen"], json!([]));
+
+    let marks = json!({ "seen": true, "items": [
+        { "itemId": "tt2", "metaId": "tt2", "metaType": "movie", "name": "Second" }
+    ]});
+    call(&web, "watched_set", marks).await.unwrap();
+    let saga = call(&web, "saga", ask).await.unwrap();
+    assert_eq!(saga["seen"], json!(["tt2"]));
+    assert_eq!(saga["next"], Value::Null);
+}
+
 /// What a profile said about titles before it was a kids profile isn't shown to it: here there is
 /// no TMDB to tell a rating, so nothing is.
 #[tokio::test]

@@ -32,6 +32,7 @@ import type {
   SkipSegment,
   Profile,
   Progress,
+  Saga,
   SeenMark,
   Stream,
   SyncInfo,
@@ -195,6 +196,7 @@ export type Commands = {
   trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;
   title_cast: Cmd<{ title: LocalizeItem; episode: EpisodeRef | null }, TitleCast | null>;
   person: Cmd<{ name: string; personId: number | null; title: LocalizeItem; locale: string }, Person | null>;
+  saga: Cmd<{ title: LocalizeItem; locale: string }, Saga | null>;
   for_you: Cmd<{ refresh: boolean }, ForYou>;
   taste_starters: Cmd<None, MetaPreview[]>;
   taste_marks: Cmd<None, TasteMark[]>;
@@ -318,6 +320,7 @@ const names: { [K in CommandName]: true } = {
   trailers: true,
   title_cast: true,
   person: true,
+  saga: true,
   for_you: true,
   taste_starters: true,
   taste_marks: true,

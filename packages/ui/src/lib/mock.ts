@@ -4,6 +4,7 @@
 import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { mockForYou } from "./mockForYou";
+import { mockSaga } from "./mockSaga";
 import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
 import type {
   Addon,
@@ -373,6 +374,7 @@ const handlers: Handlers = {
   // No TMDB token in the preview: the add-on's own trailers.
   trailers: () => null,
   title_cast: ({ title, episode }) => mockCast(title, episode),
+  saga: ({ title, locale }) => mockSaga(title, locale, watched, forKids),
   ...taste,
   // A stand-in person: the preview's filmography is Cinemeta's most popular titles.
   person: async ({ name }) => {

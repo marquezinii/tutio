@@ -176,6 +176,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::localize::trailers,
             commands::people::title_cast,
             commands::people::person,
+            commands::saga::saga,
             commands::for_you::for_you,
             commands::for_you::taste_starters,
             commands::for_you::taste_marks,

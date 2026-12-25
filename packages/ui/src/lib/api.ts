@@ -250,6 +250,8 @@ export const api = {
    */
   person: (name: string, title: LocalizeItem, locale: string, personId: number | null = null) =>
     invoke("person", { name, personId, title, locale }),
+  /** The saga a film is part of, named in `locale` (TMDB): null when there is none to show. */
+  saga: (title: LocalizeItem, locale: string) => invoke("saga", { title, locale }),
   /** The "For you" page: from this device at once, or (`refresh`) asking for new titles. */
   forYou: (refresh: boolean) => invoke("for_you", { refresh }),
   tasteStarters: () => invoke("taste_starters"),

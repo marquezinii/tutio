@@ -67,13 +67,7 @@ impl Store {
             let mut new = Vec::new();
             for item in items {
                 if seen {
-                    let here: bool = self.conn.query_row(
-                        "SELECT EXISTS (SELECT 1 FROM watched
-                                        WHERE profile_id = ?1 AND item_id = ?2)",
-                        params![profile, item.item_id],
-                        |r| r.get(0),
-                    )?;
-                    if !here {
+                    if !self.is_seen(profile, &item.item_id)? {
                         new.push(item.clone());
                     }
                     self.mark_seen(profile, item)?;
@@ -83,6 +77,15 @@ impl Store {
             }
             Ok(new)
         })
+    }
+
+    /// Whether `profile` has a seen mark for this very film or episode.
+    pub fn is_seen(&self, profile: i64, item_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM watched WHERE profile_id = ?1 AND item_id = ?2)",
+            params![profile, item_id],
+            |r| r.get(0),
+        )?)
     }
 
     /// Seen marks for one title (the title itself and any of its episodes).

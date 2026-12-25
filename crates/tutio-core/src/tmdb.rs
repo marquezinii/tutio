@@ -1326,6 +1326,44 @@ impl Tmdb {
     }
 }
 
+// ---- sagas (R-DESC-12) ------------------------------------------------------------------------
+
+/// Films under one name, as TMDB keeps them (the rules on them are [`crate::saga`]'s).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Collection {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub parts: Vec<Listed>,
+}
+
+impl Tmdb {
+    /// The collection the film is part of; `None` for a film on its own.
+    pub async fn collection_of(&self, movie: u64) -> Result<Option<u64>> {
+        #[derive(Deserialize)]
+        struct Belongs {
+            id: u64,
+        }
+        #[derive(Default, Deserialize)]
+        struct Film {
+            #[serde(default, deserialize_with = "or_default")]
+            belongs_to_collection: Option<Belongs>,
+        }
+        let film: Film = self.get(&format!("/movie/{movie}"), &[]).await?;
+        Ok(film.belongs_to_collection.map(|c| c.id))
+    }
+
+    /// A collection's films, in no order, named in `language` (`pt-BR`) where TMDB has the name.
+    pub async fn collection(&self, id: u64, language: &str) -> Result<Collection> {
+        let mut found: Collection = self
+            .get(&format!("/collection/{id}"), &[("language", language)])
+            .await?;
+        found.name = clean(found.name.as_deref());
+        found.parts.retain(|film| !film.adult);
+        Ok(found)
+    }
+}
+
 // ---- how well known a title is (search) ------------------------------------------------------
 
 /// What Search asks about a title, to put first the one most people mean.
