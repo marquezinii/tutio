@@ -16,11 +16,15 @@ What lives here, and only here:
   its chance installs as Tutio opens.
 - `src-tauri/src/download.rs`: the package's resumable download (HTTP Range), so a download cut
   short continues where it stopped.
+- `src-tauri/src/place.rs`: opens the window at the size and place it was left at.
+- `src-tauri/src/links.rs`: the "Install" buttons of add-on pages (`stremio://` links): the switch
+  in Settings that has Windows open them with Tutio, and the address they bring to the page.
 - `src-tauri/tauri.conf.json`: window, installer (NSIS), updater feed. Identifier `app.tutio.desktop`.
 - `src-tauri/installer/`: installer artwork (`scripts/installer-art.py`) and `hooks.nsh`: before a
   silent update copies anything, it waits for files in `lib\` that another program holds open,
   and stops the update unchanged if they stay locked (NSIS would skip them and report success).
-  When somebody opened Tutio during the install, it opens Tutio at the end.
+  When somebody opened Tutio during the install, it opens Tutio at the end. Uninstalled, it
+  gives `stremio://` links back to the program that had them (`src/links.rs`).
 - `src-tauri/lib/`: libmpv-2.dll, downloaded by `scripts/fetch-libmpv.ps1`, not committed.
 
 Everything else (commands, state, sync) is in `crates/tutio-shell`.

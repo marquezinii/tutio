@@ -301,6 +301,11 @@ export const api = {
   discordAvailable: () => invoke("discord_available"),
   /** Desktop: what plays now (`null`: nothing). The backend decides whether Discord hears it. */
   discordPresence: (now: NowPlaying | null) => invoke("discord_presence", { now }),
+  /** Windows app: whether the "Install" buttons of add-on pages (stremio:// links) open Tutio. */
+  addonLinksOn: () => invoke("addon_links_on"),
+  setAddonLinks: (on: boolean) => invoke("addon_links_set", { on }),
+  /** Windows app: the address such a link asked to install, once. Refused under the family lock. */
+  takeAddonLink: () => invoke("addon_link_take"),
   torrentStats: () => invoke("torrent_stats"),
   /** "Skip intro / recap / credits": the file's chapters and, for anime, AniSkip's times. */
   skipSegments: (kind: string, videoId: string, chapters: Chapter[], duration: number) =>

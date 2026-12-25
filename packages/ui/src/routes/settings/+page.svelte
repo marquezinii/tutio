@@ -60,6 +60,22 @@
   // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
   const kids = $derived(isKids());
   let servicesShown = $state(false);
+  // The Windows app can open the "Install" links of add-on pages (R-ADD-2): offered to who may
+  // change add-ons. Windows keeps the choice, so it is asked, not read from the settings.
+  const linksShown = $derived(!isAndroid && !inWeb && !layout.mobile && !kids && !!access?.editable);
+  let links = $state(false);
+  async function setLinks(e: Event) {
+    const box = e.currentTarget as HTMLInputElement;
+    const on = box.checked;
+    try {
+      await api.setAddonLinks(on);
+      links = on;
+      flash(t("settings.playerSaved"));
+    } catch {
+      box.checked = links;
+      flash(t("settings.notSaved"));
+    }
+  }
   type Section = [string, MessageKey];
   const none: Section[] = [];
   const GROUPS: { label: string; sections: Section[] }[] = $derived([
@@ -80,6 +96,7 @@
     {
       label: t("settings.groupDevice"),
       sections: [
+        ...(linksShown ? ([["complementos", "nav.addons"]] as Section[]) : none),
         ["fontes", "settings.sources"],
         ["video", "settings.video"],
         ["aparencia", "settings.appearance"],
@@ -201,6 +218,7 @@
     if (!isAndroid) {
       api.discordAvailable().then((ok) => (discordOffered = ok)).catch(() => {});
       api.setting(DISCORD_KEY).then((v) => (discord = v === "1")).catch(() => {});
+      api.addonLinksOn().then((on) => (links = on)).catch(() => {});
     }
     loadSaved();
     refreshUpdates();
@@ -632,7 +650,7 @@
     <h2>{t("settings.groupDevice")}</h2>
     <p>{t("settings.groupDeviceText")}</p>
   </header>
-  {#if layout.mobile && !kids}
+  {#if (layout.mobile && !kids) || linksShown}
     <!-- Phones have no top bar link to Add-ons: it starts here. -->
     <section id="complementos">
       <header>
@@ -640,6 +658,16 @@
         <p>{t("settings.addonsText")}</p>
       </header>
       <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
+      {#if linksShown}
+        <div class="grid">
+          <span class="grid-label">{t("settings.addonLinks")}</span>
+          <label class="switch">
+            <input type="checkbox" checked={links} onchange={setLinks} aria-label={t("settings.addonLinks")} />
+            <span class="track" aria-hidden="true"></span>
+            <span class="hint">{t("settings.addonLinksHint")}</span>
+          </label>
+        </div>
+      {/if}
     </section>
   {/if}
   <section id="fontes">
@@ -1314,6 +1342,9 @@
     grid-template-columns: minmax(200px, 260px) 1fr;
     gap: 14px 20px;
     align-items: center;
+  }
+  .btn + .grid {
+    margin-top: 18px;
   }
   .grid > label:not(.switch),
   .grid-label {

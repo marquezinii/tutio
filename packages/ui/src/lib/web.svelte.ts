@@ -46,6 +46,9 @@ const LOCAL: Local = {
   device_insets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   discord_available: () => false,
   discord_presence: () => {},
+  addon_links_on: () => false,
+  addon_links_set: () => {},
+  addon_link_take: () => null,
   torrent_stats: () => null,
   // The video plays in the page itself (webPlayer.ts).
   play: ({ request }) => {

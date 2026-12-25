@@ -45,6 +45,8 @@ windows = { version = "0.101", features = [
     "Win32_Storage_FileSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Which program opens the install links of add-on pages.
+windows-registry = "0.101"
 
 [dev-dependencies]
 wiremock = "0.6.5"

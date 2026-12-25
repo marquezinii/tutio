@@ -18,9 +18,9 @@ use tauri::{AppHandle, Manager, Wry};
 
 pub use closing::{OpenWindow, open_again, open_as_configured};
 pub use player::{BoxFuture, NewPlayer, Player, SharedPlayer};
-/// The clock, and Discord's "Watching" rules, for the desktop app (which reaches the core only
-/// through here).
-pub use tutio_core::{clock, presence};
+/// The clock, Discord's "Watching" rules and which links install an add-on, for the desktop app
+/// (which reaches the core only through here).
+pub use tutio_core::{addon::install_link, clock, presence};
 
 /// Process start, for the startup-time measurement reported by `app_ready`.
 pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();

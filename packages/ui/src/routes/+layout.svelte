@@ -8,6 +8,7 @@
   import PinPrompt from "#lib/components/PinPrompt.svelte";
   import BottomNav from "#lib/components/BottomNav.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
+  import { addonLink } from "#lib/addonLink.svelte.ts";
   import { isAndroid, isDesktopApp } from "#lib/platform.ts";
   import { keepsMenu, wheelNotches, windowKey, zoomed, type Zoom } from "#lib/windowInput.ts";
   import { layout } from "#lib/layout.svelte.ts";
@@ -19,7 +20,7 @@
   import { net } from "#lib/net.svelte.ts";
   import { CONTACT } from "#lib/feedback.ts";
   import { untrack } from "svelte";
-  import { locale, setLocale, systemLocale, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, locale, setLocale, systemLocale, t } from "#lib/i18n/index.svelte.ts";
   import { showSavedLanguage, startLanguage } from "#lib/savedLanguage.ts";
   import { gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
   import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
@@ -288,6 +289,35 @@
       });
     });
   });
+
+  // An "Install" button on the web opened the Windows app (R-ADD-2): its address goes to the
+  // Add-ons page, for the person to confirm. Never over a film, nor before somebody said who is
+  // watching: who that is decides whether add-ons may change.
+  const takesLinks = !isAndroid && !inWeb;
+  let linksHeard = $state(0);
+  let linkRefused = $state<string | null>(null);
+  $effect(() => {
+    if (!takesLinks) return;
+    const off = listen("addon-link", () => linksHeard++);
+    return () => void off.then((f) => f());
+  });
+  $effect(() => {
+    void linksHeard;
+    if (!takesLinks || !ready || showGate || onboarding.open || isPlayer) return;
+    api.takeAddonLink().then(
+      (address) => {
+        if (!address) return;
+        addonLink.asked = address;
+        return goto("/addons");
+      },
+      (e) => (linkRefused = errorTextOr(e, "err.unexpected")),
+    );
+  });
+  $effect(() => {
+    if (!linkRefused) return;
+    const gone = setTimeout(() => (linkRefused = null), 6000);
+    return () => clearTimeout(gone);
+  });
 </script>
 
 <svelte:window bind:scrollY />
@@ -326,6 +356,7 @@
     {/key}
     {#if layout.mobile}<BottomNav />{/if}
     {#if notice}<UpdateNotice />{/if}
+    {#if linkRefused}<p class="toast" role="alert">{linkRefused}</p>{/if}
     <!-- Kept in the browser, Tutio opens without internet: what is on this device is all there is. -->
     {#if inWeb && !net.online}<p class="offline" role="status">{t("net.offline")}</p>{/if}
   {/if}

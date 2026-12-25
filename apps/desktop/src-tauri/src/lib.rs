@@ -4,6 +4,7 @@
 mod discord;
 mod download;
 mod installs;
+mod links;
 mod minimized;
 mod pace;
 mod place;
@@ -14,10 +15,12 @@ use tauri::{Window, WindowEvent};
 
 pub fn run() {
     tutio_shell::init_logging();
+    links::keep(std::env::args());
     let builder = tauri::Builder::default()
         // First, so a second copy quits before anything else starts. Also when this one has no
         // window any more and is only finishing an update.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            links::opened_again(app, args);
             tutio_shell::open_again(app);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -29,10 +32,19 @@ pub fn run() {
         tutio_shell::Platform {
             new_player: Box::new(player::create),
             updater: Box::new(updater::DesktopUpdater::default()),
-            commands: &["discord_available", "discord_presence"],
+            commands: &[
+                "discord_available",
+                "discord_presence",
+                "addon_links_on",
+                "addon_links_set",
+                "addon_link_take",
+            ],
             handler: Box::new(tauri::generate_handler![
                 discord::discord_available,
-                discord::discord_presence
+                discord::discord_presence,
+                links::addon_links_on,
+                links::addon_links_set,
+                links::addon_link_take
             ]),
             on_start: |_| {},
             open_window: place::open_window,

@@ -620,6 +620,46 @@ test("settings switch Discord's \"Watching\" on and keep it", async ({ page }) =
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toBeChecked();
 });
 
+const linkArrives = (page: Page, address: string) =>
+  page.evaluate((detail) => dispatchEvent(new CustomEvent("mock:addon-link", { detail })), address);
+
+test("settings let install links open Tutio, and keep it", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const links = page.getByRole("checkbox", { name: "Open install links with Tutio" });
+  await expect(links).not.toBeChecked();
+  await page.locator("#complementos label.switch", { has: links }).click();
+  await expect(links).toBeChecked();
+  await page.getByRole("link", { name: "Home" }).first().click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(links).toBeChecked();
+});
+
+test("an install link fills in the address and waits for the person, never over a film", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page).toHaveURL(/\/player/);
+  await linkArrives(page, "https://addon.example/key=secret/manifest.json");
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/player/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/addons$/);
+  const address = page.getByLabel("Add-on address");
+  await expect(address).toHaveValue("https://addon.example/key=secret/manifest.json");
+  // Who asks is said without the key, and it says so only of that address.
+  const asked = page.getByRole("status").filter({ hasText: "A page asked to install the add-on at addon.example" });
+  await expect(asked).toBeVisible();
+  // Enter goes nowhere: the button is not under the person's fingers.
+  await page.keyboard.press("Enter");
+  await expect(address).toHaveValue("https://addon.example/key=secret/manifest.json");
+  await address.fill("https://other.example/manifest.json");
+  await expect(asked).toHaveCount(0);
+  // Another one, with the page already open.
+  await linkArrives(page, "https://second.example/manifest.json");
+  await expect(address).toHaveValue("https://second.example/manifest.json");
+});
+
 test("settings connect Trakt with a code, show who is connected, and disconnect", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
@@ -1338,6 +1378,11 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.locator("ul.profiles").getByRole("button", { name: "Edit" })).toHaveCount(0);
   // The language decides which country rates its titles: not the kid's to change.
   await expect(page.getByRole("combobox", { name: "Language", exact: true })).toBeDisabled();
+  // Install links are refused, and there is nothing to switch.
+  await expect(page.locator("#complementos")).toHaveCount(0);
+  await linkArrives(page, "https://addon.example/manifest.json");
+  await expect(page.getByRole("alert").filter({ hasText: "Only the main profile can change add-ons." })).toBeVisible();
+  await expect(page).toHaveURL(/\/settings/);
   // Nothing goes to Discord from a kids profile.
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toHaveCount(0);
   // Nor to Trakt or SIMKL.
