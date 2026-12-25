@@ -7,11 +7,12 @@ use crate::addon::Addon;
 use crate::error::Result;
 
 impl Store {
-    /// Every installed addon in user order, enabled or not.
+    /// Every installed addon in user order, enabled or not. Two at the same position (each added
+    /// on a device that didn't know of the other) go by address: the same order everywhere.
     pub fn addons(&self) -> Result<Vec<Addon>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT transport_url, manifest, enabled FROM addons ORDER BY position")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT transport_url, manifest, enabled FROM addons ORDER BY position, transport_url",
+        )?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -249,6 +250,25 @@ mod tests {
         assert_eq!(ids, ["a2", "b"]);
         s.remove_addon("https://a/manifest.json").unwrap();
         assert_eq!(s.addons().unwrap().len(), 1);
+    }
+
+    /// Two devices that each added one before they synced hold both at the same position: the
+    /// order can't depend on which came first here (R-ADD-3), as it decides who fills a page.
+    #[test]
+    fn addons_at_the_same_position_come_in_the_same_order_on_every_device() {
+        let on = |urls: [&str; 2]| -> Vec<String> {
+            let s = Store::open_in_memory().unwrap();
+            for url in urls {
+                s.upsert_addon(&addon(url, "x")).unwrap();
+            }
+            s.conn
+                .execute("UPDATE addons SET position = 5", [])
+                .unwrap();
+            let all = s.addons().unwrap();
+            all.into_iter().map(|a| a.transport_url).collect()
+        };
+        let (a, b) = ("https://a/manifest.json", "https://b/manifest.json");
+        assert_eq!(on([a, b]), on([b, a]));
     }
 
     #[test]
