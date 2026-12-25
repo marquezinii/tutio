@@ -340,10 +340,11 @@ impl AppState {
             .collect()
     }
 
-    /// Re-read the addon list from the database after bulk changes.
+    /// Re-read the addon list from the database after bulk changes. Read with the list already
+    /// held: one installed while this waited for it would be missing until the next start.
     pub async fn reload_addons(&self) -> anyhow::Result<()> {
-        let fresh = self.store.lock().unwrap().addons()?;
-        *self.addons.write().await = fresh;
+        let mut addons = self.addons.write().await;
+        *addons = self.store.lock().unwrap().addons()?;
         Ok(())
     }
 
@@ -578,6 +579,30 @@ mod tests {
             .unwrap()
             .block_on(state.stop_engine());
         assert!(state.active_torrent.lock().unwrap().is_none());
+    }
+
+    /// The add-on list read again while another add-on is being installed (what the installed
+    /// ones gained, R-ADD-10, and a sync do that by themselves) doesn't lose the new one.
+    #[test]
+    fn the_addons_read_again_include_one_installed_meanwhile() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        runtime.unwrap().block_on(async {
+            let in_use = state.addons.read().await;
+            let installing = async {
+                let addon = tutio_core::Addon {
+                    transport_url: "https://a.example/manifest.json".into(),
+                    manifest: serde_json::from_str(r#"{"id": "a", "name": "A"}"#).unwrap(),
+                    enabled: true,
+                };
+                state.store.lock().unwrap().upsert_addon(&addon).unwrap();
+                drop(in_use);
+            };
+            // Read again first: it waits for the list, still in use, while the other installs.
+            let (read, ()) = tokio::join!(biased; state.reload_addons(), installing);
+            read.unwrap();
+            assert_eq!(state.addons.read().await.len(), 1);
+        });
     }
 
     /// One player, ever: a second caller while the first builds waits for it and gets the
