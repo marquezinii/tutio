@@ -33,7 +33,7 @@ use std::sync::Mutex;
 pub(crate) use crate::clock::now;
 use crate::error::{Error, Result};
 use crate::keys;
-use crate::store::Store;
+use crate::store::{CARRIED_OVER, Store};
 
 /// How long deletion markers are kept, here and on the server.
 const TOMBSTONE_DAYS: i64 = 180;
@@ -251,6 +251,12 @@ impl Store {
         tx.execute(
             "DELETE FROM settings WHERE key = ?1 OR key LIKE ?2 || '%'",
             [keys::FAMILY_LOCK, keys::PIN_TRIES_PREFIX],
+        )?;
+        // Whose this device is stays, but another account that already has its main profile
+        // keeps its own, however long ago it was chosen.
+        tx.execute(
+            "UPDATE settings SET updated_at = ?1 WHERE key = ?2",
+            rusqlite::params![CARRIED_OVER, keys::MAIN_PROFILE],
         )?;
         let keys = TABLES
             .iter()
@@ -965,6 +971,37 @@ mod tests {
             out.library.iter().all(|r| !r.deleted),
             "X's deletions don't go to Y"
         );
+    }
+
+    /// The main profile manages the add-ons and never becomes a kids one: whose it is, in a
+    /// family that already chose, isn't changed by a device that comes from a deleted account.
+    #[test]
+    fn after_deleting_the_account_another_one_keeps_its_main_profile() {
+        let st = Store::open_in_memory().unwrap();
+        st.settle_main_profile().unwrap();
+        let own = st.setting(keys::MAIN_PROFILE).unwrap().unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        st.forget_deleted_account("x").unwrap();
+        assert_eq!(st.setting(keys::MAIN_PROFILE).unwrap(), Some(own.clone()));
+
+        // Account Y chose its own long before this device settled on one.
+        let y = Store::open_in_memory().unwrap();
+        let theirs = y.create_profile("Leo", "#8CA0C8", None).unwrap().uid;
+        let family = Outbox {
+            profiles: y.outbox().unwrap().profiles,
+            settings: vec![SettingRow {
+                key: keys::MAIN_PROFILE.into(),
+                value: theirs.clone(),
+                updated_at: 100,
+            }],
+            ..Default::default()
+        };
+        st.mark_all_dirty().unwrap();
+        st.apply_pull("y", &family, &Default::default(), true)
+            .unwrap();
+        assert_eq!(st.setting(keys::MAIN_PROFILE).unwrap(), Some(theirs));
+        let sent = st.outbox().unwrap().settings;
+        assert!(sent.iter().all(|r| r.value != own), "{sent:?}");
     }
 
     #[tokio::test]
