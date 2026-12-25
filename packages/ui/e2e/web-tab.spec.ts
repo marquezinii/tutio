@@ -285,6 +285,21 @@ test("importing in a browser is from Stremio alone", async ({ context, page }) =
   await expect(page.getByText("Nuvio")).toHaveCount(0);
 });
 
+// What the account says of itself is a whole sentence here: beside the button, on a phone, it was
+// a column of single words with the button over it.
+test("on a phone an account whose sign-in expired says so in lines that can be read", async ({ context, page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const core = await webVersion(context);
+  core.answers.sync_status = { available: true, email: "ana@example.com", lastSync: 1, error: null, needsSignIn: true };
+  await page.goto("/settings");
+  const account = page.locator("#sync .account");
+  await expect(account.getByText("This device's sign-in has expired")).toBeVisible();
+  const said = (await account.locator(".who").boundingBox())!;
+  const now = (await account.getByRole("button", { name: "Sync now" }).boundingBox())!;
+  expect(said.width).toBeGreaterThan(180);
+  expect(now.y).toBeGreaterThanOrEqual(said.y + said.height);
+});
+
 // The browser keeps no safety backup (R-SYNC-14): the warning says so, and how to make one.
 test("signing out with changes the account doesn't have says they would be lost", async ({ context, page }) => {
   const core = await webVersion(context);

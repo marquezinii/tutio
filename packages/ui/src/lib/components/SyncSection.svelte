@@ -355,8 +355,10 @@
   .exported {
     overflow-wrap: anywhere;
   }
+  /* On a narrow phone the button goes under the account: what it says can be a whole sentence. */
   .account {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 14px;
     padding: 14px 16px;
@@ -375,7 +377,7 @@
     box-shadow: 0 0 0 4px rgba(240, 122, 122, 0.15);
   }
   .who {
-    flex: 1;
+    flex: 1 1 130px;
     display: flex;
     flex-direction: column;
     min-width: 0;
