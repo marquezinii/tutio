@@ -61,6 +61,59 @@ test("a subtitle delay holds for a subtitle chosen after it", async ({ page, con
   await expect.poll(starts).toEqual([null, 10.5]);
 });
 
+/** From where to where the subtitle's (red) letters can be read, in pixels up from the window's
+ * bottom. Behind the controls they are too dark. */
+async function letters(page: Page): Promise<[number, number]> {
+  const shot = (await page.screenshot()).toString("base64");
+  return page.evaluate(async (shot) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(shot), (c) => c.charCodeAt(0))]));
+    const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+    canvas.drawImage(image, 0, 0);
+    const { data, width, height } = canvas.getImageData(0, 0, image.width, image.height);
+    const rows = [...Array(height).keys()].filter((y) => {
+      for (let i = y * width * 4; i < (y + 1) * width * 4; i += 4) if (data[i] > 100 && data[i + 1] < 40 && data[i + 2] < 40) return true;
+      return false;
+    });
+    return [height - rows[rows.length - 1] - 1, height - rows[0]];
+  }, shot);
+}
+
+test("a subtitle is as tall as in the apps, and clear of the controls while they are up", async ({ page, context }) => {
+  const core = await webVersion(context, { "a.wav": {} });
+  core.answers.player_prefs_get = { subColor: "#FF0000" };
+  // The first is long enough to take more lines on a narrow screen; the second goes at the top.
+  const vtt = "WEBVTT\n\n00:00.000 --> 05:00.000\nHHHHHHHHH HHHHHHHHH HHHHHHHHH\nHHHHHHHHH\n\n05:00.000 --> 10:00.000 line:0\nH\n";
+  core.answers.web_subtitles = [{ lang: "eng", title: "One", select: true, vtt }];
+  const controls = page.locator(".ui.visible .bottom .seekbar");
+  const up = async () => page.viewportSize()!.height - ((await controls.boundingBox())?.y ?? 0);
+  const lowest = async () => (await letters(page))[0];
+
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  await page.keyboard.press("k");
+  for (const size of [{ width: 1920, height: 1080 }, { width: 390, height: 780 }, { width: 900, height: 450 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(lowest, { message: `${size.width}x${size.height}` }).toBeGreaterThan(await up());
+  }
+  // The controls go: back to the bottom. And up again with them.
+  await page.keyboard.press("k");
+  await expect(controls).toHaveCount(0);
+  await expect.poll(lowest).toBeLessThan(450 * 0.05);
+  await page.keyboard.press("k");
+  await expect.poll(lowest).toBeGreaterThan(await up());
+
+  // A capital at 5.3% of the window's smaller side, as mpv and Android draw it.
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.keyboard.press("6");
+  await page.keyboard.press("k");
+  await expect(controls).toHaveCount(0);
+  await expect.poll(lowest).toBeGreaterThan(1000);
+  const [low, high] = await letters(page);
+  expect((high - low) / 1080).toBeGreaterThan(0.03);
+  expect((high - low) / 1080).toBeLessThan(0.05);
+});
+
 test("without internet the film says so, and goes on from there once there is", async ({ page, context }) => {
   const films: Record<string, Film> = { "a.wav": {} };
   await webVersion(context, films);

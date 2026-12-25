@@ -54,6 +54,16 @@ let subtitlesAsked = 0;
 let subDelay = 0;
 /** Each cue's own times, before a subtitle delay moved it. */
 const cueTimes = new WeakMap<VTTCue, [number, number]>();
+/** How tall a subtitle's letters are at 100%, as a part of the window's smaller side: about what mpv
+ * and Android make them, so the size a person chose looks the same everywhere (R-SET-6). */
+const SUB_SIZE = 0.053;
+let subScale = 1;
+/** How much of the window's foot the controls take, in pixels: the same on every screen. */
+const CONTROLS = 110;
+/** The controls are on screen: subtitles stay above them. */
+let controlsUp = false;
+/** The cues that go at the bottom, wherever they are now. Others were written for another place. */
+const atBottom = new WeakSet<VTTCue>();
 let startingVolumeSet = false;
 let atEnd = false;
 let shownPicture = false;
@@ -172,7 +182,7 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
     prop("track-list", trackList());
   });
   h.on(Hls.Events.MEDIA_ATTACHED, newTracks);
-  h.on(Hls.Events.SUBTITLE_FRAG_PROCESSED, () => hls === h && applySubDelay());
+  h.on(Hls.Events.SUBTITLE_FRAG_PROCESSED, () => hls === h && arrangeCues());
   h.loadSource(url);
   h.attachMedia(v);
   hls = h;
@@ -383,6 +393,8 @@ function element(): HTMLVideoElement {
   // ours, Safari switches ours off. Ours is put back, for that moment only: a later change can be
   // the person's, in the system's own full-screen player.
   v.textTracks.addEventListener("change", () => performance.now() < oursUntil && showSub(subOn));
+  // How many lines the controls take depends on the window (a phone turned on its side).
+  addEventListener("resize", arrangeCues);
   v.addEventListener("enterpictureinpicture", () => prop("pip", true));
   v.addEventListener("leavepictureinpicture", () => prop("pip", false));
   document.body.prepend(v);
@@ -501,7 +513,7 @@ async function prefs(): Promise<PlayerPrefs> {
 
 /** Settings' subtitle look, as the cues' style (mpv's sub-scale, sub-color, sub-style, sub-bold). */
 function styleCues(p: PlayerPrefs) {
-  const scale = Math.min(2.5, Math.max(0.5, p.subScale ?? 1));
+  subScale = Math.min(2.5, Math.max(0.5, p.subScale ?? 1));
   const color = p.subColor && /^#[0-9a-f]{6}$/i.test(p.subColor) ? p.subColor : "#FFFFFF";
   const look =
     p.subStyle === "box"
@@ -515,7 +527,7 @@ function styleCues(p: PlayerPrefs) {
     tag.id = "web-player-cues";
     document.head.append(tag);
   }
-  tag.textContent = `video.web-player::cue { font-size: ${(scale * 1.6).toFixed(2)}rem; color: ${color}; font-weight: ${p.subBold ? 700 : 400}; ${look} }`;
+  tag.textContent = `video.web-player::cue { font-size: ${(subScale * SUB_SIZE * 100).toFixed(2)}vmin; color: ${color}; font-weight: ${p.subBold ? 700 : 400}; ${look} }`;
 }
 
 /** Starts `stream`, at `resumeAt` seconds; the title's events follow as "player" events. */
@@ -598,7 +610,7 @@ function addSubtitle(s: WebSubtitle, picked: number) {
   track.srclang = s.lang.slice(0, 3);
   track.src = url;
   // A browser reads a subtitle's lines only once it is switched on.
-  track.addEventListener("load", applySubDelay);
+  track.addEventListener("load", arrangeCues);
   video.append(track);
   subs.push({ track, lang: s.lang, title: s.title, url });
   newTracks();
@@ -616,12 +628,12 @@ function showSub(id: number) {
   subOn = id;
   subs.forEach((s, i) => (s.track.track.mode = i + 1 === id ? "showing" : "disabled"));
   if (hls) hls.subtitleTrack = id >= PLAYLIST_SUBS ? id - PLAYLIST_SUBS : -1;
-  applySubDelay();
+  arrangeCues();
 }
 
-/** Moves every cue there is (of the subtitles that were on so far) by the delay, from where it
- * was written. */
-function applySubDelay() {
+/** Every cue there is (of the subtitles that were on so far): moved by the delay, from the times it
+ * was written with, and out of the controls' way. */
+function arrangeCues() {
   const playlists = hls?.subtitleTracks.map((s) => s.trackNode) ?? [];
   for (const node of [...subs.map((s) => s.track), ...playlists]) {
     const cues = node?.track.cues;
@@ -631,8 +643,30 @@ function applySubDelay() {
       cueTimes.set(cue, own);
       cue.startTime = Math.max(0, own[0] + subDelay);
       cue.endTime = Math.max(0, own[1] + subDelay);
+      placeCue(cue);
     }
   }
+}
+
+/** Puts a cue that goes at the bottom above the controls while they are up, and back after. */
+function placeCue(cue: VTTCue) {
+  if (cue.line === "auto") atBottom.add(cue);
+  if (!atBottom.has(cue)) return;
+  const line = controlsUp ? -linesUp(cue) : "auto";
+  if (cue.line === line) return;
+  // Chromium doesn't draw the first move of a cue that is on screen, only those after it.
+  cue.line = 0;
+  cue.line = line;
+}
+
+/** On which line from the bottom a cue starts, to end above the controls. */
+function linesUp(cue: VTTCue): number {
+  const letter = subScale * SUB_SIZE * Math.min(innerWidth, innerHeight);
+  // A long line takes two on a narrow screen. Letters count as wide as capitals: a line too high can
+  // be read, one behind the controls can't.
+  const wraps = (line: string) => Math.max(1, Math.ceil((line.length * letter * 0.7) / innerWidth));
+  const own = cue.text.replace(/<[^>]*>/g, "").split("\n").reduce((n, line) => n + wraps(line), 0);
+  return own + Math.ceil(CONTROLS / (letter * 1.15));
 }
 
 /** mpv's commands the player screen sends: pause and mute toggles, seeks. */
@@ -659,9 +693,14 @@ export function seekTarget(now: number, length: number, n: number, how?: string)
   return Math.max(0, length ? Math.min(length, to) : to);
 }
 
-/** mpv's properties the player screen sets. Others (brightness, margins, audio delay) mean
- * nothing for a `<video>` and are ignored. */
+/** mpv's properties the player screen sets. Others (brightness, audio delay) mean nothing for a
+ * `<video>` and are ignored. */
 export async function webSet(name: string, value: string) {
+  if (name === "sub-margin-y") {
+    // Said in mpv's terms, and before there is a `<video>`: over mpv's own margin, the controls are up.
+    controlsUp = Number(value) > 22;
+    return arrangeCues();
+  }
   const v = video;
   if (!v) return;
   switch (name) {
@@ -689,7 +728,7 @@ export async function webSet(name: string, value: string) {
     }
     case "sub-delay":
       subDelay = Number(value) || 0;
-      applySubDelay();
+      arrangeCues();
       break;
     case "pip":
       if (value === "true" || value === "yes") {
