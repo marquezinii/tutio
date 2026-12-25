@@ -35,7 +35,7 @@
   import { DubChoice, wantedRegion } from "#lib/player/audio.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
   import { focusIn, menuKey } from "#lib/a11y.ts";
-  import { isAndroid } from "#lib/platform.ts";
+  import { isAndroid, isDesktopApp } from "#lib/platform.ts";
   import { touchPlayer } from "#lib/layout.svelte.ts";
   import { net } from "#lib/net.svelte.ts";
   import { showToSystem } from "#lib/webMedia.ts";
@@ -1276,6 +1276,7 @@
       menuOpen: !!menu,
       fullscreen,
       onButton: e.target instanceof HTMLButtonElement,
+      f11: isDesktopApp,
     });
     switch (action?.kind) {
       case "toggle":

@@ -10,6 +10,7 @@ export default {
   "nav.homeLink": "Tutio, accueil",
   "win.minimize": "Réduire",
   "win.maximize": "Agrandir",
+  "win.restore": "Restaurer",
   "win.close": "Fermer",
   "profile.current": "Profil : {name}. Changer de profil",
   "profile.manage": "Gérer les profils",

@@ -6,7 +6,9 @@
   import { accountPage } from "#lib/accountPage.ts";
   import { api, inTauri, inWeb } from "#lib/api.ts";
   import { layout } from "#lib/layout.svelte.ts";
+  import { watchMaximized } from "#lib/maximized.ts";
   import { inSection } from "#lib/nav.ts";
+  import { isDesktopApp } from "#lib/platform.ts";
   import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { menuKey } from "#lib/a11y.ts";
   import Avatar from "./Avatar.svelte";
@@ -20,6 +22,10 @@
   let { solid = false, bare = false }: { solid?: boolean; bare?: boolean } = $props();
   // Outside the desktop shell (browser preview) the window controls do nothing.
   const win = inTauri ? getCurrentWindow() : null;
+  let maximized = $state(false);
+  $effect(() => {
+    if (win && isDesktopApp) return watchMaximized(win, (now) => (maximized = now));
+  });
 
   // A kids profile has no add-ons to manage (R-PROF-10).
   const nav = $derived([
@@ -189,7 +195,9 @@
   {#if !layout.mobile && !inWeb}
   <div class="controls" data-modal-keep>
     <button aria-label={t("win.minimize")} onclick={() => win?.minimize()}><Icon name="minimize" size={16} /></button>
-    <button aria-label={t("win.maximize")} onclick={() => win?.toggleMaximize()}><Icon name="maximize" size={13} /></button>
+    <button aria-label={maximized ? t("win.restore") : t("win.maximize")} onclick={() => win?.toggleMaximize()}>
+      <Icon name={maximized ? "restore" : "maximize"} size={maximized ? 15 : 13} />
+    </button>
     <button class="close" aria-label={t("win.close")} onclick={() => win?.close()}><Icon name="close" size={16} /></button>
   </div>
   {/if}

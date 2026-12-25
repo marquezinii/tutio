@@ -25,6 +25,8 @@ export interface KeyContext {
   fullscreen: boolean;
   /** Focus is on a button: Space presses it. */
   onButton: boolean;
+  /** F11 is the app's (Windows). In a browser it is the browser's own full screen. */
+  f11: boolean;
 }
 
 interface KeyLike {
@@ -90,6 +92,8 @@ export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | nul
     case "f":
     case "F":
       return { kind: "fullscreen" };
+    case "F11":
+      return ctx.f11 ? { kind: "fullscreen" } : null;
     case "Escape":
       return ctx.fullscreen ? { kind: "fullscreen" } : { kind: "back" };
   }

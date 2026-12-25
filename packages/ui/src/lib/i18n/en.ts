@@ -10,6 +10,7 @@ export const en = {
   "nav.homeLink": "Tutio, home",
   "win.minimize": "Minimize",
   "win.maximize": "Maximize",
+  "win.restore": "Restore",
   "win.close": "Close",
   "profile.current": "Profile: {name}. Switch profile",
   "profile.manage": "Manage profiles",
