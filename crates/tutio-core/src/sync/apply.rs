@@ -7,6 +7,7 @@ use super::{
     ACCOUNT_PREFIX, AddonChanges, AddonRow, LibraryRow, ListItemRow, ListRow, ProfileRow,
     ProgressRow, SettingRow, WatchedRow, misspelled_live, normal_spelling, normalised_addons,
 };
+use crate::addon::STOCK_ADDONS;
 use crate::error::Result;
 use crate::keys::PROFILE_PREFS_PREFIX;
 use crate::store::{CARRIED_OVER, Store};
@@ -496,6 +497,19 @@ impl Store {
             let stone = self.stone_at(0, "addon", &r.transport_url)?;
             if r.deleted && local.is_none() {
                 self.remember_deletion(0, "addon", &r.transport_url, r.updated_at, stone)?;
+            }
+            // A new device's own stock add-on (dated 0: nobody chose it), removed here so long
+            // ago that the account forgot: it is told again.
+            if stone.is_some()
+                && !r.deleted
+                && r.updated_at == 0
+                && STOCK_ADDONS.contains(&r.transport_url.as_str())
+            {
+                self.conn.execute(
+                    "UPDATE tombstones SET dirty = 1
+                     WHERE profile_id = 0 AND kind = 'addon' AND item_key = ?1",
+                    [&r.transport_url],
+                )?;
             }
             if !Self::is_news(local, stone, r.updated_at, r.deleted) {
                 continue;

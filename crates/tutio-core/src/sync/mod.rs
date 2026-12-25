@@ -30,6 +30,7 @@ pub use wire::{
 use std::collections::HashSet;
 use std::sync::Mutex;
 
+use crate::addon::STOCK_ADDONS;
 pub(crate) use crate::clock::now;
 use crate::error::{Error, Result};
 use crate::keys;
@@ -133,13 +134,16 @@ fn pending_key(user: &str) -> String {
 impl Store {
     /// Forget sent deletions older than the server keeps them (see the 20261216 migration).
     /// Not the seen marks of a profile connected to Trakt or SIMKL: they keep the history for
-    /// good, and the next import would bring back what the person took off here.
+    /// good, and the next import would bring back what the person took off here. Nor a stock
+    /// add-on's: every new device brings its own to the account, which would install it again.
     fn drop_old_tombstones(&self) -> Result<()> {
+        let [catalog, subtitles] = STOCK_ADDONS;
         self.conn.execute(
             "DELETE FROM tombstones WHERE dirty = 0 AND deleted_at < ?1
                AND NOT (kind = 'watched' AND EXISTS (SELECT 1 FROM tracker_accounts a
-                        WHERE a.profile_id = tombstones.profile_id))",
-            [now() - TOMBSTONE_DAYS * 86_400],
+                        WHERE a.profile_id = tombstones.profile_id))
+               AND NOT (kind = 'addon' AND item_key IN (?2, ?3))",
+            rusqlite::params![now() - TOMBSTONE_DAYS * 86_400, catalog, subtitles],
         )?;
         Ok(())
     }
@@ -245,7 +249,7 @@ impl Store {
         // stock add-on's stays, which keeps it from being installed again at launch.
         tx.execute(
             "DELETE FROM tombstones WHERE kind <> 'addon' OR item_key NOT IN (?1, ?2)",
-            [crate::CINEMETA_URL, crate::OPENSUBTITLES_URL],
+            STOCK_ADDONS,
         )?;
         // The family lock is that account's too (`family_locked`), and PIN lockouts go with the PINs.
         tx.execute(
@@ -497,37 +501,72 @@ mod tests {
     use crate::store::{Progress, SEEDED_PROFILE};
 
     /// Trakt and SIMKL never forget: the mark a person took off here comes back with an import
-    /// unless its deletion is still known, however old (R-TRK-4).
+    /// unless its deletion is still known, however old (R-TRK-4). So does a stock add-on, with
+    /// the next device that signs in: each one brings its own.
     #[test]
-    fn old_deletions_go_except_seen_marks_of_a_connected_profile() {
+    fn old_deletions_go_except_seen_marks_of_a_connected_profile_and_stock_addons() {
         let s = Store::open_in_memory().unwrap();
         let other = s.create_profile("Bia", "#000", None).unwrap().id;
         s.connect_tracker(SEEDED_PROFILE, "trakt", "t", None, None, None)
             .unwrap();
         let old = now() - (TOMBSTONE_DAYS + 1) * 86_400;
-        for (profile, kind) in [
-            (SEEDED_PROFILE, "watched"),
-            (SEEDED_PROFILE, "library"),
-            (other, "watched"),
+        for (profile, kind, key) in [
+            (SEEDED_PROFILE, "watched", "tt1"),
+            (SEEDED_PROFILE, "library", "tt1"),
+            (other, "watched", "tt1"),
+            (0, "addon", crate::CINEMETA_URL),
+            (0, "addon", NORMAL),
         ] {
             s.conn
                 .execute(
                     "INSERT INTO tombstones (profile_id, kind, item_key, deleted_at, dirty)
-                     VALUES (?1, ?2, 'tt1', ?3, 0)",
-                    rusqlite::params![profile, kind, old],
+                     VALUES (?1, ?2, ?3, ?4, 0)",
+                    rusqlite::params![profile, kind, key, old],
                 )
                 .unwrap();
         }
         s.drop_old_tombstones().unwrap();
         let left: Vec<(i64, String)> = s
             .conn
-            .prepare("SELECT profile_id, kind FROM tombstones")
+            .prepare("SELECT profile_id, item_key FROM tombstones ORDER BY profile_id")
             .unwrap()
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(left, [(SEEDED_PROFILE, "watched".to_owned())]);
+        assert_eq!(
+            left,
+            [
+                (0, crate::CINEMETA_URL.to_owned()),
+                (SEEDED_PROFILE, "tt1".to_owned())
+            ]
+        );
+
+        // A new device brought its own to the account, which no longer knew: it is told again,
+        // once. One somebody installed is theirs, and arrives.
+        let stock = addon_row(crate::CINEMETA_URL, 0, false);
+        s.apply_pull(
+            "u",
+            &pull_of(vec![stock.clone()]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        assert!(s.pending_addons("u").unwrap().is_empty());
+        let out = s.outbox().unwrap();
+        let told: Vec<_> = out.addons.iter().filter(|r| r.deleted).collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].transport_url, crate::CINEMETA_URL);
+        s.mark_pushed(&out).unwrap();
+        assert!(s.outbox().unwrap().addons.iter().all(|r| !r.deleted));
+        s.apply_pull(
+            "u",
+            &pull_of(vec![addon_row(crate::CINEMETA_URL, now(), false)]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(s.pending_addons("u").unwrap().len(), 1);
     }
 
     /// A position in an episode of "tt1", with a source that must never leave the device.

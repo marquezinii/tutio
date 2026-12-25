@@ -16,6 +16,8 @@ use crate::types::{
 pub const CINEMETA_URL: &str = "https://v3-cinemeta.strem.io/manifest.json";
 /// Subtitles for movies and series (installed with Cinemeta on first launch, as in Stremio).
 pub const OPENSUBTITLES_URL: &str = "https://opensubtitles-v3.strem.io/manifest.json";
+/// The add-ons Tutio installs by itself on a new device.
+pub(crate) const STOCK_ADDONS: [&str; 2] = [CINEMETA_URL, OPENSUBTITLES_URL];
 
 /// Same set as JavaScript's `encodeURIComponent`, which is what addon SDKs expect.
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC

@@ -68,7 +68,7 @@ impl Store {
     /// removing them all doesn't bring them back. One already installed (`installed` lists the
     /// addresses here), or removed by the person, is marked as settled here.
     pub fn pending_default_addons(&self, installed: &[&str]) -> Vec<&'static str> {
-        [crate::CINEMETA_URL, crate::OPENSUBTITLES_URL]
+        crate::addon::STOCK_ADDONS
             .into_iter()
             .filter(|url| {
                 let key = default_marker(url);
