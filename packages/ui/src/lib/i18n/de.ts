@@ -22,7 +22,6 @@ export default {
   "share.copied": "Kopiert",
   "share.manual": "Markiere und kopiere den Text manuell.",
   "filter.rating": "IMDb-Mindestbewertung",
-  "filter.local": "Bibliothek und Verlauf",
   "filter.empty": "Keine Treffer. Entferne einen Filter.",
   "family.idle": "Nach Inaktivität nach dem Profil fragen",
   "family.hint": "Auf diesem Gerät nach einer Pause zur Profilauswahl zurückkehren. Der Player läuft ungestört. Geschützte Profile fragen erneut nach der PIN.",
@@ -131,6 +130,7 @@ export default {
   "search.none": "Keine Treffer für „{q}“. Prüfe die Schreibweise oder versuche einen anderen Namen.",
   "search.failed": "Deine Add-ons waren nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
   "search.noSearch": "Keins deiner Add-ons kann suchen. Die Suche nutzt Add-ons, deren Kataloge sie anbieten.",
+  "search.saved": "Mediathek und Verlauf",
 
   "library.title": "Mediathek",
   "library.all": "Alle",

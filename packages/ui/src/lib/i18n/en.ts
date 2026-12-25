@@ -22,7 +22,6 @@ export const en = {
   "share.copied": "Copied",
   "share.manual": "Select the text and copy it manually.",
   "filter.rating": "Minimum IMDb rating",
-  "filter.local": "Library and watch history",
   "filter.empty": "No matches. Try clearing a filter.",
   "family.idle": "Ask who’s watching after inactivity",
   "family.hint": "On this device, return to profile selection after a break. The player is never interrupted. Locked profiles require their PIN again.",
@@ -133,6 +132,7 @@ export const en = {
   "search.none": "Nothing found for “{q}”. Check the spelling or try another name.",
   "search.failed": "Your add-ons couldn't be reached. Check your connection and try again.",
   "search.noSearch": "None of your add-ons can search. Search uses the add-ons whose catalogs offer it.",
+  "search.saved": "Library and watch history",
 
   // library
   "library.title": "Library",

@@ -13,7 +13,7 @@
   import { typeRank } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
-  import { shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
+  import { MAX_NAMES, shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
   import { localized, request } from "#lib/localize.svelte.ts";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
@@ -21,9 +21,6 @@
   import type { CustomList, LibraryItem } from "#lib/types.ts";
 
   const SORT_KEY = "tutio.librarySort";
-  // More than this many titles keep the add-ons' names for finding and sorting: asking for them all
-  // would keep the rest of the app waiting.
-  const MAX_NAMES = 500;
   const SORTS: Sort[] = ["recent", "oldest", "name"];
 
   const { back, keep } = openView();
@@ -166,7 +163,8 @@
   const asMeta = (it: LibraryItem) => ({ ...titled(it), name: it.name, poster: it.poster, genres: [] });
   const nameOf = (i: LibraryItem) => localized(titled(i))?.name ?? i.name;
   const shown = $derived(shownTitles(items ?? [], { kind: filter, query, sort, nameOf, locale: locale() }));
-  // The cards ask for their names as they come into view; finding and sorting need them all.
+  // The cards ask for their names as they come into view; finding and sorting need them all (a
+  // library past MAX_NAMES is found and sorted by the add-ons' names).
   $effect(() => {
     if (items && items.length <= MAX_NAMES && (query.trim() || sort === "name")) request(...items.map(titled));
   });

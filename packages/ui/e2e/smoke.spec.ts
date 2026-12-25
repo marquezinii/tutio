@@ -1550,14 +1550,82 @@ test("a shared device can ask for the viewer again now", async ({ page }) => {
   await expect(page.getByText(/Titles you play or mark/)).toBeVisible();
 });
 
-test("search applies year and genre on a phone and resets with the query", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 760 });
+// What the profile keeps is found too (R-DESC-12): "Show 2" is in the preview's history, and here
+// the series list only brings it when asked by its whole name.
+async function withoutShow2(page: Page) {
+  await page.route(/\/catalog\/series\/.*search=/, (route) => {
+    const whole = decodeURIComponent(route.request().url()).includes("search=show 2");
+    return route.fulfill({ json: { metas: titles("series").filter((m) => whole || m.name !== "Show 2") } });
+  });
+}
+const KEPT = "Library and watch history";
+
+test("a title of one's own that no catalog brought shows under the results, and nothing jumps", async ({ page }) => {
   await openHome(page);
-  await search(page, "film 2");
-  await page.getByLabel("Genre", { exact: true }).selectOption("Drama");
-  await page.getByLabel("Year", { exact: true }).selectOption("2024");
-  await expect(topResult(page)).toBeVisible();
-  await page.getByRole("textbox", { name: "Search" }).clear();
-  await search(page, "show 3");
-  await expect(page.getByLabel("Year", { exact: true })).toHaveValue("");
+  await withoutShow2(page);
+  await search(page, "sho");
+  await expect(page.locator(".results h2").last()).toHaveText(KEPT);
+  const kept = page.locator(".results .shelf").filter({ has: page.getByRole("heading", { name: KEPT }) });
+  await expect(kept.getByRole("link")).toHaveText([/Show 2/]);
+  const first = page.locator(".results h2").first();
+  const before = await first.boundingBox();
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(/\/catalog\/.*search=show%202/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  // While the next answer is on its way the page is still about the last one.
+  await page.getByRole("textbox", { name: "Search" }).fill("show 2");
+  await expect(page.locator(".box.busy")).toBeVisible();
+  await expect(kept).toBeVisible();
+  answer();
+  await expect(topResult(page).getByRole("link", { name: /Show 2/ })).toBeVisible();
+  await expect(kept).toHaveCount(0);
+  expect(await first.boundingBox()).toEqual(before);
+});
+
+test("going back to a search with one's own titles finds its rows and the card opened", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await withoutShow2(page);
+  await search(page, "sho");
+  const rows = page.locator(".results .scroll-x");
+  await expect(rows).toHaveCount(3);
+  await rows.first().evaluate((el) => el.scrollTo({ left: 400, behavior: "instant" }));
+  const left = await rows.first().evaluate((el) => el.scrollLeft);
+  expect(left).toBeGreaterThan(200);
+  await rows.last().getByRole("link", { name: /Show 2/ }).click();
+  await expect(page.getByRole("heading", { name: "Show 2", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(rows.last().getByRole("link", { name: /Show 2/ })).toBeFocused();
+  await expect.poll(() => rows.first().evaluate((el, x) => Math.abs(el.scrollLeft - x), left)).toBeLessThan(3);
+});
+
+test("without internet one's own titles don't wait for the catalogs", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Search" }).first().click();
+  // The catalogs are never heard from again.
+  await page.route(/\/catalog\/.*search=/, () => {});
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await page.getByRole("textbox", { name: "Search" }).fill("show 2");
+  await expect(page.locator(".results").getByRole("link", { name: /Show 2/ })).toBeVisible();
+  await expect(page.locator(".waiting")).toHaveCount(0);
+});
+
+test.describe("in Portuguese", () => {
+  test.use({ locale: "pt-BR" });
+  // Saved by its name in the file, never on screen before: found by the name its card has.
+  test("a saved title is found by its name in the app's language", async ({ page }) => {
+    await fixedCinemeta(page);
+    await page.addInitScript(() => sessionStorage.setItem("tutio.profileChosen", "a"));
+    await page.goto("/import?seed&fail=search");
+    await page.getByRole("button", { name: /IMDb CSV/ }).click();
+    await page.getByLabel("Cole uma lista CSV aqui").fill("Const,Title,Title Type\ntt0099785,Home Alone,Movie");
+    await page.getByRole("button", { name: "Conferir títulos" }).click();
+    await page.getByRole("button", { name: "Importar", exact: true }).click();
+    await page.getByRole("link", { name: "Buscar" }).first().click();
+    await page.getByRole("textbox", { name: "Buscar" }).fill("esqueceram");
+    await expect(page.locator(".results").getByRole("link", { name: "Esqueceram de Mim" })).toBeVisible();
+  });
 });

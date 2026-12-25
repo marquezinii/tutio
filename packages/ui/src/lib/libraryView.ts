@@ -1,6 +1,10 @@
 // Which of the library's titles are shown, and in what order.
 import type { LibraryItem } from "./types";
 
+/** Finding a title by the name shown takes the names of them all, and asking for more than this
+ * many would keep the rest of the app waiting. */
+export const MAX_NAMES = 500;
+
 export type LibrarySort = "recent" | "oldest" | "name";
 
 interface View {

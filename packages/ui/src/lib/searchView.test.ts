@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SearchResults, SearchRow } from "./commands";
-import { kindsOf, ofKind, toAnswer } from "./searchView";
-import type { MetaPreview } from "./types";
+import { kindsOf, ofKind, savedMatches, toAnswer } from "./searchView";
+import type { LibraryItem, MetaPreview } from "./types";
 
 const title = (type: string, id: string): MetaPreview => ({ id, type, name: id, genres: [] });
 
@@ -54,5 +54,34 @@ describe("one kind of title", () => {
     const view = ofKind(answer, "anime");
     expect(view.kind).toBe("");
     expect(view.rows).toHaveLength(3);
+  });
+});
+
+// R-DESC-12.
+describe("what the profile keeps, beside an answer", () => {
+  const kept = (metaId: string, name: string, metaType = "movie", addedAt = 1): LibraryItem => ({ metaId, metaType, name, poster: null, addedAt });
+  const own = [kept("g", "The Godfather"), kept("d", "Dark", "series", 3), kept("m", "Dark Matter", "series", 2)];
+  const inPortuguese: Record<string, string> = { g: "O Poderoso Chefão" };
+  const names = { nameOf: (i: LibraryItem) => inPortuguese[i.metaId] ?? i.name, locale: "pt-BR" };
+  const found = (query: string, rows: SearchRow[] | null, kind = "") =>
+    savedMatches(own, toAnswer(query, rows && results(rows)), kind, names).map((i) => i.metaId);
+
+  it("finds_a_title_by_the_name_the_person_sees_and_by_the_add_ons", () => {
+    expect(found("poderoso", null)).toEqual(["g"]);
+    expect(found("chefao", null)).toEqual(["g"]);
+    expect(found("godfather", null)).toEqual(["g"]);
+  });
+
+  it("leaves_out_what_the_catalogs_found", () => {
+    expect(found("dark", null)).toEqual(["d", "m"]);
+    expect(found("dark", [row("series", ["d", "x"])])).toEqual(["m"]);
+  });
+
+  it("keeps_to_the_kind_picked", () => {
+    const rows = [row("series", ["x"]), row("movie", ["y"])];
+    expect(found("dark", rows, "movie")).toEqual([]);
+    expect(found("dark", rows, "series")).toEqual(["d", "m"]);
+    // Out of reach there are no kinds to pick from: all of them.
+    expect(found("dark", null, "movie")).toEqual(["d", "m"]);
   });
 });

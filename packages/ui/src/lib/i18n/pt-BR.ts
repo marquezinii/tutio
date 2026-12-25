@@ -22,7 +22,6 @@ export default {
   "share.copied": "Copiado",
   "share.manual": "Selecione o texto e copie manualmente.",
   "filter.rating": "Nota mínima no IMDb",
-  "filter.local": "Biblioteca e histórico",
   "filter.empty": "Nenhum título com esses filtros. Tente limpar um deles.",
   "family.idle": "Perguntar quem está assistindo após inatividade",
   "family.hint": "Neste aparelho, volte à seleção de perfis após uma pausa. O player continua sem interrupção. Perfis protegidos pedem o PIN de novo.",
@@ -131,6 +130,7 @@ export default {
   "search.none": "Nada encontrado para “{q}”. Confira a grafia ou tente outro nome.",
   "search.failed": "Não deu para falar com seus addons. Confira sua conexão e tente de novo.",
   "search.noSearch": "Nenhum dos seus addons faz buscas. A busca usa os addons cujos catálogos oferecem isso.",
+  "search.saved": "Biblioteca e histórico",
 
   "library.title": "Biblioteca",
   "library.all": "Tudo",

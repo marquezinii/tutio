@@ -22,7 +22,6 @@ export default {
   "share.copied": "Copiado",
   "share.manual": "Selecciona el texto y cópialo manualmente.",
   "filter.rating": "Nota mínima de IMDb",
-  "filter.local": "Biblioteca e historial",
   "filter.empty": "Sin resultados. Prueba a quitar un filtro.",
   "family.idle": "Preguntar quién está viendo tras un período de inactividad",
   "family.hint": "En este dispositivo, vuelve a la selección de perfil tras una pausa. No se interrumpe el reproductor. Los perfiles protegidos vuelven a pedir el PIN.",
@@ -131,6 +130,7 @@ export default {
   "search.none": "No hay resultados para «{q}». Revisa la ortografía o prueba otro nombre.",
   "search.failed": "No se pudo contactar con tus complementos. Revisa tu conexión e inténtalo de nuevo.",
   "search.noSearch": "Ninguno de tus complementos permite buscar. La búsqueda usa los complementos cuyos catálogos lo ofrecen.",
+  "search.saved": "Biblioteca e historial",
 
   "library.title": "Biblioteca",
   "library.all": "Todo",

@@ -1,9 +1,11 @@
 // What the search page shows of an answer: the kinds of title there are, and what is left of
-// the top result and the rows once one is picked. The order is the backend's (R-DESC-4).
+// the top result and the rows once one is picked. The order is the backend's (R-DESC-4). And what
+// the profile keeps by those words (R-DESC-12).
 import { rowKey, typeRank } from "./catalogs";
 import type { SearchResults } from "./commands";
+import { shownTitles } from "./libraryView";
 import { outcome } from "./outcome";
-import type { CatalogRef, MetaPreview } from "./types";
+import type { CatalogRef, LibraryItem, MetaPreview } from "./types";
 
 /** One add-on's list of results; `key` tells it apart from the others on the page. */
 export interface ResultRow {
@@ -54,4 +56,22 @@ export function ofKind(answer: Answer, kind: string): { kind: string; top: MetaP
     top: answer.top.filter((m) => m.type === kind),
     rows: answer.rows.filter((r) => r.catalog.type === kind),
   };
+}
+
+/** The most titles of its own the page shows beside an answer. */
+const MAX_SAVED = 24;
+
+/** The titles of the library and the watch history (`own`) that go by the words of `answer` and
+ * that no catalog brought. By the answer's words, not the ones being typed: they change together
+ * with the rows, not at each letter. */
+export function savedMatches(
+  own: LibraryItem[],
+  answer: Answer,
+  kind: string,
+  names: { nameOf: (item: LibraryItem) => string; locale: string },
+): LibraryItem[] {
+  const found = new Set(answer.rows.flatMap((r) => r.items.map((m) => m.id)));
+  return shownTitles(own, { ...names, query: answer.query, kind: ofKind(answer, kind).kind || "all", sort: "recent" })
+    .filter((i) => !found.has(i.metaId))
+    .slice(0, MAX_SAVED);
 }

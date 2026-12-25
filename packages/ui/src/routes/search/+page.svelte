@@ -1,11 +1,12 @@
 <script lang="ts" module>
-  import { anyTitle, matches } from "#lib/refine.ts";
   import type { Answer } from "#lib/searchView.ts";
+  import type { LibraryItem } from "#lib/types.ts";
 
   // Kept at module level so coming back from a title finds the search as it was left: the words,
-  // the results, the kind picked, how far each row was scrolled and the card that was opened.
+  // the results, the kind picked, how far each row was scrolled, the card that was opened, and the
+  // profile's own titles, whose row counts among the ones scrolled.
   // Per profile, so the next person doesn't find the last one's search.
-  const blank = { filters: anyTitle, query: "", answer: null as Answer | null, kind: "", scrolls: [] as number[], opened: "" };
+  const blank = { query: "", answer: null as Answer | null, kind: "", scrolls: [] as number[], opened: "", own: [] as LibraryItem[] };
   let previous = { who: "", revision: -1, ...blank };
   // A search still on its way when the page was left must not land on a newer one.
   let seq = 0;
@@ -15,12 +16,10 @@
   import { untrack } from "svelte";
   import { beforeNavigate } from "$app/navigation";
   import { navigating } from "$app/state";
-  import { t, tn } from "#lib/i18n/index.svelte.ts";
-  import TitleFilters from "#lib/components/TitleFilters.svelte";
-  import { locale } from "#lib/i18n/index.svelte.ts";
-  import { shownTitles } from "#lib/libraryView.ts";
-  import { localized } from "#lib/localize.svelte.ts";
-  import type { LibraryItem } from "#lib/types.ts";
+  import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
+  import { MAX_NAMES } from "#lib/libraryView.ts";
+  import { localized, request } from "#lib/localize.svelte.ts";
+  import { net } from "#lib/net.svelte.ts";
   import { api } from "#lib/api.ts";
   import { loadTrending } from "#lib/trending.ts";
   import Icon from "#lib/components/Icon.svelte";
@@ -30,7 +29,7 @@
   import { onDevice } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { texts } from "#lib/saved.ts";
-  import { kindsOf, ofKind, toAnswer } from "#lib/searchView.ts";
+  import { kindsOf, ofKind, savedMatches, toAnswer } from "#lib/searchView.ts";
   import { viewRevision } from "#lib/cache.ts";
   import { isKids, viewerStorageKey, viewer } from "#lib/session.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
@@ -54,30 +53,35 @@
 
   const typed = $derived(query.trim() !== "");
   const kinds = $derived(answer ? kindsOf(answer.rows) : []);
-  const raw = $derived(answer && ofKind(answer, picked));
-  let filters = $state.raw(memo.filters);
-  const view = $derived(raw && {
-    ...raw,
-    top: raw.top.filter((m) => matches(m, filters)),
-    rows: raw.rows.map((r) => ({ ...r, items: r.items.filter((m) => matches(m, filters)) })).filter((r) => r.items.length),
-  });
-
-  // Search saved names immediately, even if every catalog is unreachable.
-  let local = $state.raw<LibraryItem[]>([]);
-  $effect(() => {
-    Promise.all([api.library().catch(() => []), api.watchHistory().catch(() => [])]).then(([saved, seen]) => {
-      if (who === viewer()) local = [...new Map([...seen, ...saved].map((i) => [i.metaId, i])).values()];
-    });
-  });
-  const catalogIds = $derived(new Set(raw?.rows.flatMap((row) => row.items.map((m) => m.id))));
-  const nearby = $derived(!typed || filters.genre || filters.year || filters.rating ? [] :
-    shownTitles(local, {
-      query, kind: raw?.kind || "all", sort: "recent", locale: locale(),
-      nameOf: (i) => localized({ id: i.metaId, type: i.metaType })?.name ?? i.name,
-    }).filter((it) => !catalogIds.has(it.metaId)).slice(0, 24));
+  const view = $derived(answer && ofKind(answer, picked));
   // Every kind at a glance: one line per row. One list only (or one kind picked): all of it.
   const lines = $derived(!!view && view.kind === "" && view.rows.length > 1);
-  const count = $derived(view?.rows.reduce((n, r) => n + r.items.length, 0) ?? 0);
+
+  // The library and the watch history, found by name on this device (R-DESC-12): what the catalogs
+  // leave out, and all there is when none of them answers.
+  let own = $state.raw(memo.own);
+  $effect(() => {
+    Promise.all([api.library().catch(() => []), api.watchHistory().catch(() => [])]).then(([library, seen]) => {
+      if (who !== viewer()) return;
+      const known = new Set(library.map((i) => i.metaId));
+      own = memo.own = [...library, ...seen.filter((i) => !known.has(i.metaId))];
+    });
+  });
+  const titled = (i: LibraryItem) => ({ type: i.metaType, id: i.metaId });
+  // By the name on its card, which a title no card showed yet doesn't have here.
+  $effect(() => {
+    if (typed) request(...own.slice(0, MAX_NAMES).map(titled));
+  });
+  // Without a network no catalog will answer: these don't wait for them to say so.
+  const settled = $derived(answer ?? (net.online ? null : toAnswer(query.trim(), null)));
+  const saved = $derived(
+    typed && settled
+      ? savedMatches(own, settled, picked, { nameOf: (i) => localized(titled(i))?.name ?? i.name, locale: locale() })
+      : [],
+  );
+  /** Something to show for it, from the catalogs or from here. */
+  const found = $derived(answer?.state === "found" || (answer?.state === "empty" && saved.length > 0));
+  const count = $derived((view?.rows.reduce((n, r) => n + r.items.length, 0) ?? 0) + saved.length);
 
   // Recent searches on this device, per profile (newest first), offered while the box is empty.
   const recentKey = viewerStorageKey("recentSearches");
@@ -130,7 +134,6 @@
   });
   beforeNavigate(() => {
     memo.query = query;
-    memo.filters = filters;
     memo.scrolls = [...results.querySelectorAll(".scroll-x")].map((el) => el.scrollLeft);
   });
   function open(e: MouseEvent) {
@@ -168,7 +171,6 @@
       answer = memo.answer = null;
       busy = false;
       // The next search starts from everything again.
-      filters = memo.filters = anyTitle;
       pick("");
       return;
     }
@@ -242,7 +244,7 @@
         </div>
       </section>
     {/if}
-  {:else if answer && answer.state !== "found" && !(answer.state === "empty" && nearby.length)}
+  {:else if answer && !found}
     <div class="empty" role="status">
       <p class="muted hint">
         {answer.state === "nobody" ? t("search.noSearch") : answer.state === "failed" ? t("search.failed") : t("search.none", { q: answer.query })}
@@ -253,7 +255,7 @@
         <button class="btn" onclick={() => run(true)}>{t("common.retry")}</button>
       {/if}
     </div>
-  {:else if !answer}
+  {:else if !answer && !saved.length}
     <!-- The first answer lands where these stand, so nothing jumps when it does. -->
     <div class="waiting" aria-hidden="true">
       <div class="ph-title"></div>
@@ -266,18 +268,11 @@
   {/if}
 
   <!-- Said once an answer settles; the messages above speak for themselves. -->
-  <p class="said" role="status">{typed && !busy && answer?.state === "found" ? tn("search.found", count, { q: answer.query }) : ""}</p>
+  <p class="said" role="status">{typed && !busy && answer && found ? tn("search.found", count, { q: answer.query }) : ""}</p>
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="results" bind:this={results} onclick={open}>
-    {#if typed && nearby.length}
-      <Shelf title={t("filter.local")}>
-        {#each nearby as it (it.metaId)}
-          <PosterCard meta={{ id: it.metaId, type: it.metaType, name: it.name, poster: it.poster, genres: [] }} />
-        {/each}
-      </Shelf>
-    {/if}
-    {#if typed && view && raw && (raw.rows.length || filters.genre || filters.year || filters.rating)}
+    {#if typed && view && view.rows.length}
       {#if kinds.length > 1}
         <div class="tabs" role="group" aria-label={t("discover.type")}>
           {#each ["", ...kinds.filter(Boolean)] as kind (kind)}
@@ -288,10 +283,6 @@
         </div>
       {/if}
 
-      <TitleFilters items={raw.rows.flatMap((r) => r.items)} bind:filters />
-      {#if !view.rows.length && raw.rows.length}
-        <p class="muted" role="status">{t("filter.empty")}</p>
-      {/if}
       {#if view.top.length}
         <section class="best">
           <h2>{tn("search.top", view.top.length)}</h2>
@@ -323,6 +314,17 @@
           </section>
         {/if}
       {/each}
+    {/if}
+    <!-- Under the catalogs' rows: what the person is after comes first (R-DESC-4), and a title that
+         comes or goes here moves nothing above it. -->
+    {#if saved.length}
+      <div class="line">
+        <Shelf title={t("search.saved")}>
+          {#each saved as it (it.metaId)}
+            <PosterCard meta={{ ...titled(it), name: it.name, poster: it.poster, genres: [] }} />
+          {/each}
+        </Shelf>
+      </div>
     {/if}
   </div>
 </div>
