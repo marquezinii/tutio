@@ -294,9 +294,9 @@ pub fn gives_way(on: Option<&str>, wanted: &[String]) -> bool {
 
 /// Marks which add-on subtitles go on once they arrive. Only when `may_select` (the person
 /// wants subtitles, didn't pick a track meanwhile and none is on, or only one that
-/// [`gives_way`]), and only in the person's own language (the first of `wanted`: English, the list's fallback, on a Portuguese dub would
-/// be noise) and not the language already spoken (`audio`, from [`audio_lang`]). Any of those
-/// may be marked: the first that downloads goes on.
+/// [`gives_way`]), and only in the person's own language (the first of `wanted`: English, the
+/// list's fallback, on a Portuguese dub would be noise) and not the language already spoken
+/// (`audio`, from [`audio_lang`]). Any of those may be marked: the first that downloads goes on.
 pub fn switch_one_on(subs: &mut [AddonSubtitle], wanted: &[String], may_select: bool, audio: &str) {
     let top = wanted.first().map(|w| base_lang(w));
     for s in subs {

@@ -147,8 +147,8 @@ pub(super) async fn put_on(
 
 /// The subtitle as a file in `stem`'s folder, named for its format (mpv and Media3 tell the
 /// format by the extension). mpv works out the text's encoding by itself; Media3 takes all of it
-/// for UTF-8. `None` when it couldn't
-/// be downloaded (`tutio_core::subtitle_files::download`) or saved: the film plays on without it.
+/// for UTF-8. `None` when it couldn't be downloaded (`tutio_core::subtitle_files::download`) or
+/// saved: the film plays on without it.
 async fn download(client: &AddonClient, sub: &SubFile, stem: PathBuf) -> Option<PathBuf> {
     let body = subtitle_files::download(client, &sub.url, &sub.headers).await?;
     let format = subtitle_files::format_of(&sub.url, &body);
