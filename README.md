@@ -25,8 +25,8 @@
   <img src="docs/screenshots/home.png" alt="Tutio home screen" width="900" />
 </p>
 
-> **Alpha.** Tutio is young and moving fast. It already plays, resumes and syncs, but expect
-> rough edges. Bug reports are very welcome in [Issues](https://github.com/marquezinii/tutio/issues).
+> **Beta.** Tutio is ready for every day and still moving fast: something may go wrong now and
+> then. Bug reports are very welcome in [Issues](https://github.com/marquezinii/tutio/issues).
 
 ## Download
 
@@ -117,8 +117,8 @@ broken add-on can't burn every try.
 
 | Status | Milestone |
 |:-:|---|
-| ✅ | **Windows alpha**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
-| ✅ | **Android phones alpha**: the same app, Media3 video, updates itself without a store |
+| ✅ | **Windows beta**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
+| ✅ | **Android phones beta**: the same app, Media3 video, updates itself without a store |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), same app and features |
 | 📺 | **TVs**: Android TV and Google TV (including Chromecast with Google TV), then Samsung (Tizen) and LG (webOS). Remote-first interface |
 | 👪 | **Family sharing across accounts**: let relatives with their own accounts inherit your add-ons |

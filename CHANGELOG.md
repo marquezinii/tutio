@@ -5,6 +5,8 @@ release is published; each GitHub release also lists every commit.
 
 ## December 2026 (next release)
 
+**Tutio is now in beta.** It is ready for every day; bug reports are as welcome as ever.
+
 ### Updates
 - Tutio now updates itself silently in the background: no cards or pop-ups about a new
   version where it can install by itself. On Windows the new version installs when you close

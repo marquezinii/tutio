@@ -25,8 +25,8 @@
   <img src="docs/screenshots/home.png" alt="Tela inicial do Tutio" width="900" />
 </p>
 
-> **Alfa.** O Tutio é novo e está evoluindo rápido. Ele já reproduz, retoma e sincroniza, mas
-> ainda pode ter arestas. Relatos de bugs são muito bem-vindos em [Issues](https://github.com/marquezinii/tutio/issues).
+> **Beta.** O Tutio já serve para o dia a dia e continua evoluindo rápido: alguma coisa ainda pode
+> falhar de vez em quando. Relatos de bugs são muito bem-vindos em [Issues](https://github.com/marquezinii/tutio/issues).
 
 ## Baixar
 
@@ -116,8 +116,8 @@ não gaste todas as tentativas.
 
 | Status | Etapa |
 |:-:|---|
-| ✅ | **Windows alfa**: navegação, player, torrents, perfis, importação, sincronização, atualização automática, fontes automáticas |
-| ✅ | **Celulares Android alfa**: o mesmo app, vídeo com Media3, se atualiza sozinho sem loja |
+| ✅ | **Windows beta**: navegação, player, torrents, perfis, importação, sincronização, atualização automática, fontes automáticas |
+| ✅ | **Celulares Android beta**: o mesmo app, vídeo com Media3, se atualiza sozinho sem loja |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), o mesmo app com os mesmos recursos |
 | 📺 | **TVs**: Android TV e Google TV (incluindo o Chromecast com Google TV), depois Samsung (Tizen) e LG (webOS). Interface pensada para controle remoto |
 | 👪 | **Compartilhamento familiar entre contas**: parentes com conta própria herdam os seus addons |
