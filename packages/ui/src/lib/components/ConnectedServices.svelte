@@ -87,8 +87,9 @@
         else if (state === "slowDown") poll(service, every + 5, until, gen);
         else if (state === "connected") {
           connecting = null;
-          message = { service, text: t("services.done", { service: name(service) }) };
-          await refresh();
+          void refresh();
+          // The first import, with its counts or its error, as "Import now" does it.
+          await importNow(service, t("services.done", { service: name(service) }));
         } else cancel(state === "denied" ? t("services.denied", { service: name(service) }) : t("services.expired"), true);
       } catch {
         if (gen !== connectGen || connecting?.service !== service) return;
@@ -106,9 +107,10 @@
     if (service && why) message = { service, text: why, error: true };
   }
 
-  async function importNow(service: TrackerService) {
+  /** `saying`: what stands beside the service while its history comes in. */
+  async function importNow(service: TrackerService, saying: string | null = null) {
     busy = service;
-    message = null;
+    message = saying ? { service, text: saying } : null;
     try {
       const n = await api.trackerImport(service);
       message = { service, text: t("services.imported", { watched: n.watched, progress: n.progress }) };

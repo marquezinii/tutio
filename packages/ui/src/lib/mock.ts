@@ -662,17 +662,19 @@ const handlers: Handlers = {
     if (polls === 0) throw new Error("network_offline");
     if (polls === 1) return "pending";
     trackerPolls.delete(key);
-    trackers.set(key, { user: TRACKER_USERS[service] ?? null, needsReconnect: false, importedAt: Math.floor(Date.now() / 1000), leftOut: 0 });
+    trackers.set(key, { user: TRACKER_USERS[service] ?? null, needsReconnect: false, importedAt: null, leftOut: 0 });
     return "connected";
   },
   tracker_cancel: ({ service }) => {
     trackerPolls.delete(trackerKey(service));
   },
-  tracker_import: ({ service }) => {
+  tracker_import: async ({ service }) => {
     const c = trackers.get(trackerKey(service));
     if (!c) throw new Error("tracker_not_connected");
+    await wait(600);
     c.importedAt = Math.floor(Date.now() / 1000);
     c.leftOut = fullHistory ? 4210 : 0;
+    tell("sync-changed");
     return { watched: 12, progress: 2, leftOut: c.leftOut };
   },
   tracker_disconnect: ({ service }) => {

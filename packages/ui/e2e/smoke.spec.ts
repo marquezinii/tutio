@@ -609,7 +609,12 @@ test("settings connect Trakt with a code, show who is connected, and disconnect"
   // The mock approves on its second poll.
   await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
   await expect(trakt.getByText("5055CC52")).toHaveCount(0);
+  // The history there comes in by itself, and says when it is in.
+  await expect(trakt.getByText("Your history there is coming in.")).toBeVisible();
+  await expect(trakt.getByText("Brought in: 12 watched, 2 in progress.")).toBeVisible();
+  await expect(trakt.getByText(/History brought in/)).toBeVisible();
   await trakt.getByRole("button", { name: "Import now" }).click();
+  await expect(trakt.getByRole("button", { name: "Importing…" })).toBeDisabled();
   await expect(trakt.getByText("Brought in: 12 watched, 2 in progress.")).toBeVisible();
   await expect(trakt.getByText(/older items stayed on Trakt/)).toHaveCount(0);
   await trakt.getByRole("button", { name: "Disconnect" }).click();
@@ -633,9 +638,7 @@ test("an import too long for the account's sync room says how much stayed on the
   await page.getByRole("link", { name: "Settings" }).first().click();
   const trakt = page.locator("section#servicos li", { hasText: "Trakt" });
   await trakt.getByRole("button", { name: "Connect" }).click();
-  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
-  await trakt.getByRole("button", { name: "Import now" }).click();
-  await expect(trakt.getByText(/4,?210 older items stayed on Trakt/)).toBeVisible();
+  await expect(trakt.getByText(/4,?210 older items stayed on Trakt/)).toBeVisible({ timeout: 10_000 });
 });
 
 /** Errors the page didn't handle (an unhandled rejection included) while `run` ran. */

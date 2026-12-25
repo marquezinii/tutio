@@ -2,7 +2,7 @@
 //! (which titles go, conflicts, the queue, who may connect) are `tutio_core::trackers`'; these
 //! only read arguments, call it and say how it went. No command ever returns a token.
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tutio_core::store::SeenMark;
 use tutio_core::trackers::{Connecting, ImportCounts, Playback, Service};
 
@@ -96,14 +96,10 @@ pub async fn tracker_connect(state: Shared<'_>, service: String) -> CmdResult<Co
     })
 }
 
-/// Whether the code was typed yet. Once connected, the service's history comes in (F-13)
-/// in the background.
+/// Whether the code was typed yet. Once connected, the page asks for the service's history
+/// (F-13, `tracker_import`), so it can say how that went.
 #[tauri::command]
-pub async fn tracker_poll(
-    app: AppHandle,
-    state: Shared<'_>,
-    service: String,
-) -> CmdResult<Connecting> {
+pub async fn tracker_poll(state: Shared<'_>, service: String) -> CmdResult<Connecting> {
     let service = self::service(&service)?;
     let profile = state.profile();
     let Some(code) = state
@@ -126,19 +122,6 @@ pub async fn tracker_poll(
     ) {
         state.connecting.lock().unwrap().remove(&(profile, service));
     }
-    if outcome == Connecting::Connected {
-        tauri::async_runtime::spawn(async move {
-            let state = app.state::<AppState>();
-            let _ = state.trackers.flush(&state.store, profile, service).await;
-            if let Err(e) = state
-                .trackers
-                .import(&state.store, profile, service, true)
-                .await
-            {
-                tracing::warn!(service = service.as_str(), error = %e, "first import failed");
-            }
-        });
-    }
     Ok(outcome)
 }
 
@@ -151,17 +134,32 @@ pub fn tracker_cancel(state: Shared<'_>, service: String) -> CmdResult<()> {
     Ok(())
 }
 
-/// "Import now": what waits to be sent goes, then the service's whole history comes in.
+/// Just connected, or "Import now": what waits to be sent goes, then the service's whole
+/// history comes in.
 #[tauri::command]
-pub async fn tracker_import(state: Shared<'_>, service: String) -> CmdResult<ImportCounts> {
+pub async fn tracker_import(
+    app: AppHandle,
+    state: Shared<'_>,
+    service: String,
+) -> CmdResult<ImportCounts> {
     let service = self::service(&service)?;
     let profile = state.profile();
     let _ = state.trackers.flush(&state.store, profile, service).await;
-    state
+    let brought = state
         .trackers
         .import(&state.store, profile, service, true)
         .await
-        .map_err(err)
+        .map_err(err)?;
+    imported(&app, profile, &brought);
+    Ok(brought)
+}
+
+/// An import ended: the screens load again, as after a sync, when it brought something into the
+/// profile they show.
+pub(crate) fn imported(app: &AppHandle, profile: i64, brought: &ImportCounts) {
+    if brought.watched + brought.progress > 0 && app.state::<AppState>().profile() == profile {
+        let _ = app.emit("sync-changed", ());
+    }
 }
 
 /// Forget the connection on this device (`Trackers::disconnect`). Nothing is deleted on the
