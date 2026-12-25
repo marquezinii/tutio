@@ -13,7 +13,8 @@ use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, WebviewWindowBuilder};
+use tauri::utils::config::WindowConfig;
+use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
 
 use crate::state::AppState;
 use crate::update::Updates;
@@ -260,13 +261,22 @@ pub fn open_again(app: &AppHandle) {
     }
 }
 
+/// See [`crate::Platform::open_window`].
+pub type OpenWindow = fn(&AppHandle, &WindowConfig) -> tauri::Result<WebviewWindow>;
+pub(crate) struct Opener(pub OpenWindow);
+
+/// For platforms whose window is just what `tauri.conf.json` says.
+pub fn open_as_configured(app: &AppHandle, config: &WindowConfig) -> tauri::Result<WebviewWindow> {
+    WebviewWindowBuilder::from_config(app, config)?.build()
+}
+
 /// The app's window, built as at launch. From a task of its own: building one from the main
 /// thread's event handlers never returns on Windows.
 fn new_window(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let built = match app.config().app.windows.first() {
-            Some(config) => WebviewWindowBuilder::from_config(&app, config).and_then(|b| b.build()),
+            Some(config) => app.state::<Opener>().0(&app, config),
             None => return,
         };
         match built {

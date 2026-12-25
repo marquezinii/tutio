@@ -6,6 +6,7 @@ mod download;
 mod installs;
 mod minimized;
 mod pace;
+mod place;
 mod player;
 mod updater;
 
@@ -34,6 +35,7 @@ pub fn run() {
                 discord::discord_presence
             ]),
             on_start: |_| {},
+            open_window: place::open_window,
             in_foreground: tutio_shell::always_in_foreground,
         },
     );
@@ -41,6 +43,7 @@ pub fn run() {
 
 fn on_window_event(window: &Window, event: &WindowEvent) {
     minimized::on_window_event(window, event);
+    place::on_window_event(window, event);
     // The page that would say so is gone, and the process may stay a while for an update.
     if matches!(event, WindowEvent::Destroyed) {
         discord::discord_presence(tauri::Manager::app_handle(window).clone(), None);
