@@ -202,7 +202,7 @@ explica o perfil principal (esperar a P-4).
 
 | ID | Regra | Onde |
 |---|---|---|
-| R-SYNC-1 | Sync é **opcional, grátis e local primeiro**: o app funciona inteiro sem conta; com conta, sincroniza logo depois de abrir, a cada 2 min em primeiro plano e a cada vez que a pessoa volta ao app ou sai dele | `shell/lib.rs` `spawn_sync_loop`; `ui/routes/+layout.svelte` `onVisibility`; ADR 0003 |
+| R-SYNC-1 | Sync é **opcional, grátis e local primeiro**: o app funciona inteiro sem conta; com conta, sincroniza logo depois de abrir, a cada 2 min em primeiro plano e a cada vez que a pessoa volta ao app ou sai dele. No navegador, também uns 4 s depois de uma mudança que vai para a conta (uma só vez para várias seguidas; a posição, só ao pausar ou sair do filme): uma aba que fecha não espera o envio | `shell/lib.rs` `spawn_sync_loop`; `ui/routes/+layout.svelte` `onVisibility`; `ui/lib/web.svelte.ts` `SENT_SOON`, `syncSoon`; ADR 0003 |
 | R-SYNC-2 | Criar conta manda um **código por e-mail**; a conta só existe depois do código digitado | `shell/commands/sync.rs` `sync_sign_up`, `sync_confirm_sign_up` |
 | R-SYNC-3 | Conflito: **a escrita mais recente vence, por registro inteiro** (`updated_at`), nunca por campo. Empate: a exclusão vence; senão, se este aparelho ainda tem a mudança a enviar, fica a dele, e se não, a do servidor. Uma mudança local é sempre datada depois da versão que substitui, para um relógio atrasado não perder | `core/sync/apply.rs`; `core/store/mod.rs` `stamp`; ADR 0003 |
 | R-SYNC-4 | Exclusões viajam como marcas de exclusão e são guardadas por **pelo menos 180 dias**, aqui e no servidor | `core/sync/mod.rs` `TOMBSTONE_DAYS` |
