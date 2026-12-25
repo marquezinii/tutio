@@ -24,8 +24,9 @@ O caminho que decide se o app fica. Momento "aha": **o primeiro vídeo toca sem 
    1. **Traga seus addons**: importar do Stremio ou do Nuvio ali mesmo (o mesmo painel da página
       Importar, J-4), "Adicionar um addon" (Addons abre quando a configuração termina, para
       colar o endereço), entrar numa conta que já existe, ou restaurar um backup. No navegador,
-      entrar na conta vem primeiro (quem chega ali costuma já usar o Tutio em outro aparelho) e
-      só o Stremio pode ser importado (o Nuvio é lido de uma pasta do computador).
+      entrar na conta vem primeiro (quem chega ali costuma já usar o Tutio em outro aparelho).
+      No navegador e no Android só o Stremio pode ser importado (o Nuvio é lido de uma pasta do
+      computador), e nenhuma tela de lá fala do Nuvio.
    2. **Quem assiste?**: os perfis com retrato, criados e editados com o mesmo editor de Ajustes
       (R-PROF-1, R-PROF-5).
    3. **A família em todo aparelho**: o que o sync faz, criar conta ou entrar (R-SYNC-2), e uma
@@ -44,7 +45,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 
 | Situação | O que a pessoa vê | Saída |
 |---|---|---|
-| Nenhum add-on (removeu todos) | "Nenhum catálogo ainda" + "O Tutio não tem filmes nem séries próprios…" | Instalar addon · Importar do Nuvio ou Stremio |
+| Nenhum add-on (removeu todos) | "Nenhum catálogo ainda" + "O Tutio não tem filmes nem séries próprios…" | Instalar addon · Importar do Nuvio ou Stremio (no Android e no navegador, só do Stremio) |
 | Só add-ons sem fontes (primeira abertura) | Aviso "Ainda não dá para assistir" | Importar · Addons · dispensar |
 | Assistir sem fonte nenhuma | Erro "Nenhum addon tem uma fonte para este título." | Gerenciar addons · Voltar |
 | Todas as fontes falharam | "Nenhuma das {n} fontes testadas funcionou agora." | Escolher outra fonte · Voltar |
@@ -94,7 +95,8 @@ explica o perfil principal (esperar a P-4).
 
 ### J-4. Quem vem do Stremio ou do Nuvio
 
-1. Configuração guiada, passo 1 › "Importar do Stremio ou do Nuvio", ou Addons › "Usava outro
+1. Configuração guiada, passo 1 › "Importar do Stremio ou do Nuvio" (no Android e no
+   navegador, só "Importar do Stremio"), ou Addons › "Usava outro
    app? Importe seus addons.", ou o aviso da home.
 2. **Nuvio**: lê os arquivos locais, sem login nem rede. **Stremio**: entra na conta uma vez, só
    para ler add-ons e biblioteca; a senha não fica guardada (R-IMP-1).
@@ -146,9 +148,9 @@ explica o perfil principal (esperar a P-4).
 | R-ADD-7 | As sugestões de um toque em Addons são só de conteúdo livre: Cinemeta, Streaming Catalogs (listas), OpenSubtitles, Public Domain Movies (o único de fontes, só domínio público). Nenhum texto do projeto cita add-on cujas fontes não sejam de domínio público (o código que lê o formato das etiquetas deles é a exceção: ADR 0001) | `ui/routes/addons/+page.svelte` `RECOMMENDED` |
 | R-ADD-8 | **Add-on reconfigurado**: um add-on com o mesmo `manifest.id` num endereço novo (outra chave pessoal, outras opções) toma o lugar da cópia antiga, na mesma posição, como no Stremio. Vale ao instalar, ao importar e ao restaurar um backup: é o mesmo add-on, não um a mais | `core/store/addons.rs` `retire_older_copies`; `shell/commands/backup.rs` `apply_import` |
 | R-ADD-9 | Instalar de novo um add-on que estava desligado o liga | `shell/state.rs` `install_addon` |
+| R-ADD-10 | **O que um add-on ganha depois de instalado chega sozinho** (um ano novo na lista, um catálogo, um tipo de título): pouco depois de abrir, o app relê o manifesto dos add-ons ligados, no máximo uma vez por dia cada um. Fica a cópia guardada se o add-on não responder, se responder por outro (`id` diferente), se pedir configuração que não pedia ou se não oferecer mais nada. Um add-on removido nesse meio-tempo não volta. Não é escolha de ninguém: nada sobe para a conta | `core/manifests.rs` `refresh`; `core/store/addons.rs` `refresh_manifest` |
 
 ### Reprodução e modo automático (R-PLAY)
-| R-ADD-10 | **O que um add-on ganha depois de instalado chega sozinho** (um ano novo na lista, um catálogo, um tipo de título): pouco depois de abrir, o app relê o manifesto dos add-ons ligados, no máximo uma vez por dia cada um. Fica a cópia guardada se o add-on não responder, se responder por outro (`id` diferente), se pedir configuração que não pedia ou se não oferecer mais nada. Um add-on removido nesse meio-tempo não volta. Não é escolha de ninguém: nada sobe para a conta | `core/manifests.rs` `refresh`; `core/store/addons.rs` `refresh_manifest` |
 
 | ID | Regra | Onde |
 |---|---|---|
@@ -226,7 +228,7 @@ explica o perfil principal (esperar a P-4).
 
 | ID | Regra | Onde |
 |---|---|---|
-| R-IMP-1 | Nuvio: arquivos locais, sem rede nem login; traz perfis, progresso, vistos, biblioteca e add-ons ligados. Stremio: login na API pública dele só para ler add-ons e biblioteca (a senha não é guardada); marcas de visto vêm **só de filmes** (o Stremio guarda os episódios vistos num formato compactado próprio, que não lemos) e tudo vai para o perfil ativo (a conta do Stremio é de uma pessoa só) | `core/import.rs`; `shell/commands/backup.rs` |
+| R-IMP-1 | Nuvio (só no computador: `ui/lib/platform.ts` `nuvioHere`): arquivos locais, sem rede nem login; traz perfis, progresso, vistos, biblioteca e add-ons ligados. Stremio: login na API pública dele só para ler add-ons e biblioteca (a senha não é guardada); marcas de visto vêm **só de filmes** (o Stremio guarda os episódios vistos num formato compactado próprio, que não lemos) e tudo vai para o perfil ativo (a conta do Stremio é de uma pessoa só) | `core/import.rs`; `shell/commands/backup.rs` |
 | R-IMP-2 | Importar **soma**, nunca apaga. No Nuvio a pessoa escolhe: tudo no perfil ativo, ou cada pessoa no perfil de mesmo nome (criado se faltar; passando de 8, o resto vai para o ativo: só o que assistiu e guardou, nunca o que escolheu para si, R-SET-6). "Mesmo nome" segue R-PROF-8. Uma posição importada só vence se for mais nova. Nunca muda o perfil principal (a escolha dele nem vai no arquivo de backup). Os add-ons importados se juntam aos da conta (um reconfigurado substitui a cópia antiga, R-ADD-8), a não ser que a trava esteja ligada para quem importa | `core/import.rs` `merge_people`; `shell/commands/backup.rs` `apply_import`; `core/store/backup.rs`; `core/keys.rs` `travels_in_backup` |
 | R-IMP-3 | Relatos de add-ons que falharam citam **só o domínio** (a URL pode ter token) | `core/import.rs` `addon_label` |
 

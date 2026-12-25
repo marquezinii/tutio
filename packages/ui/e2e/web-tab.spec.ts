@@ -177,6 +177,16 @@ test.describe("in the browser's own language", () => {
   });
 });
 
+// Nuvio is read from a folder on the computer, which a page can't open (J-1).
+test("importing in a browser is from Stremio alone", async ({ context, page }) => {
+  const core = await webVersion(context);
+  core.answers.import_origins = { nuvio: null };
+  await page.goto("/settings");
+  await page.getByRole("link", { name: "Import from Stremio", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sign in with your Stremio account" })).toBeVisible();
+  await expect(page.getByText("Nuvio")).toHaveCount(0);
+});
+
 // The browser keeps no safety backup (R-SYNC-14): the warning says so, and how to make one.
 test("signing out with changes the account doesn't have says they would be lost", async ({ context, page }) => {
   const core = await webVersion(context);

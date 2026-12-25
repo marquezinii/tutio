@@ -18,7 +18,7 @@
   import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
   import { page } from "$app/state";
   import { afterNavigate, goto } from "$app/navigation";
-  import { isAndroid } from "#lib/platform.ts";
+  import { isAndroid, nuvioHere } from "#lib/platform.ts";
   import { layout, touchPlayer } from "#lib/layout.svelte.ts";
   import { applyNow, checkNow, refreshUpdates, updates } from "#lib/updater.svelte.ts";
   import { calm, saveUi, ui, type PosterSize, type UiPrefs } from "#lib/ui.svelte.ts";
@@ -867,7 +867,7 @@
       <p>{t("settings.dataText")}</p>
     </header>
     <div class="row wrap">
-      <a class="btn primary" href="/import"><Icon name="plus" size={18} />{t("settings.importButton")}</a>
+      <a class="btn primary" href="/import"><Icon name="plus" size={18} />{t(nuvioHere ? "settings.importButton" : "onboarding.importStremio")}</a>
       <button class="btn" onclick={exportBackup} disabled={backupBusy}>{t("settings.exportBackup")}</button>
       <label class="btn file" class:disabled={backupBusy}>
         {t("settings.restoreBackup")}

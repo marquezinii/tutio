@@ -8,6 +8,7 @@
   import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
   import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
   import { closeOnboarding, onboarding } from "#lib/onboarding.svelte.ts";
+  import { nuvioHere } from "#lib/platform.ts";
   import { neighbour, position, settle, setupSteps, type SetupFacts, type Step, type StepId } from "#lib/onboardingSteps.ts";
   import { restoreBackup } from "#lib/restore.ts";
   import { MAX_PROFILES, askWhoIsWatching, loadProfiles, session } from "#lib/session.svelte.ts";
@@ -239,7 +240,7 @@
                 {/if}
                 <button class="choice" onclick={() => (view = "import")}>
                   <Icon name="plus" size={22} />
-                  <span><b>{t(inWeb ? "onboarding.importStremio" : "onboarding.import")}</b><small>{t("onboarding.importText")}</small></span>
+                  <span><b>{t(nuvioHere ? "onboarding.import" : "onboarding.importStremio")}</b><small>{t("onboarding.importText")}</small></span>
                 </button>
                 <button class="choice" aria-pressed={openAddons} class:on={openAddons} onclick={() => (openAddons = !openAddons)}>
                   <Icon name={openAddons ? "check" : "addons"} size={22} />
