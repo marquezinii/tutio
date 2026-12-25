@@ -35,9 +35,7 @@ time in Unix seconds. No stream is returned. Forgetting a title writes the exist
 progress and watched tombstones together. It leaves library entries and lists intact.
 
 Portable lists carry IMDb title IDs, names and types. The profile UID binds the import
-confirmation to the viewer who saw the preview and stays out of the file. A watch-together
-code is temporary player state. It contains a video ID, a position and a UTC start time.
-Devices play their own sources and share no account, playback events or saved settings.
+confirmation to the viewer who saw the preview and stays out of the file.
 
 ## Identity
 
