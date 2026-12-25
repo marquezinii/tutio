@@ -613,7 +613,7 @@
     const place: SavedPlace = { time, finished, stream: stream && streamKey(stream) };
     if (!credits && samePlace(savedPlace, place)) {
       // The row stays as it is (it may be another device's by now). The services still hear that
-      // the film stopped, or plays again; a browser has none to tell.
+      // the film plays again, or was left past what they count as seen; a browser has none to tell.
       return force && !inWeb ? api.saveProgress(row, doing, ownerUid, true).catch(() => {}) : Promise.resolve();
     }
     lastSaved = now;

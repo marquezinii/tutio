@@ -209,7 +209,7 @@ export type Commands = {
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
   /** `unmoved`: the film is where it was last saved. The row stays as it is; the connected services
-   * still hear what the player does (the apps only: a browser has none, and doesn't ask). */
+   * hear what that changes for them (the apps only: a browser has none, and doesn't ask). */
   progress_save: Cmd<{ progress: Progress; playback?: Playback | null; profile?: string | null; unmoved?: boolean | null }, void>;
   progress_remove: Cmd<{ metaId: string }, void>;
   library_list: Cmd<None, LibraryItem[]>;

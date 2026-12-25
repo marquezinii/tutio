@@ -177,7 +177,8 @@ pub async fn tracker_disconnect(state: Shared<'_>, service: String) -> CmdResult
 }
 
 /// The player saved a position while `playback` (`playing`, `paused`, `stopped`): tell the
-/// services, once per change, in the background (the save never waits on them).
+/// services, once per change, in the background (the save never waits on them). `unmoved`: it
+/// saved nothing, being where it was last saved (`Scrobbler::step_unmoved`).
 pub fn after_progress_save(
     app: &AppHandle,
     profile: i64,
@@ -185,17 +186,21 @@ pub fn after_progress_save(
     meta_type: &str,
     fraction: f64,
     playback: Option<&str>,
+    unmoved: bool,
 ) {
     let Some(playback) = playback.and_then(Playback::parse) else {
         return;
     };
     let state = app.state::<AppState>();
-    let Some(what) = state
-        .scrobbler
-        .lock()
-        .unwrap()
-        .step(profile, video_id, fraction, playback)
-    else {
+    let what = {
+        let mut scrobbler = state.scrobbler.lock().unwrap();
+        if unmoved {
+            scrobbler.step_unmoved(profile, video_id, fraction, playback)
+        } else {
+            scrobbler.step(profile, video_id, fraction, playback)
+        }
+    };
+    let Some(what) = what else {
         return;
     };
     let (app, video_id, meta_type) = (app.clone(), video_id.to_owned(), meta_type.to_owned());
