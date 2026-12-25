@@ -232,7 +232,7 @@ const checkCode = (code: string) => {
 };
 const imported = async (): Promise<ImportReport> => {
   await wait(900);
-  return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86, lists: 0, listsLeftOut: 0 }], addonsAdded: 7, addonsFailed: ["exemplo.com"] };
+  return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86, lists: 0, listsLeftOut: 0 }], addonsAdded: 7, addonsFailed: ["exemplo.com"], addonsLocked: 0 };
 };
 
 // Backups, in the file format of the backend (crates/tutio-core/src/store/model.rs `Backup`).
@@ -269,7 +269,7 @@ function restoreBackup(json: string): ImportReport {
   }
   if (file.format !== "tutio-backup") throw new Error("backup_wrong_format");
   for (const [k, v] of Object.entries(file.settings ?? {})) settings.set(k, String(v));
-  const report: ImportReport = { profiles: [], addonsAdded: 0, addonsFailed: [] };
+  const report: ImportReport = { profiles: [], addonsAdded: 0, addonsFailed: [], addonsLocked: 0 };
   for (const p of file.profiles) {
     const same = profiles.find((x) => x.name.toLowerCase() === p.name.trim().toLowerCase());
     if (!same && profiles.length >= MAX_PROFILES) continue;

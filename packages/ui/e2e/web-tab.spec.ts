@@ -201,6 +201,35 @@ test("an add-on that needs setting up says so and opens the page where that is d
   expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual(["https://addon.example/configure"]);
 });
 
+// R-SET-3: what a restore says stays to be read, and names what the family lock kept out.
+test("a restore says it is running, then what it brought and what stayed out", async ({ context, page }) => {
+  const core = await webVersion(context);
+  let done = () => {};
+  const restored = new Promise<void>((r) => (done = r));
+  core.answers.backup_import = async () => {
+    await restored;
+    return { profiles: [{ name: "Felipe", library: 1, progress: 0, watched: 0, lists: 0, listsLeftOut: 0 }], addonsAdded: 0, addonsFailed: [], addonsLocked: 3 };
+  };
+  await page.goto("/settings");
+  const data = page.locator("#dados");
+  const file = (text: string) => ({ name: "backup.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  await data.locator('input[type="file"]').setInputFiles(file("{}"));
+  await expect(data.getByText("Restoring…")).toBeVisible();
+  done();
+  const said = data.getByRole("status");
+  await expect(said).toHaveText("Backup restored: 1 profile, 0 add-ons. 3 add-ons were left out: only the main profile can change add-ons.");
+  await expect(data.getByText("Restoring…")).toHaveCount(0);
+
+  core.answers.backup_import = () => {
+    throw "backup_wrong_format";
+  };
+  await data.locator('input[type="file"]').setInputFiles(file("{}"));
+  await expect(said).toHaveText("This file isn't a Tutio backup.");
+  // A passing note is gone after 3 seconds: too short for a sentence, and for a folder's path.
+  await page.waitForTimeout(3500);
+  await expect(said).toHaveText("This file isn't a Tutio backup.");
+});
+
 // Nuvio is read from a folder on the computer, which a page can't open (J-1).
 test("importing in a browser is from Stremio alone", async ({ context, page }) => {
   const core = await webVersion(context);

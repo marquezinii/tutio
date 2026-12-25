@@ -167,6 +167,7 @@
           {tn("import.addonsFailed", report.addonsFailed.length, { list: report.addonsFailed.join(", ") })}
         </p>
       {/if}
+      {#if report.addonsLocked}<p class="muted small">{tn("import.addonsLocked", report.addonsLocked)}</p>{/if}
       {#if oncontinue}
         <button class="btn primary" onclick={oncontinue}>{t("onboarding.next")}</button>
       {:else}

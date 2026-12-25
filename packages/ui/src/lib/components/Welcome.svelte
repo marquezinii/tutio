@@ -167,7 +167,7 @@
     restoring = true;
     note = null;
     try {
-      note = (await restoreBackup(file)).text;
+      note = await restoreBackup(file);
       await replan();
     } catch (err) {
       note = errorTextOr(err, "err.unexpected");
@@ -255,7 +255,7 @@
                   <button class="link" onclick={() => (view = "signIn")}>{t("onboarding.haveAccount")}</button>
                 {/if}
                 <label class="link file" class:disabled={restoring}>
-                  {t("onboarding.restore")}
+                  {restoring ? t("settings.restoring") : t("onboarding.restore")}
                   <input type="file" accept="application/json,.json" onclick={() => api.holdUpdates(AWAY_MS)} onchange={restore} disabled={restoring} />
                 </label>
               </div>

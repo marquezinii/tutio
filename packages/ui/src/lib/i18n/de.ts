@@ -242,6 +242,7 @@ export default {
   "settings.importButton": "Aus Nuvio oder Stremio importieren",
   "settings.exportBackup": "Backup exportieren",
   "settings.restoreBackup": "Backup wiederherstellen",
+  "settings.restoring": "Wird wiederhergestellt…",
   "settings.backupSaved": "Backup gespeichert unter {path}",
   "settings.backupFailed": "Backup konnte nicht gespeichert werden: {error}",
   "settings.backupRestored": "Backup wiederhergestellt: {profiles}, {addons}",
@@ -304,6 +305,8 @@ export default {
     "{n} Add-on konnte nicht installiert werden ({list}). Es ist vielleicht offline: später noch einmal importieren oder wiederherstellen.",
   "import.addonsFailed.other":
     "{n} Add-ons konnten nicht installiert werden ({list}). Sie sind vielleicht offline: später noch einmal importieren oder wiederherstellen.",
+  "import.addonsLocked.one": "{n} Add-on wurde ausgelassen: Nur das Hauptprofil kann Add-ons ändern.",
+  "import.addonsLocked.other": "{n} Add-ons wurden ausgelassen: Nur das Hauptprofil kann Add-ons ändern.",
   "import.goHome": "Zur Startseite",
 
   "welcome.back": "Zurück",

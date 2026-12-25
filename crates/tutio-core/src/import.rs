@@ -632,6 +632,8 @@ pub struct ImportReport {
     pub addons_added: usize,
     /// The add-ons that couldn't be installed, by host only ([`addon_label`]).
     pub addons_failed: Vec<String>,
+    /// How many the family lock kept out (R-ADD-4), not counting the ones already here.
+    pub addons_locked: usize,
 }
 
 /// Merge imported profiles into this device while `active` is in use. With `separate`, each one
@@ -647,24 +649,25 @@ pub async fn apply_import(
     separate: bool,
 ) -> Result<ImportReport> {
     let mut report = ImportReport::default();
-    let (urls, installed) = {
+    let (urls, installed, may_change) = {
         let st = store.lock().unwrap();
-        let (people, mut urls) = merge_people(&st, active, &imported, separate)?;
+        let (people, urls) = merge_people(&st, active, &imported, separate)?;
         report.profiles = people;
-        // A locked family setup keeps its addons.
-        if !st.may_change_addons(active)? {
-            urls.clear();
-        }
         let installed: Vec<String> = st.addons()?.into_iter().map(|a| a.transport_url).collect();
-        (urls, installed)
+        (urls, installed, st.may_change_addons(active)?)
     };
-    let wanted: Vec<String> = urls
+    let mut wanted: Vec<String> = urls
         .into_iter()
         .filter(|u| {
             let normalized = crate::addon::normalize_transport_url(u).unwrap_or_else(|_| u.clone());
             !installed.contains(&normalized)
         })
         .collect();
+    // A locked family setup keeps its addons.
+    if !may_change {
+        report.addons_locked = wanted.len();
+        wanted.clear();
+    }
     // Each is asked twice: free hosting may be asleep, and the first call wakes it.
     let fetched = futures::future::join_all(wanted.iter().map(|u| async move {
         match client.install(u).await {
@@ -1210,6 +1213,36 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
             [CINEMETA_URL, OPENSUBTITLES_URL]
         );
         assert!(restored(&[(OPENSUBTITLES_URL, false), other]).is_empty());
+    }
+
+    /// The family lock keeps the add-ons as they are: the report says how many it left out.
+    #[tokio::test]
+    async fn what_the_lock_keeps_out_is_counted() {
+        let st = Store::open_in_memory().unwrap();
+        let other = st.create_profile("Bia", "#fff", None).unwrap().id;
+        st.set_setting(crate::keys::SYNC_SESSION, "{}").unwrap();
+        st.set_setting(crate::keys::FAMILY_LOCK, "1").unwrap();
+        st.upsert_addon(&crate::Addon {
+            transport_url: "https://here.example/manifest.json".into(),
+            manifest: serde_json::from_value(serde_json::json!({"id": "here", "name": "Here"}))
+                .unwrap(),
+            enabled: true,
+        })
+        .unwrap();
+        let store = std::sync::Mutex::new(st);
+        let person = ImportedProfile {
+            addon_urls: ["here", "a", "b"]
+                .map(|at| format!("https://{at}.example/manifest.json"))
+                .into(),
+            ..Default::default()
+        };
+        let client = crate::AddonClient::default();
+        let report = apply_import(&client, &store, other, vec![person], false)
+            .await
+            .unwrap();
+        assert_eq!(report.addons_locked, 2);
+        assert_eq!((report.addons_added, report.addons_failed.len()), (0, 0));
+        assert_eq!(store.lock().unwrap().addons().unwrap().len(), 1);
     }
 
     /// Free hosting that was asleep: the first call wakes it, the second is answered.

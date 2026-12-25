@@ -248,6 +248,7 @@ export const en = {
   "settings.importButton": "Import from Nuvio or Stremio",
   "settings.exportBackup": "Export backup",
   "settings.restoreBackup": "Restore backup",
+  "settings.restoring": "Restoring…",
   "settings.backupSaved": "Backup saved to {path}",
   "settings.backupFailed": "Couldn't save the backup: {error}",
   "settings.backupRestored": "Backup restored: {profiles}, {addons}",
@@ -309,6 +310,8 @@ export const en = {
   "import.addonsLine": "{n} installed",
   "import.addonsFailed.one": "Couldn't install {n} add-on ({list}). It may be offline: import or restore again later.",
   "import.addonsFailed.other": "Couldn't install {n} add-ons ({list}). They may be offline: import or restore again later.",
+  "import.addonsLocked.one": "{n} add-on was left out: only the main profile can change add-ons.",
+  "import.addonsLocked.other": "{n} add-ons were left out: only the main profile can change add-ons.",
   "import.goHome": "Go to Home",
 
   // updates

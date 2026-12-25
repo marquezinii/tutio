@@ -242,6 +242,7 @@ export default {
   "settings.importButton": "Importar desde Nuvio o Stremio",
   "settings.exportBackup": "Exportar copia de seguridad",
   "settings.restoreBackup": "Restaurar copia de seguridad",
+  "settings.restoring": "Restaurando…",
   "settings.backupSaved": "Copia guardada en {path}",
   "settings.backupFailed": "No se pudo guardar la copia: {error}",
   "settings.backupRestored": "Copia restaurada: {profiles}, {addons}",
@@ -302,6 +303,8 @@ export default {
   "import.addonsLine": "{n} instalados",
   "import.addonsFailed.one": "No se pudo instalar {n} complemento ({list}). Puede que esté caído: importa o restaura otra vez más tarde.",
   "import.addonsFailed.other": "No se pudieron instalar {n} complementos ({list}). Puede que estén caídos: importa o restaura otra vez más tarde.",
+  "import.addonsLocked.one": "{n} complemento quedó fuera: solo el perfil principal puede cambiar los complementos.",
+  "import.addonsLocked.other": "{n} complementos quedaron fuera: solo el perfil principal puede cambiar los complementos.",
   "import.goHome": "Ir a Inicio",
 
   "welcome.back": "Volver",

@@ -242,6 +242,7 @@ export default {
   "settings.importButton": "Importer depuis Nuvio ou Stremio",
   "settings.exportBackup": "Exporter une sauvegarde",
   "settings.restoreBackup": "Restaurer une sauvegarde",
+  "settings.restoring": "Restauration…",
   "settings.backupSaved": "Sauvegarde enregistrée dans {path}",
   "settings.backupFailed": "Impossible d'enregistrer la sauvegarde : {error}",
   "settings.backupRestored": "Sauvegarde restaurée : {profiles}, {addons}",
@@ -303,6 +304,8 @@ export default {
   "import.addonsFailed.one": "Impossible d'installer {n} extension ({list}). Elle est peut-être hors ligne : importez ou restaurez à nouveau plus tard.",
   "import.addonsFailed.other":
     "Impossible d'installer {n} extensions ({list}). Elles sont peut-être hors ligne : importez ou restaurez à nouveau plus tard.",
+  "import.addonsLocked.one": "{n} extension a été laissée de côté : seul le profil principal peut modifier les extensions.",
+  "import.addonsLocked.other": "{n} extensions ont été laissées de côté : seul le profil principal peut modifier les extensions.",
   "import.goHome": "Aller à l'accueil",
 
   "welcome.back": "Retour",
