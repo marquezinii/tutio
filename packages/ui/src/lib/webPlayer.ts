@@ -5,8 +5,8 @@
 // labels didn't name) ends with an error and the player moves on, as with any broken source.
 //
 // Subtitles come from the worker already as WebVTT (`web_subtitles`) and go on as text tracks.
-// HLS plays natively where the browser can (Safari, newer Chromium), else through hls.js, loaded
-// only then. The `<video>` carries no `crossorigin`: video hosts rarely send CORS headers. Only a
+// HLS plays natively where the browser can (Safari, newer Chromium), else, or when it then doesn't,
+// through hls.js, loaded only then. The `<video>` carries no `crossorigin`: video hosts rarely send CORS headers. Only a
 // sound mode changes that, and only for a host that turned out to send them (`Way`, webSound.ts).
 import { soundMode } from "./player/sound";
 import type { SoundShape } from "./player/soundDsp";
@@ -62,9 +62,11 @@ let mode: SoundMode = "original";
  * Only in the last two does the browser let its sound be shaped. */
 type Way = "plain" | "cors" | "hls";
 let url = "";
-/** The film is an HLS playlist: its address says so, or it turned out to be one (`secretPlaylist`). */
+/** The film is an HLS playlist: its address says so, or it turned out to be one (`asPlaylist`). */
 let playlist = false;
 let way: Way = "plain";
+/** The ways this film didn't play by: none is tried again. */
+const failed = new Set<Way>();
 /** The way this film's sound could be shaped, once known to work. Null: the page offers no mode. */
 let shaped: Way | null = null;
 /** The same film is being loaded another way: until it is there, the page hears nothing of it. */
@@ -200,7 +202,8 @@ async function swap(v: HTMLVideoElement, to: Way, mine: number) {
 /** The film stopped with an error. When only the way for its sound did (a server that allowed
  * the question and then not the film), it goes on as any other: the film matters more. */
 function broke(old: HTMLVideoElement, error: string) {
-  if (way === "plain" || (playlist && !playsHls(old))) {
+  failed.add(way);
+  if (failed.has("plain") || (playlist && !playsHls(old))) {
     swapping = false;
     swapFailed?.();
     emit({ type: "endFile", reason: "error", error });
@@ -220,18 +223,25 @@ function broke(old: HTMLVideoElement, error: string) {
 }
 
 /**
- * A file this browser can't make out: a playlist whose address doesn't end in `.m3u8` (a link
- * through an add-on's own server), where the browser has no HLS of its own? Its first bytes tell;
- * hls.js then plays it. Anything else is the broken source it looked like.
+ * What this browser couldn't play by itself may play through hls.js: a playlist its own HLS makes
+ * nothing of (Chromium says it plays them all), or one whose address doesn't end in `.m3u8` (a
+ * link through an add-on's own server) where it has none, which its first bytes tell. Anything
+ * else is the broken source it looked like.
  */
-async function secretPlaylist(v: HTMLVideoElement, error: string) {
+async function asPlaylist(v: HTMLVideoElement, error: string) {
   const mine = generation;
-  const found = !playlist && !shownPicture && feedsHls() && (await opensAsPlaylist(url));
+  const found = !shownPicture && feedsHls() && !failed.has("hls") && (playlist || (await opensAsPlaylist(url)));
   if (mine !== generation) return;
   if (!found) return broke(v, error);
+  failed.add("plain");
   playlist = true;
   offerSound(soundCapable() ? "hls" : null);
-  await load(v, "hls", startAt, mine).catch(() => {});
+  try {
+    await load(v, "hls", startAt, mine);
+  } catch {
+    if (mine === generation) broke(v, error);
+    return;
+  }
   await applySound(mine).catch(() => {});
   if (mine === generation) start(v, mine);
 }
@@ -351,7 +361,7 @@ function element(): HTMLVideoElement {
   });
   v.addEventListener("error", () => {
     if (v.dataset.generation !== String(generation) || !v.error) return;
-    if (way === "plain" && v.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) secretPlaylist(v, mediaError(v.error));
+    if (way === "plain" && (playlist || v.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)) asPlaylist(v, mediaError(v.error));
     else broke(v, mediaError(v.error));
   });
   // Right after new tracks come the browser picks by itself: Chromium puts a second one on over
@@ -497,6 +507,7 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
   const mine = ++generation;
   url = stream.url;
   playlist = isPlaylist(url);
+  failed.clear();
   v.dataset.generation = String(mine);
   offerSound(null);
   startAt = resumeAt ?? 0;

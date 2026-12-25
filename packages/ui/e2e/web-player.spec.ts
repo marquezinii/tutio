@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { EPISODES, FILMS, pause, playSeries, position, source, toCredits, upNext, watch, webVersion, type Film } from "./web";
 
 // The web version's own player (src/lib/webPlayer.ts), from the player screen: what a `<video>`
@@ -114,27 +114,57 @@ test("the system's own controls know the episode and work on it", async ({ page,
   await expect.poll(shown).toEqual([undefined, undefined]);
 });
 
-// An HLS source whose address doesn't end in .m3u8 (a link through an add-on's own server).
-test("a playlist whose address doesn't say so plays", async ({ page, context }) => {
-  const segment = readFileSync(new URL("./fixtures/tone.mpegts", import.meta.url));
-  const list = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n${`#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\n${FILMS}/segment\n`.repeat(30)}#EXT-X-ENDLIST\n`;
-  const core = await webVersion(context, {
-    "play/abc": { cors: true, whole: true, body: list, type: "text/plain" },
-    segment: { cors: true, whole: true, body: segment, type: "video/mp2t" },
-  });
-  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("play/abc")]);
-  // A browser with no HLS of its own (Firefox, an older Chrome): the `<video>` makes nothing of
-  // the list, as here, where only the page's own request gets it.
-  await page.addInitScript(() => {
+/** Two minutes of a tone, as an HLS playlist and the only piece it is made of. */
+const segment = readFileSync(new URL("./fixtures/tone.mpegts", import.meta.url));
+const list = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n${`#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\n${FILMS}/segment\n`.repeat(30)}#EXT-X-ENDLIST\n`;
+const hls = (path: string, body = list): Record<string, Film> => ({
+  [path]: { cors: true, whole: true, body, type: "application/vnd.apple.mpegurl" },
+  segment: { cors: true, whole: true, body: segment, type: "video/mp2t" },
+});
+
+/** What this browser says of HLS: "" as Firefox and an older Chrome do, "maybe" as a newer one. */
+const saysOfHls = (page: Page, answer: "" | "maybe") =>
+  page.addInitScript((answer) => {
     const can = HTMLMediaElement.prototype.canPlayType;
     HTMLMediaElement.prototype.canPlayType = function (type) {
-      return /mpegurl/i.test(type) ? "" : can.call(this, type);
+      return /mpegurl/i.test(type) ? answer : can.call(this, type);
     };
-  });
-  await context.route(`${FILMS}/play/abc`, (route) =>
+  }, answer);
+
+/** The `<video>` makes nothing of the list at `path`; the page's own request gets it. */
+const onlyForThePage = (context: BrowserContext, path: string) =>
+  context.route(`${FILMS}/${path}`, (route) =>
     route.request().resourceType() === "media" ? route.fulfill({ contentType: "text/plain", body: "" }) : route.fallback(),
   );
+
+// An HLS source whose address doesn't end in .m3u8 (a link through an add-on's own server).
+test("a playlist whose address doesn't say so plays", async ({ page, context }) => {
+  const core = await webVersion(context, hls("play/abc"));
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("play/abc")]);
+  await saysOfHls(page, "");
+  await onlyForThePage(context, "play/abc");
   await watch(page);
   await expect(pause(page)).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => position(page)).toBeGreaterThan(0.3);
+});
+
+test("a playlist the browser says it plays, and doesn't, plays", async ({ page, context }) => {
+  const core = await webVersion(context, hls("film.m3u8"));
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
+  await saysOfHls(page, "maybe");
+  await onlyForThePage(context, "film.m3u8");
+  await watch(page);
+  await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => position(page)).toBeGreaterThan(0.3);
+});
+
+test("a playlist that is dead is given up, each way tried once", async ({ page, context }) => {
+  const core = await webVersion(context, {});
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
+  await saysOfHls(page, "maybe");
+  let asked = 0;
+  page.on("request", (r) => void (r.url() === `${FILMS}/film.m3u8` && asked++));
+  await watch(page);
+  await expect(page.getByRole("alert")).toBeVisible({ timeout: 10_000 });
+  expect(asked).toBe(2);
 });
