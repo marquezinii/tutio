@@ -337,81 +337,59 @@ pub async fn sync_once(
     store: &Mutex<Store>,
 ) -> Result<SyncOutcome> {
     let mut report = SyncReport::default();
-    let epoch = EPOCH.to_owned();
-    let cursor = |table: &str| -> Result<String> {
-        Ok(store
-            .lock()
-            .unwrap()
-            .setting(&cursor_key(&session.user_id, table))?
-            .unwrap_or_else(|| epoch.clone()))
-    };
 
-    // 1. pull (profiles first so the other tables can map profile uids)
-    // The first sync of this device with this account: recorded once it succeeds, not read
-    // off the cursor, which stays at the start while the account is still empty (and would
-    // run the joining steps again on every sync).
-    let joined_key = keys::joined(&session.user_id);
-    // Devices that synced before this marker existed have a cursor past the start.
-    let first_sync =
-        store.lock().unwrap().setting(&joined_key)?.is_none() && cursor("profiles")? == epoch;
+    // 1. pull
+    let (first_sync, since) = {
+        let st = store.lock().unwrap();
+        let mut since = TABLES.map(|_| EPOCH.to_owned());
+        for (table, since) in TABLES.iter().zip(&mut since) {
+            if let Some(cursor) = st.setting(&cursor_key(&session.user_id, table))? {
+                *since = cursor;
+            }
+        }
+        // The first sync of this device with this account: recorded once it succeeds, not read
+        // off the cursor, which stays at the start while the account is still empty (and would
+        // run the joining steps again on every sync). Devices that synced before this marker
+        // existed have a cursor past the start.
+        let joined = st.setting(&keys::joined(&session.user_id))?.is_some();
+        (!joined && since[0] == EPOCH, since)
+    };
+    let [s1, s2, s3, s4, s5, s6, s7, s8] = &since;
+    // The profiles alone: they open the connection the other tables then share, and a session
+    // refused costs one request. The others together, as the push waits for them all. The order
+    // rows depend on (profiles first, lists before their titles) is `apply_pull`'s.
     let (profiles, c1) = cloud
-        .pull::<ProfileRow>(http, session, "profiles", "uid", &cursor("profiles")?)
+        .pull::<ProfileRow>(http, session, "profiles", "uid", s1)
         .await?;
-    let (addons, c2) = cloud
-        .pull::<AddonRow>(http, session, "addons", "transport_url", &cursor("addons")?)
-        .await?;
-    let (library, c3) = cloud
-        .pull::<LibraryRow>(
+    let (addons, library, progress, watched, settings, lists, list_items) = futures::join!(
+        cloud.pull::<AddonRow>(http, session, "addons", "transport_url", s2),
+        cloud.pull::<LibraryRow>(http, session, "library", "profile_uid,meta_id", s3),
+        cloud.pull::<ProgressRow>(http, session, "progress", "profile_uid,video_id", s4),
+        cloud.pull::<WatchedRow>(http, session, "watched", "profile_uid,item_id", s5),
+        cloud.pull::<SettingRow>(http, session, "settings", "key", s6),
+        cloud.pull::<ListRow>(http, session, "lists", "profile_uid,uid", s7),
+        cloud.pull::<ListItemRow>(
             http,
             session,
-            "library",
-            "profile_uid,meta_id",
-            &cursor("library")?,
-        )
-        .await?;
-    let (progress, c4) = cloud
-        .pull::<ProgressRow>(
-            http,
-            session,
-            "progress",
-            "profile_uid,video_id",
-            &cursor("progress")?,
-        )
-        .await?;
-    let (watched, c5) = cloud
-        .pull::<WatchedRow>(
-            http,
-            session,
-            "watched",
-            "profile_uid,item_id",
-            &cursor("watched")?,
-        )
-        .await?;
-    let (settings, c6) = cloud
-        .pull::<SettingRow>(http, session, "settings", "key", &cursor("settings")?)
-        .await?;
-    // Lists before their titles, so a title's list is known when it lands.
+            "list_items",
+            "profile_uid,list_uid,meta_id",
+            s8
+        ),
+    );
+    let (addons, c2) = addons?;
+    let (library, c3) = library?;
+    let (progress, c4) = progress?;
+    let (watched, c5) = watched?;
+    let (settings, c6) = settings?;
     let mut newer_missing = false;
-    let (lists, c7) = match cloud
-        .pull::<ListRow>(http, session, "lists", "profile_uid,uid", &cursor("lists")?)
-        .await
-    {
+    let (lists, c7) = match lists {
         Err(e) if missing_table("lists", &e) => {
             newer_missing = true;
             (Vec::new(), None)
         }
         other => other?,
     };
-    let (list_items, c8) = match cloud
-        .pull::<ListItemRow>(
-            http,
-            session,
-            "list_items",
-            "profile_uid,list_uid,meta_id",
-            &cursor("list_items")?,
-        )
-        .await
-    {
+    let (list_items, c8) = match list_items {
         Err(e) if missing_table("list_items", &e) => {
             newer_missing = true;
             (Vec::new(), None)
