@@ -35,6 +35,7 @@
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import { layout } from "#lib/layout.svelte.ts";
+  import { nuvioHere } from "#lib/platform.ts";
   import { dismissHint as dismissInstall, hint as installHint, install, pwa } from "#lib/pwa.svelte.ts";
   import { nothingPlays } from "#lib/sources.ts";
   import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "#lib/types.ts";
@@ -223,7 +224,7 @@
     {#if !kids}
       <div class="welcome-actions">
         <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
-        <a class="btn" href="/import">{t("home.importOther")}</a>
+        <a class="btn" href="/import">{t(nuvioHere ? "home.importOther" : "onboarding.importStremio")}</a>
       </div>
     {/if}
   </div>

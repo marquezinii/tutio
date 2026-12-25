@@ -352,6 +352,18 @@ impl AddonClient {
         })
     }
 
+    /// The add-on at an address a person typed or pasted (R-ADD-2). One that still has to be set
+    /// up on its own page is refused (`addon_needs_setup`, R-ADD-11): it would find nothing, and
+    /// take the place of the copy that was set up (R-ADD-8). What was already in use somewhere
+    /// (an import, a backup, the account) comes through [`Self::install`], as it is.
+    pub async fn install_typed(&self, address: &str) -> Result<Addon> {
+        let addon = self.install(&typed_address(address)?).await?;
+        if addon.manifest.behavior_hints.configuration_required {
+            return Err(needs_setup());
+        }
+        Ok(addon)
+    }
+
     pub async fn catalog(
         &self,
         addon: &Addon,
@@ -452,7 +464,38 @@ impl AddonClient {
     }
 }
 
-/// Accepts `stremio://`, missing `/manifest.json`, and surrounding whitespace.
+fn needs_setup() -> Error {
+    Error::Invalid("addon_needs_setup".into())
+}
+
+/// What a person typed or pasted, as [`normalize_transport_url`] reads it: a site's name without
+/// `https://` gets it (not `localhost`, an IP or a single word, which may mean anything). An
+/// add-on's settings page isn't its address: the choices made there are in the address the page
+/// gives, so taking the page's own would install the add-on without them.
+fn typed_address(input: &str) -> Result<String> {
+    let typed = input.trim();
+    let host = typed.split(['/', '?', '#', ':']).next().unwrap_or_default();
+    let is_site = host.rsplit_once('.').is_some_and(|(name, end)| {
+        let named = name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "-.".contains(c));
+        !name.is_empty() && named && end.len() > 1 && end.chars().all(char::is_alphabetic)
+    });
+    let address = if is_site && !typed.contains("://") {
+        format!("https://{typed}")
+    } else {
+        typed.to_owned()
+    };
+    if (address.split(['?', '#']).next())
+        .is_some_and(|path| path.trim_end_matches('/').ends_with("/configure"))
+    {
+        return Err(needs_setup());
+    }
+    Ok(address)
+}
+
+/// Accepts `stremio://`, missing `/manifest.json`, and surrounding whitespace. An add-on's
+/// identity in the store and in sync: what only helps someone typing goes in [`typed_address`].
 pub fn normalize_transport_url(input: &str) -> Result<String> {
     let mut s = input.trim().to_owned();
     if let Some(rest) = s.strip_prefix("stremio://") {
@@ -636,6 +679,58 @@ mod tests {
         );
         assert!(normalize_transport_url("ftp://x/manifest.json").is_err());
         assert!(normalize_transport_url("not a url").is_err());
+    }
+
+    #[test]
+    fn a_typed_address_needs_no_https_and_is_never_the_settings_page() {
+        let address = |typed: &str| typed_address(typed).and_then(|a| normalize_transport_url(&a));
+        for (typed, means) in [
+            (
+                " addon.example/abc/manifest.json ",
+                "https://addon.example/abc/manifest.json",
+            ),
+            ("addon.example", "https://addon.example/manifest.json"),
+            (
+                "my-addon.example.com:7000/k=1",
+                "https://my-addon.example.com:7000/k=1/manifest.json",
+            ),
+            // One that says how to reach it is taken as it is.
+            (
+                "http://localhost:7000/manifest.json",
+                "http://localhost:7000/manifest.json",
+            ),
+            (
+                "stremio://addon.example/manifest.json",
+                "https://addon.example/manifest.json",
+            ),
+            (
+                "https://addon.example/configure/x/manifest.json",
+                "https://addon.example/configure/x/manifest.json",
+            ),
+        ] {
+            assert_eq!(address(typed).unwrap(), means);
+        }
+        for refused in [
+            "localhost:7000/manifest.json",
+            "127.0.0.1:7000/manifest.json",
+            "192.168.0.2/manifest.json",
+            "cinemeta",
+            "me@addon.example",
+            "an add-on. please",
+            "ftp://addon.example/manifest.json",
+            "",
+        ] {
+            let e = address(refused).unwrap_err().to_string();
+            assert!(e.starts_with("invalid_addon_url: "), "{refused}: {e}");
+        }
+        for page in [
+            "https://addon.example/configure",
+            "addon.example/cfg/configure/",
+            "stremio://addon.example/configure?lang=en",
+        ] {
+            let e = address(page).unwrap_err().to_string();
+            assert_eq!(e, "addon_needs_setup", "{page}");
+        }
     }
 
     /// A resource listed in full without its own types or prefixes falls back to the

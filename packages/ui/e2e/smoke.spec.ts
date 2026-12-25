@@ -1302,12 +1302,25 @@ test.describe("first launch on a phone", () => {
     const guide = await openFirstLaunch(page);
     const skip = guide.getByRole("button", { name: "Skip setup" });
     await skip.scrollIntoViewIfNeeded();
-    const box = await guide.getByRole("button", { name: /Import from Stremio or Nuvio/ }).boundingBox();
+    // Nuvio is read from a folder on a computer: a phone is offered Stremio alone.
+    const box = await guide.getByRole("button", { name: /^Import from Stremio Your/ }).boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     await skip.tap();
     await expect(guide).toHaveCount(0);
     await expect(page.locator("a.card").first()).toBeVisible();
+  });
+
+  test("importing is from Stremio alone, and the keyboard's Go starts it", async ({ page }) => {
+    await openHome(page);
+    await page.getByRole("link", { name: "Settings", exact: true }).last().tap();
+    await page.getByRole("link", { name: "Import from Stremio", exact: true }).tap();
+    await expect(page.getByRole("heading", { name: "Sign in with your Stremio account" })).toBeVisible();
+    await expect(page.getByText("Nuvio")).toHaveCount(0);
+    await page.getByLabel("Email").fill("ana@example.com");
+    await page.getByLabel("Password").fill("a long password");
+    await page.getByLabel("Password").press("Enter");
+    await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
   });
 });
 
@@ -1434,6 +1447,23 @@ test("signing out of an account that refuses this device can keep what is here",
   await page.getByRole("button", { name: "Keep everything on this device" }).click();
   await expect(page.getByText("everything on this device was kept")).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+});
+
+// The copy Tutio keeps by itself is where nobody can pick it (Android) or finds it (Windows): the
+// warning doesn't promise it, and a backup the person can restore is one press away (R-SYNC-5).
+test("signing out with changes that weren't sent offers a backup right there", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed&refused");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const account = page.locator("#sync");
+  await account.getByRole("button", { name: "Sign out", exact: true }).click();
+  await account.getByRole("button", { name: "Sign out of this device" }).click();
+  await expect(account.getByRole("alert")).toContainText("If you sign out now, they are lost");
+  await expect(account.getByRole("alert")).not.toContainText("Restore backup");
+  await account.getByRole("button", { name: "Export backup" }).click();
+  await expect(account.getByRole("status")).toHaveText("Backup saved to Documents/tutio-backup.json");
+  await expect(account.getByRole("button", { name: "Sign out anyway" })).toBeEnabled();
 });
 
 test("deleting the profile in use asks who is watching", async ({ page }) => {
@@ -1584,10 +1614,12 @@ test("Settings follows the account: the family lock, and signing in and out", as
   await page.keyboard.press("Escape");
   const open = page.getByText("Anyone can change add-ons. The lock is switched on your account's page.");
   await expect(open).toBeVisible();
+  // Only the lock makes the main profile their manager (R-ADD-4).
+  await expect(page.locator("#perfis").getByText(/managed by/)).toHaveCount(0);
   // Switched on the account's page, and it just synced.
   await page.evaluate(() => dispatchEvent(new CustomEvent("mock:family-lock", { detail: true })));
   await expect(open).toHaveCount(0);
-  await expect(page.locator("#perfis .lockinfo")).toBeVisible();
+  await expect(page.locator("#perfis .lockinfo")).toHaveText("Add-ons are managed by Felipe.");
   await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
   await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
   await expect(manage).toHaveCount(0);

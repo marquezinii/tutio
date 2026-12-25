@@ -15,6 +15,7 @@ pub mod for_you;
 pub mod import;
 pub mod keys;
 pub mod kids;
+pub mod manifests;
 pub mod player_prefs;
 pub mod presence;
 pub mod relevance;

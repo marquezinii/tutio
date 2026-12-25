@@ -387,6 +387,8 @@ export interface ImportReport {
   profiles: { name: string; library: number; progress: number; watched: number; lists: number; listsLeftOut: number }[];
   addonsAdded: number;
   addonsFailed: string[];
+  /** Kept out by the family lock. */
+  addonsLocked: number;
 }
 
 export type SourceMode = "auto" | "manual";

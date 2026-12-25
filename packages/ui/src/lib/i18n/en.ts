@@ -248,6 +248,7 @@ export const en = {
   "settings.importButton": "Import from Nuvio or Stremio",
   "settings.exportBackup": "Export backup",
   "settings.restoreBackup": "Restore backup",
+  "settings.restoring": "Restoring…",
   "settings.backupSaved": "Backup saved to {path}",
   "settings.backupFailed": "Couldn't save the backup: {error}",
   "settings.backupRestored": "Backup restored: {profiles}, {addons}",
@@ -307,8 +308,10 @@ export const en = {
   "import.done": "Import complete",
   "import.profileLine": "{progress} in progress, {seen} seen, {library} in library",
   "import.addonsLine": "{n} installed",
-  "import.addonsFailed.one": "Couldn't install {n} add-on ({list}). It may be offline; try installing it from the Add-ons page later.",
-  "import.addonsFailed.other": "Couldn't install {n} add-ons ({list}). They may be offline; try installing them from the Add-ons page later.",
+  "import.addonsFailed.one": "Couldn't install {n} add-on ({list}). It may be offline: import or restore again later.",
+  "import.addonsFailed.other": "Couldn't install {n} add-ons ({list}). They may be offline: import or restore again later.",
+  "import.addonsLocked.one": "{n} add-on was left out: only the main profile can change add-ons.",
+  "import.addonsLocked.other": "{n} add-ons were left out: only the main profile can change add-ons.",
   "import.goHome": "Go to Home",
 
   // updates
@@ -350,12 +353,11 @@ export const en = {
   "sync.now": "Sync now",
   "sync.syncing": "Syncing…",
   "sync.signOut": "Sign out",
-  "sync.signOutHint": "Signing out removes this account's profiles, library, progress and seen marks from this device. They stay in your account.",
+  "sync.signOutHint":
+    "Signing out removes this account's profiles, library, lists, add-ons, progress and seen marks from this device. They stay in your account. What the profiles have only on this device, such as their choices in Discover or a connected service, is erased.",
   "sync.confirmSignOut": "Sign out of this device",
-  "sync.signOutUnsentWeb":
-    "Some changes haven't reached your account yet (no connection?). If you sign out now, they are lost. To keep them, choose “Export backup” in Settings first.",
   "sync.signOutUnsent":
-    "Some changes haven't reached your account yet (no connection?). If you sign out now, they stay only in a backup on this device, which “Restore backup” in Settings brings back.",
+    "Some changes haven't reached your account yet (no connection?). If you sign out now, they are lost. To keep them, choose “Export backup” first.",
   "sync.signOutAnyway": "Sign out anyway",
   "sync.signOutRefused":
     "Your account no longer accepts this device. If you deleted the account, keep what is here: it may be the last copy. If you only changed the password, sign in again above and nothing is lost.",
@@ -390,6 +392,7 @@ export const en = {
   "err.stremio_credentials": "Enter your Stremio email and password, or the authKey.",
   "err.stremio_refused": "Stremio didn't accept that. Check your email and password, or the authKey.",
   "err.invalid_addon_url": "That isn't an add-on's address. It starts with https:// and ends in manifest.json.",
+  "err.addon_needs_setup": "This add-on has to be set up first, on its own page. Finish there, then paste the address it gives you here.",
   "err.request_failed": "Couldn't connect. Check your connection, and the address if you typed one.",
   "err.storage_failed": "Tutio couldn't read or save its data on this device. Check that there's free space, then try again.",
   "err.unexpected": "Something went wrong. Try again in a moment.",
@@ -473,7 +476,7 @@ export const en = {
   "settings.sourceHistoryHint": "Tutio remembers which add-ons play well on this device.",
   "settings.sourceHistoryCleared": "Source history cleared.",
   "settings.familyAddons": "Add-ons for the whole family",
-  "settings.familyAddonsText": "Every profile uses the same add-ons, managed by {main}. Nobody else needs to install anything, on this device or any device signed in to this account.",
+  "settings.familyAddonsText": "Every profile uses the same add-ons: install one once and everyone has it.",
   "settings.addonLockedBy": "Add-ons are managed by {main}.",
   "settings.addonLockOff": "Anyone can change add-ons. The lock is switched on your account's page.",
   "addons.lockedBy": "These add-ons are managed by {main}. You can use them, but only {main} can change them.",

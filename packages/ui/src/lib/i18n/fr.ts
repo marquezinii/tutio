@@ -242,6 +242,7 @@ export default {
   "settings.importButton": "Importer depuis Nuvio ou Stremio",
   "settings.exportBackup": "Exporter une sauvegarde",
   "settings.restoreBackup": "Restaurer une sauvegarde",
+  "settings.restoring": "Restauration…",
   "settings.backupSaved": "Sauvegarde enregistrée dans {path}",
   "settings.backupFailed": "Impossible d'enregistrer la sauvegarde : {error}",
   "settings.backupRestored": "Sauvegarde restaurée : {profiles}, {addons}",
@@ -300,8 +301,11 @@ export default {
   "import.done": "Importation terminée",
   "import.profileLine": "{progress} en cours, {seen} vus, {library} dans la bibliothèque",
   "import.addonsLine": "{n} installées",
-  "import.addonsFailed.one": "Impossible d'installer {n} extension ({list}). Elle est peut-être hors ligne ; réessayez plus tard depuis la page Extensions.",
-  "import.addonsFailed.other": "Impossible d'installer {n} extensions ({list}). Elles sont peut-être hors ligne ; réessayez plus tard depuis la page Extensions.",
+  "import.addonsFailed.one": "Impossible d'installer {n} extension ({list}). Elle est peut-être hors ligne : importez ou restaurez à nouveau plus tard.",
+  "import.addonsFailed.other":
+    "Impossible d'installer {n} extensions ({list}). Elles sont peut-être hors ligne : importez ou restaurez à nouveau plus tard.",
+  "import.addonsLocked.one": "{n} extension a été laissée de côté : seul le profil principal peut modifier les extensions.",
+  "import.addonsLocked.other": "{n} extensions ont été laissées de côté : seul le profil principal peut modifier les extensions.",
   "import.goHome": "Aller à l'accueil",
 
   "welcome.back": "Retour",
@@ -342,12 +346,11 @@ export default {
   "sync.now": "Synchroniser",
   "sync.syncing": "Synchronisation…",
   "sync.signOut": "Se déconnecter",
-  "sync.signOutHint": "En vous déconnectant, les profils, la bibliothèque, la progression et les titres vus de ce compte quittent cet appareil. Ils restent dans votre compte.",
+  "sync.signOutHint":
+    "En vous déconnectant, les profils, la bibliothèque, les listes, les extensions, la progression et les titres vus de ce compte quittent cet appareil. Ils restent dans votre compte. Ce que les profils n'ont que sur cet appareil, comme leurs choix dans Découvrir ou un service connecté, est effacé.",
   "sync.confirmSignOut": "Se déconnecter de cet appareil",
-  "sync.signOutUnsentWeb":
-    "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles sont perdues. Pour les garder, choisissez d'abord « Exporter une sauvegarde » dans les Réglages.",
   "sync.signOutUnsent":
-    "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles ne resteront que dans une sauvegarde sur cet appareil, que « Restaurer une sauvegarde » dans les Réglages récupère.",
+    "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles sont perdues. Pour les garder, choisissez d'abord « Exporter une sauvegarde ».",
   "sync.signOutAnyway": "Se déconnecter quand même",
   "sync.signOutRefused":
     "Votre compte n'accepte plus cet appareil. Si vous avez supprimé le compte, gardez ce qui est ici : c'est peut-être la dernière copie. Si vous avez seulement changé le mot de passe, reconnectez-vous ci-dessus et rien n'est perdu.",
@@ -381,6 +384,8 @@ export default {
   "err.stremio_credentials": "Saisissez l'e-mail et le mot de passe Stremio, ou l'authKey.",
   "err.stremio_refused": "Stremio a refusé. Vérifiez l'e-mail et le mot de passe, ou l'authKey.",
   "err.invalid_addon_url": "Ce n'est pas l'adresse d'une extension. Elle commence par https:// et se termine par manifest.json.",
+  "err.addon_needs_setup":
+    "Cette extension doit d'abord être configurée, sur sa propre page. Terminez là-bas, puis collez ici l'adresse qu'elle vous donne.",
   "err.request_failed": "Connexion impossible. Vérifiez votre connexion et, si vous avez saisi une adresse, qu'elle est correcte.",
   "err.storage_failed": "Tutio n'a pas pu lire ou enregistrer ses données sur cet appareil. Vérifiez qu'il reste de l'espace libre, puis réessayez.",
   "err.unexpected": "Un problème est survenu. Réessayez dans un instant.",
@@ -464,7 +469,7 @@ export default {
   "settings.sourceHistoryHint": "Tutio retient quelles extensions fonctionnent bien sur cet appareil.",
   "settings.sourceHistoryCleared": "Historique des sources effacé.",
   "settings.familyAddons": "Des extensions pour toute la famille",
-  "settings.familyAddonsText": "Tous les profils utilisent les mêmes extensions, gérées par {main}. Personne d'autre n'a rien à installer, sur cet appareil comme sur tout appareil connecté à ce compte.",
+  "settings.familyAddonsText": "Tous les profils utilisent les mêmes extensions : installez-les une fois, elles servent à tous.",
   "settings.addonLockedBy": "Les extensions sont gérées par {main}.",
   "settings.addonLockOff": "Tous les profils peuvent modifier les extensions. Le verrou s'active sur la page de votre compte.",
   "addons.lockedBy": "Ces extensions sont gérées par {main}. Vous pouvez les utiliser, mais seul {main} peut les modifier.",

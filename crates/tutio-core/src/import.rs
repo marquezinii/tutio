@@ -632,6 +632,8 @@ pub struct ImportReport {
     pub addons_added: usize,
     /// The add-ons that couldn't be installed, by host only ([`addon_label`]).
     pub addons_failed: Vec<String>,
+    /// How many the family lock kept out (R-ADD-4), not counting the ones already here.
+    pub addons_locked: usize,
 }
 
 /// Merge imported profiles into this device while `active` is in use. With `separate`, each one
@@ -647,25 +649,33 @@ pub async fn apply_import(
     separate: bool,
 ) -> Result<ImportReport> {
     let mut report = ImportReport::default();
-    let (urls, installed) = {
+    let (urls, installed, may_change) = {
         let st = store.lock().unwrap();
-        let (people, mut urls) = merge_people(&st, active, &imported, separate)?;
+        let (people, urls) = merge_people(&st, active, &imported, separate)?;
         report.profiles = people;
-        // A locked family setup keeps its addons.
-        if !st.may_change_addons(active)? {
-            urls.clear();
-        }
         let installed: Vec<String> = st.addons()?.into_iter().map(|a| a.transport_url).collect();
-        (urls, installed)
+        (urls, installed, st.may_change_addons(active)?)
     };
-    let wanted: Vec<String> = urls
+    let mut wanted: Vec<String> = urls
         .into_iter()
         .filter(|u| {
             let normalized = crate::addon::normalize_transport_url(u).unwrap_or_else(|_| u.clone());
             !installed.contains(&normalized)
         })
         .collect();
-    let fetched = futures::future::join_all(wanted.iter().map(|u| client.install(u))).await;
+    // A locked family setup keeps its addons.
+    if !may_change {
+        report.addons_locked = wanted.len();
+        wanted.clear();
+    }
+    // Each is asked twice: free hosting may be asleep, and the first call wakes it.
+    let fetched = futures::future::join_all(wanted.iter().map(|u| async move {
+        match client.install(u).await {
+            Err(_) => client.install(u).await,
+            installed => installed,
+        }
+    }))
+    .await;
     for (url, res) in wanted.iter().zip(fetched) {
         match res {
             Ok(addon) => {
@@ -707,6 +717,21 @@ fn give_prefs_to_people(backup: &mut Backup) {
     }
 }
 
+/// The backup's settings, as far as `active` may restore them. Not the mark that a stock add-on
+/// was offered when that add-on comes in the same file: if it doesn't install now, the next
+/// start offers it again (R-ADD-1).
+fn restore_settings(st: &Store, backup: &Backup, active: i64) -> Result<()> {
+    let main = st.is_main_profile(active)?;
+    for (k, v) in &backup.settings {
+        if crate::keys::restored_from_backup(k, main)
+            && !crate::store::marks_one_of(k, &backup.addons)
+        {
+            st.set_setting(k, v)?;
+        }
+    }
+    Ok(())
+}
+
 /// Restore a backup file's `json` while `active` is in use (merged, nothing is deleted).
 /// Account-wide choices are the main profile's to restore, as when set by hand (the main profile
 /// itself and the family lock never come from a backup); every add-on comes back, switched-off
@@ -720,15 +745,7 @@ pub async fn restore_backup(
 ) -> Result<ImportReport> {
     let mut backup = read_backup(json)?;
     give_prefs_to_people(&mut backup);
-    {
-        let st = store.lock().unwrap();
-        let main = st.is_main_profile(active)?;
-        for (k, v) in &backup.settings {
-            if crate::keys::restored_from_backup(k, main) {
-                st.set_setting(k, v)?;
-            }
-        }
-    }
+    restore_settings(&store.lock().unwrap(), &backup, active)?;
     let people = backup_people(backup.profiles, &backup.addons);
     let report = apply_import(client, store, active, people, true).await?;
     let mut st = store.lock().unwrap();
@@ -1162,6 +1179,103 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
             ["https://a/manifest.json", "https://b/manifest.json"]
         );
         assert!(people[1].addon_urls.is_empty());
+    }
+
+    /// A stock add-on in the backup may not install (no internet yet): it is offered again at the
+    /// next start. One the person had removed or switched off stays as they left it.
+    #[test]
+    fn a_restore_doesnt_give_up_on_a_stock_addon_it_couldnt_install() {
+        use crate::{CINEMETA_URL, OPENSUBTITLES_URL};
+        let restored = |addons: &[(&str, bool)]| {
+            let st = Store::open_in_memory().unwrap();
+            let backup = Backup {
+                addons: (addons.iter())
+                    .map(|&(url, enabled)| AddonEntry {
+                        transport_url: url.into(),
+                        enabled,
+                    })
+                    .collect(),
+                settings: [
+                    crate::keys::DEFAULTS_CINEMETA,
+                    crate::keys::DEFAULTS_OPENSUBTITLES,
+                ]
+                .map(|k| (k.to_owned(), "1".to_owned()))
+                .into(),
+                ..Default::default()
+            };
+            restore_settings(&st, &backup, 1).unwrap();
+            st.pending_default_addons(&[])
+        };
+        let other = ("https://a/manifest.json", true);
+        assert_eq!(restored(&[(CINEMETA_URL, true), other]), [CINEMETA_URL]);
+        assert_eq!(
+            restored(&[(CINEMETA_URL, true), (OPENSUBTITLES_URL, true)]),
+            [CINEMETA_URL, OPENSUBTITLES_URL]
+        );
+        assert!(restored(&[(OPENSUBTITLES_URL, false), other]).is_empty());
+    }
+
+    /// The family lock keeps the add-ons as they are: the report says how many it left out.
+    #[tokio::test]
+    async fn what_the_lock_keeps_out_is_counted() {
+        let st = Store::open_in_memory().unwrap();
+        let other = st.create_profile("Bia", "#fff", None).unwrap().id;
+        st.set_setting(crate::keys::SYNC_SESSION, "{}").unwrap();
+        st.set_setting(crate::keys::FAMILY_LOCK, "1").unwrap();
+        st.upsert_addon(&crate::Addon {
+            transport_url: "https://here.example/manifest.json".into(),
+            manifest: serde_json::from_value(serde_json::json!({"id": "here", "name": "Here"}))
+                .unwrap(),
+            enabled: true,
+        })
+        .unwrap();
+        let store = std::sync::Mutex::new(st);
+        let person = ImportedProfile {
+            addon_urls: ["here", "a", "b"]
+                .map(|at| format!("https://{at}.example/manifest.json"))
+                .into(),
+            ..Default::default()
+        };
+        let client = crate::AddonClient::default();
+        let report = apply_import(&client, &store, other, vec![person], false)
+            .await
+            .unwrap();
+        assert_eq!(report.addons_locked, 2);
+        assert_eq!((report.addons_added, report.addons_failed.len()), (0, 0));
+        assert_eq!(store.lock().unwrap().addons().unwrap().len(), 1);
+    }
+
+    /// Free hosting that was asleep: the first call wakes it, the second is answered.
+    #[tokio::test]
+    async fn an_addon_that_doesnt_answer_at_first_is_asked_again() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(path("/a/manifest.json"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/a/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "a", "name": "A", "resources": ["stream"], "types": ["movie"]
+            })))
+            .mount(&server)
+            .await;
+        let store = std::sync::Mutex::new(Store::open_in_memory().unwrap());
+        let person = ImportedProfile {
+            addon_urls: ["a", "gone"]
+                .map(|at| format!("{}/{at}/manifest.json", server.uri()))
+                .into(),
+            ..Default::default()
+        };
+        let client = crate::AddonClient::default();
+        let report = apply_import(&client, &store, 1, vec![person], false)
+            .await
+            .unwrap();
+        assert_eq!(report.addons_added, 1);
+        assert_eq!(report.addons_failed, ["127.0.0.1"]);
+        assert_eq!(server.received_requests().await.unwrap().len(), 4);
     }
 
     /// Imports name add-ons by host only: their addresses often carry personal tokens.

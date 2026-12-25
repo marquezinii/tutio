@@ -242,6 +242,7 @@ export default {
   "settings.importButton": "Importar desde Nuvio o Stremio",
   "settings.exportBackup": "Exportar copia de seguridad",
   "settings.restoreBackup": "Restaurar copia de seguridad",
+  "settings.restoring": "Restaurando…",
   "settings.backupSaved": "Copia guardada en {path}",
   "settings.backupFailed": "No se pudo guardar la copia: {error}",
   "settings.backupRestored": "Copia restaurada: {profiles}, {addons}",
@@ -300,8 +301,10 @@ export default {
   "import.done": "Importación terminada",
   "import.profileLine": "{progress} en curso, {seen} vistos, {library} en la biblioteca",
   "import.addonsLine": "{n} instalados",
-  "import.addonsFailed.one": "No se pudo instalar {n} complemento ({list}). Puede que esté caído; intenta instalarlo más tarde desde Complementos.",
-  "import.addonsFailed.other": "No se pudieron instalar {n} complementos ({list}). Puede que estén caídos; intenta instalarlos más tarde desde Complementos.",
+  "import.addonsFailed.one": "No se pudo instalar {n} complemento ({list}). Puede que esté caído: importa o restaura otra vez más tarde.",
+  "import.addonsFailed.other": "No se pudieron instalar {n} complementos ({list}). Puede que estén caídos: importa o restaura otra vez más tarde.",
+  "import.addonsLocked.one": "{n} complemento quedó fuera: solo el perfil principal puede cambiar los complementos.",
+  "import.addonsLocked.other": "{n} complementos quedaron fuera: solo el perfil principal puede cambiar los complementos.",
   "import.goHome": "Ir a Inicio",
 
   "welcome.back": "Volver",
@@ -342,12 +345,11 @@ export default {
   "sync.now": "Sincronizar ahora",
   "sync.syncing": "Sincronizando…",
   "sync.signOut": "Cerrar sesión",
-  "sync.signOutHint": "Al cerrar sesión, los perfiles, la biblioteca, el progreso y las marcas de visto de esta cuenta se quitan de este dispositivo. Siguen en tu cuenta.",
+  "sync.signOutHint":
+    "Al cerrar sesión, los perfiles, la biblioteca, las listas, los complementos, el progreso y las marcas de visto de esta cuenta se quitan de este dispositivo. Siguen en tu cuenta. Lo que los perfiles tienen solo en este dispositivo, como sus elecciones en Descubrir o un servicio conectado, se borra.",
   "sync.confirmSignOut": "Cerrar sesión en este dispositivo",
-  "sync.signOutUnsentWeb":
-    "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, se pierden. Para conservarlos, elige antes “Exportar copia de seguridad” en Ajustes.",
   "sync.signOutUnsent":
-    "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, quedan solo en una copia de seguridad en este dispositivo, que “Restaurar copia de seguridad” en Ajustes recupera.",
+    "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, se pierden. Para conservarlos, elige antes “Exportar copia de seguridad”.",
   "sync.signOutAnyway": "Cerrar sesión igualmente",
   "sync.signOutRefused":
     "Tu cuenta ya no acepta este dispositivo. Si eliminaste la cuenta, conserva lo que hay aquí: puede ser la última copia. Si solo cambiaste la contraseña, vuelve a iniciar sesión arriba y no se pierde nada.",
@@ -381,6 +383,7 @@ export default {
   "err.stremio_credentials": "Escribe el correo y la contraseña de Stremio, o el authKey.",
   "err.stremio_refused": "Stremio no lo aceptó. Revisa el correo y la contraseña, o el authKey.",
   "err.invalid_addon_url": "Esa no es la dirección de un complemento. Empieza por https:// y termina en manifest.json.",
+  "err.addon_needs_setup": "Este complemento tiene que configurarse antes, en su propia página. Termina allí y pega aquí la dirección que te dé.",
   "err.request_failed": "No se pudo conectar. Revisa tu conexión y, si escribiste una dirección, que sea correcta.",
   "err.storage_failed": "Tutio no pudo leer o guardar sus datos en este dispositivo. Comprueba que haya espacio libre e inténtalo de nuevo.",
   "err.unexpected": "Algo salió mal. Inténtalo de nuevo en un momento.",
@@ -464,7 +467,7 @@ export default {
   "settings.sourceHistoryHint": "Tutio recuerda qué complementos funcionan bien en este dispositivo.",
   "settings.sourceHistoryCleared": "Historial de fuentes borrado.",
   "settings.familyAddons": "Complementos para toda la familia",
-  "settings.familyAddonsText": "Todos los perfiles usan los mismos complementos, gestionados por {main}. Nadie más tiene que instalar nada, en este dispositivo ni en otro con esta cuenta.",
+  "settings.familyAddonsText": "Todos los perfiles usan los mismos complementos: instálalos una vez y valen para todos.",
   "settings.addonLockedBy": "Los complementos los gestiona {main}.",
   "settings.addonLockOff": "Cualquier perfil puede cambiar los complementos. El bloqueo se activa en la página de tu cuenta.",
   "addons.lockedBy": "Estos complementos los gestiona {main}. Puedes usarlos, pero solo {main} puede cambiarlos.",

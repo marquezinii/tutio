@@ -242,6 +242,7 @@ export default {
   "settings.importButton": "Importar do Nuvio ou Stremio",
   "settings.exportBackup": "Exportar backup",
   "settings.restoreBackup": "Restaurar backup",
+  "settings.restoring": "Restaurando…",
   "settings.backupSaved": "Backup salvo em {path}",
   "settings.backupFailed": "Não foi possível salvar o backup: {error}",
   "settings.backupRestored": "Backup restaurado: {profiles}, {addons}",
@@ -300,8 +301,10 @@ export default {
   "import.done": "Importação concluída",
   "import.profileLine": "{progress} em andamento, {seen} vistos, {library} na biblioteca",
   "import.addonsLine": "{n} instalados",
-  "import.addonsFailed.one": "Não foi possível instalar {n} addon ({list}). Ele pode estar fora do ar; tente instalar pela página Addons mais tarde.",
-  "import.addonsFailed.other": "Não foi possível instalar {n} addons ({list}). Eles podem estar fora do ar; tente instalar pela página Addons mais tarde.",
+  "import.addonsFailed.one": "Não foi possível instalar {n} addon ({list}). Ele pode estar fora do ar: importe ou restaure de novo mais tarde.",
+  "import.addonsFailed.other": "Não foi possível instalar {n} addons ({list}). Eles podem estar fora do ar: importe ou restaure de novo mais tarde.",
+  "import.addonsLocked.one": "{n} addon ficou de fora: só o perfil principal pode mudar os addons.",
+  "import.addonsLocked.other": "{n} addons ficaram de fora: só o perfil principal pode mudar os addons.",
   "import.goHome": "Ir para o início",
 
   "welcome.back": "Voltar",
@@ -342,12 +345,11 @@ export default {
   "sync.now": "Sincronizar agora",
   "sync.syncing": "Sincronizando…",
   "sync.signOut": "Sair",
-  "sync.signOutHint": "Ao sair, os perfis, a biblioteca, o progresso e as marcas de visto desta conta saem deste aparelho. Eles continuam na sua conta.",
+  "sync.signOutHint":
+    "Ao sair, os perfis, a biblioteca, as listas, os addons, o progresso e as marcas de visto desta conta saem deste aparelho. Eles continuam na sua conta. O que os perfis têm só neste aparelho, como as escolhas em Descobrir ou um serviço conectado, é apagado.",
   "sync.confirmSignOut": "Sair deste aparelho",
-  "sync.signOutUnsentWeb":
-    "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas se perdem. Para guardá-las, escolha antes “Exportar backup” em Ajustes.",
   "sync.signOutUnsent":
-    "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas ficam só numa cópia de segurança neste aparelho, que “Restaurar backup” em Ajustes traz de volta.",
+    "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas se perdem. Para guardá-las, escolha antes “Exportar backup”.",
   "sync.signOutAnyway": "Sair mesmo assim",
   "sync.signOutRefused":
     "Sua conta não aceita mais este aparelho. Se você excluiu a conta, mantenha o que está aqui: pode ser a última cópia. Se só trocou a senha, entre de novo acima e nada se perde.",
@@ -381,6 +383,7 @@ export default {
   "err.stremio_credentials": "Informe e-mail e senha do Stremio, ou o authKey.",
   "err.stremio_refused": "O Stremio não aceitou. Confira o e-mail e a senha, ou o authKey.",
   "err.invalid_addon_url": "Isso não é o endereço de um addon. Ele começa com https:// e termina em manifest.json.",
+  "err.addon_needs_setup": "Este addon precisa ser configurado antes, na página dele. Termine lá e cole aqui o endereço que ele gerar.",
   "err.request_failed": "Não deu para conectar. Confira sua conexão e, se digitou um endereço, veja se está certo.",
   "err.storage_failed": "O Tutio não conseguiu ler ou salvar os dados neste aparelho. Veja se há espaço livre e tente de novo.",
   "err.unexpected": "Algo deu errado. Tente de novo daqui a pouco.",
@@ -464,7 +467,7 @@ export default {
   "settings.sourceHistoryHint": "O Tutio lembra quais addons funcionam bem neste aparelho.",
   "settings.sourceHistoryCleared": "Histórico das fontes apagado.",
   "settings.familyAddons": "Addons para a família toda",
-  "settings.familyAddonsText": "Todos os perfis usam os mesmos addons, gerenciados por {main}. Ninguém mais precisa instalar nada, neste aparelho ou em qualquer aparelho conectado a esta conta.",
+  "settings.familyAddonsText": "Todos os perfis usam os mesmos addons: instale uma vez e vale para todos.",
   "settings.addonLockedBy": "Os addons são gerenciados por {main}.",
   "settings.addonLockOff": "Qualquer perfil pode mudar os addons. A trava é ligada na página da sua conta.",
   "addons.lockedBy": "Estes addons são gerenciados por {main}. Você pode usar, mas só {main} pode mudar.",

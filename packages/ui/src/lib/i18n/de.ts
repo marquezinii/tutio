@@ -242,6 +242,7 @@ export default {
   "settings.importButton": "Aus Nuvio oder Stremio importieren",
   "settings.exportBackup": "Backup exportieren",
   "settings.restoreBackup": "Backup wiederherstellen",
+  "settings.restoring": "Wird wiederhergestellt…",
   "settings.backupSaved": "Backup gespeichert unter {path}",
   "settings.backupFailed": "Backup konnte nicht gespeichert werden: {error}",
   "settings.backupRestored": "Backup wiederhergestellt: {profiles}, {addons}",
@@ -300,8 +301,12 @@ export default {
   "import.done": "Import abgeschlossen",
   "import.profileLine": "{progress} angefangen, {seen} gesehen, {library} in der Mediathek",
   "import.addonsLine": "{n} installiert",
-  "import.addonsFailed.one": "{n} Add-on konnte nicht installiert werden ({list}). Es ist vielleicht offline; versuche es später auf der Add-ons-Seite.",
-  "import.addonsFailed.other": "{n} Add-ons konnten nicht installiert werden ({list}). Sie sind vielleicht offline; versuche es später auf der Add-ons-Seite.",
+  "import.addonsFailed.one":
+    "{n} Add-on konnte nicht installiert werden ({list}). Es ist vielleicht offline: später noch einmal importieren oder wiederherstellen.",
+  "import.addonsFailed.other":
+    "{n} Add-ons konnten nicht installiert werden ({list}). Sie sind vielleicht offline: später noch einmal importieren oder wiederherstellen.",
+  "import.addonsLocked.one": "{n} Add-on wurde ausgelassen: Nur das Hauptprofil kann Add-ons ändern.",
+  "import.addonsLocked.other": "{n} Add-ons wurden ausgelassen: Nur das Hauptprofil kann Add-ons ändern.",
   "import.goHome": "Zur Startseite",
 
   "welcome.back": "Zurück",
@@ -342,12 +347,11 @@ export default {
   "sync.now": "Jetzt synchronisieren",
   "sync.syncing": "Wird synchronisiert…",
   "sync.signOut": "Abmelden",
-  "sync.signOutHint": "Beim Abmelden werden die Profile, die Mediathek, der Fortschritt und die Gesehen-Markierungen dieses Kontos von diesem Gerät entfernt. In deinem Konto bleiben sie erhalten.",
+  "sync.signOutHint":
+    "Beim Abmelden werden die Profile, die Mediathek, die Listen, die Add-ons, der Fortschritt und die Gesehen-Markierungen dieses Kontos von diesem Gerät entfernt. In deinem Konto bleiben sie erhalten. Was die Profile nur auf diesem Gerät haben, etwa ihre Angaben in Entdecken oder einen verbundenen Dienst, wird gelöscht.",
   "sync.confirmSignOut": "Auf diesem Gerät abmelden",
-  "sync.signOutUnsentWeb":
-    "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, gehen sie verloren. Um sie zu behalten, wähle vorher „Backup exportieren“ in den Einstellungen.",
   "sync.signOutUnsent":
-    "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, bleiben sie nur in einem Backup auf diesem Gerät, das „Backup wiederherstellen“ in den Einstellungen zurückholt.",
+    "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, gehen sie verloren. Um sie zu behalten, wähle vorher „Backup exportieren“.",
   "sync.signOutAnyway": "Trotzdem abmelden",
   "sync.signOutRefused":
     "Dein Konto akzeptiert dieses Gerät nicht mehr. Wenn du das Konto gelöscht hast, behalte, was hier ist: Es könnte die letzte Kopie sein. Wenn du nur das Passwort geändert hast, melde dich oben erneut an, dann geht nichts verloren.",
@@ -381,6 +385,8 @@ export default {
   "err.stremio_credentials": "Gib E-Mail und Passwort von Stremio oder den authKey ein.",
   "err.stremio_refused": "Stremio hat das nicht akzeptiert. Prüfe E-Mail und Passwort oder den authKey.",
   "err.invalid_addon_url": "Das ist keine Add-on-Adresse. Sie beginnt mit https:// und endet auf manifest.json.",
+  "err.addon_needs_setup":
+    "Dieses Add-on muss erst eingerichtet werden, auf seiner eigenen Seite. Mach das dort fertig und füge dann hier die Adresse ein, die es dir gibt.",
   "err.request_failed": "Keine Verbindung möglich. Prüfe deine Verbindung und, falls du eine Adresse eingegeben hast, ob sie stimmt.",
   "err.storage_failed": "Tutio konnte seine Daten auf diesem Gerät nicht lesen oder speichern. Prüfe, ob noch Speicherplatz frei ist, und versuche es noch einmal.",
   "err.unexpected": "Etwas ist schiefgelaufen. Versuche es gleich noch einmal.",
@@ -464,7 +470,7 @@ export default {
   "settings.sourceHistoryHint": "Tutio merkt sich, welche Add-ons auf diesem Gerät gut laufen.",
   "settings.sourceHistoryCleared": "Quellenverlauf gelöscht.",
   "settings.familyAddons": "Add-ons für die ganze Familie",
-  "settings.familyAddonsText": "Alle Profile nutzen dieselben Add-ons, verwaltet von {main}. Niemand sonst muss etwas installieren, auf diesem Gerät oder jedem Gerät mit diesem Konto.",
+  "settings.familyAddonsText": "Alle Profile nutzen dieselben Add-ons: einmal installieren, und alle haben sie.",
   "settings.addonLockedBy": "Die Add-ons verwaltet {main}.",
   "settings.addonLockOff": "Jedes Profil kann Add-ons ändern. Die Sperre schaltest du auf der Seite deines Kontos ein.",
   "addons.lockedBy": "Diese Add-ons verwaltet {main}. Du kannst sie nutzen, aber nur {main} kann sie ändern.",

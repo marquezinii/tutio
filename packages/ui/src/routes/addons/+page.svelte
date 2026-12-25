@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
+  import { setupPage } from "#lib/addonSetup.ts";
   import { api, listen } from "#lib/api.ts";
   import { CINEMETA } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
@@ -18,21 +19,31 @@
 
   // Set once the list has answered: an empty list before that is "not here yet", not "none".
   let loaded = $state(false);
+  // New orders on their way to the database: until they are there, the list on screen is right.
+  let ordering = 0;
   const load = () =>
     api
       .addons()
-      .then((a) => ((addons = a), (loaded = true)))
+      .then((a) => {
+        if (!ordering) addons = a;
+        loaded = true;
+      })
       .catch((e) => (error = String(e)));
   const loadAccess = () => api.addonsAccess().then((a) => (access = a)).catch(() => {});
   $effect(() => {
     load();
     loadAccess();
     // Add-ons installed on another device, and the lock switched on the account's page.
-    const off = listen("sync-changed", () => {
+    const offSync = listen("sync-changed", () => {
       load();
       loadAccess();
     });
-    return () => void off.then((f) => f());
+    // The ones Tutio installs by itself (R-ADD-1), and what one gained since (R-ADD-10).
+    const offAddons = listen("addons-changed", load);
+    return () => {
+      offSync.then((f) => f());
+      offAddons.then((f) => f());
+    };
   });
 
   async function attempt(work: () => Promise<unknown>) {
@@ -45,13 +56,18 @@
     await load();
   }
 
+  let tried = $state("");
+  // The add-on just refused isn't set up yet: the page where that is done (R-ADD-11).
+  const toSetUp = $derived(error?.includes("addon_needs_setup") ? setupPage(tried) : null);
+  const add = (address: string) => ((tried = address), api.installAddon(address));
+
   async function install(e: SubmitEvent) {
     e.preventDefault();
     if (!url.trim()) return;
     busy = true;
     error = null;
     try {
-      await api.installAddon(url);
+      await add(url);
       url = "";
       await load();
     } catch (err) {
@@ -81,28 +97,12 @@
   let adding = $state<string | null>(null);
   async function addRecommended(r: (typeof RECOMMENDED)[number]) {
     adding = r.url;
-    await attempt(() => api.installAddon(r.url));
+    await attempt(() => add(r.url));
     adding = null;
   }
 
   const toggle = (a: Addon) => attempt(() => api.setAddonEnabled(a.transportUrl, !a.enabled));
 
-  /**
-   * An add-on's own settings page (keys, providers, languages), as Stremio opens it:
-   * `…/manifest.json` → `…/configure`, in the system browser. It hands back a new address,
-   * installed here like any other. Only https.
-   */
-  function configureUrl(a: Addon): string | null {
-    if (!a.manifest.behaviorHints.configurable) return null;
-    try {
-      const u = new URL(a.transportUrl);
-      if (u.protocol !== "https:" || !/\/manifest\.json$/.test(u.pathname)) return null;
-      u.pathname = u.pathname.replace(/\/manifest\.json$/, "/configure");
-      return u.toString();
-    } catch {
-      return null;
-    }
-  }
   function configure(url: string) {
     api.openLink(url).catch((e) => (error = String(e)));
   }
@@ -112,11 +112,14 @@
     if (j < 0 || j >= addons.length) return;
     const next = [...addons];
     [next[i], next[j]] = [next[j], next[i]];
-    addons = next; // instant feedback, then persist (reloads the real order on failure)
-    api.reorderAddons(next.map((a) => a.transportUrl)).catch((e) => {
-      error = String(e);
-      load();
-    });
+    addons = next; // instant feedback, then persist and take what is there
+    ordering++;
+    api
+      .reorderAddons(next.map((a) => a.transportUrl))
+      .catch((e) => (error = String(e)))
+      .finally(() => {
+        if (--ordering === 0) load();
+      });
   }
 </script>
 
@@ -154,7 +157,15 @@
     </div>
   </form>
   {/if}
-  {#if error}<p class="err" role="alert">{errorTextOr(error, "err.unexpected")}</p>{/if}
+  {#if error}
+    <p class="err" role="alert">{errorTextOr(error, "err.unexpected")}</p>
+    {#if toSetUp}
+      {@const page = toSetUp}
+      <button class="btn small" onclick={() => configure(page)} title={t("addons.configureHint")}>
+        <Icon name="settings" size={16} />{t("addons.configure")}
+      </button>
+    {/if}
+  {/if}
 
   {#if loaded && addons.length === 0}
     <p class="muted empty">
@@ -172,7 +183,7 @@
   {/if}
   <ul>
     {#each addons as a, i (a.transportUrl)}
-      <li class:off={!a.enabled}>
+      <li class:off={!a.enabled} class:wraps={armed === a.transportUrl}>
         {#if editable}
         <div class="order">
           <button class="icon-btn mini" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t("addons.moveUp", { name: a.manifest.name })}>
@@ -199,7 +210,7 @@
           </div>
         </div>
         {#if editable}
-        {@const setup = configureUrl(a)}
+        {@const setup = a.manifest.behaviorHints.configurable ? setupPage(a.transportUrl) : null}
         {#if setup}
           <button class="btn small" onclick={() => configure(setup)} title={t("addons.configureHint")}>
             <Icon name="settings" size={16} /><span>{t("addons.configure")}</span>
@@ -219,6 +230,7 @@
         >
           <Icon name="trash" size={18} />
         </button>
+        {#if armed === a.transportUrl}<p class="confirm">{t("addons.confirmRemove", { name: a.manifest.name })}</p>{/if}
         {/if}
       </li>
     {/each}
@@ -353,6 +365,18 @@
     padding: 16px;
     border-radius: var(--radius-l);
     background: var(--ink-2);
+  }
+  /* The words for the second tap, on a line of their own: the bin stays under the finger. */
+  li.wraps {
+    flex-wrap: wrap;
+  }
+  .confirm {
+    flex-basis: 100%;
+    margin: 0;
+    text-align: right;
+    font-size: 13.5px;
+    color: var(--danger);
+    overflow-wrap: anywhere;
   }
   /* Phones: what the add-on is on one line, what you can do with it on the next. */
   :global(html.mobile) li {
