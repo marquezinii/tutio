@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-use super::{SUGGESTIONS_MAX_AGE, TitleRef, TmdbService};
+use super::{SUGGESTIONS_MAX_AGE, TitleRef, TmdbService, cached_ratings, known_id};
 use crate::clock::now;
 use crate::saga::{Saga, in_order};
 use crate::store::Store;
@@ -35,7 +35,7 @@ impl TmdbService {
             .filter(|id| *id != 0)?;
         let language = match Lang::from_locale(locale) {
             Some(lang) => format!("{}-{}", lang.language, lang.region),
-            None => "en-US".to_owned(),
+            None => tmdb::ENGLISH.to_owned(),
         };
         let Collection { name, parts } = self
             .kept_while(
@@ -53,16 +53,21 @@ impl TmdbService {
         let ids: Option<Vec<Option<String>>> =
             self.imdb_answers(store, ids).await.into_iter().collect();
         // Without an IMDb id no add-on knows the film: its page wouldn't open.
-        let parts: Vec<MetaPreview> = films
+        let mut parts: Vec<MetaPreview> = films
             .iter()
             .zip(ids?)
             .filter_map(|(film, imdb)| film.preview("movie", &imdb?))
             .collect();
-        let parts = self
-            .kids_keep(store, profile, parts, |p| {
-                TitleRef::new("movie", &p.id, p.moviedb_id.as_deref())
-            })
-            .await;
+        let title_of = |p: &MetaPreview| TitleRef::new("movie", &p.id, p.moviedb_id.as_deref());
+        let refs: Vec<TitleRef> = parts.iter().map(title_of).collect();
+        if let Some(allowed) = self.kids_allowed(store, profile, &refs).await {
+            // A film is hidden too when its rating didn't come: that is a hole, not a rule.
+            if !all_rated(&store.lock().unwrap(), &refs) {
+                return None;
+            }
+            let mut allowed = allowed.into_iter();
+            parts.retain(|_| allowed.next() == Some(true));
+        }
         let here = parts.iter().find(|p| is_film(p, movie));
         let current = here.map(|p| p.id.clone());
         // The add-on sent another film's TMDB id: that film's saga isn't this one's.
@@ -76,6 +81,11 @@ impl TmdbService {
 
 fn is_film(part: &MetaPreview, tmdb_id: u64) -> bool {
     part.moviedb_id.as_deref() == Some(tmdb_id.to_string().as_str())
+}
+
+fn all_rated(store: &Store, films: &[TitleRef]) -> bool {
+    let rated = |film: &TitleRef| cached_ratings(store, "movie", known_id(store, film)??);
+    films.iter().all(|film| rated(film).is_some())
 }
 
 /// The films `profile` has seen, by their IMDb ids, whichever id the mark is under: an add-on

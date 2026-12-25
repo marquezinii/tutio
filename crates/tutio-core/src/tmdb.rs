@@ -1156,6 +1156,9 @@ pub struct Listed {
     pub genre_ids: Vec<u32>,
     #[serde(default)]
     pub original_language: Option<String>,
+    /// Read, not kept: only what is made of an answer needs it ([`Tmdb::collection`]).
+    #[serde(default, skip_serializing)]
+    pub original_title: Option<String>,
     #[serde(default)]
     pub release_date: Option<String>,
     #[serde(default)]
@@ -1328,6 +1331,9 @@ impl Tmdb {
 
 // ---- sagas (R-DESC-12) ------------------------------------------------------------------------
 
+/// The language of the add-ons' own names, as TMDB writes it.
+pub const ENGLISH: &str = "en-US";
+
 /// Films under one name, as TMDB keeps them (the rules on them are [`crate::saga`]'s).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Collection {
@@ -1353,8 +1359,31 @@ impl Tmdb {
         Ok(film.belongs_to_collection.map(|c| c.id))
     }
 
-    /// A collection's films, in no order, named in `language` (`pt-BR`) where TMDB has the name.
+    /// A collection's films, in no order, named in `language` (`pt-BR`). Where TMDB has no name in
+    /// it, a film comes with its original one ("ゴジラ"): the English names stand in (one more
+    /// request), as add-ons have them.
     pub async fn collection(&self, id: u64, language: &str) -> Result<Collection> {
+        let mut found = self.collection_in(id, language).await?;
+        let nameless = |film: &Listed| {
+            film.title == film.original_title
+                && film
+                    .original_language
+                    .as_deref()
+                    .is_some_and(|l| l != "en" && !language.starts_with(l))
+        };
+        if language == ENGLISH || (found.name.is_some() && !found.parts.iter().any(nameless)) {
+            return Ok(found);
+        }
+        let english = self.collection_in(id, ENGLISH).await?;
+        found.name = found.name.or(english.name);
+        for film in found.parts.iter_mut().filter(|film| nameless(film)) {
+            let same = english.parts.iter().find(|e| e.id == film.id);
+            film.title = same.and_then(|e| e.title.clone()).or(film.title.take());
+        }
+        Ok(found)
+    }
+
+    async fn collection_in(&self, id: u64, language: &str) -> Result<Collection> {
         let mut found: Collection = self
             .get(&format!("/collection/{id}"), &[("language", language)])
             .await?;

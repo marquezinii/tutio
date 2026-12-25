@@ -194,6 +194,53 @@ async fn the_language_goes_in_the_question() {
     }
 }
 
+/// Where TMDB has no name in the app's language it writes the original one ("ゴジラ"), and none for
+/// the saga: the English ones stand in, as on every other card. They aren't asked for when nothing
+/// is missing: an original title in the app's language, or in English, is the right one.
+#[tokio::test]
+async fn a_film_without_a_name_in_the_language_has_its_english_one() {
+    let server = MockServer::start().await;
+    let details = json!({ "belongs_to_collection": { "id": 9888 } });
+    answers(&server, "/movie/771", details, 1).await;
+    known_to_imdb(&server).await;
+    for (tag, name, titles) in [
+        ("pt-BR", "", ["ゴジラ", "O Retorno", "Godzilla"]),
+        ("fr-FR", "Saga", ["Godzilla", "Le Retour", "Godzilla"]),
+        ("en-US", "Collection", ["Gojira", "The Return", "Godzilla"]),
+    ] {
+        let part = |i: usize| {
+            let (id, language, original, day) = [
+                (771, "ja", "ゴジラ", "1954-11-03"),
+                (772, "fr", "Le Retour", "1977-02-24"),
+                (9714, "en", "Godzilla", "1998-05-20"),
+            ][i];
+            json!({ "id": id, "title": titles[i], "original_title": original,
+                    "original_language": language, "release_date": day })
+        };
+        let body = json!({ "name": name, "parts": [part(0), part(1), part(2)] });
+        Mock::given(method("GET"))
+            .and(path("/collection/9888"))
+            .and(query_param("language", tag))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let (service, store) = (service(&server), memory());
+    let title = film(ONE, 771);
+    for (locale, name, titles) in [
+        ("fr", "Saga", ["Godzilla", "Le Retour", "Godzilla"]),
+        ("pt-BR", "Collection", ["Gojira", "O Retorno", "Godzilla"]),
+        // From what was kept, too.
+        ("pt-BR", "Collection", ["Gojira", "O Retorno", "Godzilla"]),
+    ] {
+        let saga = service.saga(&store, SEEDED_PROFILE, &title, locale).await;
+        let saga = saga.unwrap();
+        assert_eq!(saga.name, name);
+        assert!(saga.parts.iter().map(|p| &p.name).eq(&titles), "{saga:?}");
+    }
+}
+
 /// A film no add-on could open is left out; one TMDB didn't answer about would leave a hole in the
 /// order, so there is no saga until it does.
 #[tokio::test]
@@ -272,6 +319,36 @@ async fn it_follows_the_switch_and_outlives_a_rest() {
     assert_eq!(other, None);
 }
 
+/// Without internet a film known to have no IMDb id is still that, however long ago TMDB said so:
+/// it doesn't take the row of all the others with it.
+#[tokio::test]
+async fn a_film_left_out_stays_out_without_internet() {
+    let server = MockServer::start().await;
+    let details = json!({ "belongs_to_collection": { "id": 9888 } });
+    answers(&server, "/movie/771", details, 1).await;
+    answers(&server, "/collection/9888", home_alone(), 1).await;
+    for (id, imdb) in [(771, Some(ONE)), (772, None), (9714, Some(THREE))] {
+        let at = format!("/movie/{id}/external_ids");
+        answers(&server, &at, json!({ "imdb_id": imdb }), 1).await;
+    }
+    let (service, store) = (service(&server), memory());
+    let title = film(ONE, 771);
+    let ask = || service.saga(&store, SEEDED_PROFILE, &title, "en");
+    let saga = ask().await;
+    assert_eq!(ids(saga.as_ref().unwrap()), [ONE, THREE]);
+
+    server.reset().await;
+    let down = ResponseTemplate::new(503);
+    let down = Mock::given(method("GET")).respond_with(down);
+    down.expect(1).mount(&server).await;
+    age(&store, 5 * DAY);
+    assert_eq!(ask().await, saga, "asked about again, in vain");
+    for _ in 0..GIVE_UP_AFTER {
+        service.tally::<u32>(Err(crate::Error::Invalid("offline".into())));
+    }
+    assert_eq!(ask().await, saga, "resting: not even asked");
+}
+
 /// A kids profile gets the films it may see, as if there were no others: neither their names, nor
 /// how many, nor one of them as the next (R-PROF-10). With one left there is no saga.
 #[tokio::test]
@@ -304,6 +381,39 @@ async fn a_kids_profile_gets_only_the_films_it_may_see() {
         .cache_put("ratings|movie|9714", &adults)
         .unwrap();
     assert_eq!(service.saga(&store, kid, &title, "en").await, None);
+}
+
+/// A film whose rating didn't come may be for children or not: hiding it alone would skip it in
+/// the order, so a kids profile has no saga until it does.
+#[tokio::test]
+async fn a_kids_profile_waits_for_every_rating() {
+    let server = MockServer::start().await;
+    tmdb_has_the_saga(&server, 1).await;
+    let rated = |rating: &str| {
+        json!({ "results": [{ "iso_3166_1": "US",
+                 "release_dates": [{ "type": 3, "certification": rating }] }] })
+    };
+    answers(&server, "/movie/771/release_dates", rated("PG"), 1).await;
+    answers(&server, "/movie/9714/release_dates", rated("PG"), 1).await;
+    let down = Mock::given(method("GET"))
+        .and(path("/movie/772/release_dates"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let (service, store) = (service(&server), memory());
+    let kid = {
+        let st = store.lock().unwrap();
+        let kid = st.create_profile("Kid", "#fff", None).unwrap().id;
+        st.set_account_kids(kid, true).unwrap();
+        kid
+    };
+    let title = film(ONE, 771);
+    let ask = || service.saga(&store, kid, &title, "en");
+    assert_eq!(ask().await, None);
+    drop(down);
+    answers(&server, "/movie/772/release_dates", rated("PG"), 1).await;
+    assert_eq!(ids(&ask().await.unwrap()), [ONE, TWO, THREE]);
 }
 
 /// An add-on that sends another film's TMDB id gets no saga for it, and a series never asks.

@@ -216,6 +216,10 @@ fn ratings_key(kind: &str, id: u64) -> Option<String> {
     Some(format!("ratings|{}|{id}", tmdb::media(kind)?))
 }
 
+fn imdb_key(title: &CreditCandidate) -> String {
+    format!("imdbid|{}|{}", title.media, title.tmdb_id)
+}
+
 fn cached_ratings(store: &Store, kind: &str, id: u64) -> Option<Ratings> {
     let (json, age) = store.cache_get(&ratings_key(kind, id)?).ok()??;
     let ratings: Ratings = serde_json::from_str(&json).ok()?;
@@ -547,7 +551,7 @@ impl TmdbService {
         tmdb: &Tmdb,
         c: CreditCandidate,
     ) -> Option<Option<PersonCredit>> {
-        let key = format!("imdbid|{}|{}", c.media, c.tmdb_id);
+        let key = imdb_key(&c);
         let cached = store.lock().unwrap().cache_get(&key).ok().flatten();
         let known = match cached {
             Some((v, _)) if !v.is_empty() => Some(Some(v)),
@@ -943,7 +947,8 @@ impl TmdbService {
         found.into_iter().map(Option::flatten).collect()
     }
 
-    /// The same, telling the two apart: `Some(None)` has none, `None` couldn't be asked.
+    /// The same, telling the two apart: `Some(None)` has none, `None` couldn't be asked. An old
+    /// "none" that can't be asked about again is still what TMDB said.
     async fn imdb_answers(
         &self,
         store: &Mutex<Store>,
@@ -963,9 +968,15 @@ impl TmdbService {
             })
             .collect();
         futures::stream::iter(titles)
-            .map(|title| self.with_imdb(store, tmdb, title))
+            .map(|title| async move {
+                let key = imdb_key(&title);
+                let found = self.with_imdb(store, tmdb, title).await;
+                found.map(|credit| credit.map(|c| c.id)).or_else(|| {
+                    let (kept, _) = store.lock().unwrap().cache_get(&key).ok()??;
+                    kept.is_empty().then_some(None)
+                })
+            })
             .buffered(PARALLEL)
-            .map(|found| found.map(|credit| credit.map(|c| c.id)))
             .collect()
             .await
     }

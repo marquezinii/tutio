@@ -822,6 +822,35 @@ mod cast {
         assert_eq!(names(page.await.unwrap()), ["Kept 1"]);
     }
 
+    /// A title TMDB once had no IMDb id for is asked about again. When that fails the page goes
+    /// without it, and isn't kept so.
+    #[tokio::test]
+    async fn a_page_missing_an_answer_is_not_kept() {
+        let server = MockServer::start().await;
+        let film = |id: u64, name: &str| json!({ "id": id, "media_type": "movie", "title": name, "character": "Her" });
+        let films = json!({ "cast": [film(1, "The Film"), film(2, "The New One")] });
+        let person = json!({ "id": 7, "name": "Ann Actor", "combined_credits": films });
+        answers(&server, "/person/7", person, 2).await;
+        let ids = |id: u64| format!("/movie/{id}/external_ids");
+        answers(&server, &ids(1), json!({ "imdb_id": "tt5" }), 1).await;
+        let down = Mock::given(path(ids(2)))
+            .respond_with(ResponseTemplate::new(503))
+            .mount_as_scoped(&server)
+            .await;
+        let (service, store) = (service(&server), memory());
+        put(&store, "imdbid|movie|2", "");
+        age(&store, 5 * DAY);
+        let on = item("movie", "tt5", Some("1"));
+        let page = async || {
+            let page = service.person(&store, 1, "Ann Actor", Some(7), &on, "en");
+            page.await.unwrap().credits.len()
+        };
+        assert_eq!(page().await, 1);
+        drop(down);
+        answers(&server, &ids(2), json!({ "imdb_id": "tt6" }), 1).await;
+        assert_eq!(page().await, 2);
+    }
+
     /// "Nobody by that name" and "not a kind TMDB has" are answers: only failing to ask isn't.
     #[tokio::test]
     async fn not_found_is_an_answer() {
