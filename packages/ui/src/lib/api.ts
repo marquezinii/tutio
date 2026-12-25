@@ -4,7 +4,7 @@ import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { forgetViewerStorage } from "./pageStorage";
-import { cacheClear, cached } from "./cache";
+import { cacheClear, cached, listMs } from "./cache";
 import { readHomePrefs, readPlayerPrefs } from "./saved";
 import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, RetOf, TrackerService } from "./commands";
 import type {
@@ -191,7 +191,7 @@ export const api = {
   board: () => invoke("board"),
   discoverCatalogs: () => invoke("discover_catalogs"),
   catalog: (c: CatalogRef, genre?: string) =>
-    cached(JSON.stringify(["cat", c.transportUrl, c.type, c.id, genre ?? ""]), 15 * MIN, () =>
+    cached(JSON.stringify(["cat", c.transportUrl, c.type, c.id, genre ?? ""]), listMs(15 * MIN), () =>
       invoke("catalog", {
         transportUrl: c.transportUrl,
         kind: c.type,

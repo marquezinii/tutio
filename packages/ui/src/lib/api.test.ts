@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CatalogRef } from "./types";
 
 // Outside the desktop app (tests, a plain browser in dev) every call goes to `./mock`: that is
 // the seam where the arguments each backend command receives can be read.
@@ -6,7 +7,7 @@ const mockInvoke = vi.fn(async (..._args: unknown[]): Promise<unknown> => null);
 vi.mock("./mock", () => ({ mockInvoke, seedPreview: vi.fn() }));
 
 const { api, inTauri, AWAY_MS } = await import("./api");
-const { cacheSize, cached } = await import("./cache");
+const { cacheClear, cacheSize, cached, listsForKids } = await import("./cache");
 
 const calls = () => mockInvoke.mock.calls.map(([cmd, args]) => [cmd, args]);
 
@@ -175,6 +176,27 @@ it("an add-on change drops reads that began before it completed", async () => {
   await change;
   await api.meta("movie", "tt999");
   expect(mockInvoke).toHaveBeenCalledTimes(3);
+});
+
+it("a kids profile's rows are asked for again within a minute", async () => {
+  const row = { transportUrl: "https://a/manifest.json", type: "movie", id: "top" } as CatalogRef;
+  vi.useFakeTimers();
+  try {
+    for (const [kids, asked] of [[false, 1], [true, 2]] as const) {
+      cacheClear();
+      mockInvoke.mockClear();
+      listsForKids(kids);
+      await api.catalog(row);
+      await api.catalog(row);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(60_000);
+      await api.catalog(row);
+      expect(mockInvoke, String(kids)).toHaveBeenCalledTimes(asked);
+    }
+  } finally {
+    listsForKids(false);
+    vi.useRealTimers();
+  }
 });
 
 it("only a completed sign-out that removes account data drops stored searches and filters", async () => {

@@ -1,6 +1,6 @@
 import { api } from "./api";
 import { profileAvatar } from "./avatars";
-import { cacheClear } from "./cache";
+import { cacheClear, listsForKids } from "./cache";
 import { inTab } from "./pageStorage";
 import { pinAnswer, type PinAnswer } from "./pin";
 import { askPin, closePin } from "./pin.svelte";
@@ -54,6 +54,13 @@ export function viewerStorageKey(name: string): string | null {
   return uid ? `tutio.${name}.${JSON.stringify([uid, isKids()])}` : null;
 }
 
+/** Somebody else is watching than `previous`: nothing kept for them is this one's. */
+function forgetFor(previous: string) {
+  if (previous === viewer()) return;
+  listsForKids(isKids());
+  cacheClear();
+}
+
 export async function loadProfiles() {
   const read = ++profileRead;
   ++reading;
@@ -64,7 +71,7 @@ export async function loadProfiles() {
     // Nobody is left with a bare letter: a profile without an avatar of its own gets one.
     session.profiles = profiles.map((p) => ({ ...p, avatar: profileAvatar(p.avatar, p.uid || String(p.id)) }));
     session.active = active;
-    if (previous !== viewer()) cacheClear();
+    forgetFor(previous);
     // A lone profile is already "chosen": adding a second one mid-session must not throw
     // the person out to "who's watching?". The question comes back on the next launch.
     if (profiles.length <= 1 && !activeProfile()?.locked) markChosen();
@@ -116,7 +123,7 @@ export async function switchProfile(id: number): Promise<boolean> {
   ++profileRead;
   const previous = viewer();
   session.active = id;
-  if (previous !== viewer()) cacheClear();
+  forgetFor(previous);
   markChosen();
   if (late) loadProfiles().catch(() => {});
   return true;

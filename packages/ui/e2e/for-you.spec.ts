@@ -159,6 +159,26 @@ test("a kids profile nothing can be shown to has no adjust view either", async (
   await expect(page.getByRole("button", { name: "Show my suggestions" })).toHaveCount(0);
 });
 
+const nothingToShow = (page: Page) => page.getByText("Nothing to show on this kids profile");
+const tmdbAnswers = (page: Page, yes: boolean) =>
+  page.evaluate((on) => dispatchEvent(new CustomEvent("mock:tmdb", { detail: on })), yes);
+
+// The internet is still coming up as the app opens: the first rows are what finds TMDB quiet.
+test("a kids home left empty by TMDB says why, and fills itself once it is back", async ({ page }) => {
+  await page.clock.install();
+  await open(page, { who: "Bia", at: "/?seed&kidsblocked=late" });
+  const animation = page.locator("main").getByText("Animation Film 1", { exact: true });
+  await expect(nothingToShow(page)).toBeVisible();
+  await expect(animation).toHaveCount(0);
+  // Still quiet: the reason stays.
+  await page.clock.runFor(20_000);
+  await expect(nothingToShow(page)).toBeVisible();
+  await tmdbAnswers(page, true);
+  await page.clock.runFor(20_000);
+  await expect(animation.first()).toBeVisible();
+  await expect(nothingToShow(page)).toHaveCount(0);
+});
+
 /** Another device put the kids mark on Bia (id 5), or took it off, and it just synced. */
 const markKids = (page: Page, kids: boolean) =>
   page.evaluate((on) => dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 5, kids: on }] })), kids);

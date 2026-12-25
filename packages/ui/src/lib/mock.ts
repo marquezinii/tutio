@@ -84,8 +84,14 @@ const fresh = typeof location !== "undefined" && new URLSearchParams(location.se
 const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
 // `?notrakt`: a build without Trakt's client id, as the public ones are until Trakt approves Tutio.
 const noTrakt = typeof location !== "undefined" && new URLSearchParams(location.search).has("notrakt");
-// `?kidsblocked`: TMDB can't tell the ratings now, so a kids profile is shown nothing.
-const kidsBlocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("kidsblocked");
+// `?kidsblocked`: TMDB can't tell the ratings now, so a kids profile is shown nothing; with
+// `=late` that starts at the first list a kids profile asks for. `mock:tmdb` (detail: whether it
+// answers) changes it.
+const kidsFlag = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("kidsblocked");
+let tmdbRests = kidsFlag === "";
+let restsLater = kidsFlag === "late";
+if (typeof window !== "undefined")
+  window.addEventListener("mock:tmdb", (e) => (tmdbRests = !(e as CustomEvent<boolean>).detail));
 // `?refused`: signed in to an account whose server no longer takes this device's session, as after
 // deleting the account (or changing its password) somewhere else.
 const refused = typeof location !== "undefined" && new URLSearchParams(location.search).has("refused");
@@ -174,7 +180,7 @@ export function lockFamily(on: boolean) {
   settings.set("account.addons_locked", on ? "1" : "0");
   tell("sync-changed");
 }
-const blockedNow = () => (kidsBlocked && isKids() ? "resting" as const : null);
+const blockedNow = () => (tmdbRests && isKids() ? "resting" as const : null);
 
 // Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a
 // connection asks for its code to be "typed" by polling twice (the first poll is pending).
@@ -184,7 +190,10 @@ const trackerPolls = new Map<string, number>();
 const trackerKey = (service: string) => `${active}|${service}`;
 const TRACKER_USERS: Record<string, string> = { trakt: "felipe-trakt", simkl: "felipe-simkl" };
 /** The mock's stand-in for TMDB's ratings: a kids profile sees animation and family titles. */
-const forKids = (m: MetaPreview) => !isKids() || (m.genres ?? []).some((g) => g === "Animation" || g === "Family");
+const forKids = (m: MetaPreview) =>
+  !isKids() || (!tmdbRests && (m.genres ?? []).some((g) => g === "Animation" || g === "Family"));
+/** A profile's saved titles, which are kept without genres: a kids profile's are its own picks. */
+const saved = (items: Iterable<LibraryItem> = []) => (blockedNow() ? [] : [...items]);
 
 function board(list: Addon[]): CatalogRef[] {
   return list.flatMap((a) =>
@@ -342,6 +351,7 @@ const handlers: Handlers = {
     ),
   cache_clear: () => 0,
   catalog: async ({ transportUrl, kind, id, skip, genre }) => {
+    if (restsLater && isKids()) [restsLater, tmdbRests] = [false, true];
     const parts = [genre ? `genre=${encodeURIComponent(genre)}` : "", skip ? `skip=${skip}` : ""].filter(Boolean);
     const extra = parts.length ? `/${parts.join("&")}` : "";
     const r = await get<{ metas: MetaPreview[] }>(`${base(transportUrl)}/catalog/${kind}/${id}${extra}.json`);
@@ -507,7 +517,7 @@ const handlers: Handlers = {
   progress_remove: ({ metaId }) => {
     for (const [k, v] of progress) if (v.metaId === metaId) progress.delete(k);
   },
-  library_list: () => [...library.values()],
+  library_list: () => saved(library.values()),
   library_add: ({ metaId, metaType, name, poster }) => {
     library.set(metaId, { metaId, metaType, name, poster, addedAt: Date.now() });
   },
@@ -533,7 +543,7 @@ const handlers: Handlers = {
   list_delete: ({ uid }) => {
     lists = lists.filter((x) => x.uid !== uid);
   },
-  list_items: ({ uid }) => [...(lists.find((x) => x.uid === uid)?.items.values() ?? [])].reverse(),
+  list_items: ({ uid }) => saved(lists.find((x) => x.uid === uid)?.items.values()).reverse(),
   lists_with: ({ metaId }) => lists.filter((l) => l.items.has(metaId)).map((l) => l.uid),
   list_add: ({ uid, metaId, metaType, name, poster }) => {
     const l = lists.find((x) => x.uid === uid);

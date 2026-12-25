@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { cached } from "./cache";
+import { cached, listMs } from "./cache";
 import type { MetaPreview } from "./types";
 
 const HOUR = 60 * 60_000;
@@ -12,7 +12,7 @@ const HOUR = 60 * 60_000;
  */
 export async function loadTrending(): Promise<MetaPreview[]> {
   try {
-    return await cached("trending", 6 * HOUR, async () => {
+    return await cached("trending", listMs(6 * HOUR), async () => {
       const board = await api.board();
       const c = board.find((x) => x.type === "movie") ?? board[0];
       // No add-on yet (first launch installs one in the background): ask again next time
