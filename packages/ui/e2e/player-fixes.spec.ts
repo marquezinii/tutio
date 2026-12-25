@@ -400,9 +400,104 @@ test("in picture-in-picture the tab keeps its controls", async ({ page, context 
   await expect(page).toHaveURL(/\/detail\//);
 });
 
+test.describe("when the credits are known", () => {
+  // Ten minutes: nothing here ends by itself.
+  const LONG = { "tt5000:1:1": { secs: 600 }, "tt5000:1:2": { secs: 600 }, "a.wav": { secs: 600 } };
+  const CREDITS = [{ kind: "credits", start: 400, end: 600, sure: false }];
+  const WITH_SCENE = [
+    { kind: "credits", start: 400, end: 500, sure: false },
+    { kind: "scene", start: 500, end: 560, sure: false },
+    { kind: "credits", start: 560, end: 600, sure: false },
+  ];
+  const seekTo = (page: Page, secs: number) => page.evaluate((s) => (document.querySelector("video")!.currentTime = s), secs);
+  /** The card over the credits: a region, not the dialog that counts down at the end. */
+  const card = (page: Page) => page.getByRole("region", { name: "Next episode" });
+  async function credits(page: Page, context: Parameters<typeof webVersion>[0], segments: unknown[]) {
+    const core = await webVersion(context, LONG);
+    core.answers.skip_segments = segments;
+    await playSeries(page, core);
+    await expect.poll(() => core.asked.some((a) => a.cmd === "skip_segments")).toBe(true);
+    await expect(card(page)).toHaveCount(0);
+    await seekTo(page, 410);
+    await expect(card(page)).toBeVisible();
+    return core;
+  }
+
+  test("the next episode is offered as they start, and waits for an answer", async ({ page, context }) => {
+    const core = await credits(page, context, CREDITS);
+    await expect(card(page)).toContainText("S1 E2");
+    await expect(card(page)).not.toContainText(/\d+ s\b/);
+    await expect(upNext(page)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Skip credits" })).toHaveCount(0);
+    // Longer than the countdown at the end of an episode.
+    await page.waitForTimeout(12_000);
+    await expect(card(page)).toBeVisible();
+    expect(core.asked.some((a) => a.cmd === "auto_sources" && a.args.id === "tt5000:1:2")).toBe(false);
+  });
+
+  // The credits start at 67% here, long before the 92% that count an episode as watched.
+  test("playing it finishes this episode, however early its credits start", async ({ page, context }) => {
+    const core = await credits(page, context, CREDITS);
+    await card(page).getByRole("button", { name: "Play now" }).click();
+    await expect.poll(() => core.asked.some((a) => a.cmd === "auto_sources" && a.args.id === "tt5000:1:2")).toBe(true);
+    await expect.poll(() => places(core)).toContainEqual(["tt5000:1:1", 600]);
+    // And nothing puts it back to unfinished afterwards.
+    await expect(card(page)).toHaveCount(0);
+    await expect(pause(page)).toBeVisible();
+    expect(places(core).filter(([id]) => id === "tt5000:1:1").at(-1)).toEqual(["tt5000:1:1", 600]);
+  });
+
+  test("watching the credits puts the card away for this episode", async ({ page, context }) => {
+    await credits(page, context, CREDITS);
+    await card(page).getByRole("button", { name: "Watch the credits" }).click();
+    await expect(card(page)).toHaveCount(0);
+    await seekTo(page, 300);
+    await seekTo(page, 420);
+    await expect.poll(() => position(page)).toBeGreaterThan(420);
+    await expect(card(page)).toHaveCount(0);
+  });
+
+  test("Esc puts the card away before it leaves the player", async ({ page, context }) => {
+    await credits(page, context, CREDITS);
+    await page.keyboard.press("Escape");
+    await expect(card(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/player/);
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/detail\//);
+  });
+
+  test("a scene after them is announced, and one press away", async ({ page, context }) => {
+    await credits(page, context, WITH_SCENE);
+    await expect(card(page)).toContainText("There's a scene after the credits");
+    await card(page).getByRole("button", { name: "Go to the scene" }).click();
+    await expect.poll(() => position(page)).toBeGreaterThanOrEqual(500);
+    expect(await position(page)).toBeLessThan(510);
+    // The scene is watched in peace; the card is back when it ends.
+    await expect(card(page)).toHaveCount(0);
+    await seekTo(page, 565);
+    await expect(card(page)).toBeVisible();
+    await expect(card(page)).not.toContainText("There's a scene");
+  });
+
+  test("a film says so too, with nothing to play next", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    core.answers.skip_segments = WITH_SCENE;
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("a.wav")]);
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await seekTo(page, 410);
+    const go = page.getByRole("button", { name: /There's a scene after the credits.*Go to the scene/ });
+    await expect(go).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+    await page.keyboard.press("s");
+    await expect.poll(() => position(page)).toBeGreaterThanOrEqual(500);
+    await expect(go).toHaveCount(0);
+  });
+});
+
 test("the speeds are not covered by the button that skips the intro", async ({ page, context }) => {
   const core = await webVersion(context, { "a.wav": {} });
-  core.answers.skip_segments = [{ kind: "intro", start: 0, end: 500 }];
+  core.answers.skip_segments = [{ kind: "intro", start: 0, end: 500, sure: true }];
   await watch(page);
   const skip = page.getByRole("button", { name: "Skip intro" });
   await expect(skip).toBeVisible();

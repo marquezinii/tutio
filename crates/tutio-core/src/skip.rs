@@ -1,6 +1,7 @@
-//! "Skip intro", "Skip recap" and "Skip credits": where those parts of a video are.
+//! "Skip intro", "Skip recap" and "Skip credits": where those parts of a video are, and the
+//! scene that may come after the credits.
 //!
-//! Two sources, merged by [`merge`]:
+//! Three sources, merged by [`merge`]:
 //! - **the file's own chapters** (mpv's `chapter-list` on the desktop): exact for this very file
 //!   and local, nothing leaves the device. A chapter counts only when its whole title is one of
 //!   a short list of names ([`chapter_kind`]): "Opening" yes, "Operation Overlord" no.
@@ -11,8 +12,13 @@
 //!   [`keys::ANISKIP`](crate::keys::ANISKIP) is on. A Kitsu id is turned into a MyAnimeList one
 //!   through Kitsu's public mappings. The requests carry the ids in their address and nothing
 //!   else (no add-on headers, no account); answers are cached in the response cache.
+//! - **IntroDB** ([`introdb`]), community times for the films and episodes with an IMDb id, under
+//!   the same setting and with the same care: only the title's numbers are sent. Not in the
+//!   browser ([`SkipTimes::without_introdb`]), where it answers no page but its own.
 //!
 //! Any failure (offline, a slow or broken answer) only means no button.
+
+pub mod introdb;
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -32,6 +38,8 @@ pub enum SkipKind {
     Intro,
     Recap,
     Credits,
+    /// A scene after the credits, or between two runs of them: to be told about, never skipped.
+    Scene,
 }
 
 /// A part of the video to offer skipping, in seconds of the file.
@@ -40,6 +48,9 @@ pub struct Segment {
     pub kind: SkipKind,
     pub start: f64,
     pub end: f64,
+    /// Certain enough to skip without asking: from the file's chapters, from AniSkip, or sent to
+    /// IntroDB by more than one person.
+    pub sure: bool,
 }
 
 /// One entry of mpv's `chapter-list`.
@@ -220,6 +231,7 @@ fn max_len(kind: SkipKind) -> f64 {
         SkipKind::Intro => 5.0 * 60.0,
         SkipKind::Recap => 10.0 * 60.0,
         SkipKind::Credits => 15.0 * 60.0,
+        SkipKind::Scene => 10.0 * 60.0,
     }
 }
 
@@ -268,7 +280,12 @@ pub fn from_chapters(chapters: &[Chapter], duration: f64) -> Vec<Segment> {
             {
                 last.end = end;
             }
-            _ => out.push(Segment { kind, start, end }),
+            _ => out.push(Segment {
+                kind,
+                start,
+                end,
+                sure: true,
+            }),
         }
     }
     out.retain(|s| believable(s.kind, s.start, s.end, duration));
@@ -366,18 +383,27 @@ pub fn pick_aniskip(times: &[AniSkipTime], duration: f64) -> Vec<Segment> {
             let start = t.start.max(0.0);
             let end = t.end.min(duration);
             if believable(kind, start, end, duration) {
-                out.push(Segment { kind, start, end });
+                out.push(Segment {
+                    kind,
+                    start,
+                    end,
+                    sure: true,
+                });
             }
         }
     }
     out
 }
 
-/// The file's chapters win: they are exact for this file. AniSkip fills only the kinds the
-/// chapters don't have, and never a part that overlaps one already chosen. Ordered by start.
-pub fn merge(chapters: Vec<Segment>, aniskip: Vec<Segment>) -> Vec<Segment> {
+/// The file's chapters win: they are exact for this file. The community's times (AniSkip's or
+/// IntroDB's) fill only the kinds the chapters don't have, and never a part that overlaps one
+/// already chosen, but for the scene after the credits ([`with_scene`]). Ordered by start.
+pub fn merge(chapters: Vec<Segment>, community: Vec<Segment>) -> Vec<Segment> {
+    let (scene, community): (Vec<_>, Vec<_>) = community
+        .into_iter()
+        .partition(|s| s.kind == SkipKind::Scene);
     let mut out = chapters;
-    for s in aniskip {
+    for s in community {
         let kind_known = out.iter().any(|c| c.kind == s.kind);
         let overlaps = out.iter().any(|c| s.start < c.end && c.start < s.end);
         if !kind_known && !overlaps {
@@ -392,10 +418,40 @@ pub fn merge(chapters: Vec<Segment>, aniskip: Vec<Segment>) -> Vec<Segment> {
             kept.push(s);
         }
     }
-    kept
+    with_scene(kept, scene.into_iter().next())
 }
 
-/// The setting is on unless set to `"0"`.
+/// The scene after the credits in its place among the parts. Credits often run to the end of the
+/// file, over it, whoever gave them: what it takes of them is no longer credits, so skipping them
+/// stops where the scene starts and not a second later. What is left of the credits on either side
+/// counts from [`MIN_SEGMENT`] up; a scene that leaves none, or that is over an intro, is a
+/// mistake and goes away itself.
+fn with_scene(parts: Vec<Segment>, scene: Option<Segment>) -> Vec<Segment> {
+    let Some(scene) = scene else { return parts };
+    let mut out = Vec::with_capacity(parts.len() + 2);
+    for p in &parts {
+        if scene.end <= p.start || p.end <= scene.start {
+            out.push(p.clone());
+            continue;
+        }
+        let around = [(p.start, scene.start), (scene.end, p.end)];
+        let left = around.iter().filter(|(a, b)| b - a >= MIN_SEGMENT);
+        let before = out.len();
+        out.extend(left.map(|&(start, end)| Segment {
+            start,
+            end,
+            ..p.clone()
+        }));
+        if p.kind != SkipKind::Credits || out.len() == before {
+            return parts;
+        }
+    }
+    out.push(scene);
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    out
+}
+
+/// The setting (one for AniSkip and IntroDB) is on unless set to `"0"`.
 pub fn aniskip_enabled(value: Option<&str>) -> bool {
     value != Some("0")
 }
@@ -441,12 +497,15 @@ const REQUEST_LIMIT: Duration = Duration::from_secs(5);
 /// Both answers are a few kilobytes.
 const MAX_BODY: usize = 256 * 1024;
 
-/// AniSkip and Kitsu, through the app's HTTP client (its only header is Tutio's user agent).
+/// AniSkip, Kitsu and IntroDB, through the app's HTTP client (its only header is Tutio's user
+/// agent).
 #[derive(Debug, Clone)]
 pub struct SkipTimes {
     client: AddonClient,
     aniskip: String,
     kitsu: String,
+    /// `None`: IntroDB is never asked.
+    introdb: Option<String>,
 }
 
 impl SkipTimes {
@@ -455,7 +514,21 @@ impl SkipTimes {
             client,
             aniskip: ANISKIP_API.to_owned(),
             kitsu: KITSU_API.to_owned(),
+            introdb: Some(introdb::API.to_owned()),
         }
+    }
+
+    /// In a browser: IntroDB answers only its own page there, so asking would tell it what plays
+    /// and bring nothing back.
+    pub fn without_introdb(mut self) -> Self {
+        self.introdb = None;
+        self
+    }
+
+    /// Another server (tests).
+    pub fn with_introdb(mut self, base: &str) -> Self {
+        self.introdb = Some(base.trim_end_matches('/').to_owned());
+        self
     }
 
     /// Other servers (tests).
@@ -575,9 +648,48 @@ impl SkipTimes {
         }
     }
 
-    /// The parts to offer skipping in the file playing: its chapters, plus AniSkip's times when
-    /// the video id is an anime episode and the setting allows it. The store's lock is taken
-    /// only around cache reads and writes, never across a request.
+    /// IntroDB's times for a title, from the cache or the network; none on any failure, which is
+    /// not remembered.
+    async fn introdb_times(&self, store: &Mutex<Store>, title: introdb::Title) -> introdb::Times {
+        let Some(base) = &self.introdb else {
+            return introdb::Times::default();
+        };
+        let key = title.cache_key();
+        if let Some((v, age)) = cached(store, &key)
+            && let Ok(times) = serde_json::from_str::<introdb::Times>(&v)
+        {
+            let limit = if times.is_empty() {
+                NO_TIMES_MAX_AGE
+            } else {
+                TIMES_MAX_AGE
+            };
+            if age <= limit {
+                return times;
+            }
+        }
+        let url = title.url(base);
+        let answer = match self.get(&url).await {
+            Ok((200, body)) => introdb::parse(&body).map_err(|e| Error::Parse(url, e)),
+            Ok((s, _)) => Err(Error::Status(url, s)),
+            Err(e) => Err(e),
+        };
+        match answer {
+            Ok(times) => {
+                if let Ok(json) = serde_json::to_string(&times) {
+                    remember(store, &key, &json);
+                }
+                times
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "introdb unavailable");
+                introdb::Times::default()
+            }
+        }
+    }
+
+    /// The parts to offer skipping in the file playing: its chapters, plus the community's times
+    /// when the setting allows it (AniSkip's for an anime episode, IntroDB's for an IMDb id). The
+    /// store's lock is taken only around cache reads and writes, never across a request.
     pub async fn segments(
         &self,
         store: &Mutex<Store>,
@@ -592,9 +704,11 @@ impl SkipTimes {
             .ok()
             .and_then(|s| s.setting(keys::ANISKIP).ok().flatten())
             .is_none_or(|v| aniskip_enabled(Some(&v)));
-        let anime = enabled.then(|| anime_episode(kind, video_id)).flatten();
-        let community = match anime {
-            Some(anime) if duration > 0.0 => match self.mal_id(store, anime).await {
+        let ask = enabled && duration > 0.0;
+        let anime = ask.then(|| anime_episode(kind, video_id)).flatten();
+        let title = ask.then(|| introdb::title_of(kind, video_id)).flatten();
+        let community = match (anime, title) {
+            (Some(anime), _) => match self.mal_id(store, anime).await {
                 Some(mal) => {
                     let episode = match anime {
                         Anime::Mal { episode, .. } | Anime::Kitsu { episode, .. } => episode,
@@ -603,7 +717,11 @@ impl SkipTimes {
                 }
                 None => Vec::new(),
             },
-            _ => Vec::new(),
+            (None, Some(title)) => {
+                let film = matches!(title, introdb::Title::Film { .. });
+                introdb::pick(&self.introdb_times(store, title).await, film, duration)
+            }
+            (None, None) => Vec::new(),
         };
         merge(own, community)
     }
@@ -652,7 +770,12 @@ mod tests {
     }
 
     fn seg(kind: SkipKind, start: f64, end: f64) -> Segment {
-        Segment { kind, start, end }
+        Segment {
+            kind,
+            start,
+            end,
+            sure: true,
+        }
     }
 
     #[test]
@@ -949,6 +1072,73 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_after_the_credits_takes_its_place_among_them() {
+        use SkipKind::{Credits, Intro, Scene};
+        let credits = |start, end| seg(Credits, start, end);
+        let scene = |start, end| seg(Scene, start, end);
+        for (own, scene, expected) in [
+            // Inside the credits (a file's last chapter runs to the end): they split.
+            (
+                credits(7000.0, 7600.0),
+                scene(7500.0, 7560.0),
+                vec![
+                    credits(7000.0, 7500.0),
+                    scene(7500.0, 7560.0),
+                    credits(7560.0, 7600.0),
+                ],
+            ),
+            // Too little left after it to be worth a part.
+            (
+                credits(7000.0, 7600.0),
+                scene(7500.0, 7597.0),
+                vec![credits(7000.0, 7500.0), scene(7500.0, 7597.0)],
+            ),
+            // Over their last or first seconds: skipping them never lands inside the scene.
+            (
+                credits(7000.0, 7502.0),
+                scene(7500.0, 7560.0),
+                vec![credits(7000.0, 7500.0), scene(7500.0, 7560.0)],
+            ),
+            (
+                credits(7000.0, 7600.0),
+                scene(6950.0, 7010.0),
+                vec![scene(6950.0, 7010.0), credits(7010.0, 7600.0)],
+            ),
+            // Before or after them: as they are.
+            (
+                credits(8155.0, 8574.0),
+                scene(8107.0, 8155.0),
+                vec![scene(8107.0, 8155.0), credits(8155.0, 8574.0)],
+            ),
+            (
+                credits(7038.0, 7540.0),
+                scene(7540.0, 7580.0),
+                vec![credits(7038.0, 7540.0), scene(7540.0, 7580.0)],
+            ),
+            // The whole of the credits, or an intro: no scene.
+            (
+                credits(7000.0, 7600.0),
+                scene(7003.0, 7598.0),
+                vec![credits(7000.0, 7600.0)],
+            ),
+            (
+                seg(Intro, 60.0, 120.0),
+                scene(100.0, 200.0),
+                vec![seg(Intro, 60.0, 120.0)],
+            ),
+        ] {
+            assert_eq!(merge(vec![own.clone()], vec![scene.clone()]), expected);
+            // The same when the community gave both.
+            assert_eq!(merge(Vec::new(), vec![own, scene]), expected);
+        }
+        // Without credits it is still there to be seen on the timeline.
+        assert_eq!(
+            merge(Vec::new(), vec![scene(7540.0, 7580.0)]),
+            vec![scene(7540.0, 7580.0)]
+        );
+    }
+
+    #[test]
     fn kitsu_mappings_give_the_myanimelist_id() {
         let body = json!({"data":[
             {"id":"66893","type":"mappings","attributes":{"externalSite":"hulu","externalId":"50019061"}},
@@ -990,7 +1180,9 @@ mod tests {
     async fn servers() -> (MockServer, SkipTimes) {
         let server = MockServer::start().await;
         let uri = server.uri();
-        let skip = SkipTimes::new(AddonClient::default()).with_bases(&uri, &format!("{uri}/kitsu"));
+        let skip = SkipTimes::new(AddonClient::default())
+            .with_bases(&uri, &format!("{uri}/kitsu"))
+            .with_introdb(&format!("{uri}/introdb/"));
         (server, skip)
     }
 
@@ -1035,7 +1227,7 @@ mod tests {
         let chapters = [ch("Opening", 0.0), ch("Story", 90.0)];
         // The file's chapters still count.
         assert_eq!(
-            skip.segments(&store, "series", "tt0944947:1:1", &chapters, 1500.0)
+            skip.segments(&store, "series", "tmdb:1399:1:1", &chapters, 1500.0)
                 .await,
             vec![seg(SkipKind::Intro, 0.0, 90.0)]
         );
@@ -1044,8 +1236,123 @@ mod tests {
             .unwrap()
             .set_setting(keys::ANISKIP, "0")
             .unwrap();
+        for (kind, id) in [
+            ("series", "mal:21:1"),
+            ("series", "tt0944947:1:1"),
+            ("movie", "tt0371746"),
+        ] {
+            assert!(
+                skip.segments(&store, kind, id, &[], 1500.0)
+                    .await
+                    .is_empty()
+            );
+        }
+    }
+
+    /// IntroDB's stand-in: `query` answers `body`, and is asked exactly `times` times.
+    async fn introdb_answers(
+        server: &MockServer,
+        query: &[(&str, &str)],
+        answer: ResponseTemplate,
+        times: u64,
+    ) {
+        let mut mock = Mock::given(method("GET")).and(path("/introdb/segments"));
+        for (k, v) in query {
+            mock = mock.and(query_param(*k, *v));
+        }
+        mock.respond_with(answer).expect(times).mount(server).await;
+    }
+
+    fn json_body(body: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_raw(body.to_owned(), "application/json")
+    }
+
+    #[tokio::test]
+    async fn introdb_is_asked_once_for_a_film_and_for_an_episode() {
+        use introdb::tests::{BREAKING_BAD_1X2, IRON_MAN};
+        let (server, skip) = servers().await;
+        introdb_answers(
+            &server,
+            &[("imdb_id", "tt0371746"), ("is_movie", "true")],
+            json_body(IRON_MAN),
+            1,
+        )
+        .await;
+        introdb_answers(
+            &server,
+            &[("imdb_id", "tt0903747"), ("season", "1"), ("episode", "2")],
+            json_body(BREAKING_BAD_1X2),
+            1,
+        )
+        .await;
+        let store = store();
+        // The file's own chapter has the credits running over the scene, to the end.
+        let chapters = [ch("Story", 0.0), ch("End Credits", 7040.0)];
+        for _ in 0..2 {
+            let film = skip
+                .segments(&store, "movie", "tt0371746", &chapters, 7585.0)
+                .await;
+            assert_eq!(
+                film,
+                vec![
+                    seg(SkipKind::Credits, 7040.0, 7540.0),
+                    Segment {
+                        sure: false,
+                        ..seg(SkipKind::Scene, 7540.0, 7580.0)
+                    },
+                    seg(SkipKind::Credits, 7580.0, 7585.0),
+                ]
+            );
+            let episode = skip
+                .segments(&store, "series", "tt0903747:1:2", &[], 2906.0)
+                .await;
+            assert_eq!(episode[0], seg(SkipKind::Intro, 314.5, 331.0));
+            assert_eq!(episode.len(), 2);
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn introdb_without_times_is_asked_again_a_day_later_and_a_failure_right_away() {
+        let (server, skip) = servers().await;
+        let q = [("imdb_id", "tt0000001")];
+        introdb_answers(&server, &q, json_body(introdb::tests::NOBODY_TIMED), 2).await;
+        let q = [("imdb_id", "tt0000002")];
+        introdb_answers(&server, &q, ResponseTemplate::new(500), 2).await;
+        let q = [("imdb_id", "tt0000003")];
+        introdb_answers(&server, &q, json_body("<html>"), 2).await;
+        let store = store();
+        for _ in 0..2 {
+            for id in ["tt1:1:1", "tt2:1:1", "tt3:1:1"] {
+                assert!(
+                    skip.segments(&store, "series", id, &[], 2700.0)
+                        .await
+                        .is_empty()
+                );
+            }
+        }
+        // Nobody had timed it: believed for a day.
+        let key = "introdb|tt0000001|1|1";
+        let age = |secs: i64| {
+            let s = store.lock().unwrap();
+            let sql = "UPDATE cache SET fetched_at = fetched_at - ?1 WHERE key = ?2";
+            s.conn.execute(sql, rusqlite::params![secs, key]).unwrap();
+        };
+        age(NO_TIMES_MAX_AGE - 60);
+        skip.segments(&store, "series", "tt1:1:1", &[], 2700.0)
+            .await;
+        age(120);
+        skip.segments(&store, "series", "tt1:1:1", &[], 2700.0)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_browser_never_asks_introdb() {
+        let (server, skip) = servers().await;
+        introdb_answers(&server, &[], json_body(introdb::tests::IRON_MAN), 0).await;
+        let skip = skip.without_introdb();
         assert!(
-            skip.segments(&store, "series", "mal:21:1", &[], 1500.0)
+            skip.segments(&store(), "movie", "tt0371746", &[], 7585.0)
                 .await
                 .is_empty()
         );

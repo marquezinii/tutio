@@ -256,13 +256,14 @@ impl Web {
     }
 
     /// The parts to offer skipping (`tutio_core::skip`): a `<video>` reports no chapters, so
-    /// these are AniSkip's, for anime.
+    /// these are AniSkip's, for anime. IntroDB answers no page but its own.
     pub(crate) async fn skip_segments(&self, a: &Value) -> Result<Vec<Segment>, String> {
         let (kind, video_id): (String, String) = (arg(a, "kind")?, arg(a, "videoId")?);
         let chapters: Vec<Chapter> =
             arg::<Option<Vec<Chapter>>>(a, "chapters")?.unwrap_or_default();
         let duration: f64 = arg(a, "duration")?;
         Ok(SkipTimes::new(self.client.clone())
+            .without_introdb()
             .segments(&self.store, &kind, &video_id, &chapters, duration)
             .await)
     }
