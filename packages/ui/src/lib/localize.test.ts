@@ -147,6 +147,24 @@ it("a title asked for again outlives newer ones nobody asked about since", async
   expect(localized(title(1))).toBeUndefined();
 });
 
+it("the first cards don't wait for the last ones", async () => {
+  // The backend answers a call when all of its titles are done, six at a time for the whole app.
+  const calls: { items: LocalizeItem[]; answer: () => void }[] = [];
+  localize.mockReset().mockImplementation(
+    (items) => new Promise((r) => calls.push({ items, answer: () => r(items.map((i) => ({ name: `Título ${i.id}` }))) })),
+  );
+  const row = Array.from({ length: 14 }, (_, i) => ({ type: "movie", id: `tt77${i}` }));
+  request(...row);
+  await tick();
+  expect(calls.map((c) => c.items.length)).toEqual([6, 6, 2]);
+  calls[0].answer();
+  await tick(0);
+  expect(row.map((t) => localized(t)?.name !== undefined)).toEqual(row.map((_, i) => i < 6));
+  for (const c of calls) c.answer();
+  await tick(0);
+  expect(row.every((t) => localized(t)?.name)).toBe(true);
+});
+
 it("requests in flight are shared until the answer arrives", async () => {
   const item = { type: "movie", id: "tt501" };
   let finish!: () => void;

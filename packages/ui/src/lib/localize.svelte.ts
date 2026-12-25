@@ -3,7 +3,7 @@
 // progress, seen marks) keeps the add-on's own names.
 //
 // Cards ask when they come into view; asks are gathered into one backend call every few
-// milliseconds. Answers are kept per language (the backend keeps them a month).
+// milliseconds. Answers are kept per language (the backend keeps them up to a month).
 import { untrack } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { api } from "./api";
@@ -18,7 +18,11 @@ export interface Titled {
   moviedbId?: string | null;
 }
 
-const BATCH = 40;
+/** Titles per backend call: as many as the backend asks TMDB about at once (`PARALLEL`,
+ * crates/tutio-core/src/tmdb_service.rs; scripts/model.test.mjs checks it). A call is answered
+ * when its last title is, and the calls share one line, first come, first served: with all of its
+ * titles in line at once, the first cards get their answer in the first round. */
+const BATCH = 6;
 const MAX_TITLES = 2000;
 /** How long a title that couldn't be asked (offline, TMDB resting) waits before it is asked again. */
 export const RETRY_MS = 60_000;
@@ -87,20 +91,20 @@ export function request(...titles: Titled[]) {
   if (queue.size && !timer) timer = setTimeout(flush, GATHER_MS);
 }
 
-async function flush() {
+function flush() {
   timer = undefined;
   // A language change while gathering must not store Spanish names under Portuguese keys.
-  const lang = queue.values().next().value?.lang;
-  if (!lang) return;
-  const batch: [string, LocalizeItem][] = [];
-  for (const [key, entry] of queue) {
-    if (entry.lang !== lang) continue;
-    batch.push([key, entry.item]);
-    pending.add(key);
-    queue.delete(key);
-    if (batch.length === BATCH) break;
+  for (const lang of new Set([...queue.values()].map((entry) => entry.lang))) {
+    const titles = [...queue].filter(([, entry]) => entry.lang === lang);
+    for (let i = 0; i < titles.length; i += BATCH) {
+      ask(titles.slice(i, i + BATCH).map(([key, entry]) => [key, entry.item]), lang);
+    }
   }
-  if (queue.size) timer = setTimeout(flush, 0);
+  queue.clear();
+}
+
+async function ask(batch: [string, LocalizeItem][], lang: string) {
+  for (const [key] of batch) pending.add(key);
   try {
     const answers = await api.localize(
       batch.map(([, item]) => item),
