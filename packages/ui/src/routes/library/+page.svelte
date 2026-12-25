@@ -1,16 +1,18 @@
 <script lang="ts" module>
   import { lastView } from "#lib/lastView.ts";
 
-  const openView = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; history: boolean; limit: number; filter: string; query: string }>();
+  const openView = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; history: boolean; limit: number; filter: string; query: string; watched: Sort }>();
 </script>
 
 <script lang="ts">
+  import { tick } from "svelte";
   import { beforeNavigate } from "$app/navigation";
   import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
   import { api, listen } from "#lib/api.ts";
   import { activeProfile, isKids } from "#lib/session.svelte.ts";
   import { writeWatchlist } from "#lib/watchlist.ts";
   import { typeRank } from "#lib/catalogs.ts";
+  import HistoryCard from "#lib/components/HistoryCard.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import { MAX_NAMES, shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
@@ -30,16 +32,18 @@
   let attempt = $state(0);
   let filter = $state(back?.filter ?? "all");
   let query = $state(back?.query ?? "");
-  let sort = $state<Sort>(SORTS.find((s) => s === onDevice.get(SORT_KEY)) ?? "recent");
+  let kept = $state<Sort>(SORTS.find((s) => s === onDevice.get(SORT_KEY)) ?? "recent");
+  // The history's own order, for this visit: it is about when things were watched.
+  let watched = $state<Sort>(back?.watched ?? "recent");
   // The library, or one of the profile's own lists (R-LIB-8): `source` is that list's uid.
   let lists = $state.raw<CustomList[]>(back?.lists ?? []);
   let source = $state<string | null>(back?.source ?? null);
   let history = $state(back?.history ?? false);
   let limit = $state(back?.limit ?? 60);
-  let forgetting = $state<string | null>(null);
   let sharing = $state(false);
   const owner = $derived(activeProfile());
-  beforeNavigate(() => keep({ items, lists, source, history, limit, filter, query }));
+  beforeNavigate(() => keep({ items, lists, source, history, limit, filter, query, watched }));
+  const sort = $derived(history ? watched : kept);
   const current = $derived(lists.find((l) => l.uid === source) ?? null);
   let naming = $state<"new" | "rename" | null>(null);
   let draft = $state("");
@@ -96,7 +100,7 @@
 
   function pick(uid: string | null, activity = false) {
     history = activity;
-    forgetting = null;
+    watched = "recent";
     limit = 60;
     sharing = false;
     source = uid;
@@ -172,19 +176,25 @@
   const date = $derived(new Intl.DateTimeFormat(locale(), { dateStyle: "medium" }));
   const portable = $derived(sharing && !history ? writeWatchlist(shown) : null);
 
-  async function forget(id: string) {
+  let grid = $state<HTMLElement>();
+  let chip = $state<HTMLButtonElement>();
+  async function forget(it: LibraryItem) {
     if (busy || !owner) return;
     busy = true;
     try {
-      await api.forgetTitle(owner.uid, id);
-      if (history) {
-        ++itemRead;
-        items = items?.filter((it) => it.metaId !== id) ?? null;
-        if (!items?.some((it) => it.metaType === filter)) filter = "all";
-        loadItems(null, true);
-      }
-      forgetting = null;
+      await api.forgetTitle(owner.uid, it.metaId);
+      flash(t("history.removed", { title: nameOf(it) }));
       refreshNewEpisodes().catch(() => {});
+      if (!history) return;
+      const at = shown.indexOf(it);
+      ++itemRead;
+      items = items?.filter((i) => i.metaId !== it.metaId) ?? null;
+      if (!items?.some((i) => i.metaType === filter)) filter = "all";
+      loadItems(null, true);
+      // The keyboard goes on from the title that took its place.
+      await tick();
+      const left = grid?.querySelectorAll<HTMLElement>("[data-forget]");
+      (left?.[Math.min(at, left.length - 1)] ?? chip)?.focus();
     } catch (e) {
       flash(errorTextOr(e, "library.saveFailed"));
     } finally {
@@ -193,8 +203,13 @@
   }
 
   function setSort(e: Event) {
-    sort = (e.currentTarget as HTMLSelectElement).value as Sort;
-    onDevice.set(SORT_KEY, sort);
+    const chosen = (e.currentTarget as HTMLSelectElement).value as Sort;
+    if (history) {
+      watched = chosen;
+      return;
+    }
+    kept = chosen;
+    onDevice.set(SORT_KEY, chosen);
   }
 </script>
 
@@ -224,7 +239,7 @@
   <!-- The library first, then the profile's own lists, and a new one. -->
   <div class="sources" role="group" aria-label={t("lists.chooser")}>
     <button aria-pressed={!history && source === null} class={{ active: !history && source === null }} onclick={() => pick(null)}>{t("library.title")}</button>
-    <button aria-pressed={history} class={{ active: history }} onclick={() => pick(null, true)}>
+    <button bind:this={chip} aria-pressed={history} class={{ active: history }} onclick={() => pick(null, true)}>
       <Icon name="history" size={16} />{t("history.title")}
     </button>
     {#each lists as l (l.uid)}
@@ -319,22 +334,15 @@
     </div>
   {:else}
     {#if shown.length}
-      <div class="poster-grid">
+      <div class="poster-grid" bind:this={grid}>
         {#each history ? shown.slice(0, limit) : shown as it (it.metaId)}
           {#if history}
-            <div class="activity">
-              <PosterCard meta={asMeta(it)} />
-              {#if Math.abs(it.addedAt) <= 8.64e12}<small class="muted">{date.format(it.addedAt * 1000)}</small>{/if}
-              {#if forgetting === it.metaId}
-                <p>{t("history.warning")}</p>
-                <button class="danger" disabled={busy} onclick={() => forget(it.metaId)}>{t("common.remove")}</button>
-                <button disabled={busy} onclick={() => (forgetting = null)}>{t("common.cancel")}</button>
-              {:else}
-                <button class="muted" aria-label={t("history.forget", { name: nameOf(it) })} onclick={() => (forgetting = it.metaId)}>
-                  <Icon name="trash" size={14} /> {t("common.remove")}
-                </button>
-              {/if}
-            </div>
+            <HistoryCard
+              meta={asMeta(it)}
+              name={nameOf(it)}
+              when={Math.abs(it.addedAt) <= 8.64e12 ? date.format(it.addedAt * 1000) : null}
+              onforget={() => forget(it)}
+            />
           {:else}
             <PosterCard meta={asMeta(it)} />
           {/if}
@@ -355,11 +363,6 @@
 {#if note}<div class="toast" role="status">{note}</div>{/if}
 
 <style>
-  .activity { min-width: 0; font-size: 14px; }
-  .activity small { display: block; margin-top: 4px; font-size: 13px; }
-  .activity button { display: inline-flex; gap: 4px; align-items: center; padding: 9px 6px 9px 0; }
-  .activity .danger { color: var(--danger); }
-  .activity p { margin: 6px 0; }
   .more { margin-top: 24px; }
   .share { padding: 16px; margin-bottom: 22px; border-radius: var(--radius-m); background: var(--ink-2); }
   .share textarea { display: block; width: 100%; margin: 10px 0; }

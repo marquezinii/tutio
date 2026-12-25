@@ -257,6 +257,12 @@ _Avoid_: watched flag, history, marcação
 The **Row** of unfinished things, one card per **Title**: the **Episode** or movie touched last.
 _Avoid_: recently watched, history, resume (that is the action that plays from the **Progress**)
 
+**Watch history** (histórico):
+What a **Profile** has watched, one line per **Title** by the last time it was played or marked as
+seen: the **Progress** and the **Seen marks** seen together, not a record of its own. Taking a
+title out erases both. In the Library page and in the account page.
+_Avoid_: activity, log. Not the **Source history**, which is about add-ons
+
 **Next episode** (próximo episódio):
 The **Episode** after the one just **Finished**, queued into **Continue watching** and offered
 when the credits roll.

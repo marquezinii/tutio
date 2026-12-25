@@ -8,6 +8,7 @@ export default {
   "history.empty": "Aquí aparecerán los títulos que veas o marques como vistos.",
   "history.forget": "Quitar {name} del historial",
   "history.warning": "¿Borrar el progreso y las marcas de visto de este título en todos los dispositivos? Se conservan tus listas.",
+  "history.removed": "{title} salió del historial.",
   "history.more": "Mostrar más",
   "csv.title": "Importar una lista",
   "csv.help": "Elige un CSV de IMDb o pega una lista compartida para añadir títulos a la biblioteca de {name}. Se conservan los títulos guardados.",

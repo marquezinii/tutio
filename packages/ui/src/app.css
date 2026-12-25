@@ -295,7 +295,7 @@ html.mobile .toast {
   gap: 28px 16px;
 }
 /* Each poster fills its column, so the gaps stay even at any width. */
-html .poster-grid > .card.card {
+html .poster-grid .card.card {
   --w: 100%;
 }
 /* Phones: three posters a row; four or more once the window has room for them. */

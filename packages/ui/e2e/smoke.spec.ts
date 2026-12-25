@@ -1519,23 +1519,101 @@ test("portable lists preview duplicates, import and share without profile data",
   await expect(page.getByRole("textbox", { name: "Share list" })).toHaveValue('Const,Title,Title Type\ntt1234567,"Noite",Movie');
 });
 
-test("history finds a title without catalogs and confirms before forgetting", async ({ page }) => {
+async function openHistory(page: Page) {
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await page.getByRole("button", { name: "Watch history" }).click();
+  await expect(page.locator(".activity")).toHaveCount(3);
+}
+
+test("removing from the history asks first and keeps the keyboard's place", async ({ page }) => {
+  await openHome(page);
+  await openHistory(page);
+  const remove = (n: number) => page.getByRole("button", { name: `Remove Show ${n} from history` });
+  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+  await remove(2).focus();
+  await page.keyboard.press("Enter");
+  // On the way out, with what would be lost read along with it.
+  await expect(cancel).toBeFocused();
+  await expect(cancel).toHaveAccessibleDescription(/Erase all progress/);
+  await page.keyboard.press("Enter");
+  await expect(remove(2)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(remove(2)).toBeFocused();
+  const gone = async (n: number) => {
+    await remove(n).press("Enter");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    await expect(remove(n)).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: `Show ${n} left the history` })).toBeVisible();
+  };
+  await gone(2);
+  // The one that took its place, and past the last, the one before.
+  await expect(remove(3)).toBeFocused();
+  await gone(3);
+  await expect(remove(1)).toBeFocused();
+  await gone(1);
+  await expect(page.getByText(/Titles you play or mark/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Watch history" })).toBeFocused();
+});
+
+test("the history opens with the latest first, whatever the library's order", async ({ page }) => {
+  await openHome(page);
+  await page.evaluate(() => localStorage.setItem("tutio.librarySort", "name"));
+  await openHistory(page);
+  const order = page.getByRole("combobox", { name: "Sort" });
+  await expect(order).toHaveValue("recent");
+  await order.selectOption("oldest");
+  // Only the library's order is kept on the device.
+  expect(await page.evaluate(() => localStorage.getItem("tutio.librarySort"))).toBe("name");
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await page.getByRole("button", { name: "Watch history" }).click();
+  await expect(order).toHaveValue("recent");
+});
+
+test("the history is still there going back from a title, also after a removal", async ({ page }) => {
+  await openHome(page);
+  await openHistory(page);
+  await page.getByRole("textbox", { name: "Search history" }).fill("show");
+  await page.getByRole("button", { name: "Remove Show 2 from history" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.locator(".activity")).toHaveCount(2);
+  await page.locator(".activity").getByRole("link", { name: /Show 3/ }).click();
+  await expect(page.getByRole("heading", { name: "Show 3", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Watch history", level: 1 })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Search history" })).toHaveValue("show");
+  await expect(page.locator(".activity")).toHaveCount(2);
+});
+
+for (const { width, poster } of [
+  { width: 360, poster: 150 },
+  { width: 1500, poster: 116 },
+])
+  test(`the history's posters fill their columns at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await openHome(page);
+    await page.addStyleTag({ content: `html:root { --poster-w: ${poster}px !important; }` });
+    await openHistory(page);
+    await page.getByRole("button", { name: "Remove Show 2 from history" }).click();
+    // A phone's bottom bar covers the page's end.
+    const nav = await page.locator("nav").last().boundingBox();
+    const cancel = await page.getByRole("button", { name: "Cancel", exact: true }).boundingBox();
+    if (width < 700) expect(cancel!.y + cancel!.height).toBeLessThanOrEqual(nav!.y);
+    for (const cell of await page.locator(".activity").all()) {
+      const [outer, card] = [await cell.boundingBox(), await cell.locator("a.card").boundingBox()];
+      expect(Math.abs(card!.width - outer!.width)).toBeLessThan(1);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  });
+
+test("a search nobody answers still finds what is in the history", async ({ page }) => {
   await openHome(page, { fail: "search" });
   await page.getByRole("link", { name: "Search" }).first().click();
   await page.getByRole("textbox", { name: "Search" }).fill("show 2");
   await expect(page.getByRole("heading", { name: "Library and watch history" })).toBeVisible();
-  await page.getByRole("link", { name: "Library", exact: true }).first().click();
-  await page.getByRole("button", { name: "Watch history" }).click();
-  const box = page.getByRole("textbox", { name: "Search history" });
-  await box.fill("show 2");
-  await expect(page.locator(".activity")).toHaveCount(1);
-  await page.getByRole("button", { name: "Remove Show 2 from history" }).click();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.getByRole("button", { name: "Remove Show 2 from history" }).click();
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
-  await expect(page.locator(".activity")).toHaveCount(0);
-  await box.clear();
-  await expect(page.locator(".activity")).toHaveCount(2);
 });
 
 test("a shared device can ask for the viewer again now", async ({ page }) => {

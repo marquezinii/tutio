@@ -8,6 +8,7 @@ export const en = {
   "history.empty": "Titles you play or mark as watched will appear here.",
   "history.forget": "Remove {name} from history",
   "history.warning": "Erase all progress and seen marks for this title on all devices? Your lists stay intact.",
+  "history.removed": "{title} left the history.",
   "history.more": "Show more",
   "csv.title": "Import a watchlist",
   "csv.help": "Choose an IMDb CSV or paste a shared list to add titles to {name}’s library. Existing titles stay as they are.",

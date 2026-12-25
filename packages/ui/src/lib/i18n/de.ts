@@ -8,6 +8,7 @@ export default {
   "history.empty": "Hier erscheinen angesehene oder als gesehen markierte Titel.",
   "history.forget": "{name} aus dem Verlauf entfernen",
   "history.warning": "Fortschritt und Gesehen-Markierungen für diesen Titel auf allen Geräten löschen? Deine Listen bleiben erhalten.",
+  "history.removed": "{title} ist nicht mehr im Verlauf.",
   "history.more": "Mehr anzeigen",
   "csv.title": "Merkliste importieren",
   "csv.help": "Wähle eine IMDb-CSV oder füge eine geteilte Liste in die Bibliothek von {name} ein. Gespeicherte Titel bleiben unverändert.",
