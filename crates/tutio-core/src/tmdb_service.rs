@@ -14,6 +14,7 @@
 mod gate;
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -40,7 +41,8 @@ pub const GIVE_UP_AFTER: u32 = 4;
 /// few minutes, and only while cards ask.
 const REST: Duration = Duration::from_secs(5 * 60);
 /// The rest when requests failed at once without reaching TMDB: no internet, often just for the
-/// moment Wi-Fi takes to connect. Trying again costs nothing then.
+/// moment Wi-Fi takes to connect. Trying again costs nothing then. Also when a kids profile's list
+/// got no answer in its time ([`KIDS_DEADLINE`]).
 const OFFLINE_REST: Duration = Duration::from_secs(20);
 /// How long "TMDB doesn't know this IMDb id" is believed: new releases get their IMDb link on
 /// TMDB days after they show up in catalogs.
@@ -51,6 +53,9 @@ const MAX_AGE: i64 = 30 * 24 * 3600;
 /// title either for two days: a new release gets its translation while it is in every "New" row.
 const PARTIAL_MAX_AGE: i64 = 7 * 24 * 3600;
 const UNTRANSLATED_MAX_AGE: i64 = 2 * 24 * 3600;
+/// How long an answer kept longer than that waits for the newer one: the cards hold their art a
+/// little longer (`HOLD_MS`, packages/ui/src/lib/localize.svelte.ts).
+const OLD_ANSWER_WAIT: Duration = Duration::from_millis(800);
 /// Trailers are kept a week: new ones (a dubbed one, the final trailer) arrive around a premiere.
 const TRAILERS_MAX_AGE: i64 = 7 * 24 * 3600;
 /// "TMDB has no rating for it" is believed for two days: new releases get theirs later.
@@ -168,6 +173,9 @@ pub struct TmdbService {
     /// Searches in a row that TMDB kept waiting for nothing: on a connection too slow for it,
     /// search stops asking for a while. Apart from `breaker`, whose requests may take longer.
     too_slow: Mutex<Breaker>,
+    /// Answers TMDB gave, whatever they said: how a list whose time is up knows a TMDB that says
+    /// nothing from one busy with other lists.
+    answers: AtomicUsize,
 }
 
 impl std::fmt::Debug for TmdbService {
@@ -265,6 +273,7 @@ impl TmdbService {
             gate: Gate::new(PARALLEL),
             breaker: Mutex::default(),
             too_slow: Mutex::default(),
+            answers: AtomicUsize::new(0),
         }
     }
 
@@ -282,6 +291,9 @@ impl TmdbService {
     /// have (404, 422: an add-on may send a wrong one) is that title's answer, "nothing in this
     /// language", so one add-on can't switch the feature off for everybody's cards.
     pub fn tally<T: Default>(&self, r: crate::Result<T>) -> Option<T> {
+        if !matches!(r, Err(Error::Http(..))) {
+            self.answers.fetch_add(1, Relaxed);
+        }
         match r {
             Ok(v) => {
                 self.breaker.lock().unwrap().succeeded();
@@ -299,6 +311,16 @@ impl TmdbService {
                 }
                 None
             }
+        }
+    }
+
+    /// Counts the `requests` a list gave up on, TMDB having said nothing to anyone meanwhile:
+    /// their own time limit, longer than a list waits, never gets to count them. The rest is the
+    /// short one: a connection only waking up is as silent as a network that blocks TMDB.
+    fn unanswered(&self, requests: usize) {
+        let mut breaker = self.breaker.lock().unwrap();
+        for _ in 0..requests {
+            breaker.failed(Instant::now(), OFFLINE_REST);
         }
     }
 
@@ -349,13 +371,14 @@ impl TmdbService {
                     Some(None) => answers[i] = Some(Localized::default()),
                     Some(Some(id)) => match cached_answer(&store, locale, &item.kind, id) {
                         Some((answer, true)) => answers[i] = Some(answer),
-                        // An old one stands in unless a newer one comes.
-                        old => {
-                            answers[i] = old.map(|(answer, _)| answer);
-                            missing.push(i);
+                        // An old one stands in unless a newer one comes, soon.
+                        Some((old, false)) => {
+                            answers[i] = Some(old);
+                            missing.push((i, true));
                         }
+                        None => missing.push((i, false)),
                     },
-                    None => missing.push(i),
+                    None => missing.push((i, false)),
                 }
             }
         }
@@ -363,11 +386,19 @@ impl TmdbService {
             return answers;
         }
         let fetched: Vec<(usize, Option<Localized>)> = futures::stream::iter(missing)
-            .map(|i| {
+            .map(|(i, has_old)| {
                 let (lang, item) = (&lang, &items[i]);
-                async move {
+                let ask = async move {
                     let _turn = self.gate.acquire().await;
-                    (i, self.localize_one(store, tmdb, lang, locale, item).await)
+                    self.localize_one(store, tmdb, lang, locale, item).await
+                };
+                async move {
+                    let answer = if has_old {
+                        rt::timeout(OLD_ANSWER_WAIT, ask).await.ok().flatten()
+                    } else {
+                        ask.await
+                    };
+                    (i, answer)
                 }
             })
             .buffer_unordered(PARALLEL)
@@ -774,6 +805,7 @@ impl TmdbService {
             return Some(allowed);
         }
         let found = Mutex::new(Vec::new());
+        let (unknown, answers) = (missing.len(), self.answers.load(Relaxed));
         let work = futures::stream::iter(missing)
             .map(|i| {
                 let (item, found) = (&items[i], &found);
@@ -785,9 +817,14 @@ impl TmdbService {
             })
             .buffer_unordered(PARALLEL)
             .collect::<Vec<()>>();
-        let _ = rt::timeout(KIDS_DEADLINE, work).await;
+        let late = rt::timeout(KIDS_DEADLINE, work).await.is_err();
         for (i, r) in found.into_inner().unwrap() {
             allowed[i] = kids::for_children(&r, &country);
+        }
+        // Nothing to show and not a word from TMDB: that is why, and the profile is told. A list
+        // with something to show doesn't make the others hide theirs.
+        if late && self.answers.load(Relaxed) == answers && !allowed.contains(&true) {
+            self.unanswered(unknown.min(PARALLEL));
         }
         Some(allowed)
     }

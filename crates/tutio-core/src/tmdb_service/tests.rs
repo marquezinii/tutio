@@ -249,6 +249,31 @@ async fn an_old_answer_serves_while_tmdb_cannot_refresh_it() {
     assert_eq!(service.localize(&store, &matrix, "pt-BR").await, [None]);
 }
 
+/// The answers of a call come together, and the cards hold their art for them: one kept too long
+/// that TMDB is slow to refresh doesn't leave them all in the add-on's language meanwhile.
+#[tokio::test]
+async fn an_old_answer_does_not_wait_for_a_slow_tmdb() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(found(serde_json::json!({})).set_delay(Duration::from_secs(20)))
+        .mount(&server)
+        .await;
+    let service = tmdb_at(&server).await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let old = Localized {
+        name: Some("Matrix".into()),
+        ..Localized::default()
+    };
+    let json = serde_json::to_string(&old).unwrap();
+    put(&store, "tmdb2|pt-BR|movie|603", &json);
+    age(&store, 8 * DAY);
+    let matrix = [item("movie", "tt0133093", Some("603"))];
+    let asked = service.localize(&store, &matrix, "pt-BR");
+    let answers = rt::timeout(OLD_ANSWER_WAIT * 3, asked).await;
+    assert_eq!(answers, Ok(vec![Some(old)]));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1, "tried");
+}
+
 /// Only the service failing counts towards giving up (network, refused token, server
 /// errors); an id TMDB doesn't have (404, 422) is that title's answer, and a success starts
 /// the count again.
@@ -443,6 +468,60 @@ async fn cached_ratings_decide_in_the_app_languages_country() {
         service.kids_allowed(&store, kid, &items).await,
         Some(vec![false; 3])
     );
+}
+
+/// A network that blocks TMDB often says nothing at all, and a kids profile's list doesn't wait
+/// for its requests to run out of time: the profile is told why it is empty all the same, and
+/// TMDB is asked again in a moment. A list with something to show takes nothing from the others.
+#[tokio::test]
+async fn a_silent_tmdb_is_why_a_kids_list_is_empty() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(found(serde_json::json!({})).set_delay(Duration::from_secs(20)))
+        .mount(&server)
+        .await;
+    let (store, kid) = kid_store();
+    put(&store, "ratings|movie|1", r#"{"US":["G"]}"#);
+    let titles = |ids: std::ops::Range<u32>| -> Vec<TitleRef> {
+        ids.map(|i| item("movie", &format!("tt{i}"), Some(&i.to_string())))
+            .collect()
+    };
+    let (known, unknown) = (titles(1..10), titles(2..10));
+    let (service, other) = (tmdb_at(&server).await, tmdb_at(&server).await);
+    let (some, none) = tokio::join!(
+        service.kids_allowed(&store, kid, &known),
+        other.kids_allowed(&store, kid, &unknown),
+    );
+    assert_eq!(some.unwrap().iter().filter(|ok| **ok).count(), 1);
+    assert_eq!(service.kids_status(&store, kid).blocked, None);
+    assert_eq!(none, Some(vec![false; unknown.len()]));
+    let blocked = other.kids_status(&store, kid).blocked;
+    assert_eq!(blocked, Some(KidsBlock::Resting));
+    let soon = Instant::now() + OFFLINE_REST;
+    assert!(other.breaker.lock().unwrap().allows(soon));
+}
+
+/// Many lists ask at once as a kids home opens, and share one line: those whose turn didn't come
+/// in time say nothing about a TMDB that was answering the others.
+#[tokio::test]
+async fn a_busy_tmdb_is_not_a_silent_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(found(serde_json::json!({})).set_delay(Duration::from_millis(1500)))
+        .mount(&server)
+        .await;
+    let (store, kid) = kid_store();
+    let service = tmdb_at(&server).await;
+    let lists: Vec<Vec<TitleRef>> = (0..6)
+        .map(|list| {
+            let ids = (1..=PARALLEL).map(|i| list * 10 + i);
+            ids.map(|i| item("movie", &format!("tt{i}"), Some(&i.to_string())))
+                .collect()
+        })
+        .collect();
+    let asked = lists.iter().map(|l| service.kids_allowed(&store, kid, l));
+    futures::future::join_all(asked).await;
+    assert_eq!(service.kids_status(&store, kid).blocked, None);
 }
 
 // ---- how well known the titles of a search are ---------------------------------------------
