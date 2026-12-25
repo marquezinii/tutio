@@ -266,6 +266,18 @@ impl Web {
             .await)
     }
 
+    pub(crate) async fn watch_history(&self) -> Result<Vec<LibraryItem>, String> {
+        let list = self
+            .store
+            .lock()
+            .unwrap()
+            .watch_history(self.profile())
+            .map_err(err)?;
+        Ok(self
+            .kids_keep(list, |x| title_ref(&x.meta_type, &x.meta_id))
+            .await)
+    }
+
     pub(crate) fn progress_get(&self, video_id: &str) -> Result<Option<Progress>, String> {
         self.store
             .lock()

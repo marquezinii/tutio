@@ -23,6 +23,49 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Merge a portable watchlist. Only IMDb IDs, kinds and names cross this boundary.
+    /// Never accept an image URL or timestamp from the file, or overwrite a saved title.
+    pub fn import_watchlist(
+        &self,
+        profile: i64,
+        uid: &str,
+        items: &[LibraryItem],
+    ) -> Result<usize> {
+        use crate::error::Error;
+        self.check_viewer(profile, uid)?;
+        self.check_manage_device(profile)?;
+        if items.len() > 2500 {
+            return Err(Error::Invalid("backup_invalid".into()));
+        }
+        self.atomically(|| {
+            let mut known: std::collections::HashSet<_> = self
+                .library(profile)?
+                .into_iter()
+                .map(|i| i.meta_id)
+                .collect();
+            let mut count = 0;
+            for item in items {
+                let valid = item.meta_id.strip_prefix("tt").is_some_and(|n| {
+                    (7..=12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+                });
+                let name = item.name.trim();
+                if !valid
+                    || !matches!(item.meta_type.as_str(), "movie" | "series")
+                    || name.is_empty()
+                    || name.chars().count() > 512
+                    || name.chars().any(char::is_control)
+                {
+                    return Err(Error::Invalid("backup_invalid".into()));
+                }
+                if known.insert(item.meta_id.clone()) {
+                    self.add_to_library(profile, &item.meta_id, &item.meta_type, name, None)?;
+                    count += 1;
+                }
+            }
+            Ok(count)
+        })
+    }
+
     /// Keep a title for later. Adding one that is already there refreshes its name (and its
     /// poster, when one is given); the date it was first added and its type stay.
     pub fn add_to_library(
@@ -87,6 +130,42 @@ impl Store {
 mod tests {
     use super::*;
     use crate::store::tests::P;
+
+    #[test]
+    fn portable_list_is_atomic_additive_and_bound_to_its_viewer() {
+        let s = Store::open_in_memory().unwrap();
+        let p = s.create_profile("Ana", "#111111", None).unwrap();
+        let item = LibraryItem {
+            meta_id: "tt1234567".into(),
+            meta_type: "movie".into(),
+            name: "Film".into(),
+            poster: Some("ignored".into()),
+            added_at: 42,
+        };
+        let import = |items: &[LibraryItem]| s.import_watchlist(p.id, &p.uid, items);
+        let bad = LibraryItem {
+            meta_id: "bad".into(),
+            ..item.clone()
+        };
+        assert!(import(&[item.clone(), bad]).is_err());
+        assert!(s.library(p.id).unwrap().is_empty());
+        assert_eq!(import(&[item.clone(), item.clone()]).unwrap(), 1);
+        assert_eq!(
+            import(&[LibraryItem {
+                name: "Other".into(),
+                ..item.clone()
+            }])
+            .unwrap(),
+            0
+        );
+        let saved = &s.library(p.id).unwrap()[0];
+        assert_eq!(saved.name, "Film");
+        assert!(saved.poster.is_none());
+        assert_ne!(saved.added_at, 42);
+        assert!(s.import_watchlist(P, &p.uid, &[]).is_err());
+        s.set_account_kids(p.id, true).unwrap();
+        assert_eq!(import(&[item]).unwrap_err().to_string(), "kids_profile");
+    }
 
     fn dated(s: &Store, meta_id: &str, added_at: i64) {
         s.put_library(

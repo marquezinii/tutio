@@ -158,6 +158,67 @@ async fn a_kids_profile_gets_no_unrated_mark() {
     assert_eq!(marks.as_array().unwrap().len(), 2, "hidden, never lost");
 }
 
+#[tokio::test]
+async fn history_and_portable_lists_follow_the_viewer_and_kids_rules() {
+    let (web, _) = web();
+    let p = web
+        .store
+        .lock()
+        .unwrap()
+        .create_profile("Ana", "#fff", None)
+        .unwrap();
+    *web.profile.lock().unwrap() = p.id;
+    let file = json!({"uid":p.uid,"items":[{"metaId":"tt1234567","metaType":"movie",
+        "name":"One","poster":null,"addedAt":0}]});
+    assert_eq!(
+        call(&web, "import_watchlist", file.clone()).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        call(&web, "import_watchlist", file.clone()).await.unwrap(),
+        0
+    );
+    call(
+        &web,
+        "watched_set",
+        json!({"items":[{"itemId":"tt1234567","metaId":"tt1234567",
+        "metaType":"movie","name":"One","markedAt":0}],"seen":true}),
+    )
+    .await
+    .unwrap();
+    let history = call(&web, "watch_history", json!({})).await.unwrap();
+    assert_eq!(history[0]["name"], "One");
+    assert!(history[0].get("stream").is_none());
+    web.store
+        .lock()
+        .unwrap()
+        .set_account_kids(p.id, true)
+        .unwrap();
+    assert_eq!(
+        call(&web, "watch_history", json!({})).await.unwrap(),
+        json!([])
+    );
+    assert!(call(&web, "import_watchlist", file).await.is_err());
+    web.store
+        .lock()
+        .unwrap()
+        .set_account_kids(p.id, false)
+        .unwrap();
+    call(
+        &web,
+        "forget_title",
+        json!({"uid":p.uid,"metaId":"tt1234567"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        call(&web, "watch_history", json!({})).await.unwrap(),
+        json!([])
+    );
+    let saved = call(&web, "library_list", json!({})).await.unwrap();
+    assert_eq!(saved[0]["name"], "One");
+}
+
 /// The library, Continue watching and seen marks keep the active profile's, as in the apps.
 #[tokio::test]
 async fn the_library_and_history_belong_to_the_active_profile() {

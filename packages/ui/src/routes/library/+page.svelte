@@ -1,13 +1,15 @@
 <script lang="ts" module>
   import { lastView } from "#lib/lastView.ts";
 
-  const openView = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; filter: string; query: string }>();
+  const openView = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; history: boolean; limit: number; filter: string; query: string }>();
 </script>
 
 <script lang="ts">
   import { beforeNavigate } from "$app/navigation";
   import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
   import { api, listen } from "#lib/api.ts";
+  import { activeProfile, isKids } from "#lib/session.svelte.ts";
+  import { writeWatchlist } from "#lib/watchlist.ts";
   import { typeRank } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
@@ -35,7 +37,12 @@
   // The library, or one of the profile's own lists (R-LIB-8): `source` is that list's uid.
   let lists = $state.raw<CustomList[]>(back?.lists ?? []);
   let source = $state<string | null>(back?.source ?? null);
-  beforeNavigate(() => keep({ items, lists, source, filter, query }));
+  let history = $state(back?.history ?? false);
+  let limit = $state(back?.limit ?? 60);
+  let forgetting = $state<string | null>(null);
+  let sharing = $state(false);
+  const owner = $derived(activeProfile());
+  beforeNavigate(() => keep({ items, lists, source, history, limit, filter, query }));
   const current = $derived(lists.find((l) => l.uid === source) ?? null);
   let naming = $state<"new" | "rename" | null>(null);
   let draft = $state("");
@@ -56,9 +63,9 @@
       .catch(() => {});
   }
   let itemRead = 0;
-  function loadItems(from: string | null) {
+  function loadItems(from: string | null, activity: boolean) {
     const read = ++itemRead;
-    (from ? api.listItems(from) : api.library())
+    (activity ? api.watchHistory() : from ? api.listItems(from) : api.library())
       .then((l) => {
         if (read !== itemRead) return;
         items = l;
@@ -73,7 +80,7 @@
   $effect(() => {
     const off = listen("sync-changed", () => {
       loadLists();
-      loadItems(source);
+      loadItems(source, history);
       refreshNewEpisodes().catch(() => {});
     });
     loadLists();
@@ -87,10 +94,14 @@
     if (!returning) items = null;
     returning = false;
     failed = false;
-    loadItems(source);
+    loadItems(source, history);
   });
 
-  function pick(uid: string | null) {
+  function pick(uid: string | null, activity = false) {
+    history = activity;
+    forgetting = null;
+    limit = 60;
+    sharing = false;
     source = uid;
     filter = "all";
     query = "";
@@ -99,7 +110,7 @@
   }
 
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
-  let busy = false;
+  let busy = $state(false);
   $effect(() => () => clearTimeout(noteTimer));
   function flash(text: string) {
     note = text;
@@ -152,12 +163,36 @@
   // One chip per kind actually in the library (add-ons bring anime, channels…), movies first.
   const kinds = $derived([...new Set((items ?? []).map((i) => i.metaType))].sort((a, b) => typeRank(a) - typeRank(b)));
   const titled = (i: LibraryItem) => ({ type: i.metaType, id: i.metaId });
+  const asMeta = (it: LibraryItem) => ({ ...titled(it), name: it.name, poster: it.poster, genres: [] });
   const nameOf = (i: LibraryItem) => localized(titled(i))?.name ?? i.name;
   const shown = $derived(shownTitles(items ?? [], { kind: filter, query, sort, nameOf, locale: locale() }));
   // The cards ask for their names as they come into view; finding and sorting need them all.
   $effect(() => {
     if (items && items.length <= MAX_NAMES && (query.trim() || sort === "name")) request(...items.map(titled));
   });
+
+  const date = $derived(new Intl.DateTimeFormat(locale(), { dateStyle: "medium" }));
+  const portable = $derived(sharing && !history ? writeWatchlist(shown) : null);
+
+  async function forget(id: string) {
+    if (busy || !owner) return;
+    busy = true;
+    try {
+      await api.forgetTitle(owner.uid, id);
+      if (history) {
+        ++itemRead;
+        items = items?.filter((it) => it.metaId !== id) ?? null;
+        if (!items?.some((it) => it.metaType === filter)) filter = "all";
+        loadItems(null, true);
+      }
+      forgetting = null;
+      refreshNewEpisodes().catch(() => {});
+    } catch (e) {
+      flash(errorTextOr(e, "library.saveFailed"));
+    } finally {
+      busy = false;
+    }
+  }
 
   function setSort(e: Event) {
     sort = (e.currentTarget as HTMLSelectElement).value as Sort;
@@ -169,7 +204,7 @@
 
 <div class="page">
   <div class="head">
-    <h1 class="page-title">{current ? current.name : t("library.title")}</h1>
+    <h1 class="page-title">{history ? t("history.title") : current ? current.name : t("library.title")}</h1>
     {#if current}
       <div class="list-acts">
         <button class="btn small" onclick={() => ((naming = "rename"), (draft = current.name))}>{t("lists.rename")}</button>
@@ -182,12 +217,18 @@
            five destinations. -->
       <a class="btn small" href="/library/calendar"><Icon name="calendar" size={16} />{t("calendar.title")}</a>
     {/if}
+    {#if !history && !!shown.length && !isKids()}
+      <button class="btn small" aria-expanded={sharing} onclick={() => (sharing = !sharing)}>
+        <Icon name="copy" size={16} />{t("csv.share")}
+      </button>
+    {/if}
   </div>
   <!-- The library first, then the profile's own lists, and a new one. -->
   <div class="sources" role="group" aria-label={t("lists.chooser")}>
-    {#if lists.length}
-      <button aria-pressed={source === null} class:active={source === null} onclick={() => pick(null)}>{t("library.title")}</button>
-    {/if}
+    <button aria-pressed={!history && source === null} class={{ active: !history && source === null }} onclick={() => pick(null)}>{t("library.title")}</button>
+    <button aria-pressed={history} class={{ active: history }} onclick={() => pick(null, true)}>
+      <Icon name="history" size={16} />{t("history.title")}
+    </button>
     {#each lists as l (l.uid)}
       <button aria-pressed={source === l.uid} class:active={source === l.uid} onclick={() => pick(l.uid)}>{l.name}</button>
     {/each}
@@ -214,13 +255,13 @@
         </div>
       {/if}
       <div class="tools">
-        {#if items.length > 12}
+        {#if history || items.length > 12 || query}
           <label class="find">
             <Icon name="search" size={16} />
             <input
               bind:value={query}
-              placeholder={t("library.find")}
-              aria-label={t("library.find")}
+              placeholder={history ? t("history.find") : t("library.find")}
+              aria-label={history ? t("history.find") : t("library.find")}
               onkeydown={(e) => e.key === "Escape" && (query = "")}
             />
           </label>
@@ -228,7 +269,7 @@
         <label class="sort">
           <Icon name="sort" size={16} />
           <select value={sort} onchange={setSort} aria-label={t("library.sort")}>
-            <option value="recent">{t("library.sortRecent")}</option>
+            <option value="recent">{history ? t("history.recent") : t("library.sortRecent")}</option>
             <option value="oldest">{t("library.sortOldest")}</option>
             <option value="name">{t("library.sortName")}</option>
           </select>
@@ -237,6 +278,24 @@
   </div>
   {/if}
 
+  {#if portable && !isKids()}
+    <section class="share">
+      <p>{t("csv.shareHint", { n: portable.count, total: shown.length })}</p>
+      {#if portable.count}
+        <textarea class="field" aria-label={t("csv.share")} rows="3" readonly value={portable.text} onfocus={(e) => e.currentTarget.select()}></textarea>
+        <button class="btn small" onclick={async () => {
+          if (!portable) return;
+          try {
+            await navigator.clipboard.writeText(portable.text);
+            flash(t("share.copied"));
+          } catch {
+            flash(t("share.manual"));
+          }
+        }}>{t("share.copy")}</button>
+      {/if}
+      <button class="btn small" onclick={() => (sharing = false)}>{t("common.dismiss")}</button>
+    </section>
+  {/if}
   {#if failed}
     <div class="empty" role="alert">
       <h2>{t("library.readFailed")}</h2>
@@ -246,6 +305,8 @@
     <div class="poster-grid" aria-hidden="true">
       {#each Array(12) as _, i (i)}<div class="ph skeleton"></div>{/each}
     </div>
+  {:else if !items.length && history}
+    <div class="empty"><p class="muted">{t("history.empty")}</p></div>
   {:else if items.length === 0 && current}
     <div class="empty">
       <h2>{t("lists.emptyTitle")}</h2>
@@ -261,10 +322,29 @@
   {:else}
     {#if shown.length}
       <div class="poster-grid">
-        {#each shown as it (it.metaId)}
-          <PosterCard meta={{ id: it.metaId, type: it.metaType, name: it.name, poster: it.poster, genres: [] }} />
+        {#each history ? shown.slice(0, limit) : shown as it (it.metaId)}
+          {#if history}
+            <div class="activity">
+              <PosterCard meta={asMeta(it)} />
+              {#if Math.abs(it.addedAt) <= 8.64e12}<small class="muted">{date.format(it.addedAt * 1000)}</small>{/if}
+              {#if forgetting === it.metaId}
+                <p>{t("history.warning")}</p>
+                <button class="danger" disabled={busy} onclick={() => forget(it.metaId)}>{t("common.remove")}</button>
+                <button disabled={busy} onclick={() => (forgetting = null)}>{t("common.cancel")}</button>
+              {:else}
+                <button class="muted" aria-label={t("history.forget", { name: nameOf(it) })} onclick={() => (forgetting = it.metaId)}>
+                  <Icon name="trash" size={14} /> {t("common.remove")}
+                </button>
+              {/if}
+            </div>
+          {:else}
+            <PosterCard meta={asMeta(it)} />
+          {/if}
         {/each}
       </div>
+      {#if history && shown.length > limit}
+        <button class="btn more" onclick={() => (limit += 60)}>{t("history.more")}</button>
+      {/if}
     {:else if query.trim()}
       <p class="muted">{t("search.none", { q: query.trim() })}</p>
       <button class="btn" onclick={() => (query = "")}>{t("library.clearSearch")}</button>
@@ -277,6 +357,15 @@
 {#if note}<div class="toast" role="status">{note}</div>{/if}
 
 <style>
+  .activity { min-width: 0; font-size: 14px; }
+  .activity small { display: block; margin-top: 4px; font-size: 13px; }
+  .activity button { display: inline-flex; gap: 4px; align-items: center; padding: 9px 6px 9px 0; }
+  .activity .danger { color: var(--danger); }
+  .activity p { margin: 6px 0; }
+  .more { margin-top: 24px; }
+  .share { padding: 16px; margin-bottom: 22px; border-radius: var(--radius-m); background: var(--ink-2); }
+  .share textarea { display: block; width: 100%; margin: 10px 0; }
+  .share p { margin: 0; }
   .sources {
     display: flex;
     flex-wrap: wrap;
@@ -353,6 +442,7 @@
   }
   .tools {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-left: auto;
   }

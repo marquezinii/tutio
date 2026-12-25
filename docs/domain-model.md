@@ -28,8 +28,16 @@ erDiagram
 ```
 
 Without an account, the device is the household: the same entities, nothing leaves it.
-"Continue watching" is not stored: it is a query over progress and seen marks
-(`core/store/progress.rs` `continue_watching`).
+“Continue watching” and “Watch history” are views of progress and seen marks
+(`core/store/progress.rs`, `continue_watching` and `watch_history`). History groups by
+profile and title. The card's `addedAt` carries the last positive playback or seen-mark
+time in Unix seconds. No stream is returned. Forgetting a title writes the existing
+progress and watched tombstones together. It leaves library entries and lists intact.
+
+Portable lists carry IMDb title IDs, names and types. The profile UID binds the import
+confirmation to the viewer who saw the preview and stays out of the file. A watch-together
+code is temporary player state. It contains a video ID, a position and a UTC start time.
+Devices play their own sources and share no account, playback events or saved settings.
 
 ## Identity
 

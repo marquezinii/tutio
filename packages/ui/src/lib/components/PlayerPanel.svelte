@@ -47,7 +47,7 @@
   // Up/Down, Home/End walk through the panel and Esc goes one step back, instead of the volume
   // and seeking keys of the video behind.
   function onKey(e: KeyboardEvent) {
-    if (!panel) return;
+    if (!panel || (e.target instanceof HTMLInputElement && e.key !== "Escape")) return;
     const taken =
       keys?.(e) || menuKey(e, panel, () => back() || onclose()) || e.key === "ArrowLeft" || e.key === "ArrowRight";
     if (!taken) return;

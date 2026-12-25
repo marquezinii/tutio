@@ -61,6 +61,14 @@ impl Store {
         }
     }
 
+    /// A confirmation belongs to the profile that saw the preview, even across a sync.
+    pub(super) fn check_viewer(&self, active: i64, uid: &str) -> Result<()> {
+        if self.id_of(uid)? != Some(active) {
+            return Err(Error::Invalid("viewer_changed".into()));
+        }
+        Ok(())
+    }
+
     /// The uid of the first profile in [`PROFILE_ORDER`].
     pub(crate) fn first_profile_uid(&self) -> Result<Option<String>> {
         Ok(self
