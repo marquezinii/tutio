@@ -564,7 +564,9 @@ impl StreamEngine {
         let file_idx = match source.file_idx() {
             Some(i) if i < files.len() => i,
             Some(i) => bail!("file index {i} out of range ({} files)", files.len()),
-            None => pick_file(&files, hint).context("torrent has no files")?,
+            // Stable code the UI translates; automatic mode goes on to the next source.
+            None if files.is_empty() => bail!("torrent has no files"),
+            None => pick_file(&files, hint).context("episode_not_in_torrent")?,
         };
         // Before the space check, so the watched episodes it drops count as free.
         let handle = if added {

@@ -395,6 +395,7 @@ export default {
   "err.engine_unavailable": "Torrents können gerade nicht abgespielt werden: Die Torrent-Engine konnte nicht starten. Starte Tutio neu und versuche es noch einmal.",
   "err.no_peers": "Kein Peer hat geantwortet. Der Torrent ist vielleicht tot.",
   "err.unsafe_torrent": "Die Dateinamen dieses Torrents können auf diesem Gerät nicht sicher gespeichert werden.",
+  "err.episode_not_in_torrent": "Dieser Torrent enthält andere Folgen, nicht diese.",
   "web.elsewhereTitle": "Tutio ist in einem anderen Tab geöffnet",
   "web.elsewhereText": "Im Browser öffnet sich Tutio immer nur in einem Tab. Nutze es hier, dann gibt der andere Tab es frei.",
   "web.useHere": "Hier nutzen",

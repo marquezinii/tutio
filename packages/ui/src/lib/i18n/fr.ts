@@ -395,6 +395,7 @@ export default {
   "err.engine_unavailable": "Impossible de lire des torrents pour le moment : le moteur de torrents n'a pas pu démarrer. Redémarrez Tutio et réessayez.",
   "err.no_peers": "Aucun pair n'a répondu. Le torrent est peut-être mort.",
   "err.unsafe_torrent": "Les noms de fichiers de ce torrent ne peuvent pas être enregistrés en toute sécurité sur cet appareil.",
+  "err.episode_not_in_torrent": "Ce torrent contient d'autres épisodes, pas celui-ci.",
   "web.elsewhereTitle": "Tutio est ouvert dans un autre onglet",
   "web.elsewhereText": "Dans un navigateur, Tutio s'ouvre dans un seul onglet à la fois. Utilisez-le ici et l'autre onglet le libère.",
   "web.useHere": "Utiliser ici",

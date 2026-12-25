@@ -404,6 +404,7 @@ export const en = {
   "err.engine_unavailable": "Torrents can't play right now: the torrent engine couldn't start. Restart Tutio and try again.",
   "err.no_peers": "No peers answered. The torrent may be dead.",
   "err.unsafe_torrent": "This torrent’s file names can’t be stored safely on this device.",
+  "err.episode_not_in_torrent": "This torrent holds other episodes, not this one.",
   "web.elsewhereTitle": "Tutio is open in another tab",
   "web.elsewhereText": "In a browser, Tutio opens in one tab at a time. Use it here and the other tab lets it go.",
   "web.useHere": "Use here",
