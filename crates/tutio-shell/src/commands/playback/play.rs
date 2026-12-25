@@ -122,7 +122,8 @@ async fn release_torrent(state: &Shared<'_>) {
     close_torrent(state, previous).await;
 }
 
-/// The add-on's request headers for this stream (`behaviorHints.proxyHeaders.request`).
+/// The add-on's request headers for this stream (`behaviorHints.proxyHeaders.request`), without
+/// those that are no header ([`header`]).
 fn request_headers(stream: &Stream) -> Vec<(String, String)> {
     stream
         .behavior_hints
@@ -133,10 +134,23 @@ fn request_headers(stream: &Stream) -> Vec<(String, String)> {
         .map(|headers| {
             headers
                 .iter()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .filter_map(|(k, v)| header(k, v.as_str()?))
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// One header as HTTP allows it, or none. mpv sends them as they are written: a line break in one
+/// would end the request and start whatever the add-on wrote after it, to any address on the home
+/// network.
+fn header(name: &str, value: &str) -> Option<(String, String)> {
+    let value = value.trim();
+    let named = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c));
+    let one_line = !value.chars().any(|c| c.is_control() && c != '\t');
+    (named && one_line).then(|| (name.to_owned(), value.to_owned()))
 }
 
 /// mpv expects `Key: Value` pairs, comma separated. A backslash at the end of a value would
@@ -406,7 +420,7 @@ mod tests {
 
     use tutio_core::Store;
 
-    use super::{header_fields, make_room};
+    use super::{header_fields, make_room, request_headers};
     use crate::player::{FakePlayer, SharedPlayer};
     use crate::state::AppState;
 
@@ -456,5 +470,37 @@ mod tests {
             ("X-B".to_owned(), "b".to_owned()),
         ];
         assert_eq!(header_fields(&h), r"X-A: C:\a,X-B: b");
+    }
+
+    /// mpv puts these on the wire as they are: a line break would end the request and start
+    /// another, to any address on the home network a source may name.
+    #[test]
+    fn headers_that_could_carry_another_request_are_dropped() {
+        let kept = |name: &str, value: &str| {
+            let stream = serde_json::from_value(serde_json::json!({
+                "url": "https://a.example/f.mkv",
+                "behaviorHints": {"proxyHeaders": {"request": {name: value}}}
+            }))
+            .unwrap();
+            request_headers(&stream).pop().map(|(_, v)| v)
+        };
+        let same = |name, value: &str| assert_eq!(kept(name, value).as_deref(), Some(value));
+        same("Referer", "https://a.example/?x=1,2");
+        same("Authorization", "Bearer k:\t\"é\"");
+        same("X-Empty", "");
+        // A line break after a value is only sloppy.
+        assert_eq!(
+            kept("Referer", " https://a \r\n").as_deref(),
+            Some("https://a")
+        );
+        assert_eq!(
+            kept("X", "a\r\n\r\nPOST /set HTTP/1.1\r\nHost: 192.168.1.1"),
+            None
+        );
+        assert_eq!(kept("X", "a\nY: b"), None);
+        assert_eq!(kept("X", "a\0b"), None);
+        for name in ["", "X: a\r\nY", "X Y", "X,Y", "X:", "Ç"] {
+            assert_eq!(kept(name, "a"), None, "{name:?}");
+        }
     }
 }
