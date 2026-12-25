@@ -24,6 +24,10 @@ export interface Titled {
  * when its last title is, and the calls share one line, first come, first served: with all of its
  * titles in line at once, the first cards get their answer in the first round. */
 const BATCH = 6;
+/** Calls out at once: one being answered, one in line right behind it, and one more for when a slow
+ * title holds one up. The others wait here: hundreds of cards in the backend's line would go
+ * before whatever a title page opened meanwhile asks TMDB. */
+const CALLS = 3;
 const MAX_TITLES = 2000;
 /** How long a title that couldn't be asked (offline, TMDB resting) waits before it is asked again. */
 export const RETRY_MS = 60_000;
@@ -36,6 +40,10 @@ let available = $state(false);
 const retryAt = new Map<string, number>();
 const queue = new Map<string, { lang: string; item: LocalizeItem }>();
 const pending = new Set<string>();
+/** The calls to make next: the latest asked for first, being what is on screen now. */
+type Call = { lang: string; titles: [string, LocalizeItem][] };
+const line: Call[] = [];
+let out = 0;
 /** The titles asked for, the latest last: past MAX_TITLES the ones nobody asked for longest go. */
 const used = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -99,18 +107,26 @@ export function request(...titles: Titled[]) {
 
 function flush() {
   timer = undefined;
+  const calls: Call[] = [];
   // A language change while gathering must not store Spanish names under Portuguese keys.
   for (const lang of new Set([...queue.values()].map((entry) => entry.lang))) {
     const titles = [...queue].filter(([, entry]) => entry.lang === lang);
     for (let i = 0; i < titles.length; i += BATCH) {
-      ask(titles.slice(i, i + BATCH).map(([key, entry]) => [key, entry.item]), lang);
+      calls.push({ lang, titles: titles.slice(i, i + BATCH).map(([key, entry]) => [key, entry.item]) });
     }
   }
+  for (const key of queue.keys()) pending.add(key);
   queue.clear();
+  line.unshift(...calls);
+  callNext();
 }
 
-async function ask(batch: [string, LocalizeItem][], lang: string) {
-  for (const [key] of batch) pending.add(key);
+function callNext() {
+  while (out < CALLS && line.length) ask(line.shift()!);
+}
+
+async function ask({ lang, titles: batch }: Call) {
+  out++;
   try {
     const answers = await api.localize(
       batch.map(([, item]) => item),
@@ -137,6 +153,8 @@ async function ask(batch: [string, LocalizeItem][], lang: string) {
       used.delete(oldest);
     }
     waitForRound();
+    out--;
+    callNext();
   }
 }
 

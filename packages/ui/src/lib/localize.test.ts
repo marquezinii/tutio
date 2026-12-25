@@ -165,6 +165,34 @@ it("the first cards don't wait for the last ones", async () => {
   expect(row.every((t) => localized(t)?.name)).toBe(true);
 });
 
+it("a title opened meanwhile doesn't wait for a wall of cards", async () => {
+  const calls: { ids: string[]; answer: () => void }[] = [];
+  localize.mockReset().mockImplementation(
+    (items) =>
+      new Promise((r) => calls.push({ ids: items.map((i) => i.id), answer: () => r(items.map((i) => ({ name: i.id }))) })),
+  );
+  const wall = Array.from({ length: 60 }, (_, i) => ({ type: "movie", id: `tt66${i}` }));
+  request(...wall);
+  await tick();
+  // The rest waits here: in the backend's line, whatever else a page asks TMDB would come after it.
+  expect(calls).toHaveLength(3);
+  const opened = { type: "movie", id: "tt6700" };
+  request(opened);
+  request(wall[59]);
+  await tick();
+  expect(calls).toHaveLength(3);
+  calls[1].answer();
+  await tick(0);
+  expect(calls[3].ids).toEqual([opened.id]);
+  for (let i = 0; i < calls.length; i++) {
+    calls[i].answer();
+    await tick(0);
+  }
+  // All of them in the end, each once.
+  expect(calls.flatMap((c) => c.ids).sort()).toEqual([...wall, opened].map((t) => t.id).sort());
+  expect([...wall, opened].every((t) => localized(t)?.name === t.id)).toBe(true);
+});
+
 it("requests in flight are shared until the answer arrives", async () => {
   const item = { type: "movie", id: "tt501" };
   let finish!: () => void;

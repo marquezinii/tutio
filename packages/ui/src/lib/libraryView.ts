@@ -13,7 +13,15 @@ interface View {
   locale: string;
 }
 
-export function shownTitles(items: LibraryItem[], { kind, query, sort, nameOf, locale }: View): LibraryItem[] {
+export function shownTitles(items: LibraryItem[], { kind, query, sort, nameOf: read, locale }: View): LibraryItem[] {
+  // Each name once: sorting compares it with a dozen others, and the list is sorted again as
+  // each few official names arrive.
+  const names = new Map<LibraryItem, string>();
+  const nameOf = (i: LibraryItem) => {
+    let name = names.get(i);
+    if (name === undefined) names.set(i, (name = read(i)));
+    return name;
+  };
   const q = query.trim().toLocaleLowerCase();
   const called = (name: string) => name.toLocaleLowerCase().includes(q);
   const list = items.filter((i) => (kind === "all" || i.metaType === kind) && (!q || called(nameOf(i)) || called(i.name)));
