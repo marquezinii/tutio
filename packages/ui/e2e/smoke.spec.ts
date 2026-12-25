@@ -622,6 +622,28 @@ test("settings connect Trakt with a code, show who is connected, and disconnect"
   await expect(trakt.getByText("Not connected")).toBeVisible();
 });
 
+// Its yes can come as the person leaves: nothing else would ask for the history for hours.
+test("a service that confirms as Settings is left brings its history in all the same", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const trakt = page.locator("section#servicos li", { hasText: "Trakt" });
+  await expect(trakt.getByRole("button", { name: "Connect" })).toBeVisible();
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await trakt.getByRole("button", { name: "Connect" }).click();
+  await expect(trakt.getByText("5055CC52")).toBeVisible();
+  // Three questions, a second apart: no answer, not yet, and the yes, still on its way.
+  for (let i = 0; i < 3; i++) await page.clock.runFor(1000);
+  await expect(trakt.getByText("5055CC52")).toBeVisible();
+  await page.getByRole("link", { name: "Home" }).first().click();
+  await page.clock.runFor(300);
+  await expect(trakt).toHaveCount(0);
+  await page.clock.runFor(5000);
+  await page.clock.resume();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(trakt.getByText(/History brought in/)).toBeVisible();
+});
+
 // A build that can't reach Trakt says nothing about it.
 test("only the services this version reaches are named", async ({ page }) => {
   await page.goto("/?seed&notrakt");

@@ -654,13 +654,14 @@ const handlers: Handlers = {
       expiresIn: 600,
     };
   },
-  tracker_poll: ({ service }) => {
+  tracker_poll: async ({ service }) => {
     const key = trackerKey(service);
     const polls = trackerPolls.get(key);
     if (polls === undefined) return "expired";
     trackerPolls.set(key, polls + 1);
     if (polls === 0) throw new Error("network_offline");
     if (polls === 1) return "pending";
+    await wait(500);
     trackerPolls.delete(key);
     trackers.set(key, { user: TRACKER_USERS[service] ?? null, needsReconnect: false, importedAt: null, leftOut: 0 });
     return "connected";

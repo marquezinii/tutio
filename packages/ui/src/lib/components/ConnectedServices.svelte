@@ -81,12 +81,14 @@
       }
       try {
         const state = await api.trackerPoll(service);
-        if (gen !== connectGen || connecting?.service !== service) return;
+        // Connected is connected, even when the person left this page or gave up as the answer
+        // came: the history there comes in all the same.
+        if (state !== "connected" && (gen !== connectGen || connecting?.service !== service)) return;
         retrying = false;
         if (state === "pending") poll(service, every, until, gen);
         else if (state === "slowDown") poll(service, every + 5, until, gen);
         else if (state === "connected") {
-          connecting = null;
+          if (connecting?.service === service) connecting = null;
           void refresh();
           // The first import, with its counts or its error, as "Import now" does it.
           await importNow(service, t("services.done", { service: name(service) }));
