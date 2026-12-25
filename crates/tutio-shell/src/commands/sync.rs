@@ -387,8 +387,8 @@ pub async fn sync_sign_out(
         return Ok(true);
     }
     // Everything below leaves the device: keep a full copy in the app's folder first, a last
-    // resort no screen mentions (it was asked to export a backup). With changes known to be unsent (`Store::has_unsent`
-    // says which a good sync leaves): no copy, no sign-out.
+    // resort no screen mentions (the question offers to export a backup). With changes known to
+    // be unsent (`Store::has_unsent` says which a good sync leaves): no copy, no sign-out.
     let copied = state
         .store
         .lock()
