@@ -12,7 +12,7 @@ import { soundMode } from "./player/sound";
 import type { SoundShape } from "./player/soundDsp";
 import { readPlayerPrefs } from "./saved";
 import type { PlaybackInfo, PlayerEvent, PlayerPrefs, SoundMode, Stream } from "./types";
-import { emitWeb } from "./webEvents";
+import { emitWeb, webListen } from "./webEvents";
 import { allowsCors, isTaken, releaseSound, setTakenVolume, shapeSound, soundCapable, wakeSound } from "./webSound";
 
 type Ask = (cmd: string, args: unknown) => Promise<unknown>;
@@ -43,6 +43,9 @@ let subs: { track: HTMLTrackElement; lang: string; title: string; url: string }[
 let subOn = 0;
 /** Picks made in the subtitle menu: what was picked while others downloaded stays (R-PLAY-10). */
 let subPicks = 0;
+/** Until when a track switched on or off is the browser's own doing (`addSubtitle`). */
+let oursUntil = 0;
+let subtitlesAsked = 0;
 /** The subtitles' delay for the title playing, in seconds. */
 let subDelay = 0;
 /** Each cue's own times, before a subtitle delay moved it. */
@@ -351,6 +354,10 @@ function element(): HTMLVideoElement {
     if (way === "plain" && v.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) secretPlaylist(v, mediaError(v.error));
     else broke(v, mediaError(v.error));
   });
+  // Right after new tracks come the browser picks by itself: Chromium puts a second one on over
+  // ours, Safari switches ours off. Ours is put back, for that moment only: a later change can be
+  // the person's, in the system's own full-screen player.
+  v.textTracks.addEventListener("change", () => performance.now() < oursUntil && showSub(subOn));
   v.addEventListener("enterpictureinpicture", () => prop("pip", true));
   v.addEventListener("leavepictureinpicture", () => prop("pip", false));
   document.body.prepend(v);
@@ -449,6 +456,7 @@ function unload(v: HTMLVideoElement) {
   }
   subs = [];
   subOn = 0;
+  oursUntil = 0;
   subDelay = 0;
   atEnd = false;
   shownPicture = false;
@@ -531,37 +539,42 @@ function start(v: HTMLVideoElement, mine: number) {
   });
 }
 
-async function addSubtitles(stream: Stream, kind: string | null, videoId: string | null, mine: number) {
+/** Asks for the subtitles the source came with and for the add-ons' apart: neither waits for the
+ * other (R-PLAY-10). */
+function addSubtitles(stream: Stream, kind: string | null, videoId: string | null, mine: number) {
+  const fileName = stream.behaviorHints.filename ?? null;
+  const own = stream.subtitles ?? [];
+  if (own.length) bringSubtitles({ kind: null, videoId: null, fileName, streamSubtitles: own }, mine);
+  if (kind && videoId) bringSubtitles({ kind, videoId, fileName, streamSubtitles: [] }, mine);
+}
+
+/** The worker sends each subtitle as it is here, the best first, as a `subtitles` event under this
+ * request's own channel. */
+async function bringSubtitles(asked: object, mine: number) {
   const picked = subPicks;
-  const list = (await ask("web_subtitles", {
-    kind,
-    videoId,
-    fileName: stream.behaviorHints.filename ?? null,
-    streamSubtitles: stream.subtitles ?? [],
-  }).catch(() => [])) as WebSubtitle[];
-  const v = video;
-  if (!v || mine !== generation || !list.length) return;
-  for (const s of list) {
-    const track = document.createElement("track");
-    const url = URL.createObjectURL(new Blob([s.vtt], { type: "text/vtt" }));
-    track.kind = "subtitles";
-    track.label = s.title;
-    track.srclang = s.lang.slice(0, 3);
-    track.src = url;
-    // A browser reads a subtitle's lines only once it is switched on.
-    track.addEventListener("load", applySubDelay);
-    v.append(track);
-    subs.push({ track, lang: s.lang, title: s.title, url });
-  }
-  showSub(subPicks === picked ? list.findIndex((s) => s.select) + 1 : subOn);
-  // Right after new tracks come the browser picks by itself: Chromium puts a second one on over
-  // ours, Safari switches ours off. Ours is put back, for that moment only: a later change can be
-  // the person's, in the system's own full-screen player.
-  const until = performance.now() + 1000;
-  v.textTracks.addEventListener("change", function again() {
-    if (mine !== generation || performance.now() > until) v.textTracks.removeEventListener("change", again);
-    else showSub(subOn);
+  const channel = `t${++subtitlesAsked}`;
+  const off = await webListen<{ channel: string; subtitle: WebSubtitle }>("subtitles", ({ payload }) => {
+    if (payload.channel === channel && mine === generation) addSubtitle(payload.subtitle, picked);
   });
+  await ask("web_subtitles", { ...asked, channel }).catch(() => {});
+  off();
+}
+
+/** `picked` is `subPicks` as it was when this one was asked for. */
+function addSubtitle(s: WebSubtitle, picked: number) {
+  if (!video) return;
+  const track = document.createElement("track");
+  const url = URL.createObjectURL(new Blob([s.vtt], { type: "text/vtt" }));
+  track.kind = "subtitles";
+  track.label = s.title;
+  track.srclang = s.lang.slice(0, 3);
+  track.src = url;
+  // A browser reads a subtitle's lines only once it is switched on.
+  track.addEventListener("load", applySubDelay);
+  video.append(track);
+  subs.push({ track, lang: s.lang, title: s.title, url });
+  oursUntil = performance.now() + 1000;
+  showSub(s.select && !subOn && subPicks === picked ? subs.length : subOn);
   prop("track-list", trackList());
 }
 

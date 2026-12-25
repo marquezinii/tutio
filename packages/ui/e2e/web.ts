@@ -13,9 +13,18 @@ const ask = async (cmd, args) => {
   if (!r.ok) throw await r.text();
   return r.text();
 };
+let tell;
 export default async () => {};
-export const start = () => ask("start", "{}");
-export const call = ask;
+export const start = (onEvent) => ((tell = onEvent), ask("start", "{}"));
+export const call = async (cmd, args) => {
+  const answer = await ask(cmd, args);
+  if (cmd !== "web_subtitles") return answer;
+  // As the core does: each subtitle by itself, and then how many there were.
+  const { channel } = JSON.parse(args);
+  const list = JSON.parse(answer);
+  for (const subtitle of list) tell("subtitles", JSON.stringify({ channel, subtitle }));
+  return String(list.length);
+};
 `;
 
 export const FILMS = "https://films.example";

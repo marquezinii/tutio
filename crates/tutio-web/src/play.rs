@@ -19,10 +19,10 @@ use tutio_core::{keys, sources, subtitle_files};
 
 use crate::{Web, arg, err};
 
-/// Subtitle downloads at once: up to 24 arrive together, and a slow server only holds its own.
+/// Subtitle downloads at once: up to 24 arrive together.
 const PARALLEL: usize = 4;
 /// How long the subtitles may take in all, once the add-ons answered: the ones not here by then
-/// are left out, so a few slow servers never keep the rest from the player.
+/// are left out, so a few slow servers never keep those behind them from the player for minutes.
 const SUBTITLES_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// One subtitle for the `<video>`: its WebVTT text, the name in the player's menu and whether it
@@ -175,8 +175,11 @@ impl Web {
 
     /// The subtitles for the title playing: the source's own first, then the subtitle add-ons',
     /// each with the person's languages first, one maybe switched on (`tutio_core::subtitles`),
-    /// all downloaded and turned into WebVTT. Those that fail to download or convert are left out.
-    pub(crate) async fn web_subtitles(&self, a: &Value) -> Result<Vec<WebSubtitle>, String> {
+    /// downloaded and turned into WebVTT. Each is sent to the page once it and those before it are
+    /// here (`subtitles` events under `channel`); those that fail to download or convert are left
+    /// out. Answers how many were sent.
+    pub(crate) async fn web_subtitles(&self, a: &Value) -> Result<usize, String> {
+        let channel: String = arg(a, "channel")?;
         let kind: Option<String> = arg(a, "kind")?;
         let video_id: Option<String> = arg(a, "videoId")?;
         let file_name: Option<String> = arg(a, "fileName")?;
@@ -220,39 +223,41 @@ impl Web {
         subtitles::switch_one_on(&mut ranked, &wanted, may_select, &audio);
         let client = &self.client;
         let deadline = tutio_core::rt::Instant::now() + SUBTITLES_WAIT;
-        let converted: Vec<Option<String>> = futures::stream::iter(ranked.iter())
-            .map(|s| async move {
-                let url = &s.subtitle.url;
-                let fetch = subtitle_files::download(client, url, &[]);
-                let body = tutio_core::rt::timeout_at(deadline, fetch).await.ok()??;
-                subtitle_files::to_webvtt(&body, subtitle_files::format_of(url, &body))
-            })
-            .buffered(PARALLEL)
-            .collect()
-            .await;
-        // The first one allowed to go on that actually arrived does.
-        let mut chosen = false;
-        Ok(ranked
-            .into_iter()
-            .zip(converted)
-            .filter_map(|(s, vtt)| {
-                let vtt = vtt?;
-                let select = s.select && !chosen;
-                chosen |= select;
-                let lang = s.subtitle.lang;
-                // The source's own have no add-on to be named after.
-                let title = match s.addon_name {
-                    name if name.is_empty() => lang.clone(),
-                    name => name,
-                };
-                Some(WebSubtitle {
-                    lang,
-                    title,
-                    select,
-                    vtt,
+        let mut converted = std::pin::pin!(
+            futures::stream::iter(ranked)
+                .map(|s| async move {
+                    let url = &s.subtitle.url;
+                    let fetch = subtitle_files::download(client, url, &[]);
+                    let body = tutio_core::rt::timeout_at(deadline, fetch).await.ok()??;
+                    let vtt =
+                        subtitle_files::to_webvtt(&body, subtitle_files::format_of(url, &body))?;
+                    Some((s, vtt))
                 })
-            })
-            .collect())
+                .buffered(PARALLEL)
+        );
+        let (mut chosen, mut count) = (false, 0);
+        while let Some(here) = converted.next().await {
+            let Some((s, vtt)) = here else { continue };
+            // The first one allowed to go on that actually arrived does.
+            let select = s.select && !chosen;
+            chosen |= select;
+            count += 1;
+            let lang = s.subtitle.lang;
+            // The source's own have no add-on to be named after.
+            let title = match s.addon_name {
+                name if name.is_empty() => lang.clone(),
+                name => name,
+            };
+            let subtitle = WebSubtitle {
+                lang,
+                title,
+                select,
+                vtt,
+            };
+            let payload = serde_json::json!({ "channel": channel, "subtitle": subtitle });
+            self.host.emit_with("subtitles", payload);
+        }
+        Ok(count)
     }
 
     /// The parts to offer skipping (`tutio_core::skip`): a `<video>` reports no chapters, so
