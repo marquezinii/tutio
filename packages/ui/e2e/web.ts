@@ -14,7 +14,7 @@ const ask = async (cmd, args) => {
   return r.text();
 };
 export default async () => {};
-export const start = () => ask("start", "{}");
+export const start = (tell) => ((self.tell = tell), ask("start", "{}"));
 export const call = ask;
 `;
 
@@ -144,6 +144,10 @@ export async function webVersion(context: BrowserContext, films: Record<string, 
   });
   return core;
 }
+
+/** The core tells the page something changed, as it does for what it did by itself. */
+export const tell = (page: Page, event: string) =>
+  page.workers()[0].evaluate((name) => (self as unknown as { tell: (name: string, payload: string) => void }).tell(name, "null"), event);
 
 /** Opens a title's page and presses Watch. */
 export async function watch(page: Page, title: { id: string; type: string; name: string } = MOVIE) {

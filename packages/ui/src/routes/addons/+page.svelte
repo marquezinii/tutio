@@ -19,21 +19,31 @@
 
   // Set once the list has answered: an empty list before that is "not here yet", not "none".
   let loaded = $state(false);
+  // New orders on their way to the database: until they are there, the list on screen is right.
+  let ordering = 0;
   const load = () =>
     api
       .addons()
-      .then((a) => ((addons = a), (loaded = true)))
+      .then((a) => {
+        if (!ordering) addons = a;
+        loaded = true;
+      })
       .catch((e) => (error = String(e)));
   const loadAccess = () => api.addonsAccess().then((a) => (access = a)).catch(() => {});
   $effect(() => {
     load();
     loadAccess();
     // Add-ons installed on another device, and the lock switched on the account's page.
-    const off = listen("sync-changed", () => {
+    const offSync = listen("sync-changed", () => {
       load();
       loadAccess();
     });
-    return () => void off.then((f) => f());
+    // The ones Tutio installs by itself (R-ADD-1), and what one gained since (R-ADD-10).
+    const offAddons = listen("addons-changed", load);
+    return () => {
+      offSync.then((f) => f());
+      offAddons.then((f) => f());
+    };
   });
 
   async function attempt(work: () => Promise<unknown>) {
@@ -102,11 +112,14 @@
     if (j < 0 || j >= addons.length) return;
     const next = [...addons];
     [next[i], next[j]] = [next[j], next[i]];
-    addons = next; // instant feedback, then persist (reloads the real order on failure)
-    api.reorderAddons(next.map((a) => a.transportUrl)).catch((e) => {
-      error = String(e);
-      load();
-    });
+    addons = next; // instant feedback, then persist and take what is there
+    ordering++;
+    api
+      .reorderAddons(next.map((a) => a.transportUrl))
+      .catch((e) => (error = String(e)))
+      .finally(() => {
+        if (--ordering === 0) load();
+      });
   }
 </script>
 
@@ -170,7 +183,7 @@
   {/if}
   <ul>
     {#each addons as a, i (a.transportUrl)}
-      <li class:off={!a.enabled}>
+      <li class:off={!a.enabled} class:wraps={armed === a.transportUrl}>
         {#if editable}
         <div class="order">
           <button class="icon-btn mini" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t("addons.moveUp", { name: a.manifest.name })}>
@@ -217,6 +230,7 @@
         >
           <Icon name="trash" size={18} />
         </button>
+        {#if armed === a.transportUrl}<p class="confirm">{t("addons.confirmRemove", { name: a.manifest.name })}</p>{/if}
         {/if}
       </li>
     {/each}
@@ -351,6 +365,18 @@
     padding: 16px;
     border-radius: var(--radius-l);
     background: var(--ink-2);
+  }
+  /* The words for the second tap, on a line of their own: the bin stays under the finger. */
+  li.wraps {
+    flex-wrap: wrap;
+  }
+  .confirm {
+    flex-basis: 100%;
+    margin: 0;
+    text-align: right;
+    font-size: 13.5px;
+    color: var(--danger);
+    overflow-wrap: anywhere;
   }
   /* Phones: what the add-on is on one line, what you can do with it on the next. */
   :global(html.mobile) li {

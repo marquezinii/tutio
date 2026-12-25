@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { EPISODES, pause, playSeries, position, watch, webVersion } from "./web";
+import { EPISODES, pause, playSeries, position, tell, watch, webVersion } from "./web";
 
 // The web version's tab (src/lib/web.svelte.ts, apps/web/worker.js): one tab at a time has the
 // database, a tab takes it over from another, and what happens when it doesn't open.
@@ -199,6 +199,51 @@ test("an add-on that needs setting up says so and opens the page where that is d
   await expect(page.getByLabel("Add-on address")).toHaveValue("addon.example/manifest.json");
   await page.getByRole("button", { name: "Configure" }).click();
   expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual(["https://addon.example/configure"]);
+});
+
+const installed = (id: string, name: string) => ({
+  transportUrl: `https://${id}.example/manifest.json`,
+  enabled: true,
+  manifest: { id, name, version: "1", description: null, logo: null, types: ["movie"], catalogs: [], resources: [], idPrefixes: null, behaviorHints: { configurable: false, configurationRequired: false, adult: false, p2p: false } },
+});
+
+// The ones Tutio installs by itself on the first launch (R-ADD-1) arrive while the page is open.
+test("the Add-ons page shows what arrives by itself, and keeps an order still being saved", async ({ context, page }) => {
+  const core = await webVersion(context);
+  await page.goto("/addons");
+  await expect(page.getByText("No add-ons yet.")).toBeVisible();
+  core.answers.addons_list = [installed("one", "One"), installed("two", "Two")];
+  await tell(page, "addons-changed");
+  const names = page.locator("li .name");
+  await expect(names).toHaveText([/^One/, /^Two/]);
+  await expect(page.getByText("No add-ons yet.")).toHaveCount(0);
+
+  // Another change comes in while the new order is on its way to the database.
+  let saved = () => {};
+  core.answers.addons_reorder = () => new Promise<void>((r) => (saved = r));
+  await page.getByRole("button", { name: "Move Two up" }).click();
+  await expect(names).toHaveText([/^Two/, /^One/]);
+  const from = core.asked.length;
+  await tell(page, "addons-changed");
+  await expect.poll(() => core.asked.slice(from).map((a) => a.cmd)).toContain("addons_list");
+  await page.waitForTimeout(300);
+  await expect(names).toHaveText([/^Two/, /^One/]);
+  core.answers.addons_list = [installed("two", "Two"), installed("one", "One"), installed("three", "Three")];
+  saved();
+  await expect(names).toHaveText([/^Two/, /^One/, /^Three/]);
+});
+
+// A touch screen shows no tooltip: the words asking for the second tap are on the page (R-ADD-5).
+test("removing an add-on says that a second press removes it", async ({ context, page }) => {
+  const core = await webVersion(context);
+  core.answers.addons_list = [installed("one", "One")];
+  await page.goto("/addons");
+  await page.getByRole("button", { name: "Remove One" }).click();
+  await expect(page.getByText("Press again to remove One")).toBeVisible();
+  expect(core.asked.map((a) => a.cmd)).not.toContain("addon_remove");
+  await page.getByRole("button", { name: "Press again to remove One" }).click();
+  await expect.poll(() => core.asked.map((a) => a.cmd)).toContain("addon_remove");
+  await expect(page.getByText("Press again to remove One")).toHaveCount(0);
 });
 
 // R-SET-3: what a restore says stays to be read, and names what the family lock kept out.
