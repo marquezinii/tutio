@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use axum::Router;
+use axum::body::Bytes;
 use axum::routing::get;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::Id20;
@@ -98,7 +99,21 @@ pub struct StreamEngine {
     holders: Arc<Mutex<Holders>>,
     /// Names the folder of a torrent whose hash isn't known before it is added.
     next_folder: AtomicU64,
+    /// The torrents closed lately, newest first.
+    closed: Mutex<VecDeque<ClosedTorrent>>,
 }
+
+/// What is kept of a torrent after it closes: enough to open it again without asking anybody
+/// for its metadata (up to [`METADATA_TIMEOUT`]). In memory only, like the peers' addresses.
+struct ClosedTorrent {
+    info_hash: String,
+    file: Bytes,
+    peers: Vec<SocketAddr>,
+}
+
+/// How many closed torrents are remembered, and the largest torrent file kept: 8 MB in all.
+const CLOSED_KEPT: usize = 8;
+const CLOSED_FILE_LIMIT: usize = 1 << 20;
 
 impl Drop for StreamEngine {
     fn drop(&mut self) {
@@ -363,6 +378,7 @@ impl StreamEngine {
             server,
             holders: Default::default(),
             next_folder: AtomicU64::new(0),
+            closed: Default::default(),
         })
     }
 
@@ -463,20 +479,59 @@ impl StreamEngine {
         }
     }
 
+    /// Keeps what it takes to open this torrent again soon.
+    fn remember(&self, info_hash: String) {
+        let Some(handle) = self.torrent(&info_hash) else {
+            return;
+        };
+        let Ok(file) = handle.with_metadata(|m| m.torrent_bytes.clone()) else {
+            return;
+        };
+        if file.is_empty() || file.len() > CLOSED_FILE_LIMIT {
+            return;
+        }
+        let mut closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
+        closed.push_front(ClosedTorrent {
+            info_hash,
+            file,
+            peers: live_peers(&handle),
+        });
+        closed.truncate(CLOSED_KEPT);
+    }
+
+    /// Takes what [`remember`](Self::remember) kept of this torrent. Taken and not read: when
+    /// it doesn't open from it, the next try asks for the metadata as if it were new.
+    fn recall(&self, info_hash: &str) -> Option<ClosedTorrent> {
+        let mut closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
+        let i = closed.iter().position(|t| t.info_hash == info_hash)?;
+        closed.remove(i)
+    }
+
     async fn add(&self, source: &TorrentSource) -> Result<(Arc<librqbit::ManagedTorrent>, bool)> {
         // Each torrent gets a folder named here, never after the torrent: its name comes from
         // whoever made it.
         let folder = source
             .info_hash()
             .unwrap_or_else(|| format!("t{}", self.next_folder.fetch_add(1, Ordering::Relaxed)));
+        let magnet = source.to_magnet();
+        let known = source.info_hash().and_then(|hash| self.recall(&hash));
+        let (torrent, options) = match known {
+            // This add-on may know other trackers than the one that opened it before.
+            Some(known) => (
+                AddTorrent::from_bytes(known.file),
+                AddTorrentOptions {
+                    initial_peers: Some(known.peers),
+                    trackers: librqbit::Magnet::parse(&magnet).ok().map(|m| m.trackers),
+                    ..add_options(folder)
+                },
+            ),
+            None => (AddTorrent::from_url(magnet), add_options(folder)),
+        };
         // Resolving a magnet's metadata waits for peers; without a bound a dead torrent would
         // leave the player spinning forever.
         let response = tokio::time::timeout(
             METADATA_TIMEOUT,
-            self.state.session.add_torrent(
-                AddTorrent::from_url(source.to_magnet()),
-                Some(add_options(folder)),
-            ),
+            self.state.session.add_torrent(torrent, Some(options)),
         )
         .await
         // Stable code the UI translates; the timeout is in the log line below.
@@ -520,16 +575,7 @@ impl StreamEngine {
             .closing
             .insert(key.clone());
         let _closing = Closing::new(&self.holders, &key);
-        let peers: Vec<SocketAddr> = handle
-            .live()
-            .map(|live| {
-                live.per_peer_stats_snapshot(Default::default())
-                    .peers
-                    .keys()
-                    .filter_map(|addr| addr.parse().ok())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let peers = live_peers(&handle);
         tracing::info!(
             stale = stale_bytes(&progress, file_idx),
             peers = peers.len(),
@@ -616,11 +662,14 @@ impl StreamEngine {
         Ok((file_idx, files.swap_remove(file_idx).0))
     }
 
+    fn torrent(&self, info_hash: &str) -> Option<Arc<librqbit::ManagedTorrent>> {
+        let id = Id20::from_str(info_hash).ok()?;
+        self.state.session.get(TorrentIdOrHash::Hash(id))
+    }
+
     /// How the torrent is doing; `None` while it isn't live (before its metadata arrives).
     pub fn stats(&self, info_hash: &str) -> Option<LiveStats> {
-        let id = Id20::from_str(info_hash).ok()?;
-        let handle = self.state.session.get(TorrentIdOrHash::Hash(id))?;
-        let live = handle.stats().live?;
+        let live = self.torrent(info_hash)?.stats().live?;
         Some(LiveStats {
             peers: live.snapshot.peer_stats.live,
             speed: live.download_speed.to_string(),
@@ -641,6 +690,7 @@ impl StreamEngine {
             return Ok(());
         }
         let _closing = Closing::new(&self.holders, &key);
+        self.remember(key.clone());
         self.state
             .session
             .delete(TorrentIdOrHash::Hash(id), true)
@@ -752,6 +802,18 @@ fn adding_failed(e: anyhow::Error) -> anyhow::Error {
     } else {
         e.context("adding torrent")
     }
+}
+
+/// The addresses of the peers connected now.
+fn live_peers(handle: &librqbit::ManagedTorrent) -> Vec<SocketAddr> {
+    let Some(live) = handle.live() else {
+        return Vec::new();
+    };
+    live.per_peer_stats_snapshot(Default::default())
+        .peers
+        .keys()
+        .filter_map(|addr| addr.parse().ok())
+        .collect()
 }
 
 /// Bytes downloaded for other files than `file_idx`.
