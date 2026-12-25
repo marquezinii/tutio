@@ -1,17 +1,19 @@
 <script lang="ts" module>
   import type { Answer } from "#lib/searchView.ts";
+  import type { MetaPreview } from "#lib/types.ts";
 
   // Kept at module level so coming back from a title finds the search as it was left: the words,
-  // the results, the kind picked, how far each row was scrolled and the card that was opened.
+  // the results, the kind picked, how far each row was scrolled and the card that was opened
+  // (one of the popular titles too, so they are there at once).
   // Per profile, so the next person doesn't find the last one's search.
-  const blank = { query: "", answer: null as Answer | null, kind: "", scrolls: [] as number[], opened: "" };
+  const blank = { query: "", answer: null as Answer | null, kind: "", scrolls: [] as number[], opened: "", trending: [] as MetaPreview[] };
   let previous = { who: "", revision: -1, ...blank };
   // A search still on its way when the page was left must not land on a newer one.
   let seq = 0;
 </script>
 
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { beforeNavigate } from "$app/navigation";
   import { navigating } from "$app/state";
   import { t, tn } from "#lib/i18n/index.svelte.ts";
@@ -21,13 +23,13 @@
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import TopResult from "#lib/components/TopResult.svelte";
+  import { layout } from "#lib/layout.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { texts } from "#lib/saved.ts";
   import { kindsOf, ofKind, toAnswer } from "#lib/searchView.ts";
   import { viewRevision } from "#lib/cache.ts";
   import { isKids, viewerStorageKey, viewer } from "#lib/session.svelte.ts";
-  import type { MetaPreview } from "#lib/types.ts";
 
   const who = viewer();
   const revision = viewRevision();
@@ -84,6 +86,11 @@
     run(true);
   }
 
+  /** Each row at its own place in `lefts`; the others at their start. */
+  function scrollRows(lefts: number[]) {
+    results.querySelectorAll(".scroll-x").forEach((el, i) => el.scrollTo({ left: lefts[i] ?? 0, behavior: "instant" }));
+  }
+
   $effect(() => {
     if (!returning) {
       input.focus();
@@ -91,8 +98,8 @@
       return;
     }
     // On a phone the keyboard stays down, and nobody has to find the card again.
-    results.querySelectorAll(".scroll-x").forEach((el, i) => el.scrollTo({ left: memo.scrolls[i] ?? 0, behavior: "instant" }));
-    results.querySelector<HTMLElement>(`a[href="${CSS.escape(memo.opened)}"]`)?.focus({ preventScroll: true });
+    scrollRows(memo.scrolls);
+    document.querySelector<HTMLElement>(`a[href="${CSS.escape(memo.opened)}"]`)?.focus({ preventScroll: true });
   });
   // Left before its answer came, or even before it was asked for: asked now.
   $effect(() => {
@@ -114,11 +121,11 @@
   }
 
   // What's popular, shown while the box is empty (cached: read again after add-on changes).
-  let trending = $state.raw<MetaPreview[]>([]);
+  let trending = $state.raw(memo.trending);
   $effect(() => {
     // Only a suggestion: if it can't be read the page simply goes without it.
     loadTrending()
-      .then((l) => (trending = l))
+      .then((l) => (trending = memo.trending = l))
       .catch(() => {});
   });
 
@@ -147,9 +154,29 @@
     busy = true;
     const got = toAnswer(q, await api.search(q).catch(() => null));
     if (mine !== seq || who !== viewer()) return;
+    const before = answer?.query;
     answer = memo.answer = got;
     busy = false;
     if (deliberate && got.state === "found") remember(q);
+    if (before === undefined || before === q) return;
+    // The rows on screen are the last search's, filled anew: the best titles are at their start.
+    await tick();
+    if (mine === seq) scrollRows([]);
+  }
+
+  function onKeydown(e: KeyboardEvent) {
+    // Still putting a word together (Japanese, Chinese…): the key is the keyboard's.
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      clearTimeout(timer);
+      // Typing already brought these results: nothing to ask again, or to lose offline.
+      if (!busy && answer?.state === "found" && answer.query === query.trim()) remember(query);
+      else run(true);
+      // A phone's keyboard would stay over them.
+      if (layout.mobile) input.blur();
+    } else if (e.key === "Escape" && query) {
+      clear();
+    }
   }
 
   function clear() {
@@ -181,16 +208,13 @@
       bind:this={input}
       placeholder={t("search.placeholder")}
       aria-label={t("nav.search")}
+      enterkeyhint="search"
+      autocapitalize="none"
+      autocorrect="off"
+      spellcheck="false"
       bind:value={query}
       oninput={onInput}
-      onkeydown={(e) => {
-        if (e.key === "Enter") {
-          clearTimeout(timer);
-          run(true);
-        } else if (e.key === "Escape" && query) {
-          clear();
-        }
-      }}
+      onkeydown={onKeydown}
     />
     {#if query}
       <button class="icon-btn" onclick={clear} aria-label={t("common.clear")}><Icon name="close" size={18} /></button>
@@ -217,7 +241,8 @@
       <p class="muted hint">{t("search.hint")}</p>
     {/if}
     {#if trending.length}
-      <section class="trending" aria-label={t("search.trending")}>
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+      <section class="trending" aria-label={t("search.trending")} onclick={open}>
         <h2>{t("search.trending")}</h2>
         <div class="poster-grid">
           {#each trending as meta, i (`${meta.id}:${i}`)}
