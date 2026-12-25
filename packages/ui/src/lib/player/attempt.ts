@@ -68,6 +68,24 @@ export function keepsSavedPlace(savedAt: number | undefined, from: number | null
   return savedAt - start > 60 && now - start < 120;
 }
 
+/** Where the film was at a save: `finished` (R-LIB-3), and the key of the source playing, if one was. */
+export interface SavedPlace {
+  time: number;
+  finished: boolean;
+  stream: string | null;
+}
+
+/**
+ * Whether the film is still where it was last `saved` from here (null: not saved yet). Saving it
+ * again would only date the old place as new, over a later one another device saved meanwhile: a
+ * film left paused here and watched further on the phone, then closed here.
+ */
+export function samePlace(saved: SavedPlace | null, now: SavedPlace): boolean {
+  if (!saved || saved.finished !== now.finished || Math.abs(now.time - saved.time) >= 1) return false;
+  // Another source is worth remembering for the next time; none has nothing to add.
+  return now.stream === null || now.stream === saved.stream;
+}
+
 /**
  * The progress row of one video of a title, as the page hands it to the backend (`updatedAt`
  * 0: the core dates it). `stream`: the source worth resuming with, when one played.

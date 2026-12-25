@@ -625,15 +625,42 @@ test("settings connect Trakt with a code, show who is connected, and disconnect"
   // The first question fails (on a phone, the network can go while the browser is in front):
   // it says so and asks again.
   await expect(trakt.getByText("Trying again")).toBeVisible();
-  // The mock approves on its second poll.
-  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
+  // The mock approves on its second poll. The history there comes in by itself, and says when it
+  // is in.
+  await expect(trakt.getByText("Your history there is coming in.")).toBeVisible({ timeout: 10_000 });
+  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible();
   await expect(trakt.getByText("5055CC52")).toHaveCount(0);
+  await expect(trakt.getByText("Brought in: 12 watched, 2 in progress.")).toBeVisible();
+  await expect(trakt.getByText(/History brought in/)).toBeVisible();
   await trakt.getByRole("button", { name: "Import now" }).click();
+  await expect(trakt.getByRole("button", { name: "Importing…" })).toBeDisabled();
   await expect(trakt.getByText("Brought in: 12 watched, 2 in progress.")).toBeVisible();
   await expect(trakt.getByText(/older items stayed on Trakt/)).toHaveCount(0);
   await trakt.getByRole("button", { name: "Disconnect" }).click();
   await expect(trakt.getByRole("button", { name: "Connect" })).toBeVisible();
   await expect(trakt.getByText("Not connected")).toBeVisible();
+});
+
+// Its yes can come as the person leaves: nothing else would ask for the history for hours.
+test("a service that confirms as Settings is left brings its history in all the same", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const trakt = page.locator("section#servicos li", { hasText: "Trakt" });
+  await expect(trakt.getByRole("button", { name: "Connect" })).toBeVisible();
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await trakt.getByRole("button", { name: "Connect" }).click();
+  await expect(trakt.getByText("5055CC52")).toBeVisible();
+  // Three questions, a second apart: no answer, not yet, and the yes, still on its way.
+  for (let i = 0; i < 3; i++) await page.clock.runFor(1000);
+  await expect(trakt.getByText("5055CC52")).toBeVisible();
+  await page.getByRole("link", { name: "Home" }).first().click();
+  await page.clock.runFor(300);
+  await expect(trakt).toHaveCount(0);
+  await page.clock.runFor(5000);
+  await page.clock.resume();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(trakt.getByText(/History brought in/)).toBeVisible();
 });
 
 // A build that can't reach Trakt says nothing about it.
@@ -652,9 +679,7 @@ test("an import too long for the account's sync room says how much stayed on the
   await page.getByRole("link", { name: "Settings" }).first().click();
   const trakt = page.locator("section#servicos li", { hasText: "Trakt" });
   await trakt.getByRole("button", { name: "Connect" }).click();
-  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
-  await trakt.getByRole("button", { name: "Import now" }).click();
-  await expect(trakt.getByText(/4,?210 older items stayed on Trakt/)).toBeVisible();
+  await expect(trakt.getByText(/4,?210 older items stayed on Trakt/)).toBeVisible({ timeout: 10_000 });
 });
 
 /** Errors the page didn't handle (an unhandled rejection included) while `run` ran. */

@@ -5,6 +5,14 @@ import { EPISODES, FILMS, MOVIE, pause, playSeries, position, saved, series, sou
 
 const nextButton = (page: Page) => page.getByRole("button", { name: "Next episode", exact: true });
 const places = (core: Core) => saved(core).map((p) => [p.videoId, Math.round(p.positionSecs)]);
+/** What was saved since the next episode was last queued, if it is not still the one that waits: this
+ * episode saved again, still finished, is fine (the core keeps the date such a row already has, so
+ * the next one stays the title's latest). */
+const overTheNext = (core: Core, finished: number) => {
+  const rows = places(core);
+  const queued = rows.findLastIndex(([id, secs]) => id === "tt5000:1:2" && secs === 0);
+  return queued < 0 ? "never queued" : rows.slice(queued + 1).filter(([id, secs]) => id !== "tt5000:1:1" || Number(secs) < finished);
+};
 
 test.describe("the next episode", () => {
   test("one that isn't out yet is not offered, looked for or started", async ({ page, context }) => {
@@ -48,12 +56,22 @@ test.describe("the next episode", () => {
     await expect.poll(() => places(core).some(([id]) => id === "tt5000:1:2")).toBe(true);
     await page.close({ runBeforeUnload: true });
     await expect.poll(() => core.asked.some((a) => a.cmd === "sync_now")).toBe(true);
-    // Anything saved after it is this episode, still finished: the core keeps the date such a
-    // row already has, so the next one stays the title's latest.
-    const rows = places(core);
-    const queued = rows.findLastIndex(([id]) => id === "tt5000:1:2");
-    expect(rows[queued]).toEqual(["tt5000:1:2", 0]);
-    expect(rows.slice(queued + 1).filter(([id, secs]) => id !== "tt5000:1:1" || Number(secs) < 0.92 * 600)).toEqual([]);
+    expect(overTheNext(core, 0.92 * 600)).toEqual([]);
+  });
+
+  test("left paused in the credits, it isn't queued again over what another device watched since", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    await playSeries(page, core);
+    await seekTo(page, 560);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
+    await page.keyboard.press("k");
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+    await page.waitForTimeout(300);
+    const from = core.asked.length;
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect.poll(() => core.asked.slice(from).some((a) => a.cmd === "sync_background")).toBe(true);
+    await page.waitForTimeout(500);
+    expect(core.asked.slice(from).filter((a) => a.cmd === "progress_save")).toEqual([]);
   });
 
   test("gone back from the credits and into them again, it is queued again", async ({ page, context }) => {
@@ -85,7 +103,7 @@ test.describe("the next episode", () => {
     await expect(upNext(page)).toBeVisible();
     await upNext(page).getByRole("button", { name: "Cancel" }).click();
     await expect(page).toHaveURL(/\/detail\//);
-    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
+    await expect.poll(() => overTheNext(core, 0.92 * 80)).toEqual([]);
   });
 
   test("so does one picked from the episodes, at the place it was left", async ({ page, context }) => {
@@ -229,6 +247,25 @@ test.describe("where the film was left", () => {
     await expect.poll(() => core.asked.slice(from).map((a) => a.cmd).filter((c) => /^(progress_save|sync)/.test(c))).toEqual(["progress_save", "sync_background"]);
     // For whoever was watching, even if somebody else is by the time it gets there.
     expect(core.asked.findLast((a) => a.cmd === "progress_save")!.args.profile).toBe("a");
+  });
+
+  // Another device may have gone on from there meanwhile: the old place saved again, with a new
+  // date, would win over the later one on every device.
+  test("left where it was paused, the film's place isn't saved again", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(() => position(page)).toBeGreaterThan(2);
+    await page.keyboard.press("k");
+    await expect.poll(async () => Math.abs((await position(page)) - (saved(core).at(-1)?.positionSecs ?? 0))).toBeLessThan(0.5);
+    const from = core.asked.length;
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect.poll(() => core.asked.slice(from).some((a) => a.cmd === "sync_background")).toBe(true);
+    expect(core.asked.slice(from).filter((a) => a.cmd === "progress_save")).toEqual([]);
   });
 
   // The browser ends the worker with the tab, whatever it was still asked.

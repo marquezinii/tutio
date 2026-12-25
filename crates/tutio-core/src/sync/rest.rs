@@ -1,6 +1,7 @@
 //! The synced tables over PostgREST: keyset-paged pulls since a cursor and batched upserts.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -22,6 +23,10 @@ const MAX_SYNC_BODY: usize = 16 * 1024 * 1024;
 
 /// Rows sent in each upsert of a push.
 const PUSH_BATCH: usize = 500;
+
+/// How long one of those may take: hundreds of KB on a slow uplink. Cut off at the other
+/// requests' limit, the same batch would be tried again on every sync and never arrive.
+const PUSH_LIMIT: Duration = Duration::from_secs(30);
 
 /// Pulls re-read this many seconds before the saved cursor: a server transaction that began
 /// earlier can commit after a later one was already pulled. Re-reads are recognised as repeats.
@@ -174,7 +179,7 @@ impl Cloud {
             .header("Prefer", "resolution=merge-duplicates,return=minimal")
             .bearer_auth(&s.access_token)
             .json(rows)
-            .limited()
+            .timeout(PUSH_LIMIT)
             .send()
             .await
             .map_err(|e| Refusal::Push(Error::http(url.clone(), e)))?;

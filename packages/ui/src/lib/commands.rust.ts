@@ -145,7 +145,7 @@ export type RustCommands = {
   profiles_list: { args: void; ret: ProfilesStateOut };
   progress_get: { args: { videoId: string }; ret: ProgressOut | null };
   progress_remove: { args: { metaId: string }; ret: void };
-  progress_save: { args: { progress: ProgressIn; playback?: string | null; profile?: string | null }; ret: void };
+  progress_save: { args: { progress: ProgressIn; playback?: string | null; profile?: string | null; unmoved?: boolean | null }; ret: void };
   search: { args: { query: string }; ret: SearchResultsOut };
   setting_get: { args: { key: string }; ret: string | null };
   setting_set: { args: { key: string; value: string }; ret: void };

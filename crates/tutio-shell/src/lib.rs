@@ -470,12 +470,15 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
                 if !import {
                     continue;
                 }
-                if let Err(e) = state
+                match state
                     .trackers
                     .import(&state.store, profile, service, false)
                     .await
                 {
-                    tracing::debug!(service = service.as_str(), error = %e, "import failed");
+                    Ok(brought) => commands::trackers::imported(&app, profile, &brought),
+                    Err(e) => {
+                        tracing::debug!(service = service.as_str(), error = %e, "import failed")
+                    }
                 }
             }
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
