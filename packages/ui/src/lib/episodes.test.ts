@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FINISHED,
   LONG_SEASON,
@@ -46,7 +46,7 @@ describe("episodes", () => {
     const soon = { ...ep(1, 2), released: "2026-12-27T00:00:00.000Z" };
     expect(nextEpisode([ep(1, 1), soon], "tt1:1:1")).toBe(soon);
     expect(nextToPlay(soon, now)).toBeNull();
-    expect(nextToPlay(soon, Date.parse("2026-12-27T00:00:01Z"))).toBe(soon);
+    expect(nextToPlay(soon, new Date(2026, 11, 27, 15).getTime())).toBe(soon);
     // No date given: it plays.
     expect(nextToPlay(ep(1, 2), now)).toEqual(ep(1, 2));
     expect(nextToPlay(null, now)).toBeNull();
@@ -151,6 +151,39 @@ describe("episodes", () => {
     expect(upcoming({ ...ep(1, 1), released: "2026-12-01T00:00:00.000Z" }, now)).toBe(false);
     expect(upcoming({ ...ep(1, 1), released: "not a date" }, now)).toBe(false);
     expect(upcoming(ep(1, 1), now)).toBe(false);
+  });
+});
+
+// Add-ons write a day without an hour as midnight UTC, which in the Americas is still the evening
+// before: the episode comes out with the day it names, as its date is shown.
+describe("an episode dated with only a day", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each(["2027-01-15", "2027-01-15T00:00:00.000Z"])("%s_is_out_from_that_day_on_here", (released) => {
+    const v = { ...ep(1, 6), released };
+    const soon = (now: string) => seasonSummaries([v], new Set(), Date.parse(now))[0].soon;
+    vi.stubEnv("TZ", "America/Sao_Paulo");
+    expect(new Date("2027-01-15T00:30:00Z").getDate()).toBe(14);
+    // 21:30 on the 14th there.
+    expect(upcoming(v, Date.parse("2027-01-15T00:30:00Z"))).toBe(true);
+    expect(nextToPlay(v, Date.parse("2027-01-15T00:30:00Z"))).toBeNull();
+    expect(soon("2027-01-15T00:30:00Z")).toBe(true);
+    // Past midnight.
+    expect(upcoming(v, Date.parse("2027-01-15T03:01:00Z"))).toBe(false);
+    expect(soon("2027-01-15T03:01:00Z")).toBe(false);
+    // East of Greenwich the add-on's own instant stays: nobody has it before.
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    expect(upcoming(v, Date.parse("2027-01-14T23:59:00Z"))).toBe(true);
+    expect(upcoming(v, Date.parse("2027-01-15T00:01:00Z"))).toBe(false);
+  });
+
+  it("with_an_hour_the_hour_decides", () => {
+    vi.stubEnv("TZ", "America/Sao_Paulo");
+    const v = { ...ep(1, 6), released: "2027-01-15T02:00:00Z" };
+    expect(upcoming(v, Date.parse("2027-01-15T01:59:00Z"))).toBe(true);
+    expect(upcoming(v, Date.parse("2027-01-15T02:01:00Z"))).toBe(false);
   });
 });
 
