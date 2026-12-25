@@ -350,12 +350,11 @@ export const en = {
   "sync.now": "Sync now",
   "sync.syncing": "Syncing…",
   "sync.signOut": "Sign out",
-  "sync.signOutHint": "Signing out removes this account's profiles, library, progress and seen marks from this device. They stay in your account.",
+  "sync.signOutHint":
+    "Signing out removes this account's profiles, library, lists, add-ons, progress and seen marks from this device. They stay in your account. What the profiles have only on this device, such as their choices in Discover or a connected service, is erased.",
   "sync.confirmSignOut": "Sign out of this device",
-  "sync.signOutUnsentWeb":
-    "Some changes haven't reached your account yet (no connection?). If you sign out now, they are lost. To keep them, choose “Export backup” in Settings first.",
   "sync.signOutUnsent":
-    "Some changes haven't reached your account yet (no connection?). If you sign out now, they stay only in a backup on this device, which “Restore backup” in Settings brings back.",
+    "Some changes haven't reached your account yet (no connection?). If you sign out now, they are lost. To keep them, choose “Export backup” first.",
   "sync.signOutAnyway": "Sign out anyway",
   "sync.signOutRefused":
     "Your account no longer accepts this device. If you deleted the account, keep what is here: it may be the last copy. If you only changed the password, sign in again above and nothing is lost.",

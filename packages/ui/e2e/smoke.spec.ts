@@ -1296,6 +1296,23 @@ test("deleting the profile in use asks who is watching", async ({ page }) => {
   await expect(gate).toBeVisible();
 });
 
+// The copy Tutio keeps by itself is where nobody can pick it (Android) or finds it (Windows): the
+// warning doesn't promise it, and a backup the person can restore is one press away (R-SYNC-5).
+test("signing out with changes that weren't sent offers a backup right there", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed&refused");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const account = page.locator("#sync");
+  await account.getByRole("button", { name: "Sign out", exact: true }).click();
+  await account.getByRole("button", { name: "Sign out of this device" }).click();
+  await expect(account.getByRole("alert")).toContainText("If you sign out now, they are lost");
+  await expect(account.getByRole("alert")).not.toContainText("Restore backup");
+  await account.getByRole("button", { name: "Export backup" }).click();
+  await expect(account.getByRole("status")).toHaveText("Backup saved to Documents/tutio-backup.json");
+  await expect(account.getByRole("button", { name: "Sign out anyway" })).toBeEnabled();
+});
+
 // A kids profile (marked on the account's page) keeps to watching: no add-ons in the menu,
 // nothing to add or change in Settings, and it is said why.
 test("a kids profile has nothing to manage", async ({ page }) => {

@@ -342,12 +342,11 @@ export default {
   "sync.now": "Sincronizar ahora",
   "sync.syncing": "Sincronizando…",
   "sync.signOut": "Cerrar sesión",
-  "sync.signOutHint": "Al cerrar sesión, los perfiles, la biblioteca, el progreso y las marcas de visto de esta cuenta se quitan de este dispositivo. Siguen en tu cuenta.",
+  "sync.signOutHint":
+    "Al cerrar sesión, los perfiles, la biblioteca, las listas, los complementos, el progreso y las marcas de visto de esta cuenta se quitan de este dispositivo. Siguen en tu cuenta. Lo que los perfiles tienen solo en este dispositivo, como sus elecciones en Descubrir o un servicio conectado, se borra.",
   "sync.confirmSignOut": "Cerrar sesión en este dispositivo",
-  "sync.signOutUnsentWeb":
-    "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, se pierden. Para conservarlos, elige antes “Exportar copia de seguridad” en Ajustes.",
   "sync.signOutUnsent":
-    "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, quedan solo en una copia de seguridad en este dispositivo, que “Restaurar copia de seguridad” en Ajustes recupera.",
+    "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, se pierden. Para conservarlos, elige antes “Exportar copia de seguridad”.",
   "sync.signOutAnyway": "Cerrar sesión igualmente",
   "sync.signOutRefused":
     "Tu cuenta ya no acepta este dispositivo. Si eliminaste la cuenta, conserva lo que hay aquí: puede ser la última copia. Si solo cambiaste la contraseña, vuelve a iniciar sesión arriba y no se pierde nada.",

@@ -342,12 +342,11 @@ export default {
   "sync.now": "Jetzt synchronisieren",
   "sync.syncing": "Wird synchronisiert…",
   "sync.signOut": "Abmelden",
-  "sync.signOutHint": "Beim Abmelden werden die Profile, die Mediathek, der Fortschritt und die Gesehen-Markierungen dieses Kontos von diesem Gerät entfernt. In deinem Konto bleiben sie erhalten.",
+  "sync.signOutHint":
+    "Beim Abmelden werden die Profile, die Mediathek, die Listen, die Add-ons, der Fortschritt und die Gesehen-Markierungen dieses Kontos von diesem Gerät entfernt. In deinem Konto bleiben sie erhalten. Was die Profile nur auf diesem Gerät haben, etwa ihre Angaben in Entdecken oder einen verbundenen Dienst, wird gelöscht.",
   "sync.confirmSignOut": "Auf diesem Gerät abmelden",
-  "sync.signOutUnsentWeb":
-    "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, gehen sie verloren. Um sie zu behalten, wähle vorher „Backup exportieren“ in den Einstellungen.",
   "sync.signOutUnsent":
-    "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, bleiben sie nur in einem Backup auf diesem Gerät, das „Backup wiederherstellen“ in den Einstellungen zurückholt.",
+    "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, gehen sie verloren. Um sie zu behalten, wähle vorher „Backup exportieren“.",
   "sync.signOutAnyway": "Trotzdem abmelden",
   "sync.signOutRefused":
     "Dein Konto akzeptiert dieses Gerät nicht mehr. Wenn du das Konto gelöscht hast, behalte, was hier ist: Es könnte die letzte Kopie sein. Wenn du nur das Passwort geändert hast, melde dich oben erneut an, dann geht nichts verloren.",

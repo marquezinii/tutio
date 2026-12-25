@@ -25,6 +25,8 @@
   let error = $state<string | null>(null);
   // Sign out: first click explains what leaves the device; "unsent" when changes didn't upload.
   let leaving = $state<"ask" | "unsent" | null>(null);
+  // Where the backup made before leaving went (or why it didn't).
+  let exported = $state<string | null>(null);
   // Signed out of a deleted account: what was here stayed.
   let kept = $state(false);
   let showServer = $state(false);
@@ -122,9 +124,21 @@
     }
   }
 
+  async function exportBackup() {
+    busy = true;
+    try {
+      exported = t("settings.backupSaved", { path: await api.exportBackup() });
+    } catch (e) {
+      exported = t("settings.backupFailed", { error: errorTextOr(e, "err.unexpected") });
+    } finally {
+      busy = false;
+    }
+  }
+
   async function signOut(keep = false) {
     if (!leaving) {
       leaving = "ask";
+      exported = null;
       return;
     }
     busy = true;
@@ -220,12 +234,16 @@
     {#if leaving}
       <p class="muted small" role="alert">
         {#if leaving === "unsent" && info.needsSignIn}{t("sync.signOutRefused")}{/if}
-        {leaving === "unsent" ? t(inWeb ? "sync.signOutUnsentWeb" : "sync.signOutUnsent") : t("sync.signOutHint")}
+        {leaving === "unsent" ? t("sync.signOutUnsent") : t("sync.signOutHint")}
       </p>
+      <div role="status">{#if exported}<p class="small exported">{exported}</p>{/if}</div>
     {/if}
     <div class="row">
       {#if leaving === "unsent" && info.needsSignIn}
         <button class="btn small" onclick={() => signOut(true)} disabled={busy}>{t("sync.keepHere")}</button>
+      {/if}
+      {#if leaving === "unsent"}
+        <button class="btn small" onclick={exportBackup} disabled={busy}>{t("settings.exportBackup")}</button>
       {/if}
       <button class="btn small danger" class:armed={!!leaving} onclick={() => signOut()} disabled={busy}>
         {leaving === "unsent" ? t("sync.signOutAnyway") : leaving ? t("sync.confirmSignOut") : t("sync.signOut")}
@@ -332,6 +350,10 @@
   }
   .again {
     margin-top: 12px;
+  }
+  /* A file's whole path, on a narrow phone too. */
+  .exported {
+    overflow-wrap: anywhere;
   }
   .account {
     display: flex;

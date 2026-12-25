@@ -342,12 +342,11 @@ export default {
   "sync.now": "Sincronizar agora",
   "sync.syncing": "Sincronizando…",
   "sync.signOut": "Sair",
-  "sync.signOutHint": "Ao sair, os perfis, a biblioteca, o progresso e as marcas de visto desta conta saem deste aparelho. Eles continuam na sua conta.",
+  "sync.signOutHint":
+    "Ao sair, os perfis, a biblioteca, as listas, os addons, o progresso e as marcas de visto desta conta saem deste aparelho. Eles continuam na sua conta. O que os perfis têm só neste aparelho, como as escolhas em Descobrir ou um serviço conectado, é apagado.",
   "sync.confirmSignOut": "Sair deste aparelho",
-  "sync.signOutUnsentWeb":
-    "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas se perdem. Para guardá-las, escolha antes “Exportar backup” em Ajustes.",
   "sync.signOutUnsent":
-    "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas ficam só numa cópia de segurança neste aparelho, que “Restaurar backup” em Ajustes traz de volta.",
+    "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas se perdem. Para guardá-las, escolha antes “Exportar backup”.",
   "sync.signOutAnyway": "Sair mesmo assim",
   "sync.signOutRefused":
     "Sua conta não aceita mais este aparelho. Se você excluiu a conta, mantenha o que está aqui: pode ser a última cópia. Se só trocou a senha, entre de novo acima e nada se perde.",

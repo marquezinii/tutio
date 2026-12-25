@@ -342,12 +342,11 @@ export default {
   "sync.now": "Synchroniser",
   "sync.syncing": "Synchronisation…",
   "sync.signOut": "Se déconnecter",
-  "sync.signOutHint": "En vous déconnectant, les profils, la bibliothèque, la progression et les titres vus de ce compte quittent cet appareil. Ils restent dans votre compte.",
+  "sync.signOutHint":
+    "En vous déconnectant, les profils, la bibliothèque, les listes, les extensions, la progression et les titres vus de ce compte quittent cet appareil. Ils restent dans votre compte. Ce que les profils n'ont que sur cet appareil, comme leurs choix dans Découvrir ou un service connecté, est effacé.",
   "sync.confirmSignOut": "Se déconnecter de cet appareil",
-  "sync.signOutUnsentWeb":
-    "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles sont perdues. Pour les garder, choisissez d'abord « Exporter une sauvegarde » dans les Réglages.",
   "sync.signOutUnsent":
-    "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles ne resteront que dans une sauvegarde sur cet appareil, que « Restaurer une sauvegarde » dans les Réglages récupère.",
+    "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles sont perdues. Pour les garder, choisissez d'abord « Exporter une sauvegarde ».",
   "sync.signOutAnyway": "Se déconnecter quand même",
   "sync.signOutRefused":
     "Votre compte n'accepte plus cet appareil. Si vous avez supprimé le compte, gardez ce qui est ici : c'est peut-être la dernière copie. Si vous avez seulement changé le mot de passe, reconnectez-vous ci-dessus et rien n'est perdu.",
