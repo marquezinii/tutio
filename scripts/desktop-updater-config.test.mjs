@@ -63,8 +63,9 @@ test("the_installer_hooks_stay_silent", () => {
     .filter(Boolean)
     .join("\n");
   // Instructions, at the start of a line (NSIS is one per line); strings may say anything.
-  // The registry changes in one place, the uninstall (the next test).
-  const quiet = code.replace(/^(WriteRegExpandStr|DeleteRegValue|DeleteRegKey) .*$/gm, "");
+  // The registry changes, and folders go, in one place: the uninstall (the next test).
+  const [, uninstall] = code.split("!macro NSIS_HOOK_POSTUNINSTALL");
+  const quiet = code.replace(uninstall, uninstall.replace(/^(WriteRegExpandStr|DeleteRegValue|DeleteRegKey|RMDir) .*$/gm, ""));
   for (const loud of [/MessageBox/i, /^\s*(nsExec::|Exec)/im, /ShellExecute/i, /^\s*(Delete\w*|RMDir|File|Rename|CopyFiles|Write\w+)\s/im]) {
     assert.doesNotMatch(quiet, loud, `hooks.nsh uses ${loud}`);
   }
@@ -86,8 +87,8 @@ test("the_installer_hooks_stay_silent", () => {
   const closes = code.indexOf("!insertmacro CheckIfAppIsRunning");
   assert.ok(closes >= 0 && closes < code.indexOf("FindFirst"));
   // Only the hooks reviewed so far: the wait for locked files before an update copies anything,
-  // opening Tutio at the end for somebody who tried to meanwhile, and giving the install links
-  // back as Tutio is uninstalled.
+  // opening Tutio at the end for somebody who tried to meanwhile, and what Tutio leaves behind
+  // as it is uninstalled.
   const macros = [...code.matchAll(/^!macro\s+(\w+)/gm)].map((m) => m[1]);
   assert.deepEqual(macros, ["NSIS_HOOK_PREINSTALL", "NSIS_HOOK_POSTINSTALL", "NSIS_HOOK_POSTUNINSTALL"]);
   assert.match(code, /\$\{If\} \$UpdateMode = 1/);
@@ -95,7 +96,9 @@ test("the_installer_hooks_stay_silent", () => {
 
 // Uninstalled, Tutio stops opening stremio:// links, as its switch in Settings does (links.rs):
 // only when they are its own, never in an update, and the program that had them gets them back.
-test("the_uninstaller_gives_the_install_links_back", () => {
+// The films, subtitles and updates it kept for itself go too, each by its name: the folder around
+// them has more in it.
+test("the_uninstaller_gives_the_install_links_back_and_empties_the_caches", () => {
   const hooks = readFileSync(new URL("../apps/desktop/src-tauri/installer/hooks.nsh", import.meta.url), "utf8");
   const app = readFileSync(new URL("../apps/desktop/src-tauri/src/links.rs", import.meta.url), "utf8");
   const constant = (name) => app.match(new RegExp(`const ${name}: &str = r?"([^"]+)";`))?.[1];
@@ -122,9 +125,20 @@ test("the_uninstaller_gives_the_install_links_back", () => {
     "${EndIf}",
     "${EndIf}",
     "Pop $R0",
+    "SetShellVarContext current",
+    ...["torrents", "subtitles", "updates"].map((kept) => `RMDir /r "$LOCALAPPDATA\\\${BUNDLEID}\\${kept}"`),
     "${EndIf}",
     "!macroend",
   ]);
+  // Those are the folders the app makes in `app_cache_dir`.
+  for (const [file, folder] of [
+    ["../crates/tutio-shell/src/state.rs", "torrents"],
+    ["../crates/tutio-shell/src/commands/playback/subfiles.rs", "subtitles"],
+    ["../apps/desktop/src-tauri/src/updater.rs", "updates"],
+  ]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(source, new RegExp(`app_cache_dir\\(\\)(\\.ok\\(\\))?\\?\\.join\\("${folder}"\\)`), file);
+  }
   assert.match(app, /format!\("\\"\{\}\\" \\"%1\\"", exe\.display\(\)\)/);
   assert.doesNotMatch(others, /^\s*\w*Reg(Key|Value|\w*Str)\b/m);
 });

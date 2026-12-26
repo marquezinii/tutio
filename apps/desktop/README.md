@@ -26,7 +26,8 @@ What lives here, and only here:
   silent update copies anything, it waits for files in `lib\` that another program holds open,
   and stops the update unchanged if they stay locked (NSIS would skip them and report success).
   When somebody opened Tutio during the install, it opens Tutio at the end. Uninstalled, it
-  gives `stremio://` links back to the program that had them (`src/links.rs`).
+  gives `stremio://` links back to the program that had them (`src/links.rs`) and deletes the
+  torrent, subtitle and update caches, whatever the "delete app data" box says.
 - `src-tauri/lib/`: libmpv-2.dll, downloaded by `scripts/fetch-libmpv.ps1`, not committed.
 
 Everything else (commands, state, sync) is in `crates/tutio-shell`.
