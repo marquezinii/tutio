@@ -1031,7 +1031,9 @@
 
   async function putInQueue(picked?: Video) {
     if (!request) return;
-    const to = await episodeToQueue(await listed(), request.videoId, await before, api.progress, picked);
+    // One picked needs no list to go there.
+    const videos = await (picked ? listed().catch(() => []) : listed());
+    const to = await episodeToQueue(videos, request.videoId, await before, api.progress, picked);
     if (!to || owner !== viewer()) return;
     // A place it had is saved again as the title's latest, or the one that just finished would drop
     // the series.
