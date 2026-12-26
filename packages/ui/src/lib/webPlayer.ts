@@ -70,6 +70,12 @@ let shownPicture = false;
 /** Where this title was asked to start (0: its beginning). Null: wherever the browser would, which
  * for a live stream is what is on now. */
 let startAt: number | null = null;
+/** A film or an episode: sound alone is a picture this browser can't decode, not what plays. */
+let needsPicture = false;
+/** It plays with no picture so far: until one comes, or `BLIND_MS` is over, the page isn't told. */
+let blind: ReturnType<typeof setTimeout> | undefined;
+/** Safari may know the picture's size only a moment after its own HLS plays. */
+const BLIND_MS = 1500;
 
 // ---- sound modes ------------------------------------------------------------------------
 let mode: SoundMode = "original";
@@ -153,6 +159,7 @@ async function setMode(to: SoundMode) {
 /** Loads the film by `how`, from `at` seconds (null: see `startAt`). */
 async function load(v: HTMLVideoElement, how: Way, at: number | null, mine: number) {
   way = how;
+  stopLooking();
   hls?.destroy();
   hls = null;
   // The playlist's own subtitles went with it.
@@ -343,7 +350,7 @@ function element(): HTMLVideoElement {
   });
   v.addEventListener("durationchange", () => mine() && Number.isFinite(v.duration) && prop("duration", v.duration));
   v.addEventListener("timeupdate", () => {
-    if (!mine()) return;
+    if (!mine() || blind) return;
     prop("time-pos", v.currentTime);
     prop("demuxer-cache-time", bufferedEnd(v));
   });
@@ -351,11 +358,10 @@ function element(): HTMLVideoElement {
   v.addEventListener("playing", () => {
     if (!mine()) return;
     prop("paused-for-cache", false);
-    if (!shownPicture) probeSound(v);
-    // The first picture, and every restart after a seek (mpv's playback-restart).
-    shownPicture = true;
-    emit({ type: "playbackRestart" });
+    if (shownPicture || !needsPicture || v.videoWidth) playing(v);
+    else blind ??= setTimeout(() => (v.videoWidth ? playing(v) : noPicture(v)), BLIND_MS);
   });
+  v.addEventListener("resize", () => mine() && blind && v.videoWidth && playing(v));
   v.addEventListener("seeked", () => mine() && shownPicture && emit({ type: "playbackRestart" }));
   v.addEventListener("waiting", () => mine() && prop("paused-for-cache", true));
   v.addEventListener("pause", () => mine() && !v.ended && prop("pause", true));
@@ -407,6 +413,31 @@ function element(): HTMLVideoElement {
   document.body.prepend(v);
   video = v;
   return v;
+}
+
+/** The first picture, and every restart after a seek (mpv's playback-restart). */
+function playing(v: HTMLVideoElement) {
+  stopLooking();
+  if (!shownPicture) probeSound(v);
+  shownPicture = true;
+  emit({ type: "playbackRestart" });
+}
+
+/** A `<video>` plays the sound of a film whose picture it can't decode and says nothing of it. No
+ * other way to load the same file would show it: the page goes to the next source (R-PLAY-12). */
+function noPicture(v: HTMLVideoElement) {
+  unload(v);
+  emit({ type: "endFile", reason: "error", error: "this browser can't decode the picture" });
+}
+
+function stopLooking() {
+  clearTimeout(blind);
+  blind = undefined;
+}
+
+/** Whether `stream` is sound and nothing else (some podcast add-ons call their shows series). */
+function soundOnly(stream: Stream): boolean {
+  return [stream.url, stream.behaviorHints.filename].some((name) => /\.(mp3|m4a|m4b|aac|ogg|oga|opus|flac|wav|weba)(\?|#|$)/i.test(name ?? ""));
 }
 
 /** Once a film plays in the original mode: whether the modes could be offered for it. Asked only
@@ -509,6 +540,7 @@ function unload(v: HTMLVideoElement) {
   subDelay = 0;
   atEnd = false;
   shownPicture = false;
+  stopLooking();
   swapping = false;
   v.removeAttribute("src");
   v.load();
@@ -550,6 +582,7 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
   v.dataset.generation = String(mine);
   offerSound(null);
   startAt = resumeAt;
+  needsPicture = ["movie", "series", "anime"].includes(kind ?? "") && !soundOnly(stream);
   const p = await prefs();
   if (mine !== generation) throw "cancelled";
   styleCues(p);

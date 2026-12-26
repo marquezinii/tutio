@@ -430,6 +430,17 @@ test.describe("when a source fails", () => {
     await expect.poll(() => position(page)).toBeGreaterThan(at + 0.5);
   });
 
+  // A browser that can't decode the picture plays the sound and calls that playing.
+  test("a film with sound and no picture gives way to the next source", async ({ page, context }) => {
+    const core = await webVersion(context, { black: {}, "b.wav": {} });
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [source("b.wav")] : [source("black", "Long.Film.2160p.mp4")]);
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
+    expect(blamed(core).map((a) => a.args.sourceKey)).toEqual([`${FILMS}/black`]);
+    expect(core.asked.filter((a) => a.cmd === "source_report" && a.args.ok).map((a) => a.args.sourceKey)).not.toContain(`${FILMS}/black`);
+  });
+
   // "No add-on has a source" would send the person to change add-ons that are only asleep.
   test("add-ons that didn't answer are asked again, not replaced", async ({ page, context }) => {
     const core = await webVersion(context, { "a.wav": {} });
