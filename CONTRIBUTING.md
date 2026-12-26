@@ -9,7 +9,7 @@ changes touch a single folder. This page tells you which one.
 
 | You want to change… | Look in | Check it with |
 |---|---|---|
-| Screens, layout, texts, translations | `packages/ui` | `pnpm check`, `pnpm test:ui`, `pnpm ui:dev` |
+| Screens, layout, texts, translations | `packages/ui` | `pnpm check`, `pnpm test:ui`, `pnpm --filter @tutio/ui e2e`, `pnpm ui:dev` |
 | How add-ons, catalogs, sources, the library or sync work | `crates/tutio-core` | `cargo test -p tutio-core` |
 | Which source automatic mode plays first | `crates/tutio-core/src/autopick` ([docs/autopick.md](docs/autopick.md)) | `cargo test -p tutio-core --test autopick_eval -- --nocapture` |
 | How films sound (sound modes, volume above 100 %) | `crates/tutio-core/src/sound.json`, `crates/tutio-player/src/sound.rs`, Android `SoundDsp.kt`, `packages/ui/src/lib/player/soundDsp.ts` ([docs/som.md](docs/som.md), in Portuguese) | `cargo test --release -p tutio-player --test sound -- --nocapture --test-threads 1` (Windows) |
@@ -33,8 +33,9 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
               apps/android ─────────────┘  its own commands and plugins
 ```
 
-- The UI is the same on every app. Phone-only styles hang off `html.mobile`, and
-  `#lib/platform.ts` tells you where the page runs (`isAndroid`, `isMobile`).
+- The UI is the same on every app. Phone-only styles hang off `html.mobile`;
+  `layout.mobile` (`#lib/layout.svelte.ts`) says the same to the code, and `#lib/platform.ts`
+  tells you where the page runs (`isAndroid`).
 - The player page speaks mpv's vocabulary (`set_property`, `command`). Each app translates it to
   its engine through the `Player` trait in `crates/tutio-shell/src/player.rs`, so source fallback,
   subtitles, next episode and progress work everywhere without changes.
@@ -58,7 +59,7 @@ glossary ([ADR 0005](docs/adr/0005-stored-names-stay-the-code-speaks-the-glossar
 Rust, Node and pnpm, at the versions the repository pins so your build matches CI's:
 `rust-toolchain.toml` (rustup installs it by itself on the first `cargo` command),
 `.node-version` (read by fnm, nvm-windows, Volta and others) and `packageManager` in
-`package.json` (Corepack, or `npm i -g pnpm@<that version>`). On Windows, also 7-Zip for
+`package.json` (`npm i -g pnpm@<that version>`). On Windows, also 7-Zip for
 `scripts/fetch-libmpv.ps1`. Then, from the repository root:
 
 ```bash
@@ -68,8 +69,9 @@ pnpm dev           # the Windows app (run scripts/fetch-libmpv.ps1 once first)
 pnpm android:dev   # Android: see apps/android/README.md for the SDK, NDK and JDK 21
 ```
 
-Most UI work can be done with `pnpm ui:dev` alone. Calls to the Rust side fail there, which
-is fine for layout work.
+Most UI work can be done with `pnpm ui:dev` alone: it runs over a stand-in for the Rust side
+(`packages/ui/src/lib/mock.ts`), and `?seed` in the URL opens it as a returning user with sources
+to play.
 
 The core also builds for browsers (the web version). CI checks it; to do it yourself, add the
 target once (`rustup target add wasm32-unknown-unknown`) and point the C compiler at a clang
@@ -95,7 +97,13 @@ end-to-end sync tests run against it; see the top of `crates/tutio-core/tests/li
 - One topic per pull request. A bug on Android and a new setting are two pull requests.
 - Run the checks for the folders you touched (table above). CI runs only the jobs for what
   changed, so an Android fix doesn't wait for the Windows build.
-- Rust: `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`.
+- Interface: CI also opens it in a real browser, over the same stand-in (`packages/ui/e2e`).
+  To run those flows, `pnpm --filter @tutio/ui exec playwright install --only-shell chromium` once,
+  then `pnpm --filter @tutio/ui e2e` (add a file's name to run only that one).
+- Rust: `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`. On a fresh
+  checkout `--workspace` first needs `pwsh scripts/fetch-libmpv.ps1` and
+  `pnpm --filter @tutio/ui build`, because it includes the Windows app; or name only the crates
+  you touched (`-p tutio-core`).
 - Texts the person sees go through `t("...")` in all five languages
   (`packages/ui/src/lib/i18n`). English is enough to start; say so in the pull request.
   `node --test scripts/i18n.test.mjs` lists missing texts and `{placeholders}` that differ.
