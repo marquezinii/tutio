@@ -22,6 +22,7 @@
 
 pub mod genres;
 pub mod suggest;
+pub mod tonight;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -70,6 +71,8 @@ pub struct Facts {
     pub origin: Option<String>,
     /// Episodes a series has (specials apart); 0 for a film or when not known.
     pub episodes: u32,
+    /// How long it runs, as its page says: a film, or each episode of a series.
+    pub minutes: Option<u32>,
 }
 
 impl Facts {
@@ -94,6 +97,7 @@ impl Facts {
                 .iter()
                 .filter(|v| v.season.unwrap_or(1) > 0)
                 .count() as u32,
+            minutes: meta.runtime.as_deref().and_then(minutes_of),
         }
     }
 
@@ -118,6 +122,7 @@ impl Facts {
             self.origin.clone_from(&other.origin);
         }
         self.episodes = self.episodes.max(other.episodes);
+        self.minutes = self.minutes.or(other.minutes);
     }
 
     pub fn decade(&self) -> Option<u16> {
@@ -146,6 +151,28 @@ fn plain(name: &str) -> String {
 pub fn year_of(release_info: Option<&str>) -> Option<u16> {
     let year: u16 = release_info?.trim().get(..4)?.parse().ok()?;
     (1880..=2200).contains(&year).then_some(year)
+}
+
+/// Minutes from an add-on's `runtime`: "45 min", "1h 30min", "2h", "90". The same cases as the
+/// interface's `runtimeMinutes` (`playback.svelte.ts`).
+pub fn minutes_of(runtime: &str) -> Option<u32> {
+    let text = runtime.trim().to_ascii_lowercase();
+    // The number right before a letter, spaces or not between them.
+    let before = |unit: char| -> Option<u32> {
+        text.match_indices(unit).find_map(|(at, _)| {
+            let head = text[..at].trim_end();
+            let digits = head.bytes().rev().take_while(u8::is_ascii_digit).count();
+            head[head.len() - digits..].parse().ok()
+        })
+    };
+    let minutes = match (before('h'), before('m')) {
+        (None, None) => text.parse().ok()?,
+        (hours, minutes) => hours
+            .unwrap_or(0)
+            .checked_mul(60)?
+            .checked_add(minutes.unwrap_or(0))?,
+    };
+    (minutes > 0).then_some(minutes)
 }
 
 /// Where a title comes from, as a language, from an add-on's list of countries (the first one

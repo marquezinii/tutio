@@ -340,6 +340,8 @@ const taste = mockForYou({
   isKids,
   blocked: blockedNow,
   forKids,
+  library: () => [...library.values()],
+  progress: () => [...progress.values()],
   known: () => new Set([...library.keys(), ...watched, ...[...progress.values()].map((p) => p.metaId)]),
   list: async (type, genre) => {
     const extra = genre ? `/genre=${encodeURIComponent(genre)}` : "";

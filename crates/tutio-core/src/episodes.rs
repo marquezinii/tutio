@@ -183,7 +183,7 @@ fn out_since(at: i64, since: i64) -> bool {
 /// midnight is still the evening before in the Americas, where the title page says "Coming"
 /// until the day begins (`upcoming` in `packages/ui/src/lib/episodes.ts`). The core doesn't know
 /// the device's time zone; by noon the day has begun in all of them.
-fn is_out(at: i64, now: i64) -> bool {
+pub(crate) fn is_out(at: i64, now: i64) -> bool {
     if at % DAY == 0 {
         at + DAY / 2 <= now
     } else {

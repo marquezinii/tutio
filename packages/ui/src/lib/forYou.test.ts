@@ -364,6 +364,34 @@ describe("the words of a reason", () => {
     );
   });
 
+  it("says_what_makes_an_answer_for_tonight", async () => {
+    vi.setSystemTime(new Date("2026-12-20T20:00:00Z"));
+    const saved = (days: number) =>
+      reasonText({ why: "saved", at: Date.now() / 1000 - days * 86_400 - 60 }, [], name).text;
+    expect(reasonText({ why: "unfinished", minutes: 38 }, [], name).text).toBe("You stopped with 38 min to go");
+    expect(reasonText({ why: "unfinished", minutes: 95 }, [], name).text).toBe("You stopped with 1h 35m to go");
+    expect(reasonText({ why: "next" }, [], name).text).toBe("Next episode");
+    expect([0, 1, 13, 21, 70, 800].map(saved)).toEqual([
+      "Saved today",
+      "Saved yesterday",
+      "Saved 13 days ago",
+      "Saved 3 weeks ago",
+      "Saved 2 months ago",
+      "Saved 2 years ago",
+    ]);
+    // Older libraries don't say when.
+    expect(reasonText({ why: "saved", at: null }, [], name).text).toBe("Saved for later");
+    const titles = ["Dark", "Narcos"].map((n) => ({ id: n, type: "series", name: n }));
+    expect(reasonText({ why: "unlike", titles }, [], name)).toEqual({
+      text: "Nothing like Dark or Narcos",
+      note: "the last ones you watched",
+    });
+    await setLocale("de");
+    expect(saved(21), "the sentence starts with a capital").toBe("Vor 3 Wochen gespeichert");
+    await setLocale("pt-BR");
+    expect(saved(40)).toBe("Salvo há 5 semanas");
+  });
+
   it("reads_well_in_portuguese_and_spanish", async () => {
     const genre: Reason = { why: "genre", genre: "Horror", type: "movie", decade: null, finished: false, count: 5 };
     await setLocale("pt-BR");

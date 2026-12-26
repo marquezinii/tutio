@@ -158,9 +158,13 @@
   </div>
 {/snippet}
 
+{#snippet tonight()}
+  <a class="btn glass tonight" href="/tonight"><Icon name="moon" size={18} />{t("tonight.title")}</a>
+{/snippet}
+
 {#if view === "pick" || view === "adjust"}
   <div class="page">
-    <DiscoverHead current="/for-you" />
+    <DiscoverHead current="/for-you" children={view === "pick" ? tonight : undefined} />
     {#if nothingToPick}
       {@render empty(t("forYou.failedTitle"), t("forYou.failedText"), "retry")}
     {:else}
@@ -183,7 +187,10 @@
   <!-- The page's title floats over the artwork of its first title. -->
   <div class="over">
     <DiscoverHead current="/for-you">
-      <a class="btn glass adjust" href="/for-you?taste"><Icon name="tune" size={18} /><span>{t("forYou.adjust")}</span></a>
+      <div class="ways">
+        {@render tonight()}
+        <a class="btn glass adjust" href="/for-you?taste"><Icon name="tune" size={18} /><span>{t("forYou.adjust")}</span></a>
+      </div>
     </DiscoverHead>
   </div>
   {#if visit.highlight}
@@ -215,7 +222,7 @@
   </div>
 {:else}
   <div class="page">
-    <DiscoverHead current="/for-you" />
+    <DiscoverHead current="/for-you" children={view === "nothing" ? tonight : undefined} />
     {#if view === "looking"}
       <p class="muted looking" role="status">{visit.searching ? t("forYou.looking") : ""}</p>
       <div aria-hidden="true">
@@ -271,6 +278,14 @@
   .over :global(.halves a:hover) {
     color: var(--snow);
   }
+  .ways {
+    display: flex;
+    gap: 10px;
+  }
+  .page .tonight {
+    margin-left: auto;
+  }
+  .tonight,
   .adjust {
     height: 40px;
     padding: 0 18px;
@@ -382,6 +397,14 @@
   .toast button:focus-visible {
     outline-color: var(--ink);
     outline-offset: -4px;
+  }
+  /* "Adjust" stays beside the title, and "Tonight" goes under it. */
+  :global(html.mobile) .ways {
+    display: contents;
+  }
+  :global(html.mobile) .tonight {
+    order: 1;
+    height: 44px;
   }
   :global(html.mobile) .adjust {
     width: 44px;
