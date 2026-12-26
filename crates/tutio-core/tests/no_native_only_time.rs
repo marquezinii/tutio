@@ -52,6 +52,15 @@ fn std_time_names(code: &str) -> Vec<String> {
     names
 }
 
+/// A module's unit tests kept in files of their own (`trackers/tests.rs`, `for_you/tests/…`) run
+/// on native only, like the inline ones `code` leaves out.
+fn is_tests(file: &Path, src: &Path) -> bool {
+    file.strip_prefix(src)
+        .unwrap()
+        .iter()
+        .any(|part| part == "tests" || part == "tests.rs")
+}
+
 #[test]
 fn clocks_and_timers_come_from_rt() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -60,9 +69,7 @@ fn clocks_and_timers_come_from_rt() {
     assert!(files.len() > 20, "found the core's sources");
     let mut wrong = Vec::new();
     for file in files {
-        // A module's unit tests kept in their own file (`trackers/tests.rs`) run on native
-        // only, like the inline ones `code` leaves out.
-        if file.file_name().is_some_and(|n| n == "tests.rs") {
+        if is_tests(&file, &src) {
             continue;
         }
         let code = code(&file);
@@ -112,7 +119,7 @@ fn every_request_has_a_time_limit() {
     rust_files(&src, &mut files);
     let mut wrong = Vec::new();
     for file in files {
-        if file.file_name().is_some_and(|n| n == "tests.rs") {
+        if is_tests(&file, &src) {
             continue;
         }
         let name = file.strip_prefix(&src).unwrap().display().to_string();

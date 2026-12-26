@@ -61,6 +61,11 @@ async function openTitle(page: Page, title: { id: string; type: string; name: st
   const profile = page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: who });
   await (touch ? profile.tap() : profile.click());
   const card = page.locator(`a.card[href="/detail/${title.type}/${title.id}"]`).first();
+  // A row further down is drawn only as it comes near the screen.
+  await expect(async () => {
+    if (!(await card.count())) await page.evaluate(() => scrollBy(0, innerHeight / 2));
+    await expect(card).toBeVisible({ timeout: 500 });
+  }).toPass();
   await (touch ? card.tap() : card.click());
   await expect(page.getByRole("heading", { name: title.name, level: 1 })).toBeVisible();
 }
