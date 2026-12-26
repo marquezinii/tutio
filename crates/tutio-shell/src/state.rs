@@ -353,21 +353,10 @@ impl AppState {
         Ok(())
     }
 
-    pub async fn install_addon(&self, url: &str) -> anyhow::Result<Addon> {
+    /// The add-on installed, and whether its address is new here (`Store::install_addon`).
+    pub async fn install_addon(&self, url: &str) -> anyhow::Result<(Addon, bool)> {
         let addon = self.client.install_typed(url).await?;
-        {
-            let st = self.store.lock().unwrap();
-            st.upsert_addon(&addon)?;
-            // Adding an add-on that is here but switched off switches it back on: the list
-            // shows it on, so the store (and the account) must say so too.
-            if st
-                .addons()?
-                .iter()
-                .any(|a| a.transport_url == addon.transport_url && !a.enabled)
-            {
-                st.set_addon_enabled(&addon.transport_url, true)?;
-            }
-        }
+        let new = self.store.lock().unwrap().install_addon(&addon)?;
         let mut addons = self.addons.write().await;
         match addons
             .iter_mut()
@@ -376,7 +365,7 @@ impl AppState {
             Some(existing) => *existing = addon.clone(),
             None => addons.push(addon.clone()),
         }
-        Ok(addon)
+        Ok((addon, new))
     }
 
     /// The torrent engine, started if none is running.
