@@ -52,6 +52,8 @@ pub struct AppState {
     pub tmdb: tutio_core::tmdb_service::TmdbService,
     /// A player build holds `player` (see [`AppState::player_now`]).
     player_building: AtomicBool,
+    /// The default add-ons are being installed ([`Self::offer_default_addons`]).
+    offering_defaults: AtomicBool,
     /// The player that got the starting volume (see [`AppState::first_title_on`]).
     started_at_volume: Mutex<Option<std::sync::Weak<dyn crate::player::Player>>>,
     cache_dir: PathBuf,
@@ -196,6 +198,7 @@ impl AppState {
             play_lock: Mutex::new(()),
             tmdb,
             player_building: Default::default(),
+            offering_defaults: Default::default(),
             started_at_volume: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             sources: Default::default(),
@@ -227,11 +230,12 @@ impl AppState {
             .pending_default_addons(&installed)
     }
 
-    /// Installs the default add-ons still pending, in the background. Called by `init`, and
-    /// after signing out.
+    /// Installs the default add-ons still pending (R-ADD-1), in the background and one try at a
+    /// time. Called by `init`, after signing out, and every minute on screen until they are in:
+    /// a first opening without internet has them once it is back.
     pub(crate) fn offer_default_addons(&self, app: &AppHandle) {
         let defaults = self.pending_default_addons();
-        if defaults.is_empty() {
+        if defaults.is_empty() || self.offering_defaults.swap(true, Ordering::SeqCst) {
             return;
         }
         let handle = app.clone();
@@ -240,7 +244,7 @@ impl AppState {
             for url in defaults {
                 match state.install_addon(url).await {
                     Ok(_) => {
-                        // Settled only once it worked, so an offline first launch tries again.
+                        // Settled only once it worked: until then it is tried again.
                         let _ = state.store.lock().unwrap().settle_default_addon(url);
                         let _ = handle.emit("addons-changed", ());
                     }
@@ -249,6 +253,7 @@ impl AppState {
                     }
                 }
             }
+            state.offering_defaults.store(false, Ordering::SeqCst);
         });
     }
 
@@ -531,6 +536,7 @@ impl AppState {
             play_lock: Mutex::new(()),
             tmdb: tutio_core::tmdb_service::TmdbService::new(None),
             player_building: Default::default(),
+            offering_defaults: Default::default(),
             started_at_volume: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
