@@ -90,6 +90,23 @@ test.describe("the next episode", () => {
     await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
   });
 
+  test("the card at the end is announced, and Esc calls it off without leaving the film", async ({ page, context }) => {
+    const core = await webVersion(context, EPISODES);
+    await playSeries(page, core);
+    await toCredits(page);
+    const told = page.getByRole("status").filter({ hasText: "Next episode: S1 E2 Part 2." });
+    await expect(told).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await expect(upNext(page)).toBeVisible();
+    await expect(told).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(upNext(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/player/);
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/detail\//);
+    await expect.poll(() => overTheNext(core, 0.92 * 80)).toEqual([]);
+  });
+
   test("rewound from the Up next card, finished again and cancelled, it still waits", async ({ page, context }) => {
     const core = await webVersion(context, EPISODES);
     await playSeries(page, core);
@@ -117,6 +134,31 @@ test.describe("the next episode", () => {
     await page.getByRole("dialog", { name: "Episodes" }).getByRole("button", { name: /Part 3/ }).click();
     await expect(page.getByRole("alert")).toBeVisible();
     expect(places(core).at(-1)).toEqual(["tt5000:1:3", 30]);
+  });
+
+  test("the end waits for the open list of episodes: closed, the card comes; one picked there plays", async ({ page, context }) => {
+    const core = await webVersion(context, EPISODES);
+    const list = page.getByRole("dialog", { name: "Episodes" });
+    const endBehindTheList = async () => {
+      await toCredits(page);
+      await page.getByRole("button", { name: "Episodes", exact: true }).click();
+      await seekTo(page, 79.9);
+      await expect.poll(() => page.evaluate(() => document.querySelector("video")!.ended)).toBe(true);
+      await page.waitForTimeout(500);
+      await expect(list).toBeVisible();
+      await expect(upNext(page)).toHaveCount(0);
+    };
+    await playSeries(page, core);
+    await endBehindTheList();
+    await list.getByRole("button", { name: "Close" }).click();
+    await expect(upNext(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect(upNext(page)).toHaveCount(0);
+    await endBehindTheList();
+    await list.getByRole("button", { name: /Part 3/ }).click();
+    await expect(page).toHaveURL(/v=tt5000%3A1%3A3/);
+    await expect(pause(page)).toBeVisible();
+    expect(places(core).at(-1)).toEqual(["tt5000:1:3", 0]);
   });
 
   test("one already finished doesn't come back to Continue watching: the one after it goes there", async ({ page, context }) => {
@@ -194,6 +236,60 @@ test("an episode of a series without seasons is called by its number alone", asy
   await page.keyboard.press("ArrowRight");
   await expect(upNext(page)).toContainText("Episode 2");
   await expect(page.getByText(/S0/)).toHaveCount(0);
+});
+
+test.describe("an episode resumed from Home", () => {
+  const goOn = async (page: Page, core: Core, show: ReturnType<typeof series>, videoId: string) => {
+    core.answers.meta = show;
+    core.answers.auto_sources = [source("episode.wav")];
+    core.answers.continue_watching = [
+      { videoId, metaId: show.id, metaType: "series", name: show.name, positionSecs: 200, durationSecs: 600, updatedAt: 5, stream: null },
+    ];
+    await page.goto("/");
+    const card = page.getByRole("link", { name: new RegExp(show.name) }).first();
+    const said = await card.innerText();
+    await card.click();
+    await expect(pause(page)).toBeVisible();
+    return said;
+  };
+  const heading = (page: Page) => page.getByRole("heading", { name: "Long Show" }).locator("..");
+
+  // Only its id is known there; the name comes with the series' own page.
+  test("has its name in the player, as when it is started from the title's page", async ({ page, context }) => {
+    const core = await webVersion(context, { "episode.wav": {} });
+    expect(await goOn(page, core, series(), "tt5000:1:2")).toContain("S1 E2");
+    await expect(heading(page)).toContainText("S1 E2");
+    await expect(heading(page)).toContainText("Part 2");
+  });
+
+  test("of an anime without seasons has its number, on the card and in the player", async ({ page, context }) => {
+    const core = await webVersion(context, { "episode.wav": {} });
+    const anime = series();
+    const videos = [40, 41, 42].map((n) => ({ id: `kitsu:1376:${n}`, title: `Part ${n}`, season: null, episode: n, released: "2020-01-01T00:00:00.000Z" }));
+    expect(await goOn(page, core, { ...anime, id: "kitsu:1376", videos }, "kitsu:1376:41")).toContain("Episode 41");
+    await expect(heading(page)).toContainText("Episode 41");
+    await expect(heading(page)).toContainText("Part 41");
+  });
+});
+
+test("a film is called in the player as on its page, and saved under the add-on's name", async ({ page, context }) => {
+  const core = await webVersion(context, { "a.wav": {} });
+  core.answers.setting_get = ({ key }: { key: string }) => ({ language: "pt-BR", welcome_done: "1" })[key] ?? null;
+  core.answers.language_get = "pt-BR";
+  core.answers.localize_available = true;
+  core.answers.localize = ({ items }: { items: object[] }) => items.map(() => ({ name: "Filme Longo" }));
+  await page.goto(`/detail/movie/${MOVIE.id}`);
+  const name = page.getByRole("heading", { name: "Filme Longo", level: 1 });
+  await expect(name).toBeVisible();
+  await page.getByRole("button", { name: "Assistir", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pausar", exact: true })).toBeVisible();
+  await expect(name).toBeVisible();
+  await expect(page).toHaveTitle("Filme Longo | Tutio");
+  expect(await page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe("Filme Longo");
+  await expect.poll(() => position(page)).toBeGreaterThan(1);
+  await page.keyboard.press("k");
+  await expect.poll(() => saved(core).length).toBeGreaterThan(0);
+  expect(saved(core).at(-1)).toMatchObject({ name: MOVIE.name });
 });
 
 test.describe("before the first picture", () => {
@@ -578,6 +674,18 @@ test("a source that breaks while a sound mode is being put on gives way at once"
   await watch(page);
   await expect(pause(page)).toBeVisible({ timeout: 10_000 });
   expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
+});
+
+test("the wheel brings back the sound of a muted film, and the film goes on", async ({ page, context }) => {
+  await webVersion(context, { "a.wav": {} });
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  const film = () => page.evaluate(() => (({ muted, paused }) => ({ muted, paused }))(document.querySelector("video")!));
+  await page.keyboard.press("m");
+  await expect.poll(film).toEqual({ muted: true, paused: false });
+  await page.mouse.move(600, 300);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(film).toEqual({ muted: false, paused: false });
 });
 
 test("in picture-in-picture the tab keeps its controls", async ({ page, context }) => {

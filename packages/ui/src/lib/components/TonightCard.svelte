@@ -3,7 +3,7 @@
   import { lengthText, reasonText, type NameOf } from "#lib/forYou.svelte.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
-  import { episodeOf, playAuto, resume } from "#lib/playback.svelte.ts";
+  import { episodeLabel, playAuto, resume } from "#lib/playback.svelte.ts";
   import type { TonightPick } from "#lib/types.ts";
   import { artCandidates } from "#lib/ui.svelte.ts";
   import Icon from "./Icon.svelte";
@@ -62,8 +62,8 @@
   const why = $derived.by(() => {
     if (pick.reason.why === "popular") return { text: t("tonight.popular"), note: "" };
     const said = reasonText(pick.reason, pick.shares, nameOf);
-    const v = pick.reason.why === "next" && pick.resume ? episodeOf(pick.resume.videoId) : undefined;
-    return v ? { ...said, note: t("episode.short", { s: v.season ?? 0, e: v.episode ?? 0 }) } : said;
+    const note = pick.reason.why === "next" && pick.resume ? episodeLabel(pick.resume.videoId) : null;
+    return note ? { ...said, note } : said;
   });
 
   const begun = $derived((pick.resume?.positionSecs ?? 0) > 0);

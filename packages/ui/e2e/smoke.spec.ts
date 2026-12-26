@@ -338,6 +338,27 @@ test("the player plays, and its audio and subtitles menu works without pausing",
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
 });
 
+test("a choice made from the keyboard gives the focus back to the button of its menu", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  const speed = page.getByRole("button", { name: "Speed", exact: true });
+  await speed.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "Normal" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu", { name: "Speed" })).toBeHidden();
+  await expect(speed).toHaveText("1.25×");
+  await expect(speed).toBeFocused();
+  // The keys that need no menu leave the focus alone.
+  await page.getByRole("button", { name: "Audio & subtitles" }).focus();
+  await page.keyboard.press(">");
+  await expect(speed).toHaveText("1.5×");
+  await expect(page.getByRole("button", { name: "Audio & subtitles" })).toBeFocused();
+});
+
 test("subtitles shift earlier or later from the menu and with Z / X, and the menu stays open", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();
@@ -419,6 +440,42 @@ type Mock = { tutioMock: MockControls };
 const film = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.now());
 const filmWaits = (page: Page, on = true) => page.evaluate((on) => (window as unknown as Mock).tutioMock.wait(on), on);
 const tracksAgain = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.tracks());
+
+test("the timeline under the focus tells a screen reader of the jumps, not of every second", async ({ page }) => {
+  await playMock(page);
+  const bar = page.getByRole("slider", { name: "Position" });
+  const told = async () => Number(await bar.getAttribute("aria-valuenow"));
+  await bar.focus();
+  const before = await told();
+  await page.clock.runFor(5000);
+  expect((await film(page)).time).toBeGreaterThanOrEqual(before + 5);
+  expect(await told()).toBe(before);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(told).toBeGreaterThanOrEqual(before + 15);
+  const after = await told();
+  await page.clock.runFor(3000);
+  expect(await told()).toBe(after);
+  // Paused, or left, it says where the film is.
+  await page.keyboard.press("k");
+  await expect.poll(told).toBe((await film(page)).time);
+});
+
+test("with less motion, a film that waits shows a ring that fades instead of one that stands still", async ({ page }) => {
+  await playMock(page);
+  await filmWaits(page);
+  const ring = page.locator(".center .spinner");
+  await expect(ring).toBeVisible();
+  const moves = () => ring.evaluate((el) => (({ animationName, animationDuration, animationIterationCount }) => [animationName, animationDuration, animationIterationCount])(getComputedStyle(el)));
+  expect((await moves())[0]).toContain("spin");
+  const fades = ["breathe", "1.6s", "infinite"];
+  // Asked for in the app's Settings, in the system's, and in both.
+  await page.evaluate(() => document.documentElement.classList.add("reduce-motion"));
+  expect(await moves()).toEqual(fades);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await moves()).toEqual(fades);
+  await page.evaluate(() => document.documentElement.classList.remove("reduce-motion"));
+  expect(await moves()).toEqual(fades);
+});
 
 /** Just into the credits of the mock's film (from 40:00; its scene is at 41:10), the controls gone again. */
 async function filmsCredits(page: Page) {

@@ -124,16 +124,25 @@ export function placeholderLimit(type: string, runtimeMins?: number): number {
 }
 
 /**
- * Season and episode from an id like "tt0944947:2:5". Other add-ons use ids such as
- * "kitsu:12345:5" (show, then episode), which are not seasons.
+ * Season and episode from an id like "tt0944947:2:5". A Kitsu id ("kitsu:12345:5") is the show,
+ * then the episode, with no season.
  */
 export function episodeOf(videoId: string): Video | undefined {
   const parts = videoId.split(":");
-  if (parts.length < 3 || parts[0] === "kitsu") return undefined;
+  if (parts.length < 3) return undefined;
   const season = Number(parts[parts.length - 2]);
   const episode = Number(parts[parts.length - 1]);
-  const plausible = Number.isInteger(season) && Number.isInteger(episode) && season >= 0 && season <= 100;
+  if (!Number.isInteger(episode)) return undefined;
+  if (parts[0] === "kitsu") return { id: videoId, episode };
+  const plausible = Number.isInteger(season) && season >= 0 && season <= 100;
   return plausible ? { id: videoId, season, episode } : undefined;
+}
+
+/** The episode an id names, as the cards say it: "S1 E2", or "Episode 41" without seasons. */
+export function episodeLabel(videoId: string): string | null {
+  const v = episodeOf(videoId);
+  if (!v) return null;
+  return v.season == null ? t("detail.episode", { n: v.episode ?? "" }) : t("episode.short", { s: v.season, e: v.episode ?? 0 });
 }
 
 /** Start playing right away; the player finds the best source itself. */
@@ -161,8 +170,7 @@ export function resume(p: Progress): boolean {
   queuePlayback({
     stream,
     meta: { id: p.metaId, type: p.metaType, name: p.name, poster: p.poster, background: p.background, genres: [] },
-    // An episode id without seasons (kitsu:12:5) is still an episode: the player needs it to
-    // find the next one.
+    // An id that doesn't say which episode is still one: the player needs it to find the next.
     video: episodeOf(p.videoId) ?? (p.videoId !== p.metaId ? { id: p.videoId } : undefined),
     videoId: p.videoId,
   });

@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from "@playwright/test";
-import { inApp, askedOf, setTo, tell } from "./app";
+import { androidBack, inApp, askedOf, setTo, tell } from "./app";
 
 // What the installed apps' player does that a browser's doesn't: the phone's screen (brightness,
 // staying lit), its gestures and small window, and the system's own controls over the film.
@@ -106,6 +106,41 @@ test.describe("in the Android app", () => {
     await expect.poll(async () => (await setTo(page, "keep-awake")).at(-1)).toBe("no");
   });
 
+  test("the audio and subtitles are a sheet of the screen's height, and everything in it is in reach", async ({ page }) => {
+    await playSeries(page);
+    await page.getByRole("button", { name: "Audio & subtitles" }).tap();
+    const sheet = page.getByRole("dialog", { name: "Audio & subtitles" });
+    const menu = sheet.getByRole("menu", { name: "Audio & subtitles" });
+    const last = menu.getByRole("menuitemradio", { name: "Night" });
+    for (const size of [page.viewportSize()!, { width: 360, height: 740 }]) {
+      await page.setViewportSize(size);
+      const box = (await sheet.boundingBox())!;
+      expect([box.y, box.height, box.x + box.width]).toEqual([0, size.height, size.width]);
+      // Each column goes down by itself: the other one, and the page, stay.
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport({ ratio: 1 });
+      await expect(menu.getByRole("menuitemradio", { name: "Off" })).toBeInViewport({ ratio: 1 });
+      const later = menu.getByRole("menuitem", { name: "Show subtitles later" });
+      await later.tap();
+      await expect(menu.getByText("+0.1 s")).toBeVisible();
+      const reset = menu.getByRole("menuitem", { name: "Reset" });
+      // The four on one line, all inside the screen.
+      expect((await reset.boundingBox())!.y).toBe((await later.boundingBox())!.y);
+      await expect(reset).toBeInViewport({ ratio: 1 });
+      await reset.tap();
+      await expect(menu.getByText("0.0 s")).toBeVisible();
+    }
+    // A keyboard, or a remote: the arrows go from one column to the other, not through the film.
+    await menu.getByRole("menuitemradio", { name: "Original" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(menu.getByRole("menuitemradio", { name: "Portuguese" }).last()).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(menu.getByRole("menuitemradio", { name: /^English/ }).first()).toBeFocused();
+    await androidBack(page);
+    await expect(sheet).toHaveCount(0);
+    await expect(pause(page)).toBeVisible();
+  });
+
   test("the small window's buttons and the system get their names", async ({ page }) => {
     await playSeries(page);
     expect(await setTo(page, "pip-labels")).toEqual([JSON.stringify({ play: "Play", pause: "Pause", back: "Back 10 seconds", forward: "Forward 10 seconds", step: 10 })]);
@@ -137,6 +172,39 @@ test.describe("in the Windows app", () => {
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/detail\//);
     await expect.poll(() => panel(page)).toBeNull();
+  });
+
+  test("turning the volume up brings back the sound of a muted film, turning it down doesn't", async ({ page }) => {
+    await playSeries(page);
+    const speaker = page.locator(".vol button");
+    const mutes = async () => (await askedOf(page, "player_command")).filter((a) => (a.args as string[]).join(" ") === "cycle mute").length;
+    await page.keyboard.press("m");
+    await expect(speaker).toHaveAccessibleName("Unmute");
+    await page.keyboard.press("ArrowDown");
+    await expect(speaker).toHaveAccessibleName("Unmute");
+    await expect(page.locator(".hint")).toHaveText("95%");
+    expect(await mutes()).toBe(1);
+    // Notches that come faster than the player answers don't mute it again.
+    await page.mouse.move(600, 300);
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
+    await expect(speaker).toHaveAccessibleName("Mute");
+    await expect(page.locator(".hint")).toHaveText("110%");
+    expect(await mutes()).toBe(2);
+  });
+
+  test("in full screen too, Esc calls off the next episode", async ({ page }) => {
+    await page.clock.install();
+    await playSeries(page);
+    await page.keyboard.press("f");
+    await expect(page.getByRole("button", { name: "Exit full screen" })).toBeVisible();
+    await page.keyboard.press("9");
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+    const card = page.getByRole("dialog", { name: "Next episode" });
+    await expect(card).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await page.clock.runFor(10_000);
+    await expect(page).toHaveURL(/\/player$/);
   });
 
   test("with no source that works, the media keys are another app's again", async ({ page }) => {

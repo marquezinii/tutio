@@ -377,6 +377,21 @@ html.reduce-motion *::after {
   scroll-behavior: auto !important;
 }
 
+/* A ring that stands still looks like a film that froze: it fades in and out instead of turning. */
+html.reduce-motion .spinner {
+  animation: breathe 1.6s ease-in-out infinite !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: breathe 1.6s ease-in-out infinite !important;
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .btn.glass {
     background: var(--ink-3);

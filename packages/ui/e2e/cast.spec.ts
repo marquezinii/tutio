@@ -154,8 +154,12 @@ test("the player's cast opens a card and comes back with the mouse, and the film
 
   await panel(page).getByRole("button", { name: "Close" }).click();
   await expect(panel(page)).toHaveCount(0);
-  await expect(castButton(page)).toBeFocused();
   await expect(page).toHaveURL(/\/player/);
+  // Space is the film's, not the button's that opened it.
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await expect(panel(page)).toHaveCount(0);
+  await page.keyboard.press("Space");
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   // A click on the picture only closes it.
   await castButton(page).click();
@@ -189,6 +193,21 @@ test("the player's cast works from the keyboard, and Esc goes back one step at a
   await expect(page).toHaveURL(/\/player/);
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/detail\/series\/tt4001$/);
+});
+
+// The credits are when people look up who that was.
+test("a film that ends while its cast is being read waits for the panel to close", async ({ page }) => {
+  await page.clock.install();
+  await openTitle(page, MOVIE);
+  await play(page);
+  await page.keyboard.press("9");
+  await castButton(page).click();
+  await page.clock.runFor(270_000);
+  await expect(page.getByRole("slider", { name: "Position" })).toHaveAttribute("aria-valuenow", "2520");
+  await expect(panel(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/player/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/detail\/movie\/tt4000$/);
 });
 
 test("a movie's cast has no headings of its own", async ({ page }) => {

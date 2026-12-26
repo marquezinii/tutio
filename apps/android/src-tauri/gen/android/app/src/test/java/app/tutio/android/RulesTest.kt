@@ -1,8 +1,17 @@
 package app.tutio.android
 
 import android.content.pm.PackageInstaller
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.text.style.UnderlineSpan
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.text.RubySpan
+import androidx.media3.common.text.TextEmphasisSpan
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -27,6 +36,14 @@ class RulesTest {
     assertEquals("eng", base("ENG"))
     assertNull(base(null))
     assertNull(base("  "))
+  }
+
+  @Test
+  fun a_subtitle_keeps_its_italics_and_leaves_the_rest_to_the_person() {
+    for (span in listOf(StyleSpan::class.java, UnderlineSpan::class.java, RubySpan::class.java, TextEmphasisSpan::class.java))
+      assertTrue(span.simpleName, LineRules.keeps(span))
+    for (span in listOf(ForegroundColorSpan::class.java, BackgroundColorSpan::class.java, TypefaceSpan::class.java, RelativeSizeSpan::class.java, AbsoluteSizeSpan::class.java))
+      assertFalse(span.simpleName, LineRules.keeps(span))
   }
 
   @Test

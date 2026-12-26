@@ -4,15 +4,17 @@
   // spot and seeks once on release (the knob no longer jumps back while the player catches up).
   // The parts Tutio knows (intro, credits, a scene after them) are drawn lighter, the bar is cut
   // where they and the chapters begin, and the time under the pointer comes with the place's name.
+  import { untrack } from "svelte";
   import { formatTime } from "#lib/playback.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
-  import { cutMask, cuts, placeAt } from "#lib/player/timeline.ts";
+  import { cutMask, cuts, placeAt, tellPlace } from "#lib/player/timeline.ts";
   import type { Chapter, SkipSegment } from "#lib/types.ts";
 
   let {
     time,
     duration,
+    paused = false,
     buffered = 0,
     parts = [],
     chapters = [],
@@ -20,6 +22,7 @@
   }: {
     time: number;
     duration: number;
+    paused?: boolean;
     buffered?: number;
     parts?: SkipSegment[];
     chapters?: Chapter[];
@@ -39,6 +42,16 @@
     if (drag != null) return drag;
     if (pending && (Math.abs(time - pending.at) > 3 && Date.now() - pending.since < 4000)) return pending.at;
     return time;
+  });
+  // What a screen reader is told, which isn't every second of a film running under the focus.
+  let focused = $state(false);
+  let told = $state(0);
+  let seen = 0;
+  $effect(() => {
+    const now = shown;
+    const quiet = focused && !paused && drag == null;
+    told = tellPlace({ told: untrack(() => told), seen, now, quiet });
+    seen = now;
   });
   const pct = (s: number) => (known ? Math.min(100, Math.max(0, (s / duration) * 100)) : 0);
 
@@ -96,8 +109,10 @@
     aria-label={t("player.position")}
     aria-valuemin={0}
     aria-valuemax={Math.round(duration)}
-    aria-valuenow={Math.round(shown)}
-    aria-valuetext={`${formatTime(shown)} / ${formatTime(duration)}`}
+    aria-valuenow={Math.round(told)}
+    aria-valuetext={`${formatTime(told)} / ${formatTime(duration)}`}
+    onfocus={() => (focused = true)}
+    onblur={() => (focused = false)}
     onpointerdown={down}
     onpointermove={move}
     onpointerup={up}
@@ -136,7 +151,8 @@
     gap: 14px;
     font-variant-numeric: tabular-nums;
     font-size: 13px;
-    color: var(--slate-2);
+    /* From the player's page, for all the lesser text over the film. */
+    color: var(--over-film);
   }
   .clock {
     min-width: 52px;

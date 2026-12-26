@@ -4,6 +4,7 @@ vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 
 const {
   bingeOf,
+  episodeLabel,
   episodeOf,
   formatTime,
   isTorrentStream,
@@ -63,8 +64,15 @@ describe("episodeOf", () => {
     expect(episodeOf("tt1")).toBeUndefined();
   });
   test("kitsu ids are show then episode, never a season", () => {
-    expect(episodeOf("kitsu:12345:5")).toBeUndefined();
-    expect(episodeOf("kitsu:42:5")).toBeUndefined();
+    expect(episodeOf("kitsu:12345:5")).toEqual({ id: "kitsu:12345:5", episode: 5 });
+    expect(episodeOf("kitsu:42:5")).toEqual({ id: "kitsu:42:5", episode: 5 });
+    expect(episodeOf("kitsu:42")).toBeUndefined();
+    expect(episodeOf("kitsu:42:ova")).toBeUndefined();
+  });
+  test("the cards call it by its season and number, or by its number alone", () => {
+    expect(episodeLabel("tt0944947:2:5")).toBe("S2 E5");
+    expect(episodeLabel("kitsu:1376:41")).toBe("Episode 41");
+    expect(episodeLabel("tt1")).toBeNull();
   });
 });
 
