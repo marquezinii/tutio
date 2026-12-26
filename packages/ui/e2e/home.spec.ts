@@ -156,13 +156,13 @@ test("a row whose add-on didn't answer can be asked again there", async ({ page 
 test("a card taken out of Continue watching by mistake can be put back", async ({ page }) => {
   await openHome(page);
   const going = row(page, "Continue watching");
-  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30:00 left");
+  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30 min left");
   await going.getByRole("link", { name: /Show 1/ }).hover();
   await page.getByRole("button", { name: "Remove Show 1 from Continue watching" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Show 1 removed from Continue watching" })).toBeVisible();
   await expect(going.getByRole("link", { name: /Show 1/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30:00 left");
+  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30 min left");
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
 

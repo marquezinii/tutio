@@ -165,7 +165,7 @@ test("a series left in the middle of an episode says where, and can start it ove
   // The mock has the series half way through its third episode, and the two before it unmarked.
   await open(page, SERIES);
   await expect(page.getByRole("button", { name: "Resume 15:00" })).toBeVisible();
-  await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30:00 left/);
+  await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30 min left/);
   await page.getByRole("button", { name: "Watch from the start" }).click();
   await expect(page).toHaveURL(/\/player/);
 });
@@ -213,7 +213,7 @@ test("picking sources by hand, Watch still means the episode to watch next", asy
   // The mock has the series half way through its third episode, and the two before it unmarked.
   await open(page, SERIES);
   await expect(page.getByRole("button", { name: "Resume 15:00" })).toBeVisible();
-  await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30:00 left/);
+  await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30 min left/);
   await page.getByRole("button", { name: "Watch S1 E3" }).click();
   await expect(sources(page).getByRole("heading", { name: "Sources" })).toContainText("S1 E3, Three");
 });

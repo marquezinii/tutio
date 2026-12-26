@@ -6,6 +6,7 @@ const {
   bingeOf,
   episodeOf,
   formatTime,
+  leftText,
   isTorrentStream,
   listedStreams,
   placeholderLimit,
@@ -94,6 +95,13 @@ test("runtimeText says hours, and leaves alone what it can't read or needn't cha
   expect(runtimeText("120")).toBe("2h");
   expect(runtimeText("49 min")).toBe("49 min");
   expect(runtimeText("N/A")).toBe("N/A");
+});
+
+test("what is left is said in minutes, never none", () => {
+  expect(leftText(1800)).toBe("30 min");
+  expect(leftText(3725)).toBe("1h 3m");
+  expect(leftText(20)).toBe("1 min");
+  expect(leftText(-5)).toBe("1 min");
 });
 
 describe("placeholderLimit", () => {

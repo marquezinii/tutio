@@ -45,6 +45,7 @@
     formatTime,
     isOutsideLink,
     isTorrentStream,
+    leftText,
     listedStreams,
     playAuto,
     queuePlayback,
@@ -860,7 +861,7 @@
             <span class="bar"><span style:transform={`scaleX(${resumable.positionSecs / resumable.durationSecs})`}></span></span>
             <span>
               {#if isSeries}<b>{epCode(selected ?? nextEpisode ?? { id: resumable.videoId })}</b>{/if}
-              {t("resume.left", { time: formatTime(resumable.durationSecs - resumable.positionSecs) })}
+              {t("resume.left", { time: leftText(resumable.durationSecs - resumable.positionSecs) })}
             </span>
           </div>
         {/if}
