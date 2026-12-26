@@ -41,7 +41,7 @@ export const PROFILE_FIELDS = [
 /** The language Tutio speaks to a profile, in the same object. */
 export const LANG_FIELD = "lang";
 
-/** How long each title was watched (R-LIB-11): settings under this name, each device's own. */
+/** How long each title was watched (R-LIB-14): settings under this name, each device's own. */
 export const VIEWING_PREFIX = "account.viewing.";
 /** Erasing it is a seen mark deleted under this and a title's id, or `*` (store/viewing.rs). */
 export const VIEWING_ERASED = "viewing|";
@@ -731,6 +731,8 @@ export class Account {
     if (metaId === null) this.requireRecent();
     const title = metaId === null ? "" : `&meta_id=eq.${encodeURIComponent(metaId)}`;
     const own = `profile_uid=eq.${encodeURIComponent(uid)}&deleted=eq.false${title}`;
+    // First: a title still on the page is one that can be tried again when this fails.
+    await this.forgetViewing(uid, metaId);
     for (const table of ["progress", "watched"]) {
       const newest = (await this.get(`rest/v1/${table}?select=updated_at&${own}&order=updated_at.desc&limit=1`))?.[0];
       if (!newest) continue;
@@ -744,7 +746,6 @@ export class Account {
         }),
       );
     }
-    await this.forgetViewing(uid, metaId);
   }
 
   /**

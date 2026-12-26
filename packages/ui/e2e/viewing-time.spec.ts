@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { MOVIE, pause, saved, watch, webVersion, type Core } from "./web";
 
-// The viewing log (R-LIB-11), in the web version (e2e/web.ts): what the player says was watched,
+// The viewing log (R-LIB-14), in the web version (e2e/web.ts): what the player says was watched,
 // and the few things Settings lets a person do about it.
 
 type Played = { secs: number; utcOffset: number };
@@ -95,8 +95,9 @@ test("settings say what is kept and where, and switch it off", async ({ page, co
 
 test("in an account they say that too", async ({ page, context }) => {
   const core = await webVersion(context);
-  const { card } = await settings(page, core, { on: true, empty: true, account: true });
+  const { card } = await settings(page, core, { on: true, empty: false, account: true });
   await expect(card).toContainText("stays in your account and on its devices");
+  await expect(card).toContainText("For this profile, on every device.");
 });
 
 test("a switch that couldn't be saved goes back and says so", async ({ page, context }) => {
@@ -114,7 +115,7 @@ test("a switch that couldn't be saved goes back and says so", async ({ page, con
 test("erasing asks once more, and leaves nothing to erase", async ({ page, context }) => {
   const core = await webVersion(context);
   const { log, card, erase } = await settings(page, core);
-  await expect(card).toContainText("For this profile, on every device.");
+  await expect(card).toContainText("For this profile. Progress and seen marks stay.");
   await erase.click();
   await expect(card).toContainText("Press Erase again to confirm.");
   expect(log.empty).toBe(false);

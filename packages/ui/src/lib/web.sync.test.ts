@@ -67,6 +67,15 @@ it("a_film_paused_goes_up_and_one_playing_waits_its_turn", async () => {
   expect(syncs()).toBe(1);
 });
 
+it("erasing_the_time_watched_goes_up_and_more_of_it_waits_its_turn", async () => {
+  await web.webInvoke("viewing_add", { title: { metaId: "news", metaType: "tv", name: "News" }, played: { secs: 10, utcOffset: 0 } });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(syncs()).toBe(0);
+  await web.webInvoke("viewing_erase");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(syncs()).toBe(1);
+});
+
 it("a_sync_sent_meanwhile_took_it_along", async () => {
   await web.webInvoke("library_add", film);
   await web.webInvoke("sync_now");

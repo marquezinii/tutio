@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings › Time watched (R-LIB-11): what is kept of the profile in use, where it stays, the
+  // Settings › Time watched (R-LIB-14): what is kept of the profile in use, where it stays, the
   // switch that stops it and the button that erases it. Nothing here shows any of it.
   import { api } from "#lib/api.ts";
   import type { ViewingStatus } from "#lib/commands.ts";
@@ -15,6 +15,11 @@
   let disarm: ReturnType<typeof setTimeout> | undefined;
   const inAccount = $derived(signedIn || !!status?.account);
   const nothing = $derived(!status || status.empty);
+  const hint = $derived.by(() => {
+    if (armed) return "settings.viewingConfirm";
+    if (status?.empty) return "settings.viewingNone";
+    return inAccount ? "settings.viewingAllHintAccount" : "settings.viewingAllHint";
+  });
 
   let asked = 0;
   async function refresh() {
@@ -84,7 +89,7 @@
     <span class="what">
       <b>{t("settings.viewingAll")}</b>
       <!-- The question goes here, not on the button: longer, it would squeeze the text beside it. -->
-      <small role="status">{t(armed ? "settings.viewingConfirm" : status?.empty ? "settings.viewingNone" : "settings.viewingAllHint")}</small>
+      <small role="status">{t(hint)}</small>
     </span>
     <button class={["btn small danger", { armed }]} onclick={erase} disabled={busy || nothing}>{t("settings.viewingErase")}</button>
   </div>
