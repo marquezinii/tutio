@@ -150,9 +150,11 @@ pub fn save_safety_copy(dir: &Path, backup: &Backup) -> anyhow::Result<PathBuf> 
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{SAFETY_PREFIX}{}.json", backup.exported_at));
     // Written whole and then renamed: a copy cut short must not pass for a good one.
+    let json = serde_json::to_vec_pretty(backup)?;
     let partial = path.with_extension("json.tmp");
-    std::fs::write(&partial, serde_json::to_vec_pretty(backup)?)?;
-    if let Err(e) = std::fs::rename(&partial, &path) {
+    let written = std::fs::write(&partial, json).and_then(|()| std::fs::rename(&partial, &path));
+    if let Err(e) = written {
+        // Half a copy has the same history and keys in it.
         let _ = std::fs::remove_file(&partial);
         return Err(e.into());
     }
@@ -172,7 +174,8 @@ pub fn forget_old_safety_copies(app: &AppHandle) {
     }
 }
 
-/// Deletes the safety copies past their number or their time.
+/// Deletes the safety copies past their number or their time, and what is left of one cut short
+/// (the app killed while writing it), whatever its age: none is being written when this runs.
 fn prune_safety_copies(dir: &Path, now: i64) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -181,11 +184,12 @@ fn prune_safety_copies(dir: &Path, now: i64) {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let stamp = name
-                .strip_prefix(SAFETY_PREFIX)?
-                .strip_suffix(".json")?
-                .parse()
-                .ok()?;
+            let name = name.strip_prefix(SAFETY_PREFIX)?;
+            if name.ends_with(".json.tmp") {
+                let _ = std::fs::remove_file(e.path());
+                return None;
+            }
+            let stamp = name.strip_suffix(".json")?.parse().ok()?;
             Some((stamp, e.path()))
         })
         .collect();
@@ -233,15 +237,37 @@ mod tests {
         let day = 24 * 3600;
         let now = 1_800_000_000;
         let of = |days: i64| format!("before-sign-out-{}.json", now - days * day);
-        let names = [of(-1), of(29), of(31), "tutio-backup-1.json".into()];
+        let names = [
+            of(-1),
+            of(29),
+            of(31),
+            "tutio-backup-1.json".into(),
+            // Cut short a moment ago.
+            of(0) + ".tmp",
+        ];
         for name in &names {
             std::fs::write(dir.join(name), "{}").unwrap();
         }
         prune_safety_copies(&dir, now);
         let there = names.map(|n| dir.join(n).exists());
-        assert_eq!(there, [true, true, false, true]);
+        assert_eq!(there, [true, true, false, true, false]);
         // No folder yet: nothing to do.
         prune_safety_copies(&dir.join("none"), now);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_safety_copy_that_fails_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("tutio-safety-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A folder where the file goes: the copy is written and can't take its name.
+        std::fs::create_dir_all(dir.join("before-sign-out-7.json/x")).unwrap();
+        let backup = Backup {
+            exported_at: 7,
+            ..Default::default()
+        };
+        assert!(save_safety_copy(&dir, &backup).is_err());
+        assert!(!dir.join("before-sign-out-7.json.tmp").exists());
         std::fs::remove_dir_all(dir).ok();
     }
 
