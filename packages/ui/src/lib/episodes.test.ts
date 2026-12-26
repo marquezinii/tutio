@@ -76,6 +76,23 @@ describe("episodes", () => {
     expect(resumeEpisode([], new Set())).toBeUndefined();
   });
 
+  // The page names the episode Home's card has (R-LIB-4), marks or no marks.
+  it("resume_starts_where_continue_watching_is", () => {
+    const videos = [ep(1, 1), ep(1, 2), ep(1, 3), ep(2, 1), ep(2, 2), ep(0, 1)];
+    // Season 1 was seen somewhere else: nothing is marked here.
+    expect(resumeEpisode(videos, new Set(), "tt1:2:2")?.id).toBe("tt1:2:2");
+    // Jumped ahead, over unseen ones.
+    expect(resumeEpisode(videos, new Set(["tt1:1:1"]), "tt1:2:1")?.id).toBe("tt1:2:1");
+    // Behind the last one seen: Home shows that one too.
+    expect(resumeEpisode(videos, new Set(["tt1:1:3"]), "tt1:1:1")?.id).toBe("tt1:1:1");
+    // Watching again what was all seen.
+    const all = new Set(videos.map((v) => v.id));
+    expect(resumeEpisode(videos, all, "tt1:1:3")?.id).toBe("tt1:1:3");
+    // An episode the add-on no longer lists, or no card: the marks decide.
+    expect(resumeEpisode(videos, new Set(["tt1:1:1"]), "tt1:9:9")?.id).toBe("tt1:1:2");
+    expect(resumeEpisode(videos, new Set(["tt1:1:1"]), null)?.id).toBe("tt1:1:2");
+  });
+
   // Add-ons that list the newest episode first: the season still reads E1, E2, E3.
   it("a_season_is_in_episode_order", () => {
     const videos = [ep(1, 3), ep(2, 1), ep(1, 1), ep(1, 2)];

@@ -27,7 +27,8 @@ async function playSeries(page: Page) {
   await page.goto("/?seed");
   await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
   await page.locator(`a.card[href="/detail/series/${SHOW.id}"]`).first().click();
-  await page.getByRole("button", { name: /^Watch/ }).first().click();
+  // Not Watch: the mock has its first series half way through the third episode.
+  await page.locator("ol > li").first().locator(".ep").click();
   // These run first: the player page may still be compiling on a busy machine.
   await expect(pause(page)).toBeVisible({ timeout: 15_000 });
 }

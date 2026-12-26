@@ -70,9 +70,13 @@
     { list: () => api.library(), add: (m) => api.addToLibrary(m), remove: (id) => api.removeFromLibrary(id) },
     () => notify(t("detail.libraryReadFailed")),
   );
-  // Another device changed the library: the button follows.
+  // Another device changed the library, or what was watched: the page follows.
   $effect(() => {
-    const off = listen("sync-changed", () => library.refresh());
+    const off = listen("sync-changed", () => {
+      library.refresh();
+      readPlace();
+      placesRead++;
+    });
     return () => {
       off.then((f) => f());
     };
@@ -94,6 +98,15 @@
   // Items marked or unmarked on this title since its seen marks were asked for: the answer
   // can't overwrite them (lib/marks.ts `landSeen`).
   let touched = new TouchedMarks();
+  // The episode Home's "Continue watching" has of this series (R-LIB-4). Marked as seen here, it
+  // leaves that row, and this page goes on to the next; unmarked, it is back.
+  let continuing = $state<string | null>(null);
+  let continuingSeen = $state(false);
+  const checkContinuing = () => (continuingSeen = !!continuing && touched.ids.has(continuing) && seen.has(continuing));
+  /** Reads the marks and that episode (again): set as the title is opened. */
+  let readPlace: () => void = () => {};
+  /** Bumped to ask again where a video was left. */
+  let placesRead = $state(0);
   // Where this movie / selected episode was left off, when it can resume in one click.
   let resumable = $state.raw<Progress | null>(null);
   // Automatic mode hides the links list until the person asks to pick by hand.
@@ -121,23 +134,26 @@
   const genres = $derived((meta?.genres ?? []).slice(0, 3).map((g) => genreLabel(g, locale())));
   /** Episodes in watching order: seasons 1, 2…, extras (season 0) last. */
   const ordered = $derived(meta ? sortEpisodes(meta.videos) : []);
+  const here = $derived(continuingSeen ? null : continuing);
+  /** Where the person is in the series. */
+  const toWatch = $derived((meta && isSeries && resumeEpisode(meta.videos, seen, here)) || null);
   /** Episode "Watch" starts: the selected one, else where to resume. */
-  const nextEpisode = $derived.by(() => {
-    if (!meta || !isSeries) return null;
-    return selected ?? resumeEpisode(meta.videos, seen) ?? null;
-  });
+  const nextEpisode = $derived(selected ?? toWatch);
   // What "Watch" would play: the movie, or the episode selected or next to see.
   // By its id: marking another episode as seen must not ask, and blink the button, again.
   const startId = $derived(selected?.id ?? (meta && !isSeries ? meta.id : nextEpisode?.id) ?? null);
   $effect(() => {
     const videoId = startId;
-    resumable = null;
+    void placesRead;
+    // Asked again for the same video: the button stays until the answer.
+    if (untrack(() => resumable)?.videoId !== videoId) resumable = null;
     if (!videoId) return;
     let stale = false;
     api.progress(videoId).then((p) => {
+      if (stale) return;
       // Without a saved link (started on another device: links never sync) automatic mode
       // finds one; manual mode opens the list, and the link picked there starts at this point.
-      if (!stale && p && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
+      resumable = p && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED ? p : null;
     }).catch(() => {});
     return () => {
       stale = true;
@@ -184,8 +200,7 @@
   let seasonSeenEl = $state<HTMLElement | null>(null);
   const inSight = $derived.by(() => {
     if (season === wholeSeason) return { from: 0, to: episodes.length };
-    const next = meta && seen.size ? resumeEpisode(meta.videos, seen) : undefined;
-    return episodeWindow(episodes, openedAt, [selected?.id, next?.id]);
+    return episodeWindow(episodes, openedAt, [selected?.id, seen.size || here ? toWatch?.id : undefined]);
   });
 
   /** Draws the whole season; the keyboard goes to the first of the episodes that were hidden. */
@@ -239,20 +254,30 @@
     playingTrailers = null;
     // What the person has of the title, by the id it is kept under.
     let kept = "";
-    let seenLoad: Promise<void>;
+    let placeLoad: Promise<unknown>;
+    readPlace = () => {
+      const as = kept;
+      const read = api.watchedFor(as).then((w) => {
+        if (stale || kept !== as) return;
+        touched.landed(w);
+        seen = landSeen(w, seen, touched.ids);
+      });
+      const card = api.continueWatching().then((cards) => {
+        if (stale || kept !== as) return;
+        continuing = cards.find((p) => p.metaId === as || p.metaId === metaId)?.videoId ?? null;
+      });
+      placeLoad = Promise.allSettled([read, card]).then(() => {
+        if (!stale && kept === as) checkContinuing();
+      });
+    };
     const lookUp = (as: string, alsoKnownAs?: string) => {
       kept = as;
       library.open(as, alsoKnownAs);
       seen = new Set();
       touched = new TouchedMarks();
-      seenLoad = api
-        .watchedFor(as)
-        .then((w) => {
-          if (stale || kept !== as) return;
-          touched.landed(w);
-          seen = landSeen(w, seen, touched.ids);
-        })
-        .catch(() => {});
+      continuing = null;
+      continuingSeen = false;
+      readPlace();
     };
     lookUp(metaId);
     const metaLoad = api
@@ -286,10 +311,10 @@
         })
         .catch(() => {});
     });
-    // A series opens on the season where the person is, once both answers are in.
+    // A series opens on the season where the person is, once the answers are in.
     metaLoad.then(async (free) => {
-      await seenLoad;
-      if (stale || !free || !isSeries || !seen.size) return;
+      await placeLoad;
+      if (stale || !free || !isSeries || !(seen.size || here)) return;
       const at = untrack(() => nextEpisode);
       if (!at) return;
       openedAt = at.id;
@@ -413,6 +438,7 @@
       set: (marks: Set<string>) => ((seen = marks), (earlier = [])),
     };
     noteSeen(items, on);
+    checkContinuing();
     try {
       // Back to what is saved: a read that landed after this change knows it better than
       // the screen before the change did.
@@ -421,6 +447,7 @@
     } catch (e) {
       // Those marks went back to what is saved: a read still out may set them again.
       marks.release(ids, rev);
+      checkContinuing();
       notify(errorTextOr(e, "err.unexpected"));
     } finally {
       void refreshSeen(true);

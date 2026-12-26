@@ -213,7 +213,8 @@ test("a series with one season, or none numbered, has a heading and nothing to o
 
 test("in the player the seasons open over the episodes, and Esc closes them first", async ({ page }) => {
   await openTitle(page, "Long Show");
-  await page.getByRole("button", { name: /^Watch/ }).first().click();
+  // Not Watch: the mock has its first series half way through the third episode.
+  await episodes(page).first().locator(".ep").click();
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   await page.getByRole("button", { name: "Episodes", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "Episodes" });
