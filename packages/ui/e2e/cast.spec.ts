@@ -154,8 +154,12 @@ test("the player's cast opens a card and comes back with the mouse, and the film
 
   await panel(page).getByRole("button", { name: "Close" }).click();
   await expect(panel(page)).toHaveCount(0);
-  await expect(castButton(page)).toBeFocused();
   await expect(page).toHaveURL(/\/player/);
+  // Space is the film's, not the button's that opened it.
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await expect(panel(page)).toHaveCount(0);
+  await page.keyboard.press("Space");
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   // A click on the picture only closes it.
   await castButton(page).click();

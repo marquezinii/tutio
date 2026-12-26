@@ -121,13 +121,16 @@
   // "tracks": audio and subtitles side by side, in one panel.
   type Menu = "tracks" | "speed" | "episodes" | "cast";
   let menu = $state<Menu | null>(null);
-  // The button that opened the menu: Esc gives it focus back.
+  // The button that opened the menu from the keyboard (or a screen reader), which has the focus
+  // again once it closes. Not after a click: Space would press the button instead of pausing.
   let menuOpener: HTMLElement | null = null;
   function toggleMenu(name: Menu, e: MouseEvent) {
-    menuOpener = e.currentTarget as HTMLElement;
+    menuOpener = e.detail === 0 ? (e.currentTarget as HTMLElement) : null;
     menu = menu === name ? null : name;
   }
+  /** Nothing without one open: the keys for speed and subtitles leave the focus where it is. */
   function closeMenu() {
+    if (!menu) return;
     menu = null;
     menuOpener?.focus();
   }
@@ -1202,7 +1205,7 @@
   function setSpeed(v: number) {
     const was = speed;
     speed = v;
-    menu = null;
+    closeMenu();
     // Shown at once; put back (and told) when the player refused it.
     sendToPlayer(api.playerSet("speed", v), playerFailed, false, () => {
       if (speed === v) speed = was;
@@ -1507,7 +1510,7 @@
     sendToPlayer(api.playerSet(kind, String(id)), playerFailed);
     const picked = kind === "aid" && audioTracks.find((tr) => tr.id === id);
     if (picked) dub.pick(attempt, picked);
-    menu = null;
+    closeMenu();
     // Like Netflix: the profile's next titles start the way it left subtitles (off, or on in
     // that language) instead of switching them back on by themselves.
     if (kind === "sid") {

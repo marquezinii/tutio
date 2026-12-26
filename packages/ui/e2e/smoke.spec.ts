@@ -337,6 +337,27 @@ test("the player plays, and its audio and subtitles menu works without pausing",
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
 });
 
+test("a choice made from the keyboard gives the focus back to the button of its menu", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  const speed = page.getByRole("button", { name: "Speed", exact: true });
+  await speed.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "Normal" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu", { name: "Speed" })).toBeHidden();
+  await expect(speed).toHaveText("1.25×");
+  await expect(speed).toBeFocused();
+  // The keys that need no menu leave the focus alone.
+  await page.getByRole("button", { name: "Audio & subtitles" }).focus();
+  await page.keyboard.press(">");
+  await expect(speed).toHaveText("1.5×");
+  await expect(page.getByRole("button", { name: "Audio & subtitles" })).toBeFocused();
+});
+
 test("subtitles shift earlier or later from the menu and with Z / X, and the menu stays open", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();
