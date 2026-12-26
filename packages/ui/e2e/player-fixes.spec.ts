@@ -118,7 +118,7 @@ test.describe("the next episode", () => {
     expect(places(core).at(-1)).toEqual(["tt5000:1:3", 30]);
   });
 
-  test("one already finished doesn't come back to Continue watching", async ({ page, context }) => {
+  test("one already finished doesn't come back to Continue watching: the one after it goes there", async ({ page, context }) => {
     const core = await webVersion(context, { "tt5000:1:1": { secs: 80 } });
     core.answers.progress_get = ({ videoId }: { videoId: string }) =>
       videoId === "tt5000:1:2" ? { videoId, metaId: "tt5000", metaType: "series", name: "Long Show", positionSecs: 79, durationSecs: 80, updatedAt: 5, stream: null } : null;
@@ -126,7 +126,45 @@ test.describe("the next episode", () => {
     await toCredits(page);
     await nextButton(page).click();
     await expect(page.getByRole("alert")).toBeVisible();
-    expect(new Set(places(core).map(([id]) => id))).toEqual(new Set(["tt5000:1:1"]));
+    expect(places(core).at(-1)).toEqual(["tt5000:1:3", 0]);
+    expect(places(core).some(([id]) => id === "tt5000:1:2")).toBe(false);
+  });
+
+  // Marked ahead (fillers): the player goes on in order, Home says what the title's page does.
+  test("those marked as seen are passed over in Continue watching, not in the player", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    core.answers.watched_for = ["tt5000:1:2"];
+    core.answers.meta = series();
+    core.answers.auto_sources = ({ id }: { id: string }) => [source(id)];
+    await page.goto("/detail/series/tt5000?video=tt5000:1:1");
+    await page.getByRole("button", { name: /^Watch/ }).first().click();
+    await expect(pause(page)).toBeVisible();
+    await seekTo(page, 560);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:3", 0]);
+    await nextButton(page).click();
+    await expect(page).toHaveURL(/v=tt5000%3A1%3A2/);
+  });
+
+  test("an extra leaves the series in Continue watching, where it was", async ({ page, context }) => {
+    const core = await webVersion(context, { "tt5000:0:1": { secs: 600 } });
+    const left = { videoId: "tt5000:1:2", metaId: "tt5000", metaType: "series", name: "Long Show", positionSecs: 200, durationSecs: 600, updatedAt: 5, stream: null };
+    const show = series([
+      { season: 0, episode: 1, released: "2020-01-01T00:00:00.000Z" },
+      { season: 1, episode: 1, released: "2020-01-01T00:00:00.000Z" },
+      { season: 1, episode: 2, released: "2020-01-01T00:00:00.000Z" },
+    ]);
+    core.answers.meta = show;
+    core.answers.watched_for = ["tt5000:1:1"];
+    core.answers.continue_watching = [left];
+    core.answers.progress_get = ({ videoId }: { videoId: string }) => (videoId === left.videoId ? left : null);
+    core.answers.auto_sources = ({ id }: { id: string }) => [source(id)];
+    await page.goto("/detail/series/tt5000?video=tt5000:0:1");
+    await page.getByRole("button", { name: /^Watch/ }).first().click();
+    await expect(pause(page)).toBeVisible();
+    await expect(nextButton(page)).toHaveCount(0);
+    await seekTo(page, 560);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 200]);
+    expect(places(core).at(-2)?.[0]).toBe("tt5000:0:1");
   });
 
   test("it stays in full screen", async ({ page, context }) => {

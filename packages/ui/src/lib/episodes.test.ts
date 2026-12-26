@@ -4,6 +4,7 @@ import {
   FINISHED,
   LONG_SEASON,
   endOf,
+  episodeToQueue,
   episodeWindow,
   hasSeasons,
   nextEpisode,
@@ -17,9 +18,97 @@ import {
   sortEpisodes,
   upcoming,
 } from "./episodes";
-import type { Video } from "./types";
+import type { Progress, Video } from "./types";
 
 const ep = (season: number | null, episode: number | null): Video => ({ id: `tt1:${season}:${episode}`, season, episode });
+
+// What "Continue watching" gets once an episode was watched to its end (R-LIB-5).
+describe("the episode to queue", () => {
+  const id = (n: number, season = 1) => `tt1:${season}:${n}`;
+  const E = [1, 2, 3, 4, 5, 6, 7].map((n) => ep(1, n));
+  const SPECIAL = ep(0, 1);
+  /** `places`: how far each episode was left, in % of it. */
+  const queued = async (
+    current: string,
+    o: { videos?: Video[]; seen?: string[]; waiting?: string; places?: Record<string, number>; picked?: Video; now?: number } = {},
+  ) => {
+    const place = async (videoId: string) => {
+      const at = o.places?.[videoId];
+      return at === undefined ? null : ({ videoId, positionSecs: at, durationSecs: 100 } as Progress);
+    };
+    const to = await episodeToQueue(o.videos ?? [...E, SPECIAL], current, { seen: new Set(o.seen), waiting: o.waiting ?? null }, place, o.picked, o.now);
+    return to && [to.video.id, to.at?.positionSecs ?? 0];
+  };
+
+  it("is the next one, at its start or where it was left", async () => {
+    expect(await queued(id(1))).toEqual([id(2), 0]);
+    expect(await queued(id(1), { places: { [id(2)]: 30 } })).toEqual([id(2), 30]);
+    expect(await queued(id(1), { places: { [id(2)]: 0 } })).toEqual([id(2), 0]);
+    expect(await queued(id(7))).toBeNull();
+    expect(await queued("tt1:9:9")).toBeNull();
+  });
+
+  it("passes over the ones marked as seen ahead", async () => {
+    expect(await queued(id(1), { seen: [id(2), id(3), id(4)] })).toEqual([id(5), 0]);
+    // Marked after a few minutes of it: still seen.
+    expect(await queued(id(1), { seen: [id(2)], places: { [id(2)]: 10 } })).toEqual([id(3), 0]);
+  });
+
+  // An account's sync forgets the place of a finished episode; without one it stays.
+  it("is the same with an account and without after one watched ahead", async () => {
+    expect(await queued(id(1), { seen: [id(2)] })).toEqual([id(3), 0]);
+    expect(await queued(id(1), { seen: [id(2)], places: { [id(2)]: 99 } })).toEqual([id(3), 0]);
+    expect(await queued(id(1), { places: { [id(2)]: 99 } })).toEqual([id(3), 0]);
+  });
+
+  it("goes back to where the person was after an older one watched again", async () => {
+    const seen = [1, 2, 3, 4, 5, 6].map((n) => id(n));
+    expect(await queued(id(4), { seen, waiting: id(7), places: { [id(7)]: 20 } })).toEqual([id(7), 20]);
+    // Watched again in two sittings: what waited by then was that episode itself.
+    expect(await queued(id(4), { seen, waiting: id(4), places: { [id(7)]: 20 } })).toEqual([id(7), 20]);
+    // The one left halfway had been seen before too.
+    expect(await queued(id(4), { seen: [...seen, id(7)], waiting: id(6), places: { [id(6)]: 50 } })).toEqual([id(6), 50]);
+  });
+
+  it("goes on in order when all of them are seen", async () => {
+    const seen = E.map((v) => v.id);
+    expect(await queued(id(1), { seen })).toEqual([id(2), 0]);
+    expect(await queued(id(1), { seen, places: { [id(2)]: 99 } })).toEqual([id(2), 0]);
+    expect(await queued(id(7), { seen })).toBeNull();
+    // One never marked in the middle of them.
+    expect(await queued(id(5), { seen: seen.filter((s) => s !== id(5)) })).toEqual([id(6), 0]);
+  });
+
+  it("a season only announced doesn't end a series watched again", async () => {
+    const now = Date.parse("2026-12-20T12:00:00Z");
+    const videos = [...E, { ...ep(2, 1), released: "2027-03-01T00:00:00.000Z" }];
+    const seen = E.map((v) => v.id);
+    expect(await queued(id(1), { videos, seen, now })).toEqual([id(2), 0]);
+    expect(await queued(id(7), { videos, seen, now })).toEqual([id(1, 2), 0]);
+    // Watched for the first time, with the rest marked: the series waits for it.
+    expect(await queued(id(1), { videos, seen: seen.slice(1), now })).toEqual([id(1, 2), 0]);
+  });
+
+  it("an extra leaves the series where it was", async () => {
+    const seen = [id(1), id(2)];
+    expect(await queued(SPECIAL.id, { seen, waiting: id(3), places: { [id(3)]: 12 } })).toEqual([id(3), 12]);
+    expect(await queued(SPECIAL.id, { seen: [], waiting: id(1), places: { [id(1)]: 12 } })).toEqual([id(1), 12]);
+    // In two sittings, what waited by then was the extra: the place of the other isn't lost.
+    expect(await queued(SPECIAL.id, { seen, waiting: SPECIAL.id, places: { [id(3)]: 12 } })).toEqual([id(3), 12]);
+    expect(await queued(SPECIAL.id, { seen })).toEqual([id(3), 0]);
+    // A series never begun, or seen to its end, isn't put there by an extra.
+    expect(await queued(SPECIAL.id)).toBeNull();
+    expect(await queued(SPECIAL.id, { seen: E.map((v) => v.id) })).toBeNull();
+  });
+
+  it("is the one picked, unless it was already seen", async () => {
+    expect(await queued(id(1), { picked: E[3] })).toEqual([id(4), 0]);
+    expect(await queued(id(1), { picked: E[3], places: { [id(4)]: 40 } })).toEqual([id(4), 40]);
+    expect(await queued(id(5), { picked: E[1], seen: [id(2)] })).toEqual([id(6), 0]);
+    expect(await queued(id(5), { picked: E[1], seen: [id(2)], places: { [id(2)]: 40 } })).toEqual([id(2), 40]);
+    expect(await queued(id(5), { picked: E[1], places: { [id(2)]: 99 } })).toEqual([id(6), 0]);
+  });
+});
 
 describe("episodes", () => {
   it("next_episode_crosses_seasons", () => {

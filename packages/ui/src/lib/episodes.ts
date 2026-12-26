@@ -1,5 +1,5 @@
 import { isDayOnly } from "./i18n/index.svelte";
-import type { Video } from "./types";
+import type { Progress, Video } from "./types";
 
 /** A video counts as watched past this share of its length (same as the backend's). */
 export const FINISHED = 0.92;
@@ -56,6 +56,54 @@ export function nextEpisode(videos: Video[], currentId: string): Video | undefin
   const ordered = seriesEpisodes(videos);
   const i = ordered.findIndex((v) => v.id === currentId);
   return i >= 0 ? ordered[i + 1] : undefined;
+}
+
+const atItsEnd = (p: Progress | null) => !!p && p.durationSecs > 0 && p.positionSecs / p.durationSecs >= FINISHED;
+
+/** The title as it was when its player opened, before anything of this showing was saved. */
+export interface Before {
+  /** The episodes marked as seen. */
+  seen: Set<string>;
+  /** The one "Continue watching" had, if the title was there. */
+  waiting: string | null;
+}
+
+/**
+ * What "Continue watching" moves on to once `currentId` was watched to its end (R-LIB-5), and the
+ * place saved in it (null: its start). `picked`: the episode the person went to instead of the next.
+ *
+ * The first episode after this one that is waiting or was never seen; with all of them seen, the
+ * series is being watched again and goes on in order. An extra has none after it: the series goes
+ * back to where it was. `place` answers the position saved for an episode.
+ */
+export async function episodeToQueue(
+  videos: Video[],
+  currentId: string,
+  { seen, waiting }: Before,
+  place: (id: string) => Promise<Progress | null>,
+  picked?: Video,
+  now = Date.now(),
+): Promise<{ video: Video; at: Progress | null } | null> {
+  const own = seriesEpisodes(videos);
+  const i = own.findIndex((v) => v.id === currentId);
+  const later = i < 0 ? [] : own.slice(i + 1);
+  let choices = later.filter(
+    // Watched again, a series isn't over because a new season was announced.
+    (v) => v.id === waiting || (!seen.has(v.id) && (v === later[0] || !seen.has(currentId) || !upcoming(v, now))),
+  );
+  if (i < 0 && videos.some((v) => v.id === currentId)) {
+    const left = videos.find((v) => v.id === waiting && v.id !== currentId);
+    const next = own.some((v) => seen.has(v.id)) ? resumeEpisode(videos, seen) : undefined;
+    choices = left ? [left] : next && !seen.has(next.id) ? [next] : [];
+  }
+  if (picked) choices.unshift(picked);
+  for (const video of choices) {
+    const at = await place(video.id);
+    const started = !!at && at.positionSecs > 0;
+    if (atItsEnd(at) || (seen.has(video.id) && video.id !== waiting && !started)) continue;
+    return { video, at: started ? at : null };
+  }
+  return later.length ? { video: later[0], at: null } : null;
 }
 
 /**
