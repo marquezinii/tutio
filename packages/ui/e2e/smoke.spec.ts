@@ -161,6 +161,102 @@ test("home with wide artwork features it", async ({ page }) => {
   await expect(page.locator(".hero.placeholder")).toHaveCount(0);
 });
 
+/** Notes, from before the page's first frame, which of Home's first two rows was on top in each
+ * frame and what moved by itself. */
+async function watchHome(page: Page) {
+  await page.addInitScript(() => {
+    const seen = { tops: [] as string[], moved: [] as string[] };
+    Object.assign(window, { seenOnHome: seen });
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean; sources: { node: Node | null }[] })[]) {
+        if (e.hadRecentInput || e.value < 0.001) continue;
+        const what = e.sources.map(({ node }) => (node instanceof Element ? `${node.tagName}.${node.className}` : "?"));
+        seen.moved.push(`${e.value.toFixed(3)} ${what.join(", ")}`);
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+    const look = () => {
+      const heading = [...document.querySelectorAll(".rows h2")].map((h) => h.textContent!.trim());
+      const first = heading.find((h) => h === "Continue watching" || h.startsWith("What to watch tonight"));
+      if (first && seen.tops.at(-1) !== first) seen.tops.push(first);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+}
+const seenOnHome = (page: Page) =>
+  page.evaluate(() => (window as unknown as { seenOnHome: { tops: string[]; moved: string[] } }).seenOnHome);
+const tonightRow = (page: Page) => page.getByRole("navigation", { name: "What to watch tonight?" });
+const continueRow = (page: Page) => page.locator(".shelf", { has: page.getByRole("heading", { name: "Continue watching" }) });
+const topOf = async (what: Locator) => (await what.boundingBox())!.y;
+
+for (const [where, size] of [["a computer", { width: 1366, height: 768 }], ["a phone", { width: 375, height: 812 }]] as const) {
+  test(`on ${where} Home goes on with what was started, then asks about tonight, and nothing jumps`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await fixedCinemeta(page, true);
+    await watchHome(page);
+    // The highlight comes from the films: they wait until its place, empty, has been measured. The
+    // series are what the mock's history is made of.
+    let answer = () => {};
+    const measured = new Promise<void>((r) => (answer = r));
+    await page.route(/\/catalog\/movie\//, async (route) => {
+      await measured;
+      await route.fallback();
+    });
+    const history = page.waitForResponse(/\/catalog\/series\/top\.json/);
+    await page.goto("/?seed");
+    await history;
+    await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+    await expect(page.locator(".hero.placeholder")).toBeVisible();
+    await expect(tonightRow(page)).toBeVisible();
+    const rowsAt = await topOf(page.locator(".rows"));
+    // What moves within half a second of a click is taken for its answer.
+    await page.waitForTimeout(600);
+    answer();
+    await expect(page.getByRole("region", { name: "Featured" })).toBeVisible();
+    await expect(tonightRow(page)).toBeVisible();
+    expect(await topOf(page.locator(".rows"))).toBeCloseTo(rowsAt, 0);
+    const [first, second] = [(await continueRow(page).boundingBox())!, (await tonightRow(page).boundingBox())!];
+    expect(second.y - (first.y + first.height)).toBeGreaterThanOrEqual(0);
+    expect(second.y - (first.y + first.height)).toBeLessThan(60);
+    // Neither while it opened nor on the way back did the other one show on top.
+    expect(await seenOnHome(page)).toEqual({ tops: ["Continue watching"], moved: [] });
+    await page.locator('.rows a.card[href*="/movie/"]').first().click();
+    await expect(page).toHaveURL(/\/detail\//);
+    await expect(page.getByRole("heading", { name: "Film 1", level: 1 })).toBeVisible();
+    await page.evaluate("seenOnHome.moved.length = 0");
+    await page.goBack();
+    await expect(tonightRow(page)).toBeVisible();
+    await page.waitForTimeout(700);
+    expect(await seenOnHome(page)).toEqual({ tops: ["Continue watching"], moved: [] });
+    // Going to the poster scrolled the page, and the way back kept that place.
+    expect((await topOf(tonightRow(page))) - (await topOf(continueRow(page)))).toBeCloseTo(second.y - first.y, 0);
+  });
+}
+
+// Nothing to go on with: the question comes first, and stays where it is when there is something
+// after all (another device's sync), until Home is opened again.
+test("what turns up to continue takes its place below tonight's question, not over it", async ({ page }) => {
+  await openHome(page, { wide: true });
+  await page.getByRole("button", { name: /Switch profile/ }).click();
+  await page.getByRole("menuitemradio", { name: /Ana/ }).click();
+  await expect(tonightRow(page)).toBeVisible();
+  await expect(continueRow(page)).toHaveCount(0);
+  const at = await topOf(tonightRow(page));
+  await page.evaluate(`import("/src/lib/mock.ts").then(async ({ mockInvoke }) => {
+    const progress = { videoId: "tt1001", metaId: "tt1001", metaType: "movie", name: "Film 2", positionSecs: 900, durationSecs: 5400, updatedAt: Math.floor(Date.now() / 1000) };
+    await mockInvoke("progress_save", { progress, playback: null, profile: null, played: null, unmoved: null });
+    dispatchEvent(new CustomEvent("mock:sync-changed", { detail: null }));
+  })`);
+  await expect(continueRow(page)).toBeVisible();
+  expect(await topOf(tonightRow(page))).toBeCloseTo(at, 0);
+  expect(await topOf(continueRow(page))).toBeGreaterThan(at);
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "Library", level: 1 })).toBeVisible();
+  await page.getByRole("link", { name: "Home", exact: true }).first().click();
+  await expect(continueRow(page)).toBeVisible();
+  expect(await topOf(continueRow(page))).toBeLessThan(await topOf(tonightRow(page)));
+});
+
 test("a title opens and lists its sources", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();

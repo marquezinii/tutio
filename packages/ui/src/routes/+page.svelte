@@ -60,6 +60,10 @@
   // Rebuilt when settings (genres, releases) or the language change.
   const rows = $derived(buildRows(catalogs ?? [], discovered, ui, year));
   let resume = $state.raw<Progress[]>(back?.resume ?? []);
+  // Continue watching opens the rows when there is something to continue, else Tonight does. Said
+  // once, by what is known when the rows are first drawn: what turns up later (a sync, another
+  // device) takes the place below, and the two never swap under a finger.
+  let continueFirst = $state(back?.catalogs ? back.resume.length > 0 : null);
   // The library as a row of posters, newest first.
   let saved = $state.raw<LibraryItem[]>(back?.saved ?? []);
   const savedMetas = $derived(
@@ -77,6 +81,8 @@
   // A kids profile that can be shown nothing (no TMDB, the switch off, TMDB resting): said why.
   let kidsBlocked = $state<KidsStatus["blocked"]>(back?.kidsBlocked ?? null);
   const whyNothing = async () => (isKids() ? (await api.kidsStatus().catch(() => null))?.blocked ?? null : null);
+  // Not over a hint of what is still to be set up, nor where nothing may show.
+  const asksTonight = $derived(ui.showTonight && !!catalogs?.length && !kidsBlocked && !noSources);
   // Moves on when rows that came back empty are to be asked again.
   let rowsAsked = $state(0);
   beforeNavigate(() =>
@@ -118,6 +124,7 @@
     offered = all.length;
     discovered = discover;
     resume = cw;
+    continueFirst ??= cw.length > 0;
     saved = newestFirst(lib);
     // The hero shows the top of the first catalog that has wide artwork. A refresh keeps the
     // current one up until the new answer is in, so a sync doesn't flash the placeholder.
@@ -304,8 +311,7 @@
         <button class="icon-btn" onclick={dismissInstall} aria-label={t("common.dismiss")}><Icon name="close" size={18} /></button>
       </aside>
     {/if}
-    <!-- Not over a hint of what is still to be set up, nor where nothing may show. -->
-    {#if ui.showTonight && catalogs?.length && !kidsBlocked && !noSources}
+    {#if asksTonight && !continueFirst}
       <TonightRow />
     {/if}
     {#if resume.length && ui.showContinue}
@@ -314,6 +320,9 @@
           <ResumeCard item={p} onremove={() => removeResume(p)} />
         {/each}
       </Shelf>
+    {/if}
+    {#if asksTonight && continueFirst}
+      <TonightRow />
     {/if}
 
     {#if savedMetas.length && ui.showMyList}
