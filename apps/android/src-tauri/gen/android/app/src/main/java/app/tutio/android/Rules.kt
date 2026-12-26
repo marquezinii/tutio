@@ -71,6 +71,11 @@ internal object MediaRules {
     return (if (duration != null) target.coerceAtMost(duration) else target).coerceAtLeast(0)
   }
 
+  /** What the page hears as the film ends, in this order: where it is comes first. The position is
+   * read twice a second, and skipping the credits can take less: the last one told would be from
+   * before them, which is how a source that drops looks. */
+  fun atEnd(positionMs: Long): List<Pair<String, Any>> = listOf("time-pos" to positionMs / 1000.0, "eof-reached" to true)
+
   /** Where a file opens (ms), as Media3 takes it. A live stream with no resume point takes its
    * default position, the edge (0 named outright is the oldest moment of its window). Anything
    * else names its start: a film still being written has its default position near its end. */

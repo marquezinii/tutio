@@ -339,7 +339,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
         }
         Player.STATE_ENDED -> {
           ended = true
-          property("eof-reached", true)
+          MediaRules.atEnd(p.currentPosition).forEach { (name, value) -> property(name, value) }
           endFile("eof")
         }
         else -> {}
