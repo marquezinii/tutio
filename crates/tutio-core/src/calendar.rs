@@ -15,10 +15,15 @@ use crate::types::Meta;
 /// Add-on requests at once: the calendar must never crowd out the page's own.
 const PARALLEL: usize = 3;
 
-/// Where a title page is cached. The key includes the add-on order, so reordering add-ons
-/// changes which metadata wins. The title page and the calendar read the same entries.
+/// Where a title page is cached. The key includes the add-ons that are asked for it, in order
+/// (the same ones as [`aggregate::first_meta`]): reordering them changes which metadata wins.
+/// One that only gives sources or subtitles changes nothing. The title page and the calendar
+/// read the same entries.
 pub fn title_page_key(kind: &str, id: &str, addons: &[Addon]) -> String {
-    let order: Vec<&str> = addons.iter().map(|a| a.transport_url.as_str()).collect();
+    let order: Vec<&str> = (addons.iter())
+        .filter(|a| a.supports(Resource::Meta, kind, id))
+        .map(|a| a.transport_url.as_str())
+        .collect();
     format!("meta|{kind}|{id}|{}", order.join(","))
 }
 
@@ -47,10 +52,7 @@ pub async fn calendar(from: Sources<'_>, profile: i64, retry: bool) -> Result<Ca
     // One no add-on describes (its own was removed) has no page to load: it isn't a failure.
     let described: Vec<FollowedSeries> = followed
         .into_iter()
-        .filter(|s| {
-            let has = |a: &Addon| a.supports(Resource::Meta, &s.meta_type, &s.meta_id);
-            from.addons.iter().any(has)
-        })
+        .filter(|s| from.describes(&s.meta_type, &s.meta_id))
         .collect();
     let asked = described.len();
     let pages: Vec<(FollowedSeries, Meta)> = futures::stream::iter(described)

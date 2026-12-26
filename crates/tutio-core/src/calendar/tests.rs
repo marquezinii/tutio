@@ -133,6 +133,36 @@ async fn series_that_could_not_be_loaded_are_told_and_asked_again() {
     assert_eq!(w.ask(false).await, (3, 0, 3));
 }
 
+/// The page kept of a title is found again whatever is installed, removed or moved beside the
+/// add-ons that describe it, also offline; and not when those change.
+#[test]
+fn only_the_add_ons_that_describe_a_title_decide_which_page_is_kept() {
+    let addon = |name: &str, resources: serde_json::Value| Addon {
+        transport_url: format!("https://{name}/manifest.json"),
+        manifest: serde_json::from_value(json!({
+            "id": name, "name": name, "types": ["series"], "resources": resources
+        }))
+        .unwrap(),
+        enabled: true,
+    };
+    let (a, b) = (addon("a", json!(["meta"])), addon("b", json!(["meta"])));
+    let subtitles = addon("subtitles", json!(["subtitles"]));
+    let anime =
+        json!([{ "name": "meta", "types": ["series"], "idPrefixes": ["kitsu:"] }, "stream"]);
+    let anime = addon("anime", anime);
+    let key = |id: &str, addons: &[&Addon]| {
+        let addons: Vec<Addon> = addons.iter().copied().cloned().collect();
+        title_page_key("series", id, &addons)
+    };
+    let kept = key("tt1", &[&a, &b]);
+    assert_eq!(title_of_page_key(&kept), Some("tt1"));
+    assert_eq!(key("tt1", &[&subtitles, &a, &anime, &b]), kept);
+    assert_eq!(key("tt1", &[&a, &b, &subtitles]), kept);
+    assert_ne!(key("tt1", &[&b, &a]), kept);
+    assert_ne!(key("tt1", &[&a]), kept);
+    assert_ne!(key("kitsu:1", &[&a, &anime]), key("kitsu:1", &[&a]));
+}
+
 /// Home and the calendar page may ask at the same time: neither gets a list with holes because
 /// the other one is still waiting.
 #[tokio::test]
