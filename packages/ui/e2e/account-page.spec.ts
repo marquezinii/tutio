@@ -264,6 +264,34 @@ test("calling off the password question calls off the change", async ({ page }) 
   expect(server.profiles.find((p) => p.uid === "p2")!.kids).toBe(false);
 });
 
+test("confirming twice makes the change once", async ({ page }) => {
+  const server = household();
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.clock.install();
+  await servePage(page);
+  await serveSync(page, server, async (url, method) => {
+    if (method === "POST" && url.pathname === "/rest/v1/profiles") await held;
+    return undefined;
+  });
+  await signIn(page, "#profiles");
+  await page.getByRole("button", { name: "Add profile" }).click();
+  await page.getByLabel("Name").fill("Bia");
+  await page.clock.fastForward("06:00");
+  const create = page.getByRole("button", { name: "Create profile" });
+  await create.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Password").fill("secret-pass");
+  await page.keyboard.press("Enter");
+  // The question goes as soon as it is answered, and the button that was pressed shows the wait.
+  await expect(dialog).toHaveCount(0);
+  await expect(create).toBeDisabled();
+  await page.keyboard.press("Enter");
+  release();
+  await expect(page.getByText("Bia can start watching.")).toBeVisible();
+  expect(server.profiles.map((p) => p.name)).toEqual(["Ana", "Theo", "Bia"]);
+});
+
 test("a session that ended while a screen was read asks to sign in", async ({ page }) => {
   let ended = false;
   await servePage(page);

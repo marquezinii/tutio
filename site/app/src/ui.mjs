@@ -240,7 +240,7 @@ function reauth(again) {
     const line = statusLine();
     const pass = input({ type: "password", autocomplete: "current-password", required: true });
     const ok = h("button", { className: "btn primary", type: "submit", text: S.confirm });
-    const cancel = h("button", { className: "btn", type: "button", text: S.cancel, onclick: () => close(undefined) });
+    const cancel = h("button", { className: "btn", type: "button", text: S.cancel, onclick: () => dialog.close() });
     const dialog = h(
       "dialog",
       { className: "reauth", attrs: { "aria-labelledby": "reauth-title" } },
@@ -254,7 +254,11 @@ function reauth(again) {
           e.preventDefault();
           const done = await busy(ok, line, () => (codeMode ? account.reauthWithCode(pass.value) : account.reauth(pass.value)));
           // Cancelled while the password was being checked: the change was called off too.
-          if (done && dialog.open) close(await again());
+          if (!done || !dialog.open) return;
+          // Closed before the change runs, or a second press would run it again: the control that
+          // started it shows how it goes. The `close` event comes later, with `result` set.
+          dialog.close();
+          result = again();
         },
       },
       field("re-pass", S.password, pass),
@@ -282,10 +286,6 @@ function reauth(again) {
     });
     dialog.append(form, h("p", { className: "links" }, codeLink));
     let result;
-    function close(value) {
-      result = value;
-      dialog.close();
-    }
     // Escape closes it too: whatever ends it, the page goes on without the change.
     dialog.addEventListener("close", () => {
       dialog.remove();
