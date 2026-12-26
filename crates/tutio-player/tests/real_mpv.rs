@@ -329,20 +329,52 @@ fn a_playlist_cannot_open_files_on_this_computer() {
         ("/master.m3u8", master),
         ("/silence.ts", segment),
     ]);
-    p.load(&format!("{base}/web.m3u8"), None).unwrap();
-    wait_for(&rx, 20, "the web's segment", |e| {
-        *e == PlayerEvent::PlaybackRestart
-    });
-    for refused in ["file", "share", "master"] {
-        p.load(&format!("{base}/{refused}.m3u8"), None).unwrap();
-        let ended = wait_for(&rx, 20, refused, |e| {
-            assert_ne!(*e, PlayerEvent::PlaybackRestart, "{refused} played");
-            matches!(e, PlayerEvent::EndFile { reason, .. } if reason == "error")
+    // A start asks for more of ffmpeg, and must not undo it.
+    for start in [None, Some(0.0)] {
+        p.load(&format!("{base}/web.m3u8"), start).unwrap();
+        wait_for(&rx, 20, "the web's segment", |e| {
+            *e == PlayerEvent::PlaybackRestart
         });
-        let PlayerEvent::EndFile { error, .. } = ended else {
-            unreachable!()
-        };
-        assert!(error.is_some(), "{refused}");
+        for refused in ["file", "share", "master"] {
+            p.load(&format!("{base}/{refused}.m3u8"), start).unwrap();
+            let ended = wait_for(&rx, 20, refused, |e| {
+                assert_ne!(*e, PlayerEvent::PlaybackRestart, "{refused} played");
+                matches!(e, PlayerEvent::EndFile { reason, .. } if reason == "error")
+            });
+            let PlayerEvent::EndFile { error, .. } = ended else {
+                unreachable!()
+            };
+            assert!(error.is_some(), "{refused}");
+        }
+    }
+}
+
+/// A server that makes the film as it is watched gives a list with no end yet. ffmpeg opens one
+/// three pieces from its end, which is right for a channel; a film asks for its beginning
+/// (R-PLAY-16).
+#[test]
+fn a_film_still_being_written_opens_at_its_beginning_and_a_channel_at_what_is_on() {
+    let Some((p, rx)) = player() else { return };
+    let segment = include_bytes!("silence.mpegts").to_vec();
+    // Only one piece of each list is there: played, it is where the player opened it.
+    let list = |there: usize| {
+        let pieces: String = (0..20)
+            .map(|n| {
+                let name = if n == there { "silence" } else { "gone" };
+                format!("#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\n/{name}.ts?{n}\n")
+            })
+            .collect();
+        format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n{pieces}").into_bytes()
+    };
+    let base = serve(vec![
+        ("/first.m3u8", list(0)),
+        ("/latest.m3u8", list(17)),
+        ("/silence.ts?0", segment.clone()),
+        ("/silence.ts?17", segment),
+    ]);
+    for (name, start) in [("latest", None), ("first", Some(0.0))] {
+        p.load(&format!("{base}/{name}.m3u8"), start).unwrap();
+        wait_for(&rx, 10, name, |e| *e == PlayerEvent::PlaybackRestart);
     }
 }
 
