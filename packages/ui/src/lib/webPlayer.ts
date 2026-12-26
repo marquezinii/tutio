@@ -171,8 +171,8 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
   h.on(Hls.Events.ERROR, (_e, data) => {
     if (mine !== generation || hls !== h) return;
     // A piece that can't be had is asked for again for half a minute, longer than the page waits
-    // for a source. Not when the browser can play the film by itself: at the first no, it does.
-    if (data.fatal || (v.readyState === 0 && playsHls(v))) broke(v, data.details);
+    // for a source. Not when the browser may play the film by itself: at the first no, it does.
+    if (data.fatal || (v.readyState === 0 && playsHls(v) && !failed.has("plain"))) broke(v, data.details);
   });
   // The playlist's own subtitles: none is on unless picked (hls.js starts with its default one).
   h.on(Hls.Events.MANIFEST_PARSED, () => (h.subtitleTrack = -1));
@@ -392,7 +392,7 @@ function element(): HTMLVideoElement {
   // Right after new tracks come the browser picks by itself: Chromium puts a second one on over
   // ours, Safari switches ours off. Ours is put back, for that moment only: a later change can be
   // the person's, in the system's own full-screen player.
-  v.textTracks.addEventListener("change", () => performance.now() < oursUntil && showSub(subOn));
+  v.textTracks.addEventListener("change", () => (performance.now() < oursUntil ? showSub(subOn) : pickedOutside()));
   // How many lines the controls take depends on the window (a phone turned on its side).
   addEventListener("resize", arrangeCues);
   v.addEventListener("enterpictureinpicture", () => prop("pip", true));
@@ -423,6 +423,7 @@ function replaceElement(old: HTMLVideoElement): HTMLVideoElement {
   const v = element();
   v.dataset.generation = String(generation);
   v.append(...subs.map((s) => s.track));
+  newTracks();
   v.volume = level;
   v.muted = muted;
   return v;
@@ -629,6 +630,18 @@ function showSub(id: number) {
   subs.forEach((s, i) => (s.track.track.mode = i + 1 === id ? "showing" : "disabled"));
   if (hls) hls.subtitleTrack = id >= PLAYLIST_SUBS ? id - PLAYLIST_SUBS : -1;
   arrangeCues();
+}
+
+/** A subtitle switched in the system's own full-screen player (an iPhone's) is a pick as the menu's
+ * are: the subtitles that arrive after it leave it alone. (hls.js, never there, switches its own.) */
+function pickedOutside() {
+  const showing = (id: number) => subs[id - 1]?.track.track.mode === "showing";
+  if (hls || showing(subOn)) return;
+  const on = subs.findIndex((_, i) => showing(i + 1)) + 1;
+  if (on === subOn) return;
+  subOn = on;
+  subPicks++;
+  prop("track-list", trackList());
 }
 
 /** Every cue there is (of the subtitles that were on so far): moved by the delay, from the times it

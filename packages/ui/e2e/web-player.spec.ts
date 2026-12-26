@@ -43,6 +43,32 @@ test("the subtitle chosen is the only one on, whatever the browser would pick", 
   expect(await page.evaluate(() => [...document.querySelector("video")!.textTracks].map((t) => t.mode))).toEqual(["disabled", "disabled", "showing"]);
 });
 
+// An iPhone's full screen is the system's, with a subtitle menu of its own that only says so by
+// switching the tracks.
+test("a subtitle turned off in the system's own player stays off as others arrive", async ({ page, context }) => {
+  const core = await webVersion(context, { "a.wav": {} });
+  const vtt = "WEBVTT\n\n00:00.000 --> 05:00.000\nHello\n";
+  const film = source("a.wav");
+  core.answers.auto_sources = [{ ...film, stream: { ...film.stream, subtitles: [{ url: `${FILMS}/a.srt`, lang: "eng" }] } }];
+  let answer!: () => void;
+  const late = new Promise<void>((resolve) => (answer = resolve));
+  core.answers.web_subtitles = async ({ videoId }: { videoId: string | null }) =>
+    videoId ? (await late, [{ lang: "eng", title: "Add-on", select: true, vtt }]) : [{ lang: "eng", title: "Own", select: true, vtt }];
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  const modes = () => page.evaluate(() => [...document.querySelector("video")!.textTracks].map((t) => t.mode));
+  await expect.poll(modes).toEqual(["showing"]);
+  // For a second after a new track, a change is the browser's own.
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => void (document.querySelector("video")!.textTracks[0].mode = "disabled"));
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  await expect(page.getByRole("menuitemradio", { name: /^Off$/ })).toHaveAttribute("aria-checked", "true");
+  answer();
+  await expect.poll(async () => (await modes()).length).toBe(2);
+  await page.waitForTimeout(300);
+  expect(await modes()).toEqual(["disabled", "disabled"]);
+});
+
 test("a subtitle delay holds for a subtitle chosen after it", async ({ page, context }) => {
   const core = await webVersion(context, { "a.wav": {} });
   const vtt = "WEBVTT\n\n00:10.000 --> 00:12.000\nHello\n";
@@ -203,6 +229,18 @@ test("a playlist whose address doesn't say so plays", async ({ page, context }) 
 
 test("a playlist the browser says it plays, and doesn't, plays", async ({ page, context }) => {
   const core = await webVersion(context, hls("film.m3u8"));
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
+  await saysOfHls(page, "maybe");
+  await onlyForThePage(context, "film.m3u8");
+  await watch(page);
+  await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => position(page)).toBeGreaterThan(0.3);
+});
+
+// The browser's own HLS was tried already: a quality that is gone leaves the others to hls.js.
+test("a playlist only hls.js plays gets past a quality that is gone", async ({ page, context }) => {
+  const quality = (name: string, bits: number) => `#EXT-X-STREAM-INF:BANDWIDTH=${bits},CODECS="mp4a.40.2"\n${FILMS}/${name}.m3u8\n`;
+  const core = await webVersion(context, { ...hls("film.m3u8", `#EXTM3U\n${quality("gone", 200000)}${quality("sound", 100000)}`), ...hls("sound.m3u8") });
   core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
   await saysOfHls(page, "maybe");
   await onlyForThePage(context, "film.m3u8");
