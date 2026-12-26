@@ -674,9 +674,9 @@ export class Account {
   }
 
   /**
-   * A new profile, in `lang` from its first launch (R-PROF-1: the language of whoever made it).
-   * The language goes first: without the profile it is a row nobody reads, and the profile
-   * without it would open in whatever each device speaks. Returns its uid.
+   * A new profile, in `lang` from its first launch, or in whatever each device speaks without one
+   * (R-SET-1: it takes only a language that was chosen). The language goes first: without the
+   * profile it is a row nobody reads. Returns its uid.
    */
   async createProfile({ name, avatar, kids = false, lang }) {
     this.requireRecent();
@@ -686,7 +686,7 @@ export class Account {
     if (profiles.length >= MAX_PROFILES) throw new AccountError("profile_limit");
     // As the apps make one: 16 random bytes, in hexadecimal.
     const uid = [...this.crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    await this.writeSetting(PROFILE_PREFS_PREFIX + uid, () => JSON.stringify({ [LANG_FIELD]: lang }));
+    if (lang) await this.writeSetting(PROFILE_PREFS_PREFIX + uid, () => JSON.stringify({ [LANG_FIELD]: lang }));
     const s = await this.fresh();
     await this.read(
       await this.request("rest/v1/profiles", {

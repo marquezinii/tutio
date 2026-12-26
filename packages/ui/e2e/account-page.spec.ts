@@ -451,6 +451,24 @@ test("a profile is made, renamed and deleted here", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Delete profile" })).toHaveCount(0);
 });
 
+test("a new profile takes a language only if one was chosen, or if it is a child's", async ({ page }) => {
+  const server = household();
+  server.settings = server.settings.filter((r) => r.key === "account.owner");
+  await servePage(page);
+  await serveSync(page, server);
+  await signIn(page, "#profiles");
+  for (const kids of [false, true]) {
+    const name = kids ? "Leo" : "Bia";
+    await page.getByRole("button", { name: "Add profile" }).click();
+    await page.getByLabel("Name").fill(name);
+    await page.getByLabel("Kids profile").setChecked(kids);
+    await page.getByRole("button", { name: "Create profile" }).click();
+    await expect(page.getByText(`${name} can start watching.`)).toBeVisible();
+    expect(prefsOf(server, String(server.profiles.at(-1)!.uid))).toEqual(kids ? { lang: "en" } : null);
+    await page.getByRole("navigation", { name: "Parts of your account" }).getByRole("link", { name: "Profiles" }).click();
+  }
+});
+
 test("a profile deleted meanwhile leaves the list, with the reason on the page", async ({ page }) => {
   const server = household();
   await servePage(page);

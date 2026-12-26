@@ -255,7 +255,7 @@ test("the page speaks the language asked for, else the browser's, else English",
 });
 
 // The page speaks two languages, the app five: what is written into a profile is the app's.
-test("a profile without a language gets the family's, not the page's", async () => {
+test("a kids profile without a language gets the family's, not the page's", async () => {
   const { appLanguage } = await import("../site/app/src/strings.mjs");
   assert.equal(appLanguage(undefined, "en", ["de-DE", "de", "en"]), "de");
   assert.equal(appLanguage(undefined, "en", ["es-AR"]), "es");
@@ -497,6 +497,9 @@ test("a new profile goes last, with its language there before it", async () => {
   assert.deepEqual(settings, [{ key: PROFILE_PREFS_PREFIX + uid, value: '{"lang":"es"}', updated_at: clock.now }]);
   const writes = server.calls.filter((c) => c.method === "POST" && c.path.startsWith("/rest/")).map((c) => c.path);
   assert.deepEqual(writes, ["/rest/v1/settings", "/rest/v1/profiles"]);
+  // No language chosen, none written: it goes on in each device's (R-SET-1).
+  await acc.createProfile({ name: "Leo", avatar: "a04" });
+  assert.deepEqual([profiles.length, settings.length], [4, 1]);
   for (let i = profiles.length; i < MAX_PROFILES; i++) profiles.push(person(`x${i}`, i));
   await rejects(acc.createProfile({ name: "Nine", avatar: "a03", lang: "es" }), "profile_limit");
   clock.now += REAUTH_AFTER_SECS + 1;

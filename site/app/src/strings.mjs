@@ -471,7 +471,7 @@ export function pickLang(search, languages) {
 }
 
 /**
- * The language to write into a profile that chose none: the main profile's choice, else the
+ * The language to write into a kids profile that chose none: the main profile's choice, else the
  * family's. The page speaks two languages and the app five, so the page's own only counts as
  * Portuguese (the app opens it so); then the browser's first that the app speaks.
  */

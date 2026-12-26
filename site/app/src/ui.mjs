@@ -829,7 +829,9 @@ function newProfileForm(cancel) {
       extra: setting("new-kids", S.kidsNew, S.kidsHint, kids),
       save: async ({ name, avatar }) => {
         const spoken = main?.prefs[LANG_FIELD];
-        const uid = await account.createProfile({ name, avatar, kids: kids.checked, lang: appLanguage(spoken, lang, navigator.languages) });
+        // Only a kids profile needs one: its country rates the titles (R-PROF-10).
+        const starts = kids.checked ? appLanguage(spoken, lang, navigator.languages) : spoken;
+        const uid = await account.createProfile({ name, avatar, kids: kids.checked, lang: starts });
         await go(profileHref(uid), tr("profileCreated", { name: name.trim() }));
       },
     },
