@@ -1,10 +1,11 @@
 //! Fan-out helpers that query many addons at once without letting a slow or broken
 //! addon hold up the others.
 
+use std::pin::pin;
 use std::time::Duration;
 
-use futures::StreamExt;
 use futures::stream::{FuturesUnordered, Stream as FutStream};
+use futures::{FutureExt, StreamExt};
 use serde::Serialize;
 
 use crate::addon::{Addon, AddonClient, Resource};
@@ -183,36 +184,54 @@ pub fn streams_from_all<'a>(
 ///
 /// Every addon is asked at once, so add-ons that are down (free hosting asleep) cost one
 /// timeout instead of one each. The answer still follows the person's order: an addon's
-/// metadata is used once every addon above it has failed.
+/// metadata is used once every addon above it has failed. One that hung over a page moments ago
+/// is waited for only a little when another has the title ([`AddonClient::hung_on_a_page`]).
+///
+/// A series without episodes can't be watched: such a page gives way to the next add-on's, and
+/// is used when none has them.
 pub async fn first_meta(
     client: &AddonClient,
     addons: &[Addon],
     kind: &str,
     id: &str,
 ) -> Result<Meta> {
-    let mut pending = addons
-        .iter()
+    let asked: Vec<&Addon> = (addons.iter())
         .filter(|a| a.supports(Resource::Meta, kind, id))
-        .enumerate()
-        .map(|(i, a)| async move { (i, a, client.meta(a, kind, id).await) })
+        .collect();
+    let hung: Vec<bool> = asked.iter().map(|a| client.hung_on_a_page(a)).collect();
+    let mut pending = (asked.iter().enumerate())
+        .map(|(i, a)| async move { (i, client.meta(a, kind, id).await) })
         .collect::<FuturesUnordered<_>>();
-    let mut answers: Vec<Option<Result<Meta>>> = (0..pending.len()).map(|_| None).collect();
-    let mut next = 0;
-    let mut last_err = None;
-    while let Some((i, addon, result)) = pending.next().await {
-        if let Err(e) = &result {
-            tracing::warn!(addon = %addon.manifest.id, error = %e, "meta request failed");
-        }
-        answers[i] = Some(result);
-        // Settle in order: stop at the first addon that hasn't answered yet.
-        while let Some(answer) = answers.get_mut(next).and_then(Option::take) {
-            match answer {
-                Ok(meta) => return Ok(meta),
-                // One that didn't answer may still have it: that is what is told.
-                Err(e) if last_err.is_some() && e.is_no_details() => {}
-                Err(e) => last_err = Some(e),
+    let mut answers: Vec<Option<Result<Meta>>> = asked.iter().map(|_| None).collect();
+    let whole = |meta: &Meta| kind != "series" || !meta.videos.is_empty();
+    let mut grace = pin!(crate::rt::sleep(client.page_grace()).fuse());
+    let mut late = false;
+    loop {
+        futures::select! {
+            answer = pending.next() => {
+                let Some((i, result)) = answer else { break };
+                if let Err(e) = &result {
+                    tracing::warn!(addon = %asked[i].manifest.id, error = %e, "meta request failed");
+                }
+                answers[i] = Some(result);
             }
-            next += 1;
+            () = grace => late = true,
+        }
+        // In order: up to the first addon still worth waiting for.
+        let settled = (answers.iter().zip(&hung))
+            .take_while(|(answer, hung)| answer.is_some() || (late && **hung))
+            .position(|(answer, _)| matches!(answer, Some(Ok(meta)) if whole(meta)));
+        if let Some(answer) = settled.and_then(|i| answers[i].take()) {
+            return answer;
+        }
+    }
+    let mut last_err = None;
+    for answer in answers.into_iter().flatten() {
+        match answer {
+            Ok(meta) => return Ok(meta),
+            // One that didn't answer may still have it: that is what is told.
+            Err(e) if last_err.is_some() && e.is_no_details() => {}
+            Err(e) => last_err = Some(e),
         }
     }
     Err(last_err.unwrap_or_else(|| Error::no_details(id)))
@@ -260,7 +279,7 @@ mod tests {
     async fn meta_addon(name: &str, answer: ResponseTemplate) -> (MockServer, Addon) {
         let s = MockServer::start().await;
         let manifest = serde_json::json!({
-            "id": name, "name": name, "types": ["movie"], "resources": ["meta"]
+            "id": name, "name": name, "types": ["movie", "series"], "resources": ["meta"]
         });
         Mock::given(method("GET"))
             .and(path("/manifest.json"))
@@ -268,7 +287,7 @@ mod tests {
             .mount(&s)
             .await;
         Mock::given(method("GET"))
-            .and(path_regex("^/meta/movie/"))
+            .and(path_regex("^/meta/(movie|series)/"))
             .respond_with(answer)
             .mount(&s)
             .await;
@@ -302,6 +321,44 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// An add-on asleep above one that answers holds up the first title, not every one after it.
+    /// Back in time, it is waited for again: the order decides, not the speed.
+    #[tokio::test]
+    async fn an_addon_that_hung_holds_up_only_the_first_title() {
+        let limit = Duration::from_millis(1200);
+        let client = AddonClient::new(limit);
+        let (asleep, above) = meta_addon("above", meta_from("Above").set_delay(limit * 2)).await;
+        let (_b, below) = meta_addon("below", meta_from("Below")).await;
+        let addons = [above.clone(), below];
+        let open = async || {
+            let since = std::time::Instant::now();
+            let meta = first_meta(&client, &addons, "movie", "tt1").await.unwrap();
+            (meta.preview.name, since.elapsed())
+        };
+        let (name, took) = open().await;
+        assert_eq!(name, "Below");
+        assert!(took >= limit, "{took:?}");
+        for _ in 0..2 {
+            let (name, took) = open().await;
+            assert_eq!(name, "Below");
+            assert!(took >= limit / 4 && took < limit * 3 / 4, "{took:?}");
+        }
+        // Alone, it still has all of its time.
+        let since = std::time::Instant::now();
+        let alone = first_meta(&client, std::slice::from_ref(&above), "movie", "tt1").await;
+        assert!(alone.is_err() && since.elapsed() >= limit);
+
+        let answers = |delay: Duration| {
+            Mock::given(path_regex("^/meta/")).respond_with(meta_from("Above").set_delay(delay))
+        };
+        asleep.reset().await;
+        answers(Duration::ZERO).mount(&asleep).await;
+        assert_eq!(open().await.0, "Above");
+        asleep.reset().await;
+        answers(limit / 2).mount(&asleep).await;
+        assert_eq!(open().await.0, "Above", "slow, but it answers");
     }
 
     #[tokio::test]
@@ -360,6 +417,36 @@ mod tests {
         let (_b, with) = meta_addon("with", meta_from("One")).await;
         let got = first_meta(&AddonClient::default(), &[without, with], "movie", "tt1").await;
         assert_eq!(got.unwrap().preview.name, "One");
+    }
+
+    /// A series can't be watched from a page without episodes (an add-on whose own source of them
+    /// failed answers that): the next add-on's is used, and that one only when nobody has them.
+    #[tokio::test]
+    async fn a_series_page_without_episodes_gives_way_to_one_that_has_them() {
+        let page = |name: &str, videos: serde_json::Value| {
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "meta": {
+                "id": "tt1", "type": "series", "name": name, "videos": videos
+            } }))
+        };
+        let one = serde_json::json!([{ "id": "tt1:1:1", "season": 1, "episode": 1 }]);
+        let (_a, none) = meta_addon("none", page("None", serde_json::json!([]))).await;
+        let (_b, less) = meta_addon("less", page("Less", serde_json::Value::Null)).await;
+        let (_c, has) = meta_addon("has", page("Has", one)).await;
+        let (_d, down) = meta_addon("down", ResponseTemplate::new(500)).await;
+        let client = AddonClient::default();
+        for (addons, kind, name) in [
+            (vec![&none, &has], "series", "Has"),
+            (vec![&down, &none, &has], "series", "Has"),
+            (vec![&none, &less], "series", "None"),
+            (vec![&none, &down], "series", "None"),
+            (vec![&down, &less, &none], "series", "Less"),
+            // A film has none to miss.
+            (vec![&none, &has], "movie", "None"),
+        ] {
+            let addons: Vec<Addon> = addons.into_iter().cloned().collect();
+            let got = first_meta(&client, &addons, kind, "tt1").await.unwrap();
+            assert_eq!(got.preview.name, name, "{kind}");
+        }
     }
 
     /// Some add-ons answer with their own id for a title asked by its IMDb one. The library, the
