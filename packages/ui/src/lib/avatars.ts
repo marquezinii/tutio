@@ -1,5 +1,6 @@
 // Built-in profile avatars: illustrated portraits shipped with the app in `static/avatars`.
 // Each one comes in two sizes, so a row of small tiles never decodes the big pictures.
+import { hash } from "./hash.ts";
 
 interface AvatarArt {
   /** Stored on the profile and synced: never rename one that has shipped. */
@@ -37,9 +38,7 @@ export function avatarArt(id: string | null | undefined): AvatarArt | undefined 
  */
 export function profileAvatar(avatar: string | null | undefined, uid: string): string {
   if (avatar === INITIAL_AVATAR || (avatar && BY_ID.has(avatar))) return avatar;
-  let h = 2166136261;
-  for (let i = 0; i < uid.length; i++) h = Math.imul(h ^ uid.charCodeAt(i), 16777619);
-  return AVATARS[(h >>> 0) % AVATARS.length].id;
+  return AVATARS[hash(uid) % AVATARS.length].id;
 }
 
 /** Picture for a tile `size` CSS pixels wide: the 128px file covers small tiles on dense screens. */

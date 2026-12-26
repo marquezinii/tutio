@@ -22,7 +22,8 @@ body:
       options:
         - Windows
         - Android (phone / celular)
-        - Both / Os dois
+        - Browser / Navegador (app.tutio.online)
+        - More than one / Mais de um
     validations:
       required: true
   - type: input

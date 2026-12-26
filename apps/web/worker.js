@@ -4,7 +4,8 @@
 //   page → worker  {type: "start", take}            open the database (take: wait for another tab to let go)
 //                  {type: "call", id, cmd, args}    run one command (args: JSON text)
 //   worker → page  {type: "ready"} | {type: "busy"}
-//                  {type: "failed", error, database}    (database: it is there and doesn't open)
+//                  {type: "failed", error, database, program}    (database: it is there and doesn't
+//                                                     open; program: the core didn't come)
 //                  {type: "result", id, ok, value | error}
 //                  {type: "event", name, payload}    sync-changed, addons-changed, streams, subtitles
 //                                                     (payload: JSON text)
@@ -54,7 +55,7 @@ function begin(take) {
         await open();
       } catch (e) {
         starting = false;
-        postMessage({ type: "failed", error: String(e), database: loaded && !HELD.test(String(e)) });
+        postMessage({ type: "failed", error: String(e), database: loaded && !HELD.test(String(e)), program: !loaded });
         return;
       }
       postMessage({ type: "ready" });

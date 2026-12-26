@@ -1,6 +1,7 @@
 // How the pages name one catalog, link to it and order the kinds of title. Home, Explore, the
 // title page and Settings each need the same spellings: a key written by one page is read by
 // another (a hidden row, a "See all" address), so they are written once here.
+import { hash } from "./hash.ts";
 import { t } from "./i18n/index.svelte";
 import type { CatalogRef, DiscoverCatalog, Meta } from "./types";
 
@@ -17,8 +18,12 @@ export function catalogName(c: CatalogRef): string {
 /** A catalog as a Home row (`transportUrl|type|id`): the key the `home` setting hides it by. */
 export const rowKey = (c: CatalogRef) => `${c.transportUrl}|${c.type}|${c.id}`;
 
-/** A catalog among those of its type on Explore (`transportUrl|id`): the `catalog` of its address. */
-export const exploreKey = (c: CatalogRef) => `${c.transportUrl}|${c.id}`;
+/**
+ * A catalog among those of its type on Explore: the `catalog` of its address. The add-on goes in as
+ * a number, never as its own address, which may carry a personal key: a link is shown in the
+ * browser's status and address bars, copied, and kept in a history that signing out can't erase.
+ */
+export const exploreKey = (c: CatalogRef) => `${hash(c.transportUrl).toString(36)}|${c.id}`;
 
 /** The Explore page opened on this catalog (and genre or year), for a row's "See all". */
 export function exploreLink(c: CatalogRef, genre?: string): string {

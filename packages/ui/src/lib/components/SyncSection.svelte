@@ -181,7 +181,7 @@
 <section id="sync">
   <header>
     <h2>{t("sync.title")}</h2>
-    <p>{t("sync.text")}</p>
+    <p>{t(inWeb ? "sync.textWeb" : "sync.text")}</p>
   </header>
 
   <!-- Signed in comes first even with no server to reach (a self-hosted address that is no

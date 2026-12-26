@@ -39,7 +39,7 @@ jobs:
     permissions:
       pull-requests: read
     # On main every push may become a release, which only checks that this run succeeded:
-    # there every job runs, so no app ships code a skipped job never checked.
+    # there every job an app depends on runs, so none ships code a skipped job never checked.
     outputs:
       core: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       ui: ${{ steps.filter.outputs.ui == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
@@ -48,6 +48,8 @@ jobs:
       signer: ${{ steps.filter.outputs.signer == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       tooling: ${{ steps.filter.outputs.tooling == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       web: ${{ steps.filter.outputs.web == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      # Not on main: sync-server says why.
+      sync: ${{ steps.filter.outputs.sync }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,6 +71,7 @@ jobs:
               # The account page shows the portraits these rules pick, and offers what the apps'
               # Settings do (account-page.test.mjs).
               - packages/ui/src/lib/avatars.ts
+              - packages/ui/src/lib/hash.ts
               - packages/ui/src/lib/langChoices.ts
               - packages/ui/src/lib/mock.ts
               - packages/ui/src/lib/i18n/index.svelte.ts
@@ -108,6 +111,8 @@ jobs:
               - apps/*/src-tauri/Cargo.toml
               - apps/*/src-tauri/tauri.conf.json
               - packages/ui/src/lib/commands.test.ts
+              - packages/ui/src/lib/web.test.ts
+              - packages/ui/src/lib/player/soundDsp.test.ts
               # Numbers the interface, the core and the server each keep (model.test.mjs).
               - packages/ui/src/lib/episodes.ts
               - packages/ui/src/lib/localize.svelte.ts
@@ -145,9 +150,22 @@ jobs:
               - package.json
               - pnpm-lock.yaml
               - pnpm-workspace.yaml
+            # The sync server and what speaks to it in the live tests (sync-server).
+            sync:
+              - supabase/migrations/**
+              - supabase/functions/**
+              - supabase/config.jsonc
+              - crates/tutio-core/src/sync/**
+              - crates/tutio-core/tests/live_*.rs
+              - site/app/src/account.mjs
+              - site/app/src/view.mjs
+              - scripts/account-page-live.mjs
+              # The job itself, and the Supabase CLI's version.
+              - .github/workflows/ci.yml
+              - package.json
             # The Rust lib.rs files below hold the command lists packages/ui/src/lib/commands.test.ts
-            # compares, and the core's sound files what its sound modes are checked against
-            # (scripts/architecture.test.mjs checks they stay here).
+            # and web.test.ts compare, and the core's sound files what its sound modes are checked
+            # against (scripts/architecture.test.mjs checks they stay here).
             ui:
               - .github/workflows/ci.yml
               - .node-version
@@ -156,6 +174,7 @@ jobs:
               - pnpm-workspace.yaml
               - packages/ui/**
               - crates/tutio-shell/src/lib.rs
+              - crates/tutio-web/src/lib.rs
               - apps/desktop/src-tauri/src/lib.rs
               - apps/android/src-tauri/src/lib.rs
               - crates/tutio-core/src/sound.json
@@ -385,8 +404,8 @@ jobs:
   # Tutio in the browser (crates/tutio-web + apps/web): the commands lint for wasm32, and the
   # whole thing builds the way it ships (the core through wasm-bindgen, the worker, the interface
   # in web mode), under N-11's limit on what a browser downloads to start (build.mjs fails over
-  # it). No server or TMDB token here: a build without them only lacks the account and titles in
-  # the app's language. Checked in a browser by hand against the local stack (docs/releasing.md).
+  # it), and then opens in a browser. The account is still checked by hand, against the local
+  # stack (docs/releasing.md).
   web:
     name: Web version (wasm32)
     needs: changes
@@ -441,6 +460,26 @@ jobs:
           TUTIO_TRAKT_CLIENT_ID: ${{ secrets.TUTIO_TRAKT_CLIENT_ID }}
           TUTIO_SIMKL_CLIENT_ID: ${{ secrets.TUTIO_SIMKL_CLIENT_ID }}
         run: WASM_BINDGEN="$HOME/.wasm-bindgen-cli/bin/wasm-bindgen" node apps/web/build.mjs
+      # The one place the released wasm runs before a visitor's browser: it opens, answers, and
+      # finds its database again after a reload (packages/ui/e2e-web), cut off from the internet.
+      # The browser is the one the ui job keeps.
+      - id: playwright
+        run: echo "version=$(pnpm --filter @tutio/ui exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: browsers
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm --filter @tutio/ui exec playwright install --only-shell chromium
+      - name: The build opens in a browser
+        run: pnpm --filter @tutio/ui e2e:web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: e2e-web-traces
+          path: packages/ui/test-results
+          retention-days: 7
       # app.tutio.online as it would go live: the account page and the web app, each under its
       # own CSP. Only with the server's address (none on pull requests or Dependabot's pushes).
       - name: The app host's files
@@ -460,6 +499,69 @@ jobs:
           path: site/app/dist
           retention-days: 7
           if-no-files-found: error
+
+  # The sync server on a real database: the migrations and the sign-up function in the Supabase
+  # CLI's local stack (the runner's Docker), and the live tests of the core and the account page
+  # against it (tests/live_sync.rs, tests/live_limits.rs). It knows no production project and no
+  # secret: the keys are the ones every local stack makes for itself.
+  # Not for main, neither pushes nor pull requests into it: every change came through dev, where
+  # this ran, and a registry that doesn't answer must not hold a release back.
+  sync-server:
+    name: Sync server (local stack)
+    needs: changes
+    if: needs.changes.outputs.sync == 'true' && github.ref != 'refs/heads/main' && github.base_ref != 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust (the version in rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Reads the core job's and keeps none of its own (see "Caches" at the top).
+          shared-key: core
+          save-if: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # The live tests also run the account page's own module, in Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Without the services the tests don't use. A start that works ends by printing the stack's
+      # keys, so what it says is shown only when it fails.
+      - name: Start the local stack
+        run: |
+          if ! pnpm supabase start -x realtime,storage-api,imgproxy,postgres-meta,studio,logflare,vector,supavisor > "$RUNNER_TEMP/start.log" 2>&1; then
+            tail -n 100 "$RUNNER_TEMP/start.log"
+            exit 1
+          fi
+      # One test stays out: a_push_near_the_cap_lands_quickly compares two timings, which a
+      # shared runner can't promise.
+      - name: Live tests
+        env:
+          TUTIO_LIVE_URL: http://127.0.0.1:54321
+        run: |
+          pnpm --silent supabase status -o env > "$RUNNER_TEMP/stack.env"
+          stack() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$RUNNER_TEMP/stack.env"; }
+          TUTIO_LIVE_KEY="$(stack PUBLISHABLE_KEY)"
+          TUTIO_LIVE_SECRET_KEY="$(stack SECRET_KEY)"
+          export TUTIO_LIVE_KEY TUTIO_LIVE_SECRET_KEY
+          # Without them every test would say "skipping" and pass.
+          if [ -z "$TUTIO_LIVE_KEY" ] || [ -z "$TUTIO_LIVE_SECRET_KEY" ]; then
+            echo "::error::supabase status gave no PUBLISHABLE_KEY or no SECRET_KEY"
+            exit 1
+          fi
+          cargo test -p tutio-core --no-fail-fast --test live_sync --test live_limits -- \
+            --ignored --nocapture --skip a_push_near_the_cap_lands_quickly | tee live.log
+          # What passed must be all of them but that one: the pipe hides cargo's own failure, and
+          # a filter that matches nothing would pass silently.
+          passed="$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' live.log | awk '{ n += $1 } END { print n + 0 }')"
+          all="$(cat crates/tutio-core/tests/live_sync.rs crates/tutio-core/tests/live_limits.rs | grep -c '^#\[ignore')"
+          echo "$passed of $all live tests passed, one left out"
+          test "$passed" -eq "$((all - 1))"
 
   ui:
     name: Interface (packages/ui)
@@ -636,7 +738,7 @@ jobs:
   # parts nothing touched, are fine).
   result:
     name: CI result
-    needs: [changes, secrets, updater-signer, tooling, core, core-wasm, web, ui, desktop, android, android-sign]
+    needs: [changes, secrets, updater-signer, tooling, core, core-wasm, web, sync-server, ui, desktop, android, android-sign]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

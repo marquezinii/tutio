@@ -351,7 +351,9 @@ test.describe("where the film was left", () => {
     await expect.poll(() => position(page)).toBeGreaterThan(2);
     const from = core.asked.length;
     await page.close({ runBeforeUnload: true });
-    await expect.poll(() => core.asked.slice(from).map((a) => a.cmd)).toEqual(["progress_save", "sync_now"]);
+    // A third save may follow: closing also hides the tab, which saves again, and only chance says
+    // whether that one still reaches the worker.
+    await expect.poll(() => core.asked.slice(from, from + 2).map((a) => a.cmd)).toEqual(["progress_save", "sync_now"]);
     expect(saved(core).at(-1)!.positionSecs).toBeGreaterThan(1.5);
   });
 });

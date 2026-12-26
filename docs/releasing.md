@@ -121,8 +121,9 @@
   Windows and Android (spec requirement P-1).
 
 - **Optional: an Environment for the signing secrets.** The keys only reach the `*-sign` jobs
-  now; a GitHub Environment limited to `main` holding `TAURI_SIGNING_*` and `ANDROID_KEY*`
-  would also keep them from a workflow edited on another branch. GitHub settings: yours.
+  and CI's `updater-signer` now; a GitHub Environment limited to `main` holding
+  `TAURI_SIGNING_*` and `ANDROID_KEY*` would also keep them from a workflow edited on another
+  branch (and from CI's own two jobs on `dev`). GitHub settings: yours.
 - **Dependabot now opens Gradle PRs** (Media3, the FFmpeg decoder): each one needs
   `node scripts/third-party-notices.mjs` run on it before CI passes.
 
@@ -205,8 +206,9 @@ The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/re
 `.github/workflows/release.yml`, on every push to `main` (manual runs too, and only from `main`):
 
 1. **plan**: waits for CI on the same commit (a red or cancelled CI ships nothing; on `main` CI
-   runs every job, not only those for what changed; there the live TMDB check alone may fail
-   without failing the run, so a TMDB outage can't hold back a release), checks the
+   runs every job, not only those for what changed, except the live sync tests, which run on
+   `dev`; there the live TMDB check alone may fail without failing the run, so a TMDB outage
+   can't hold back a release), checks the
    commit is still the tip of `main` (re-running an old run publishes nothing), runs the rules above, picks the version (`scripts/set-version.mjs`:
    `1.<minutes since 2025-01-01 UTC>.<year>`, always growing, so updaters can tell which is
    newer) and opens a **draft** release `v<version>` with notes for what ships.
@@ -275,15 +277,16 @@ no job that holds one runs code the project doesn't own. The builds (pnpm, vite 
 cargo with every crate's `build.rs` and proc-macros, Gradle and its plugins) run without the
 keys and upload what they made; the `*-sign` jobs check out only the few files they read, run
 Node and the Android SDK's signer, and nothing else. CI's `android-sign` (pushes only) does the
-same for the phone test builds. `scripts/workflow-secrets.test.mjs` fails if a job that sees
-`TAURI_SIGNING_*` or `ANDROID_KEY*` also installs packages, runs cargo, Gradle or `tauri build`,
-directly or through one of `.github/actions`.
+same for the phone test builds, and its `updater-signer` tries the Windows key on a throwaway
+file. `scripts/workflow-secrets.test.mjs` fails if a job that sees `TAURI_SIGNING_*` or
+`ANDROID_KEY*` also installs packages, runs cargo, Gradle or `tauri build`, directly or through
+one of `.github/actions`.
 
 ## Secrets the workflows use
 
 | Secret | For |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`). Only `release.yml`'s `windows-sign` job sees them |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`). Only two jobs see them: `release.yml`'s `windows-sign` and CI's `updater-signer`, which signs a throwaway file on pushes that touch the signer |
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key. Only the `android-sign` jobs (CI and Release) see them |
 | `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
 | `TUTIO_TRAKT_CLIENT_ID`, `TUTIO_SIMKL_CLIENT_ID` | The Trakt and SIMKL apps' public client ids, baked into both apps (Settings › Connected services). Without one, that service isn't offered. Neither app has a client secret |
