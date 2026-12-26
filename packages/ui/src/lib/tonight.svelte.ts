@@ -249,13 +249,13 @@ export class TonightVisit {
     return this.#evening.out.has(id) || this.#evening.refused.has(id);
   }
 
-  /** What this wish had on screen before, if it was asked for already. */
+  /** What this wish had on screen before, if it was asked for already, without what was turned
+   * down since under another one. */
   #recall() {
     const before = this.#evening.shown.get(keyOf(this.wish));
     if (!before) return;
-    this.answer = before.answer;
     this.moods = before.answer.moods;
-    this.#seat(before.seats);
+    this.#lay(before.answer, before.seats, before.seats.includes(null));
     this.#waiting = false;
   }
 

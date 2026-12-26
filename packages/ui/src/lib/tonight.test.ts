@@ -266,6 +266,24 @@ describe("turning one down", () => {
     expect(ids(v)).toEqual(["a", "b", "d"]);
   });
 
+  it("one_turned_down_under_another_mood_does_not_come_back_with_the_wish_before", async () => {
+    let slow: Promise<Tonight> | undefined;
+    const b = backend((_t, mood) => slow ?? Promise.resolve(answer(mood ? ["a", "x", "y", "z"] : ["a", "b", "c", "d"])));
+    const v = new TonightVisit(b, 1, false, any);
+    await v.open();
+    await v.ask({ minutes: null, mood: "laugh" });
+    v.next("a");
+    expect(ids(v)).toEqual(["z", "x", "y"]);
+    // Back to the first wish, while its answer is on its way.
+    const late = pending<Tonight>();
+    slow = late.promise;
+    const asked = v.ask(any);
+    expect(ids(v)).toEqual(["d", "b", "c"]);
+    late.answer(answer(["a", "b", "c", "d"]));
+    await asked;
+    expect(ids(v)).toEqual(["d", "b", "c"]);
+  });
+
   it("one_allowed_again_elsewhere_is_back_on_the_next_visit", async () => {
     let picks = ["a", "b", "c", "d"];
     const b = backend(async () => answer(picks));
