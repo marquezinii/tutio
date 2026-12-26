@@ -23,8 +23,8 @@ thread_local! {
 
 /// The worker around the core.
 struct Worker {
-    /// Called with an event's name (`sync-changed`, `addons-changed`, `streams`) and its data as
-    /// JSON text.
+    /// Called with an event's name (`sync-changed`, `addons-changed`, `streams`, `subtitles`) and
+    /// its data as JSON text.
     on_event: js_sys::Function,
     pool: OpfsSAHPoolUtil,
 }

@@ -153,7 +153,7 @@ test("the browser answers with the apps' shapes and asks for the apps' arguments
   const asked = new Set(Object.values(web).flatMap((t) => [...t.matchAll(/\barg(?:::<[^(]*>)?\(&?\w+, "(\w+)"\)/g)].map((m) => m[1])));
   assert.ok(asked.size > 30, `only ${asked.size} read`);
   // Those of the commands only the browser has (`web_streams`, `web_sound`…).
-  const webOnly = ["caps", "channel", "fileName", "mode", "streamSubtitles"];
+  const webOnly = ["caps", "channel", "mode", "stream"];
   assert.deepEqual([...asked].filter((a) => !taken.has(a)).sort(), webOnly, "arguments no command has");
 });
 

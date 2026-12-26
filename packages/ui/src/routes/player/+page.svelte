@@ -656,7 +656,7 @@
   // On phones the bar (seek row + big buttons) takes a larger share of the screen.
   $effect(() => {
     const up = showUi && !pip;
-    if (inTauri) api.playerSet("sub-margin-y", up ? (touchPlayer ? 210 : 120) : 22).catch(() => {});
+    if (inTauri || inWeb) api.playerSet("sub-margin-y", up ? (touchPlayer ? 210 : 120) : 22).catch(() => {});
   });
 
   function poke() {
