@@ -408,8 +408,6 @@ pub async fn sync_sign_out(
     if let (Some(c), Some(s)) = (cloud, session) {
         c.sign_out(state.client.http(), &s).await;
     }
-    save_session(&state, None);
-    *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
     let name = default_name
         .map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty())
@@ -423,6 +421,10 @@ pub async fn sync_sign_out(
             &[tutio_core::CINEMETA_URL, tutio_core::OPENSUBTITLES_URL],
         )
         .map_err(err)?;
+    // Only now: the saved one went with the data, and had this failed, the device is still that
+    // account's, for signing out again to finish.
+    *state.sync_session.lock().unwrap() = None;
+    *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
     *state.profile.lock().unwrap() = tutio_core::store::SEEDED_PROFILE;
     let _ = state.reload_addons().await;
     // A removed stock add-on comes back now, not only at the next launch (R-SYNC-5).

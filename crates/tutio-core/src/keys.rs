@@ -144,6 +144,10 @@ pub fn language_rating(uid: &str) -> String {
     format!("{LANGUAGE_RATING_PREFIX}{uid}")
 }
 
+/// The rows hidden from Home on this device (JSON, written by the interface), each by its
+/// add-on's whole address, personal key included: it leaves with the account.
+pub const HOME: &str = "home";
+
 /// Set once the welcome screen was answered on this device (written by the interface).
 pub const WELCOME_DONE: &str = "welcome_done";
 
@@ -254,6 +258,7 @@ mod tests {
             !travels_in_backup(LANGUAGE_SYSTEM),
             "what this device's system said"
         );
+        assert_eq!(HOME, "home");
         assert_eq!(WELCOME_DONE, "welcome_done");
         assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");
         assert_eq!(DEFAULTS_OPENSUBTITLES, "defaults.opensubtitles");
@@ -292,7 +297,7 @@ mod tests {
 
     #[test]
     fn backups_carry_preferences_but_not_sign_in_profile_ids_or_the_main_profile() {
-        for key in [PLAYER, LANGUAGE, "home", DEFAULTS_CINEMETA, ANISKIP] {
+        for key in [PLAYER, LANGUAGE, HOME, DEFAULTS_CINEMETA, ANISKIP] {
             assert!(travels_in_backup(key), "{key}");
         }
         for key in [

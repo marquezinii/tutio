@@ -99,6 +99,12 @@ impl Store {
     /// history and add-ons (which can carry personal keys). Leaves one fresh default profile
     /// named `default_name` and the stock add-ons, so the device is "pristine" again. It stays in
     /// the language of whoever signed out, which is on the screen.
+    ///
+    /// What the device kept for itself about those add-ons and titles goes too (cached pages,
+    /// what played from where, the rows hidden from Home): it holds the add-ons' addresses, and
+    /// the next person's backup would carry them. So does the copy of the database an update
+    /// took. The saved session goes in the same transaction: with it gone and the rest still
+    /// here, whoever signed in next would send all of it to their own account.
     pub fn forget_account(&self, default_name: &str, keep_addons: &[&str]) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         if let Some(language) = self.language(self.starting_profile()?)? {
@@ -112,11 +118,13 @@ impl Store {
              DELETE FROM viewing; DELETE FROM viewing_titles;
              DELETE FROM profiles;",
         )?;
+        self.cache_clear()?;
+        self.clear_source_history()?;
         tx.execute(
             "DELETE FROM settings WHERE key LIKE ?1 || '%' OR key LIKE ?2 || '%'
                OR key LIKE ?3 || '%' OR key LIKE ?4 || '%'
                OR key LIKE ?5 || '%' OR key LIKE ?6 || '%' OR key = ?7 OR key LIKE ?8 || '%'
-               OR key IN (?9, ?10, ?11)",
+               OR key IN (?9, ?10, ?11, ?12, ?13)",
             [
                 keys::CURSOR_PREFIX,
                 keys::PENDING_ADDONS_PREFIX,
@@ -130,6 +138,8 @@ impl Store {
                 keys::DEFAULTS_CINEMETA,
                 keys::DEFAULTS_OPENSUBTITLES,
                 keys::SYNC_DEVICE,
+                keys::SYNC_SESSION,
+                keys::HOME,
             ],
         )?;
         tx.execute(
@@ -151,6 +161,7 @@ impl Store {
              UPDATE addons SET enabled = 1, dirty = 1, updated_at = 0;"
         ))?;
         tx.commit()?;
+        self.remove_migration_copies();
         Ok(())
     }
 
@@ -324,10 +335,19 @@ mod tests {
         // The next account's first profile gets the same local id: these aren't its tries.
         s.set_setting(&keys::pin_tries(SEEDED_PROFILE), "{}")
             .unwrap();
-        for url in [
-            "https://a/manifest.json",
-            "https://mine/key=123/manifest.json",
-        ] {
+        let mine = "https://mine/key=123/manifest.json";
+        s.cache_put(&format!("meta|movie|tt9|{mine}"), "{}")
+            .unwrap();
+        s.record_addon_attempt(mine, true, 1).unwrap();
+        s.record_source_attempt("link", true).unwrap();
+        s.set_setting(
+            keys::HOME,
+            &serde_json::json!({"hidden": [format!("{mine}|movie|top")]}).to_string(),
+        )
+        .unwrap();
+        s.set_setting(keys::SYNC_SESSION, r#"{"access_token":"a"}"#)
+            .unwrap();
+        for url in ["https://a/manifest.json", mine] {
             s.upsert_addon(&crate::Addon {
                 transport_url: url.into(),
                 manifest: serde_json::from_value(serde_json::json!({"id": url, "name": url}))
@@ -371,6 +391,43 @@ mod tests {
         );
         let out = s.outbox().unwrap();
         assert!(out.library.is_empty() && out.progress.is_empty() && out.watched.is_empty());
+        // Nothing names the add-on that was here, its key included, nor what played from it.
+        let backup = serde_json::to_string(&s.export().unwrap()).unwrap();
+        assert!(!backup.contains("key=123"), "{backup}");
+        for table in ["cache", "source_stats", "link_stats"] {
+            let left: i64 = s
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(left, 0, "{table}");
+        }
+        // With it here, the next start would still be signed in, over an empty device.
+        assert_eq!(s.setting(keys::SYNC_SESSION).unwrap(), None);
+    }
+
+    /// Stopped halfway (a full disk, the app killed), nothing changed: still signed in, with
+    /// everything here. Signed out over the old data, the next account would get it.
+    #[test]
+    fn a_sign_out_that_fails_leaves_the_session_too() {
+        let s = Store::open_in_memory().unwrap();
+        s.add_to_library(SEEDED_PROFILE, "tt1", "movie", "One", None)
+            .unwrap();
+        s.set_setting(keys::SYNC_SESSION, "session").unwrap();
+        s.conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER full BEFORE INSERT ON profiles
+                 BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+            )
+            .unwrap();
+        assert!(s.forget_account("Me", &[]).is_err());
+        assert_eq!(
+            s.setting(keys::SYNC_SESSION).unwrap().as_deref(),
+            Some("session")
+        );
+        assert_eq!(s.library(SEEDED_PROFILE).unwrap().len(), 1);
+        s.conn.execute_batch("DROP TRIGGER full").unwrap();
+        s.forget_account("Me", &[]).unwrap();
+        assert_eq!(s.setting(keys::SYNC_SESSION).unwrap(), None);
     }
 
     /// R-SYNC-5: the device is left with both default add-ons, also one that was removed.
