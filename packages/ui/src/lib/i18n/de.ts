@@ -388,6 +388,8 @@ export default {
   "sync.signOut": "Abmelden",
   "sync.signOutHint":
     "Beim Abmelden werden die Profile, die Mediathek, die Listen, die Add-ons, der Fortschritt und die Gesehen-Markierungen dieses Kontos von diesem Gerät entfernt. In deinem Konto bleiben sie erhalten. Was die Profile nur auf diesem Gerät haben, etwa ihre Angaben in Entdecken oder einen verbundenen Dienst, wird gelöscht.",
+  "sync.signOutCopy":
+    "Tutio behält eine Kopie von alldem 30 Tage lang in seinem eigenen Ordner auf diesem Computer, als letzte Reserve.",
   "sync.confirmSignOut": "Auf diesem Gerät abmelden",
   "sync.signOutUnsent":
     "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, gehen sie verloren. Um sie zu behalten, wähle vorher „Backup exportieren“.",

@@ -72,7 +72,7 @@ export const HELP = {
 <p>Viajam com a conta só os perfis (com o PIN de cada um, guardado só como hash, e se é infantil), o idioma, o áudio e as legendas que cada um escolheu, a biblioteca, as listas, o progresso, as marcas de visto, o tempo assistido, os endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada. As fontes dos vídeos, a qualidade, o som, a aparência e o histórico das fontes ficam no aparelho.</p>
 <ul>
 <li><b>Esqueceu a senha?</b> Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.</li>
-<li><b>Sair da conta</b> tira deste aparelho o que é da conta; a conta continua guardando tudo.</li>
+<li><b>Sair da conta</b> tira deste aparelho o que é da conta; a conta continua guardando tudo. No Windows, uma cópia fica na pasta do Tutio por 30 dias, como último recurso.</li>
 <li><b>Tirar um aparelho</b> que você vendeu, perdeu ou não usa mais: em <a href="/conta">Minha conta</a> › Aparelhos. Ele para de sincronizar em até uma hora e pede para entrar de novo; o que já está nele continua lá.</li>
 <li><b>Trocar o e-mail</b> ou <b>a senha</b> e <b>excluir a conta</b> ficam em <a href="/conta">Minha conta</a> › Segurança, como na Netflix. Trocar o e-mail pede um código do endereço antigo e um do novo. Excluir apaga tudo na nuvem na hora; o que está nos aparelhos fica, e eles pedem para entrar de novo (saindo da conta neles, seguem sem conta).</li>
 <li><b>Sem conta</b>, use <b>Exportar backup</b> e <b>Restaurar backup</b> em Ajustes › Seus dados. Restaurar soma ao que já existe.</li>
@@ -187,7 +187,7 @@ export const HELP = {
 <p>Only profiles (with each one's PIN, kept only as a hash, and whether it's a kids profile), the language, audio and subtitles each one chose, the library, lists, progress, seen marks, time watched, add-on addresses, which profile is the main one and whether the add-on lock is on travel with the account. Video sources, quality, sound, appearance and the source history stay on the device.</p>
 <ul>
 <li><b>Forgot your password?</b> On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.</li>
-<li><b>Signing out</b> removes the account's data from this device; the account keeps all of it.</li>
+<li><b>Signing out</b> removes the account's data from this device; the account keeps all of it. On Windows a copy stays in Tutio's own folder for 30 days, as a last resort.</li>
 <li><b>Signing out a device</b> you sold, lost or no longer use: in <a href="/en/account">My account</a> › Devices. It stops syncing within an hour and asks to sign in again; what's already on it stays there.</li>
 <li><b>Changing the email</b> or <b>the password</b> and <b>deleting the account</b> are in <a href="/en/account">My account</a> › Security, as on Netflix. Changing the email takes a code from the old address and one from the new. Deleting erases everything in the cloud at once; what's on your devices stays, and they ask to sign in again (signing out on them, they go on without an account).</li>
 <li><b>Without an account</b>, use <b>Export backup</b> and <b>Restore backup</b> in Settings › Your data. Restoring adds to what's there.</li>

@@ -387,6 +387,8 @@ export default {
   "sync.signOut": "Se déconnecter",
   "sync.signOutHint":
     "En vous déconnectant, les profils, la bibliothèque, les listes, les extensions, la progression et les titres vus de ce compte quittent cet appareil. Ils restent dans votre compte. Ce que les profils n'ont que sur cet appareil, comme leurs choix dans Découvrir ou un service connecté, est effacé.",
+  "sync.signOutCopy":
+    "Tutio garde une copie de tout cela dans son propre dossier sur cet ordinateur pendant 30 jours, en dernier recours.",
   "sync.confirmSignOut": "Se déconnecter de cet appareil",
   "sync.signOutUnsent":
     "Certaines modifications n'ont pas encore atteint votre compte (pas de connexion ?). Si vous vous déconnectez maintenant, elles sont perdues. Pour les garder, choisissez d'abord « Exporter une sauvegarde ».",

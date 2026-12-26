@@ -394,6 +394,8 @@ export const en = {
   "sync.signOut": "Sign out",
   "sync.signOutHint":
     "Signing out removes this account's profiles, library, lists, add-ons, progress and seen marks from this device. They stay in your account. What the profiles have only on this device, such as their choices in Discover or a connected service, is erased.",
+  "sync.signOutCopy":
+    "Tutio keeps a copy of all of it in its own folder on this computer for 30 days, as a last resort.",
   "sync.confirmSignOut": "Sign out of this device",
   "sync.signOutUnsent":
     "Some changes haven't reached your account yet (no connection?). If you sign out now, they are lost. To keep them, choose “Export backup” first.",

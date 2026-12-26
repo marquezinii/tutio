@@ -1,5 +1,6 @@
 import { devices, expect, test, type Locator, type Page } from "@playwright/test";
 import type { MockControls } from "../src/lib/mockPlayer";
+import { inApp } from "./app";
 
 // A small, fixed Cinemeta: the mock backend reads its catalogs and titles from there.
 // Posters only, unless `wide`: then the titles also have the artwork the home hero shows.
@@ -1810,6 +1811,18 @@ test("signing out with changes that weren't sent offers a backup right there", a
   await account.getByRole("button", { name: "Export backup" }).click();
   await expect(account.getByRole("status")).toHaveText("Backup saved to Documents/tutio-backup.json");
   await expect(account.getByRole("button", { name: "Sign out anyway" })).toBeEnabled();
+});
+
+// On a computer that may go to somebody else, the question also says a copy stays (R-SYNC-5).
+test("signing out of the Windows app says for how long a copy stays", async ({ page }) => {
+  await inApp(page);
+  await fixedCinemeta(page);
+  await page.goto("/?seed&refused");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const account = page.locator("#sync");
+  await account.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(account.getByRole("alert")).toContainText("on this computer for 30 days");
 });
 
 test("deleting the profile in use asks who is watching", async ({ page }) => {

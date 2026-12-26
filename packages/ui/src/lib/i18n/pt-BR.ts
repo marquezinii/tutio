@@ -386,6 +386,8 @@ export default {
   "sync.signOut": "Sair",
   "sync.signOutHint":
     "Ao sair, os perfis, a biblioteca, as listas, os addons, o progresso e as marcas de visto desta conta saem deste aparelho. Eles continuam na sua conta. O que os perfis têm só neste aparelho, como as escolhas em Descobrir ou um serviço conectado, é apagado.",
+  "sync.signOutCopy":
+    "O Tutio guarda uma cópia de tudo isso na pasta dele neste computador por 30 dias, como último recurso.",
   "sync.confirmSignOut": "Sair deste aparelho",
   "sync.signOutUnsent":
     "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas se perdem. Para guardá-las, escolha antes “Exportar backup”.",

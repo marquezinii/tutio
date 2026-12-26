@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, inWeb } from "#lib/api.ts";
   import { errorTextOr, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import { isDesktopApp } from "#lib/platform.ts";
   import { loadUi } from "#lib/ui.svelte.ts";
   import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { loadProfiles } from "#lib/session.svelte.ts";
@@ -235,6 +236,7 @@
       <p class="muted small" role="alert">
         {#if leaving === "unsent" && info.needsSignIn}{t("sync.signOutRefused")}{/if}
         {leaving === "unsent" ? t("sync.signOutUnsent") : t("sync.signOutHint")}
+        {#if leaving === "ask" && isDesktopApp}{t("sync.signOutCopy")}{/if}
       </p>
       <div role="status">{#if exported}<p class="small exported">{exported}</p>{/if}</div>
     {/if}

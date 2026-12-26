@@ -387,22 +387,24 @@ pub async fn sync_sign_out(
         return Ok(true);
     }
     // Everything below leaves the device: keep a full copy in the app's folder first, a last
-    // resort no screen mentions (the question offers to export a backup). With changes known to
-    // be unsent (`Store::has_unsent` says which a good sync leaves): no copy, no sign-out.
-    let copied = state
-        .store
-        .lock()
-        .unwrap()
-        .export()
-        .map_err(anyhow::Error::from)
-        .and_then(|backup| {
-            let dir = app.path().app_data_dir()?.join("backups");
-            super::backup::save_safety_copy(&dir, &backup)
-        });
-    match copied {
-        Ok(path) => tracing::info!(path = %path.display(), "saved a backup before signing out"),
-        Err(e) if unsent => return Err(format!("sync_backup_failed: {e}")),
-        Err(e) => tracing::warn!(error = %e, "could not save a backup before signing out"),
+    // resort for 30 days (the question says so on a computer, and offers to export a backup).
+    // With changes known to be unsent (`Store::has_unsent` says which a good sync leaves): no
+    // copy, no sign-out.
+    if super::backup::keeps_safety_copy(unsent, cfg!(target_os = "android")) {
+        let copied = state
+            .store
+            .lock()
+            .unwrap()
+            .export()
+            .map_err(anyhow::Error::from)
+            .and_then(|backup| {
+                super::backup::save_safety_copy(&super::backup::safety_dir(&app)?, &backup)
+            });
+        match copied {
+            Ok(path) => tracing::info!(path = %path.display(), "saved a backup before signing out"),
+            Err(e) if unsent => return Err(format!("sync_backup_failed: {e}")),
+            Err(e) => tracing::warn!(error = %e, "could not save a backup before signing out"),
+        }
     }
     let session = state.sync_session.lock().unwrap().clone();
     if let (Some(c), Some(s)) = (cloud, session) {

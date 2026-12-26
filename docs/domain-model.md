@@ -175,9 +175,10 @@ These exist only to move data between devices; people never see them.
 - **Pending add-ons**: add-ons the account has that this device still has to install.
 - **In the cloud**: a profile the server already has (`profiles.in_cloud`); a device past the
   account's cap holds the rest back instead of losing them.
-- **Safety copy**: the backup Tutio writes by itself before signing out with changes that didn't
-  reach the account (`before-sign-out-<time>.json`, in the app's own folder: a last resort no
-  screen promises, since on Android nobody can pick a file from there).
+- **Safety copy**: the backup Tutio writes by itself before signing out
+  (`backups/before-sign-out-<time>.json` in the app's own folder; on Android, where nobody can
+  open that folder, only with changes that didn't reach the account). A last resort with no button
+  to restore it: the newest three, for 30 days, then deleted at the next launch (R-SYNC-5).
 - **Sign-in code**: GoTrue's email OTP (`/auth/v1/otp` with `create_user: false`, then
   `/auth/v1/verify` with `type: "email"`), sent with the `magic_link` template. It is a way into
   an existing **Account**, never a new identity: the device that uses it gets an ordinary session

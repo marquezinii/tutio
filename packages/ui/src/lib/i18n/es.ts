@@ -386,6 +386,8 @@ export default {
   "sync.signOut": "Cerrar sesión",
   "sync.signOutHint":
     "Al cerrar sesión, los perfiles, la biblioteca, las listas, los complementos, el progreso y las marcas de visto de esta cuenta se quitan de este dispositivo. Siguen en tu cuenta. Lo que los perfiles tienen solo en este dispositivo, como sus elecciones en Descubrir o un servicio conectado, se borra.",
+  "sync.signOutCopy":
+    "Tutio guarda una copia de todo esto en su propia carpeta en este equipo durante 30 días, como último recurso.",
   "sync.confirmSignOut": "Cerrar sesión en este dispositivo",
   "sync.signOutUnsent":
     "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, se pierden. Para conservarlos, elige antes “Exportar copia de seguridad”.",

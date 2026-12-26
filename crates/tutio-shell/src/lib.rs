@@ -299,6 +299,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             app.manage(state);
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                commands::backup::forget_old_safety_copies(&handle);
                 handle.state::<state::AppState>().clear_stale_cache().await;
             });
             spawn_sync_loop(app.handle().clone(), in_foreground);
