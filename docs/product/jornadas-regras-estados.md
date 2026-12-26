@@ -341,6 +341,8 @@ abrindo ──primeiro quadro──► tocando ◄──► carregando (buffer)
                               ├─ manual ──► Tentar de novo · Encontrar uma automaticamente · Escolher outra fonte · Voltar
                               └─ todas falharam ──► Escolher outra fonte · Tentar de novo · Voltar
 ```
+O fim com um painel ou menu aberto (Elenco, Episódios…) espera ele fechar para contar ou sair; o
+que se viu já está salvo, e o próximo episódio na fila. Um episódio escolhido no painel toca direto.
 O motor de torrent fora do ar não culpa nenhum add-on: as fontes web ainda são tentadas.
 Onde: `ui/routes/player/+page.svelte` (`status`, `next`, `failed`, `cannotStart`, `ended`).
 

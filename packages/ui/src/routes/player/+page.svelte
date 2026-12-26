@@ -1077,7 +1077,10 @@
     // Seeking back during the countdown undoes the end: nothing is queued then.
     if (seq !== endSeq) return;
     await queueNext();
-    if (seq !== endSeq) return;
+    // Somebody is reading a panel (who was that?) or picking an episode: their film waits on its
+    // last frame until they close it.
+    await menuClosed();
+    if (seq !== endSeq || exiting) return;
     const following = nextToPlay(next);
     if (!autoNext) {
       exit();
@@ -1105,6 +1108,12 @@
     if (!request?.video) return null;
     return nextEpisode(await listed(), request.videoId) ?? null;
   }
+
+  let onMenuClosed = () => {};
+  $effect(() => {
+    if (!menu) onMenuClosed();
+  });
+  const menuClosed = () => (menu ? new Promise<void>((r) => (onMenuClosed = r)) : Promise.resolve());
 
   function resumeAfterEnd() {
     endSeq++;
@@ -1182,6 +1191,8 @@
   async function pickEpisode(v: Video) {
     menu = null;
     if (!request || exiting || v.id === request.videoId) return;
+    // Picked at the end: the panel closing is no longer what the end waits for.
+    endSeq++;
     endInCredits();
     await saveProgress(true, "stopped");
     await queueNext(v);

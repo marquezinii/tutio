@@ -191,6 +191,21 @@ test("the player's cast works from the keyboard, and Esc goes back one step at a
   await expect(page).toHaveURL(/\/detail\/series\/tt4001$/);
 });
 
+// The credits are when people look up who that was.
+test("a film that ends while its cast is being read waits for the panel to close", async ({ page }) => {
+  await page.clock.install();
+  await openTitle(page, MOVIE);
+  await play(page);
+  await page.keyboard.press("9");
+  await castButton(page).click();
+  await page.clock.runFor(270_000);
+  await expect(page.getByRole("slider", { name: "Position" })).toHaveAttribute("aria-valuenow", "2520");
+  await expect(panel(page)).toBeVisible();
+  await expect(page).toHaveURL(/\/player/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/detail\/movie\/tt4000$/);
+});
+
 test("a movie's cast has no headings of its own", async ({ page }) => {
   await openTitle(page, MOVIE);
   await play(page);

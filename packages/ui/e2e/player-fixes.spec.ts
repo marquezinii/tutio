@@ -119,6 +119,31 @@ test.describe("the next episode", () => {
     expect(places(core).at(-1)).toEqual(["tt5000:1:3", 30]);
   });
 
+  test("the end waits for the open list of episodes: closed, the card comes; one picked there plays", async ({ page, context }) => {
+    const core = await webVersion(context, EPISODES);
+    const list = page.getByRole("dialog", { name: "Episodes" });
+    const endBehindTheList = async () => {
+      await toCredits(page);
+      await page.getByRole("button", { name: "Episodes", exact: true }).click();
+      await seekTo(page, 79.9);
+      await expect.poll(() => page.evaluate(() => document.querySelector("video")!.ended)).toBe(true);
+      await page.waitForTimeout(500);
+      await expect(list).toBeVisible();
+      await expect(upNext(page)).toHaveCount(0);
+    };
+    await playSeries(page, core);
+    await endBehindTheList();
+    await list.getByRole("button", { name: "Close" }).click();
+    await expect(upNext(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect(upNext(page)).toHaveCount(0);
+    await endBehindTheList();
+    await list.getByRole("button", { name: /Part 3/ }).click();
+    await expect(page).toHaveURL(/v=tt5000%3A1%3A3/);
+    await expect(pause(page)).toBeVisible();
+    expect(places(core).at(-1)).toEqual(["tt5000:1:3", 0]);
+  });
+
   test("one already finished doesn't come back to Continue watching: the one after it goes there", async ({ page, context }) => {
     const core = await webVersion(context, { "tt5000:1:1": { secs: 80 } });
     core.answers.progress_get = ({ videoId }: { videoId: string }) =>
