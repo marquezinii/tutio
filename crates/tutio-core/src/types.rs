@@ -574,7 +574,30 @@ pub(crate) struct FullCatalogResponse {
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct MetaResponse {
-    pub meta: Meta,
+    /// `None`: the add-on doesn't have the title ([`known`]).
+    #[serde(default, deserialize_with = "known")]
+    pub meta: Option<Meta>,
+}
+
+/// A title's page, unless it says nothing of the title: `null`, empty, or only the id sent back
+/// (Cinemeta's answer for a film it doesn't know).
+fn known<'de, D>(deserializer: D) -> Result<Option<Meta>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let meta: Meta = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Null => return Ok(None),
+        serde_json::Value::Object(o) if o.is_empty() => return Ok(None),
+        serde_json::Value::Array(a) if a.is_empty() => return Ok(None),
+        value => serde_json::from_value(value).map_err(serde::de::Error::custom)?,
+    };
+    let p = &meta.preview;
+    let blank = p.name.is_empty()
+        && meta.videos.is_empty()
+        && [&p.poster, &p.background, &p.description]
+            .iter()
+            .all(|said| said.is_none());
+    Ok((!blank).then_some(meta))
 }
 
 #[derive(Debug, Clone, Deserialize)]

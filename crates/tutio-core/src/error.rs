@@ -35,6 +35,15 @@ impl Error {
         Self::Http(url.into(), e.without_url())
     }
 
+    /// Nobody asked has the details of title `id`.
+    pub(crate) fn no_details(id: &str) -> Self {
+        Self::Invalid(format!("no_details: {id}"))
+    }
+
+    pub(crate) fn is_no_details(&self) -> bool {
+        matches!(self, Self::Invalid(code) if code.starts_with("no_details"))
+    }
+
     /// The sync server no longer accepts this device's sign-in (the refresh token was used up
     /// or revoked, the session ended): only signing in again fixes it. Retrying, or signing
     /// out (which would drop changes that never got sent), doesn't.

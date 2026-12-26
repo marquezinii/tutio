@@ -74,6 +74,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | Busca sem resultado | "Nada encontrado para “…”. Confira a grafia…" | Nenhuma: a grafia é a saída |
 | Busca: nenhum add-on faz buscas | "Nenhum dos seus addons faz buscas…" | Gerenciar addons |
 | Busca: add-ons fora do ar | "Não deu para falar com seus addons…" | Tentar de novo |
+| Detalhe: nenhum add-on tem o título | "Não deu para abrir este título" e "Nenhum dos seus addons tem os detalhes…" (só fala da conexão quando algum não respondeu) | Tentar de novo · Voltar |
 | Detalhe sem fontes | "Nenhum addon instalado tem fontes…" | Gerenciar addons |
 
 Deixado para depois: a primeira abertura sem internet não diz que foi a rede; a tela de perfis não
