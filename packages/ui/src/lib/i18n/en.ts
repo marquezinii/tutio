@@ -852,6 +852,7 @@ export const en = {
   "settings.tmdbNotice": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
   "library.saveFailed": "Couldn't update your library. Try again in a moment.",
   "library.readFailed": "Couldn't read these titles.",
+  "home.removed": "{title} removed from Continue watching",
   "home.removeFailed": "Couldn't remove it from Continue watching. Try again in a moment.",
   "settings.notSaved": "Couldn't save that change. Try again in a moment.",
   "settings.languageFailed": "Couldn't change the language. Try again in a moment.",

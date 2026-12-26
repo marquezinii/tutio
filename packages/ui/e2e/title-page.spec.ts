@@ -246,6 +246,29 @@ test("a queued episode that isn't out opens the title's page, not the player", a
   await expect(page.locator(".main-acts").getByRole("button", { name: /^Coming / })).toBeDisabled();
 });
 
+// Tutio left open, on a computer that sleeps: the day an episode comes out arrives by itself.
+for (const where of ["Continue watching", "the title's page"]) {
+  test(`left open, ${where} notices that an episode came out`, async ({ page, context }) => {
+    await page.clock.install();
+    const core = await webVersion(context);
+    const show = series([
+      { season: 1, episode: 1, released: iso(-7) },
+      { season: 1, episode: 2, released: iso(2) },
+    ]);
+    core.answers.meta = show;
+    core.answers.watched_for = ["tt5000:1:1"];
+    core.answers.continue_watching = [
+      { videoId: "tt5000:1:2", metaId: show.id, metaType: "series", name: show.name, positionSecs: 0, durationSecs: 0, updatedAt: 1 },
+    ];
+    const home = where === "Continue watching";
+    await page.goto(home ? "/" : "/detail/series/tt5000");
+    const said = home ? page.getByRole("link", { name: /Long Show/ }).first() : page.locator(".main-acts button").first();
+    await expect(said).toContainText(/Coming \w+ \d+/);
+    await page.clock.fastForward(3 * DAY);
+    await expect(said).toContainText(home ? "Next episode" : "Watch S1 E2");
+  });
+}
+
 test("an episode still to come says when", async ({ page }) => {
   await home(page);
   await open(page, SERIES);

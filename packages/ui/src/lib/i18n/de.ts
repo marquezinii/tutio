@@ -846,6 +846,7 @@ export default {
   "settings.tmdbNotice": "Dieses Produkt verwendet die TMDB-API, wird aber von TMDB weder unterstützt noch zertifiziert.",
   "library.saveFailed": "Die Mediathek konnte nicht aktualisiert werden. Versuche es gleich noch einmal.",
   "library.readFailed": "Diese Titel konnten nicht gelesen werden.",
+  "home.removed": "{title} ist nicht mehr unter „Weiterschauen“",
   "home.removeFailed": "Konnte nicht aus „Weiterschauen“ entfernt werden. Versuche es gleich noch einmal.",
   "settings.notSaved": "Die Änderung konnte nicht gespeichert werden. Versuche es gleich noch einmal.",
   "settings.languageFailed": "Die Sprache konnte nicht geändert werden. Versuche es gleich noch einmal.",

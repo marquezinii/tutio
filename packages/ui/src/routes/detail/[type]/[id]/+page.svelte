@@ -31,6 +31,7 @@
   import SeasonPicker from "#lib/components/SeasonPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
   import { noteSeen, refreshSeen } from "#lib/seenTitles.svelte.ts";
+  import { now } from "#lib/today.svelte.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
   import SagaRow from "#lib/components/SagaRow.svelte";
   import Face from "#lib/components/Face.svelte";
@@ -143,7 +144,7 @@
   });
   // The episode to watch is only announced: Watch says when it comes and starts no search
   // (R-LIB-5). A saved place means it is out, whatever its date says.
-  const waiting = $derived(!resumable && !!nextEpisode && upcoming(nextEpisode));
+  const waiting = $derived(!resumable && !!nextEpisode && upcoming(nextEpisode, now()));
   /** Whoever stays this long on a title's page may watch it... */
   const ASK_AHEAD_MS = 600;
   /** ...and this long after marking an episode as seen: others may be marked right after it. */
@@ -192,7 +193,7 @@
     episodesEl?.children[from]?.querySelector<HTMLElement>(".ep")?.focus({ preventScroll: true });
   }
   // The episodes that are out: the others are never marked along with them.
-  const aired = $derived(airedEpisodes(meta?.videos ?? []));
+  const aired = $derived(airedEpisodes(meta?.videos ?? [], now()));
   // After marking an episode, earlier ones still unmarked: offer to mark them too.
   let earlier = $state<Video[]>([]);
 
@@ -795,7 +796,7 @@
           {#if inSight.from > 0}{@render showAll(0)}{/if}
           <ol bind:this={episodesEl}>
             {#each episodes.slice(inSight.from, inSight.to) as v, i (`${v.id}:${inSight.from + i}`)}
-              {@const soon = upcoming(v)}
+              {@const soon = upcoming(v, now())}
               <li class="ep-row" class:seen={seen.has(v.id)} class:soon>
                 <button
                   class="seen-btn"
@@ -1520,7 +1521,7 @@
   }
 
   .sources {
-    scroll-margin-top: calc(var(--topbar-h) + 16px);
+    scroll-margin-top: 8px;
     outline: none;
   }
   .series .sources-inner {

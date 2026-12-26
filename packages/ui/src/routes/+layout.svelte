@@ -17,6 +17,7 @@
   import { cacheClear, cacheExpire } from "#lib/cache.ts";
   import { web } from "#lib/web.svelte.ts";
   import WebNotice from "#lib/components/WebNotice.svelte";
+  import { keepFocusPlace } from "#lib/focusPlace.ts";
   import { net } from "#lib/net.svelte.ts";
   import { CONTACT } from "#lib/feedback.ts";
   import { untrack } from "svelte";
@@ -297,6 +298,7 @@
   // A page gone back to opens as it was, scroll included (`lastView`): while it is still being
   // laid out, the browser's own keeping of the place (scroll anchoring) moves it a screen away.
   let cameBack = $state(false);
+  keepFocusPlace();
   // Quick cross-fade between pages (View Transitions API, GPU-composited).
   onNavigate((navigation) => {
     cameBack = navigation.type === "popstate";

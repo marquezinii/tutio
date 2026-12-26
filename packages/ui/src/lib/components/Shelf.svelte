@@ -10,7 +10,19 @@
     children,
     tall = false,
     more,
-  }: { title: string; note?: string; children: Snippet; tall?: boolean; more?: string } = $props();
+    place,
+    places,
+  }: {
+    title: string;
+    note?: string;
+    children: Snippet;
+    tall?: boolean;
+    more?: string;
+    /** This row's key in `places`, once its titles are in it. */
+    place?: string;
+    /** How far each row of the page was scrolled: a page gone back to brings the ones it had. */
+    places?: Map<string, number>;
+  } = $props();
 
   let scroller: HTMLElement;
   let canBack = $state(false);
@@ -20,6 +32,15 @@
     if (!scroller) return;
     canBack = scroller.scrollLeft > 4;
     canForward = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 4;
+  }
+
+  $effect(() => {
+    const left = place && places?.get(place);
+    if (left) scroller.scrollTo({ left, behavior: "instant" });
+  });
+  function scrolled() {
+    measure();
+    if (place) places?.set(place, scroller.scrollLeft);
   }
 
   $effect(() => {
@@ -49,7 +70,7 @@
     <button class="edge back" class:on={canBack} onclick={() => page(-1)} aria-label={t("common.previous")} tabindex="-1">
       <Icon name="left" size={30} />
     </button>
-    <div class="items scroll-x" bind:this={scroller} onscroll={measure}>
+    <div class="items scroll-x" bind:this={scroller} onscroll={scrolled}>
       {@render children()}
     </div>
     <button class="edge fwd" class:on={canForward} onclick={() => page(1)} aria-label={t("common.next")} tabindex="-1">

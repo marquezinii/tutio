@@ -56,3 +56,13 @@ test("a calendar with some series missing says so next to the others", async ({ 
   await expect(page.getByRole("link", { name: /Show 1 S1 E5/ })).toBeVisible();
   await expect(page.getByText(partial)).toHaveCount(0);
 });
+
+test("a calendar left open overnight goes on to the new day", async ({ page }) => {
+  await page.clock.install();
+  await openCalendar(page, "");
+  const tomorrow = page.getByRole("heading", { name: "Tomorrow" }).locator("time");
+  const day = (await tomorrow.getAttribute("datetime"))!;
+  await page.clock.fastForward("24:00:00");
+  await expect(tomorrow).not.toHaveAttribute("datetime", day);
+  await expect(page.getByRole("link", { name: /Show 1 S1 E5/ })).toBeVisible();
+});

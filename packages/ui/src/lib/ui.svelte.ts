@@ -1,3 +1,4 @@
+import { MediaQuery } from "svelte/reactivity";
 import { api } from "./api";
 import { layout } from "./layout.svelte";
 import { editablePrefs } from "./prefs";
@@ -95,10 +96,15 @@ const store = editablePrefs(
 export const loadUi = store.load;
 export const saveUi = store.save;
 
-/** True when motion should be kept to a minimum (system setting or Tutio's own). */
+const lessMotion =
+  typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? new MediaQuery("(prefers-reduced-motion: reduce)")
+    : null;
+
+/** True when motion should be kept to a minimum (system setting or Tutio's own). What is drawn by
+ * it follows the system's setting when that changes. */
 export function calm(): boolean {
-  const system = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  return system || ui.reduceMotion;
+  return (lessMotion?.current ?? false) || ui.reduceMotion;
 }
 
 /**
@@ -112,6 +118,20 @@ function sharper(url: string | null | undefined): string | undefined {
   return url.replace("/poster/small/", "/poster/medium/");
 }
 
+/** Up to here metahub's small background (480 px wide) looks as sharp as its large one. */
+const SMALL_BACKGROUND_PX = 530;
+
+/** The background of a card `width` CSS pixels wide: metahub's small one where that is enough. */
+export function cardBackground(url: string | null | undefined, width: number): string | null | undefined {
+  const dense = typeof devicePixelRatio === "undefined" ? 1 : devicePixelRatio;
+  if (!url?.includes("metahub.space") || width * dense > SMALL_BACKGROUND_PX) return url;
+  return url.replace("/background/medium/", "/background/small/");
+}
+
+/** metahub's poster of an IMDb title. */
+const knownPoster = (id?: string) =>
+  id && /^tt\d+$/.test(id) ? sharper(`https://images.metahub.space/poster/small/${id}/img`) : undefined;
+
 /**
  * Addresses to try for a piece of artwork, best first. metahub answers 404 for a moment while
  * its cache fills (and busy connections drop the odd request), so a failed image gets the other
@@ -119,13 +139,17 @@ function sharper(url: string | null | undefined): string | undefined {
  */
 export function artCandidates(url: string | null | undefined, id?: string): string[] {
   // Some catalog items come without artwork; like Stremio, IMDb titles then use metahub's.
-  const first = sharper(url ?? (id && /^tt\d+$/.test(id) ? `https://images.metahub.space/poster/small/${id}/img` : null));
+  const known = knownPoster(id);
+  const first = sharper(url) ?? known;
   if (!first) return [];
   const list = [first];
   if (first.includes("metahub.space")) {
     list.push(first.includes("/medium/") ? first.replace("/medium/", "/small/") : first.replace("/small/", "/medium/"));
   }
   list.push(`${first}${first.includes("?") ? "&" : "?"}retry=1`);
+  // Another service's posters can all go at once (a key that ran out). Last, so one dropped
+  // request doesn't swap the poster the person chose for this one.
+  if (known && !first.includes("metahub.space")) list.push(known);
   return [...new Set(list)];
 }
 

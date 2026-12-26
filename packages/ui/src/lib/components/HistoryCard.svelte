@@ -55,8 +55,7 @@
     align-items: center;
     gap: 4px;
     padding: 9px 10px 9px 0;
-    /* Focused below the edge, it comes up clear of a phone's bottom bar. */
-    scroll-margin-bottom: calc(var(--bottomnav-h, 0px) + 16px);
+    scroll-margin-bottom: 8px;
   }
   .danger {
     color: var(--danger);
