@@ -177,7 +177,7 @@ impl Simkl {
                     .get_or_insert_with(|| refresh_token.to_owned());
                 Ok(Some(tokens))
             }
-            400 | 401 | 403 => Ok(None),
+            400 | 401 => Ok(None),
             s => Err(Error::Status(url, s)),
         }
     }

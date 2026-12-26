@@ -157,7 +157,7 @@ impl Trakt {
             .await?;
         match answer.status {
             200 => Ok(Some(tokens(&answer, &url)?)),
-            400 | 401 | 403 => Ok(None),
+            400 | 401 => Ok(None),
             s => Err(Error::Status(url, s)),
         }
     }
