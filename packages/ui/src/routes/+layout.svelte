@@ -13,6 +13,7 @@
   import { keepsMenu, wheelNotches, windowKey, zoomed, type Zoom } from "#lib/windowInput.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import Welcome from "#lib/components/Welcome.svelte";
+  import { accountPageVisited } from "#lib/accountPage.ts";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
   import { cacheClear, cacheExpire } from "#lib/cache.ts";
   import { web } from "#lib/web.svelte.ts";
@@ -235,12 +236,19 @@
       leaving = setTimeout(() => api.syncNow().catch(() => {}), delay);
     };
     document.addEventListener("visibilitychange", onVisibility);
+    // On Windows the page only counts as hidden while the window is minimised. A profile, a PIN or a
+    // kids mark set on the account's page is looked for as the person comes back from it (R-SYNC-1).
+    const onFocus = () => {
+      if (accountPageVisited()) api.syncNow().catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
     const stopUpdates = phone ? watchUpdates() : undefined;
     return () => {
       stopUpdates?.();
       offSync.then((f) => f(), () => {});
       offAddons.then((f) => f(), () => {});
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
       clearTimeout(leaving);
     };
   }

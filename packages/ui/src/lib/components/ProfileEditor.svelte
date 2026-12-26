@@ -39,6 +39,10 @@
   // One click, one profile: a second one before the answer would create it twice.
   let busy = $state(false);
 
+  /** The account's page, a click away, shows the profile as it is now (R-SYNC-1). Signed out, the
+   * sync refuses and nothing is lost. */
+  const toAccount = () => void api.syncNow().catch(() => {});
+
   async function save() {
     if (busy) return;
     busy = true;
@@ -46,6 +50,7 @@
     try {
       if (!profile) await api.createProfile(draftName, draftColor, draftAvatar);
       else await api.updateProfile(profile.id, draftName, draftColor, draftAvatar);
+      toAccount();
       await loadProfiles();
       onclose();
     } catch (e) {
@@ -65,6 +70,7 @@
     busy = true;
     try {
       await api.deleteProfile(profile.id);
+      toAccount();
       await loadProfiles();
       onclose();
     } catch (e) {
