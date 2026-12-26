@@ -67,6 +67,8 @@ impl Store {
 
     /// Set or clear several marks (an episode and the ones before it) as one change: all of
     /// them or none, so a failure can't leave some saved while the screen puts them all back.
+    /// Marking what is already marked keeps its date, unless it was played again since: a whole
+    /// season marked at its tenth episode doesn't say that the first nine were seen today.
     /// Answers the marks that weren't here before: what the connected services are told
     /// (R-TRK-3).
     pub fn set_seen_marks(
@@ -81,6 +83,10 @@ impl Store {
                 if seen {
                     if !self.is_seen(profile, &item.item_id)? {
                         new.push(item.clone());
+                    } else if item.marked_at <= 0
+                        && self.seen_since_played(profile, &item.item_id)?
+                    {
+                        continue;
                     }
                     self.mark_seen(profile, item)?;
                 } else {
@@ -89,6 +95,18 @@ impl Store {
             }
             Ok(new)
         })
+    }
+
+    /// Whether this video's mark is as new as its saved position, or it has none: "continue
+    /// watching" hides that position already.
+    fn seen_since_played(&self, profile: i64, item_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM watched WHERE profile_id = ?1 AND item_id = ?2
+               AND marked_at >= COALESCE((SELECT MAX(updated_at) FROM progress
+                 WHERE profile_id = ?1 AND video_id = ?2), 0))",
+            params![profile, item_id],
+            |r| r.get(0),
+        )?)
     }
 
     /// Whether `profile` has a seen mark for this very film or episode.
@@ -217,6 +235,40 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// Marking a whole season at its second episode: the first keeps the day it was seen, and
+    /// isn't sent to the account again.
+    #[test]
+    fn marking_a_season_leaves_the_dates_already_there() {
+        let s = Store::open_in_memory().unwrap();
+        let long_ago = SeenMark {
+            marked_at: 1_000,
+            ..mark("tt1:1:1")
+        };
+        s.mark_seen(P, &long_ago).unwrap();
+        s.conn.execute("UPDATE watched SET dirty = 0", []).unwrap();
+        let season = [mark("tt1:1:1"), mark("tt1:1:2")];
+        s.set_seen_marks(P, &season, true).unwrap();
+        let row = |id: &str| -> (i64, bool) {
+            s.conn
+                .query_row(
+                    "SELECT marked_at, dirty FROM watched WHERE item_id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(row("tt1:1:1"), (1_000, false));
+        assert!(row("tt1:1:2").0 > 1_000 && row("tt1:1:2").1);
+
+        // Played again since, and left in the middle: marking takes it off "continue watching".
+        s.save_progress(P, &progress("tt1:1:1", "tt1", 30.0))
+            .unwrap();
+        assert_eq!(s.continue_watching(P, 10).unwrap().len(), 1);
+        s.set_seen_marks(P, &season, true).unwrap();
+        assert!(s.continue_watching(P, 10).unwrap().is_empty());
+        assert!(row("tt1:1:1").0 > 1_000);
     }
 
     /// A mark for an episode of "tt1", dated when it is saved.
