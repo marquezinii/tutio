@@ -22,8 +22,8 @@
     upcoming,
   } from "#lib/episodes.ts";
   import { calm, ui } from "#lib/ui.svelte.ts";
-  import { goto } from "$app/navigation";
-  import { page } from "$app/state";
+  import { beforeNavigate, goto } from "$app/navigation";
+  import { navigating, page } from "$app/state";
   import { api, listen } from "#lib/api.ts";
   import { exploreLink, similarCatalog } from "#lib/catalogs.ts";
   import { LibraryButton } from "#lib/libraryButton.svelte.ts";
@@ -31,6 +31,7 @@
   import SeasonPicker from "#lib/components/SeasonPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
   import { noteSeen, refreshSeen } from "#lib/seenTitles.svelte.ts";
+  import { type SourceGroup, keptSources, openTitleView, sourcesAsked } from "#lib/titleView.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
   import SagaRow from "#lib/components/SagaRow.svelte";
   import Face from "#lib/components/Face.svelte";
@@ -62,9 +63,10 @@
   const why = (e: string, fallback: MessageKey) =>
     /^(request_failed|bad_answer)\b/.test(e) ? t(fallback) : errorTextOr(e, fallback);
   let season = $state<number | null>(null);
-  let selected = $state<Video | null>(null);
-  let groups = $state<{ addon: string; addonUrl?: string; streams: Stream[]; error?: string }[]>([]);
+  let selected = $state.raw<Video | null>(null);
+  let groups = $state.raw<SourceGroup[]>([]);
   let loadingStreams = $state(false);
+  let streamsAskedAt = 0;
   // In the library or not, per title: unknown (button disabled) until the library answers.
   const library = new LibraryButton(
     { list: () => api.library(), add: (m) => api.addToLibrary(m), remove: (id) => api.removeFromLibrary(id) },
@@ -227,13 +229,43 @@
   // mustn't touch this one's marks.
   let titleSeq = 0;
 
+  // Gone back to from the player with its list on screen: the page is as it was left, unless the
+  // person went on in the series meanwhile.
+  let keepView: ReturnType<typeof openTitleView>["keep"] = () => {};
+  beforeNavigate(() => {
+    const address = page.url.pathname + page.url.search;
+    keepView(
+      meta && showList && (!isSeries || selected)
+        ? {
+            address,
+            meta,
+            selected,
+            seen: seen.has(selected?.id ?? meta.id),
+            continuing,
+            season,
+            openedAt,
+            wholeSeason,
+            manualOpen,
+            groups: loadingStreams ? [] : groups,
+            askedAt: streamsAskedAt,
+          }
+        : null,
+    );
+  });
+
   $effect(() => {
     const [metaType, metaId] = [type, id];
     void tries;
-    const wanted = page.url.searchParams.get("video");
     const pick = page.url.searchParams.get("pick") === "1";
+    const { back, keep } = openTitleView();
+    keepView = keep;
+    const left = back?.address === page.url.pathname + page.url.search ? back : null;
+    // "Choose another source" in the player this page is behind.
+    const asked = sourcesAsked(page.url.pathname);
+    const wanted = asked ? asked.videoId : (left?.selected?.id ?? page.url.searchParams.get("video"));
+    const arriving = !!asked || (pick && untrack(() => navigating.type) !== "popstate");
     let stale = false;
-    manualOpen = pick;
+    manualOpen = !!asked || (left?.manualOpen ?? pick);
     meta = null;
     error = null;
     groups = [];
@@ -280,8 +312,7 @@
       readPlace();
     };
     lookUp(metaId);
-    const metaLoad = api
-      .meta(metaType, metaId)
+    const metaLoad = (left ? Promise.resolve(left.meta) : api.meta(metaType, metaId))
       .then((m) => {
         if (stale) return false;
         meta = m;
@@ -291,8 +322,14 @@
         const target = wanted ? m.videos.find((v) => v.id === wanted) : undefined;
         season = target ? (target.season ?? 0) : (seasons[0]?.season ?? null);
         openedAt = target?.id ?? null;
-        if (target) selectEpisode(target);
+        if (left && target?.id === left.selected?.id) ({ season, openedAt, wholeSeason } = left);
+        const sources = keptSources(left, target?.id ?? m.id);
+        if (sources && left) {
+          selected = target ?? null;
+          [groups, streamsAskedAt] = [sources, left.askedAt];
+        } else if (target) selectEpisode(target);
         else if (!isSeries && untrack(() => showList)) loadStreams(m.id);
+        if (arriving) void arrive();
         return !target;
       })
       .catch((e) => {
@@ -311,10 +348,25 @@
         })
         .catch(() => {});
     });
+    /** The list was asked for in the address: it is what the person came for, not the cover. */
+    const arrive = async () => {
+      // The navigation puts the page at the top as it ends.
+      await untrack(() => navigating.complete)?.catch(() => {});
+      if (!stale) await showSources("auto");
+    };
     // A series opens on the season where the person is, once the answers are in.
     metaLoad.then(async (free) => {
       await placeLoad;
-      if (stale || !free || !isSeries || !(seen.size || here)) return;
+      if (stale || !isSeries) return;
+      const was = asked ? null : left;
+      if (was?.selected && untrack(() => selected?.id) === was.selected.id) {
+        const over = !was.seen && seen.has(was.selected.id);
+        if (over || (continuing && continuing !== was.continuing && continuing !== was.selected.id)) {
+          startOver(pick);
+          free = true;
+        }
+      }
+      if (!free || !(seen.size || here)) return;
       const at = untrack(() => nextEpisode);
       if (!at) return;
       openedAt = at.id;
@@ -329,6 +381,7 @@
     const mine = ++streamSeq;
     groups = [];
     loadingStreams = true;
+    streamsAskedAt = Date.now();
     api
       .streams(type, videoId, (r) => {
         if (mine !== streamSeq) return;
@@ -346,17 +399,48 @@
       });
   }
 
+  /** No list, for nothing selected: as the page opens. */
+  function startOver(pick: boolean) {
+    selected = null;
+    manualOpen = pick;
+    dropSources();
+  }
+
+  function dropSources() {
+    streamSeq++;
+    loadingStreams = false;
+    groups = [];
+  }
+
+  /** Asks every add-on (again) for the list on screen. */
+  function askSources() {
+    if (meta) loadStreams(selected?.id ?? meta.id);
+  }
+
   function selectEpisode(v: Video) {
     selected = v;
     if (showList) loadStreams(v.id);
     else groups = [];
   }
 
-  function onEpisode(v: Video) {
+  /** To the list, the keyboard too: what was pressed may be gone. */
+  async function showSources(behavior: ScrollBehavior = "smooth") {
+    await tick();
+    sourcesEl?.focus({ preventScroll: true });
+    sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : behavior, block: "start" });
+  }
+
+  async function onEpisode(v: Video) {
     if (auto && !manualOpen && meta) {
       selected = v;
       playAuto(meta, v.id, v);
-    } else selectEpisode(v);
+      return;
+    }
+    selectEpisode(v);
+    await tick();
+    // Under all the episodes on a narrow screen; beside them it follows the scroll.
+    const top = sourcesEl?.firstElementChild?.getBoundingClientRect().top ?? 0;
+    if (top < 0 || top > innerHeight - 80) await showSources();
   }
 
   function watch() {
@@ -381,20 +465,14 @@
     if (!meta) return;
     if (isSeries && !selected) selected = nextEpisode;
     manualOpen = true;
-    if (!isSeries) loadStreams(meta.id);
-    else if (selected) loadStreams(selected.id);
-    await tick();
-    // The button pressed is gone: the keyboard goes on from the list.
-    sourcesEl?.focus({ preventScroll: true });
-    sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" });
+    if (!isSeries || selected) askSources();
+    await showSources();
   }
 
   /** Back from the list to Tutio picking the source. */
   async function closeManual() {
     manualOpen = false;
-    streamSeq++;
-    loadingStreams = false;
-    groups = [];
+    dropSources();
     await tick();
     pickEl?.focus({ preventScroll: true });
   }
@@ -1403,6 +1481,10 @@
     grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr);
     gap: 40px;
     align-items: start;
+  }
+  /* The list of sources follows the episodes down (`.sources-inner`): it needs the way to. */
+  .below.split .sources {
+    align-self: stretch;
   }
   .auto-line {
     display: flex;

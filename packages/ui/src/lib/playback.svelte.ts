@@ -22,6 +22,8 @@ interface PlaybackRequest {
   binge?: Binge;
   /** The audio track picked by hand in the previous episode: this one's closest is played. */
   dub?: PickedDub;
+  /** The address of the title's page, when it is right behind the player in the history. */
+  fromTitle?: string;
   meta: MetaPreview;
   video?: Video;
   videoId: string;
