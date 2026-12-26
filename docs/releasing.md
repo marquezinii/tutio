@@ -38,6 +38,10 @@
   web app on either and its film on the lock screen, a sound card with more than two channels, and
   Trakt, SIMKL and Discord live. Known and left: on Android, seeking into the last subtitle line
   doesn't show it, and 4.0 audio may use the wrong speakers (Media3 gives only the channel count).
+- **With the release that brings the time watched** (R-LIB-14): deploy the site (the privacy
+  policy and the help name it) and the web app with the account page (clearing the history there
+  clears it too). Nothing changes on the server. The account page can go before the apps, not long
+  after them: until then its "Clear the history" leaves the time watched.
 - **Pushing to Supabase from here**: the CLI works on the local stack unless told `--remote`
   (`pnpm supabase db push --remote --dry-run`, then without it), and `config push` needs
   `RESEND_API_KEY` in its shell.

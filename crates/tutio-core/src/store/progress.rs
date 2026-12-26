@@ -143,7 +143,8 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Forget a whole title on all devices without touching saved titles, lists or taste marks.
+    /// Forget a whole title on all devices, the time watched too, without touching saved titles,
+    /// lists or taste marks. The account's page does the same (R-SYNC-13).
     pub fn forget_title(&self, profile: i64, uid: &str, meta_id: &str) -> Result<()> {
         self.check_viewer(profile, uid)?;
         self.atomically(|| {
@@ -151,7 +152,7 @@ impl Store {
             for id in self.seen_marks_for(profile, meta_id)? {
                 self.unmark_seen(profile, &id)?;
             }
-            Ok(())
+            self.forget_viewing(profile, Some(meta_id))
         })
     }
 

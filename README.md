@@ -139,7 +139,7 @@ open movies from the Blender Foundation (CC-BY).
 ## Privacy
 
 - Everything is stored locally first (SQLite in your user folder) and works offline.
-- Sync is opt-in. Only profiles, library, progress, seen marks, add-on addresses and the
+- Sync is opt-in. Only profiles, library, progress, seen marks, time watched, add-on addresses and the
   account settings (the main profile, the family lock) travel; sources never leave your device. Rows are protected by per-user row-level security.
 - Add-on addresses travel as they are. Some add-ons put a personal key in the address (a debrid
   key, for instance): with sync on, that key is stored in your cloud account, which only your

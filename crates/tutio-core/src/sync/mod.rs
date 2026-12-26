@@ -192,6 +192,10 @@ impl Store {
             self.drop_pristine_default(&uid)?;
         }
         self.settle_main_profile()?;
+        self.settle_pulled_viewing(rows)?;
+        if first_sync {
+            self.count_restored_once()?;
+        }
         for (table, c) in TABLES.iter().zip(cursors) {
             if let Some(c) = c {
                 self.set_setting(&cursor_key(user_id, table), c)?;
@@ -200,6 +204,28 @@ impl Store {
         self.set_setting(&keys::joined(user_id), "1")?;
         tx.commit()?;
         Ok(pulled)
+    }
+
+    /// After a pull: what another device erased from the viewing log goes here too, and a row
+    /// of this device's that another one changed is written again.
+    fn settle_pulled_viewing(&self, pulled: &Outbox) -> Result<()> {
+        let rows: Vec<&str> = pulled
+            .settings
+            .iter()
+            .map(|r| r.key.as_str())
+            .filter(|key| keys::is_viewing(key))
+            .collect();
+        let erased = |r: &WatchedRow| r.deleted && Store::is_viewing_erasure(&r.item_id);
+        if rows.is_empty() && !pulled.watched.iter().any(erased) {
+            return Ok(());
+        }
+        if let Some(device) = self.viewing_device()? {
+            let own = keys::viewing_rows(&device);
+            if rows.iter().any(|key| key.starts_with(&own)) {
+                self.viewing_changed()?;
+            }
+        }
+        self.settle_viewing()
     }
 
     /// After a pull: give the account a main profile when it has none yet, or when its
@@ -476,7 +502,7 @@ pub async fn sync_once(
     push!(watched, "watched");
     push!(lists, "lists");
     push!(list_items, "list_items");
-    // Settings are never deleted, only changed.
+    // Settings aren't deleted, only changed: a part of the viewing log nobody needs is both.
     let pushed = cloud.push(http, session, "settings", &out.settings).await;
     let taken = out.settings.into_iter().zip(pushed.taken);
     done.settings

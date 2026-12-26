@@ -23,12 +23,15 @@ import {
   PIN_ITERATIONS,
   REAUTH_AFTER_SECS,
   SESSION_KEY,
+  VIEWING_ERASED,
+  VIEWING_PREFIX,
   hashPin,
   isPin,
   mainProfileUid,
   passwordProblem,
   profileAvatar,
   profileName,
+  withoutViewing,
 } from "../site/app/src/account.mjs";
 import { FINISHED_AT, deviceOf, historyCsv, watchHistory } from "../site/app/src/view.mjs";
 
@@ -428,8 +431,8 @@ function rowsServer(tables) {
     routes[`PATCH ${path}`] = (c) => hit(table, c.query).filter((r) => c.body.updated_at >= r.updated_at).map((r) => Object.assign(r, c.body));
     routes[`POST ${path}`] = (c) => {
       for (const row of c.body) {
-        const key = table === "settings" ? "key" : "uid";
-        const same = tables[table].find((r) => r[key] === row[key]);
+        const keys = { settings: ["key"], watched: ["profile_uid", "item_id"] }[table] ?? ["uid"];
+        const same = tables[table].find((r) => keys.every((k) => r[k] === row[k]));
         if (same) Object.assign(same, row);
         else tables[table].push({ ...row });
       }
@@ -521,16 +524,65 @@ test("taking a title out of the history marks its rows, dated after the newest",
     { profile_uid: "a", item_id: "m", meta_id: "m", updated_at: 5 },
     { profile_uid: "a", item_id: "s:1:1", meta_id: "s", updated_at: 5 },
   ];
-  const { acc, clock } = account(rowsServer({ progress, watched }));
+  const { acc, clock } = account(rowsServer({ progress, watched, settings: [] }));
   await acc.signIn("ana@example.com", "pw");
   await acc.forgetWatched("a", "s");
   assert.deepEqual(progress.map((r) => [r.deleted ?? false, r.updated_at]), [[true, 4_000_001], [true, 4_000_001], [false, 5]]);
-  assert.deepEqual(watched.map((r) => [r.deleted ?? false, r.updated_at]), [[false, 5], [true, clock.now]]);
+  assert.deepEqual(watched.slice(0, 2).map((r) => [r.deleted ?? false, r.updated_at]), [[false, 5], [true, clock.now]]);
   // All of it asks for a recent password; one title doesn't.
   clock.now += REAUTH_AFTER_SECS + 1;
   await rejects(acc.forgetWatched("a"), "reauth_needed");
   await acc.forgetWatched("a", "m");
   assert.equal(watched[0].deleted, true);
+});
+
+/** A row of the time watched as the core packs it: Ana's Dark and the news, and Leo's Dark. */
+const VIEWED = read("crates/tutio-core/src/viewing.rs").match(/const SAMPLE_ROW: &str = r#"(.+)"#;/)[1];
+
+test("the time watched is read as the core writes it, and loses only what is asked", () => {
+  const row = (value) => {
+    const { t, p } = JSON.parse(value);
+    return Object.fromEntries(Object.entries(p).map(([uid, days]) => [uid, days.map(([day, lines]) => [day, lines.map(([i, ...rest]) => [t[i][0], ...rest])])]));
+  };
+  assert.deepEqual(row(VIEWED), {
+    ana: [[20891, [["news", 0, 2, 60]]], [20892, [["news", 0, 2, 90], ["tt5753856", 2, 6, 2400, 7, 900]]]],
+    leo: [[20892, [["tt5753856", 0, 1, 60]]]],
+  });
+  const noNews = withoutViewing(VIEWED, "ana", "news");
+  assert.deepEqual(row(noNews), { ana: [[20892, [["tt5753856", 2, 6, 2400, 7, 900]]]], leo: [[20892, [["tt5753856", 0, 1, 60]]]] });
+  assert.ok(!noNews.includes("news"), "a title nobody has leaves the row");
+  const noAna = withoutViewing(VIEWED, "ana");
+  assert.deepEqual(row(noAna), { leo: [[20892, [["tt5753856", 0, 1, 60]]]] });
+  assert.equal(withoutViewing(noAna, "leo", "tt5753856"), "");
+  // Nothing of theirs, a title nobody watched, a newer app's row, a damaged one.
+  for (const [value, uid, id] of [[VIEWED, "bia", null], [VIEWED, "leo", "news"], ['{"v":2,"p":{"ana":[]}}', "ana", null], ["{", "ana", null], ["", "ana", null]])
+    assert.equal(withoutViewing(value, uid, id), null, value.slice(0, 20));
+  const core = read("crates/tutio-core/src/store/viewing.rs");
+  assert.ok(core.includes(`const ERASED: &str = "${VIEWING_ERASED}";`) && core.includes('const EVERYTHING: &str = "*";'));
+  assert.ok(read("crates/tutio-core/src/keys.rs").includes(`VIEWING_PREFIX: &str = "${VIEWING_PREFIX}";`));
+});
+
+test("clearing the history clears the time watched: a mark for the devices, and the rows here", async () => {
+  const settings = [
+    { key: `${VIEWING_PREFIX}0a.2027.0`, value: VIEWED, updated_at: 5_000_000 },
+    { key: `${VIEWING_PREFIX}0b.2027.0`, value: withoutViewing(VIEWED, "leo"), updated_at: 5 },
+  ];
+  const watched = [];
+  const { acc, server } = account(rowsServer({ progress: [], watched, settings }));
+  await acc.signIn("ana@example.com", "pw");
+  await acc.forgetWatched("ana", "news");
+  assert.deepEqual(watched.map((r) => [r.profile_uid, r.item_id, r.updated_at, r.deleted]), [["ana", "viewing|news", 5_000_001, true]]);
+  assert.ok(settings.every((r) => !r.value.includes("news") && r.updated_at > 5_000_001 && r.deleted === false));
+  await acc.forgetWatched("ana");
+  assert.equal(watched[1].item_id, "viewing|*");
+  assert.ok(watched[1].updated_at > 5_000_001);
+  assert.equal(settings[0].value, withoutViewing(VIEWED, "ana"), "Leo's stays");
+  assert.deepEqual([settings[1].value, settings[1].deleted], ["", true], "an empty row gives its place back");
+  // Nothing there: the mark still goes, for what a device hasn't sent.
+  const posts = () => server.calls.filter((c) => c.method === "POST" && c.path === "/rest/v1/settings").length;
+  const before = posts();
+  await acc.forgetWatched("bia");
+  assert.deepEqual([watched[2].profile_uid, posts()], ["bia", before]);
 });
 
 test("a long history comes a page at a time, whole", async () => {

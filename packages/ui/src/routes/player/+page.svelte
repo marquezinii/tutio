@@ -29,6 +29,7 @@
   import { countdown } from "#lib/player/countdown.ts";
   import { creditsAt, offerNext, sceneAfter, skipTarget, staysOver } from "#lib/player/credits.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
+  import { PlayedTime } from "#lib/player/played.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { StallWatch } from "#lib/player/stall.ts";
   import { DubChoice, wantedRegion } from "#lib/player/audio.ts";
@@ -266,6 +267,8 @@
   let lastPos: number | null = null;
   // Where this link started playing: its first position with a picture (see `keepsSavedPlace`).
   let playedFrom: number | null = null;
+  // How long the person has watched and no save took yet, for the viewing log (R-LIB-14).
+  const playedTime = new PlayedTime();
   // The torrent engine couldn't start: torrent links are skipped, web links still tried.
   let engineDown = false;
   // False while an attempt is being set up: mpv events in that window belong to the previous
@@ -428,6 +431,7 @@
     shownAt = null;
     lastPos = null;
     playedFrom = null;
+    playedTime.rest();
     attemptLive = false;
     peerlessSince = null;
     creditDue = null;
@@ -518,6 +522,7 @@
     lastFailure = reason;
     attemptLive = false;
     creditDue = null;
+    if (clip) playedTime.drop();
     // Without a network no source is to blame (R-PLAY-14), and the next ones would fail the
     // same way: the offline screen waits, and starts again from here once there is one.
     const online = net.online;
@@ -689,13 +694,14 @@
   // doing (the backend tells them once per change). Nothing plays before the first picture:
   // a source still connecting is no "watching now".
   function saveProgress(force = false, doing: Playback = gotPicture && !paused ? "playing" : "paused"): Promise<void> {
-    if (!request || duration <= 0 || time <= 0) return Promise.resolve();
+    if (!request) return Promise.resolve();
+    if (duration <= 0 || time <= 0) return saveTime(force);
     // A "downloading…" clip's few seconds are no place in the title.
     if (isPlaceholder(duration)) return Promise.resolve();
     // Live channels have no place to come back to (their "duration" is the live window).
-    if (LIVE_TYPES.has(request.meta.type)) return Promise.resolve();
+    if (LIVE_TYPES.has(request.meta.type)) return saveTime(force);
     // This link started over from 0:00: the place the person left is worth more, for now.
-    if (keepsSavedPlace(resumeAt, playedFrom, time)) return Promise.resolve();
+    if (keepsSavedPlace(resumeAt, playedFrom, time)) return saveTime(force);
     const now = Date.now();
     const finished = time / duration >= FINISHED;
     // Into the credits: saved at once and the next episode queued right then, since closing the
@@ -709,20 +715,31 @@
     if (!credits && samePlace(savedPlace, place)) {
       // The row stays as it is (it may be another device's by now). The services still hear that
       // the film plays again, or was left past what they count as seen; a browser has none to tell.
-      return force && !inWeb ? api.saveProgress(row, doing, ownerUid, true).catch(() => {}) : Promise.resolve();
+      const told = force && !inWeb ? api.saveProgress(row, doing, ownerUid, null, true).catch(() => {}) : null;
+      // Going back over a scene ends where it was saved, with time watched since.
+      return Promise.all([told, saveTime(force)]).then(() => {});
     }
     lastSaved = now;
     // Saved short of them, this episode is the title's latest again: the next time queues anew.
     queuedAtCredits = finished && (queuedAtCredits || credits);
     if (!finished) queuedNext = null;
-    const saved = api.saveProgress(row, doing, ownerUid).then(
+    const played = playedTime.take();
+    const saved = api.saveProgress(row, doing, ownerUid, played).then(
       () => void (savedPlace = place),
-      () => {},
+      () => playedTime.giveBack(played),
     );
     // This episode's own save first: a finished one keeps its date on the later saves, so the
     // next one stays the title's latest.
     if (credits) void saved.then(() => queueNext(listedNext));
     return saved;
+  }
+
+  /** Time watched where there is no place to save with it, for the viewing log alone (R-LIB-14). */
+  function saveTime(force: boolean): Promise<void> {
+    // It may still turn out to be a "downloading…" clip (see `settleCredit`).
+    if (!request || creditDue !== null || playedTime.secs < (force ? 1 : 10)) return Promise.resolve();
+    const played = playedTime.take();
+    return api.addViewing(request.meta, played, ownerUid).catch(() => playedTime.giveBack(played));
   }
 
   // The window stays opaque until mpv has drawn a frame, so nothing behind the app shows
@@ -820,6 +837,7 @@
             lastPos = e.value;
             time = e.value;
             if (gotPicture) playedFrom ??= e.value;
+            playedTime.moved(e.value, status === "playing" && !paused, speed);
             if (creditDue !== null) {
               creditFrom ??= e.value;
               settleCredit();
@@ -850,6 +868,7 @@
           case "pause":
             paused = !!e.value;
             stalled.hold("paused", paused);
+            playedTime.rest();
             tellDiscord();
             if (paused) {
               showUi = true;
@@ -860,6 +879,7 @@
             if (typeof e.value !== "boolean") break;
             // Before the picture too: a player that starts out waiting doesn't say it again.
             stalled.buffering(e.value);
+            playedTime.rest();
             if (status !== "error" && gotPicture) status = e.value ? "buffering" : "playing";
             break;
           case "volume":
