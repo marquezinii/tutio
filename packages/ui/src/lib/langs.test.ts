@@ -48,6 +48,35 @@ describe("trackLabel", () => {
     expect(trackLabel({ lang: "eng", title: "English" }, "en", "T")).toBe("English");
   });
 
+  it("doesnt_say_the_language_twice", () => {
+    const label = (lang: string, title: string, locale = "en") => trackLabel({ lang, title }, locale, "T");
+    // By its name in the app's language, in English or in itself, however it is written.
+    expect(label("por", "Português")).toBe("Portuguese");
+    expect(label("por", "PORTUGUES")).toBe("Portuguese");
+    expect(label("eng", "English", "pt-BR")).toBe("Inglês");
+    expect(label("eng", "inglês", "pt-BR")).toBe("Inglês");
+    for (const title of ["Português (Brasil)", "Portuguese (Brazil)", "Brazilian Portuguese", "pt-BR"]) expect(label("pt-BR", title), title).toBe("Brazilian Portuguese");
+    expect(label("pob", "Português (Brasil)")).toBe("Brazilian Portuguese");
+    expect(label("jpn", "日本語")).toBe("Japanese");
+  });
+
+  it("keeps_what_the_title_says_besides_the_language", () => {
+    const label = (lang: string, title: string, locale = "en") => trackLabel({ lang, title }, locale, "T");
+    expect(label("eng", "English 5.1")).toBe("English · 5.1");
+    expect(label("eng", "English 5.1", "de")).toBe("Englisch · 5.1");
+    expect(label("por", "Portuguese (Brazil)")).toBe("Portuguese · Brazil");
+    expect(label("por", "Português [Forced]")).toBe("Portuguese · Forced");
+    expect(label("eng", "English (SDH) Netflix")).toBe("English · (SDH) Netflix");
+    expect(label("spa", "Español - Latino")).toBe("Spanish · Latino");
+    // Only a whole word is the language's name.
+    expect(label("eng", "Englishman's commentary")).toBe("English · Englishman's commentary");
+    expect(label("jpn", "日本語字幕")).toBe("Japanese · 日本語字幕");
+    expect(label("eng", "Commentary in English")).toBe("English · Commentary in English");
+    // A code is no name: it only goes when it is all there is.
+    expect(label("es", "Es gibt")).toBe("Spanish · Es gibt");
+    expect(label("xyz", "xyz two")).toBe("xyz · xyz two");
+  });
+
   it("falls_back_to_the_title_then_to_the_given_text", () => {
     expect(trackLabel({ lang: "und", title: "Commentary" }, "en", "T")).toBe("Commentary");
     expect(trackLabel({}, "en", "Track 2")).toBe("Track 2");
