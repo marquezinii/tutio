@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from "@playwright/test";
-import { inApp, setTo } from "./app";
+import { inApp, askedOf, setTo, tell } from "./app";
 
 // What the installed apps' player does that a browser's doesn't: the phone's screen (brightness,
 // staying lit), its gestures and small window, and the system's own controls over the film.
@@ -33,6 +33,7 @@ async function playSeries(page: Page) {
 }
 
 const pause = (page: Page) => page.getByRole("button", { name: "Pause", exact: true });
+const play = (page: Page) => page.getByRole("button", { name: "Play", exact: true });
 const nextEpisode = (page: Page) => page.getByRole("button", { name: "Next episode", exact: true });
 
 test.describe("in the Android app", () => {
@@ -108,5 +109,42 @@ test.describe("in the Android app", () => {
     await playSeries(page);
     expect(await setTo(page, "pip-labels")).toEqual([JSON.stringify({ play: "Play", pause: "Pause", back: "Back 10 seconds", forward: "Forward 10 seconds", step: 10 })]);
     expect((await setTo(page, "now-playing")).at(-1)).toBe(JSON.stringify({ title: "S1 E1 · Part 1", show: "Long Show" }));
+  });
+});
+
+test.describe("in the Windows app", () => {
+  test.beforeEach(({ page }) => inApp(page));
+
+  const panel = async (page: Page) => (await askedOf(page, "media_controls")).at(-1)?.now;
+
+  test("Windows' media panel shows the episode and works on it", async ({ page }) => {
+    await playSeries(page);
+    const episode = { title: "S1 E1 · Part 1", show: "Long Show", poster: SHOW.poster, next: true, paused: false };
+    await expect.poll(() => panel(page)).toEqual(episode);
+    await tell(page, "media-control", "pause");
+    await expect(play(page)).toBeVisible();
+    await expect.poll(() => panel(page)).toEqual({ ...episode, paused: true });
+    // Pressed twice (or late), it doesn't start the film again.
+    await tell(page, "media-control", "pause");
+    await expect(play(page)).toBeVisible();
+    await tell(page, "media-control", "play");
+    await expect(pause(page)).toBeVisible();
+    await tell(page, "media-control", "nexttrack");
+    await expect(page).toHaveURL(/v=tt4001%3A1%3A2/);
+    await expect.poll(() => panel(page)).toEqual({ ...episode, title: "S1 E2 · Part 2" });
+    // Nothing stays once the player is left.
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/detail\//);
+    await expect.poll(() => panel(page)).toBeNull();
+  });
+
+  test("with no source that works, the media keys are another app's again", async ({ page }) => {
+    await playSeries(page);
+    // Each source drops in its turn.
+    await expect(async () => {
+      await page.evaluate(() => (window as unknown as { tutioMock: { fail(): void } }).tutioMock.fail());
+      await expect(page.getByRole("alert")).toBeVisible({ timeout: 300 });
+    }).toPass();
+    await expect.poll(() => panel(page)).toBeNull();
   });
 });

@@ -6,7 +6,7 @@ import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { forgetViewerStorage } from "./pageStorage";
 import { cacheClear, cached } from "./cache";
 import { readHomePrefs, readPlayerPrefs } from "./saved";
-import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, RetOf, TrackerService } from "./commands";
+import type { ArgsOf, CommandName, MediaPanel, NoticeTexts, NowPlaying, Playback, RetOf, TrackerService } from "./commands";
 import type {
   Binge,
   Chapter,
@@ -301,6 +301,7 @@ export const api = {
   discordAvailable: () => invoke("discord_available"),
   /** Desktop: what plays now (`null`: nothing). The backend decides whether Discord hears it. */
   discordPresence: (now: NowPlaying | null) => invoke("discord_presence", { now }),
+  mediaControls: (now: MediaPanel | null) => invoke("media_controls", { now }),
   torrentStats: () => invoke("torrent_stats"),
   /** "Skip intro / recap / credits": the file's chapters and, for anime, AniSkip's times. */
   skipSegments: (kind: string, videoId: string, chapters: Chapter[], duration: number) =>

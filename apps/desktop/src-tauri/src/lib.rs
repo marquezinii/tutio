@@ -4,6 +4,7 @@
 mod discord;
 mod download;
 mod installs;
+mod media;
 mod minimized;
 mod pace;
 mod player;
@@ -28,10 +29,11 @@ pub fn run() {
         tutio_shell::Platform {
             new_player: Box::new(player::create),
             updater: Box::new(updater::DesktopUpdater::default()),
-            commands: &["discord_available", "discord_presence"],
+            commands: &["discord_available", "discord_presence", "media_controls"],
             handler: Box::new(tauri::generate_handler![
                 discord::discord_available,
-                discord::discord_presence
+                discord::discord_presence,
+                media::media_controls
             ]),
             on_start: |_| {},
             in_foreground: tutio_shell::always_in_foreground,
@@ -44,5 +46,6 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
     // The page that would say so is gone, and the process may stay a while for an update.
     if matches!(event, WindowEvent::Destroyed) {
         discord::discord_presence(tauri::Manager::app_handle(window).clone(), None);
+        media::window_closed();
     }
 }

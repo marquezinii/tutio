@@ -33,7 +33,7 @@
   import { DubChoice, wantedRegion } from "#lib/player/audio.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
   import { focusIn, menuKey } from "#lib/a11y.ts";
-  import { isAndroid } from "#lib/platform.ts";
+  import { isAndroid, isDesktopApp } from "#lib/platform.ts";
   import { touchPlayer } from "#lib/layout.svelte.ts";
   import { net } from "#lib/net.svelte.ts";
   import { showToSystem, type Controls } from "#lib/webMedia.ts";
@@ -1170,7 +1170,8 @@
   const seek = (secs: number) => command("seek", secs, "relative");
 
   // The system's own controls over the film. In a browser: lock screen, media keys, headphones,
-  // the picture-in-picture window. Android's work without this page, which sleeps while the
+  // the picture-in-picture window. In the Windows app: media keys, headphones, Windows' media
+  // panel (apps/desktop `media.rs`). Android's work without this page, which sleeps while the
   // film is in the small window (PlayerPlugin.kt): it only learns what is playing.
   const nowPlaying = $derived.by(() => {
     if (!request) return null;
@@ -1192,6 +1193,20 @@
   });
   $effect(() => {
     if (isAndroid && nowPlaying) api.playerSet("now-playing", JSON.stringify(nowPlaying)).catch(() => {});
+  });
+  $effect(() => {
+    if (!isDesktopApp || !nowPlaying) return;
+    // No source works: nothing is playing, and the keys are another app's again.
+    const now = status === "error" ? null : { show: null, ...nowPlaying, poster: request?.meta.poster ?? null, next: !!following, paused };
+    api.mediaControls(now).catch(() => {});
+  });
+  $effect(() => {
+    if (!isDesktopApp || !request) return;
+    const unlisten = listen<MediaSessionAction>("media-control", ({ payload: action }) => systemControls[action]?.({ action }));
+    return () => {
+      unlisten.then((f) => f(), () => {});
+      api.mediaControls(null).catch(() => {});
+    };
   });
   async function toggleFullscreen() {
     try {
