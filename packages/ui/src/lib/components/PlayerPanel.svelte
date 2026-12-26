@@ -1,7 +1,7 @@
 <script lang="ts">
-  // The frame of a panel over the film (the episodes, the cast): a dialog hanging from the
-  // button that opened it, or on a phone a sheet along the right edge, with its own keyboard and
-  // a way to close it. The film goes on behind it.
+  // The frame of a panel over the film (the episodes, the cast; on a phone, the audio and the
+  // subtitles too): a dialog hanging from the button that opened it, or on a phone a sheet along
+  // the right edge, with its own keyboard and a way to close it. The film goes on behind it.
   import type { Snippet } from "svelte";
   import { menuKey } from "#lib/a11y.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
@@ -14,6 +14,7 @@
     children,
     from = "bottom",
     roomy = false,
+    wide = false,
     onclose,
     back,
     keys,
@@ -26,6 +27,8 @@
     from?: "top" | "bottom";
     /** Keeps some height even with little to show. */
     roomy?: boolean;
+    /** On a phone held sideways, room for two columns. */
+    wide?: boolean;
     onclose: () => void;
     /** Closes what is open inside the panel; false when nothing is, and the panel itself closes. */
     back: () => boolean;
@@ -57,7 +60,7 @@
 </script>
 
 <!-- `menu`: the player leaves the wheel and double clicks over it to the list. -->
-<div class="menu panel" class:mobile={layout.mobile} class:top={from === "top"} class:roomy role="dialog" aria-label={label} tabindex="-1" bind:this={panel} use:opened>
+<div class="menu panel" class:mobile={layout.mobile} class:top={from === "top"} class:roomy class:wide role="dialog" aria-label={label} tabindex="-1" bind:this={panel} use:opened>
   <header>
     {@render header()}
     <button class="close" onclick={onclose} aria-label={t("win.close")} title={t("win.close")}><Icon name="close" size={18} /></button>
@@ -111,6 +114,9 @@
     --cover-top: calc(var(--safe-top) + var(--head));
     border-radius: var(--radius-l) 0 0 var(--radius-l);
     padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0;
+  }
+  .panel.mobile.wide {
+    width: min(560px, 100vw);
   }
   header {
     flex: 0 0 auto;

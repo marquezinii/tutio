@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from "@playwright/test";
-import { inApp, askedOf, setTo, tell } from "./app";
+import { androidBack, inApp, askedOf, setTo, tell } from "./app";
 
 // What the installed apps' player does that a browser's doesn't: the phone's screen (brightness,
 // staying lit), its gestures and small window, and the system's own controls over the film.
@@ -104,6 +104,41 @@ test.describe("in the Android app", () => {
     await expect.poll(async () => (await setTo(page, "keep-awake")).length).toBe(5);
     await page.goBack();
     await expect.poll(async () => (await setTo(page, "keep-awake")).at(-1)).toBe("no");
+  });
+
+  test("the audio and subtitles are a sheet of the screen's height, and everything in it is in reach", async ({ page }) => {
+    await playSeries(page);
+    await page.getByRole("button", { name: "Audio & subtitles" }).tap();
+    const sheet = page.getByRole("dialog", { name: "Audio & subtitles" });
+    const menu = sheet.getByRole("menu", { name: "Audio & subtitles" });
+    const last = menu.getByRole("menuitemradio", { name: "Night" });
+    for (const size of [page.viewportSize()!, { width: 360, height: 740 }]) {
+      await page.setViewportSize(size);
+      const box = (await sheet.boundingBox())!;
+      expect([box.y, box.height, box.x + box.width]).toEqual([0, size.height, size.width]);
+      // Each column goes down by itself: the other one, and the page, stay.
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport({ ratio: 1 });
+      await expect(menu.getByRole("menuitemradio", { name: "Off" })).toBeInViewport({ ratio: 1 });
+      const later = menu.getByRole("menuitem", { name: "Show subtitles later" });
+      await later.tap();
+      await expect(menu.getByText("+0.1 s")).toBeVisible();
+      const reset = menu.getByRole("menuitem", { name: "Reset" });
+      // The four on one line, all inside the screen.
+      expect((await reset.boundingBox())!.y).toBe((await later.boundingBox())!.y);
+      await expect(reset).toBeInViewport({ ratio: 1 });
+      await reset.tap();
+      await expect(menu.getByText("0.0 s")).toBeVisible();
+    }
+    // A keyboard, or a remote: the arrows go from one column to the other, not through the film.
+    await menu.getByRole("menuitemradio", { name: "Original" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(menu.getByRole("menuitemradio", { name: "Portuguese" }).last()).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(menu.getByRole("menuitemradio", { name: /^English/ }).first()).toBeFocused();
+    await androidBack(page);
+    await expect(sheet).toHaveCount(0);
+    await expect(pause(page)).toBeVisible();
   });
 
   test("the small window's buttons and the system get their names", async ({ page }) => {

@@ -41,13 +41,14 @@
   import { askForSources } from "#lib/titleView.ts";
   import { focusIn, menuKey } from "#lib/a11y.ts";
   import { isAndroid, isDesktopApp } from "#lib/platform.ts";
-  import { touchPlayer } from "#lib/layout.svelte.ts";
+  import { layout, touchPlayer } from "#lib/layout.svelte.ts";
   import { net, onBack } from "#lib/net.svelte.ts";
   import { type Controls, showToSystem } from "#lib/webMedia.ts";
   import { webFullscreenVideo, webVideoGoesFull } from "#lib/webPlayer.ts";
   import Icon from "#lib/components/Icon.svelte";
   import CastPanel from "#lib/components/CastPanel.svelte";
   import EpisodesPanel from "#lib/components/EpisodesPanel.svelte";
+  import PlayerPanel from "#lib/components/PlayerPanel.svelte";
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, queuePlayback, takePlayback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
@@ -142,20 +143,19 @@
   function stepBack() {
     if (!panel?.back()) closeMenu();
   }
+  /** Audio | Subtitles: Left/Right go to the other column (its choice, else its first item). */
+  function otherColumn(e: KeyboardEvent): boolean {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return false;
+    const groups = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(".col")];
+    const at = groups.findIndex((g) => g.contains(document.activeElement));
+    const to = groups[at + (e.key === "ArrowLeft" ? -1 : 1)];
+    e.preventDefault();
+    (to?.querySelector<HTMLElement>('[aria-checked="true"]') ?? to?.querySelector<HTMLElement>("button"))?.focus();
+    return true;
+  }
   function onMenuKey(e: KeyboardEvent) {
-    const menuEl = e.currentTarget as HTMLElement;
-    // Audio | Subtitles: Left/Right go to the other column (its choice, else its first item).
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-      const groups = [...menuEl.querySelectorAll<HTMLElement>(".col")];
-      const at = groups.findIndex((g) => g.contains(document.activeElement));
-      const to = groups[at + (e.key === "ArrowLeft" ? -1 : 1)];
-      e.preventDefault();
-      e.stopPropagation();
-      (to?.querySelector<HTMLElement>('[aria-checked="true"]') ?? to?.querySelector<HTMLElement>("button"))?.focus();
-      return;
-    }
     // Arrows move within the menu instead of seeking or changing the volume.
-    if (menuKey(e, menuEl, closeMenu)) e.stopPropagation();
+    if (otherColumn(e) || menuKey(e, e.currentTarget as HTMLElement, closeMenu)) e.stopPropagation();
   }
   // A click outside an open menu only closes it: it doesn't also pause the film.
   let swallowClick = false;
@@ -1866,8 +1866,58 @@
       <button role="menuitem" onclick={() => shiftDelay(kind, 1)} aria-label={t(sub ? "player.delaySubsLater" : "player.delayAudioLater")} title={t(sub ? "player.delaySubsLater" : "player.delayAudioLater")}>
         <Icon name="plus" size={16} />
       </button>
-      <button role="menuitem" class="reset" disabled={value === 0} onclick={() => shiftDelay(kind, 0)}>{t("player.delayReset")}</button>
+      <button role="menuitem" class="reset" disabled={value === 0} onclick={() => shiftDelay(kind, 0)} aria-label={t("player.delayReset")} title={t("player.delayReset")}>
+        <Icon name="restart" size={16} />
+      </button>
     </div>
+  </div>
+{/snippet}
+
+<!-- The audio and subtitles, side by side. -->
+{#snippet trackColumns()}
+  <!-- A browser never says which audio a file has: no column that could only say "none". -->
+  {#if !inWeb || audioTracks.length || soundOffered}
+  <div class="col" role="none">
+    {#if !inWeb || audioTracks.length}
+      <div role="group" aria-labelledby="menu-audio">
+        <p class="col-head" id="menu-audio" role="none">{t("player.audio")}</p>
+        {#each audioTracks as tr (tr.id)}
+          <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("aid", tr.id)}>
+            <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
+          </button>
+        {:else}
+          <p class="empty" role="none">{t("player.noTracks")}</p>
+        {/each}
+      </div>
+    {/if}
+    {#if soundOffered}
+      <div class="sync" role="group" aria-labelledby="menu-sound">
+        <p class="col-head" id="menu-sound" role="none">{t("sound.title")}</p>
+        {#each SOUND_MODES as [mode, name, hint] (mode)}
+          <button role="menuitemradio" aria-checked={sound === mode} title={t(hint)} onclick={() => setSound(mode)}>
+            <span class="tick"><Icon name="check" size={16} /></span>{t(name)}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    {#if audioDelayOffered && audioTracks.length}
+      {@render delayStepper("audio", audioDelay)}
+    {/if}
+  </div>
+  {/if}
+  <div class="col" role="group" aria-labelledby="menu-subs">
+    <p class="col-head" id="menu-subs" role="none">{t("player.subtitles")}</p>
+    <button role="menuitemradio" aria-checked={!subsOn} onclick={() => selectTrack("sid", "no")}>
+      <span class="tick"><Icon name="check" size={16} /></span>{t("player.subsOff")}
+    </button>
+    {#each subTracks as tr (tr.id)}
+      <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("sid", tr.id)}>
+        <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
+      </button>
+    {/each}
+    {#if subsOn}
+      {@render delayStepper("sub", subDelay)}
+    {/if}
   </div>
 {/snippet}
 
@@ -2055,56 +2105,19 @@
             </div>
           {/if}
           <div class="menu-wrap">
-            <button class="ctl" class:on={subsOn} onclick={(e) => toggleMenu("tracks", e)} aria-label={t("player.audioSubs")} data-tip={t("player.audioSubs")} aria-haspopup="menu" aria-expanded={menu === "tracks"}>
+            <button class="ctl" class:on={subsOn} onclick={(e) => toggleMenu("tracks", e)} aria-label={t("player.audioSubs")} data-tip={t("player.audioSubs")} aria-haspopup={layout.mobile ? "dialog" : "menu"} aria-expanded={menu === "tracks"}>
               <Icon name="subtitles" />
             </button>
             {#if menu === "tracks"}
-              <div class="menu tracks" role="menu" aria-label={t("player.audioSubs")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>
-                <!-- A browser never says which audio a file has: no column that could only say "none". -->
-                {#if !inWeb || audioTracks.length || soundOffered}
-                <div class="col" role="none">
-                  {#if !inWeb || audioTracks.length}
-                    <div role="group" aria-labelledby="menu-audio">
-                      <p class="col-head" id="menu-audio" role="none">{t("player.audio")}</p>
-                      {#each audioTracks as tr (tr.id)}
-                        <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("aid", tr.id)}>
-                          <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
-                        </button>
-                      {:else}
-                        <p class="empty" role="none">{t("player.noTracks")}</p>
-                      {/each}
-                    </div>
-                  {/if}
-                  {#if soundOffered}
-                    <div class="sync" role="group" aria-labelledby="menu-sound">
-                      <p class="col-head" id="menu-sound" role="none">{t("sound.title")}</p>
-                      {#each SOUND_MODES as [mode, name, hint] (mode)}
-                        <button role="menuitemradio" aria-checked={sound === mode} title={t(hint)} onclick={() => setSound(mode)}>
-                          <span class="tick"><Icon name="check" size={16} /></span>{t(name)}
-                        </button>
-                      {/each}
-                    </div>
-                  {/if}
-                  {#if audioDelayOffered && audioTracks.length}
-                    {@render delayStepper("audio", audioDelay)}
-                  {/if}
-                </div>
-                {/if}
-                <div class="col" role="group" aria-labelledby="menu-subs">
-                  <p class="col-head" id="menu-subs" role="none">{t("player.subtitles")}</p>
-                  <button role="menuitemradio" aria-checked={!subsOn} onclick={() => selectTrack("sid", "no")}>
-                    <span class="tick"><Icon name="check" size={16} /></span>{t("player.subsOff")}
-                  </button>
-                  {#each subTracks as tr (tr.id)}
-                    <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("sid", tr.id)}>
-                      <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
-                    </button>
-                  {/each}
-                  {#if subsOn}
-                    {@render delayStepper("sub", subDelay)}
-                  {/if}
-                </div>
-              </div>
+              {#if layout.mobile}
+                <!-- A sheet, as the episodes' and the cast's: a popover showed half of it. -->
+                <PlayerPanel label={t("player.audioSubs")} wide onclose={closeMenu} back={() => false} keys={otherColumn}>
+                  {#snippet header()}<h2 class="sheet-name">{t("player.audioSubs")}</h2>{/snippet}
+                  <div class="choices tracks sheet" role="menu" aria-label={t("player.audioSubs")} tabindex="-1" use:focusIn>{@render trackColumns()}</div>
+                </PlayerPanel>
+              {:else}
+                <div class="menu choices tracks" role="menu" aria-label={t("player.audioSubs")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>{@render trackColumns()}</div>
+              {/if}
             {/if}
           </div>
           <div class="menu-wrap">
@@ -2112,7 +2125,7 @@
               {#if speed === 1}<Icon name="speed" />{:else}<span class="rate">{speed}×</span>{/if}
             </button>
             {#if menu === "speed"}
-              <div class="menu narrow" role="menu" aria-label={t("player.speed")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>
+              <div class="menu choices narrow" role="menu" aria-label={t("player.speed")} tabindex="-1" onkeydown={onMenuKey} use:focusIn>
                 {#each SPEEDS as s (s)}
                   <button role="menuitemradio" aria-checked={Math.abs(speed - s) < 0.01} onclick={() => setSpeed(s)}>
                     <span class="tick"><Icon name="check" size={16} /></span>{s === 1 ? t("player.speedNormal") : `${s}×`}
@@ -2790,12 +2803,15 @@
   .menu.narrow {
     min-width: 140px;
   }
-  .menu.tracks {
+  .tracks {
     display: grid;
     grid-template-columns: repeat(2, minmax(180px, 1fr));
     gap: 6px;
+  }
+  .menu.tracks {
     min-width: 424px;
     max-height: min(420px, calc(100vh - var(--topbar-h) - 160px));
+    scrollbar-gutter: stable;
   }
   .col {
     min-width: 0;
@@ -2813,7 +2829,7 @@
     font-weight: 650;
     color: var(--slate-2);
   }
-  .menu button {
+  .choices button {
     width: 100%;
     min-height: 38px;
     display: flex;
@@ -2828,11 +2844,11 @@
       background var(--t-fast),
       color var(--t-fast);
   }
-  .menu button:hover {
+  .choices button:hover {
     background: rgba(245, 245, 245, 0.08);
     color: var(--snow);
   }
-  .menu button[aria-checked="true"] {
+  .choices button[aria-checked="true"] {
     color: var(--snow);
     font-weight: 650;
   }
@@ -2852,26 +2868,21 @@
   }
   .stepper {
     display: flex;
-    /* "Zurücksetzen" next to the buttons is wider than its column. */
-    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
     padding: 0 4px 4px;
   }
-  .menu .stepper button {
+  .choices .stepper button {
     width: 34px;
     min-height: 34px;
     flex: 0 0 auto;
     justify-content: center;
     padding: 0;
   }
-  .menu .stepper .reset {
-    width: auto;
+  .choices .stepper .reset {
     margin-left: auto;
-    padding: 0 10px;
-    font-size: 12.5px;
   }
-  .menu .stepper .reset:disabled {
+  .choices .stepper .reset:disabled {
     opacity: 0.4;
     cursor: default;
   }
@@ -2886,7 +2897,7 @@
     color: var(--snow);
     font-weight: 650;
   }
-  .menu .empty {
+  .choices .empty {
     margin: 0;
     padding: 8px 10px;
     color: var(--slate);
@@ -2957,18 +2968,50 @@
   .player.mobile .menu {
     max-height: calc(100vh - 110px - var(--safe-top));
   }
-  .player.mobile .menu.tracks {
-    min-width: min(400px, calc(100vw - 32px));
-  }
   /* A finger's size. */
-  .player.mobile .menu button {
+  .player.mobile .choices button {
     min-height: 44px;
   }
-  .player.mobile .menu .stepper button:not(.reset) {
+  .player.mobile .choices .stepper button {
     width: 44px;
   }
-  /* A phone held upright (the browser's; the Android app turns sideways): the two columns take
-     the screen's width, wherever the button is. */
+  /* The audio and the subtitles on a phone: each column scrolls by itself. */
+  .sheet-name {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 650;
+  }
+  .sheet {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .sheet .col {
+    padding: 0 3px 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  /* Under the sheet's name. */
+  .sheet .col:first-child {
+    padding-left: 10px;
+  }
+  /* Its four fit in half of a narrow phone. */
+  .sheet .stepper {
+    gap: 0;
+    padding: 0;
+  }
+  .sheet .stepper button {
+    flex-shrink: 1;
+  }
+  .sheet .delay {
+    min-width: 48px;
+  }
   @media (max-width: 600px) {
     /* The next episode's icon says enough (its name stays for screen readers): with the words the
        last button, full screen, was off the screen. */
@@ -2978,12 +3021,13 @@
     .bar .pill span {
       display: none;
     }
-    .player .menu.tracks,
-    .player.mobile .menu.tracks {
+    /* The Windows app much enlarged in a small window: the two columns take its width, wherever
+       the button is. */
+    .menu.tracks {
       position: fixed;
       left: 16px;
       right: 16px;
-      bottom: calc(72px + var(--safe-bottom));
+      bottom: 72px;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       min-width: 0;
     }
