@@ -31,6 +31,7 @@
   import SeasonPicker from "#lib/components/SeasonPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
   import { noteSeen, refreshSeen } from "#lib/seenTitles.svelte.ts";
+  import { nothingPlays } from "#lib/sources.ts";
   import { type SourceGroup, keptSources, openTitleView, sourcesAsked } from "#lib/titleView.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
   import SagaRow from "#lib/components/SagaRow.svelte";
@@ -52,7 +53,7 @@
   } from "#lib/playback.svelte.ts";
   import { isKids } from "#lib/session.svelte.ts";
   import { tick, untrack } from "svelte";
-  import type { CastMember, DiscoverCatalog, Meta, Progress, Saga, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
+  import type { Addon, CastMember, DiscoverCatalog, Meta, Progress, Saga, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
@@ -446,6 +447,7 @@
 
   async function onEpisode(v: Video) {
     if (auto && !manualOpen && meta) {
+      if (nothingToPlay) return showNothing();
       selected = v;
       playAuto(meta, v.id, v);
       return;
@@ -457,8 +459,28 @@
     if (top < 0 || top > innerHeight - 80) await showSources();
   }
 
+  // None of the add-ons gives videos (R-ADD-6): the page says so where it would say that Tutio
+  // picks the source, and Watch leads there instead of to a player that can only fail. Not before
+  // the list is known.
+  let installed = $state.raw<Addon[] | null>(null);
+  const nothingToPlay = $derived(installed !== null && nothingPlays(installed));
+  let nothingEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const read = () => void api.addons().then((l) => (installed = l), () => {});
+    read();
+    const offs = [listen("addons-changed", read), listen("sync-changed", read)];
+    return () => {
+      for (const off of offs) off.then((f) => f());
+    };
+  });
+  function showNothing() {
+    nothingEl?.focus({ preventScroll: true });
+    nothingEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "center" });
+  }
+
   function watch() {
     if (!meta) return;
+    if (auto && nothingToPlay) return manualOpen ? void showSources() : showNothing();
     if (auto) {
       // Next to a "Resume" button, "Watch" means from the beginning.
       const target = isSeries ? nextEpisode : null;
@@ -931,7 +953,18 @@
 
     <div class="below" class:series={isSeries} class:split={isSeries && showList}>
       <!-- Automatic mode: how Watch finds a source is one quiet line, not a section. -->
-      {#if !showList}
+      {#if !showList && nothingToPlay}
+        <section class="nothing" aria-labelledby="nothing-plays" tabindex="-1" bind:this={nothingEl}>
+          <h2 id="nothing-plays">{t("home.noSources")}</h2>
+          {#if !isKids()}
+            <p>{t("home.noSourcesText")}</p>
+            <div class="ways">
+              <a class="btn primary" href="/import">{t("home.import")}</a>
+              <a class="btn" href="/addons">{t("nav.addons")}</a>
+            </div>
+          {/if}
+        </section>
+      {:else if !showList}
         <section class="auto-line" aria-label={t("detail.sources")}>
           <Icon name="bolt" size={15} fill />
           <p>{t("detail.autoText")} <button bind:this={pickEl} onclick={openManual}>{t("detail.pickManually")}</button></p>
@@ -1520,6 +1553,24 @@
   /* The list of sources follows the episodes down (`.sources-inner`): it needs the way to. */
   .below.split .sources {
     align-self: stretch;
+  }
+  /* Nothing to watch with: Home's notice, in the place of the line below. */
+  .nothing {
+    padding: 16px 18px;
+    border-radius: var(--radius-l);
+    background: var(--ink-2);
+    outline: none;
+  }
+  .nothing h2 {
+    font-family: var(--font-ui);
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: 0;
+  }
+  .nothing p {
+    margin: 6px 0 14px;
+    max-width: 70ch;
+    color: var(--slate-2);
   }
   .auto-line {
     display: flex;
