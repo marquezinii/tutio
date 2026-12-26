@@ -16,11 +16,11 @@ use std::time::Instant;
 use tauri::ipc::Invoke;
 use tauri::{AppHandle, Manager, Wry};
 
-pub use closing::open_again;
+pub use closing::{OpenWindow, open_again, open_as_configured};
 pub use player::{BoxFuture, NewPlayer, Player, SharedPlayer};
-/// The clock, and Discord's "Watching" rules, for the desktop app (which reaches the core only
-/// through here).
-pub use tutio_core::{clock, presence};
+/// The clock, Discord's "Watching" rules and which links install an add-on, for the desktop app
+/// (which reaches the core only through here).
+pub use tutio_core::{addon::install_link, clock, presence};
 
 /// Process start, for the startup-time measurement reported by `app_ready`.
 pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
@@ -41,6 +41,9 @@ pub struct Platform {
     pub handler: Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync>,
     /// Runs first thing at startup, before the app state exists.
     pub on_start: fn(&AppHandle),
+    /// Opens the window its `tauri.conf.json` describes: when a new one is needed, and at launch
+    /// too where that says `"create": false` (elsewhere Tauri opens the first one itself).
+    pub open_window: OpenWindow,
     /// Whether the app is on screen: background sync waits while it isn't (on a phone, a
     /// stopped app shouldn't use data or battery every two minutes).
     pub in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>,
@@ -146,6 +149,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         commands: own_commands,
         handler: own_handler,
         on_start,
+        open_window,
         in_foreground,
     } = platform;
     let new_player = std::sync::Mutex::new(Some(new_player));
@@ -179,6 +183,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::people::person,
             commands::saga::saga,
             commands::for_you::for_you,
+            commands::for_you::tonight,
             commands::for_you::taste_starters,
             commands::for_you::taste_marks,
             commands::for_you::taste_mark,
@@ -266,8 +271,14 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         .manage(commands::app::StartFailure::default())
         .manage(update::Updates::new(updater))
         .manage(closing::Life::default())
+        .manage(closing::Opener(open_window))
         .setup(move |app| {
             on_start(app.handle());
+            if let Some(window) = app.config().app.windows.first().filter(|w| !w.create)
+                && let Err(e) = open_window(app.handle(), window)
+            {
+                fatal_start(&e);
+            }
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");
             // Not `?`: an Err from setup becomes a panic inside Tauri, and the app would vanish.
             let state = match state::AppState::init(app.handle(), new_player) {

@@ -144,6 +144,17 @@ pub enum Reason {
     Origin { language: String, count: usize },
     /// "Popular on your add-ons": no taste in it, and said so.
     Popular,
+    /// "38 min left": only said on Tonight, like the ones below ([`super::tonight`]).
+    #[serde(rename_all = "camelCase")]
+    Unfinished { minutes: u32 },
+    /// The next episode of a series it is watching.
+    Next,
+    /// "You saved it 3 weeks ago"; `at` in Unix seconds, `None` when that date says nothing.
+    #[serde(rename_all = "camelCase")]
+    Saved { at: Option<i64> },
+    /// "Nothing like Dark or Narcos", the last titles it watched.
+    #[serde(rename_all = "camelCase")]
+    Unlike { titles: Vec<Named> },
 }
 
 /// A title and why.
@@ -174,6 +185,16 @@ pub enum Knows {
     /// A little, and the page says so.
     Thin,
     Enough,
+}
+
+impl Knows {
+    pub fn of(taste: &Taste) -> Self {
+        match taste.known {
+            n if n < COLD_BELOW => Knows::Cold,
+            n if n < THIN_BELOW => Knows::Thin,
+            _ => Knows::Enough,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -224,16 +245,16 @@ impl Known {
 }
 
 /// A candidate with its score and the liked title it is most like.
-struct Scored<'a> {
-    c: &'a Candidate,
-    score: f64,
+pub(super) struct Scored<'a> {
+    pub(super) c: &'a Candidate,
+    pub(super) score: f64,
     nearest: Option<(usize, f64)>,
 }
 
 /// Scores a candidate: the taste's own pull, plus being like (or recommended after) particular
 /// titles the profile liked, which is what keeps two tastes in one profile apart, less being
 /// like the ones it turned down.
-fn score<'a>(
+pub(super) fn score<'a>(
     c: &'a Candidate,
     taste: &Taste,
     evidence: &[Evidence],
@@ -283,7 +304,7 @@ fn score<'a>(
 }
 
 /// The liked and the refused titles worth comparing with, strongest first.
-fn compared(evidence: &[Evidence]) -> (Vec<usize>, Vec<usize>) {
+pub(super) fn compared(evidence: &[Evidence]) -> (Vec<usize>, Vec<usize>) {
     let pick = |keep: &dyn Fn(&Evidence) -> bool| -> Vec<usize> {
         evidence
             .iter()
@@ -363,7 +384,7 @@ fn shared(a: &Facts, b: &Facts) -> Vec<String> {
 }
 
 /// The strongest true thing to say about why this title, if there is one.
-fn reason_for(
+pub(super) fn reason_for(
     s: &Scored<'_>,
     taste: &Taste,
     evidence: &[Evidence],
@@ -442,7 +463,10 @@ pub(super) fn same_saga(a: &str, b: &str) -> bool {
 
 /// Orders `scored` best first, but never several alike in a row: each next one gives up what
 /// it repeats of the last few.
-fn varied<'a, 's>(mut left: Vec<(&'s Scored<'a>, f64)>, max: usize) -> Vec<&'s Scored<'a>> {
+pub(super) fn varied<'a, 's>(
+    mut left: Vec<(&'s Scored<'a>, f64)>,
+    max: usize,
+) -> Vec<&'s Scored<'a>> {
     left.sort_by(|a, b| {
         b.1.total_cmp(&a.1)
             .then_with(|| a.0.c.meta.id.cmp(&b.0.c.meta.id))
@@ -630,7 +654,11 @@ fn family(reason: &Reason) -> usize {
         Reason::Person { .. } => 1,
         Reason::Genre { .. } => 2,
         Reason::Origin { .. } => 3,
-        Reason::Popular => 4,
+        Reason::Popular
+        | Reason::Unfinished { .. }
+        | Reason::Next
+        | Reason::Saved { .. }
+        | Reason::Unlike { .. } => 4,
     }
 }
 
@@ -643,11 +671,7 @@ pub fn page(
     known: &Known,
     this_year: u16,
 ) -> Page {
-    let knows = match taste.known {
-        n if n < COLD_BELOW => Knows::Cold,
-        n if n < THIN_BELOW => Knows::Thin,
-        _ => Knows::Enough,
-    };
+    let knows = Knows::of(taste);
     let mut page = Page {
         knows,
         known: taste.known,

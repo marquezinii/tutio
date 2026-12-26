@@ -45,6 +45,9 @@
 - **Pushing to Supabase from here**: the CLI works on the local stack unless told `--remote`
   (`pnpm supabase db push --remote --dry-run`, then without it), and `config push` needs
   `RESEND_API_KEY` in its shell.
+- **The site before Tonight goes out**: its privacy policy now says that TMDB gets the genre and the
+  maximum length chosen there. Deploy it before, or with, the first web app or release that has the
+  page.
 - **Going back from a web app deploy**: every visitor keeps the program now, so an earlier deploy
   only works if it has `/sw.js` too (`84e74bcb` is the first). To undo the service worker itself,
   deploy a `sw.js` that clears the caches and unregisters itself; a missing file would leave the

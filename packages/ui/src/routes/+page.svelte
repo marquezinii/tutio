@@ -35,6 +35,7 @@
   import { refreshSeen, seenFilter, seenNow } from "#lib/seenTitles.svelte.ts";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
+  import TonightRow from "#lib/components/TonightRow.svelte";
   import { layout } from "#lib/layout.svelte.ts";
   import { nuvioHere } from "#lib/platform.ts";
   import { dismissHint as dismissInstall, hint as installHint, install, pwa } from "#lib/pwa.svelte.ts";
@@ -302,6 +303,10 @@
         {/if}
         <button class="icon-btn" onclick={dismissInstall} aria-label={t("common.dismiss")}><Icon name="close" size={18} /></button>
       </aside>
+    {/if}
+    <!-- Not over a hint of what is still to be set up, nor where nothing may show. -->
+    {#if ui.showTonight && catalogs?.length && !kidsBlocked && !noSources}
+      <TonightRow />
     {/if}
     {#if resume.length && ui.showContinue}
       <Shelf title={t("home.continue")} tall>

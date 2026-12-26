@@ -30,6 +30,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tutio_core::for_you;
+use tutio_core::for_you::tonight::Wish;
 use tutio_core::store::TasteMark;
 use tutio_core::sync::{Cloud, Session, SyncStatus};
 use tutio_core::tmdb::EpisodeRef;
@@ -96,6 +97,7 @@ pub const COMMANDS: &[&str] = &[
     "person",
     "saga",
     "for_you",
+    "tonight",
     "taste_starters",
     "taste_marks",
     "taste_mark",
@@ -356,8 +358,16 @@ impl Web {
                 let profile = self.profile();
                 ok(self.tmdb.saga(&self.store, profile, &title, &locale).await)
             }
-            // For you (R-DESC-5, R-DESC-7 to R-DESC-10).
+            // For you (R-DESC-5, R-DESC-7 to R-DESC-10) and Tonight (R-DESC-16).
             "for_you" => ok(self.for_you(arg(a, "refresh")?).await?),
+            "tonight" => {
+                let wish = Wish {
+                    minutes: arg(a, "minutes")?,
+                    mood: arg(a, "mood")?,
+                    evening: arg(a, "evening")?,
+                };
+                ok(self.tonight(wish, arg(a, "refresh")?).await?)
+            }
             "taste_starters" => ok(self.taste_starters().await?),
             "taste_marks" => {
                 let marks = for_you::marks(&self.store, &self.tmdb, self.profile()).await;

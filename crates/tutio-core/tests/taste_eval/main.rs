@@ -14,8 +14,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use catalogue::Title;
 use people::{Drawn, NOW, Person};
 use tutio_core::for_you;
+use tutio_core::for_you::tonight::Wish;
 use tutio_core::taste::suggest::{self, Did, Known, Page, Reason};
-use tutio_core::taste::{Evidence, Facts, How, Taste, TitleHistory, weigh};
+use tutio_core::taste::tonight::{self, Mood, Table};
+use tutio_core::taste::{Evidence, Facts, How, Taste, TitleHistory, alike, weigh};
 
 /// Titles somebody looks at before deciding whether the page knows them.
 const FIRST: usize = 20;
@@ -219,6 +221,7 @@ fn every_kind_of_row_earns_its_place() {
                     Reason::Genre { .. } => "Genre, like the ones you watch",
                     Reason::Origin { .. } => "In a language",
                     Reason::Popular => "Popular (little history)",
+                    other => panic!("only Tonight says {other:?}"),
                 };
                 let k = kinds.entry(kind).or_default();
                 let shown = row.items.iter().take(ON_SCREEN);
@@ -326,7 +329,111 @@ fn check(reason: &Reason, evidence: &[Evidence], titles: &[&Title]) {
             assert_eq!(of, *count);
         }
         Reason::Popular => {}
+        Reason::Unlike { titles: said } => {
+            for t in said {
+                let e = evidence.iter().find(|e| e.id == t.id).expect("theirs");
+                for t in titles {
+                    assert!(alike(&e.facts, &t.facts) < 0.25, "{} is alike", t.name);
+                }
+            }
+        }
+        other => panic!("nothing was saved nor left open: {other:?}"),
     }
+}
+
+/// The titles on Tonight's screen.
+const CARDS: usize = 3;
+/// What Tonight must keep reaching (docs/descobrir.md): the three cards, and the safe bet alone.
+const TONIGHT: (f64, f64) = (0.31, 0.35);
+/// Seven moods each: fewer drawings say as much.
+const TONIGHT_DRAWS: u64 = 4;
+
+/// Whoever asks for a mood gets three titles: how many they really like, next to the three best
+/// known of that mood's genre. Every reason is a fact here too.
+#[test]
+fn tonight_beats_the_moods_best_known() {
+    let all = catalogue::load();
+    let by_id: HashMap<&str, &Title> = all.iter().map(|t| (t.id.as_str(), t)).collect();
+    let catalogs = catalogue::catalogs();
+    let pct = |liked: f64, of: f64| format!("{:.0}%", 100.0 * liked / of.max(1.0));
+    let (mut cards, mut safe, mut known) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+    println!("\n| Person | Mood's best known | Tonight | Its safe bet |\n|---|---|---|---|");
+    for person in people::people() {
+        let (mut mine, mut first, mut theirs) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+        for seed in 0..TONIGHT_DRAWS {
+            let drawn = Drawn { seed };
+            let r = run(&person, &drawn, &all);
+            let taste = Taste::read(&r.evidence);
+            let mut done = Known::default();
+            for h in &r.history {
+                done.add(&h.id, &h.name, &h.kind, by_id[h.id.as_str()].facts.year);
+            }
+            let gathered = for_you::plan(&taste, &catalogs, false, 14);
+            for mood in Mood::ALL {
+                let mut asks = gathered.clone();
+                asks.extend(for_you::tonight::plan(mood, &catalogs, false));
+                let candidates = catalogue::answer(&all, &catalogs, &asks);
+                let table = Table {
+                    evidence: &r.evidence,
+                    taste: &taste,
+                    candidates: &candidates,
+                    saved: &[],
+                    open: &[],
+                    known: &done,
+                    this_year: YEAR,
+                };
+                let wish = Wish {
+                    minutes: None,
+                    mood: Some(mood),
+                    evening: seed as i64,
+                };
+                let picks = tonight::picks(&table, &wish);
+                let mut twice = HashSet::new();
+                for (i, p) in picks.iter().enumerate() {
+                    let t = by_id[p.meta.id.as_str()];
+                    assert!(wish.wants(&t.facts) && twice.insert(&t.id), "{}", t.name);
+                    check(&p.reason, &r.evidence, &[t]);
+                    let liked = f64::from(u8::from(drawn.likes(&person, t)));
+                    if i < CARDS {
+                        mine[0] += liked;
+                        mine[1] += 1.0;
+                    }
+                    if i == 0 {
+                        first[0] += liked;
+                        first[1] += 1.0;
+                    }
+                }
+                let best_known = all
+                    .iter()
+                    .filter(|t| r.history.iter().all(|h| h.id != t.id) && wish.wants(&t.facts));
+                for t in best_known.take(CARDS) {
+                    theirs[0] += f64::from(u8::from(drawn.likes(&person, t)));
+                    theirs[1] += 1.0;
+                }
+            }
+        }
+        println!(
+            "| {} | {} | **{}** | {} |",
+            person.name,
+            pct(theirs[0], theirs[1]),
+            pct(mine[0], mine[1]),
+            pct(first[0], first[1])
+        );
+        for (sum, one) in [(&mut cards, mine), (&mut safe, first), (&mut known, theirs)] {
+            sum[0] += one[0];
+            sum[1] += one[1];
+        }
+    }
+    println!(
+        "| Everybody | {} | **{}** | {} |\n",
+        pct(known[0], known[1]),
+        pct(cards[0], cards[1]),
+        pct(safe[0], safe[1])
+    );
+    let share = |s: [f64; 2]| s[0] / s[1];
+    assert!(share(cards) >= TONIGHT.0, "{}", share(cards));
+    assert!(share(safe) >= TONIGHT.1, "{}", share(safe));
+    assert!(share(cards) > 2.0 * share(known));
 }
 
 /// The person who drops every romance is shown none, whatever else those titles are.
@@ -433,5 +540,6 @@ fn say(reason: &Reason) -> String {
         } => format!("{genre} {kind} {decade:?} finished={finished} n={count}"),
         Reason::Origin { language, count } => format!("In {language} n={count}"),
         Reason::Popular => "Popular".into(),
+        other => format!("{other:?}"),
     }
 }

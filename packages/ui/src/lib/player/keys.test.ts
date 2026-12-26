@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { playerKeyAction, type KeyContext } from "./keys";
 
-const ctx: KeyContext = { step: 10, duration: 3600, menuOpen: false, fullscreen: false, onButton: false };
+const ctx: KeyContext = { step: 10, duration: 3600, menuOpen: false, fullscreen: false, onButton: false, f11: false };
 const key = (k: string, extra: { shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean } = {}) => ({
   key: k,
   shiftKey: false,
@@ -64,6 +64,14 @@ describe("player keys", () => {
     expect(playerKeyAction(key("S", { shiftKey: true }), ctx)).toEqual({ kind: "skip" });
     expect(playerKeyAction(key("s"), { ...ctx, menuOpen: true })).toBeNull();
     expect(playerKeyAction(key("s", { ctrlKey: true }), ctx)).toBeNull();
+  });
+
+  it("f11_is_full_screen_only_in_the_windows_app", () => {
+    const app = { ...ctx, f11: true };
+    expect(playerKeyAction(key("F11"), app)).toEqual({ kind: "fullscreen" });
+    expect(playerKeyAction(key("F11"), { ...app, fullscreen: true })).toEqual({ kind: "fullscreen" });
+    // In a browser the key is the browser's: both at once would undo each other.
+    expect(playerKeyAction(key("F11"), ctx)).toBeNull();
   });
 
   it("next_fullscreen_and_escape", () => {

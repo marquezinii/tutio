@@ -518,9 +518,115 @@ pub fn normalize_transport_url(input: &str) -> Result<String> {
     Ok(parsed.to_string())
 }
 
+/// The add-on an "Install" button on the web names: a `stremio://` link to a manifest, as the
+/// system hands it to the app that opens those. Any page can send one, so it only ever fills in
+/// an address for the person to confirm, and nothing but the plain address of a manifest passes.
+pub fn install_link(link: &str) -> Option<String> {
+    const SCHEME: &str = "stremio://";
+    /// Room for every option an add-on writes in its address, and not for a page of text.
+    const MAX: usize = 8 * 1024;
+    let link = link.trim();
+    if link.len() > MAX {
+        return None;
+    }
+    let (scheme, rest) = link.split_at_checked(SCHEME.len())?;
+    // Stremio's links to its own screens name no host (`stremio:///detail/…`); a URL parser would
+    // take the first word of the path for one.
+    if !scheme.eq_ignore_ascii_case(SCHEME) || rest.starts_with(['/', '\\']) {
+        return None;
+    }
+    let url = url::Url::parse(&format!("https://{rest}")).ok()?;
+    // `known.site@other.site` reads as the first and goes to the second.
+    let plain = url.username().is_empty() && url.password().is_none();
+    // The site is what the person reads to decide: a name that exists, not `https` read out of
+    // `stremio://https://…`.
+    let host = url.host_str()?;
+    let named = host.len() <= 253 && !matches!(host, "http" | "https");
+    let manifest = url.path().trim_end_matches('/').ends_with("/manifest.json");
+    (plain && named && manifest).then(|| normalize_transport_url(url.as_str()).ok())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_link_gives_the_address_of_its_manifest() {
+        for (link, address) in [
+            (
+                "stremio://example.com/manifest.json",
+                "https://example.com/manifest.json",
+            ),
+            // Its options, a port and a query stay as they are.
+            (
+                "stremio://example.com:7000/quality=1080p%7Ckey=abc/manifest.json?v=2",
+                "https://example.com:7000/quality=1080p%7Ckey=abc/manifest.json?v=2",
+            ),
+            (
+                " STREMIO://Example.com/manifest.json/#top ",
+                "https://example.com/manifest.json",
+            ),
+        ] {
+            assert_eq!(install_link(link).as_deref(), Some(address), "{link}");
+        }
+    }
+
+    #[test]
+    fn a_link_to_anything_else_is_no_install_link() {
+        for link in [
+            "",
+            "stremio://",
+            "--after-update",
+            r"C:\Program Files\Tutio\Tutio.exe",
+            // Stremio's own screens: no host at all, or one read out of the path.
+            "stremio:///detail/movie/tt0111161",
+            "stremio:///addons/manifest.json",
+            r"stremio://\example.com/manifest.json",
+            // Pasted, these are completed or accepted. From a page they are not a manifest.
+            "stremio://example.com",
+            "stremio://example.com/configure",
+            "https://example.com/manifest.json",
+            "http://example.com/manifest.json",
+            "file:///C:/manifest.json",
+            // Reads as one site and is another.
+            "stremio://example.com@evil.example/manifest.json",
+            "stremio://example.com:pass@evil.example/manifest.json",
+            // Another address in the place of the site: "https" would be the one named.
+            "stremio://https://example.com/manifest.json",
+            "stremio://http://example.com/manifest.json",
+        ] {
+            assert_eq!(install_link(link), None, "{link}");
+        }
+    }
+
+    #[test]
+    fn a_hostile_link_never_reads_as_something_else() {
+        let path = |n: usize| format!("stremio://example.com/{}/manifest.json", "a".repeat(n));
+        assert!(install_link(&path(4000)).is_some(), "options take room");
+        assert_eq!(install_link(&path(16 * 1024)), None);
+        let host = "a.".repeat(200);
+        assert_eq!(
+            install_link(&format!("stremio://{host}com/manifest.json")),
+            None
+        );
+        // What is shown is what is asked for: plain characters, whatever was sent.
+        for (link, address) in [
+            (
+                "stremio://exam\tple.com/a\r\nb/\u{202e}\u{0}/manifest.json",
+                "https://example.com/ab/%E2%80%AE%00/manifest.json",
+            ),
+            (
+                "stremio://ex\u{0430}mple.com/manifest.json",
+                "https://xn--exmple-4nf.com/manifest.json",
+            ),
+            (
+                r"stremio://example.com\@evil.example/manifest.json",
+                "https://example.com/@evil.example/manifest.json",
+            ),
+        ] {
+            assert_eq!(install_link(link).as_deref(), Some(address), "{link:?}");
+        }
+    }
 
     fn addon(manifest: &str) -> Addon {
         Addon {

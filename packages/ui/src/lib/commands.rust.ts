@@ -23,7 +23,7 @@ export type DidOut = "finished" | "watched" | "episodes" | "liked";
 export type DiscoverCatalogOut = { transportUrl: string; addonName: string; type: string; id: string; name: string; genres: string[]; genreRequired: boolean; paged: boolean };
 export type EpisodeRefIn = { season: number; episode: number; released?: string | null };
 export type ExtraPropOut = { name: string; isRequired: boolean; options: string[] | null; optionsLimit: number | null };
-export type FactsIn = { genres?: string[]; cast?: string[]; director?: string[]; year?: number | null; origin?: string | null; episodes?: number };
+export type FactsIn = { genres?: string[]; cast?: string[]; director?: string[]; year?: number | null; origin?: string | null; episodes?: number; minutes?: number | null };
 export type ForYouOut = { stale: StaleOut | null; offline: boolean; noCatalogs: boolean; kids: boolean; blocked: KidsBlockOut | null } & PageOut;
 export type ImportCountsOut = { watched: number; progress: number; leftOut: number };
 export type ImportOriginsOut = { nuvio: ImportPreviewOut[] | null };
@@ -42,10 +42,13 @@ export type ManifestCatalogOut = { type: string; id: string; name: string | null
 export type ManifestOut = { id: string; version: string; name: string; description: string | null; logo: string | null; background: string | null; types: string[]; resources: ManifestResourceOut[]; catalogs: ManifestCatalogOut[]; idPrefixes: string[] | null; behaviorHints: ManifestBehaviorHintsOut };
 export type ManifestResourceOut = string | { name: string; types: string[] | null; idPrefixes: string[] | null };
 export type MatchOut = { meta: MetaPreviewOut; reason: ReasonOut; shares: string[] };
+export type MediaPanelIn = { title: string; show?: string | null; poster?: string | null; next: boolean; paused: boolean };
 export type MergeCountsOut = { library: number; progress: number; watched: number; lists: number; listsLeftOut: number };
 export type MergedPersonOut = { name: string } & MergeCountsOut;
 export type MetaOut = { runtime: string | null; cast: string[]; director: string[]; videos: VideoOut[]; trailerStreams: StreamOut[]; country?: string; released?: string } & MetaPreviewOut;
 export type MetaPreviewOut = { id: string; type: string; name: string; poster: string | null; posterShape: string | null; background: string | null; logo: string | null; description: string | null; releaseInfo: string | null; imdbRating: string | null; genres: string[]; moviedbId?: string };
+export type MoodIn = "laugh" | "edge" | "scared" | "light" | "moved" | "world" | "learn";
+export type MoodOut = "laugh" | "edge" | "scared" | "light" | "moved" | "world" | "learn";
 export type NamedOut = { id: string; type: string; name: string };
 export type NoticeOut = { requested: boolean; waitingSince: number | null; waitingVersion: string | null };
 export type NoticeTextsIn = { channel: string; title: string; install: string; allow: string; updated?: string; open?: string };
@@ -56,6 +59,8 @@ export type OutcomeOut<T> = { status: "ok"; data: T } | { status: "err"; message
 export type PageOut = { knows: KnowsOut; known: number; best: MatchOut[]; rows: RowOut[] };
 export type PersonCreditOut = { id: string; kind: string; tmdbId: number; name: string; poster: string | null; year: string | null };
 export type PersonOut = { id: number; name: string; photo: string | null; bio: string | null; department: string | null; birthday: string | null; deathday: string | null; placeOfBirth: string | null; credits: PersonCreditOut[] };
+export type PickOut = { place: PlaceOut; meta: MetaPreviewOut; reason: ReasonOut; shares: string[]; minutes: number | null };
+export type PlaceOut = "safe" | "unfinished" | "saved" | "different" | "more";
 export type PlayRequestIn = { stream: StreamIn; resumeAt?: number | null; kind?: string | null; videoId?: string | null };
 export type PlaybackInfoOut = { url: string; infoHash: string | null; fileName: string | null };
 export type PlayedIn = { secs: number; utcOffset: number };
@@ -63,7 +68,7 @@ export type ProfileOut = { id: number; uid: string; name: string; color: string;
 export type ProfilesStateOut = { profiles: ProfileOut[]; active: number };
 export type ProgressIn = { videoId: string; metaId: string; metaType: string; name: string; poster?: string | null; background?: string | null; positionSecs: number; durationSecs: number; updatedAt?: number; stream?: string | null };
 export type ProgressOut = { videoId: string; metaId: string; metaType: string; name: string; poster: string | null; background: string | null; positionSecs: number; durationSecs: number; updatedAt: number; stream: string | null };
-export type ReasonOut = { why: "title"; how: DidOut; id: string; type: string; name: string; poster: string | null; episodes: number } | { why: "person"; name: string; directs: boolean; titles: NamedOut[] } | { why: "genre"; genre: string; type: string; decade: number | null; finished: boolean; count: number } | { why: "origin"; language: string; count: number } | { why: "popular" };
+export type ReasonOut = { why: "title"; how: DidOut; id: string; type: string; name: string; poster: string | null; episodes: number } | { why: "person"; name: string; directs: boolean; titles: NamedOut[] } | { why: "genre"; genre: string; type: string; decade: number | null; finished: boolean; count: number } | { why: "origin"; language: string; count: number } | { why: "popular" } | { why: "unfinished"; minutes: number } | { why: "next" } | { why: "saved"; at: number | null } | { why: "unlike"; titles: NamedOut[] };
 export type RowOut = { reason: ReasonOut; shares: string[]; items: MetaPreviewOut[] };
 export type SagaOut = { name: string; parts: MetaPreviewOut[]; current: string | null; seen: string[]; next: string | null };
 export type SearchResultsOut = { top: MetaPreviewOut[]; rows: SearchRowOut[] };
@@ -85,6 +90,8 @@ export type TasteMarkIn = { metaId: string; metaType: string; name: string; post
 export type TasteMarkOut = { metaId: string; metaType: string; name: string; poster: string | null; opinion: OpinionOut; markedAt: number };
 export type TitleCastOut = { guests: CastMemberOut[]; cast: CastMemberOut[]; of: CastOfOut };
 export type TitleRefIn = { kind: string; id: string; tmdbId?: string | null };
+export type TonightOut = { picks: TonightPickOut[]; knows: KnowsOut; moods: MoodOut[]; stale: boolean; offline: boolean; noCatalogs: boolean; kids: boolean; blocked: KidsBlockOut | null };
+export type TonightPickOut = { resume: ProgressOut | null } & PickOut;
 export type TrackerInfoOut = { service: ServiceOut; connected: boolean; user: string | null; needsReconnect: boolean; importedAt: number | null; leftOut: number };
 export type TrailersOut = { local: string[]; other: string[] };
 export type UpdateStatusOut = { supported: boolean; busy: BusyOut | null; progress: number | null; ready: string | null; upToDate: boolean; error: string | null; blocked: BlockedOut | null; checkedAt: number | null };
@@ -94,6 +101,9 @@ export type ViewingStatusOut = { on: boolean; empty: boolean; account: boolean }
 
 export type RustCommands = {
   addon_install: { args: { url: string }; ret: AddonOut };
+  addon_link_take: { args: void; ret: string | null };
+  addon_links_on: { args: void; ret: boolean };
+  addon_links_set: { args: { on: boolean }; ret: void };
   addon_remove: { args: { transportUrl: string }; ret: void };
   addon_set_enabled: { args: { transportUrl: string; enabled: boolean }; ret: void };
   addons_answer: { args: void; ret: boolean };
@@ -136,6 +146,7 @@ export type RustCommands = {
   lists_with: { args: { metaId: string }; ret: string[] };
   localize: { args: { items: TitleRefIn[]; locale: string }; ret: (LocalizedOut | null)[] };
   localize_available: { args: void; ret: boolean };
+  media_controls: { args: { now?: MediaPanelIn | null }; ret: void };
   meta: { args: { kind: string; id: string }; ret: MetaOut };
   open_link: { args: { url: string }; ret: void };
   person: { args: { name: string; personId?: number | null; title: TitleRefIn; locale: string }; ret: PersonOut | null };
@@ -181,6 +192,7 @@ export type RustCommands = {
   taste_starters: { args: void; ret: MetaPreviewOut[] };
   taste_unmark: { args: { metaId: string }; ret: void };
   title_cast: { args: { title: TitleRefIn; episode?: EpisodeRefIn | null }; ret: TitleCastOut | null };
+  tonight: { args: { minutes?: number | null; mood?: MoodIn | null; evening: number; refresh: boolean }; ret: TonightOut };
   torrent_rest: { args: void; ret: void };
   torrent_resume: { args: void; ret: void };
   torrent_stats: { args: void; ret: LiveStatsOut | null };

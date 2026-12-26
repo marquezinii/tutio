@@ -6,7 +6,7 @@ import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { forgetViewerStorage } from "./pageStorage";
 import { cacheClear, cached, cacheExpire, listMs } from "./cache";
 import { readHomePrefs, readPlayerPrefs } from "./saved";
-import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
+import type { ArgsOf, CommandName, MediaPanel, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
 import type {
   Binge,
   Chapter,
@@ -21,6 +21,7 @@ import type {
   LibraryItem,
   LocalizeItem,
   MetaPreview,
+  Mood,
   Progress,
   Stream,
   TasteMark,
@@ -261,6 +262,9 @@ export const api = {
   saga: (title: LocalizeItem, locale: string) => invoke("saga", { title, locale }),
   /** The "For you" page: from this device at once, or (`refresh`) asking for new titles. */
   forYou: (refresh: boolean) => invoke("for_you", { refresh }),
+  /** Tonight's answers, up to `minutes` and in a `mood` (null: any), in the same two steps. */
+  tonight: (minutes: number | null, mood: Mood | null, evening: number, refresh: boolean) =>
+    invoke("tonight", { minutes, mood, evening, refresh }),
   tasteStarters: () => invoke("taste_starters"),
   tasteMarks: () => invoke("taste_marks"),
   tasteMark: (m: MetaPreview, opinion: TasteMark["opinion"]) =>
@@ -320,6 +324,12 @@ export const api = {
   discordAvailable: () => invoke("discord_available"),
   /** Desktop: what plays now (`null`: nothing). The backend decides whether Discord hears it. */
   discordPresence: (now: NowPlaying | null) => invoke("discord_presence", { now }),
+  /** Windows app: whether the "Install" buttons of add-on pages (stremio:// links) open Tutio. */
+  addonLinksOn: () => invoke("addon_links_on"),
+  setAddonLinks: (on: boolean) => invoke("addon_links_set", { on }),
+  /** Windows app: the address such a link asked to install, once. Refused under the family lock. */
+  takeAddonLink: () => invoke("addon_link_take"),
+  mediaControls: (now: MediaPanel | null) => invoke("media_controls", { now }),
   torrentStats: () => invoke("torrent_stats"),
   torrentRest: () => invoke("torrent_rest"),
   torrentResume: () => invoke("torrent_resume"),

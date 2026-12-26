@@ -25,6 +25,7 @@ import type {
   Localized,
   Meta,
   MetaPreview,
+  Mood,
   ForYou,
   Person,
   PlaybackInfo,
@@ -38,6 +39,7 @@ import type {
   SyncInfo,
   TasteMark,
   TitleCast,
+  Tonight,
   Trailers,
 } from "./types";
 
@@ -215,6 +217,7 @@ export type Commands = {
   person: Cmd<{ name: string; personId: number | null; title: LocalizeItem; locale: string }, Person | null>;
   saga: Cmd<{ title: LocalizeItem; locale: string }, Saga | null>;
   for_you: Cmd<{ refresh: boolean }, ForYou>;
+  tonight: Cmd<{ minutes: number | null; mood: Mood | null; evening: number; refresh: boolean }, Tonight>;
   taste_starters: Cmd<None, MetaPreview[]>;
   taste_marks: Cmd<None, TasteMark[]>;
   taste_mark: Cmd<{ mark: TasteMark }, void>;
@@ -302,6 +305,10 @@ export type Commands = {
   device_insets: Cmd<None, Insets>;
   discord_available: Cmd<None, boolean>;
   discord_presence: Cmd<{ now: NowPlaying | null }, void>;
+  addon_links_on: Cmd<None, boolean>;
+  addon_links_set: Cmd<{ on: boolean }, void>;
+  addon_link_take: Cmd<None, string | null>;
+  media_controls: Cmd<{ now: MediaPanel | null }, void>;
 };
 
 /** What the player tells the desktop's Discord "Watching" (`tutio_core::presence::NowPlaying`). */
@@ -313,6 +320,17 @@ export interface NowPlaying {
   poster: string | null;
   positionSecs: number;
   durationSecs: number | null;
+  paused: boolean;
+}
+
+/** What Windows' media panel shows, and which buttons it has (apps/desktop `media.rs`). */
+export interface MediaPanel {
+  title: string;
+  /** The series, for an episode. */
+  show: string | null;
+  poster: string | null;
+  /** There is a next episode to go to. */
+  next: boolean;
   paused: boolean;
 }
 
@@ -352,6 +370,7 @@ const names: { [K in CommandName]: true } = {
   person: true,
   saga: true,
   for_you: true,
+  tonight: true,
   taste_starters: true,
   taste_marks: true,
   taste_mark: true,
@@ -432,5 +451,9 @@ const names: { [K in CommandName]: true } = {
   device_insets: true,
   discord_available: true,
   discord_presence: true,
+  addon_links_on: true,
+  addon_links_set: true,
+  addon_link_take: true,
+  media_controls: true,
 };
 export const COMMANDS = Object.keys(names) as CommandName[];

@@ -63,8 +63,10 @@ test("the_installer_hooks_stay_silent", () => {
     .filter(Boolean)
     .join("\n");
   // Instructions, at the start of a line (NSIS is one per line); strings may say anything.
-  for (const loud of [/MessageBox/i, /^\s*(nsExec::|Exec)/im, /ShellExecute/i, /^\s*(Delete|RMDir|File|Rename|CopyFiles|Write\w+)\s/im]) {
-    assert.doesNotMatch(code, loud, `hooks.nsh uses ${loud}`);
+  // The registry changes in one place, the uninstall (the next test).
+  const quiet = code.replace(/^(WriteRegExpandStr|DeleteRegValue|DeleteRegKey) .*$/gm, "");
+  for (const loud of [/MessageBox/i, /^\s*(nsExec::|Exec)/im, /ShellExecute/i, /^\s*(Delete\w*|RMDir|File|Rename|CopyFiles|Write\w+)\s/im]) {
+    assert.doesNotMatch(quiet, loud, `hooks.nsh uses ${loud}`);
   }
   // The one program it may start is Tutio, and only for somebody who wants it open: when the
   // person asked to restart (`/R`) and the update stopped, or opened Tutio while it was
@@ -84,10 +86,47 @@ test("the_installer_hooks_stay_silent", () => {
   const closes = code.indexOf("!insertmacro CheckIfAppIsRunning");
   assert.ok(closes >= 0 && closes < code.indexOf("FindFirst"));
   // Only the hooks reviewed so far: the wait for locked files before an update copies anything,
-  // and opening Tutio at the end for somebody who tried to meanwhile.
+  // opening Tutio at the end for somebody who tried to meanwhile, and giving the install links
+  // back as Tutio is uninstalled.
   const macros = [...code.matchAll(/^!macro\s+(\w+)/gm)].map((m) => m[1]);
-  assert.deepEqual(macros, ["NSIS_HOOK_PREINSTALL", "NSIS_HOOK_POSTINSTALL"]);
+  assert.deepEqual(macros, ["NSIS_HOOK_PREINSTALL", "NSIS_HOOK_POSTINSTALL", "NSIS_HOOK_POSTUNINSTALL"]);
   assert.match(code, /\$\{If\} \$UpdateMode = 1/);
+});
+
+// Uninstalled, Tutio stops opening stremio:// links, as its switch in Settings does (links.rs):
+// only when they are its own, never in an update, and the program that had them gets them back.
+test("the_uninstaller_gives_the_install_links_back", () => {
+  const hooks = readFileSync(new URL("../apps/desktop/src-tauri/installer/hooks.nsh", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../apps/desktop/src-tauri/src/links.rs", import.meta.url), "utf8");
+  const constant = (name) => app.match(new RegExp(`const ${name}: &str = r?"([^"]+)";`))?.[1];
+  const key = constant("KEY");
+  const command = `"${key}\\${constant("COMMAND")}"`;
+  assert.equal(key, "Software\\Classes\\stremio");
+  const [others, uninstall] = hooks.replace(/\r/g, "").split("!macro NSIS_HOOK_POSTUNINSTALL\n");
+  const lines = uninstall
+    .split("\n")
+    .map((line) => line.replace(/;.*$/, "").trim())
+    .filter(Boolean);
+  assert.deepEqual(lines, [
+    "${If} $UpdateMode <> 1",
+    "Push $R0",
+    `ReadRegStr $R0 HKCU ${command} ""`,
+    // `open_command` in links.rs.
+    '${If} $R0 == "$\\"$INSTDIR\\${MAINBINARYNAME}.exe$\\" $\\"%1$\\""',
+    `ReadRegStr $R0 HKCU ${command} "${constant("BEFORE")}"`,
+    '${If} $R0 == ""',
+    `DeleteRegKey HKCU "${key}"`,
+    "${Else}",
+    `WriteRegExpandStr HKCU ${command} "" $R0`,
+    `DeleteRegValue HKCU ${command} "${constant("BEFORE")}"`,
+    "${EndIf}",
+    "${EndIf}",
+    "Pop $R0",
+    "${EndIf}",
+    "!macroend",
+  ]);
+  assert.match(app, /format!\("\\"\{\}\\" \\"%1\\"", exe\.display\(\)\)/);
+  assert.doesNotMatch(others, /^\s*\w*Reg(Key|Value|\w*Str)\b/m);
 });
 
 // The installer and the app speak through a file and a switch, named on both sides.

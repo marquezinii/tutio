@@ -1250,7 +1250,8 @@ impl Listed {
     }
 }
 
-/// What to ask TMDB's "discover" for: a kind of title, its genres, a decade, a language.
+/// What to ask TMDB's "discover" for: a kind of title, its genres, a decade, a language, how
+/// long it may be.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Mix {
     /// `movie` or `series`.
@@ -1261,7 +1262,12 @@ pub struct Mix {
     pub decade: Option<u16>,
     /// ISO 639-1.
     pub language: Option<String>,
+    /// No longer than this, in minutes, and no short either.
+    pub max_minutes: Option<u32>,
 }
+
+/// Films shorter than this are shorts: nobody means one by "a film of at most 1h30".
+const SHORT: &str = "50";
 
 impl Tmdb {
     /// What TMDB recommends after a title.
@@ -1306,6 +1312,11 @@ impl Tmdb {
         }
         if let Some(language) = &mix.language {
             query.push(("with_original_language", language.as_str()));
+        }
+        let longest = mix.max_minutes.map(|m| m.to_string());
+        if let Some(longest) = &longest {
+            query.push(("with_runtime.gte", SHORT));
+            query.push(("with_runtime.lte", longest.as_str()));
         }
         let page: ListedPage = self.get(&format!("/discover/{media}"), &query).await?;
         Ok(page.results.into_iter().filter(|l| !l.adult).collect())
@@ -2387,7 +2398,7 @@ mod tests {
             kind: "movie".into(),
             genres: vec![27],
             decade: Some(1980),
-            language: None,
+            ..Mix::default()
         };
         let list = tmdb.discover(&horror_of_the_80s).await.unwrap();
         println!("{:#?}", list.first());
@@ -2398,9 +2409,8 @@ mod tests {
 
         let in_korean = Mix {
             kind: "series".into(),
-            genres: vec![],
-            decade: None,
             language: Some("ko".into()),
+            ..Mix::default()
         };
         let list = tmdb.discover(&in_korean).await.unwrap();
         assert!(!list.is_empty());

@@ -984,15 +984,16 @@ impl TmdbService {
             .await
     }
 
-    /// The best known titles of a mix of genres, decade and language.
+    /// The best known titles of a mix of genres, decade, language and length.
     pub async fn mixed(&self, store: &Mutex<Store>, mix: &Mix) -> Option<Vec<Listed>> {
         let tmdb = self.tmdb.as_ref()?;
         let key = format!(
-            "mix|{}|{:?}|{}|{}",
+            "mix|{}|{:?}|{}|{}|{}",
             mix.kind,
             mix.genres,
             mix.decade.unwrap_or(0),
-            mix.language.as_deref().unwrap_or("")
+            mix.language.as_deref().unwrap_or(""),
+            mix.max_minutes.unwrap_or(0)
         );
         self.kept_a_week(store, &key, tmdb.discover(mix)).await
     }

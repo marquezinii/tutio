@@ -242,6 +242,11 @@
       "licence": "Apache-2.0"
     },
     {
+      "library": "androidx.media:media",
+      "version": "1.7.0",
+      "licence": "Apache-2.0"
+    },
+    {
       "library": "androidx.media3:media3-common",
       "version": "1.9.4",
       "licence": "Apache-2.0"
@@ -283,6 +288,11 @@
     },
     {
       "library": "androidx.media3:media3-extractor",
+      "version": "1.9.4",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.media3:media3-session",
       "version": "1.9.4",
       "licence": "Apache-2.0"
     },
