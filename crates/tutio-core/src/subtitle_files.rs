@@ -120,10 +120,22 @@ pub fn format_of(url: &str, body: &[u8]) -> &'static str {
 /// The text of a subtitle file: UTF-16 or UTF-8 (a byte-order mark dropped), else
 /// Windows-1252, as older Portuguese and Spanish SRTs often are.
 fn decode(body: &[u8]) -> String {
-    utf16(body).unwrap_or_else(|| match std::str::from_utf8(body) {
-        Ok(s) => s.trim_start_matches('\u{feff}').to_owned(),
-        Err(_) => body.iter().map(|&b| windows_1252(b)).collect(),
+    utf16(body).unwrap_or_else(|| {
+        let text = String::from_utf8_lossy(body);
+        if std::str::from_utf8(body).is_ok() || mostly_utf8(&text) {
+            text.trim_start_matches('\u{feff}').to_owned()
+        } else {
+            body.iter().map(|&b| windows_1252(b)).collect()
+        }
     })
+}
+
+/// Whether text that isn't all UTF-8 is so but for a byte here and there (a line added in another
+/// encoding): more of its accents could be read than not. In Windows-1252 next to none can.
+fn mostly_utf8(text: &str) -> bool {
+    let accents = text.chars().filter(|c| !c.is_ascii()).count();
+    let lost = text.matches(char::REPLACEMENT_CHARACTER).count();
+    accents > 2 * lost
 }
 
 /// A file saved as "Unicode" on Windows: UTF-16, which its byte-order mark tells.
@@ -139,6 +151,18 @@ fn utf16(body: &[u8]) -> Option<String> {
             .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
             .collect(),
     )
+}
+
+/// A subtitle file for a player that only reads UTF-8 and UTF-16 with its mark (Android's
+/// Media3): any other text is taken for Windows-1252, as [`to_webvtt`] does. Formats that say
+/// their own encoding stay as they are.
+pub fn as_utf8(body: Vec<u8>, format: &str) -> Vec<u8> {
+    let plain = matches!(format, "srt" | "ass" | "ssa" | "vtt");
+    let marked = matches!(body[..], [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
+    if !plain || marked || std::str::from_utf8(&body).is_ok() {
+        return body;
+    }
+    decode(&body).into_bytes()
 }
 
 /// Latin-1, but for the row Windows gave to curly quotes, dashes and the ellipsis.
@@ -169,15 +193,43 @@ pub fn to_webvtt(body: &[u8], format: &str) -> Option<String> {
         return None;
     }
     let mut out = String::from("WEBVTT\n\n");
-    for (start, end, lines) in cues {
+    for Cue {
+        start,
+        end,
+        top,
+        text,
+    } in cues
+    {
+        let place = if top { " line:0" } else { "" };
         out.push_str(&format!(
-            "{} --> {}\n{}\n\n",
+            "{} --> {}{place}\n{text}\n\n",
             stamp(start),
-            stamp(end),
-            lines
+            stamp(end)
         ));
     }
     Some(out)
+}
+
+/// What is said from `start` to `end` (in milliseconds), at the bottom of the picture or its top.
+struct Cue {
+    start: u64,
+    end: u64,
+    top: bool,
+    text: String,
+}
+
+/// Whether the codes in a cue put it at the top of the picture (`{\an8}`: 7 to 9, as on a numeric
+/// keypad).
+fn at_top(text: &str) -> bool {
+    has_code(text, "\\an", b'7'..=b'9')
+}
+
+/// Whether `text` has the ASS code `name` with one of these digits.
+fn has_code(text: &str, name: &str, digits: std::ops::RangeInclusive<u8>) -> bool {
+    text.match_indices(name).any(|(i, _)| {
+        let after = text.as_bytes().get(i + name.len());
+        after.is_some_and(|d| digits.contains(d))
+    })
 }
 
 /// `hh:mm:ss.mmm`, as WebVTT writes times.
@@ -220,13 +272,31 @@ fn cue_lines(lines: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// SRT cue text for WebVTT: safe lines (see [`cue_lines`]) keeping only the tags WebVTT knows.
+/// SRT cue text for WebVTT: safe lines (see [`cue_lines`]) without the codes borrowed from ASS,
+/// keeping only the tags WebVTT knows.
 fn cue_text(lines: &[&str]) -> String {
-    cue_lines(lines)
+    let lines: Vec<String> = lines.iter().map(|l| strip_codes(l)).collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    cue_lines(&lines)
         .iter()
         .map(|l| strip_unknown_tags(l))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Drops ASS codes (`{\an8}`) from a line. Other braces are the dialogue's own.
+fn strip_codes(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some((before, code)) = rest.split_once("{\\") {
+        let Some((_, after)) = code.split_once('}') else {
+            break;
+        };
+        out.push_str(before);
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// An SRT timing line (`00:00:01,000 --> 00:00:02,000`, maybe with positions after it).
@@ -263,7 +333,7 @@ fn strip_unknown_tags(line: &str) -> String {
     out
 }
 
-fn srt_cues(text: &str) -> Vec<(u64, u64, String)> {
+fn srt_cues(text: &str) -> Vec<Cue> {
     let mut cues = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
     let mut i = 0;
@@ -286,9 +356,15 @@ fn srt_cues(text: &str) -> Vec<(u64, u64, String)> {
         {
             to -= 1;
         }
-        let body = cue_text(&lines[from..to]);
-        if !body.is_empty() && end > start {
-            cues.push((start, end, body));
+        let lines = &lines[from..to];
+        let text = cue_text(lines);
+        if !text.is_empty() && end > start {
+            cues.push(Cue {
+                start,
+                end,
+                top: lines.iter().any(|l| at_top(l)),
+                text,
+            });
         }
     }
     cues
@@ -299,7 +375,7 @@ fn ass_time(t: &str) -> Option<u64> {
     srt_time(t)
 }
 
-fn ass_cues(text: &str) -> Vec<(u64, u64, String)> {
+fn ass_cues(text: &str) -> Vec<Cue> {
     let mut fields: Vec<String> = Vec::new();
     let mut in_events = false;
     let mut cues = Vec::new();
@@ -345,19 +421,25 @@ fn ass_cues(text: &str) -> Vec<(u64, u64, String)> {
         ) else {
             continue;
         };
+        let top = at_top(text);
         let text = ass_text(text);
         if !text.is_empty() && end > start {
-            cues.push((start, end, text));
+            cues.push(Cue {
+                start,
+                end,
+                top,
+                text,
+            });
         }
     }
-    cues.sort_by_key(|c| c.0);
+    cues.sort_by_key(|c| c.start);
     cues
 }
 
 /// ASS dialogue text as plain lines: override blocks (`{\an8}`) dropped, `\N` and `\n` line
-/// breaks, `\h` a space. Drawings (`{\p1}…`) are no text at all.
+/// breaks, `\h` a space. Drawings (`{\p1}…`, at any scale) are no text at all.
 fn ass_text(text: &str) -> String {
-    if text.contains("\\p1") {
+    if has_code(text, "\\p", b'1'..=b'9') {
         return String::new();
     }
     let mut out = String::new();
@@ -426,6 +508,76 @@ mod tests {
         );
     }
 
+    /// Codes SRT borrowed from ASS: the place is kept, the code is no text.
+    #[test]
+    fn position_codes_in_an_srt_are_not_text() {
+        let cue = |text: &str| {
+            let srt = format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n");
+            to_webvtt(srt.as_bytes(), "srt").map(|vtt| {
+                let cue = vtt.strip_prefix("WEBVTT\n\n00:00:01.000 --> 00:00:02.000");
+                cue.unwrap().trim_end().to_owned()
+            })
+        };
+        let is = |text: &str, cue_is: &str| assert_eq!(cue(text).as_deref(), Some(cue_is));
+        is("{\\an8}Three years earlier", " line:0\nThree years earlier");
+        is("{\\an2}{\\i1}Low{\\i0}", "\nLow");
+        is(
+            "<i>{\\pos(10,20)\\an9}High</i>\ntoo",
+            " line:0\n<i>High</i>\ntoo",
+        );
+        // A line of its own, then the text; and nothing but codes is no cue.
+        is("{\\an8}\nHigh", " line:0\nHigh");
+        assert_eq!(cue("{\\an8}"), None);
+        // Braces of the dialogue's own stay.
+        is("{sighs} so {\\i1", "\n{sighs} so {\\i1");
+    }
+
+    #[test]
+    fn drawings_in_an_ass_are_not_text() {
+        let ass = |text: &str| {
+            let line =
+                format!("[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\n");
+            to_webvtt(line.as_bytes(), "ass")
+        };
+        for scale in 1..=4 {
+            let drawing = format!("{{\\an7\\p{scale}}}m 0 0 l 100 0{{\\p0}}");
+            assert_eq!(ass(&drawing), None, "{drawing}");
+        }
+        for sign in ["{\\pos(1,2)}Sign", "{\\pbo4}Sign", "{\\p0}Sign"] {
+            assert!(
+                ass(sign).is_some_and(|vtt| vtt.contains("\nSign\n")),
+                "{sign}"
+            );
+        }
+    }
+
+    /// Media3 takes for UTF-8 whatever has no UTF-16 mark.
+    #[test]
+    fn an_old_text_subtitle_becomes_utf8_and_others_stay() {
+        let old = b"1\n00:00:01,000 --> 00:00:02,000\nCora\xe7\xe3o \x96 \x93\xc9\x94\n";
+        let read = "1\n00:00:01,000 --> 00:00:02,000\nCoração – “É”\n".as_bytes();
+        for format in ["srt", "ass", "ssa", "vtt"] {
+            assert_eq!(as_utf8(old.to_vec(), format), read, "{format}");
+            assert_eq!(as_utf8(read.to_vec(), format), read, "{format}");
+        }
+        let marked: Vec<u8> = "\u{feff}Coração"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(as_utf8(marked.clone(), "srt"), marked);
+        // XML says its own encoding, which has to stay true.
+        assert_eq!(as_utf8(old.to_vec(), "ttml"), old);
+        // UTF-8 with a byte out of place (a credits line in another encoding) loses only that one.
+        let mixed = [
+            read,
+            b"\n2\n00:00:03,000 --> 00:00:04,000\nLegendas: Jo\xe3o\n",
+        ]
+        .concat();
+        let kept = String::from_utf8(as_utf8(mixed, "srt")).unwrap();
+        assert!(kept.contains("Coração – “É”"), "{kept}");
+        assert!(kept.contains("Jo\u{fffd}o"), "{kept}");
+    }
+
     #[test]
     fn srt_without_blank_lines_between_cues_still_splits() {
         let srt = "1\n00:00:01,000 --> 00:00:02,000\nUm\n2\n00:00:03,000 --> 00:00:04,000\nDois\n";
@@ -481,7 +633,7 @@ mod tests {
         let vtt = to_webvtt(ass.as_bytes(), "ass").unwrap();
         assert_eq!(
             vtt,
-            "WEBVTT\n\n00:00:01.100 --> 00:00:02.000\nFirst &lt;here&gt;\n\n00:00:05.000 --> 00:00:07.500\nLine one\nline, two\n\n"
+            "WEBVTT\n\n00:00:01.100 --> 00:00:02.000\nFirst &lt;here&gt;\n\n00:00:05.000 --> 00:00:07.500 line:0\nLine one\nline, two\n\n"
         );
     }
 

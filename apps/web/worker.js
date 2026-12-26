@@ -6,7 +6,8 @@
 //   worker → page  {type: "ready"} | {type: "busy"}
 //                  {type: "failed", error, database}    (database: it is there and doesn't open)
 //                  {type: "result", id, ok, value | error}
-//                  {type: "event", name, payload}    sync-changed, addons-changed, streams (payload: JSON text)
+//                  {type: "event", name, payload}    sync-changed, addons-changed, streams, subtitles
+//                                                     (payload: JSON text)
 // One tab owns the database at a time: the worker holds a Web Lock for as long as it lives
 // (closing the tab, or terminating the worker, lets go of it).
 import init, { call, start } from "./pkg/tutio_web.js";
