@@ -225,6 +225,9 @@ export type Commands = {
   profile_delete: Cmd<{ id: number }, void>;
   profile_switch: Cmd<{ id: number; pin: string | null }, void>;
   kids_status: Cmd<None, KidsStatus>;
+  watch_history: Cmd<None, LibraryItem[]>;
+  forget_title: Cmd<{ uid: string; metaId: string }, void>;
+  import_watchlist: Cmd<{ uid: string; items: LibraryItem[] }, number>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
   /** `unmoved`: the film is where it was last saved. The row stays as it is; the connected services
@@ -359,6 +362,9 @@ const names: { [K in CommandName]: true } = {
   profile_delete: true,
   profile_switch: true,
   kids_status: true,
+  watch_history: true,
+  forget_title: true,
+  import_watchlist: true,
   continue_watching: true,
   progress_get: true,
   progress_save: true,

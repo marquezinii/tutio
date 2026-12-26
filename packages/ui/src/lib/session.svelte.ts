@@ -13,14 +13,14 @@ let profileRead = 0;
 let reading = 0;
 
 /** Who is using the app right now. Shared by the top bar, the profile gate and pages. */
-export const session = $state<{ profiles: Profile[]; active: number; ready: boolean; chosen: boolean; next: string }>({
+export const session = $state<{ profiles: Profile[]; active: number; ready: boolean; chosen: boolean; next: string | null }>({
   profiles: [],
   active: 1,
   ready: false,
   // Ask "who's watching?" once per launch when there is more than one profile. A page opened
   // again keeps the answer while the profile is the one it was about (`loadProfiles`).
   chosen: inTab.get(CHOSEN_KEY) !== null,
-  // Where choosing somebody on "who's watching?" leads.
+  // Where choosing somebody on "who's watching?" leads (see `askWhoIsWatching`).
   next: "/",
 });
 
@@ -130,8 +130,8 @@ export async function switchProfile(id: number): Promise<boolean> {
 }
 
 /** Back to "who's watching?", as "Switch profile" does on phones; whoever is chosen lands on
- * `next`. */
-export function askWhoIsWatching(next = "/") {
+ * `next`. With null, whoever was watching goes on where they were and another lands home. */
+export function askWhoIsWatching(next: string | null = "/") {
   session.chosen = false;
   session.next = next;
   inTab.remove(CHOSEN_KEY);

@@ -76,6 +76,7 @@ export const UNSUPPORTED: readonly CommandName[] = [
 const SENT_SOON: readonly CommandName[] = [
   "library_add",
   "library_remove",
+  "import_watchlist",
   "list_create",
   "list_rename",
   "list_delete",
@@ -83,6 +84,7 @@ const SENT_SOON: readonly CommandName[] = [
   "list_remove",
   "watched_set",
   "progress_remove",
+  "forget_title",
   "profile_create",
   "profile_update",
   "profile_delete",

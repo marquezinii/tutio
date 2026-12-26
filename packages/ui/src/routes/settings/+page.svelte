@@ -13,6 +13,7 @@
   import ViewingTime from "#lib/components/ViewingTime.svelte";
   import { LOCALES, errorTextOr, locale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { idle, idleOptions, setIdle } from "#lib/idle.svelte.ts";
   import { MAX_PROFILES, activeProfile, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { openOnboarding } from "#lib/onboarding.svelte.ts";
   import { restoreBackup } from "#lib/restore.ts";
@@ -60,6 +61,9 @@
 
   // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
   const kids = $derived(isKids());
+  // Somebody to choose, or a PIN to ask, and a grown-up to decide it.
+  const asksWho = $derived(!kids && (session.profiles.length > 1 || !!activeProfile()?.locked));
+  const minutes = $derived(new Intl.NumberFormat(locale(), { style: "unit", unit: "minute" }));
   let servicesShown = $state(false);
   type Section = [string, MessageKey];
   const none: Section[] = [];
@@ -86,6 +90,7 @@
         ["video", "settings.video"],
         ["aparencia", "settings.appearance"],
         ["inicio", "settings.home"],
+        ...(asksWho ? ([["quem", "profile.whoIsWatching"]] as Section[]) : none),
         ["atualizacoes", inWeb ? "settings.webApp" : "settings.updates"],
         ...(kids ? none : ([["dados", "settings.data"]] as Section[])),
         // Keyboard shortcuts only mean something where there is a keyboard.
@@ -463,6 +468,8 @@
           <Avatar name={p.name} color={p.color} avatar={p.avatar} size={46} />
           <div class="p-name">
             <b>{p.name}</b>
+            {#if p.kids}<span>{t("kids.badge")}</span>{/if}
+            {#if p.locked}<span><Icon name="lock" size={12} /> {t("pin.locked")}</span>{/if}
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           <div class="p-actions">
@@ -833,6 +840,21 @@
       <p class="muted">{t("settings.noCatalogs")}</p>
     {/if}
   </section>
+
+  {#if asksWho}
+    <section id="quem">
+      <header>
+        <h2>{t("profile.whoIsWatching")}</h2>
+        <p>{t("settings.whoText")}</p>
+      </header>
+      <div class="grid">
+        <label for="who">{t("settings.whoAfter")}</label>
+        <select id="who" class="field select" value={idle.minutes} onchange={(e) => setIdle(Number(e.currentTarget.value)) || flash(t("settings.whoNotKept"))}>
+          {#each idleOptions as n (n)}<option value={n}>{n ? minutes.format(n) : t("settings.whoNever")}</option>{/each}
+        </select>
+      </div>
+    </section>
+  {/if}
 
   <section id="atualizacoes">
     <header>
