@@ -199,6 +199,7 @@ impl Store {
     /// the profile into another one.
     pub(crate) fn erase_profile(&self, id: i64) -> Result<()> {
         self.atomically(|| {
+            self.erase_viewing(id)?;
             // Its connections to Trakt and SIMKL (this device's only, C-1) and its taste too.
             for table in PER_PROFILE_TABLES.iter().chain(&[
                 "tombstones",

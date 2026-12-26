@@ -104,6 +104,10 @@
     "allow-update-hold",
     "allow-update-notice",
     "allow-update-status",
+    "allow-viewing-add",
+    "allow-viewing-erase",
+    "allow-viewing-set",
+    "allow-viewing-status",
     "allow-watched-for",
     "allow-watched-set"
   ]

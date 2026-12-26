@@ -91,6 +91,8 @@ const SENT_SOON: readonly CommandName[] = [
   "player_prefs_set",
   "language_set",
   "subs_remember",
+  "viewing_set",
+  "viewing_erase",
   "backup_import",
   "import_stremio",
 ];

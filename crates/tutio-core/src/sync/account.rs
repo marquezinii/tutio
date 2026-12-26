@@ -21,6 +21,7 @@ impl Store {
                 "list_items",
                 "addons",
                 "tombstones",
+                "viewing",
             ] {
                 self.conn
                     .execute(&format!("UPDATE {table} SET dirty = 1"), [])?;
@@ -108,13 +109,14 @@ impl Store {
              DELETE FROM list_items; DELETE FROM lists;
              DELETE FROM tombstones; DELETE FROM tracker_queue; DELETE FROM tracker_accounts;
              DELETE FROM taste_marks; DELETE FROM taste_pool; DELETE FROM title_facts;
+             DELETE FROM viewing; DELETE FROM viewing_titles;
              DELETE FROM profiles;",
         )?;
         tx.execute(
             "DELETE FROM settings WHERE key LIKE ?1 || '%' OR key LIKE ?2 || '%'
                OR key LIKE ?3 || '%' OR key LIKE ?4 || '%'
                OR key LIKE ?5 || '%' OR key LIKE ?6 || '%' OR key = ?7 OR key LIKE ?8 || '%'
-               OR key IN (?9, ?10)",
+               OR key IN (?9, ?10, ?11)",
             [
                 keys::CURSOR_PREFIX,
                 keys::PENDING_ADDONS_PREFIX,
@@ -127,6 +129,7 @@ impl Store {
                 // A removed stock add-on is offered again, to whoever uses the device next.
                 keys::DEFAULTS_CINEMETA,
                 keys::DEFAULTS_OPENSUBTITLES,
+                keys::SYNC_DEVICE,
             ],
         )?;
         tx.execute(
@@ -153,9 +156,11 @@ impl Store {
 
     /// A profile of this device goes on as one of the account's: what is only here goes along
     /// (its connections to Trakt and SIMKL, its taste), what it chose for itself, and so does
-    /// whoever is using it. Where `to` has its own already, that one stays.
+    /// whoever is using it. Where `to` has its own already, that one stays; what each watched
+    /// adds up.
     fn continue_profile_as(&self, from: i64, to: i64) -> Result<()> {
         self.hand_over_prefs(from, to)?;
+        self.hand_over_viewing(from, to)?;
         for sql in [
             "UPDATE OR IGNORE tracker_accounts SET profile_id = ?1 WHERE profile_id = ?2",
             // Not the marks of a connection that didn't move: `to` has another person's.

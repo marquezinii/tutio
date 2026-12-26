@@ -167,8 +167,8 @@ impl Store {
 
     /// Why the interface may not save setting `key` as `value` while `active` is in use, as the
     /// code it shows; `None` when it may. `not_allowed`: the device's secrets (the session, the
-    /// sync server, the active profile) and a profile's preferences have their own commands with
-    /// their own rules.
+    /// sync server, the active profile), a profile's preferences and the viewing log have their
+    /// own commands with their own rules.
     /// `account_page`: the family lock is set on the account's page only (R-ADD-4).
     /// `main_only`: account-wide choices (synced to the whole family) are the main profile's.
     /// `kids_profile`: what a kids profile may not change ([`Self::may_set_setting`]).
@@ -178,7 +178,10 @@ impl Store {
         key: &str,
         value: &str,
     ) -> Result<Option<&'static str>> {
-        if keys::is_device_secret(key) || key.starts_with(keys::PROFILE_PREFS_PREFIX) {
+        if keys::is_device_secret(key)
+            || key.starts_with(keys::PROFILE_PREFS_PREFIX)
+            || keys::is_viewing(key)
+        {
             return Ok(Some("not_allowed"));
         }
         if keys::set_on_account_page(key) {

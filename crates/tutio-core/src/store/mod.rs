@@ -19,6 +19,7 @@ mod progress;
 mod settings;
 mod taste;
 mod trackers;
+mod viewing;
 mod watched;
 
 pub(crate) use addons::marks_one_of;
@@ -41,6 +42,7 @@ pub use taste::MAX_TASTE_MARKS;
 pub use trackers::{
     IMPORT_HEADROOM, Imported, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount,
 };
+pub use viewing::ViewingStatus;
 pub use watched::SeenSeries;
 
 use rusqlite::{Connection, OptionalExtension, params};

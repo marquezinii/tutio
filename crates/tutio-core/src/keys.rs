@@ -30,6 +30,31 @@ pub fn profile_prefs(uid: &str) -> String {
     format!("{PROFILE_PREFS_PREFIX}{uid}")
 }
 
+/// Prefix of the account's copy of the viewing log (`store::viewing`, R-LIB-14).
+pub const VIEWING_PREFIX: &str = "account.viewing.";
+
+/// Prefix of the rows `device` ([`SYNC_DEVICE`]) keeps its log in. Only that device writes what
+/// it watched there, so no two ever disagree about a row.
+pub fn viewing_rows(device: &str) -> String {
+    format!("{VIEWING_PREFIX}{device}.")
+}
+
+/// One row of a device's log: a part of a year.
+pub fn viewing_row(device: &str, year: i64, part: usize) -> String {
+    format!("{VIEWING_PREFIX}{device}.{year}.{part}")
+}
+
+/// The year of a [`viewing_row`].
+pub fn viewing_year(key: &str) -> Option<i64> {
+    let row = key.strip_prefix(VIEWING_PREFIX)?;
+    row.split('.').nth(1)?.parse().ok()
+}
+
+/// Whether `key` is a part of the viewing log.
+pub fn is_viewing(key: &str) -> bool {
+    key.starts_with(VIEWING_PREFIX)
+}
+
 /// The profile in use on this device (its local id).
 pub const ACTIVE_PROFILE: &str = "active_profile";
 
@@ -38,6 +63,11 @@ pub const SYNC_PREFIX: &str = "sync.";
 
 /// The signed-in session (JSON of `sync::Session`).
 pub const SYNC_SESSION: &str = "sync.session";
+
+/// What this device calls itself in the account's viewing log: a random name, made when it
+/// first has something to send and forgotten on signing out, so it tells nobody that two
+/// accounts were on one device.
+pub const SYNC_DEVICE: &str = "sync.device";
 
 /// A self-hosted sync server's address, set in Settings (empty: the official one).
 pub const SYNC_URL: &str = "sync.url";
@@ -161,14 +191,16 @@ pub fn is_device_secret(key: &str) -> bool {
 /// what only the account's page sets: an old backup would turn the family lock back. Nor a
 /// profile's preferences by its uid: they go inside the profile (`ProfileData::prefs`). Nor
 /// Discord's switch: nothing goes out to another service unless asked for on that device. Nor
-/// what this device's system said its language was: taken for another device's, a restored
-/// language would be dropped at the next start.
+/// the viewing log, which goes inside each profile too (`ProfileData::viewing`). Nor what this
+/// device's system said its language was: taken for another device's, a restored language would be
+/// dropped at the next start.
 pub fn travels_in_backup(key: &str) -> bool {
     !is_device_secret(key)
         && !key.starts_with(SUBS_CHOICE_PREFIX)
         && key != MAIN_PROFILE
         && !key.starts_with(PROFILE_PREFS_PREFIX)
         && !set_on_account_page(key)
+        && !is_viewing(key)
         && key != DISCORD_PRESENCE
         && key != LANGUAGE_SYSTEM
 }
@@ -194,6 +226,14 @@ mod tests {
         assert!(profile_prefs("u").starts_with(PROFILE_PREFS_PREFIX));
         // The server's key has room for 64 characters, a profile's uid included.
         assert!(profile_prefs(&"f".repeat(32)).len() <= 64);
+        let viewed = viewing_row("0a1b2c3d", 2027, 12);
+        assert_eq!(viewed, "account.viewing.0a1b2c3d.2027.12");
+        assert!(viewed.starts_with(&viewing_rows("0a1b2c3d")) && viewed.len() <= 64);
+        assert_eq!(viewing_year(&viewed), Some(2027));
+        assert_eq!(viewing_year("account.viewing.x"), None);
+        assert!(is_account(&viewed) && is_viewing(&viewed) && !is_viewing(MAIN_PROFILE));
+        assert_eq!(SYNC_DEVICE, "sync.device");
+        assert!(is_device_secret(SYNC_DEVICE));
         assert_eq!(ACTIVE_PROFILE, "active_profile");
         assert_eq!(SYNC_SESSION, "sync.session");
         assert_eq!(SYNC_URL, "sync.url");
@@ -263,6 +303,7 @@ mod tests {
             &profile_prefs("u"),
             &subs_choice(2),
             DISCORD_PRESENCE,
+            &viewing_row("0a1b2c3d", 2027, 0),
         ] {
             assert!(!travels_in_backup(key), "{key}");
         }
@@ -288,6 +329,8 @@ mod tests {
             "subs.choice.3",
             "account.owner",
             "account.prefs.u",
+            // Written by a version from before the log, which copied every account setting.
+            "account.viewing.0a1b2c3d.2027.0",
         ] {
             assert!(!restored_from_backup(key, true), "{key}");
             assert!(!restored_from_backup(key, false), "{key}");

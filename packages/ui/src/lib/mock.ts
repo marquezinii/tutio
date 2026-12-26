@@ -63,13 +63,15 @@ type Own = {
   lists: { uid: string; name: string; position: number; items: Map<string, LibraryItem> }[];
   watched: Set<string>;
   progress: Map<string, Progress>;
+  /** The viewing log: seconds by title. */
+  viewed: Map<string, number>;
 };
-const nothing = (): Own => ({ library: new Map(), lists: [], watched: new Set(), progress: new Map() });
-let { library, lists, watched, progress } = nothing();
+const nothing = (): Own => ({ library: new Map(), lists: [], watched: new Set(), progress: new Map(), viewed: new Map() });
+let { library, lists, watched, progress, viewed } = nothing();
 const put = new Map<number, Own>();
 /** What profile `id` has, in use or not. */
 function ownOf(id: number): Own {
-  if (id === active) return { library, lists, watched, progress };
+  if (id === active) return { library, lists, watched, progress, viewed };
   if (!put.has(id)) put.set(id, nothing());
   return put.get(id)!;
 }
@@ -77,7 +79,14 @@ function use(id: number) {
   const next = ownOf(id);
   put.set(active, ownOf(active));
   active = id;
-  ({ library, lists, watched, progress } = next);
+  ({ library, lists, watched, progress, viewed } = next);
+}
+/** Record `secs` of `metaId` for the profile with `uid`, unless it switched that off. */
+function view(uid: string | null | undefined, metaId: string, secs = 0) {
+  const id = uid ? profiles.find((x) => x.uid === uid)?.id : active;
+  if (id === undefined || !secs || readObject(prefsKey(id)).viewing === false) return;
+  const log = ownOf(id).viewed;
+  log.set(metaId, (log.get(metaId) ?? 0) + secs);
 }
 const settings = new Map<string, string>();
 // `?fresh` in the first address: a real first launch, with only the profile the database seeds
@@ -529,11 +538,18 @@ const handlers: Handlers = {
   },
   continue_watching: () => [...progress.values()],
   progress_get: ({ videoId }) => progress.get(videoId) ?? null,
-  progress_save: ({ progress: p, profile, unmoved }) => {
+  progress_save: ({ progress: p, profile, played, unmoved }) => {
     if (unmoved) return;
     const owner = profile ? profiles.find((x) => x.uid === profile)?.id : active;
     if (owner !== undefined) ownOf(owner).progress.set(p.videoId, p);
+    view(profile, p.metaId, played?.secs);
   },
+  viewing_add: ({ title, played, profile }) => view(profile, title.metaId, played.secs),
+  viewing_status: () => ({ on: readObject(prefsKey()).viewing !== false, empty: !viewed.size, account: settings.has("mock.email") }),
+  viewing_set: ({ on }) => {
+    layOver(prefsKey(), { viewing: on ? null : false });
+  },
+  viewing_erase: () => viewed.clear(),
   progress_remove: ({ metaId }) => {
     for (const [k, v] of progress) if (v.metaId === metaId) progress.delete(k);
   },
@@ -871,5 +887,6 @@ export async function seedPreview() {
       durationSecs: 2700,
       updatedAt: 0,
     });
+    viewed.set(m.id, 900);
   }
 }
