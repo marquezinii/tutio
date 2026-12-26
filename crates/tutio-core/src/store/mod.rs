@@ -112,10 +112,15 @@ impl Store {
                 "SELECT updated_at FROM lists WHERE profile_id = ?1 AND uid = ?2",
                 params![profile, key],
             )?,
-            "list_item" => self.date_of(
-                "SELECT updated_at FROM list_items WHERE profile_id = ?1 AND list_uid || '|' || meta_id = ?2",
-                params![profile, key],
-            )?,
+            // `lists::item_key`; no list uid holds a `|`.
+            "list_item" => match key.split_once('|') {
+                Some((list, title)) => self.date_of(
+                    "SELECT updated_at FROM list_items
+                     WHERE profile_id = ?1 AND list_uid = ?2 AND meta_id = ?3",
+                    params![profile, list, title],
+                )?,
+                None => None,
+            },
             _ => None,
         };
         self.conn.execute(

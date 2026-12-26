@@ -95,6 +95,8 @@ fn fit_for_cloud(out: &mut Outbox) {
 impl Store {
     /// Tombstones whose item exists again (re-added here, or a newer copy pulled) must never
     /// be pushed next to the live row: Postgres rejects an upsert touching one key twice.
+    /// A list title's key is taken apart (no list uid holds a `|`): the two columns joined
+    /// instead would compare each deleted title with every one the profile has in lists.
     fn prune_shadowed_tombstones(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM tombstones WHERE kind = 'addon'
@@ -111,7 +113,8 @@ impl Store {
                WHERE l.profile_id = tombstones.profile_id AND l.uid = tombstones.item_key);
              DELETE FROM tombstones WHERE kind = 'list_item' AND EXISTS (SELECT 1 FROM list_items i
                WHERE i.profile_id = tombstones.profile_id
-                 AND i.list_uid || '|' || i.meta_id = tombstones.item_key);",
+                 AND i.list_uid = substr(item_key, 1, instr(item_key, '|') - 1)
+                 AND i.meta_id = substr(item_key, instr(item_key, '|') + 1));",
         )?;
         Ok(())
     }
