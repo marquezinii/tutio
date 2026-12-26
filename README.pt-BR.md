@@ -212,18 +212,22 @@ que mudaram (Windows, Android ou os dois). Etiquetas no pull request (`release:d
 <details>
 <summary>Sincronização no seu próprio servidor</summary>
 
-A sincronização roda em qualquer projeto Supabase, inclusive o gratuito:
+A sincronização roda em qualquer projeto Supabase, inclusive o gratuito. A partir de uma cópia
+deste repositório:
 
 ```sh
-supabase link --project-ref <ref>
-supabase db push
-supabase functions deploy tutio-signup --no-verify-jwt
-supabase config push   # desliga o cadastro direto: contas passam pela função com limite
+pnpm supabase link --project-ref <ref>
+pnpm supabase db push --remote   # sem --remote, mudaria um banco local
+pnpm supabase functions deploy tutio-signup --no-verify-jwt
+pnpm supabase config push   # desliga o cadastro direto: contas passam pela função com limite
 ```
 
-Depois, no Tutio, abra Ajustes → Conta e sincronização → "Usar meu próprio servidor" e cole a URL
-e a chave pública. `cargo test -p tutio-core --test live_sync -- --ignored`, com
-`TUTIO_LIVE_URL` / `TUTIO_LIVE_KEY` definidas, testa o fluxo inteiro com uma conta descartável.
+Depois, nos ajustes de Auth do projeto, configure um servidor SMTP seu e aumente o limite de
+e-mails por hora (o `config push` deixa em 2). Criar uma conta manda um código por e-mail, e o envio
+que já vem no Supabase só alcança a equipe do próprio projeto.
+
+No Tutio, abra Ajustes → Conta e sincronização → "Usar meu próprio servidor" e cole a URL e a chave
+pública. Para conferir tudo, crie uma conta no app e entre nela em um segundo aparelho.
 </details>
 
 ## Contribuir
