@@ -791,6 +791,8 @@ export const en = {
   "detail.earlierOne": "The episode before this one isn't marked as seen.",
   "detail.earlierMany": "{n} earlier episodes aren't marked as seen.",
   "detail.markEarlier": "Mark them too",
+  "detail.marked.one": "{n} episode marked as seen",
+  "detail.marked.other": "{n} episodes marked as seen",
   "detail.copyLink": "Copy link",
   "detail.copyLinkHint": "Copy the link to open it in another player (VLC, mpv…)",
   "detail.linkCopied": "Link copied",

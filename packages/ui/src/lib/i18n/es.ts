@@ -782,6 +782,8 @@ export default {
   "detail.earlierOne": "El episodio anterior no está marcado como visto.",
   "detail.earlierMany": "{n} episodios anteriores no están marcados como vistos.",
   "detail.markEarlier": "Marcarlos también",
+  "detail.marked.one": "{n} episodio marcado como visto",
+  "detail.marked.other": "{n} episodios marcados como vistos",
   "detail.copyLink": "Copiar enlace",
   "detail.copyLinkHint": "Copia el enlace para abrirlo en otro reproductor (VLC, mpv…)",
   "detail.linkCopied": "Enlace copiado",

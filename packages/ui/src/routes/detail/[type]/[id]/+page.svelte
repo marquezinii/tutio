@@ -181,6 +181,7 @@
   let openedAt = $state<string | null>(null);
   let wholeSeason = $state<number | null>(null);
   let episodesEl = $state<HTMLElement | null>(null);
+  let seasonSeenEl = $state<HTMLElement | null>(null);
   const inSight = $derived.by(() => {
     if (season === wholeSeason) return { from: 0, to: episodes.length };
     const next = meta && seen.size ? resumeEpisode(meta.videos, seen) : undefined;
@@ -232,6 +233,8 @@
     openedAt = null;
     wholeSeason = null;
     earlier = [];
+    // It was about the title before.
+    toast = null;
     tmdbTrailers = null;
     playingTrailers = null;
     // What the person has of the title, by the id it is kept under.
@@ -428,9 +431,11 @@
     if (!meta || !earlier.length) return;
     const list = earlier;
     const prev = seen;
+    const ids = list.map((v) => v.id);
     earlier = [];
-    seen = new Set([...seen, ...list.map((v) => v.id)]);
-    await saveSeen(seenMarks(meta, list.map((v) => v.id)), true, prev);
+    seen = new Set([...seen, ...ids]);
+    offerUndo(ids);
+    await saveSeen(seenMarks(meta, ids), true, prev);
   }
 
   // Marking a season means what has come out of it; unmarking clears all of it, any mark made
@@ -452,7 +457,23 @@
     // Marking season 3 by hand: seasons 1 and 2 are likely seen too.
     const first = ordered.findIndex((v) => v.id === episodes[0]?.id);
     earlier = !all && season && first > 0 ? ordered.slice(0, first).filter((v) => (v.season ?? 0) > 0 && !next.has(v.id) && aired.has(v.id)) : [];
+    // Unmarking needs none: the same button marks them all back.
+    if (!all) offerUndo(targets.filter((v) => !prev.has(v.id)).map((v) => v.id));
     await saveSeen(seenMarks(meta, targets.map((v) => v.id)), !all, prev);
+  }
+
+  /** Many episodes marked in one press: a slip can be taken back, without touching the marks that
+   * were there before. */
+  function offerUndo(ids: string[]) {
+    say(tn("detail.marked", ids.length), async () => {
+      if (!meta) return;
+      const prev = seen;
+      const next = new Set(seen);
+      for (const id of ids) next.delete(id);
+      seen = next;
+      earlier = [];
+      await saveSeen(seenMarks(meta, ids), false, prev);
+    });
   }
 
   // The button flips at once and goes back if the save fails (lib/libraryButton.svelte.ts).
@@ -567,13 +588,25 @@
 
   /** A plain web address that another player (VLC, mpv…) can open; torrents have none. */
   const webLink = (s: Stream) => (s.url && /^https?:\/\//i.test(s.url) ? s.url : null);
-  let toast = $state<string | null>(null);
+  let toast = $state.raw<{ text: string; undo?: () => Promise<void> } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => () => clearTimeout(toastTimer));
-  function notify(text: string) {
-    toast = text;
+  function say(text: string, undo?: () => Promise<void>) {
+    toast = { text, undo };
+    holdToast(false);
+  }
+  const notify = (text: string) => say(text);
+  /** Under the pointer or with the focus in it, it waits: "Undo" must not run away. */
+  function holdToast(hold: boolean) {
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = null), 2500);
+    if (!hold) toastTimer = setTimeout(() => (toast = null), toast?.undo ? 7000 : 2500);
+  }
+  async function undo() {
+    const run = toast?.undo;
+    toast = null;
+    // Its button is gone: the keyboard goes back to the season's.
+    seasonSeenEl?.focus({ preventScroll: true });
+    await run?.();
   }
   async function copyLink(url: string) {
     try {
@@ -782,7 +815,7 @@
           <div class="season-bar">
             <SeasonPicker {seasons} {season} onpick={pickSeason} />
             {#if markable.length || episodes.some((v) => seen.has(v.id))}
-              <button class="season-seen" onclick={toggleSeasonSeen}>
+              <button class="season-seen" bind:this={seasonSeenEl} onclick={toggleSeasonSeen}>
                 <Icon name="check" size={16} />
                 {seasonMarked ? t("detail.unmarkSeason") : t("detail.markSeason")}
               </button>
@@ -905,7 +938,20 @@
   <TrailerPlayer trailers={playingTrailers} name={shownName} onclose={() => (playingTrailers = null)} />
 {/if}
 
-{#if toast}<div class="toast" role="status">{toast}</div>{/if}
+{#if toast}
+  <div
+    class="toast"
+    class:acts={toast.undo}
+    role="group"
+    onpointerenter={() => holdToast(true)}
+    onpointerleave={() => holdToast(false)}
+    onfocusin={() => holdToast(true)}
+    onfocusout={() => holdToast(false)}
+  >
+    <span role="status">{toast.text}</span>
+    {#if toast.undo}<button onclick={undo}>{t("forYou.undo")}</button>{/if}
+  </div>
+{/if}
 
 <style>
   .state {
@@ -935,6 +981,26 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+  .toast.acts {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px 4px 20px;
+    width: max-content;
+  }
+  .toast button {
+    flex: 0 0 auto;
+    height: 44px;
+    padding: 0 16px;
+    border-radius: 999px;
+    font-weight: 750;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .toast button:focus-visible {
+    outline-color: var(--ink);
+    outline-offset: -4px;
   }
 
   /* --- loading: the same frame as the page, so nothing jumps when the title arrives --- */

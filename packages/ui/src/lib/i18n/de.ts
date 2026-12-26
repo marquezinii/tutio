@@ -785,6 +785,8 @@ export default {
   "detail.earlierOne": "Die Folge davor ist nicht als gesehen markiert.",
   "detail.earlierMany": "{n} frühere Folgen sind nicht als gesehen markiert.",
   "detail.markEarlier": "Auch markieren",
+  "detail.marked.one": "{n} Folge als gesehen markiert",
+  "detail.marked.other": "{n} Folgen als gesehen markiert",
   "detail.copyLink": "Link kopieren",
   "detail.copyLinkHint": "Link kopieren, um ihn in einem anderen Player zu öffnen (VLC, mpv…)",
   "detail.linkCopied": "Link kopiert",
