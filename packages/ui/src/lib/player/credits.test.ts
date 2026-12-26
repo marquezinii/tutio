@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SkipSegment, Video } from "../types";
-import { creditsAt, offerNext, sceneAfter, skipTarget } from "./credits";
+import { creditsAt, offerNext, sceneAfter, skipTarget, staysOver } from "./credits";
 
 const seg = (kind: SkipSegment["kind"], start: number, end: number): SkipSegment => ({ kind, start, end, sure: true });
 const LENGTH = 3000;
@@ -49,6 +49,21 @@ describe("a scene after them", () => {
     const apart = seg("credits", 2500, 2730);
     expect(skipTarget([apart, withScene[2]], apart)).toEqual({ to: 2730, scene: false });
     expect(skipTarget(withScene, withScene[0])).toEqual({ to: 120, scene: false });
+  });
+});
+
+describe("the button without the controls", () => {
+  it("is_over_the_credits_only_as_they_start", () => {
+    expect(staysOver(credits, 2700, false)).toBe(true);
+    expect(staysOver(credits, 2709, false)).toBe(true);
+    expect(staysOver(credits, 2710, false)).toBe(false);
+    // An intro's is there to the end: it is short, and it is why the button exists.
+    expect(staysOver(withScene[0], 119, false)).toBe(true);
+  });
+
+  it("is_not_over_credits_somebody_chose_to_watch", () => {
+    expect(staysOver(credits, 2701, true)).toBe(false);
+    expect(staysOver(withScene[0], 61, true)).toBe(true);
   });
 });
 

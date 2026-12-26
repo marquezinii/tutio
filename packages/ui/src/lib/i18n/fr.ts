@@ -566,7 +566,7 @@ export default {
   "settings.audioLangHint": "Lit le doublage dans cette langue quand le fichier en a un. Vous pouvez changer de piste pendant la vidéo.",
   "settings.langApp": "Comme l'application",
   "settings.autoNext": "Lire l'épisode suivant",
-  "settings.autoNextHint": "Quand un épisode se termine, le suivant démarre après un court décompte.",
+  "settings.autoNextHint": "Proposé dès le début du générique de fin, si Tutio sait où il se trouve. Quand l'épisode se termine, le suivant démarre après un court décompte.",
   "settings.autoSkip": "Passer les génériques de début et les résumés",
   "settings.autoSkipHint": "Tutio les passe tout seul quand il sait où ils commencent et finissent. Passer le générique de fin reste votre choix.",
   "settings.startFullscreen": "Ouvrir le lecteur en plein écran",

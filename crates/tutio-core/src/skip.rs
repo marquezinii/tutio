@@ -688,8 +688,9 @@ impl SkipTimes {
     }
 
     /// The parts to offer skipping in the file playing: its chapters, plus the community's times
-    /// when the setting allows it (AniSkip's for an anime episode, IntroDB's for an IMDb id). The
-    /// store's lock is taken only around cache reads and writes, never across a request.
+    /// when the setting allows it (AniSkip's for an anime episode, IntroDB's for an IMDb id). An
+    /// empty id names no title: the chapters alone, at once. The store's lock is taken only around
+    /// cache reads and writes, never across a request.
     pub async fn segments(
         &self,
         store: &Mutex<Store>,
@@ -1225,12 +1226,13 @@ mod tests {
             .await;
         let store = store();
         let chapters = [ch("Opening", 0.0), ch("Story", 90.0)];
-        // The file's chapters still count.
-        assert_eq!(
-            skip.segments(&store, "series", "tmdb:1399:1:1", &chapters, 1500.0)
-                .await,
-            vec![seg(SkipKind::Intro, 0.0, 90.0)]
-        );
+        // The file's chapters still count, alone too (no id).
+        for id in ["tmdb:1399:1:1", ""] {
+            assert_eq!(
+                skip.segments(&store, "series", id, &chapters, 1500.0).await,
+                vec![seg(SkipKind::Intro, 0.0, 90.0)]
+            );
+        }
         store
             .lock()
             .unwrap()

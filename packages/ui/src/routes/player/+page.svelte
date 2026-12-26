@@ -27,7 +27,7 @@
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { autoSkipper } from "#lib/player/autoSkip.ts";
   import { countdown } from "#lib/player/countdown.ts";
-  import { creditsAt, offerNext, sceneAfter, skipTarget } from "#lib/player/credits.ts";
+  import { creditsAt, offerNext, sceneAfter, skipTarget, staysOver } from "#lib/player/credits.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { StallWatch } from "#lib/player/stall.ts";
@@ -140,7 +140,8 @@
   let swallowClick = false;
   function onPointerDown(e: PointerEvent) {
     const target = e.target as Element | null;
-    held = !!target?.closest?.(".top, .bottom, .transport, .up-next");
+    // Not the card over the credits: the controls coming up would push it from under the finger.
+    held = !!target?.closest?.(".top, .bottom, .transport, .up-next:not(.in-credits)");
     if (held) poke();
     swallowClick = false;
     if (!menu || target?.closest?.(".menu-wrap")) return;
@@ -219,8 +220,10 @@
   // "Up next" card at the end of an episode: counts down, then plays the next one.
   let upNext = $state<{ video: Video; secs: number } | null>(null);
   let callOffUpNext = () => {};
-  // "Watch the credits": the next episode isn't offered over them again in this file.
+  // "Watch the credits": the next episode isn't offered over them again, whatever source they go on from.
   let creditsChosen = $state(false);
+  // The next episode's picture didn't load: its card goes without, instead of with a broken one.
+  let thumbFailed = $state(false);
 
   // ---- source attempts ------------------------------------------------------------
   // Automatic mode: links are tried best-first; one that errors or shows no picture in time
@@ -382,7 +385,6 @@
     chapters = [];
     segments = [];
     segmentsAsked = "";
-    creditsChosen = false;
     skipper.reset();
     gotPicture = false;
     lastPos = null;
@@ -580,8 +582,10 @@
    */
   function prefetchNext() {
     if (prefetched || !fallback || !following || !request || !gotPicture || duration <= 0) return;
-    // Five minutes before the end (gathered links stay usable ten), past the episode's middle.
-    if (duration - time > 300 || time / duration < 0.5) return;
+    // Five minutes before the end (gathered links stay usable ten), or just before credits longer
+    // than that, which offer it as they start; always past the episode's middle.
+    const credits = segments.find((s) => s.kind === "credits")?.start ?? duration;
+    if (time < Math.min(duration - 300, credits - 60) || time / duration < 0.5) return;
     prefetched = true;
     api.prefetchSources(request.meta.type, following.id).catch(() => {});
   }
@@ -948,15 +952,21 @@
   async function skipToNext() {
     if (!following || exiting) return;
     const next = following;
-    // Where the credits are known, this episode is over in them, even at 85%: saved as its end,
-    // like the real one. The film goes on for a moment, and its own position must not undo that.
-    if (creditsAt(segments, time, duration)) {
-      attemptLive = false;
-      time = duration;
-    }
+    endInCredits();
     await saveProgress(true, "stopped");
     await queueNext(next);
     playNext(next);
+  }
+
+  /**
+   * Leaving for another episode where the credits are known: this one is over in them, even at
+   * 85%, and is saved as its end, like the real one. The film goes on for a moment, and its own
+   * position must not undo that.
+   */
+  function endInCredits() {
+    if (!creditsAt(segments, time, duration)) return;
+    attemptLive = false;
+    time = duration;
   }
 
   /**
@@ -967,6 +977,7 @@
   async function pickEpisode(v: Video) {
     menu = null;
     if (!request || exiting || v.id === request.videoId) return;
+    endInCredits();
     await saveProgress(true, "stopped");
     await queueNext(v);
     playNext(v);
@@ -1030,16 +1041,22 @@
 
   /**
    * The parts of this source to offer skipping, once its length is known; again when its
-   * chapters arrive after that. An answer for an earlier source is dropped.
+   * chapters arrive after that. An answer for an earlier source, or without its chapters, is dropped.
    */
   async function askSegments() {
     if (exiting || !request || duration <= 0 || LIVE_TYPES.has(request.meta.type) || isPlaceholder(duration)) return;
     const ask = `${attempt}|${chapters.length}`;
     if (ask === segmentsAsked) return;
     segmentsAsked = ask;
-    const mine = attempt;
-    const list = await api.skipSegments(request.meta.type, request.videoId, chapters, duration).catch(() => []);
-    if (mine === attempt && !exiting) segments = list;
+    const { type } = request.meta;
+    const parts = (videoId: string) => api.skipSegments(type, videoId, chapters, duration).catch(() => []);
+    const all = parts(request.videoId);
+    const show = (list: SkipSegment[]) => {
+      if (ask === segmentsAsked && !exiting) segments = list;
+    };
+    // The chapters alone (no title is named, nobody is asked) don't wait for the community's answer.
+    if (chapters.length) show(await parts(""));
+    show(await all);
   }
 
   // What is offered over the picture: not over the "Up next" card (which wins at the end), a
@@ -1056,6 +1073,8 @@
   const nextInCredits = $derived(
     credits && offerNext({ segments, time, duration, following, autoNext, dismissed: creditsChosen }) ? following : null,
   );
+  // The controls are over the film, waiting for data too: what is offered sits above them.
+  const barUp = $derived(showUi || status !== "playing" || !!upNext);
   const SKIP_LABEL = { intro: "player.skipIntro", recap: "player.skipRecap", credits: "player.skipCredits" } as const;
 
   // Openings and recaps go by themselves for whoever asked for it in Settings.
@@ -1395,8 +1414,11 @@
     const unback = inTauri && isAndroid
       ? onBackButtonPress(() => {
           if (menu) stepBack();
-          else if (upNext) resumeAfterEnd();
-          else if (nextInCredits) creditsChosen = true;
+          else if (upNext) {
+            resumeAfterEnd();
+            // Nor does the one over the credits take its place.
+            creditsChosen = true;
+          } else if (nextInCredits) creditsChosen = true;
           else exit();
         }).catch(() => null)
       : Promise.resolve(null);
@@ -1546,7 +1568,7 @@
     <div class="gestures" onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (drag = null)}></div>
   {/if}
   {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={20} /><span>{hint.text}</span></div>{/if}
-  <div class="ui" class:visible={showUi || status !== "playing" || upNext}>
+  <div class="ui" class:visible={barUp}>
     {#if !fullscreen && !touchPlayer}<TitleBar bare />{/if}
 
     <div class="top">
@@ -1629,7 +1651,7 @@
 
     {#if upNext}
       <div class="up-next" role="dialog" aria-label={t("player.upNext")}>
-        {#if upNext.video.thumbnail}<img class="up-thumb" src={upNext.video.thumbnail} alt="" />{/if}
+        {#if upNext.video.thumbnail && !thumbFailed}<img class="up-thumb" src={upNext.video.thumbnail} alt="" onerror={() => (thumbFailed = true)} />{/if}
         <div class="up-text">
           <small>{t("player.upNextIn", { n: upNext.secs })}</small>
           <b>
@@ -1790,8 +1812,8 @@
        Outside `.ui`, which fades and, on phones, lets taps through. -->
   {#if nextInCredits}
     {#if !menu}
-      <section class="up-next in-credits" class:raised={showUi} class:bare={!nextInCredits.thumbnail} aria-label={t("player.upNext")}>
-        {#if nextInCredits.thumbnail}<img class="up-thumb" src={nextInCredits.thumbnail} alt="" />{/if}
+      <section class="up-next in-credits" class:raised={barUp} class:bare={!nextInCredits.thumbnail || thumbFailed} aria-label={t("player.upNext")}>
+        {#if nextInCredits.thumbnail && !thumbFailed}<img class="up-thumb" src={nextInCredits.thumbnail} alt="" onerror={() => (thumbFailed = true)} />{/if}
         <div class="up-text">
           <small>{t("player.upNext")}</small>
           <b>
@@ -1811,8 +1833,8 @@
         {/if}
       </section>
     {/if}
-  {:else if skippable && skippable.kind !== "scene" && menu !== "cast" && menu !== "tracks" && menu !== "speed"}
-    <button class="skip" class:raised={showUi} class:told={scene} onclick={skipSegment} aria-keyshortcuts="S">
+  {:else if skippable && skippable.kind !== "scene" && (barUp || staysOver(skippable, time, creditsChosen)) && menu !== "cast" && menu !== "tracks" && menu !== "speed"}
+    <button class="skip" class:raised={barUp} class:told={scene} onclick={skipSegment} aria-keyshortcuts="S">
       <span>
         {#if scene}<small>{t("player.sceneAfter")}</small>{/if}
         {t(toScene ? "player.goToScene" : SKIP_LABEL[skippable.kind])}
@@ -1823,7 +1845,7 @@
   <!-- Neither takes the focus: a screen reader hears of them here. -->
   <div class="sr" role="status">
     {#if nextInCredits}{t("player.upNext")}: {epCode(nextInCredits)} {nextInCredits.title ?? ""}.{/if}
-    {#if scene}{t("player.sceneAfter")}{/if}
+    {#if scene && !creditsChosen}{t("player.sceneAfter")}{/if}
   </div>
   <!-- A phone's controls have no volume. An iPhone starts a film muted when nobody touched the
        page lately: this is how its sound comes on (a tap, which is what the browser wants). -->
@@ -2266,7 +2288,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 4px 16px;
-    padding: 10px 4px 0;
+    padding: 10px 4px 0 0;
     border-top: 1px solid var(--line);
     color: var(--slate-2);
     font-size: 13px;

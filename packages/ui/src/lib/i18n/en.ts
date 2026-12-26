@@ -575,7 +575,7 @@ export const en = {
   "settings.audioLangHint": "Plays the dub in this language when the file has it. You can change the track during the video.",
   "settings.langApp": "Same as the app",
   "settings.autoNext": "Play the next episode",
-  "settings.autoNextHint": "When an episode ends, the next one starts after a short countdown.",
+  "settings.autoNextHint": "Offered as the credits start, when Tutio knows where they are. When the episode ends, it starts after a short countdown.",
   "settings.autoSkip": "Skip intros and recaps",
   "settings.autoSkipHint": "Goes past them by itself when Tutio knows where they start and end. Skipping the credits stays up to you.",
   "settings.startFullscreen": "Open the player in full screen",
