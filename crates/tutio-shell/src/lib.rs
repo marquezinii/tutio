@@ -488,12 +488,13 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
                 continue;
             }
-            // The marks whose turn has come go every minute; the history comes in every few hours.
-            let import = next <= std::time::SystemTime::now();
-            if import {
-                next = std::time::SystemTime::now() + TRACKERS_EVERY;
-            }
             let state = app.state::<state::AppState>();
+            // The marks whose turn has come go every minute; the history comes in every few hours.
+            let now = std::time::SystemTime::now();
+            let import = !update::still_to_come(next, now, TRACKERS_EVERY);
+            if import {
+                next = now + TRACKERS_EVERY;
+            }
             let accounts = state.store.lock().unwrap().tracker_accounts();
             for (profile, account) in accounts.unwrap_or_default() {
                 if QUITTING.load(Ordering::SeqCst) {
@@ -542,7 +543,7 @@ fn spawn_update_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFuture<
         // and an app reopened after days should look at once, not hours later.
         let mut next = std::time::SystemTime::now();
         loop {
-            if update::still_to_come(next, std::time::SystemTime::now())
+            if update::still_to_come(next, std::time::SystemTime::now(), update::RECHECK)
                 && !app.state::<update::Updates>().lost(&app)
             {
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;

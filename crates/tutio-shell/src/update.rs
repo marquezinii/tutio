@@ -366,10 +366,10 @@ pub fn next_check(schedule: &Schedule, failures: u32) -> Duration {
 }
 
 /// Whether the look set for `next` is still to come. A clock put back (set wrong at boot, then
-/// corrected) doesn't push it away: no look is ever more than [`RECHECK`] ahead.
-pub fn still_to_come(next: SystemTime, now: SystemTime) -> bool {
+/// corrected) doesn't push it away: no look is ever more than `every` ahead.
+pub fn still_to_come(next: SystemTime, now: SystemTime, every: Duration) -> bool {
     next.duration_since(now)
-        .is_ok_and(|left| !left.is_zero() && left <= RECHECK)
+        .is_ok_and(|left| !left.is_zero() && left <= every)
 }
 
 /// The look has to wait for something else to change (see [`Schedule::held`]); no failure.
@@ -639,14 +639,15 @@ mod tests {
     fn a_look_is_due_from_its_very_moment() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let second = Duration::from_secs(1);
-        assert!(still_to_come(now + second, now));
-        assert!(still_to_come(now + RECHECK, now));
+        let every = second * 3600;
+        assert!(still_to_come(now + second, now, every));
+        assert!(still_to_come(now + every, now, every));
         // Set for now and asked within the same tick of the clock: the first look of a run
         // used to wait another minute then.
-        assert!(!still_to_come(now, now));
-        assert!(!still_to_come(now - second, now));
+        assert!(!still_to_come(now, now, every));
+        assert!(!still_to_come(now - second, now, every));
         assert!(
-            !still_to_come(now + RECHECK + second, now),
+            !still_to_come(now + every + second, now, every),
             "the clock was put back"
         );
     }
