@@ -794,6 +794,17 @@
   <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
 {/snippet}
 
+{#snippet synopsis()}
+  {#if shownDesc}
+    <p class="desc" id="synopsis" class:open={descOpen} bind:this={descEl} bind:clientWidth={descWidth}>{shownDesc}</p>
+    {#if descCut || descOpen}
+      <button class="more" aria-expanded={descOpen} aria-controls="synopsis" onclick={() => (descOpen = !descOpen)}>
+        {descOpen ? t("person.less") : t("person.more")}
+      </button>
+    {/if}
+  {/if}
+{/snippet}
+
 <!-- What the page is now, heard and not seen: it is there before the title is, and stays when the
      title takes the place of the frame that waits for it. -->
 <p class="said" role="status">{error ? t("detail.failedTitle") : meta && !holdTitle ? shownName : t("common.loading")}</p>
@@ -807,31 +818,20 @@
       <button class="btn" onclick={() => history.back()}><Icon name="back" size={18} />{t("common.back")}</button>
     </div>
   </div>
-{:else if !meta}
-  <div class="top" aria-busy="true">
-    <div class="art skeleton"></div>
-    <div class="shade"></div>
-    {@render backButton()}
-    <div class="copy waiting-copy">
-      <div class="l1"></div>
-      <div class="l2"></div>
-      <div class="l3"></div>
-      <div class="l3 short"></div>
-      <div class="l4"></div>
-    </div>
-  </div>
 {:else}
-  <article>
-    <section class="top">
-      <div class="art" aria-hidden="true">
-        {#if meta.background}
+  <!-- One frame from the start: the title fills it when it comes, and nothing moves. -->
+  <article aria-busy={!meta}>
+    <section class="top" class:plain={meta && !meta.background}>
+      <div class="art" class:skeleton={!meta} aria-hidden="true">
+        {#if meta?.background}
           <WideArt src={meta.background} />
         {/if}
       </div>
       <div class="shade" aria-hidden="true"></div>
 
       {@render backButton()}
-      <div class="copy">
+      <div class="copy" class:waiting-copy={!meta}>
+        {#if meta}
         {#if holdTitle}
           <div class="logo-ph" aria-hidden="true"></div>
         {:else if shownLogo && !logoFailed}
@@ -848,14 +848,7 @@
           {#if !seasonCount}<span class="kind">{typeLabelOne(type)}</span>{/if}
           {#if genres.length}<span class="genres">{genres.join(", ")}</span>{/if}
         </div>
-        {#if shownDesc}
-          <p class="desc" id="synopsis" class:open={descOpen} bind:this={descEl} bind:clientWidth={descWidth}>{shownDesc}</p>
-          {#if descCut || descOpen}
-            <button class="more" aria-expanded={descOpen} aria-controls="synopsis" onclick={() => (descOpen = !descOpen)}>
-              {descOpen ? t("person.less") : t("person.more")}
-            </button>
-          {/if}
-        {/if}
+        {#if !layout.mobile}{@render synopsis()}{/if}
         {#if resumable}
           <div class="progress">
             <span class="bar"><span style:transform={`scaleX(${resumable.positionSecs / resumable.durationSecs})`}></span></span>
@@ -918,6 +911,8 @@
             {/if}
           </div>
         </div>
+        <!-- A phone has Watch in sight first. -->
+        {#if layout.mobile}{@render synopsis()}{/if}
         {#if castRow}
           <div class="cast-row">
             {#if faces.length}
@@ -949,9 +944,17 @@
             {#if meta.director.length}<dt>{t("detail.director")}</dt><dd>{@render names(meta.director.slice(0, 2))}</dd>{/if}
           </dl>
         {/if}
+        {:else}
+          <div class="l1"></div>
+          <div class="l2"></div>
+          <div class="l4"></div>
+          <div class="l3"></div>
+          <div class="l3 short"></div>
+        {/if}
       </div>
     </section>
 
+    {#if meta}
     <div class="below" class:series={isSeries} class:split={isSeries && showList}>
       <!-- Automatic mode: how Watch finds a source is one quiet line, not a section. -->
       {#if !showList && nothingToPlay}
@@ -1105,6 +1108,7 @@
         </div>
       {/key}
     {/if}
+    {/if}
   </article>
 {/if}
 
@@ -1158,6 +1162,10 @@
   }
 
   /* --- loading: the same frame as the page, so nothing jumps when the title arrives --- */
+  .waiting-copy {
+    display: flex;
+    flex-direction: column;
+  }
   .waiting-copy div {
     max-width: 100%;
     border-radius: 10px;
@@ -1182,6 +1190,8 @@
     margin-top: 10px;
   }
   .waiting-copy .l4 {
+    /* After the synopsis, as Watch is; on a phone it is before it. */
+    order: 1;
     width: 150px;
     height: 48px;
     margin-top: 28px;
@@ -1980,7 +1990,8 @@
       max-height: none;
     }
   }
-  /* Phone: artwork on top, everything else in one full-width column. */
+  /* Phone: artwork on top, everything else in one full-width column. Held sideways, the words lie
+     over the artwork. */
   :global(html.mobile) .top {
     min-height: min(86vh, 720px);
   }
@@ -2002,6 +2013,16 @@
       transparent calc(100% - var(--over) + 40px)
     );
   }
+  :global(html.mobile) .waiting-copy .l4 {
+    order: 0;
+    width: 100%;
+    height: 46px;
+    margin-top: 45px;
+  }
+  :global(html.mobile) .waiting-copy .l1 {
+    width: 60%;
+    height: 72px;
+  }
   :global(html.mobile) .back {
     top: calc(var(--topbar-h) + 4px);
   }
@@ -2015,6 +2036,42 @@
   }
   :global(html.mobile) .logo-ph {
     height: 72px;
+  }
+  /* Upright, the picture ends where the words begin: only the logo is over its foot, clear of the
+     faces, and most of its width shows. */
+  @media (orientation: portrait), (max-width: 539px) {
+    :global(html.mobile) .top {
+      --art: calc(var(--topbar-h) + clamp(240px, 88vw, 46vh));
+      min-height: 0;
+    }
+    :global(html.mobile) .top.plain {
+      --art: calc(var(--topbar-h) + 184px);
+    }
+    :global(html.mobile) :is(.art, .shade) {
+      bottom: auto;
+      height: var(--art);
+    }
+    :global(html.mobile) .shade {
+      background:
+        linear-gradient(to bottom, rgba(8, 10, 16, 0.45) 0%, transparent 24%),
+        linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.82) 16%, rgba(13, 16, 25, 0.4) 36%, transparent 58%);
+    }
+    :global(html.mobile) .copy {
+      padding-top: calc(var(--art) - 128px);
+      background: none;
+    }
+    /* As tall for any logo, and for a name of one line or two: what follows never moves. */
+    :global(html.mobile) .copy h1 {
+      display: flex;
+      align-items: flex-end;
+      min-height: 96px;
+    }
+    :global(html.mobile) .logo-ph {
+      height: 96px;
+    }
+    :global(html.mobile) .waiting-copy .l1 {
+      margin-top: 24px;
+    }
   }
   :global(html.mobile) .desc {
     font-size: 15px;
@@ -2058,19 +2115,24 @@
     flex-direction: column;
     gap: 10px;
   }
+  /* With the system's letters enlarged a long name takes two lines, and the tiles two rows. */
   :global(html.mobile) .main-acts .btn {
     width: 100%;
-    height: 46px;
+    height: auto;
+    min-height: 46px;
+    padding-block: 6px;
+    white-space: normal;
   }
   /* The rest become a row of icon-over-label tiles, as in the streaming apps. */
   :global(html.mobile) .more-acts :global(.picker) {
-    flex: 0 1 96px;
+    flex: 1 1 0;
   }
   :global(html.mobile) .more-acts :global(.picker > .btn) {
     width: 100%;
   }
   :global(html.mobile) .more-acts {
     display: flex;
+    flex-wrap: wrap;
     /* Icons in one line, whatever the length of the names under them. */
     align-items: flex-start;
     justify-content: flex-start;
@@ -2078,7 +2140,7 @@
   }
   :global(html.mobile) .more-acts .btn,
   :global(html.mobile) .more-acts :global(.picker > .btn) {
-    flex: 0 1 96px;
+    flex: 1 1 0;
     flex-direction: column;
     gap: 6px;
     height: auto;
@@ -2100,7 +2162,9 @@
     height: 24px;
     color: var(--snow);
   }
-  :global(html.mobile) .more-acts .btn[aria-pressed="true"] {
+  :global(html.mobile) .actions .more-acts .btn[aria-pressed="true"] {
+    background: none;
+    box-shadow: none;
     color: var(--snow);
   }
   :global(html.mobile) .more-acts .btn:active,

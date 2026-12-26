@@ -788,8 +788,13 @@ test.describe("the list of sources", () => {
       const title = page.getByRole("heading", { level: 1 });
       await expect(title).toBeVisible();
       expect(await title.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
-      // On one line, not broken.
-      expect((await title.boundingBox())!.height).toBeLessThan(60);
+      // On one line, not broken (the heading itself keeps the room of a logo).
+      const words = await title.evaluate((e) => {
+        const all = document.createRange();
+        all.selectNodeContents(e);
+        return all.getBoundingClientRect().height;
+      });
+      expect(words).toBeLessThan(60);
     });
   });
 });
