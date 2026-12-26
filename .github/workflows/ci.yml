@@ -530,6 +530,10 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The stack listens on ports Linux also hands out to outgoing connections, which the image
+      # pulls make plenty of: one of them had the database's.
+      - name: Keep the stack's ports free
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
       # Without the services the tests don't use. A start that works ends by printing the stack's
       # keys, so what it says is shown only when it fails.
       - name: Start the local stack

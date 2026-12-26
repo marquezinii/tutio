@@ -5,6 +5,7 @@
 use std::path::Path;
 
 /// Where the box offers to go for a version that starts.
+#[cfg(windows)]
 pub const SITE: &str = "https://tutio.online/";
 
 struct Words {

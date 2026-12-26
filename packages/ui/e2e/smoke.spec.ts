@@ -2022,7 +2022,8 @@ for (const locale of ["en-US", "pt-BR", "es-ES", "fr-FR", "de-DE"]) {
 
       await page.locator('a[href="/"]').last().tap();
       await page.locator('a.card[href="/detail/series/tt2001"]').first().tap();
-      await page.locator("main button.btn.primary").first().tap();
+      // Not Watch: the mock has this series half way through its last episode, with no next one.
+      await page.locator("ol > li").first().locator(".ep").tap();
       await expect(page).toHaveURL(/\/player/);
       await expect(page.locator(".player .bar button").last()).toBeAttached();
       await expect(page.locator(".player .bar .pill")).toBeAttached();

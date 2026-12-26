@@ -268,9 +268,8 @@ test("a kids profile isn't sent to the add-ons it can't manage", async ({ page }
   await page.route(/\/meta\/movie\//, (route) => route.fulfill({ json: { meta: titles("movie").at(-1) } }));
   await page.locator('.rows > .slot a[href*="/movie/"]').first().click();
   await expect(page).toHaveURL(/\/detail\//);
-  await page.getByRole("button", { name: "Pick a source myself" }).click();
-  await expect(page.getByText("None of your installed add-ons has sources for this title.")).toBeVisible();
-  await expect(page.locator('main a[href="/addons"]')).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Nothing will play yet" })).toBeVisible();
+  await expect(page.locator('main a:is([href="/addons"], [href="/import"])')).toHaveCount(0);
 });
 
 test("a kids mark that arrives by sync takes the adult's titles off the screen", async ({ page }) => {
