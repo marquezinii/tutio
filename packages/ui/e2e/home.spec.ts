@@ -211,3 +211,44 @@ for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 720 }]) 
     await expect(hero(page).getByRole("link", { name: "Watch: Film 1", exact: true })).toBeVisible();
   });
 }
+
+// The bars float over the page: the browser took what was under them for in sight.
+for (const [where, size] of [["a computer", { width: 1280, height: 600 }], ["a small window enlarged to 200%", { width: 683, height: 325 }]] as const) {
+  test(`on ${where} the keyboard goes up through Settings without passing under the bars`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await openHome(page);
+    await page.getByRole("link", { name: "Settings", exact: true }).locator("visible=true").first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+    await page.locator("main a, main button").last().focus();
+    const hidden: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press("Shift+Tab");
+      const under = await page.evaluate(async () => {
+        // The strip of sections slides with the bar it is under.
+        await Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {})));
+        const at = document.activeElement!;
+        if (!at.closest("main .sections")) return null;
+        const box = at.getBoundingClientRect();
+        const bars = [...document.querySelectorAll("header.bar, nav.side, nav.bottom")].map((b) => b.getBoundingClientRect()).filter((b) => b.width > innerWidth / 2);
+        const covered = bars.some((b) => box.top < b.bottom - 1 && box.bottom > b.top + 1);
+        return covered ? `${at.tagName} ${at.textContent?.trim() || at.id} at ${Math.round(box.top)}` : null;
+      });
+      if (under) hidden.push(under);
+    }
+    expect(hidden).toEqual([]);
+  });
+}
+
+test("on a phone the bar tucked away comes back for the keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await openHome(page);
+  await page.mouse.wheel(0, 500);
+  const root = page.locator("html");
+  await expect(root).toHaveClass(/bar-hidden/);
+  // Before the first card come Home's own links, then the bar's.
+  await page.evaluate(() => document.querySelector<HTMLElement>("main a.card")!.focus({ preventScroll: true }));
+  const inBar = page.locator("header.bar :focus");
+  while (!(await inBar.count())) await page.keyboard.press("Shift+Tab");
+  await expect(root).not.toHaveClass(/bar-hidden/);
+  await expect(inBar).toBeInViewport({ ratio: 1 });
+});

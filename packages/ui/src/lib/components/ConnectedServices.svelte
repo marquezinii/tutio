@@ -218,7 +218,7 @@
     border-radius: var(--radius-l);
     background: var(--ink-2);
     margin-bottom: 16px;
-    scroll-margin-top: calc(var(--topbar-h) + 16px);
+    scroll-margin-top: 8px;
   }
   header {
     margin-bottom: 18px;

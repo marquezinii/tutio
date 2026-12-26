@@ -101,7 +101,7 @@
     border-radius: var(--radius-l);
     background: var(--ink-2);
     margin-bottom: 16px;
-    scroll-margin-top: calc(var(--topbar-h) + 16px);
+    scroll-margin-top: 8px;
   }
   header {
     margin-bottom: 18px;
@@ -185,7 +185,7 @@
   }
   @media (max-width: 900px) {
     section {
-      scroll-margin-top: calc(var(--topbar-h) + 68px);
+      scroll-margin-top: 60px;
     }
   }
 </style>

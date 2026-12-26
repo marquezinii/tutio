@@ -1520,7 +1520,7 @@
   }
 
   .sources {
-    scroll-margin-top: calc(var(--topbar-h) + 16px);
+    scroll-margin-top: 8px;
     outline: none;
   }
   .series .sources-inner {

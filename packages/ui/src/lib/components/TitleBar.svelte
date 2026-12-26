@@ -90,8 +90,9 @@
 </script>
 
 <!-- The window has no other frame: under a dialog its buttons and the bar they sit on (the drag
-     area) stay usable, and bare, under Welcome and "who's watching?", all of it does. -->
-<header class="bar" class:solid class:bare class:mobile={layout.mobile} class:web={inWeb} data-tauri-drag-region data-modal-keep={bare || undefined}>
+     area) stay usable, and bare, under Welcome and "who's watching?", all of it does.
+     Tucked away on a phone (html.bar-hidden), it comes back for a keyboard that reaches it. -->
+<header class="bar" class:solid class:bare class:mobile={layout.mobile} class:web={inWeb} data-tauri-drag-region data-modal-keep={bare || undefined} onfocusin={(e) => (e.target as Element).matches(":focus-visible") && document.documentElement.classList.remove("bar-hidden")}>
   {#if !bare && layout.mobile}
     <!-- Phone: brand and profile; search and the sections live in the bottom bar. -->
     <a class="brand" href="/" aria-label={t("nav.homeLink")}>

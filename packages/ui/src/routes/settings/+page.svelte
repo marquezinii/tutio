@@ -1060,7 +1060,7 @@
     background: var(--ink-3);
   }
   .anchor {
-    scroll-margin-top: calc(var(--topbar-h) + 16px);
+    scroll-margin-top: 8px;
   }
   .group {
     margin: 34px 0 14px;
@@ -1112,8 +1112,9 @@
       gap: 12px;
     }
     .settings section,
-    .anchor {
-      scroll-margin-top: calc(var(--topbar-h) + 68px);
+    .anchor,
+    .sections :global(:is(a, button, input, select, textarea)) {
+      scroll-margin-top: 60px;
     }
     :global(html.bar-hidden) .side {
       top: var(--safe-top);
@@ -1281,7 +1282,7 @@
     border-radius: var(--radius-l);
     background: var(--ink-2);
     margin-bottom: 16px;
-    scroll-margin-top: calc(var(--topbar-h) + 16px);
+    scroll-margin-top: 8px;
   }
   header {
     margin-bottom: 18px;

@@ -65,6 +65,8 @@ html {
   background: var(--ink);
   overflow-x: hidden;
   overflow-y: auto;
+  /* The bars float over the page: what gets the focus, or is scrolled to, comes up clear of them. */
+  scroll-padding-block: calc(var(--topbar-h) + 8px) calc(var(--bottomnav-h) + 8px);
   scrollbar-color: var(--ink-4) transparent;
   scrollbar-width: thin;
 }
