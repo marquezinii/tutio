@@ -529,6 +529,8 @@ test("taking a title out of the history marks its rows, dated after the newest",
   await acc.forgetWatched("a", "s");
   assert.deepEqual(progress.map((r) => [r.deleted ?? false, r.updated_at]), [[true, 4_000_001], [true, 4_000_001], [false, 5]]);
   assert.deepEqual(watched.slice(0, 2).map((r) => [r.deleted ?? false, r.updated_at]), [[false, 5], [true, clock.now]]);
+  // The one stopped without a mark leaves the mark's deletion, or an import would bring it back.
+  assert.deepEqual(watched.filter((r) => r.item_id === "s:1:2").map((r) => [r.profile_uid, r.deleted, r.updated_at]), [["a", true, 4_000_001]]);
   // All of it asks for a recent password; one title doesn't.
   clock.now += REAUTH_AFTER_SECS + 1;
   await rejects(acc.forgetWatched("a"), "reauth_needed");
