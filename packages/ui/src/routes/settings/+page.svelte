@@ -10,8 +10,10 @@
   import ProfileEditor from "#lib/components/ProfileEditor.svelte";
   import SyncSection from "#lib/components/SyncSection.svelte";
   import ConnectedServices from "#lib/components/ConnectedServices.svelte";
+  import ViewingTime from "#lib/components/ViewingTime.svelte";
   import { LOCALES, errorTextOr, locale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { idle, idleOptions, setIdle } from "#lib/idle.svelte.ts";
   import { MAX_PROFILES, activeProfile, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { openOnboarding } from "#lib/onboarding.svelte.ts";
   import { restoreBackup } from "#lib/restore.ts";
@@ -59,6 +61,9 @@
 
   // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
   const kids = $derived(isKids());
+  // Somebody to choose, or a PIN to ask, and a grown-up to decide it.
+  const asksWho = $derived(!kids && (session.profiles.length > 1 || !!activeProfile()?.locked));
+  const minutes = $derived(new Intl.NumberFormat(locale(), { style: "unit", unit: "minute" }));
   let servicesShown = $state(false);
   type Section = [string, MessageKey];
   const none: Section[] = [];
@@ -75,6 +80,7 @@
         ["legendas", "settings.subtitles"],
         // Trakt and SIMKL: only when this build can reach one and the profile may connect (R-TRK-6).
         ...(servicesShown ? ([["servicos", "services.title"]] as Section[]) : none),
+        ["tempo", "settings.viewing"],
       ],
     },
     {
@@ -84,6 +90,7 @@
         ["video", "settings.video"],
         ["aparencia", "settings.appearance"],
         ["inicio", "settings.home"],
+        ...(asksWho ? ([["quem", "profile.whoIsWatching"]] as Section[]) : none),
         ["atualizacoes", inWeb ? "settings.webApp" : "settings.updates"],
         ...(kids ? none : ([["dados", "settings.data"]] as Section[])),
         // Keyboard shortcuts only mean something where there is a keyboard.
@@ -261,8 +268,9 @@
     noteTimer = setTimeout(() => (note = null), 3000);
   }
 
-  // AniSkip's times for anime ("Skip intro"): a key of its own, read by the core (tutio_core::keys
-  // ANISKIP), on unless set to "0". A switch that didn't save flips back and says so.
+  // The community's times ("Skip intro"): AniSkip's for anime and, but for the browser, IntroDB's
+  // for films and series. A key of its own, read by the core (tutio_core::keys ANISKIP), on unless
+  // set to "0". A switch that didn't save flips back and says so.
   const ANISKIP_KEY = "skip.aniskip";
   let aniskip = $state(true);
   async function setAniskip(e: Event) {
@@ -460,6 +468,8 @@
           <Avatar name={p.name} color={p.color} avatar={p.avatar} size={46} />
           <div class="p-name">
             <b>{p.name}</b>
+            {#if p.kids}<span>{t("kids.badge")}</span>{/if}
+            {#if p.locked}<span><Icon name="lock" size={12} /> {t("pin.locked")}</span>{/if}
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           <div class="p-actions">
@@ -542,7 +552,7 @@
         {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
         {#if !isKnownLang(prefs.audioLangs)}<option value={prefs.audioLangs}>{prefs.audioLangs}</option>{/if}
       </select>
-      <span class="hint audio-hint">{t("settings.audioLangHint")}</span>
+      <span class="hint under-hint">{t("settings.audioLangHint")}</span>
 
       <span class="grid-label">{t("settings.autoNext")}</span>
       <label class="switch">
@@ -628,6 +638,8 @@
 
   <ConnectedServices bind:shown={servicesShown} />
 
+  <ViewingTime {signedIn} say={flash} />
+
   <header class="group">
     <h2>{t("settings.groupDevice")}</h2>
     <p>{t("settings.groupDeviceText")}</p>
@@ -669,11 +681,12 @@
       <!-- A browser reaches no torrent, so there is nothing to choose there. -->
       {#if !inWeb}
       <label for="torrents">{t("settings.torrents")}</label>
-      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)}>
+      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)} aria-describedby="torrents-hint">
         <option value="allow">{t("settings.torrentsAllow")}</option>
         <option value="avoid">{t("settings.torrentsAvoid")}</option>
         <option value="never">{t("settings.torrentsNever")}</option>
       </select>
+      <span class="hint under-hint" id="torrents-hint">{t("settings.torrentsHint")}</span>
       {/if}
       <label for="maxsize">{t("settings.maxSize")}</label>
       <select id="maxsize" class="field select" value={String(prefs.maxSizeGb ?? 0)} onchange={(e) => setPref("maxSizeGb", Number(e.currentTarget.value))}>
@@ -752,7 +765,7 @@
       <label class="switch">
         <input type="checkbox" checked={aniskip} onchange={setAniskip} aria-label={t("player.skipAniSkip")} />
         <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("player.skipAniSkipHint")}</span>
+        <span class="hint">{t(inWeb ? "player.skipAniSkipWebHint" : "player.skipAniSkipHint")}</span>
       </label>
 
       {#if discordOffered && !kids}
@@ -827,6 +840,21 @@
       <p class="muted">{t("settings.noCatalogs")}</p>
     {/if}
   </section>
+
+  {#if asksWho}
+    <section id="quem">
+      <header>
+        <h2>{t("profile.whoIsWatching")}</h2>
+        <p>{t("settings.whoText")}</p>
+      </header>
+      <div class="grid">
+        <label for="who">{t("settings.whoAfter")}</label>
+        <select id="who" class="field select" value={idle.minutes} onchange={(e) => setIdle(Number(e.currentTarget.value)) || flash(t("settings.whoNotKept"))}>
+          {#each idleOptions as n (n)}<option value={n}>{n ? minutes.format(n) : t("settings.whoNever")}</option>{/each}
+        </select>
+      </div>
+    </section>
+  {/if}
 
   <section id="atualizacoes">
     <header>
@@ -1391,7 +1419,7 @@
     color: var(--slate);
   }
   /* Under its choice: the last column, which on a phone is the only one. */
-  .audio-hint {
+  .under-hint {
     grid-column-end: -1;
     max-width: 52ch;
     margin-top: -8px;

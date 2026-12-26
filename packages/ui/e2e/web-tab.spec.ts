@@ -276,13 +276,15 @@ test("a restore says it is running, then what it brought and what stayed out", a
 });
 
 // Nuvio is read from a folder on the computer, which a page can't open (J-1).
-test("importing in a browser is from Stremio alone", async ({ context, page }) => {
+test("importing in a browser is from Stremio or a list, never from Nuvio", async ({ context, page }) => {
   const core = await webVersion(context);
   core.answers.import_origins = { nuvio: null };
   await page.goto("/settings");
   await page.getByRole("link", { name: "Import from Stremio", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Sign in with your Stremio account" })).toBeVisible();
   await expect(page.getByText("Nuvio")).toHaveCount(0);
+  await page.getByRole("button", { name: /IMDb CSV/ }).click();
+  await expect(page.getByLabel("Or paste a list here")).toBeVisible();
 });
 
 // What the account says of itself is a whole sentence here: beside the button, on a phone, it was

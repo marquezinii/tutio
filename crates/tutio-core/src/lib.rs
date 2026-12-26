@@ -35,6 +35,7 @@ pub mod tmdb;
 pub mod tmdb_service;
 pub mod trackers;
 pub mod types;
+pub mod viewing;
 
 pub use addon::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Resource};
 pub use error::{Error, Result};

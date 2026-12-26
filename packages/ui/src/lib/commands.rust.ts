@@ -23,6 +23,7 @@ export type DidOut = "finished" | "watched" | "episodes" | "liked";
 export type DiscoverCatalogOut = { transportUrl: string; addonName: string; type: string; id: string; name: string; genres: string[]; genreRequired: boolean; paged: boolean };
 export type EpisodeRefIn = { season: number; episode: number; released?: string | null };
 export type ExtraPropOut = { name: string; isRequired: boolean; options: string[] | null; optionsLimit: number | null };
+export type FactsIn = { genres?: string[]; cast?: string[]; director?: string[]; year?: number | null; origin?: string | null; episodes?: number };
 export type ForYouOut = { stale: StaleOut | null; offline: boolean; noCatalogs: boolean; kids: boolean; blocked: KidsBlockOut | null } & PageOut;
 export type ImportCountsOut = { watched: number; progress: number; leftOut: number };
 export type ImportOriginsOut = { nuvio: ImportPreviewOut[] | null };
@@ -32,6 +33,7 @@ export type InsetsOut = { top: number; bottom: number; left: number; right: numb
 export type KidsBlockOut = "no_tmdb" | "off" | "resting";
 export type KidsStatusOut = { kids: boolean; blocked: KidsBlockOut | null };
 export type KnowsOut = "cold" | "thin" | "enough";
+export type LibraryItemIn = { metaId: string; metaType: string; name: string; poster?: string | null; addedAt: number };
 export type LibraryItemOut = { metaId: string; metaType: string; name: string; poster: string | null; addedAt: number };
 export type LiveStatsOut = { peers: number; speed: string };
 export type LocalizedOut = { name: string | null; description: string | null; poster: string | null; logo: string | null };
@@ -57,6 +59,7 @@ export type PersonCreditOut = { id: string; kind: string; tmdbId: number; name: 
 export type PersonOut = { id: number; name: string; photo: string | null; bio: string | null; department: string | null; birthday: string | null; deathday: string | null; placeOfBirth: string | null; credits: PersonCreditOut[] };
 export type PlayRequestIn = { stream: StreamIn; resumeAt?: number | null; kind?: string | null; videoId?: string | null };
 export type PlaybackInfoOut = { url: string; infoHash: string | null; fileName: string | null };
+export type PlayedIn = { secs: number; utcOffset: number };
 export type ProfileOut = { id: number; uid: string; name: string; color: string; avatar: string | null; position: number; locked: boolean; kids: boolean };
 export type ProfilesStateOut = { profiles: ProfileOut[]; active: number };
 export type ProgressIn = { videoId: string; metaId: string; metaType: string; name: string; poster?: string | null; background?: string | null; positionSecs: number; durationSecs: number; updatedAt?: number; stream?: string | null };
@@ -67,9 +70,9 @@ export type SagaOut = { name: string; parts: MetaPreviewOut[]; current: string |
 export type SearchResultsOut = { top: MetaPreviewOut[]; rows: SearchRowOut[] };
 export type SearchRowOut = { catalog: CatalogRefOut; result: AddonResultOut<MetaPreviewOut[]> };
 export type SeenMarkIn = { itemId: string; metaId: string; metaType: string; name: string; markedAt?: number };
-export type SegmentOut = { kind: SkipKindOut; start: number; end: number };
+export type SegmentOut = { kind: SkipKindOut; start: number; end: number; sure: boolean };
 export type ServiceOut = "trakt" | "simkl";
-export type SkipKindOut = "intro" | "recap" | "credits";
+export type SkipKindOut = "intro" | "recap" | "credits" | "scene";
 export type StaleOut = "never" | "taste" | "age";
 export type StreamBehaviorHintsIn = { notWebReady?: boolean | null; bingeGroup?: string | null; filename?: string | null; videoSize?: number | null; proxyHeaders?: unknown | null };
 export type StreamBehaviorHintsOut = { notWebReady: boolean; bingeGroup: string | null; filename: string | null; videoSize: number | null; proxyHeaders: unknown | null };
@@ -87,6 +90,8 @@ export type TrackerInfoOut = { service: ServiceOut; connected: boolean; user: st
 export type TrailersOut = { local: string[]; other: string[] };
 export type UpdateStatusOut = { supported: boolean; busy: BusyOut | null; progress: number | null; ready: string | null; upToDate: boolean; error: string | null; blocked: BlockedOut | null; checkedAt: number | null };
 export type VideoOut = { id: string; title: string | null; released: string | null; season: number | null; episode: number | null; thumbnail: string | null; overview: string | null };
+export type ViewedTitleIn = { metaId: string; metaType: string; name: string; facts?: FactsIn };
+export type ViewingStatusOut = { on: boolean; empty: boolean; account: boolean };
 
 export type RustCommands = {
   addon_install: { args: { url: string }; ret: AddonOut };
@@ -111,9 +116,11 @@ export type RustCommands = {
   discord_presence: { args: { now?: NowPlayingIn | null }; ret: void };
   discover_catalogs: { args: void; ret: DiscoverCatalogOut[] };
   for_you: { args: { refresh: boolean }; ret: ForYouOut };
+  forget_title: { args: { uid: string; metaId: string }; ret: void };
   import_nuvio: { args: { separate: boolean }; ret: ImportReportOut };
   import_origins: { args: void; ret: ImportOriginsOut };
   import_stremio: { args: { email?: string | null; password?: string | null; authKey?: string | null }; ret: ImportReportOut };
+  import_watchlist: { args: { uid: string; items: LibraryItemIn[] }; ret: number };
   kids_status: { args: void; ret: KidsStatusOut };
   language_get: { args: void; ret: string | null };
   language_set: { args: { language: string }; ret: void };
@@ -148,7 +155,7 @@ export type RustCommands = {
   profiles_list: { args: void; ret: ProfilesStateOut };
   progress_get: { args: { videoId: string }; ret: ProgressOut | null };
   progress_remove: { args: { metaId: string }; ret: void };
-  progress_save: { args: { progress: ProgressIn; playback?: string | null; profile?: string | null; unmoved?: boolean | null }; ret: void };
+  progress_save: { args: { progress: ProgressIn; playback?: string | null; profile?: string | null; played?: PlayedIn | null; unmoved?: boolean | null }; ret: void };
   saga: { args: { title: TitleRefIn; locale: string }; ret: SagaOut | null };
   search: { args: { query: string }; ret: SearchResultsOut };
   seen_titles: { args: void; ret: string[] };
@@ -176,6 +183,8 @@ export type RustCommands = {
   taste_starters: { args: void; ret: MetaPreviewOut[] };
   taste_unmark: { args: { metaId: string }; ret: void };
   title_cast: { args: { title: TitleRefIn; episode?: EpisodeRefIn | null }; ret: TitleCastOut | null };
+  torrent_rest: { args: void; ret: void };
+  torrent_resume: { args: void; ret: void };
   torrent_stats: { args: void; ret: LiveStatsOut | null };
   tracker_cancel: { args: { service: string }; ret: void };
   tracker_connect: { args: { service: string }; ret: ConnectCodeOut };
@@ -189,6 +198,11 @@ export type RustCommands = {
   update_hold: { args: { ms: number }; ret: void };
   update_notice: { args: { texts: NoticeTextsIn }; ret: NoticeOut };
   update_status: { args: void; ret: UpdateStatusOut };
+  viewing_add: { args: { title: ViewedTitleIn; played: PlayedIn; profile?: string | null }; ret: void };
+  viewing_erase: { args: void; ret: void };
+  viewing_set: { args: { on: boolean }; ret: void };
+  viewing_status: { args: void; ret: ViewingStatusOut };
+  watch_history: { args: void; ret: LibraryItemOut[] };
   watched_for: { args: { metaId: string }; ret: string[] };
   watched_set: { args: { items: SeenMarkIn[]; seen: boolean }; ret: void };
 };

@@ -44,6 +44,22 @@ import type {
 /** What the player is doing when it saves a position, for Trakt and SIMKL. */
 export type Playback = "playing" | "paused" | "stopped";
 
+/** What was watched since the last save, for the viewing log (crates/tutio-core/src/viewing.rs). */
+export interface Played {
+  /** Seconds the person spent: without pauses or stalls, and half the film's at 2x. */
+  secs: number;
+  /** Minutes this device's clock is ahead of UTC, for the person's own day. */
+  utcOffset: number;
+}
+
+/** The viewing log of the profile in use, as Settings shows it. */
+export interface ViewingStatus {
+  on: boolean;
+  empty: boolean;
+  /** This device is in an account, which keeps a copy. */
+  account: boolean;
+}
+
 export type TrackerService = "trakt" | "simkl";
 
 /** A connected service as Settings shows it (crates/tutio-shell/src/commands/trackers.rs). */
@@ -209,12 +225,19 @@ export type Commands = {
   profile_delete: Cmd<{ id: number }, void>;
   profile_switch: Cmd<{ id: number; pin: string | null }, void>;
   kids_status: Cmd<None, KidsStatus>;
+  watch_history: Cmd<None, LibraryItem[]>;
+  forget_title: Cmd<{ uid: string; metaId: string }, void>;
+  import_watchlist: Cmd<{ uid: string; items: LibraryItem[] }, number>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
   /** `unmoved`: the film is where it was last saved. The row stays as it is; the connected services
    * hear what that changes for them (the apps only: a browser has none, and doesn't ask). */
-  progress_save: Cmd<{ progress: Progress; playback?: Playback | null; profile?: string | null; unmoved?: boolean | null }, void>;
+  progress_save: Cmd<{ progress: Progress; playback?: Playback | null; profile?: string | null; played?: Played | null; unmoved?: boolean | null }, void>;
   progress_remove: Cmd<{ metaId: string }, void>;
+  viewing_add: Cmd<{ title: { metaId: string; metaType: string; name: string }; played: Played; profile?: string | null }, void>;
+  viewing_status: Cmd<None, ViewingStatus>;
+  viewing_set: Cmd<{ on: boolean }, void>;
+  viewing_erase: Cmd<None, void>;
   library_list: Cmd<None, LibraryItem[]>;
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
   library_remove: Cmd<{ metaId: string }, void>;
@@ -250,6 +273,8 @@ export type Commands = {
   player_stop: Cmd<None, void>;
   /** `null`: no torrent plays, or it isn't live yet (before its metadata arrives). */
   torrent_stats: Cmd<None, LiveStats | null>;
+  torrent_rest: Cmd<None, void>;
+  torrent_resume: Cmd<None, void>;
   skip_segments: Cmd<{ kind: string; videoId: string; chapters: Chapter[]; duration: number }, SkipSegment[]>;
   sync_status: Cmd<None, SyncInfo>;
   sync_sign_up: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo | null>;
@@ -349,10 +374,17 @@ const names: { [K in CommandName]: true } = {
   profile_delete: true,
   profile_switch: true,
   kids_status: true,
+  watch_history: true,
+  forget_title: true,
+  import_watchlist: true,
   continue_watching: true,
   progress_get: true,
   progress_save: true,
   progress_remove: true,
+  viewing_add: true,
+  viewing_status: true,
+  viewing_set: true,
+  viewing_erase: true,
   library_list: true,
   library_add: true,
   library_remove: true,
@@ -384,6 +416,8 @@ const names: { [K in CommandName]: true } = {
   player_set: true,
   player_stop: true,
   torrent_stats: true,
+  torrent_rest: true,
+  torrent_resume: true,
   skip_segments: true,
   sync_status: true,
   sync_sign_up: true,

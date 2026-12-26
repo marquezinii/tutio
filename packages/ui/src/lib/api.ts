@@ -4,9 +4,9 @@ import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { forgetViewerStorage } from "./pageStorage";
-import { cacheClear, cached, listMs } from "./cache";
+import { cacheClear, cached, cacheExpire, listMs } from "./cache";
 import { readHomePrefs, readPlayerPrefs } from "./saved";
-import type { ArgsOf, CommandName, MediaPanel, NoticeTexts, NowPlaying, Playback, RetOf, TrackerService } from "./commands";
+import type { ArgsOf, CommandName, MediaPanel, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
 import type {
   Binge,
   Chapter,
@@ -18,6 +18,7 @@ import type {
   AddonResult,
   CatalogRef,
   EpisodeRef,
+  LibraryItem,
   LocalizeItem,
   MetaPreview,
   Progress,
@@ -268,11 +269,21 @@ export const api = {
     }),
   tasteUnmark: (metaId: string) => invoke("taste_unmark", { metaId }),
 
+  watchHistory: () => invoke("watch_history"),
+  forgetTitle: (uid: string, metaId: string) => invoke("forget_title", { uid, metaId }).then(cacheExpire),
+  importWatchlist: (uid: string, items: LibraryItem[]) => invoke("import_watchlist", { uid, items }).finally(cacheExpire),
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),
   /** `profile`: the uid of whoever is watching, for a save that may come after a switch. */
-  saveProgress: (progress: Progress, playback: Playback | null = null, profile: string | null = null, unmoved: boolean | null = null) =>
-    invoke("progress_save", { progress, playback, profile, unmoved }),
+  saveProgress: (progress: Progress, playback: Playback | null = null, profile: string | null = null, played: Played | null = null, unmoved: boolean | null = null) =>
+    invoke("progress_save", { progress, playback, profile, played, unmoved }),
+  /** Time watched with no place to save (a live channel). `profile` as in `saveProgress`. */
+  addViewing: (m: MetaPreview, played: Played, profile: string | null = null) =>
+    invoke("viewing_add", { title: { metaId: m.id, metaType: m.type, name: m.name }, played, profile }),
+  /** The time the profile in use has watched (R-LIB-14): whether it is kept, and there is any. */
+  viewingStatus: () => invoke("viewing_status"),
+  setViewing: (on: boolean) => invoke("viewing_set", { on }),
+  eraseViewing: () => invoke("viewing_erase"),
   library: () => invoke("library_list"),
   addToLibrary: (m: MetaPreview) =>
     invoke("library_add", {
@@ -311,7 +322,9 @@ export const api = {
   discordPresence: (now: NowPlaying | null) => invoke("discord_presence", { now }),
   mediaControls: (now: MediaPanel | null) => invoke("media_controls", { now }),
   torrentStats: () => invoke("torrent_stats"),
-  /** "Skip intro / recap / credits": the file's chapters and, for anime, AniSkip's times. */
+  torrentRest: () => invoke("torrent_rest"),
+  torrentResume: () => invoke("torrent_resume"),
+  /** "Skip intro / recap / credits": the file's chapters and the community's times (AniSkip, IntroDB). */
   skipSegments: (kind: string, videoId: string, chapters: Chapter[], duration: number) =>
     invoke("skip_segments", { kind, videoId, chapters, duration }),
 };

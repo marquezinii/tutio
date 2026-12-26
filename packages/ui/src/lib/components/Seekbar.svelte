@@ -2,16 +2,29 @@
   // The player's timeline, Netflix/YouTube-style: the watched part is filled, what is already
   // loaded shows lighter, hovering shows the time under the pointer, and dragging previews the
   // spot and seeks once on release (the knob no longer jumps back while the player catches up).
+  // The parts Tutio knows (intro, credits, a scene after them) are drawn lighter, the bar is cut
+  // where they and the chapters begin, and the time under the pointer comes with the place's name.
   import { formatTime } from "#lib/playback.svelte.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
+  import { cutMask, cuts, placeAt } from "#lib/player/timeline.ts";
+  import type { Chapter, SkipSegment } from "#lib/types.ts";
 
   let {
     time,
     duration,
     buffered = 0,
+    parts = [],
+    chapters = [],
     onseek,
-  }: { time: number; duration: number; buffered?: number; onseek: (secs: number) => void } = $props();
+  }: {
+    time: number;
+    duration: number;
+    buffered?: number;
+    parts?: SkipSegment[];
+    chapters?: Chapter[];
+    onseek: (secs: number) => void;
+  } = $props();
 
   let track: HTMLDivElement;
   let hover = $state<number | null>(null);
@@ -60,6 +73,15 @@
     onDevice.set("tutio.timeTotal", remaining ? "0" : "1");
   }
   const tip = $derived(drag ?? hover);
+
+  let width = $state(0);
+  const mask = $derived(cutMask(cuts({ parts, chapters, duration, width })));
+  const place = $derived(tip == null ? null : placeAt(tip, parts, chapters));
+  const placeName = $derived(place && ("part" in place ? t(`player.part.${place.part}`) : place.chapter));
+  // A long name at either end of the bar goes no further than the clocks beside it.
+  const BESIDE = 56;
+  let tipWidth = $state(0);
+  const tipX = $derived(Math.max(tipWidth / 2 - BESIDE, Math.min(width + BESIDE - tipWidth / 2, hoverX)));
 </script>
 
 <div class="seekbar" class:active={drag != null}>
@@ -68,6 +90,7 @@
   <div
     class="track"
     bind:this={track}
+    bind:clientWidth={width}
     role="slider"
     tabindex="0"
     aria-label={t("player.position")}
@@ -81,14 +104,19 @@
     onpointercancel={() => (drag = null)}
     onpointerleave={() => (hover = null)}
   >
-    <div class="rail">
+    <div class="rail" style:mask-image={mask} style:-webkit-mask-image={mask}>
       <div class="loaded" style:width="{pct(buffered)}%"></div>
+      {#each parts as part (part.start)}
+        <div class="part" aria-hidden="true" data-part={part.kind} style:left="{pct(part.start)}%" style:width="{pct(part.end) - pct(part.start)}%"></div>
+      {/each}
       <div class="played" style:width="{pct(shown)}%"></div>
       {#if hover != null && drag == null}<div class="ghost" style:width="{pct(hover)}%"></div>{/if}
     </div>
     <div class="knob" style:left="{pct(shown)}%"></div>
     {#if tip != null && known}
-      <div class="tip" style:left="{hoverX}px">{formatTime(tip)}</div>
+      <div class="tip" style:left="{tipX}px" bind:offsetWidth={tipWidth}>
+        {#if placeName}<span class="place">{placeName}</span>{/if}<span>{formatTime(tip)}</span>
+      </div>
     {/if}
   </div>
   <button class="clock end" onclick={toggleClock} title={t(remaining ? "player.showTotal" : "player.showRemaining")}>
@@ -151,6 +179,9 @@
   .loaded {
     background: rgba(255, 255, 255, 0.32);
   }
+  .part {
+    background: rgba(255, 255, 255, 0.26);
+  }
   .ghost {
     background: rgba(255, 255, 255, 0.22);
   }
@@ -186,6 +217,9 @@
     position: absolute;
     bottom: 28px;
     transform: translateX(-50%);
+    /* One line: "Skip credits" is right above the end of the bar. */
+    display: flex;
+    gap: 8px;
     padding: 4px 8px;
     border-radius: 6px;
     background: rgba(13, 16, 25, 0.92);
@@ -194,6 +228,12 @@
     font-weight: 600;
     white-space: nowrap;
     pointer-events: none;
+  }
+  .place {
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--slate-2);
   }
   /* Phones: a fatter rail and a knob that is always there to grab. */
   :global(html.mobile) .track {

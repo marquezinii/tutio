@@ -107,9 +107,16 @@ pub const COMMANDS: &[&str] = &[
     "profile_switch",
     "kids_status",
     "continue_watching",
+    "watch_history",
+    "forget_title",
+    "import_watchlist",
     "progress_get",
     "progress_save",
     "progress_remove",
+    "viewing_add",
+    "viewing_status",
+    "viewing_set",
+    "viewing_erase",
     "library_list",
     "library_add",
     "library_remove",
@@ -387,12 +394,42 @@ impl Web {
             "kids_status" => ok(self.tmdb.kids_status(&self.store, self.profile())),
             // Library, history and lists.
             "continue_watching" => ok(self.continue_watching().await?),
+            "watch_history" => ok(self.watch_history().await?),
+            "forget_title" => ok(self
+                .store
+                .lock()
+                .unwrap()
+                .forget_title(
+                    self.profile(),
+                    &arg::<String>(a, "uid")?,
+                    &arg::<String>(a, "metaId")?,
+                )
+                .map_err(err)?),
+            "import_watchlist" => ok(self
+                .store
+                .lock()
+                .unwrap()
+                .import_watchlist(
+                    self.profile(),
+                    &arg::<String>(a, "uid")?,
+                    &arg::<Vec<_>>(a, "items")?,
+                )
+                .map_err(err)?),
             "progress_get" => ok(self.progress_get(&arg::<String>(a, "videoId")?)?),
             "progress_save" => {
                 let profile: Option<String> = arg(a, "profile")?;
-                ok(self.progress_save(arg(a, "progress")?, profile.as_deref())?)
+                let played = arg(a, "played")?;
+                ok(self.progress_save(arg(a, "progress")?, profile.as_deref(), played)?)
             }
             "progress_remove" => ok(self.progress_remove(&arg::<String>(a, "metaId")?)?),
+            "viewing_add" => {
+                let profile: Option<String> = arg(a, "profile")?;
+                let title = arg(a, "title")?;
+                ok(self.viewing_add(&title, arg(a, "played")?, profile.as_deref())?)
+            }
+            "viewing_status" => ok(self.viewing_status()?),
+            "viewing_set" => ok(self.viewing_set(arg(a, "on")?)?),
+            "viewing_erase" => ok(self.viewing_erase()?),
             "library_list" => ok(self.library_list().await?),
             "library_add" => ok(self.library_add(a)?),
             "library_remove" => ok(self.library_remove(&arg::<String>(a, "metaId")?)?),

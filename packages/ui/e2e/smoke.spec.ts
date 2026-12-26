@@ -70,15 +70,17 @@ interface HomeOptions {
   noSource?: boolean;
   /** The connected services hold more history than the account can still sync (R-TRK-4). */
   fullHistory?: boolean;
+  /** The sources are torrents. */
+  torrents?: boolean;
 }
 
 /** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
 async function openHome(
   page: Page,
-  { wide = false, episodes = false, fail = "", touch = false, noSource = false, fullHistory = false }: HomeOptions = {},
+  { wide = false, episodes = false, fail = "", touch = false, noSource = false, fullHistory = false, torrents = false }: HomeOptions = {},
 ) {
   await fixedCinemeta(page, wide, episodes);
-  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory"]
+  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory", torrents && "torrents"]
     .filter(Boolean)
     .join("&");
   await page.goto(`/?${query}`);
@@ -280,9 +282,9 @@ test("a link that drops mid-film is replaced, and the player says so", async ({ 
 
 /** A film on the stand-in player (mockPlayer.ts), whose clock, waits and tracks the test drives: half
  * a minute of a dead source takes no time. */
-async function playMock(page: Page) {
+async function playMock(page: Page, options?: HomeOptions) {
   await page.clock.install();
-  await openHome(page);
+  await openHome(page, options);
   await page.locator('a.card[href*="/movie/"]').first().click();
   await page.getByRole("button", { name: "Watch", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
@@ -292,6 +294,43 @@ type Mock = { tutioMock: MockControls };
 const film = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.now());
 const filmWaits = (page: Page, on = true) => page.evaluate((on) => (window as unknown as Mock).tutioMock.wait(on), on);
 const tracksAgain = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.tracks());
+
+/** Just into the credits of the mock's film (from 40:00; its scene is at 41:10), the controls gone again. */
+async function filmsCredits(page: Page) {
+  await playMock(page);
+  await page.keyboard.press("9");
+  for (const key of ["Shift+ArrowRight", "Shift+ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
+  await page.clock.runFor(4000);
+  const { time } = await film(page);
+  expect(time).toBeGreaterThanOrEqual(2400);
+  expect(time).toBeLessThan(2406);
+}
+const toScene = (page: Page) => page.getByRole("button", { name: /There's a scene after the credits/ });
+
+test("the way out of the credits is said as they start, and leaves them alone after that", async ({ page }) => {
+  await filmsCredits(page);
+  await expect(toScene(page)).toBeVisible();
+  await page.clock.runFor(10_000);
+  await expect(toScene(page)).toHaveCount(0);
+  // It is back with the controls, and gone with them.
+  await page.mouse.move(300, 300);
+  await expect(toScene(page)).toBeVisible();
+  await page.clock.runFor(4000);
+  await expect(toScene(page)).toHaveCount(0);
+  // S works without the button.
+  await page.keyboard.press("s");
+  expect((await film(page)).time).toBeGreaterThanOrEqual(2470);
+});
+
+test("controls that come up while the film waits for data don't end up under the button", async ({ page }) => {
+  await filmsCredits(page);
+  await filmWaits(page);
+  const edges = async () => {
+    const [button, bar] = [await toScene(page).boundingBox(), await page.getByRole("slider", { name: "Position" }).boundingBox()];
+    return bar!.y - (button!.y + button!.height);
+  };
+  await expect.poll(edges).toBeGreaterThan(0);
+});
 
 test("a source that stops sending gives way after 30 seconds, at the same moment of the film", async ({ page }) => {
   await playMock(page);
@@ -348,6 +387,28 @@ test("without a network the film waits for it instead of trying other sources", 
   expect((await film(page)).starts).toHaveLength(1);
 });
 
+// The peers lost with the network sleep for minutes, longer than the player waits.
+test("back on the network, the player says so and its torrent looks for its peers anew", async ({ page, context }) => {
+  await playMock(page, { torrents: true });
+  await context.setOffline(true);
+  await filmWaits(page);
+  await expect(page.getByRole("status").filter({ hasText: "You're offline" })).toBeVisible();
+  expect((await film(page)).torrent).toEqual([]);
+  await context.setOffline(false);
+  await expect(page.getByText("You're offline")).toHaveCount(0);
+  await expect.poll(async () => (await film(page)).torrent).toEqual(["resume"]);
+});
+
+test("a web source has no torrent to wake", async ({ page, context }) => {
+  await playMock(page);
+  await context.setOffline(true);
+  await filmWaits(page);
+  await expect(page.getByRole("status").filter({ hasText: "You're offline" })).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText("You're offline")).toHaveCount(0);
+  expect((await film(page)).torrent).toEqual([]);
+});
+
 // mpv stays paused on the last frame: seeking back from there means "keep watching".
 test("going back from the Up next card plays the film on", async ({ page }) => {
   await openHome(page, { episodes: true });
@@ -364,6 +425,25 @@ test("going back from the Up next card plays the film on", async ({ page }) => {
   await expect(pause).toBeVisible();
   const at = (await film(page)).time;
   await expect.poll(async () => (await film(page)).time).toBeGreaterThan(at);
+});
+
+test("credits somebody chose to watch go on without the card on another source too", async ({ page }) => {
+  await openHome(page, { episodes: true });
+  await page.locator('a.card[href="/detail/series/tt2005"]').first().click();
+  await page.getByRole("button", { name: /^Watch/ }).first().click();
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  await expect(pause).toBeVisible();
+  await page.keyboard.press("9");
+  for (const key of ["Shift+ArrowRight", "Shift+ArrowRight", "ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
+  const card = page.getByRole("region", { name: "Next episode" });
+  await card.getByRole("button", { name: "Watch the credits" }).click();
+  await expect(card).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as Mock).tutioMock.fail());
+  await expect.poll(async () => (await film(page)).starts.length).toBe(2);
+  // Its parts are known, and the film is in the credits again.
+  await expect(page.locator('[data-part="credits"]')).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Skip credits" })).toBeVisible();
+  await expect(card).toHaveCount(0);
 });
 
 // Off screen, the Android player opens a source paused and says nothing of it: a deadline
@@ -394,6 +474,24 @@ test.describe("in the Android app", () => {
     expect((await film(page)).starts).toHaveLength(1);
     await page.clock.runFor(15_000);
     await expect.poll(async () => (await film(page)).starts.length).toBe(2);
+  });
+
+  test("the torrent rests while the app is off screen, and goes on when it is back", async ({ page }) => {
+    await playMock(page, { torrents: true });
+    await offScreen(page, true);
+    await expect.poll(async () => (await film(page)).torrent).toEqual(["rest"]);
+    await offScreen(page, false);
+    await expect.poll(async () => (await film(page)).torrent).toEqual(["rest", "resume"]);
+  });
+
+  test("a torrent that opens while the app is off screen rests too", async ({ page }) => {
+    await openHome(page, { torrents: true });
+    await page.locator('a.card[href*="/movie/"]').first().click();
+    await page.getByRole("button", { name: "Watch", exact: true }).click();
+    await expect.poll(async () => (await film(page)).starts.length).toBe(1);
+    // Leaving says so once; the source, once it opened, says it again.
+    await offScreen(page, true);
+    await expect.poll(async () => (await film(page)).torrent).toEqual(["rest", "rest"]);
   });
 });
 
@@ -553,6 +651,12 @@ test("a name in the cast opens the person's page, and their titles open", async 
   await expect(titles.locator("a.card")).not.toHaveCount(0);
   await titles.locator('a.card[href*="/series/"]').first().click();
   await expect(page).toHaveURL(/\/detail\/series\/tt200\d$/);
+});
+
+test("settings say that watching a torrent also shares it", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByLabel("Torrents")).toHaveAccessibleDescription(/also shares it.*your IP address/);
 });
 
 test("settings change the subtitle size", async ({ page }) => {
@@ -1216,6 +1320,8 @@ test("the first launch guides through add-ons, profiles and the account, then la
 
   // Importing happens in place, and its button moves on to the next step.
   await guide.getByRole("button", { name: /Import from Stremio or Nuvio/ }).click();
+  // A list of titles plays nothing, which is what this step is for.
+  await expect(guide.getByRole("button", { name: /IMDb CSV/ })).toHaveCount(0);
   await guide.getByRole("button", { name: "Import", exact: true }).click();
   await guide.getByRole("status").getByRole("button", { name: "Next" }).click();
 
@@ -1311,12 +1417,15 @@ test.describe("first launch on a phone", () => {
     await expect(page.locator("a.card").first()).toBeVisible();
   });
 
-  test("importing is from Stremio alone, and the keyboard's Go starts it", async ({ page }) => {
+  test("importing is from Stremio or a list, and the keyboard's Go starts it", async ({ page }) => {
     await openHome(page);
     await page.getByRole("link", { name: "Settings", exact: true }).last().tap();
     await page.getByRole("link", { name: "Import from Stremio", exact: true }).tap();
     await expect(page.getByRole("heading", { name: "Sign in with your Stremio account" })).toBeVisible();
     await expect(page.getByText("Nuvio")).toHaveCount(0);
+    await page.getByRole("button", { name: /IMDb CSV/ }).tap();
+    await expect(page.getByLabel("Or paste a list here")).toBeVisible();
+    await page.getByRole("button", { name: /^Stremio/ }).tap();
     await page.getByLabel("Email").fill("ana@example.com");
     await page.getByLabel("Password").fill("a long password");
     await page.getByLabel("Password").press("Enter");
@@ -1348,6 +1457,11 @@ test.describe("on an iPhone's browser", () => {
     await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Bia/ }).tap();
     await expect(page.getByText("Nothing to show on this kids profile")).toBeVisible();
     await expect(page.getByText("Age ratings can't be checked right now.")).toBeVisible();
+    // The history too: its titles may only be hidden.
+    await page.getByRole("link", { name: "Library", exact: true }).last().tap();
+    await page.getByRole("button", { name: "Watch history" }).tap();
+    await expect(page.getByText("Age ratings can't be checked right now.")).toBeVisible();
+    await expect(page.getByText(/Titles you play or mark/)).toHaveCount(0);
   });
 });
 
@@ -1497,6 +1611,14 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toHaveCount(0);
   // Nor to Trakt or SIMKL.
   await expect(page.getByRole("heading", { name: "Connected services" })).toHaveCount(0);
+  // Nor when to ask who is watching.
+  await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Ask again after" })).toHaveCount(0);
+  // Nor a list of titles in or out of the library.
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "Watch history" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Import list" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Share list" })).toHaveCount(0);
 });
 
 // Names in the app's language are asked for as a card comes near the screen (mock.ts knows one).
@@ -1720,4 +1842,313 @@ test("a failed settings read also restores the native controls", async ({ page }
   await expect(size).toHaveValue("1");
   await page.locator("#quality").selectOption("best");
   await expect(page.locator("#quality")).toHaveValue("fhd");
+});
+
+test("a list of titles goes in through the library, is reviewed first and can be shared", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.addInitScript(() => sessionStorage.setItem("tutio.profileChosen", "a"));
+  await page.goto("/library?seed");
+  await page.getByRole("link", { name: "Import list" }).click();
+  await expect(page.getByRole("button", { name: /IMDb CSV/ })).toHaveAttribute("aria-pressed", "true");
+  const box = page.getByLabel("Or paste a list here");
+  const review = page.getByRole("button", { name: "Review titles" });
+  await box.fill("Name,Year\nNoite,1999");
+  await review.click();
+  await expect(page.getByRole("alert")).toHaveText(/columns Const, Title and Title Type/);
+  await page.getByLabel("Choose file").setInputFiles({ name: "big.csv", mimeType: "text/csv", buffer: Buffer.alloc(2_000_001, "x") });
+  await expect(page.getByRole("alert")).toHaveText(/limit is 2 MB/);
+  const rows = "Const,Title,Title Type\ntt1234567,Noite,Movie";
+  await box.fill(rows + "\ntt1234567,Another,Movie\nbad,Broken,Movie");
+  await review.press("Enter");
+  // Each step takes the keyboard along, and says only what there is to say.
+  const told = page.locator("p:focus");
+  await expect(told).toHaveText("1 new title · 1 repeated · 1 left out (not a movie or series with an IMDb ID)");
+  await page.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(page.getByLabel("Choose file")).toBeFocused();
+  await box.fill(rows);
+  await review.click();
+  await expect(told).toHaveText("1 new title");
+  await page.getByRole("button", { name: "Import", exact: true }).press("Enter");
+  await expect(told).toHaveText("1 title added to the library.");
+  await page.locator("main").getByRole("link", { name: "Library", exact: true }).click();
+  await expect(page.getByRole("link", { name: /Noite/ })).toBeVisible();
+  await page.getByRole("button", { name: "Share list" }).click();
+  await expect(page.getByRole("textbox", { name: "Share list" })).toHaveValue('Const,Title,Title Type\ntt1234567,"Noite",Movie');
+  await expect(page.getByText("it goes in under Library › Import list")).toBeVisible();
+});
+
+test("a long library is drawn as it is scrolled, and is as it was going back", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.addInitScript(() => sessionStorage.setItem("tutio.profileChosen", "a"));
+  await page.goto("/import?seed&from=list");
+  const titles = Array.from({ length: 300 }, (_, i) => `tt${1234567 + i},Noite ${i + 1},Movie`);
+  await page.getByLabel("Or paste a list here").fill(["Const,Title,Title Type", ...titles].join("\n"));
+  await page.getByRole("button", { name: "Review titles" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.locator("main").getByRole("link", { name: "Library", exact: true }).click();
+  const cards = page.locator(".poster-grid a.card");
+  await expect(cards.first()).toBeVisible();
+  expect(await cards.count()).toBeLessThan(200);
+  await expect(async () => {
+    await page.mouse.wheel(0, 20_000);
+    expect(await cards.count()).toBe(300);
+  }).toPass();
+  await cards.last().click();
+  await expect(page.locator("h1")).not.toHaveText("Library");
+  await page.goBack();
+  await expect(cards.last()).toBeInViewport();
+});
+
+async function openHistory(page: Page) {
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await page.getByRole("button", { name: "Watch history" }).click();
+  await expect(page.locator(".activity")).toHaveCount(3);
+}
+
+test("removing from the history asks first and keeps the keyboard's place", async ({ page }) => {
+  await openHome(page);
+  await openHistory(page);
+  const remove = (n: number) => page.getByRole("button", { name: `Remove Show ${n} from history` });
+  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+  await remove(2).focus();
+  await page.keyboard.press("Enter");
+  // On the way out, with what would be lost read along with it.
+  await expect(cancel).toBeFocused();
+  await expect(cancel).toHaveAccessibleDescription(/Erase all progress/);
+  await page.keyboard.press("Enter");
+  await expect(remove(2)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(remove(2)).toBeFocused();
+  const gone = async (n: number) => {
+    await remove(n).press("Enter");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    await expect(remove(n)).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: `Show ${n} left the history` })).toBeVisible();
+  };
+  await gone(2);
+  // The one that took its place, and past the last, the one before.
+  await expect(remove(3)).toBeFocused();
+  await gone(3);
+  await expect(remove(1)).toBeFocused();
+  await gone(1);
+  await expect(page.getByText(/Titles you play or mark/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Watch history" })).toBeFocused();
+});
+
+test("the history opens with the latest first, whatever the library's order", async ({ page }) => {
+  await openHome(page);
+  await page.evaluate(() => localStorage.setItem("tutio.librarySort", "name"));
+  await openHistory(page);
+  const order = page.getByRole("combobox", { name: "Sort" });
+  await expect(order).toHaveValue("recent");
+  await order.selectOption("oldest");
+  // Only the library's order is kept on the device.
+  expect(await page.evaluate(() => localStorage.getItem("tutio.librarySort"))).toBe("name");
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await page.getByRole("button", { name: "Watch history" }).click();
+  await expect(order).toHaveValue("recent");
+});
+
+test("the history is still there going back from a title, also after a removal", async ({ page }) => {
+  await openHome(page);
+  await openHistory(page);
+  await page.getByRole("textbox", { name: "Search history" }).fill("show");
+  await page.getByRole("button", { name: "Remove Show 2 from history" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.locator(".activity")).toHaveCount(2);
+  await page.locator(".activity").getByRole("link", { name: /Show 3/ }).click();
+  await expect(page.getByRole("heading", { name: "Show 3", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Watch history", level: 1 })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Search history" })).toHaveValue("show");
+  await expect(page.locator(".activity")).toHaveCount(2);
+});
+
+for (const { width, poster } of [
+  { width: 360, poster: 150 },
+  { width: 1500, poster: 116 },
+])
+  test(`the history's posters fill their columns at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await openHome(page);
+    await page.addStyleTag({ content: `html:root { --poster-w: ${poster}px !important; }` });
+    await openHistory(page);
+    await page.getByRole("button", { name: "Remove Show 2 from history" }).click();
+    // A phone's bottom bar covers the page's end.
+    const nav = await page.locator("nav").last().boundingBox();
+    const cancel = await page.getByRole("button", { name: "Cancel", exact: true }).boundingBox();
+    if (width < 700) expect(cancel!.y + cancel!.height).toBeLessThanOrEqual(nav!.y);
+    for (const cell of await page.locator(".activity").all()) {
+      const [outer, card] = [await cell.boundingBox(), await cell.locator("a.card").boundingBox()];
+      expect(Math.abs(card!.width - outer!.width)).toBeLessThan(1);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  });
+
+test("a search nobody answers still finds what is in the history", async ({ page }) => {
+  await openHome(page, { fail: "search" });
+  await page.getByRole("link", { name: "Search" }).first().click();
+  await page.getByRole("textbox", { name: "Search" }).fill("show 2");
+  await expect(page.getByRole("heading", { name: "Library and watch history" })).toBeVisible();
+});
+
+// Nobody touched it for a while: who is watching is asked again (R-PROF-4).
+test.describe("after a while without use", () => {
+  const gate = (page: Page) => page.getByRole("dialog", { name: "Who's watching?" });
+  async function open(page: Page) {
+    await page.clock.install();
+    await openHome(page);
+    await page.getByRole("link", { name: "Settings" }).first().click();
+    await page.getByRole("combobox", { name: "Ask again after" }).selectOption("5");
+    await page.getByRole("link", { name: "Library", exact: true }).first().click();
+    await page.getByRole("button", { name: "Watch history" }).click();
+    await page.locator(".activity").getByRole("link", { name: /Show 2/ }).click();
+    await expect(page.getByRole("heading", { name: "Show 2", level: 1 })).toBeVisible();
+  }
+
+  test("the same person goes on from the same page, another one starts at home", async ({ page }) => {
+    await open(page);
+    await page.clock.runFor("04:50");
+    await expect(gate(page)).toHaveCount(0);
+    await page.clock.runFor("00:20");
+    await gate(page).getByRole("button", { name: /Felipe/ }).click();
+    await expect(page.getByRole("heading", { name: "Show 2", level: 1 })).toBeVisible();
+    await page.clock.runFor("05:10");
+    await gate(page).getByRole("button", { name: /Ana/ }).click();
+    await expect(page.getByRole("heading", { name: "Show 2", level: 1 })).toHaveCount(0);
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    // And with a history of their own.
+    await page.getByRole("link", { name: "Library", exact: true }).first().click();
+    await page.getByRole("button", { name: "Watch history" }).click();
+    await expect(page.getByText(/Titles you play or mark/)).toBeVisible();
+  });
+
+  // The code is typed on another screen, which takes a while.
+  test("a service's code waits on its page", async ({ page }) => {
+    await open(page);
+    await page.getByRole("link", { name: "Settings" }).first().click();
+    const trakt = page.locator("section#servicos li", { hasText: "Trakt" });
+    await trakt.getByRole("button", { name: "Connect" }).click();
+    await expect(trakt.getByText("5055CC52")).toBeVisible();
+    // Back from the browser six minutes later, before the code was answered.
+    await page.clock.setFixedTime(await page.evaluate(() => Date.now() + 6 * 60_000));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(trakt.getByText("5055CC52")).toBeVisible();
+    await expect(gate(page)).toHaveCount(0);
+  });
+
+  test("a list being imported isn't thrown away", async ({ page }) => {
+    await open(page);
+    await page.getByRole("link", { name: "Library", exact: true }).first().click();
+    await page.getByRole("link", { name: "Import list" }).click();
+    const box = page.getByLabel("Or paste a list here");
+    await box.fill("Const,Title,Title Type");
+    await page.clock.runFor("20:00");
+    await expect(gate(page)).toHaveCount(0);
+    await expect(box).toHaveValue("Const,Title,Title Type");
+    await box.fill("");
+    await page.clock.runFor("05:10");
+    await expect(gate(page)).toBeVisible();
+  });
+});
+
+// What the profile keeps is found too (R-DESC-14): "Show 2" is in the preview's history, and here
+// the series list only brings it when asked by its whole name.
+async function withoutShow2(page: Page) {
+  await page.route(/\/catalog\/series\/.*search=/, (route) => {
+    const whole = decodeURIComponent(route.request().url()).includes("search=show 2");
+    return route.fulfill({ json: { metas: titles("series").filter((m) => whole || m.name !== "Show 2") } });
+  });
+}
+const KEPT = "Library and watch history";
+
+test("a title of one's own that no catalog brought shows under the results, and nothing jumps", async ({ page }) => {
+  await openHome(page);
+  await withoutShow2(page);
+  await search(page, "sho");
+  await expect(page.locator(".results h2").last()).toHaveText(KEPT);
+  const kept = page.locator(".results .shelf").filter({ has: page.getByRole("heading", { name: KEPT }) });
+  await expect(kept.getByRole("link")).toHaveText([/Show 2/]);
+  const first = page.locator(".results h2").first();
+  const before = await first.boundingBox();
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(/\/catalog\/.*search=show%202/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  // While the next answer is on its way the page is still about the last one.
+  await page.getByRole("textbox", { name: "Search" }).fill("show 2");
+  await expect(page.locator(".box.busy")).toBeVisible();
+  await expect(kept).toBeVisible();
+  answer();
+  await expect(topResult(page).getByRole("link", { name: /Show 2/ })).toBeVisible();
+  await expect(kept).toHaveCount(0);
+  expect(await first.boundingBox()).toEqual(before);
+});
+
+test("going back to a search with one's own titles finds its rows and the card opened", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await withoutShow2(page);
+  await search(page, "sho");
+  const rows = page.locator(".results .scroll-x");
+  await expect(rows).toHaveCount(3);
+  await rows.first().evaluate((el) => el.scrollTo({ left: 400, behavior: "instant" }));
+  const left = await rows.first().evaluate((el) => el.scrollLeft);
+  expect(left).toBeGreaterThan(200);
+  await rows.last().getByRole("link", { name: /Show 2/ }).click();
+  await expect(page.getByRole("heading", { name: "Show 2", level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(rows.last().getByRole("link", { name: /Show 2/ })).toBeFocused();
+  await expect.poll(() => rows.first().evaluate((el, x) => Math.abs(el.scrollLeft - x), left)).toBeLessThan(3);
+});
+
+// One list never answers and the other has nothing by that name.
+test("a search that found only one's own titles says what didn't answer, and is there going back", async ({ page }) => {
+  await openHome(page);
+  await page.route(/\/catalog\/movie\/.*search=/, (route) => route.abort());
+  await page.route(/\/catalog\/series\/.*search=/, (route) => route.fulfill({ json: { metas: [] } }));
+  await search(page, "show 2");
+  const kept = page.locator(".results").getByRole("link", { name: /Show 2/ });
+  await expect(kept).toBeVisible();
+  await expect(page.getByText("Couldn't load this catalog from Cinemeta.")).toBeVisible();
+  await expect(page.getByText(/Nothing found/)).toHaveCount(0);
+  await kept.click();
+  await expect(page.getByRole("heading", { name: "Show 2", level: 1 })).toBeVisible();
+  await page.route(/\/catalog\/.*search=/, () => {});
+  await page.goBack();
+  await expect(kept).toBeFocused();
+});
+
+test("without internet one's own titles don't wait for the catalogs", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Search" }).first().click();
+  // The catalogs are never heard from again.
+  await page.route(/\/catalog\/.*search=/, () => {});
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await page.getByRole("textbox", { name: "Search" }).fill("show 2");
+  await expect(page.locator(".results").getByRole("link", { name: /Show 2/ })).toBeVisible();
+  await expect(page.locator(".waiting")).toHaveCount(0);
+});
+
+test.describe("in Portuguese", () => {
+  test.use({ locale: "pt-BR" });
+  // Saved by its name in the file, never on screen before: found by the name its card has.
+  test("a saved title is found by its name in the app's language", async ({ page }) => {
+    await fixedCinemeta(page);
+    await page.addInitScript(() => sessionStorage.setItem("tutio.profileChosen", "a"));
+    await page.goto("/import?seed&fail=search");
+    await page.getByRole("button", { name: /IMDb CSV/ }).click();
+    await page.getByLabel("Ou cole uma lista aqui").fill("Const,Title,Title Type\ntt0099785,Home Alone,Movie");
+    await page.getByRole("button", { name: "Conferir títulos" }).click();
+    await page.getByRole("button", { name: "Importar", exact: true }).click();
+    await page.getByRole("link", { name: "Buscar" }).first().click();
+    await page.getByRole("textbox", { name: "Buscar" }).fill("esqueceram");
+    await expect(page.locator(".results").getByRole("link", { name: "Esqueceram de Mim" })).toBeVisible();
+  });
 });

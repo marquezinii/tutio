@@ -14,6 +14,7 @@ type PlayerAction =
   | { kind: "nextEpisode" }
   | { kind: "fullscreen" }
   | { kind: "closeMenu" }
+  | { kind: "closeCard" }
   | { kind: "back" };
 
 export interface KeyContext {
@@ -22,6 +23,8 @@ export interface KeyContext {
   /** Length of the title in seconds; 0 while unknown. */
   duration: number;
   menuOpen: boolean;
+  /** The next episode is offered over the credits. */
+  cardOpen?: boolean;
   fullscreen: boolean;
   /** Focus is on a button: Space presses it. */
   onButton: boolean;
@@ -91,6 +94,7 @@ export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | nul
     case "F":
       return { kind: "fullscreen" };
     case "Escape":
+      if (ctx.cardOpen) return { kind: "closeCard" };
       return ctx.fullscreen ? { kind: "fullscreen" } : { kind: "back" };
   }
   return null;

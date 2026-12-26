@@ -47,6 +47,14 @@ it("a_change_goes_up_a_few_seconds_later", async () => {
   expect(asked).toEqual(["library_add", "sync_background"]);
 });
 
+it("so_do_a_title_taken_out_of_the_history_and_a_list_brought_in", async () => {
+  await web.webInvoke("forget_title", { uid: "a", metaId: "tt1" });
+  await vi.advanceTimersByTimeAsync(5000);
+  await web.webInvoke("import_watchlist", { uid: "a", items: [] });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked).toEqual(["forget_title", "sync_background", "import_watchlist", "sync_background"]);
+});
+
 it("a_burst_of_changes_goes_up_once_and_does_not_put_it_off", async () => {
   for (let i = 0; i < 6; i++) {
     await web.webInvoke("watched_set", { items: [], seen: true });
@@ -63,6 +71,15 @@ it("a_film_paused_goes_up_and_one_playing_waits_its_turn", async () => {
   await vi.advanceTimersByTimeAsync(10_000);
   expect(syncs()).toBe(0);
   await web.webInvoke("progress_save", { progress: place, playback: "paused" });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(syncs()).toBe(1);
+});
+
+it("erasing_the_time_watched_goes_up_and_more_of_it_waits_its_turn", async () => {
+  await web.webInvoke("viewing_add", { title: { metaId: "news", metaType: "tv", name: "News" }, played: { secs: 10, utcOffset: 0 } });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(syncs()).toBe(0);
+  await web.webInvoke("viewing_erase");
   await vi.advanceTimersByTimeAsync(5000);
   expect(syncs()).toBe(1);
 });

@@ -8,6 +8,7 @@ import { goto } from "$app/navigation";
 import { api } from "./api";
 import type { UpdateStatus } from "./commands";
 import { t } from "./i18n/index.svelte";
+import { busyWhileOpen } from "./idle.svelte";
 import { onDevice } from "./pageStorage";
 import { amount, savedObject, text } from "./saved";
 
@@ -154,7 +155,7 @@ async function installFromNotice() {
 
 /**
  * For a screen that sends the person to their email for a code: an update must not restart the
- * app under it meanwhile (Android). Holds quiet updates now and renews the hold while the screen
+ * app under it meanwhile (Android), nor "who's watching?" take its place. Holds quiet updates now and renews the hold while the screen
  * stays open. The cleanup it returns only stops renewing: the hold runs out by itself instead of
  * being lifted, which would also lift one a link just set.
  */
@@ -162,7 +163,11 @@ export function holdUpdatesWhileOpen(): () => void {
   const renew = () => api.holdUpdates(15 * 60_000);
   renew();
   const timer = setInterval(renew, 10 * 60_000);
-  return () => clearInterval(timer);
+  const close = busyWhileOpen();
+  return () => {
+    clearInterval(timer);
+    close();
+  };
 }
 
 /** A ready update waits for something only the person can do (see watchUpdates). */

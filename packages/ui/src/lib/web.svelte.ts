@@ -48,6 +48,8 @@ const LOCAL: Local = {
   discord_presence: () => {},
   media_controls: () => {},
   torrent_stats: () => null,
+  torrent_rest: () => {},
+  torrent_resume: () => {},
   // The video plays in the page itself (webPlayer.ts).
   play: ({ request }) => {
     keepData();
@@ -75,6 +77,7 @@ export const UNSUPPORTED: readonly CommandName[] = [
 const SENT_SOON: readonly CommandName[] = [
   "library_add",
   "library_remove",
+  "import_watchlist",
   "list_create",
   "list_rename",
   "list_delete",
@@ -82,6 +85,7 @@ const SENT_SOON: readonly CommandName[] = [
   "list_remove",
   "watched_set",
   "progress_remove",
+  "forget_title",
   "profile_create",
   "profile_update",
   "profile_delete",
@@ -92,6 +96,8 @@ const SENT_SOON: readonly CommandName[] = [
   "player_prefs_set",
   "language_set",
   "subs_remember",
+  "viewing_set",
+  "viewing_erase",
   "backup_import",
   "import_stremio",
 ];

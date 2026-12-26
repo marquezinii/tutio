@@ -1,0 +1,30 @@
+{
+  "imdb_id": "tt0848228",
+  "media_type": "movie",
+  "is_movie": true,
+  "season": 0,
+  "episode": 0,
+  "intro": null,
+  "recap": null,
+  "outro": {
+    "start_sec": 8155,
+    "end_sec": 8574,
+    "start_ms": 8155000,
+    "end_ms": 8574000,
+    "confidence": 1,
+    "submission_count": 1,
+    "updated_at": "2026-12-14T16:05:15.712Z"
+  },
+  "post_credits": {
+    "start_sec": 8107,
+    "end_sec": 8155,
+    "start_ms": 8107000,
+    "end_ms": 8155000,
+    "confidence": 1,
+    "submission_count": 1,
+    "updated_at": "2026-09-16T22:43:12.855Z"
+  },
+  "no_intro": false,
+  "no_recap": false,
+  "no_outro": false
+}

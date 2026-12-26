@@ -5,6 +5,7 @@
   // the close button, a click beside it or the phone's Back: back to the page.
   import { api } from "#lib/api.ts";
   import { closeOnBack } from "#lib/back.ts";
+  import { busyWhileOpen } from "#lib/idle.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { modal } from "#lib/a11y.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
@@ -64,6 +65,7 @@
   }
 
   $effect(() => () => clearInterval(asking));
+  $effect(() => busyWhileOpen());
 
   // The phone's Back closes the trailer, not the title's page.
   $effect(() => closeOnBack(() => onclose()));
