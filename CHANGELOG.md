@@ -512,3 +512,6 @@ release is published; each GitHub release also lists every commit.
   title in the Library ignores accents.
 - Settings: what an export or a restore did stays on screen instead of vanishing after 3
   seconds.
+
+- On phones, Home no longer jumps when the big picture at the top loads.
+- In French, Settings and messages call "Continuer à regarder" by its name.

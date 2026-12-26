@@ -1510,9 +1510,11 @@ for (const touch of [false, true]) {
     await page.getByRole("link", { name: "Search" }).locator("visible=true").first().click();
     const card = page.getByRole("region", { name: "Popular right now" }).getByRole("link", { name: /Film 8/ });
     await card.scrollIntoViewIfNeeded();
-    const left = await page.evaluate(() => scrollY);
-    expect(left).toBeGreaterThan(50);
+    // Read at the click: getting the pointer to the card may scroll the page once more.
+    await page.evaluate(() => addEventListener("click", () => Object.assign(window, { leftAt: scrollY }), { capture: true, once: true }));
     await card.click();
+    const left = await page.evaluate(() => (window as unknown as { leftAt: number }).leftAt);
+    expect(left).toBeGreaterThan(50);
     await expect(page.getByRole("heading", { name: "Film 8", level: 1 })).toBeVisible();
     await page.goBack();
     await expect(card).toBeFocused();
