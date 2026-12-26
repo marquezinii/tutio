@@ -194,6 +194,8 @@ export function changeProfiles(changed: (Partial<Profile> & { lang?: string })[]
   profiles = profiles.map((p) => {
     const { lang, ...fields } = changed.find((c) => c.id === p.id) ?? {};
     if (lang) layOver(prefsKey(p.id), { lang });
+    // Another PIN, or none: the wrong ones typed before don't count against it.
+    if ("locked" in fields) [wrongPins, pinPausedUntil] = [0, 0];
     return { ...p, ...fields };
   });
 }

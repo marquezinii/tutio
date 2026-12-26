@@ -3,7 +3,8 @@ import type { Profile } from "./types";
 
 const profiles = vi.fn();
 const switchProfileApi = vi.fn();
-vi.mock("./api", () => ({ api: { profiles, switchProfile: switchProfileApi } }));
+const addonsAccess = vi.fn();
+vi.mock("./api", () => ({ api: { profiles, switchProfile: switchProfileApi, addonsAccess } }));
 
 const stored = new Map<string, string>();
 vi.stubGlobal("sessionStorage", {
@@ -12,7 +13,8 @@ vi.stubGlobal("sessionStorage", {
   removeItem: (k: string) => void stored.delete(k),
 });
 
-const { session, loadProfiles, switchProfile, askWhoIsWatching, activeProfile, gateNeeded } = await import("./session.svelte");
+const { session, loadProfiles, switchProfile, askWhoIsWatching, activeProfile, gateNeeded, mayGoBack, pageWaits } =
+  await import("./session.svelte");
 const { pinPrompt, answerPin } = await import("./pin.svelte");
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -21,6 +23,7 @@ const profile = (id: number, avatar: string | null, uid = `uid-${id}`): Profile 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  addonsAccess.mockRejectedValue(new Error("no answer"));
   stored.clear();
   session.profiles = [];
   session.active = 1;
@@ -191,6 +194,27 @@ describe("a locked profile", () => {
     expect(await own).toBe(true);
   });
 
+  it("whose_pin_a_child_needs_is_on_the_prompt", async () => {
+    const [bia, ana] = [{ ...profile(2, null), kids: true }, profile(3, null)];
+    session.active = 2;
+    session.profiles = [{ ...profile(1, null), locked: true }, bia, ana];
+    addonsAccess.mockResolvedValue({ mainId: 1 });
+    switchProfileApi.mockRejectedValue(new Error("pin_required"));
+    const done = switchProfile(3);
+    await tick();
+    expect(pinPrompt.profile?.id).toBe(1);
+    expect(pinPrompt.grownUp).toBe(true);
+    answerPin(null);
+    expect(await done).toBe(false);
+    // The list has no PIN for the main profile: the one asked was just set on Ana's.
+    session.profiles = [profile(1, null), bia, ana];
+    const again = switchProfile(3);
+    await tick();
+    expect(pinPrompt.profile?.id).toBe(3);
+    answerPin(null);
+    await again;
+  });
+
   it("giving_up_keeps_the_current_profile", async () => {
     session.active = 1;
     session.profiles = [profile(1, null), { ...profile(2, null), locked: true }];
@@ -214,6 +238,26 @@ it("asking_who_is_watching_forgets_the_choice", () => {
   // The first-launch guide goes on to Add-ons once someone is chosen.
   askWhoIsWatching("/addons");
   expect(session.next).toBe("/addons");
+});
+
+// R-PROF-4: a question opened by hand can be dropped, and only by whoever's page is under it.
+it("who_opened_the_question_by_hand_may_go_back_while_the_profile_is_still_theirs", async () => {
+  const both = [profile(1, null), profile(2, null)];
+  profiles.mockResolvedValue({ profiles: both, active: 1 });
+  await loadProfiles();
+  askWhoIsWatching();
+  expect([pageWaits(), mayGoBack()]).toEqual([false, false]);
+  askWhoIsWatching(null);
+  expect([pageWaits(), mayGoBack()]).toEqual([true, false]);
+  askWhoIsWatching(null, true);
+  expect([pageWaits(), mayGoBack()]).toEqual([true, true]);
+  // Another device deleted that profile: the backend goes on as one nobody chose.
+  profiles.mockResolvedValue({ profiles: [both[1], profile(3, null)], active: 2 });
+  await loadProfiles();
+  expect([pageWaits(), mayGoBack()]).toEqual([false, false]);
+  switchProfileApi.mockResolvedValue(undefined);
+  await switchProfile(2);
+  expect(pageWaits()).toBe(false);
 });
 
 // Titles whose rating didn't come in time are missing from a kids profile's lists "that time"
