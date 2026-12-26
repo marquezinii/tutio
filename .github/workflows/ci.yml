@@ -109,6 +109,8 @@ jobs:
               - apps/*/src-tauri/Cargo.toml
               - apps/*/src-tauri/tauri.conf.json
               - packages/ui/src/lib/commands.test.ts
+              - packages/ui/src/lib/web.test.ts
+              - packages/ui/src/lib/player/soundDsp.test.ts
               # Numbers the interface, the core and the server each keep (model.test.mjs).
               - packages/ui/src/lib/episodes.ts
               - packages/ui/src/lib/localize.svelte.ts
@@ -147,8 +149,8 @@ jobs:
               - pnpm-lock.yaml
               - pnpm-workspace.yaml
             # The Rust lib.rs files below hold the command lists packages/ui/src/lib/commands.test.ts
-            # compares, and the core's sound files what its sound modes are checked against
-            # (scripts/architecture.test.mjs checks they stay here).
+            # and web.test.ts compare, and the core's sound files what its sound modes are checked
+            # against (scripts/architecture.test.mjs checks they stay here).
             ui:
               - .github/workflows/ci.yml
               - .node-version
@@ -157,6 +159,7 @@ jobs:
               - pnpm-workspace.yaml
               - packages/ui/**
               - crates/tutio-shell/src/lib.rs
+              - crates/tutio-web/src/lib.rs
               - apps/desktop/src-tauri/src/lib.rs
               - apps/android/src-tauri/src/lib.rs
               - crates/tutio-core/src/sound.json
