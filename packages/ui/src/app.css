@@ -122,7 +122,9 @@ button {
   cursor: pointer;
 }
 
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -205,6 +207,43 @@ img {
 .link:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+/* A bar to drag, as tall as a finger needs; `--fill` is how far along it is ("40%"). */
+.slider {
+  appearance: none;
+  height: 28px;
+  background: none;
+  cursor: pointer;
+  --groove: linear-gradient(to right, var(--snow) var(--fill, 0%), rgba(245, 245, 245, 0.18) var(--fill, 0%));
+}
+html.mobile .slider {
+  height: 44px;
+}
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--groove);
+}
+.slider::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--groove);
+}
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--snow);
+}
+.slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--snow);
 }
 
 .icon-btn {
