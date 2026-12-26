@@ -335,33 +335,40 @@ test.describe("on a phone", () => {
     expect(new Set(tops).size).toBe(1);
   });
 
-  test("the lists panel doesn't grow under the bottom bar when the lists arrive", async ({ page, context }) => {
+  test("the lists open as a sheet over the bottom bar, and a new one is made in it", async ({ page, context }) => {
     const core = await webVersion(context);
+    let lists = [0, 1, 2, 3, 4].map((i) => ({ uid: `l${i}`, name: `List ${i}`, items: 0 }));
+    let holding: string[] = [];
     let answer = () => {};
     const held = new Promise<void>((r) => (answer = r));
-    core.answers.lists_list = async () => {
-      await held;
-      return [0, 1, 2, 3, 4].map((i) => ({ uid: `l${i}`, name: `List ${i}`, items: 0 }));
+    core.answers.lists_list = async () => (await held, lists);
+    core.answers.lists_with = () => holding;
+    core.answers.list_create = ({ name }: { name: string }) => {
+      const list = { uid: "new", name, items: 0 };
+      lists = [...lists, list];
+      return list;
     };
+    core.answers.list_add = ({ uid }: { uid: string }) => void (holding = [...holding, uid]);
     await page.goto("/detail/movie/tt4000");
     const button = page.getByRole("button", { name: "Lists", exact: true });
-    const bar = page.locator("nav.bottom");
-    await expect(button).toBeVisible();
-    // Room below the button for the panel while it loads, not for the panel with its lists.
-    const at = (await button.boundingBox())!;
-    const height = page.viewportSize()!.height - (await bar.boundingBox())!.y;
-    await page.setViewportSize({ width: page.viewportSize()!.width, height: Math.round(at.y + at.height + 190 + height) });
     await button.tap();
-    const panel = page.locator("#list-picker");
-    await expect(panel).toContainText("…");
+    const sheet = page.getByRole("dialog", { name: "Save to a list" });
+    await expect(sheet).toContainText("…");
     answer();
-    await expect(panel.getByRole("checkbox")).toHaveCount(5);
-    await expect
-      .poll(async () => {
-        const [p, b] = [(await panel.boundingBox())!, (await bar.boundingBox())!];
-        return p.y + p.height <= b.y;
-      })
-      .toBe(true);
+    const boxes = sheet.getByRole("checkbox");
+    await expect(boxes).toHaveCount(5);
+    await expect(boxes.first()).toBeInViewport({ ratio: 1 });
+    // The last row can be reached: nothing of the page's is over it.
+    await sheet.getByRole("button", { name: "New list" }).tap();
+    const name = sheet.getByRole("textbox", { name: "New list" });
+    await expect(name).toBeFocused();
+    await name.fill("Sunday films");
+    await sheet.getByRole("button", { name: "Create" }).tap();
+    await expect(sheet.getByRole("checkbox", { name: "Sunday films" })).toBeChecked();
+    // A tap on the dimmed page closes it, and the page is as it was.
+    await page.touchscreen.tap(20, 20);
+    await expect(sheet).toHaveCount(0);
+    await expect(button).toBeFocused();
   });
 });
 

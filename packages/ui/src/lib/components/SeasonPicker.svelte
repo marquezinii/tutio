@@ -3,12 +3,13 @@
   // of them with the year, how long each is and how much of it is seen (or the day it comes).
   // With a single season (or an add-on that numbers none) it is only the heading.
   import { tick } from "svelte";
-  import { menuKey, modal } from "#lib/a11y.ts";
+  import { menuKey } from "#lib/a11y.ts";
   import { closeOnBack } from "#lib/back.ts";
   import type { SeasonSummary } from "#lib/episodes.ts";
   import { formatDate, t, tn } from "#lib/i18n/index.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import Icon from "./Icon.svelte";
+  import Sheet from "./Sheet.svelte";
 
   let {
     seasons,
@@ -59,7 +60,6 @@
   /** Closes the list; the keyboard goes back to its button. */
   export function close() {
     open = false;
-    pull = 0;
     button?.focus({ preventScroll: true });
   }
 
@@ -87,34 +87,6 @@
     // A longer list ends in the middle of a row: what is cut says there is more below.
     const whole = list.scrollHeight <= space || !row || space < 3 * row;
     room = whole ? space : (Math.floor((space - EDGE) / row - 0.5) + 0.5) * row + EDGE;
-  }
-
-  // The phone's sheet goes away pulled down by its head, as sheets do there.
-  let card = $state<HTMLElement>();
-  let pull = $state(0);
-  let grabbed = $state<{ y: number; at: number } | null>(null);
-  let leaving = $state(false);
-  function grab(e: PointerEvent) {
-    if (!e.isPrimary || leaving || (e.target as HTMLElement).closest("button")) return;
-    grabbed = { y: e.clientY, at: e.timeStamp };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  }
-  function drag(e: PointerEvent) {
-    if (grabbed) pull = Math.max(0, e.clientY - grabbed.y);
-  }
-  function release(e: PointerEvent) {
-    if (!grabbed) return;
-    const speed = pull / Math.max(1, e.timeStamp - grabbed.at);
-    grabbed = null;
-    // Far enough, or a flick.
-    if (e.type === "pointerup" && card && (pull > card.offsetHeight / 4 || (pull > 24 && speed > 0.5))) {
-      leaving = true;
-      pull = card.offsetHeight;
-      setTimeout(() => {
-        leaving = false;
-        close();
-      }, 180);
-    } else pull = 0;
   }
 
   /** Just opened: the season being shown is in the middle of the list, and has the keyboard. */
@@ -200,7 +172,8 @@
   use:keys
   onfocusout={(e) => {
     const to = e.relatedTarget as Node | null;
-    if (to && !e.currentTarget.contains(to)) open = false;
+    // The sheet is not inside this element, and keeps the focus to itself.
+    if (to && !sheet && !e.currentTarget.contains(to)) open = false;
   }}
 >
   <h2>
@@ -223,18 +196,9 @@
 
   {#if open && seasons.length > 1}
     {#if sheet}
-      <div class="sheet" role="dialog" aria-modal="true" aria-label={t("detail.seasons")} tabindex="-1" use:modal={{ onEscape: close }}>
-        <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-        <div class="dim" class:leaving onclick={close}></div>
-        <div class="card" class:grabbed={!!grabbed} style:translate={pull ? `0 ${pull}px` : undefined} bind:this={card}>
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="card-head" onpointerdown={grab} onpointermove={drag} onpointerup={release} onpointercancel={release}>
-            <span>{t("detail.seasons")}</span>
-            <button class="icon-btn" onclick={close} aria-label={t("win.close")}><Icon name="close" size={20} /></button>
-          </div>
-          {@render choices()}
-        </div>
-      </div>
+      <Sheet title={t("detail.seasons")} onclose={close}>
+        <div class="in-sheet" use:keys>{@render choices()}</div>
+      </Sheet>
     {:else}
       {#if !cover}
         <!-- A click beside the box only closes it: it doesn't also play the episode under it. -->
@@ -408,81 +372,12 @@
   }
 
   /* --- phone: a sheet from the bottom --- */
-  .sheet {
-    position: fixed;
-    inset: 0;
-    /* Over the bottom bar (50), under a toast (60). */
-    z-index: 55;
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-  }
-  .sheet:focus {
-    outline: none;
-  }
-  .dim {
-    position: absolute;
-    inset: 0;
-    background: rgba(5, 7, 12, 0.62);
-    transition: opacity 180ms ease;
-    animation: dim 200ms ease backwards;
-  }
-  .dim.leaving {
-    opacity: 0;
-  }
-  @keyframes dim {
-    from {
-      opacity: 0;
-    }
-  }
-  .card {
-    position: relative;
+  .in-sheet {
     display: flex;
     flex-direction: column;
-    width: min(560px, 100%);
-    max-height: min(580px, 78%);
-    padding: 0 var(--safe-right) 0 var(--safe-left);
-    border-radius: var(--radius-l) var(--radius-l) 0 0;
-    background: var(--ink-2);
-    box-shadow: 0 -18px 48px rgba(0, 0, 0, 0.5);
-    transition: translate 180ms var(--ease-out);
-    animation: rise 260ms var(--ease-out) both;
+    min-height: 0;
   }
-  .card.grabbed {
-    transition: none;
-  }
-  @keyframes rise {
-    from {
-      transform: translateY(100%);
-    }
-  }
-  .card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    position: relative;
-    padding: 18px 8px 4px 24px;
-    touch-action: none;
-    font-family: var(--font-display);
-    font-size: 18px;
-    font-weight: 650;
-  }
-  .card-head::before {
-    content: "";
-    position: absolute;
-    top: 8px;
-    left: calc(50% - 18px);
-    width: 36px;
-    height: 4px;
-    border-radius: 4px;
-    background: rgba(245, 245, 245, 0.24);
-  }
-  .card-head .icon-btn {
-    width: 44px;
-    height: 44px;
-    color: var(--slate-2);
-  }
-  .card .list {
+  .in-sheet .list {
     position: relative;
     top: auto;
     width: auto;
@@ -499,38 +394,33 @@
     box-shadow: none;
     animation: none;
   }
-  .card .list button {
+  .in-sheet .list button {
     min-height: 52px;
   }
-  .card .name {
+  .in-sheet .name {
     font-size: 16px;
   }
-  .card :is(.years, .count) {
+  .in-sheet :is(.years, .count) {
     font-size: 13.5px;
   }
   /* On a narrow phone the day a season comes takes two lines. */
-  .card .soon .count {
+  .in-sheet .soon .count {
     text-align: right;
     text-wrap: balance;
     white-space: normal;
   }
   @media (max-width: 345px) {
-    .card .list button {
+    .in-sheet .list button {
       gap: 6px;
       padding: 0 8px 0 14px;
     }
-    .card .name {
+    .in-sheet .name {
       font-size: 15px;
     }
-    .card :is(.years, .count) {
+    .in-sheet :is(.years, .count) {
       font-size: 12.5px;
     }
   }
-  /* The page behind keeps still. */
-  :global(html:has(.season-picker .sheet)) {
-    overflow: hidden;
-  }
-
   /* --- inside a panel: over its episodes, down to its lower edge --- */
   .cover {
     position: static;
