@@ -241,11 +241,14 @@ export interface LibraryItem {
   addedAt: number;
 }
 
-/** A part of the file playing to offer skipping (crates/tutio-core/src/skip.rs), in seconds. */
+/** A part of the file playing to offer skipping, or a scene after its credits
+ * (crates/tutio-core/src/skip.rs), in seconds. */
 export interface SkipSegment {
-  kind: "intro" | "recap" | "credits";
+  kind: "intro" | "recap" | "credits" | "scene";
   start: number;
   end: number;
+  /** Certain enough to skip without asking. */
+  sure: boolean;
 }
 
 /** One entry of mpv's `chapter-list`. */

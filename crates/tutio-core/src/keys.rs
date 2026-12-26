@@ -153,8 +153,9 @@ pub const DEFAULTS_CINEMETA: &str = "defaults.cinemeta";
 /// Set once OpenSubtitles, a default add-on, was offered on this device.
 pub const DEFAULTS_OPENSUBTITLES: &str = "defaults.opensubtitles";
 
-/// AniSkip's skip times for anime in the player (the core's `skip` module): `"0"` turns them off; on when
-/// unset. A preference of this device, written by Settings › Playback.
+/// The community's skip times in the player (the core's `skip` module): AniSkip's for anime and,
+/// since December 2026, IntroDB's for films and series. `"0"` turns both off; on when unset. A
+/// preference of this device, written by Settings › Playback.
 pub const ANISKIP: &str = "skip.aniskip";
 
 /// Discord's "Watching" on this computer (`presence`): `"1"` is on; off when unset. A
