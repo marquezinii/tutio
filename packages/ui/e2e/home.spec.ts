@@ -174,3 +174,40 @@ test("going back, the keyboard is on the title it had opened", async ({ page }) 
   await page.waitForTimeout(300);
   await expect(page.locator("a.card:focus")).toHaveCount(0);
 });
+
+const hero = (page: Page) => page.getByRole("region", { name: "Featured" });
+const current = (page: Page) => hero(page).locator('.dots [aria-current="true"]');
+
+test("the highlight stops when the system asks for less motion while it turns", async ({ page }) => {
+  await openHome(page, { film: { background: WIDE } });
+  await page.mouse.move(640, 715); // off the hero, which a resting mouse holds
+  await expect(page.locator(".hero .fill")).toBeAttached();
+  const before = await current(page).getAttribute("aria-label");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".hero .fill")).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  await expect(current(page)).toHaveAttribute("aria-label", before!);
+  await expect(hero(page).getByRole("button", { name: "Rotate the home highlight" })).toHaveCount(0);
+});
+
+for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 720 }]) {
+  test(`the highlight can be stopped where it turns (${size.width} wide)`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await openHome(page, { film: { background: WIDE } });
+    const rotate = hero(page).getByRole("button", { name: "Rotate the home highlight" });
+    await expect(rotate).toHaveAttribute("aria-pressed", "true");
+    // Beside the dots, over none of them.
+    const [button, dots] = [(await rotate.boundingBox())!, (await page.locator(".hero .dots button").last().boundingBox())!];
+    expect(button.x).toBeGreaterThanOrEqual(dots.x + dots.width - 1);
+    expect(button.y + button.height / 2).toBeCloseTo(dots.y + dots.height / 2, 0);
+    await rotate.click();
+    await expect(rotate).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator(".hero .fill")).toHaveCount(0);
+    // It is the switch in Settings.
+    await page.getByRole("link", { name: "Settings", exact: true }).locator("visible=true").first().click();
+    await expect(page.getByRole("checkbox", { name: /Rotate the home highlight/ })).not.toBeChecked();
+    // Which title Watch is about is said with it.
+    await page.goBack();
+    await expect(hero(page).getByRole("link", { name: "Watch: Film 1", exact: true })).toBeVisible();
+  });
+}

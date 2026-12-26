@@ -1,3 +1,4 @@
+import { MediaQuery } from "svelte/reactivity";
 import { api } from "./api";
 import { layout } from "./layout.svelte";
 import { editablePrefs } from "./prefs";
@@ -95,10 +96,15 @@ const store = editablePrefs(
 export const loadUi = store.load;
 export const saveUi = store.save;
 
-/** True when motion should be kept to a minimum (system setting or Tutio's own). */
+const lessMotion =
+  typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? new MediaQuery("(prefers-reduced-motion: reduce)")
+    : null;
+
+/** True when motion should be kept to a minimum (system setting or Tutio's own). What is drawn by
+ * it follows the system's setting when that changes. */
 export function calm(): boolean {
-  const system = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  return system || ui.reduceMotion;
+  return (lessMotion?.current ?? false) || ui.reduceMotion;
 }
 
 /**

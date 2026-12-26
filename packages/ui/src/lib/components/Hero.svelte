@@ -5,7 +5,7 @@
   import { HeroPause } from "#lib/heroPause.svelte.ts";
   import { LibraryButton } from "#lib/libraryButton.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
-  import { calm, ui } from "#lib/ui.svelte.ts";
+  import { calm, saveUi, ui } from "#lib/ui.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import Icon from "./Icon.svelte";
@@ -97,6 +97,13 @@
     };
   });
 
+  // The switch in Settings, here where the titles move (some follow the page with a reading cursor,
+  // which holds nothing).
+  async function toggleRotation() {
+    const saved = await saveUi({ heroAutoplay: !ui.heroAutoplay }).catch(() => false);
+    if (!saved) onerror?.(t("settings.notSaved"));
+  }
+
   function go(i: number) {
     index = (i + items.length) % items.length;
   }
@@ -150,6 +157,11 @@
       <!-- The artwork's colours, blurred, glow behind the card (static: drawn once per slide). -->
       <img class="ambient" src={current.background} alt="" aria-hidden="true" decoding="async" />
     {/if}
+    {#if items.length > 1 && !calm()}
+      <button class="rotation" onclick={toggleRotation} aria-pressed={ui.heroAutoplay} aria-label={t("settings.heroAutoplay")} title={t("settings.heroAutoplay")}>
+        <Icon name={ui.heroAutoplay ? "pause" : "tplay"} size={14} fill />
+      </button>
+    {/if}
     <div class="stage">
       <div class="art" aria-hidden="true">
         {#each items as m, i (`${m.id}:${i}`)}
@@ -185,7 +197,7 @@
           </div>
           {#if description}<p class="desc">{description}</p>{/if}
           <div class="actions">
-            <a class="btn primary" href={href(current)}><Icon name="tplay" size={18} fill />{t("action.watch")}</a>
+            <a class="btn primary" href={href(current)} aria-label={`${t("action.watch")}: ${name}`}><Icon name="tplay" size={18} fill />{t("action.watch")}</a>
             <button
               class="btn glass"
               onclick={() => toggleSaved(current)}
@@ -201,7 +213,7 @@
     </div>
 
     {#if items.length > 1}
-      <div class="dots" class:paused={pause.paused}>
+      <div class="dots" class:paused={pause.paused} class:beside={!calm()}>
         {#each items as m, i (`${m.id}:${i}`)}
           <button
             class:active={i === index}
@@ -214,7 +226,7 @@
                 <span
                   class="fill"
                   style:animation-duration={`${SLIDE_MS}ms`}
-                  onanimationend={() => go(index + 1)}
+                  onanimationend={() => !calm() && go(index + 1)}
                 ></span>
               {/if}
             </span>
@@ -342,6 +354,25 @@
     right: var(--gutter);
     bottom: clamp(58px, calc(12vh - 12px), 114px);
     display: flex;
+  }
+  /* At the end of the dots' line, as quiet as they are. */
+  .rotation {
+    position: absolute;
+    right: var(--gutter);
+    bottom: clamp(58px, calc(12vh - 12px), 114px);
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    color: rgba(245, 245, 245, 0.55);
+    transition: color var(--t-fast);
+  }
+  .rotation:hover {
+    color: var(--snow);
+  }
+  .dots.beside {
+    right: calc(var(--gutter) + 32px);
   }
   /* An 8px mark in a target a finger can hit: the button is the room around it. */
   .dots button {
@@ -495,5 +526,8 @@
     justify-content: center;
     min-height: 32px;
     margin-top: 4px;
+  }
+  :global(html.mobile) .rotation {
+    bottom: 6px;
   }
 </style>
