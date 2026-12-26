@@ -3,7 +3,7 @@
   import type { Progress } from "#lib/types.ts";
   import { episodeOf, formatTime, resume } from "#lib/playback.svelte.ts";
   import Icon from "./Icon.svelte";
-  import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
+  import { ART_RETRY_MS, artCandidates, cardBackground } from "#lib/ui.svelte.ts";
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
   import { onBack } from "#lib/net.svelte.ts";
@@ -43,9 +43,15 @@
       stale = true;
     };
   });
-  // The wide background first; the poster when the title has none (or it never loads).
-  const wide = $derived(artCandidates(item.background));
-  const sources = $derived([...wide, ...artCandidates(item.poster, item.metaId)]);
+  // The wide background first; the poster when the title has none (or it never loads). No picture
+  // is asked for before the card's size is known, which is before it is first drawn.
+  let card: HTMLElement;
+  let width = $state<number | null>(null);
+  $effect(() => {
+    width = card.clientWidth;
+  });
+  const wide = $derived(artCandidates(cardBackground(item.background, width ?? 0)));
+  const sources = $derived(width === null ? [] : [...wide, ...artCandidates(item.poster, item.metaId)]);
   let attempt = $state(0);
   // Between one address and the next, the browser would draw its broken picture.
   let broken = $state(false);
@@ -66,6 +72,7 @@
 
 <div class="wrap" use:onVisible={() => request(titled)}>
 <a
+  bind:this={card}
   class="card"
   {href}
   title={name}

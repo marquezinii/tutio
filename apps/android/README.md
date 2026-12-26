@@ -144,8 +144,9 @@ Debugging the page: open `chrome://inspect` with the phone connected; the app's 
   screenshots or Maestro.
 - Emulator memory numbers are inflated (software GPU; about 240 MB on the home, December 2026):
   measure on a real phone with `scripts/android-measure.ps1`, still to do. If the home passes
-  150 MB there, the first cut: Continue watching cards load Cinemeta's 1920×1080
-  `background/medium`; `background/small` is 480×270.
+  150 MB there, the first cut: on phones of density 3 and up, Continue watching cards still load
+  Cinemeta's 1920×1080 `background/medium` (`cardBackground` in `ui.svelte.ts`: the others get
+  `background/small`, 480×270, which would look a little soft there).
 - Smoke flow (local, not in CI): with the app installed on a phone or emulator in English,
   `maestro test apps/android/maestro/smoke.yaml` (from PowerShell after `. C:\Tools\env.ps1`)
   goes launch → "Who's watching?" → home → search → a title → Watch → the player screen. It needs

@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const setting = vi.fn<(key: string) => Promise<string | null>>();
 const setSetting = vi.fn<(key: string, value: string) => Promise<void>>(async () => {});
 vi.mock("./api", () => ({ api: { setting, setSetting } }));
 
-const { loadUi, saveUi, ui } = await import("./ui.svelte");
+const { artCandidates, cardBackground, loadUi, saveUi, ui } = await import("./ui.svelte");
 
 describe("ui prefs", () => {
   it("a_change_after_a_failed_read_lands_on_the_saved_prefs", async () => {
@@ -88,6 +88,53 @@ describe("hide what I've seen", () => {
     expect(await read(JSON.stringify({ hideSeen: "yes" }))).toBe(false);
     expect(await read(JSON.stringify({ hideSeen: 1 }))).toBe(false);
     expect(await read(JSON.stringify({ hideSeen: true }))).toBe(true);
+  });
+});
+
+describe("the addresses a picture is tried at", () => {
+  const metahub = (size: string) => `https://images.metahub.space/poster/${size}/tt123/img`;
+  beforeEach(() => {
+    ui.posterSize = "medium";
+  });
+
+  it("an_imdb_title_without_a_poster_uses_metahubs", () => {
+    expect(artCandidates(null, "tt123")).toEqual([metahub("small"), metahub("medium"), `${metahub("small")}?retry=1`]);
+    expect(artCandidates(null, "tmdb:5")).toEqual([]);
+  });
+
+  it("a_metahub_poster_has_no_other_to_fall_back_to", () => {
+    expect(artCandidates(metahub("small"), "tt123")).toEqual(artCandidates(null, "tt123"));
+  });
+
+  // A poster service whose key ran out: every address it gave fails.
+  it("another_hosts_poster_ends_in_metahubs_for_an_imdb_title", () => {
+    const own = "https://posters.example/tt123.jpg?v=1";
+    expect(artCandidates(own, "tt123")).toEqual([own, `${own}&retry=1`, metahub("small")]);
+    expect(artCandidates(own, "tmdb:5")).toEqual([own, `${own}&retry=1`]);
+    expect(artCandidates(own)).toEqual([own, `${own}&retry=1`]);
+  });
+});
+
+describe("the background of a small card", () => {
+  const medium = "https://images.metahub.space/background/medium/tt123/img";
+  const small = "https://images.metahub.space/background/small/tt123/img";
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is_the_small_one_where_it_looks_as_sharp", () => {
+    vi.stubGlobal("devicePixelRatio", 1);
+    expect(cardBackground(medium, 331)).toBe(small);
+    vi.stubGlobal("devicePixelRatio", 2.6);
+    expect(cardBackground(medium, 199)).toBe(small);
+    vi.stubGlobal("devicePixelRatio", 3);
+    expect(cardBackground(medium, 199)).toBe(medium);
+    // The large one is there when the small one doesn't load.
+    expect(artCandidates(small)).toEqual([small, medium, `${small}?retry=1`]);
+  });
+
+  it("is_the_add_ons_own_from_any_other_host", () => {
+    const own = "https://art.example/background/medium/tt123.jpg";
+    expect(cardBackground(own, 100)).toBe(own);
+    expect(cardBackground(null, 100)).toBeNull();
   });
 });
 
