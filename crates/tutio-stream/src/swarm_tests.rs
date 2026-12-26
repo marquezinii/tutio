@@ -258,6 +258,8 @@ async fn a_resting_torrent_moves_nothing_until_it_is_resumed() {
     let had = swarm.downloaded(&engine);
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(swarm.downloaded(&engine), had);
+    // Android's player gives up a silent read and asks again, for as long as this lasts.
+    let mut asked_again = watch(&opened).await;
 
     engine.resume(&swarm.hash).await.unwrap();
     let mut more = vec![0; 256 << 10];
@@ -266,6 +268,12 @@ async fn a_resting_torrent_moves_nothing_until_it_is_resumed() {
         .expect("the stream never went on")
         .unwrap();
     assert_eq!(more, film(32 << 10..288 << 10));
+    let mut all = vec![0; 288 << 10];
+    timeout(SOON, asked_again.read_exact(&mut all))
+        .await
+        .expect("asked while resting, never answered")
+        .unwrap();
+    assert_eq!(all, film(0..288 << 10));
 
     // Closed while resting, it goes with its data as any other.
     engine.rest(&swarm.hash).await.unwrap();
