@@ -49,13 +49,13 @@ export const onDevice = remembered(() => localStorage);
 /** Kept while this tab (or the app) is open, reloads included. */
 export const inTab = remembered(() => sessionStorage);
 
-/** A normal sign-out or a fresh web database leaves no previous viewer's searches or Discover
- * choices on this device. Keys from before they were kept per viewer count too; other apps on
+/** A normal sign-out or a fresh web database leaves no previous viewer's searches, Discover or
+ * Tonight choices on this device. Keys from before they were kept per viewer count too; other apps on
  * the origin are left alone. */
 export function forgetViewerStorage() {
   for (const kept of [onDevice, inTab]) {
     for (const key of kept.keys()) {
-      if (key.startsWith("tutio.recentSearches.") || key === "tutio.discover" || key.startsWith("tutio.discover.")) kept.remove(key);
+      if (key === "tutio.discover" || ["recentSearches", "discover", "tonight"].some((k) => key.startsWith(`tutio.${k}.`))) kept.remove(key);
     }
   }
 }

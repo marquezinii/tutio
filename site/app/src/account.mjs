@@ -733,6 +733,7 @@ export class Account {
     const own = `profile_uid=eq.${encodeURIComponent(uid)}&deleted=eq.false${title}`;
     // First: a title still on the page is one that can be tried again when this fails.
     await this.forgetViewing(uid, metaId);
+    await this.forgetStopped(uid, own);
     for (const table of ["progress", "watched"]) {
       const newest = (await this.get(`rest/v1/${table}?select=updated_at&${own}&order=updated_at.desc&limit=1`))?.[0];
       if (!newest) continue;
@@ -746,6 +747,23 @@ export class Account {
         }),
       );
     }
+  }
+
+  /**
+   * A video stopped near its end has no seen mark here while Trakt and SIMKL have it as watched:
+   * without the mark's deletion too, a device's next import would bring the title back (R-TRK-4,
+   * `forget_title` in store/progress.rs).
+   */
+  async forgetStopped(uid, own) {
+    const [stopped, seen] = await Promise.all([
+      this.getAll(`rest/v1/progress?select=video_id,updated_at&${own}`, "updated_at.desc,video_id.asc"),
+      this.getAll(`rest/v1/watched?select=item_id&${own}`, "item_id.asc"),
+    ]);
+    const marked = new Set(seen.map((r) => r.item_id));
+    const rows = stopped
+      .filter((r) => !marked.has(r.video_id))
+      .map((r) => ({ profile_uid: uid, item_id: r.video_id, meta_id: "", meta_type: "", name: "", marked_at: 0, updated_at: Math.max(this.now(), Number(r.updated_at) + 1), deleted: true }));
+    for (let i = 0; i < rows.length; i += PAGE) await this.upsert("watched", rows.slice(i, i + PAGE));
   }
 
   /**

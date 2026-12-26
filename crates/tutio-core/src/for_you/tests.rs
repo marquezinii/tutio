@@ -15,6 +15,8 @@ use crate::taste::How;
 use crate::taste::suggest::{Did, Knows, Reason};
 use crate::tmdb::Tmdb;
 
+mod tonight;
+
 /// Tauri runs its commands on any thread: a future that borrows across `await` in the wrong way
 /// compiles here and in the browser, and only breaks the apps.
 #[allow(dead_code)]
@@ -23,6 +25,8 @@ fn the_apps_can_run_them(from: Sources<'_>) {
     sent(answer(from, P));
     sent(refresh(from, P));
     sent(starters(from, P));
+    sent(super::tonight::answer(from, P, Default::default()));
+    sent(super::tonight::refresh(from, P, Default::default()));
 }
 
 const P: i64 = 1;
@@ -1168,6 +1172,7 @@ async fn tmdbs_lists_are_asked_by_genre_decade_and_language() {
         genres: vec![27],
         decade: Some(2010),
         language: Some("ko".into()),
+        max_minutes: None,
     };
     let tmdb = w.service();
     let list = tmdb.mixed(&w.store, &mix).await.unwrap();

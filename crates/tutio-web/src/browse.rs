@@ -10,6 +10,7 @@ use serde_json::Value;
 use tutio_core::aggregate;
 use tutio_core::calendar::{self, title_page_key};
 use tutio_core::episodes::Calendar;
+use tutio_core::for_you::tonight::{self, Tonight, Wish};
 use tutio_core::for_you::{self, ForYou, Sources};
 use tutio_core::search::{self, SearchResults};
 use tutio_core::tmdb_service::TitleRef;
@@ -168,6 +169,17 @@ impl Web {
             for_you::refresh(from, profile).await.map_err(err)
         } else {
             for_you::answer(from, profile).await.map_err(err)
+        }
+    }
+
+    /// Titles for tonight (R-DESC-16), the same two ways.
+    pub(crate) async fn tonight(&self, wish: Wish, refresh: bool) -> Result<Tonight, String> {
+        let (addons, profile) = (self.enabled_addons(), self.profile());
+        let from = self.title_sources(&addons);
+        if refresh {
+            tonight::refresh(from, profile, wish).await.map_err(err)
+        } else {
+            tonight::answer(from, profile, wish).await.map_err(err)
         }
     }
 

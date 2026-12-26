@@ -904,7 +904,7 @@ mod tests {
         let page = serde_json::json!({
             "id": "tt1", "type": "series", "name": "One", "releaseInfo": "2017-2020",
             "genres": ["Crime", "Drama", "Mystery", "Thriller"],
-            "cast": ["A", "B", "C", "D"], "director": ["E", "F"],
+            "cast": ["A", "B", "C", "D"], "director": ["E", "F"], "runtime": "50 min",
         });
         s.cache_put("meta|series|tt1|https://a", &page.to_string())
             .unwrap();
@@ -925,6 +925,7 @@ mod tests {
         assert_eq!(facts(0).cast, ["A", "B", "C"]);
         assert_eq!(facts(0).director, ["E"]);
         assert_eq!(facts(0).year, Some(2017));
+        assert_eq!(facts(0).minutes, None, "the account's rows don't have it");
         assert_eq!(facts(1).director, ["G"]);
         assert_eq!(*facts(2), Facts::default());
     }

@@ -94,6 +94,7 @@ pub(crate) fn main_facts(mut facts: Facts) -> Facts {
     facts.cast.truncate(3);
     facts.director.truncate(1);
     facts.episodes = 0;
+    facts.minutes = None;
     facts
 }
 
@@ -293,7 +294,7 @@ pub(crate) fn unpack(value: &str) -> Option<Vec<Viewing>> {
                         director,
                         year,
                         origin,
-                        episodes: 0,
+                        ..Facts::default()
                     },
                 })
             },
@@ -614,7 +615,7 @@ mod tests {
                 director: vec![],
                 year: Some(2017),
                 origin: Some("de".into()),
-                episodes: 0,
+                ..Facts::default()
             },
         });
         let news = title("news", "tv");
@@ -684,7 +685,7 @@ mod tests {
                         director: vec!["Whoever Directed It".into()],
                         year: Some(2027),
                         origin: Some("ko".into()),
-                        episodes: 0,
+                        ..Facts::default()
                     },
                     ..(*title(&id, "series")).clone()
                 };

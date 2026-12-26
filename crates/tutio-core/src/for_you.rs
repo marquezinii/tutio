@@ -14,6 +14,8 @@
 //! about a few titles the profile liked, someone in them, and one or two lists by genre, decade
 //! or language. Never the history, the weights, or whose they are.
 
+pub mod tonight;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -367,27 +369,38 @@ pub async fn refresh(from: Sources<'_>, profile: i64) -> Result<ForYou> {
     Ok(page)
 }
 
-/// Titles to pick from ("titles you like"): varied and well known, the same for everybody on
-/// this device but for what a profile already turned down (and a kids profile's filter).
-pub async fn starters(from: Sources<'_>, profile: i64) -> Result<Vec<MetaPreview>> {
-    let kids = from.is_kids(profile);
+/// Where the titles to pick from are kept, for the add-ons in `order` (a kids profile's apart).
+fn starters_key(kids: bool, order: &str) -> String {
+    format!("starters|{}|{order}", u8::from(kids))
+}
+
+/// Where a list most catalogs are missing from is kept: it serves, but the next visit asks for a
+/// better one.
+fn poor_key(key: &str) -> String {
+    format!("starters|poor|{key}")
+}
+
+/// The titles to pick from as the catalogs gave them, kept for a week, and who was asked now.
+async fn starter_list(from: Sources<'_>, kids: bool) -> Result<(tonight::Asked, Vec<Candidate>)> {
     let catalogs = from.catalogs();
     let order: Vec<&str> = from
         .addons
         .iter()
         .map(|a| a.transport_url.as_str())
         .collect();
-    let key = format!("starters|{}|{}", u8::from(kids), order.join(","));
+    let key = starters_key(kids, &order.join(","));
     let cached = from.store.lock().unwrap().cache_get(&key)?;
     let kept = cached.and_then(|(json, age)| {
         let list: Vec<Candidate> = serde_json::from_str(&json).ok()?;
         Some((list, age))
     });
+    let mut asked = tonight::Asked::default();
     let candidates = match kept {
         Some((list, age)) if age <= STARTERS_MAX_AGE => list,
         kept => {
             let asks = starter_plan(&catalogs, kids);
             let found = from_catalogs(from, &catalogs, &asks, &Known::default()).await;
+            asked.add(found.asked, found.answered);
             let mut all = Merged::default();
             all.extend(found.candidates);
             let most = found.answered * 2 > found.asked && !all.0.is_empty();
@@ -395,14 +408,9 @@ pub async fn starters(from: Sources<'_>, profile: i64) -> Result<Vec<MetaPreview
                 Some((list, _)) if !most => list,
                 _ => {
                     // As the catalogs gave it: the kids filter runs on the way out, never before
-                    // this, so what is kept is the same whatever the mark does meanwhile. A list
-                    // most catalogs are missing from is kept apart: a pick is looked up there
-                    // ([`remember`]), but the next visit asks for a better one.
-                    let key = if most {
-                        key
-                    } else {
-                        format!("starters|poor|{key}")
-                    };
+                    // this, so what is kept is the same whatever the mark does meanwhile. A pick
+                    // is looked up in a poor list too ([`remember`]).
+                    let key = if most { key } else { poor_key(&key) };
                     if let Ok(json) = serde_json::to_string(&all.0) {
                         let _ = from.store.lock().unwrap().cache_put(&key, &json);
                     }
@@ -411,6 +419,14 @@ pub async fn starters(from: Sources<'_>, profile: i64) -> Result<Vec<MetaPreview
             }
         }
     };
+    Ok((asked, candidates))
+}
+
+/// Titles to pick from ("titles you like"): varied and well known, the same for everybody on
+/// this device but for what a profile already turned down (and a kids profile's filter).
+pub async fn starters(from: Sources<'_>, profile: i64) -> Result<Vec<MetaPreview>> {
+    let kids = from.is_kids(profile);
+    let (_, candidates) = starter_list(from, kids).await?;
     let refused: HashSet<String> = from
         .store
         .lock()
@@ -837,15 +853,14 @@ fn mixes(taste: &Taste) -> Vec<Mix> {
             kind: kind.to_owned(),
             genres: vec![genre],
             decade: taste.top_decade(),
-            language: None,
+            ..Mix::default()
         });
     }
     if let Some(origin) = taste.top_origin() {
         out.push(Mix {
             kind: kind.to_owned(),
-            genres: Vec::new(),
-            decade: None,
             language: Some(origin.to_owned()),
+            ..Mix::default()
         });
     }
     out
@@ -907,7 +922,16 @@ async fn from_tmdb(
         all.extend(list);
     }
     let best = suggest::best_of(all.0, &reading.evidence, &reading.taste, known, LOOKUPS);
-    let ids: Vec<(&'static str, u64)> = best
+    Gathered {
+        asked,
+        answered,
+        candidates: with_imdb_ids(from, best).await,
+    }
+}
+
+/// TMDB's titles under their IMDb id, without the ones that have none.
+async fn with_imdb_ids(from: Sources<'_>, titles: Vec<Candidate>) -> Vec<Candidate> {
+    let ids: Vec<(&'static str, u64)> = titles
         .iter()
         .map(|c| {
             let media = if c.meta.kind == "series" {
@@ -919,20 +943,15 @@ async fn from_tmdb(
             (media, id.unwrap_or(0))
         })
         .collect();
-    let imdb = tmdb.imdb_ids(store, ids).await;
-    let candidates = best
+    let imdb = from.tmdb.imdb_ids(from.store, ids).await;
+    titles
         .into_iter()
         .zip(imdb)
         .filter_map(|(mut c, id)| {
             c.meta.id = id?;
             Some(c)
         })
-        .collect();
-    Gathered {
-        asked,
-        answered,
-        candidates,
-    }
+        .collect()
 }
 
 #[cfg(test)]

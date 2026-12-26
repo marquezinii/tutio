@@ -62,7 +62,9 @@ it("signing_out_forgets_the_viewers_choices_kept_or_not", () => {
     removeItem: (k: string) => kept.delete(k),
   });
   expect(onDevice.set("tutio.discover.b", "{}")).toBe(false);
+  onDevice.set("tutio.tonight.b", "{}");
   forgetViewerStorage();
   expect([...kept.keys()]).toEqual(["tutio.librarySort", "other.app"]);
   expect(onDevice.get("tutio.discover.b")).toBeNull();
+  expect(onDevice.get("tutio.tonight.b")).toBeNull();
 });

@@ -183,6 +183,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::people::person,
             commands::saga::saga,
             commands::for_you::for_you,
+            commands::for_you::tonight,
             commands::for_you::taste_starters,
             commands::for_you::taste_marks,
             commands::for_you::taste_mark,

@@ -90,6 +90,20 @@ async fn a_sound_mode_is_a_name_and_the_core_has_its_numbers() {
     assert_eq!(made_up, Err("player_command_refused".into()));
 }
 
+/// Tonight takes a time and a mood by their names, both optional, and says which moods there are.
+#[tokio::test]
+async fn tonight_answers_from_the_browser() {
+    let (web, _) = web();
+    let ask = json!({ "minutes": 90, "mood": "laugh", "evening": 20812, "refresh": false });
+    let answer = call(&web, "tonight", ask).await.unwrap();
+    assert_eq!(answer["picks"], json!([]));
+    assert_eq!(answer["moods"].as_array().unwrap().len(), 7);
+    let ask = json!({ "minutes": null, "mood": null, "evening": 20812, "refresh": false });
+    assert!(call(&web, "tonight", ask).await.is_ok());
+    let ask = json!({ "minutes": null, "mood": "sleepy", "evening": 20812, "refresh": false });
+    assert!(call(&web, "tonight", ask).await.is_err());
+}
+
 /// "For you" answers from the browser alone, and what is said there is the active profile's.
 #[tokio::test]
 async fn for_you_answers_and_keeps_opinions_per_profile() {

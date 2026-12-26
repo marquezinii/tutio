@@ -14,7 +14,7 @@ use crate::store::{CARRIED_OVER, Store};
 
 impl Store {
     /// When this device deleted `key`, if it did (a pulled row older than that stays deleted).
-    fn stone_at(&self, profile: i64, kind: &str, key: &str) -> Result<Option<i64>> {
+    pub(super) fn stone_at(&self, profile: i64, kind: &str, key: &str) -> Result<Option<i64>> {
         Ok(self
             .conn
             .prepare_cached(

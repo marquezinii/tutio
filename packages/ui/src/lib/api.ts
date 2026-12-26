@@ -21,6 +21,7 @@ import type {
   LibraryItem,
   LocalizeItem,
   MetaPreview,
+  Mood,
   Progress,
   Stream,
   TasteMark,
@@ -261,6 +262,9 @@ export const api = {
   saga: (title: LocalizeItem, locale: string) => invoke("saga", { title, locale }),
   /** The "For you" page: from this device at once, or (`refresh`) asking for new titles. */
   forYou: (refresh: boolean) => invoke("for_you", { refresh }),
+  /** Tonight's answers, up to `minutes` and in a `mood` (null: any), in the same two steps. */
+  tonight: (minutes: number | null, mood: Mood | null, evening: number, refresh: boolean) =>
+    invoke("tonight", { minutes, mood, evening, refresh }),
   tasteStarters: () => invoke("taste_starters"),
   tasteMarks: () => invoke("taste_marks"),
   tasteMark: (m: MetaPreview, opinion: TasteMark["opinion"]) =>

@@ -847,6 +847,7 @@
       <h2>{t("settings.home")}</h2>
       <p>{t("settings.homeText")}</p>
     </header>
+    {@render lookSwitch("showTonight", "settings.showTonight", "settings.showTonightHint")}
     {@render lookSwitch("showContinue", "settings.showContinue", "settings.showContinueHint")}
     {@render lookSwitch("showMyList", "settings.showMyList", "settings.showMyListHint")}
     {@render lookSwitch("showTop10", "settings.showTop10", "settings.showTop10Hint")}
