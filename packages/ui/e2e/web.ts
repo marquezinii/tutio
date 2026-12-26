@@ -17,11 +17,13 @@ export default async () => {};
 export const start = (tell) => ((self.tell = tell), ask("start", "{}"));
 export const call = async (cmd, args) => {
   const answer = await ask(cmd, args);
-  if (cmd !== "web_subtitles") return answer;
-  // As the core does: each subtitle by itself, and then how many there were.
+  if (cmd !== "web_subtitles" && cmd !== "streams") return answer;
+  // As the core does: each subtitle, or add-on's sources, by itself, and then how many there were.
   const { channel } = JSON.parse(args);
-  const list = JSON.parse(answer);
-  for (const subtitle of list) self.tell("subtitles", JSON.stringify({ channel, subtitle }));
+  const list = JSON.parse(answer) ?? [];
+  for (const one of list)
+    if (cmd === "streams") self.tell("streams", JSON.stringify({ channel, ...one }));
+    else self.tell("subtitles", JSON.stringify({ channel, subtitle: one }));
   return String(list.length);
 };
 `;
@@ -89,6 +91,16 @@ export const source = (file: string) => ({
   servers: [] as string[],
 });
 
+/** An add-on's answer in the list of sources (`streams` answers a list of these). */
+export const sourcesOf = (addonName: string, data: object[], onlyInApp = 0) => ({
+  result: { addonName, addonUrl: `https://${addonName.toLowerCase()}.example/manifest.json`, status: "ok", data },
+  onlyInApp,
+});
+export const silent = (addonName: string) => ({
+  result: { addonName, addonUrl: `https://${addonName.toLowerCase()}.example/manifest.json`, status: "err", message: "request_failed: https://x: timed out" },
+  onlyInApp: 0,
+});
+
 /** Sets the stage in `context`: every page of it is the web version, with `films` to play. */
 export async function webVersion(context: BrowserContext, films: Record<string, Film> = {}): Promise<Core> {
   const settings: Record<string, string> = { language: "en", welcome_done: "1" };
@@ -107,11 +119,12 @@ export async function webVersion(context: BrowserContext, films: Record<string, 
       catalog: [{ id: MOVIE.id, type: MOVIE.type, name: MOVIE.name }],
       catalog_page: { items: [{ id: MOVIE.id, type: MOVIE.type, name: MOVIE.name }], sent: 1 },
       auto_sources: ({ exclude }: { exclude: string[] }) => Object.keys(films).filter((f) => !exclude.includes(`${FILMS}/${f}`)).map(source),
+      addons_list: [{ transportUrl: "https://addon.example/manifest.json", manifest: { id: "films", name: "Films", version: "1.0.0", resources: ["stream"], types: ["movie", "series"], catalogs: [], behaviorHints: {} }, enabled: true }],
       addons_answer: true,
       web_sound: { voiceDb: 0, restDb: 0, rest: null, surround: null },
     },
   };
-  for (const list of ["addons_list", "discover_catalogs", "continue_watching", "watch_history", "library_list", "lists_list", "lists_with", "watched_for", "trackers_status", "localize", "skip_segments", "web_subtitles", "taste_marks", "taste_starters"])
+  for (const list of ["discover_catalogs", "continue_watching", "watch_history", "library_list", "lists_list", "lists_with", "watched_for", "trackers_status", "localize", "skip_segments", "web_subtitles", "taste_marks", "taste_starters"])
     core.answers[list] = [];
 
   await context.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort());

@@ -1,5 +1,5 @@
 import { devices, expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { series, webVersion, type Core } from "./web";
+import { EPISODES as FILMS, pause, series, silent, source, sourcesOf, tell, toCredits, webVersion, type Core } from "./web";
 
 // The page of a movie or series: what it shows of the title, and the way to its sources.
 // The titles come from a small fixed Cinemeta (`about` changes what it says of one).
@@ -15,6 +15,8 @@ const EPISODES = [
   { id: "tt7100:1:3", title: "Three", season: 1, episode: 3, released: iso(-780) },
   { id: "tt7100:2:1", title: "Four", season: 2, episode: 1, released: iso(20) },
 ];
+/** MOVIE as the core answers it. */
+const FILM = { ...MOVIE, videos: [], cast: [], director: [], trailerStreams: [] };
 const LONG = "One promise, one city and one very long day. ".repeat(30).trim();
 
 /** Black letters with a wide transparent margin on the left, drawn where the test runs. */
@@ -69,6 +71,13 @@ async function home(page: Page, { about = {}, hold, noCors }: Options = {}) {
 
 const open = (page: Page, title: { type: string; id: string }) => page.locator(`a.card[href="/detail/${title.type}/${title.id}"]`).first().click();
 const sources = (page: Page) => page.getByRole("region", { name: "Sources" });
+/** What the page tells a screen reader it is. */
+const said = (page: Page) => page.locator("p.said");
+const row = (page: Page, n: number) => page.locator("ol > li").nth(n - 1);
+const mark = async (page: Page, n: number) => {
+  await row(page, n).hover();
+  await page.getByRole("button", { name: `Mark episode ${n} as seen` }).click();
+};
 
 test("a black logo is turned light and lines up with the text under it", async ({ page }) => {
   await home(page, { about: { logo: "https://logos.test/black.png" } });
@@ -141,9 +150,10 @@ test("the round buttons say their name under the mouse and to the keyboard", asy
 test("the sources of the episode to watch open by hand, and Tutio takes over again", async ({ page }) => {
   await home(page);
   await open(page, SERIES);
-  await expect(page.getByRole("button", { name: "Watch S1 E1" })).toBeVisible();
+  // Where Home's card is, with nothing marked as seen before it.
+  await expect(page.getByRole("button", { name: "Resume 15:00" })).toBeVisible();
   await sources(page).getByRole("button", { name: "Pick a source myself" }).click();
-  await expect(sources(page).getByRole("heading", { name: "Sources" })).toContainText("S1 E1, One");
+  await expect(sources(page).getByRole("heading", { name: "Sources" })).toContainText("S1 E3, Three");
   await expect(sources(page)).toBeFocused();
   await sources(page).getByRole("button", { name: "Let Tutio pick" }).click();
   await expect(sources(page).getByRole("heading")).toHaveCount(0);
@@ -152,12 +162,8 @@ test("the sources of the episode to watch open by hand, and Tutio takes over aga
 
 test("a series left in the middle of an episode says where, and can start it over", async ({ page }) => {
   await home(page);
-  // The mock has the series half way through its third episode; the two before it are seen.
+  // The mock has the series half way through its third episode, and the two before it unmarked.
   await open(page, SERIES);
-  for (const n of [1, 2]) {
-    await page.locator("ol > li").nth(n - 1).hover();
-    await page.getByRole("button", { name: `Mark episode ${n} as seen` }).click();
-  }
   await expect(page.getByRole("button", { name: "Resume 15:00" })).toBeVisible();
   await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30:00 left/);
   await page.getByRole("button", { name: "Watch from the start" }).click();
@@ -204,12 +210,8 @@ test("picking sources by hand, Watch still means the episode to watch next", asy
   await page.getByRole("radio", { name: /^Manual/ }).click();
   await expect(page.getByRole("radio", { name: /^Manual/ })).toBeChecked();
   await page.getByRole("link", { name: "Home" }).first().click();
-  // The mock has the series half way through its third episode; the two before it are seen.
+  // The mock has the series half way through its third episode, and the two before it unmarked.
   await open(page, SERIES);
-  for (const n of [1, 2]) {
-    await page.locator("ol > li").nth(n - 1).hover();
-    await page.getByRole("button", { name: `Mark episode ${n} as seen` }).click();
-  }
   await expect(page.getByRole("button", { name: "Resume 15:00" })).toBeVisible();
   await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30:00 left/);
   await page.getByRole("button", { name: "Watch S1 E3" }).click();
@@ -258,10 +260,26 @@ test("a title that takes long to answer can be left", async ({ page }) => {
   let answer = () => {};
   await home(page, { hold: new Promise((r) => (answer = r)) });
   await open(page, MOVIE);
-  await expect(page.getByRole("status", { name: "Loading…" })).toBeVisible();
+  await expect(said(page)).toHaveText("Loading…");
   await page.getByRole("button", { name: "Back" }).click();
   await expect(page).not.toHaveURL(/\/detail\//);
   answer();
+});
+
+test("which title opened, or that it didn't, is said to a screen reader", async ({ page, context }) => {
+  const core = await webVersion(context);
+  let answer = () => {};
+  const held = new Promise<void>((r) => (answer = r));
+  core.answers.meta = async () => (await held, FILM);
+  await page.goto(`/detail/movie/${MOVIE.id}`);
+  await expect(said(page)).toHaveText("Loading…");
+  answer();
+  await expect(said(page)).toHaveText("Bad Day");
+  core.answers.meta = () => {
+    throw "request_failed: https://x: timed out";
+  };
+  await page.goto("/detail/movie/tt7001");
+  await expect(said(page)).toHaveText("Couldn't open this title");
 });
 
 test.describe("on a phone", () => {
@@ -486,4 +504,291 @@ test("a page with nothing to play yet, or whose sources are picked by hand, asks
   await expect.poll(() => core.asked.some((a) => a.cmd === "watched_for")).toBe(true);
   await page.waitForTimeout(1200);
   expect(asked()).toEqual([]);
+});
+
+// Home's "Continue watching" and the title's page name the same episode (R-LIB-4, R-LIB-9).
+test.describe("where the person is in a series", () => {
+  const SEASONS = series([1, 2, 3].flatMap((season) => [1, 2, 3, 4].map((episode) => ({ season, episode, released: "2020-01-01T00:00:00.000Z" }))));
+  const card = (videoId: string, positionSecs = 600) => ({ videoId, metaId: SEASONS.id, metaType: "series", name: SEASONS.name, positionSecs, durationSecs: 2700, updatedAt: 1 });
+  const seasonOpen = (page: Page, n: number) => page.getByRole("button", { name: `Season ${n}`, exact: true });
+
+  /** The page of a series left in `at`, with `marks` seen. */
+  async function left(page: Page, context: BrowserContext, at: string | null, marks: string[] = []) {
+    const core = await webVersion(context);
+    core.answers.meta = SEASONS;
+    core.answers.watched_for = marks;
+    core.answers.continue_watching = at ? [card(at)] : [];
+    core.answers.progress_get = ({ videoId }: { videoId: string }) => (videoId === at ? card(at) : null);
+    await page.goto(`/detail/series/${SEASONS.id}`);
+    return core;
+  }
+
+  test("is where Home has it, with nothing marked, behind the last one seen or watched again", async ({ page, context }) => {
+    // Seasons 1 and 2 were seen somewhere else.
+    const core = await left(page, context, "tt5000:3:2");
+    await expect(page.locator(".progress")).toContainText("S3 E2");
+    await expect(page.getByRole("button", { name: "Resume 10:00" })).toBeVisible();
+    await expect(seasonOpen(page, 3)).toBeVisible();
+
+    core.answers.watched_for = ["tt5000:3:3"];
+    await page.reload();
+    await expect(page.locator(".progress")).toContainText("S3 E2");
+
+    core.answers.watched_for = SEASONS.videos.map((v) => v.id);
+    await page.reload();
+    await expect(page.locator(".progress")).toContainText("S3 E2");
+    await expect(seasonOpen(page, 3)).toBeVisible();
+  });
+
+  test("moves on when that episode is marked, and back when it is unmarked", async ({ page, context }) => {
+    await left(page, context, "tt5000:2:2");
+    await expect(page.locator(".progress")).toContainText("S2 E2");
+    // The ones around it leave Home's card where it is.
+    await mark(page, 4);
+    await expect(row(page, 4)).toHaveClass(/\bseen\b/);
+    await expect(page.locator(".progress")).toContainText("S2 E2");
+    await mark(page, 2);
+    await expect(page.getByRole("button", { name: "Watch S3 E1" })).toBeVisible();
+    await page.getByRole("button", { name: "Unmark episode 2 as seen" }).click();
+    await expect(page.locator(".progress")).toContainText("S2 E2");
+  });
+
+  test("a mark that couldn't be saved leaves it where it was", async ({ page, context }) => {
+    const core = await left(page, context, "tt5000:2:2");
+    await expect(page.locator(".progress")).toContainText("S2 E2");
+    core.answers.watched_set = () => {
+      throw "storage_failed: disk full";
+    };
+    await mark(page, 2);
+    await expect(page.locator(".toast")).toBeVisible();
+    await expect(row(page, 2)).not.toHaveClass(/\bseen\b/);
+    await expect(page.locator(".progress")).toContainText("S2 E2");
+  });
+
+  test("follows what another device watched, with the page open", async ({ page, context }) => {
+    const core = await left(page, context, "tt5000:1:2", ["tt5000:1:1"]);
+    await expect(page.getByRole("button", { name: "Resume 10:00" })).toBeVisible();
+    // On the phone: the rest of that one, and the one after it.
+    core.answers.watched_for = ["tt5000:1:1", "tt5000:1:2", "tt5000:1:3"];
+    core.answers.continue_watching = [{ ...card("tt5000:1:4"), positionSecs: 0 }];
+    core.answers.progress_get = null;
+    await tell(page, "sync-changed");
+    await expect(page.getByRole("button", { name: "Watch S1 E4" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Resume/ })).toHaveCount(0);
+    await expect(row(page, 3)).toHaveClass(/\bseen\b/);
+  });
+
+  test("a season marked by a slip is taken back, without the marks that were there", async ({ page, context }) => {
+    const core = await left(page, context, null, ["tt5000:1:1"]);
+    await expect(row(page, 1)).toHaveClass(/\bseen\b/);
+    await page.getByRole("button", { name: "Mark season as seen" }).click();
+    await expect(page.locator("ol > li.seen")).toHaveCount(4);
+    await expect(page.locator(".toast")).toContainText("3 episodes marked as seen");
+    await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+    await expect(page.locator("ol > li.seen")).toHaveCount(1);
+    await expect(page.locator(".toast")).toHaveCount(0);
+    const saves = core.asked.filter((a) => a.cmd === "watched_set").map((a) => [a.args.seen, (a.args.items as { itemId: string }[]).map((i) => i.itemId)]);
+    expect(saves[1]).toEqual([false, ["tt5000:1:2", "tt5000:1:3", "tt5000:1:4"]]);
+
+    // So are "the ones before", with their banner gone.
+    await mark(page, 4);
+    await page.getByRole("button", { name: "Mark them too" }).click();
+    await expect(page.locator("ol > li.seen")).toHaveCount(4);
+    await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+    await expect(page.locator("ol > li.seen")).toHaveCount(2);
+    await expect(page.locator(".earlier")).toHaveCount(0);
+  });
+});
+
+// The list of sources, picked from by hand (R-PLAY-1).
+test.describe("the list of sources", () => {
+  const LONG_SEASON = series(Array.from({ length: 14 }, (_, i) => ({ season: 1, episode: i + 1, released: "2020-01-01T00:00:00.000Z" })));
+  const link = (file: string, name = file) => ({ ...source(file).stream, name });
+  const asked = (core: Core) => core.asked.filter((a) => a.cmd === "streams").map((a) => a.args.id);
+  const pick = (page: Page, name: string | RegExp) => sources(page).getByRole("button", { name }).first();
+
+  /** Tutio in manual mode; every video has two sources, of its own name. */
+  async function manual(context: BrowserContext, show: object = series()) {
+    const core = await webVersion(context, FILMS);
+    core.answers.player_prefs_get = { sourceMode: "manual" };
+    core.answers.meta = show;
+    core.answers.streams = ({ id }: { id: string }) => [sourcesOf("Films", [link(id, "First"), link(id, "Second")])];
+    return core;
+  }
+
+  test("beside the episodes, it stays in sight down a long season", async ({ page, context }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await manual(context, LONG_SEASON);
+    await page.goto(`/detail/series/${LONG_SEASON.id}`);
+    await row(page, 12).scrollIntoViewIfNeeded();
+    const at = await page.evaluate(() => scrollY);
+    await row(page, 12).locator(".ep").click();
+    await expect(pick(page, /^First/)).toBeInViewport();
+    await expect(sources(page).getByRole("heading", { name: "Sources" })).toContainText("S1 E12");
+    expect(await page.evaluate(() => scrollY)).toBe(at);
+  });
+
+  test("asked for in the address, it is what the page opens on", async ({ page, context }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await manual(context, LONG_SEASON);
+    await page.goto(`/detail/series/${LONG_SEASON.id}?video=tt5000%3A1%3A2&pick=1`);
+    await expect(pick(page, /^First/)).toBeInViewport();
+    await expect(sources(page)).toBeFocused();
+  });
+
+  test("is as it was on coming back from a source, and other tries don't pile up pages", async ({ page, context }) => {
+    const core = await manual(context);
+    await page.goto("/");
+    core.answers.catalog = [{ id: "tt5000", type: "series", name: "Long Show" }];
+    await page.reload();
+    await page.getByRole("link", { name: /Long Show/ }).first().click();
+    await row(page, 2).locator(".ep").click();
+    await pick(page, /^First/).click();
+    await expect(pause(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/detail\/series\/tt5000$/);
+    await expect(sources(page).getByRole("heading", { name: "Sources" })).toContainText("S1 E2");
+    await expect(pick(page, /^Second/)).toBeVisible();
+    expect(asked(core)).toEqual(["tt5000:1:2"]);
+
+    for (const name of [/^Second/, /^First/]) {
+      await pick(page, name).click();
+      await expect(pause(page)).toBeVisible();
+      // Pressed twice, it still goes back only once.
+      await page.getByRole("button", { name: "Choose another source" }).dblclick();
+      await expect(pick(page, name)).toBeInViewport();
+      await expect(sources(page)).toBeFocused();
+    }
+    expect(asked(core)).toEqual(["tt5000:1:2"]);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test("the next episode opens on the same page; one finished isn't the one to watch", async ({ page, context }) => {
+    const core = await manual(context);
+    await page.goto("/detail/series/tt5000");
+    await row(page, 1).locator(".ep").click();
+    await pick(page, /^First/).click();
+    await expect(pause(page)).toBeVisible();
+    await toCredits(page);
+    await page.keyboard.press("Shift+N");
+    await expect(sources(page).getByRole("heading", { name: "Sources" })).toContainText("S1 E2");
+    await expect(page).toHaveURL(/\/detail\/series\/tt5000$/);
+    expect(asked(core)).toEqual(["tt5000:1:1", "tt5000:1:2"]);
+
+    await pick(page, /^First/).click();
+    await expect(pause(page)).toBeVisible();
+    core.answers.watched_for = ["tt5000:1:1", "tt5000:1:2"];
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Watch S1 E3" })).toBeVisible();
+    await expect(sources(page)).toContainText("Choose an episode");
+  });
+
+  test("add-ons that didn't answer are asked again, by the person or when the internet is back", async ({ page, context }) => {
+    const core = await manual(context, FILM);
+    core.answers.streams = [silent("Films"), silent("Others")];
+    await page.goto(`/detail/movie/${MOVIE.id}`);
+    const again = sources(page).getByRole("button", { name: "Try again" });
+    await expect(sources(page)).toContainText("None of your add-ons answered");
+    core.answers.streams = [silent("Films"), sourcesOf("Others", [link("a.mp4", "One")])];
+    await again.click();
+    await expect(pick(page, /^One/)).toBeVisible();
+    // One of them is still missing: only the person asks again.
+    await expect(again).toBeVisible();
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    core.answers.streams = [silent("Films"), silent("Others")];
+    await again.click();
+    await expect(sources(page)).toContainText("None of your add-ons answered");
+    expect(asked(core)).toHaveLength(3);
+    core.answers.streams = [sourcesOf("Films", [link("a.mp4", "One")])];
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    await expect(pick(page, /^One/)).toBeVisible();
+    await expect(again).toHaveCount(0);
+  });
+
+  test("in a browser, says when the sources play only in the apps", async ({ page, context }) => {
+    const core = await manual(context, FILM);
+    core.answers.streams = [sourcesOf("Films", [], 24)];
+    await page.goto(`/detail/movie/${MOVIE.id}`);
+    await expect(sources(page)).toContainText("Torrents and some formats");
+    await expect(sources(page).getByRole("link", { name: "Get the app" })).toHaveAttribute("href", "https://tutio.online/");
+    await expect(sources(page)).not.toContainText("None of your installed add-ons");
+    await expect(sources(page).getByRole("link", { name: "Manage add-ons" })).toHaveCount(0);
+    // Beside the ones that play here, too.
+    core.answers.streams = [sourcesOf("Films", [link("a.mp4", "One")], 24)];
+    await page.reload();
+    await expect(pick(page, /^One/)).toBeVisible();
+    await expect(sources(page)).toContainText("Torrents and some formats");
+  });
+
+  test("another site's page opens outside, and what nothing opens isn't there", async ({ page, context }) => {
+    const core = await manual(context, FILM);
+    core.answers.streams = [sourcesOf("Services", [{ externalUrl: "https://service.example/1", name: "Service", behaviorHints: {} }, { ytId: "abc", name: "Clip", behaviorHints: {} }])];
+    await page.goto(`/detail/movie/${MOVIE.id}`);
+    const row = sources(page).getByRole("button", { name: "Service Opens outside Tutio" });
+    const [other] = await Promise.all([context.waitForEvent("page"), row.click()]);
+    await other.close();
+    await expect(page).toHaveURL(/\/detail\/movie\//);
+    await expect(sources(page).getByRole("button", { name: /Clip/ })).toHaveCount(0);
+  });
+
+  test("a long release name wraps instead of losing its end", async ({ page, context }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const core = await manual(context);
+    const name = "The.Long.Show.S01E01.2160p.MAX.WEB.DL.DDP5.1.Atmos.DV.HDR.H.265.GROUP";
+    core.answers.streams = [sourcesOf("Films", [{ ...link("a.mp4", `Films.${name}`), description: name }])];
+    await page.goto("/detail/series/tt5000?video=tt5000%3A1%3A1&pick=1");
+    await expect(sources(page).locator(".s-info")).toBeVisible();
+    for (const part of [".s-info", ".s-name", ".sources-inner"]) {
+      const cut = await page.locator(part).evaluate((e) => e.scrollWidth - e.clientWidth);
+      expect(cut, part).toBeLessThanOrEqual(1);
+    }
+    expect((await sources(page).locator(".s-info").boundingBox())!.width).toBeGreaterThan(90);
+  });
+
+  test.describe("on a phone", () => {
+    const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
+    test.use(phone);
+
+    test("choosing an episode goes down to its sources", async ({ page, context }) => {
+      await manual(context, LONG_SEASON);
+      await page.goto(`/detail/series/${LONG_SEASON.id}`);
+      await row(page, 2).locator(".ep").tap();
+      await expect(pick(page, /^First/)).toBeInViewport();
+      await expect(sources(page)).toBeFocused();
+    });
+
+    test("a title of one long word fits the screen", async ({ page, context }) => {
+      await page.setViewportSize({ width: 360, height: 780 });
+      await manual(context, { ...FILM, name: "Superinteligência" });
+      await page.goto(`/detail/movie/${MOVIE.id}`);
+      const title = page.getByRole("heading", { level: 1 });
+      await expect(title).toBeVisible();
+      expect(await title.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+      // On one line, not broken.
+      expect((await title.boundingBox())!.height).toBeLessThan(60);
+    });
+  });
+});
+
+// Nothing can play before an add-on that gives videos is there (R-ADD-6).
+test("with no add-on that gives videos, the page says so and Watch leads there", async ({ page, context }) => {
+  const core = await webVersion(context);
+  const films = core.answers.addons_list;
+  core.answers.addons_list = [];
+  core.answers.meta = series();
+  await page.goto("/detail/series/tt5000");
+  const notice = page.getByRole("region", { name: "Nothing will play yet" });
+  await expect(notice.getByRole("link", { name: "Import" })).toHaveAttribute("href", "/import");
+  await expect(page.getByText("Tutio picks the best source")).toHaveCount(0);
+  await page.getByRole("button", { name: "Watch S1 E1" }).click();
+  await expect(notice).toBeFocused();
+  await row(page, 2).locator(".ep").click();
+  await expect(notice).toBeInViewport();
+  await expect(page).toHaveURL(/\/detail\//);
+  // One arrives.
+  core.answers.addons_list = films;
+  await tell(page, "addons-changed");
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByText("Tutio picks the best source")).toBeVisible();
 });
