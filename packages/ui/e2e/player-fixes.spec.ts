@@ -408,6 +408,28 @@ test.describe("when a source fails", () => {
     expect(blamed(core)).toEqual([]);
   });
 
+  // Paused and left alone, a film whose source goes away must not start talking by itself.
+  test("a paused film stays paused on the source that takes its place", async ({ page, context }) => {
+    await webVersion(context, { "a.wav": {}, "b.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    await page.keyboard.press("k");
+    const play = page.getByRole("button", { name: "Play", exact: true });
+    await expect(play).toBeVisible();
+    await drop(page);
+    await expect.poll(() => page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
+    await expect(play).toBeVisible();
+    const at = await position(page);
+    expect(at).toBeGreaterThan(299);
+    await page.waitForTimeout(1500);
+    expect(await position(page)).toBe(at);
+    // Pressed, it plays, and the one after it would too.
+    await play.click();
+    await expect.poll(() => position(page)).toBeGreaterThan(at + 0.5);
+  });
+
   // "No add-on has a source" would send the person to change add-ons that are only asleep.
   test("add-ons that didn't answer are asked again, not replaced", async ({ page, context }) => {
     const core = await webVersion(context, { "a.wav": {} });

@@ -385,6 +385,8 @@
   let shownAt: number | null = null;
   let reopened = "";
   let again = false;
+  // The film was paused when its source broke: the one that takes its place only shows its picture.
+  let stayPaused = false;
 
   let answeredAt = 0;
   /** Whether the internet really answers. A yes holds for a moment, or a row of sources that
@@ -570,6 +572,7 @@
     lastFailure = reason;
     attemptLive = false;
     creditDue = null;
+    if (gotPicture) stayPaused = paused;
     if (clip) playedTime.drop();
     // Without a network no source is to blame (R-PLAY-14), and the next ones would fail the
     // same way: the offline screen waits, and starts again from here once there is one.
@@ -617,6 +620,8 @@
     creditDue = again ? null : away ? 0 : Date.now() - attemptStart;
     creditFrom = null;
     settleCredit();
+    if (stayPaused) api.playerSet("pause", true).catch(() => {});
+    stayPaused = false;
   }
 
   /**
@@ -650,6 +655,7 @@
   /** From the error screen in manual mode: let Tutio find a working source. */
   function tryAutomatically() {
     fallback = true;
+    stayPaused = false;
     next();
   }
 
@@ -661,6 +667,11 @@
    * itself once there is. */
   const offline = $derived(status === "error" && (cutOff || !net.online));
   let wasOffline = false;
+  /** The error screen's button: whoever presses it wants to watch, paused before or not. */
+  function tryAgain() {
+    stayPaused = false;
+    startAgain();
+  }
   function startAgain() {
     tried.length = 0;
     skipped.length = 0;
@@ -1387,6 +1398,7 @@
   /** Not before the first picture: a film paused while it loads never shows one, and the wait for
    * it would end up blaming the source. */
   const togglePause = () => {
+    stayPaused = false;
     if (gotPicture || paused) command("cycle", "pause");
   };
   const seek = (secs: number) => command("seek", secs, "relative");
@@ -1855,10 +1867,10 @@
           {/if}
           <div class="err-actions">
             {#if offline}
-              <button class="btn primary" onclick={startAgain}>{t("common.retry")}</button>
+              <button class="btn primary" onclick={tryAgain}>{t("common.retry")}</button>
             {:else}
               {#if request && !noLinks}
-                <button class="btn" class:primary={!fallback || unanswered} onclick={startAgain}>{t("common.retry")}</button>
+                <button class="btn" class:primary={!fallback || unanswered} onclick={tryAgain}>{t("common.retry")}</button>
               {/if}
               {#if request && !fallback}
                 <button class="btn" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
