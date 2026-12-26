@@ -119,6 +119,34 @@ fn what_each_thing_done_with_a_film_says() {
     assert_eq!(weight_of(movie("a").reached_at("", 0.0, days(1))), 0.0);
 }
 
+/// An import brings the place in a series and not the marks of the episodes before it: being
+/// far into it is no sign of having left it, whatever that episode's own share says.
+#[test]
+fn a_series_left_far_in_was_not_tried_once() {
+    let of = |item: &str, share: f64| {
+        let h = series("tt1").reached_at(item, share, days(40));
+        evidence_of(h.saved(days(90))).map(|e| (e.how, e.weight))
+    };
+    for (item, share) in [("3:5", 0.1), ("3:5", 0.3), ("2:1", 0.02), ("1:2", 0.1)] {
+        let (how, weight) = of(item, share).unwrap();
+        assert!(how == How::Started && weight > 0.0, "{item}: {weight}");
+    }
+    let alone = series("tt1").reached_at("3:5", 0.1, days(40));
+    assert_eq!(evidence_of(alone), None, "nothing for nor against");
+    // Its last episode watched to the end, which marks that one alone.
+    let (how, weight) = of("3:5", 1.0).unwrap();
+    assert!(how == How::Episodes && weight > 0.0, "{weight}");
+    for item in ["1:1", "0:4"] {
+        let (how, weight) = of(item, 0.1).unwrap();
+        assert!(how == How::Left && weight < 0.0, "{item}: {weight}");
+    }
+    let anime = |item: &str| {
+        let h = series("kitsu:12").reached_at(item, 0.1, days(40));
+        evidence_of(h.saved(days(90))).unwrap().how
+    };
+    assert_eq!((anime("5"), anime("1")), (How::Started, How::Left));
+}
+
 #[test]
 fn many_episodes_against_one_tried_once() {
     let one = evidence_of(series("s").episodes(1, days(60))).unwrap();
