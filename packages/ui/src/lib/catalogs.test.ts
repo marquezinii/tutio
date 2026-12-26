@@ -21,7 +21,12 @@ describe("catalog keys", () => {
   });
 
   test("explore_keys_a_catalog_within_its_type", () => {
-    expect(exploreKey(catalog({ type: "series" }))).toBe(`${CINEMETA}|top`);
+    expect(exploreKey(catalog({ type: "series" }))).toBe(exploreKey(catalog()));
+    expect(exploreKey(catalog({ id: "year" }))).not.toBe(exploreKey(catalog()));
+    // Two add-ons may share a name and a host, and their catalogs an id.
+    expect(exploreKey(catalog({ transportUrl: "https://host/one/manifest.json" }))).not.toBe(
+      exploreKey(catalog({ transportUrl: "https://host/two/manifest.json" })),
+    );
   });
 });
 
@@ -34,10 +39,16 @@ describe("exploreLink", () => {
   });
 
   test("adds_the_genre_or_year_when_there_is_one", () => {
-    expect(exploreLink(catalog({ transportUrl: "https://a/manifest.json", id: "new" }), "Sci-Fi")).toBe(
-      "/discover?type=movie&catalog=https%3A%2F%2Fa%2Fmanifest.json%7Cnew&genre=Sci-Fi",
-    );
+    const q = new URL(exploreLink(catalog({ id: "new" }), "Sci-Fi"), "http://tutio").searchParams;
+    expect(q.get("genre")).toBe("Sci-Fi");
     expect(exploreLink(catalog(), "")).not.toContain("genre");
+  });
+
+  // The address bar, a copied link and the browser's history show it (R-SYNC-14).
+  test("never_carries_the_addons_address_which_may_hold_a_personal_key", () => {
+    const link = decodeURIComponent(exploreLink(catalog({ transportUrl: "https://host/SECRET/manifest.json" })));
+    expect(link).not.toContain("SECRET");
+    expect(link).not.toContain("host");
   });
 });
 

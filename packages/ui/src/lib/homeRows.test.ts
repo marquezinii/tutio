@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { CINEMETA } from "./catalogs";
+import { CINEMETA, exploreKey } from "./catalogs";
 import type { CatalogRef, DiscoverCatalog } from "./types";
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
@@ -67,13 +67,13 @@ describe("home rows", () => {
       genre: "2026",
       title: "New movies of 2026",
       note: "",
-      more: `/discover?type=movie&catalog=${encodeURIComponent(`${CINEMETA}|year`)}&genre=2026`,
+      more: `/discover?type=movie&catalog=${encodeURIComponent(exploreKey(movieYear))}&genre=2026`,
       ranked: false,
       from: 0,
     });
     expect(rows[1]).toMatchObject({ key: "movie|top||top10", catalog: discover[0], ranked: true, from: 0, note: "" });
     expect(rows[1].genre).toBeUndefined();
-    expect(rows[1].more).toBe(`/discover?type=movie&catalog=${encodeURIComponent(`${CINEMETA}|top`)}`);
+    expect(rows[1].more).toBe(`/discover?type=movie&catalog=${encodeURIComponent(exploreKey(movieTop))}`);
     expect(rows[8]).toMatchObject({ key: "movie|top|Action", genre: "Action", note: "Movies", ranked: false, from: 0 });
     expect(rows[10]).toMatchObject({ key: "series|top|Crime", genre: "Crime", note: "Series" });
   });
@@ -120,7 +120,7 @@ describe("home rows", () => {
       const known = [browsable(movieYear, movies, true), browsable(seriesYear, series, true)];
       return buildRows([movieYear, seriesYear], known, { ...PLAIN, showReleases: true }, "2027").map((r) => [r.key, r.genre, r.title, r.more]);
     };
-    const link = (type: string, year: string) => `/discover?type=${type}&catalog=${encodeURIComponent(`${CINEMETA}|year`)}&genre=${year}`;
+    const link = (type: string, year: string) => `/discover?type=${type}&catalog=${encodeURIComponent(exploreKey(movieYear))}&genre=${year}`;
     // On January 1st the lists may still end in the year before: the row stays, and says which.
     expect(years(["2026", "2025"], ["2025", "2026", "2024"])).toEqual([
       ["movie|year|2026", "2026", "New movies of 2026", link("movie", "2026")],
@@ -134,7 +134,7 @@ describe("home rows", () => {
     const rows = buildRows([otherMovies, movieRated, otherChannels, seriesRated], [browsable(otherMovies), ...discover], PLAIN, "2026");
     expect(rows.map((r) => r.key)).toEqual([`${OTHER}|movie|netflix`, "movie|imdbRating|", "series|imdbRating|", `${OTHER}|channel|live`]);
     // Its own name and order: no title, genre or rank from here.
-    expect(rows[0]).toEqual({ key: `${OTHER}|movie|netflix`, catalog: otherMovies, more: `/discover?type=movie&catalog=${encodeURIComponent(`${OTHER}|netflix`)}` });
+    expect(rows[0]).toEqual({ key: `${OTHER}|movie|netflix`, catalog: otherMovies, more: `/discover?type=movie&catalog=${encodeURIComponent(exploreKey(otherMovies))}` });
     // Explore can't browse this one (a filter it can't fill): no "See all".
     expect(rows[3]).toEqual({ key: `${OTHER}|channel|live`, catalog: otherChannels, more: undefined });
   });

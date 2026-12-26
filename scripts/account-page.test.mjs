@@ -1014,6 +1014,7 @@ test("ci runs these checks when a file they read changes", () => {
     "site/app/src/account.mjs",
     "site/app/build.mjs",
     "packages/ui/src/lib/avatars.ts",
+    "packages/ui/src/lib/hash.ts",
     "packages/ui/src/lib/mock.ts",
     "packages/ui/src/lib/langChoices.ts",
     "packages/ui/src/lib/i18n/index.svelte.ts",
