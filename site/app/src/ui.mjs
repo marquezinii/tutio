@@ -12,13 +12,13 @@ const lang = pickLang(location.search, navigator.languages);
 const S = STRINGS[lang];
 const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content ?? "";
 
-/** This tab's storage. A browser told to keep nothing throws when asked for it (or has none), and
- * a full one when something is saved: signing in then lasts while the page is open. */
-function tabStorage() {
+/** One of the browser's storages. A browser told to keep nothing throws when asked for it (or has
+ * none), and a full one when something is saved: signing in then lasts while the page is open. */
+function browserStorage(which) {
   const kept = new Map();
   const tab = (use) => {
     try {
-      return use(sessionStorage) ?? null;
+      return use(which()) ?? null;
     } catch {
       return undefined;
     }
@@ -40,7 +40,8 @@ const account = new Account({
   url: meta("tutio-sync-url"),
   key: meta("tutio-sync-key"),
   fetch: (...args) => fetch(...args),
-  storage: tabStorage(),
+  storage: browserStorage(() => sessionStorage),
+  local: browserStorage(() => localStorage),
   crypto,
 });
 

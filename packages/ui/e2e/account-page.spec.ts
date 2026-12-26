@@ -67,6 +67,9 @@ const household = () => ({
   email: "ana@example.com",
   /** What was asked of GoTrue, in order. */
   asked: [] as string[],
+  /** How many sessions were opened; the ids of the ones ended from the page. */
+  opened: 0,
+  ended: [] as unknown[],
 });
 type Server = ReturnType<typeof household>;
 
@@ -78,7 +81,11 @@ function found(rows: Row[], url: URL): Row[] {
 
 type Answer = { status?: number; json: unknown } | undefined;
 async function serveSync(page: Page, server: Server, answers: (url: URL, method: string) => Answer | Promise<Answer> = () => undefined) {
-  const session = () => ({ access_token: "a", refresh_token: "r", expires_in: 3600, user: { id: "u1", email: server.email } });
+  // The token says which session it is and what opened it, as GoTrue's do.
+  const session = (method: string) => {
+    const claims = { session_id: `tab-${++server.opened}`, amr: [{ method, timestamp: 1 }] };
+    return { access_token: `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`, refresh_token: "r", expires_in: 3600, user: { id: "u1", email: server.email } };
+  };
   await page.route(`${sync}/**`, async (route: Route) => {
     const request = route.request();
     const [url, method] = [new URL(request.url()), request.method()];
@@ -89,17 +96,18 @@ async function serveSync(page: Page, server: Server, answers: (url: URL, method:
     if (own) return json(own.json, own.status);
     const sent = request.postDataJSON() as Row | Row[] | null;
     if (url.pathname.startsWith("/auth/v1/")) server.asked.push(`${method} ${url.pathname.slice(9)}${url.search}`);
-    if (url.pathname === "/auth/v1/token") return json(session());
+    if (url.pathname === "/auth/v1/token") return json(session("password"));
     if (url.pathname === "/auth/v1/user" || url.pathname === "/auth/v1/logout") return json({});
     if (url.pathname === "/auth/v1/verify") {
       const { email, token } = sent as { email: string; token: string };
       if (token !== "12345678") return json({ error_code: "otp_expired", msg: "Token has expired or is invalid" }, 403);
       if (email === server.email) return json({ msg: "Confirmation accepted. Please proceed to confirm the other email" });
       server.email = email;
-      return json(session());
+      return json(session("otp"));
     }
     if (url.pathname === "/rest/v1/rpc/tutio_sessions") return server.sessions ? json(server.sessions) : json({ code: "PGRST202" }, 404);
     if (url.pathname === "/rest/v1/rpc/tutio_end_session") {
+      server.ended.push((sent as Row).p_session);
       server.sessions = server.sessions!.filter((s) => s.id !== (sent as Row).p_session);
       return json(null);
     }
@@ -385,6 +393,19 @@ test("the devices signed in, each one named, and signed out from here", async ({
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByText("Your other devices were signed out.")).toBeVisible();
   expect(server.asked).toContain("POST logout?scope=others");
+});
+
+test("a tab that was closed is no device any more once somebody signs in again", async ({ page, context }) => {
+  const server = household();
+  const next = await context.newPage();
+  for (const tab of [page, next]) {
+    await servePage(tab);
+    await serveSync(tab, server);
+    await signIn(tab);
+    await expect(heading(tab)).toHaveText("Overview");
+    if (tab === page) await page.close();
+  }
+  await expect.poll(() => server.ended).toEqual(["tab-1"]);
 });
 
 test("a server that can't list the devices yet still signs them all out", async ({ page }) => {

@@ -78,6 +78,8 @@ export const MIN_PASSWORD_CHARS = 8;
 
 /** Where the session lives in sessionStorage: closing the tab ends it. */
 export const SESSION_KEY = "tutio.account";
+/** Which session this page opened last, in localStorage: its id alone, which opens nothing. */
+export const LAST_SESSION_KEY = "tutio.account.last";
 
 /** The live-row caps per account (supabase/migrations): what "storage used" is measured against. */
 export const USAGE_TABLES = [
@@ -153,6 +155,15 @@ export function savedObject(raw) {
   try {
     const value = JSON.parse(raw ?? "{}");
     return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+/** What an access token says of itself (the server is who checks it); {} when it can't be read. */
+export function tokenClaims(token) {
+  try {
+    return savedObject(atob(token.split(".")[1].replaceAll("-", "+").replaceAll("_", "/")));
   } catch {
     return {};
   }
@@ -244,14 +255,16 @@ export function errorCode(status, body) {
 
 /**
  * The account's client. `config` holds the server (`url`, the public `key`) and what the page
- * runs on: `fetch`, `storage` (sessionStorage), `now()` in Unix seconds and `crypto`.
+ * runs on: `fetch`, `storage` (sessionStorage), `local` (localStorage), `now()` in Unix seconds
+ * and `crypto`.
  */
 export class Account {
-  constructor({ url, key, fetch, storage, now, crypto }) {
+  constructor({ url, key, fetch, storage, local, now, crypto }) {
     this.url = url.replace(/\/+$/, "");
     this.key = key;
     this.fetch = fetch;
     this.storage = storage;
+    this.local = local;
     this.now = now ?? (() => Math.floor(Date.now() / 1000));
     this.crypto = crypto;
   }
@@ -327,10 +340,28 @@ export class Account {
   }
 
   async signIn(email, password) {
-    const t = await this.passwordGrant(email.trim(), password);
+    return this.open(await this.passwordGrant(email.trim(), password));
+  }
+
+  /**
+   * Keeps the session just signed in to. A closed tab forgets its own without telling the server,
+   * which would list it as a device for good: the last one this page opened here ends now.
+   */
+  open(t) {
     const s = this.toSession(t, this.now());
     this.save(s);
+    const last = this.local?.getItem(LAST_SESSION_KEY);
+    const id = this.rememberLast(s);
+    // Best effort: a server from before it can't, and one already gone is nothing to do.
+    if (id && last && last !== id) this.requestEnd(last, s).catch(() => {});
     return s;
+  }
+
+  /** The id of `session`, kept for the next sign-in to end; undefined when it can't be told. */
+  rememberLast(session) {
+    const id = tokenClaims(session.accessToken).session_id;
+    if (id) this.local?.setItem(LAST_SESSION_KEY, id);
+    return id;
   }
 
   /**
@@ -362,10 +393,7 @@ export class Account {
   }
 
   async signInWithCode(email, code) {
-    const t = await this.verifyCode(email, code);
-    const s = this.toSession(t, this.now());
-    this.save(s);
-    return s;
+    return this.open(await this.verifyCode(email, code));
   }
 
   /** Same account again, by its password: a fresh `authAt` for a household change. */
@@ -388,6 +416,7 @@ export class Account {
     if (t.user?.id !== old.userId) throw new AccountError("session_expired", "another account");
     const s = this.toSession(t, this.now());
     this.save(s);
+    this.rememberLast(s);
     // The one it replaces would stay in the account's list of devices for good.
     void this.endSession(old);
     return s;
@@ -459,6 +488,7 @@ export class Account {
   async signOut() {
     const s = this.session;
     this.save(null);
+    this.local?.removeItem(LAST_SESSION_KEY);
     if (s) await this.endSession(s);
   }
 
@@ -818,8 +848,11 @@ export class Account {
   /** Signs one device out of the account; what is already on it stays there. */
   async signOutDevice(id) {
     this.requireRecent();
-    const s = await this.fresh();
-    await this.read(await this.request("rest/v1/rpc/tutio_end_session", { method: "POST", token: s.accessToken, body: { p_session: id } }));
+    await this.read(await this.requestEnd(id, await this.fresh()));
+  }
+
+  requestEnd(id, session) {
+    return this.request("rest/v1/rpc/tutio_end_session", { method: "POST", token: session.accessToken, body: { p_session: id } });
   }
 
   /** Signs every other device out, keeping this tab in. */
@@ -876,5 +909,6 @@ export class Account {
     const res = await this.request("rest/v1/rpc/delete_my_account", { method: "POST", token: s.accessToken, body: {} });
     await this.read(res);
     this.save(null);
+    this.local?.removeItem(LAST_SESSION_KEY);
   }
 }

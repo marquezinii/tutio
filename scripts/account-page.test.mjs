@@ -14,6 +14,7 @@ import {
   AccountError,
   FAMILY_LOCK_KEY,
   LANG_FIELD,
+  LAST_SESSION_KEY,
   MAIN_PROFILE_KEY,
   MAX_PROFILES,
   MAX_PROFILE_NAME,
@@ -31,6 +32,7 @@ import {
   passwordProblem,
   profileAvatar,
   profileName,
+  tokenClaims,
   withoutViewing,
 } from "../site/app/src/account.mjs";
 import { FINISHED_AT, deviceOf, episodeOf, historyCsv, watchHistory } from "../site/app/src/view.mjs";
@@ -82,7 +84,10 @@ const tokenAnswer = (id = "user-1", email = "ana@example.com", n = 1) => ({
   user: { id, email },
 });
 
-function account(routes, { now = 1_000_000, storage = memoryStorage() } = {}) {
+/** An access token as GoTrue makes them, carrying `claims`. */
+const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+
+function account(routes, { now = 1_000_000, storage = memoryStorage(), local = memoryStorage() } = {}) {
   const server = fakeServer(routes);
   const clock = { now };
   const acc = new Account({
@@ -90,10 +95,11 @@ function account(routes, { now = 1_000_000, storage = memoryStorage() } = {}) {
     key: "anon-key",
     fetch: server.fetch,
     storage,
+    local,
     now: () => clock.now,
     crypto: webcrypto,
   });
-  return { acc, server, clock, storage };
+  return { acc, server, clock, storage, local };
 }
 
 async function rejects(promise, code) {
@@ -410,6 +416,48 @@ test("typing the password again leaves no second session behind", async () => {
   const out = server.calls.filter((c) => c.path === "/auth/v1/logout");
   assert.deepEqual(out.map((c) => [c.query, c.headers.Authorization]), [["?scope=local", "Bearer access-1"]]);
   assert.equal(acc.session.accessToken, "access-2");
+});
+
+test("signing in ends the session a closed tab left, and only the page's own", async () => {
+  let n = 0;
+  const opened = () => ({ ...tokenAnswer(), access_token: jwt({ session_id: `s${++n}` }) });
+  const local = memoryStorage();
+  const tab = () =>
+    account(
+      {
+        "POST /auth/v1/token?grant_type=password": opened,
+        "POST /auth/v1/verify": opened,
+        "POST /auth/v1/logout": () => undefined,
+        "POST /rest/v1/rpc/delete_my_account": () => undefined,
+        // A server that can't end them yet: nothing to say to whoever signs in.
+        "POST /rest/v1/rpc/tutio_end_session": () => new Response("{}", { status: 404 }),
+      },
+      { local },
+    );
+  const ended = ({ server }) => server.calls.filter((c) => c.path.endsWith("tutio_end_session")).map((c) => c.body.p_session);
+  const first = tab();
+  await first.acc.signIn("ana@example.com", "pw");
+  assert.deepEqual([ended(first), local.getItem(LAST_SESSION_KEY)], [[], "s1"]);
+  assert.ok(![...local.m.values()].some((v) => v.includes(first.acc.session.accessToken)), "the id alone outlives the tab");
+  // The tab was closed; the next one signs in, by a code this time.
+  const second = tab();
+  await second.acc.signInWithCode("ana@example.com", "12345678");
+  assert.deepEqual(ended(second), ["s1"]);
+  // The password typed again ends the one it replaces by itself.
+  await second.acc.reauth("pw");
+  assert.deepEqual([ended(second), local.getItem(LAST_SESSION_KEY)], [["s1"], "s3"]);
+  await second.acc.signOut();
+  assert.equal(local.getItem(LAST_SESSION_KEY), null);
+  const third = tab();
+  await third.acc.signIn("ana@example.com", "pw");
+  assert.deepEqual(ended(third), []);
+  await third.acc.deleteAccount("ana@example.com");
+  assert.equal(local.getItem(LAST_SESSION_KEY), null);
+});
+
+test("a token that can't be read says nothing", () => {
+  assert.deepEqual(tokenClaims(jwt({ session_id: "ü?>", amr: [] })).amr, []);
+  for (const token of ["access-1", "a.b.c", "a.bnVsbA.c", "", undefined]) assert.deepEqual(tokenClaims(token), {}, String(token));
 });
 
 /** A server holding these rows, as the page's writes expect it. */
