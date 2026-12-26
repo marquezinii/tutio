@@ -116,13 +116,14 @@ mod system {
         }
 
         pub(super) fn show(&mut self, now: Option<MediaPanel>) -> Result<()> {
-            if now == self.shown {
-                return Ok(());
-            }
+            // Cleared every time: a film Windows took only in part isn't in `shown`.
             let Some(now) = now else {
                 self.shown = None;
                 return self.clear();
             };
+            if self.shown.as_ref() == Some(&now) {
+                return Ok(());
+            }
             let system = &self.system;
             system.SetIsEnabled(true)?;
             system.SetIsPlayEnabled(true)?;
@@ -139,9 +140,11 @@ mod system {
                 let video = panel.VideoProperties()?;
                 video.SetTitle(&HSTRING::from(&now.title))?;
                 video.SetSubtitle(&HSTRING::from(now.show.as_deref().unwrap_or_default()))?;
-                if let Some(address) = poster(now.poster.as_deref()) {
-                    let picture = Uri::CreateUri(&HSTRING::from(address))
-                        .and_then(|uri| RandomAccessStreamReference::CreateFromUri(&uri))?;
+                // An address Windows won't take costs the picture, not the keys.
+                let picture = poster(now.poster.as_deref())
+                    .and_then(|address| Uri::CreateUri(&HSTRING::from(address)).ok())
+                    .and_then(|uri| RandomAccessStreamReference::CreateFromUri(&uri).ok());
+                if let Some(picture) = picture {
                     panel.SetThumbnail(&picture)?;
                 }
                 panel.Update()?;
