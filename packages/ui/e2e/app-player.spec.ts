@@ -147,4 +147,21 @@ test.describe("in the Windows app", () => {
     }).toPass();
     await expect.poll(() => panel(page)).toBeNull();
   });
+
+  // The connection dropped: the file is the same, and so is what its subtitles were out by.
+  test("a film opened again after a drop keeps its sync, another source starts in sync", async ({ page }) => {
+    await page.clock.install();
+    await playSeries(page);
+    await page.clock.runFor(125_000);
+    for (const key of ["x", "x", "x"]) await page.keyboard.press(key);
+    const drop = async (says: string) => {
+      await page.evaluate(() => (window as unknown as { tutioMock: { fail(): void } }).tutioMock.fail());
+      await expect(page.getByRole("status").filter({ hasText: says })).toBeVisible();
+      await page.clock.runFor(3000);
+      await expect(pause(page)).toBeVisible();
+      return Number((await setTo(page, "sub-delay")).at(-1));
+    };
+    expect(await drop("Going back to where it stopped")).toBeCloseTo(0.3);
+    expect(await drop("Trying another")).toBe(0);
+  });
 });
