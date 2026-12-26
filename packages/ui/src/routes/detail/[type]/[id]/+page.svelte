@@ -54,7 +54,9 @@
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
 
-  let meta = $state<Meta | null>(null);
+  // Raw, as the lists below: the add-on's title (hundreds of episodes for a long show) is only
+  // ever replaced whole.
+  let meta = $state.raw<Meta | null>(null);
   let error = $state<string | null>(null);
   // The sentences for these two speak of an address the person typed: nobody typed one here.
   const why = (e: string, fallback: MessageKey) =>
@@ -93,7 +95,7 @@
   // can't overwrite them (lib/marks.ts `landSeen`).
   let touched = new TouchedMarks();
   // Where this movie / selected episode was left off, when it can resume in one click.
-  let resumable = $state<Progress | null>(null);
+  let resumable = $state.raw<Progress | null>(null);
   // Automatic mode hides the links list until the person asks to pick by hand.
   let manualOpen = $state(false);
   const auto = $derived(sourceMode() === "auto");
@@ -194,7 +196,7 @@
   // The episodes that are out: the others are never marked along with them.
   const aired = $derived(airedEpisodes(meta?.videos ?? []));
   // After marking an episode, earlier ones still unmarked: offer to mark them too.
-  let earlier = $state<Video[]>([]);
+  let earlier = $state.raw<Video[]>([]);
 
   // Bumped on every request so late answers for a previous episode/title are dropped.
   let streamSeq = 0;
@@ -554,7 +556,7 @@
 
   // "More like this": the same kind of title in its first genre a catalog can filter by,
   // Cinemeta's popular list first. Loaded once; the row itself waits until it scrolls in.
-  let browsable = $state<DiscoverCatalog[]>([]);
+  let browsable = $state.raw<DiscoverCatalog[]>([]);
   $effect(() => {
     api.discoverCatalogs().then((l) => (browsable = l)).catch(() => {});
   });
