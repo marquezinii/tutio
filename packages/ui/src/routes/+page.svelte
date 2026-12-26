@@ -46,6 +46,7 @@
   import { dismissHint as dismissInstall, hint as installHint, install, pwa } from "#lib/pwa.svelte.ts";
   import { nothingPlays } from "#lib/sources.ts";
   import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "#lib/types.ts";
+  import { today } from "#lib/today.svelte.ts";
   import { ui } from "#lib/ui.svelte.ts";
   import { activeProfile, isKids } from "#lib/session.svelte.ts";
 
@@ -61,7 +62,8 @@
   // Rows the add-ons offer before the person hid some: none at all means "install one".
   let offered = $state(back?.offered ?? 0);
   let discovered = $state.raw<DiscoverCatalog[]>(back?.discovered ?? []);
-  const year = String(new Date().getFullYear());
+  const day = $derived(today());
+  const year = $derived(day.slice(0, 4));
   // Rebuilt when settings (genres, releases) or the language change.
   const rows = $derived(buildRows(catalogs ?? [], discovered, ui, year));
   let resume = $state.raw<Progress[]>(back?.resume ?? []);
@@ -241,6 +243,8 @@
   }
 
   $effect(() => {
+    // Left open overnight: another day has other new episodes.
+    void day;
     checkImportHint().catch(() => {});
     load();
     // The default addon is installed in the background on first launch.

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatDate, t } from "#lib/i18n/index.svelte.ts";
-  import type { Progress } from "#lib/types.ts";
+  import type { Progress, Video } from "#lib/types.ts";
   import { episodeOf, formatTime, resume } from "#lib/playback.svelte.ts";
   import Icon from "./Icon.svelte";
   import { ART_RETRY_MS, artCandidates, cardBackground } from "#lib/ui.svelte.ts";
@@ -9,6 +9,7 @@
   import { onBack } from "#lib/net.svelte.ts";
   import { api } from "#lib/api.ts";
   import { upcoming } from "#lib/episodes.ts";
+  import { now } from "#lib/today.svelte.ts";
 
   let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
   const titled = $derived({ type: item.metaType, id: item.metaId });
@@ -26,17 +27,17 @@
   const upNext = $derived(item.positionSecs <= 0);
   // A queued episode may only be announced: the card says when it comes and opens the title's
   // page instead of searching for it (R-LIB-5).
-  let comes = $state<string | null>(null);
+  let queued = $state.raw<Video | null>(null);
+  const comes = $derived(queued && upcoming(queued, now()) ? (queued.released ?? null) : null);
   $effect(() => {
     const { metaType, metaId, videoId } = item;
-    comes = null;
+    queued = null;
     if (!upNext || videoId === metaId) return;
     let stale = false;
     api
       .meta(metaType, metaId)
       .then((m) => {
-        const v = m.videos.find((x) => x.id === videoId);
-        if (!stale && v && upcoming(v)) comes = v.released ?? null;
+        if (!stale) queued = m.videos.find((x) => x.id === videoId) ?? null;
       })
       .catch(() => {});
     return () => {

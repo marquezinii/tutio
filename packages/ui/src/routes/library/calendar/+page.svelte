@@ -1,9 +1,11 @@
 <script lang="ts">
   import { listen } from "#lib/api.ts";
   import { formatDate, t } from "#lib/i18n/index.svelte.ts";
-  import { groupByDay, localKey, nearDay, type DayGroup } from "#lib/calendar.ts";
+  import { groupByDay, nearDay, type DayGroup } from "#lib/calendar.ts";
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
+  import { today as currentDay } from "#lib/today.svelte.ts";
+  import { untrack } from "svelte";
   import Icon from "#lib/components/Icon.svelte";
   import type { Calendar, CalendarEpisode } from "#lib/types.ts";
 
@@ -27,14 +29,16 @@
         if (mine === turn && calendar === null) failed = true;
       });
   }
+  // Days as this device counts them, so "Today" is the person's today, also the day after the page
+  // was opened.
+  const today = $derived(currentDay());
   $effect(() => {
-    load();
+    void today;
+    untrack(() => load(false, calendar !== null));
     const off = listen("sync-changed", () => load(false, true));
     return () => void off.then((stop) => stop());
   });
 
-  // Days as this device counts them, so "Today" is the person's today.
-  const today = localKey(new Date());
   const days = $derived(groupByDay(calendar?.episodes ?? [], today));
 
   function dayName(key: string): string {
