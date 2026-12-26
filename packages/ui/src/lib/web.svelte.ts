@@ -49,6 +49,7 @@ const LOCAL: Local = {
   addon_links_on: () => false,
   addon_links_set: () => {},
   addon_link_take: () => null,
+  media_controls: () => {},
   torrent_stats: () => null,
   torrent_rest: () => {},
   torrent_resume: () => {},

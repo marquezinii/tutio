@@ -6,7 +6,7 @@ import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { forgetViewerStorage } from "./pageStorage";
 import { cacheClear, cached, cacheExpire, listMs } from "./cache";
 import { readHomePrefs, readPlayerPrefs } from "./saved";
-import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
+import type { ArgsOf, CommandName, MediaPanel, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
 import type {
   Binge,
   Chapter,
@@ -325,6 +325,7 @@ export const api = {
   setAddonLinks: (on: boolean) => invoke("addon_links_set", { on }),
   /** Windows app: the address such a link asked to install, once. Refused under the family lock. */
   takeAddonLink: () => invoke("addon_link_take"),
+  mediaControls: (now: MediaPanel | null) => invoke("media_controls", { now }),
   torrentStats: () => invoke("torrent_stats"),
   torrentRest: () => invoke("torrent_rest"),
   torrentResume: () => invoke("torrent_resume"),

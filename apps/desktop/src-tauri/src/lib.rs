@@ -5,6 +5,7 @@ mod discord;
 mod download;
 mod installs;
 mod links;
+mod media;
 mod minimized;
 mod pace;
 mod place;
@@ -35,6 +36,7 @@ pub fn run() {
             commands: &[
                 "discord_available",
                 "discord_presence",
+                "media_controls",
                 "addon_links_on",
                 "addon_links_set",
                 "addon_link_take",
@@ -42,6 +44,7 @@ pub fn run() {
             handler: Box::new(tauri::generate_handler![
                 discord::discord_available,
                 discord::discord_presence,
+                media::media_controls,
                 links::addon_links_on,
                 links::addon_links_set,
                 links::addon_link_take
@@ -59,5 +62,6 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
     // The page that would say so is gone, and the process may stay a while for an update.
     if matches!(event, WindowEvent::Destroyed) {
         discord::discord_presence(tauri::Manager::app_handle(window).clone(), None);
+        media::window_closed();
     }
 }

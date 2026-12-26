@@ -814,6 +814,7 @@ const handlers: Handlers = {
     if (waiting) changeAddons();
     return waiting;
   },
+  media_controls: () => {},
 };
 
 // `?nocast` in the first address: TMDB can't be asked about who is in a title (no token, down,

@@ -6,6 +6,8 @@ drawing video under the WebView and silent signed self-updates from GitHub Relea
 What lives here, and only here:
 
 - `src-tauri/src/player.rs`: libmpv as the `tutio_shell::Player` (video in the main window).
+- `src-tauri/src/media.rs`: the media keys and Windows' media panel (SystemMediaTransportControls).
+  Its live test needs a desktop session: `cargo test -p tutio-desktop --lib media -- --ignored`.
 - `src-tauri/src/updater.rs`: the desktop half of the silent updater (`crates/tutio-shell/src/update.rs`
   runs the schedule). Downloads the signed package (minisign; public key in `tauri.conf.json`) to
   `%LOCALAPPDATA%\app.tutio.desktop\updates`, checks it again right before installing, and installs

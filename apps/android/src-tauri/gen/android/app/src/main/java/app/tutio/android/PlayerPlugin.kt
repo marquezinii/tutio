@@ -29,6 +29,8 @@ import android.webkit.WebView
 import android.view.Gravity
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -61,6 +63,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
+import androidx.webkit.WebViewCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
@@ -94,9 +97,6 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     /** The plugin, for MainActivity's callbacks that Tauri doesn't pass on to plugins
      * (onUserLeaveHint, onPictureInPictureModeChanged). Main thread only. */
     var current: PlayerPlugin? = null
-
-    /** The play/pause button of the picture-in-picture window (a broadcast to this app only). */
-    private const val PIP_TOGGLE = "app.tutio.android.PIP_TOGGLE"
   }
 
   private val main = Handler(Looper.getMainLooper())
@@ -105,6 +105,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private var subtitleView: SubtitleView? = null
   private var ratio: AspectRatioFrameLayout? = null
   private var player: ExoPlayer? = null
+  /** The player as headsets and media keys reach it, made with it. */
+  private var controls: SystemControls? = null
 
   private var url: String? = null
   private var headers: Map<String, String> = emptyMap()
@@ -167,6 +169,11 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   // arrived, which stops its watchdog from moving on from a dead link.
   private var started = false
   private var live = false
+  // What is on, for the system's controls: the film, or the episode and its series.
+  private var title = ""
+  private var show: String? = null
+  // The page is still finding or opening a source (`keep-awake`).
+  private var opening = false
 
   private val ticker = object : Runnable {
     override fun run() {
@@ -201,6 +208,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   private fun attach(webView: WebView) {
     this.webView = webView
+    pageStarted = false
+    main.postDelayed({ explainOldWebView() }, 10_000)
     // The page lays out edge to edge; tell it where the system bars and cutouts are (CSS px),
     // on every side: in landscape the camera cutout sits left or right.
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
@@ -229,10 +238,32 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   }
 
   private var safeAreaJs: String? = null
+  // The page asked for the bars' sizes, the first thing it does: it runs.
+  private var pageStarted = false
+
+  /** The page can't even start on a WebView older than it is built for, so a screen left empty is
+   * explained from here (texts in res/values*: the page's own never loaded). */
+  private fun explainOldWebView() {
+    val provider = WebViewCompat.getCurrentWebViewPackage(activity) ?: return
+    if (!WebViewRules.tooOld(provider.versionName, pageStarted) || activity.isFinishing || activity.isDestroyed) return
+    val name = provider.applicationInfo?.loadLabel(activity.packageManager) ?: provider.packageName
+    val dialog = AlertDialog.Builder(activity)
+      .setTitle(R.string.old_webview_title)
+      .setMessage(activity.getString(R.string.old_webview_text, name, provider.versionName))
+      .setNegativeButton(R.string.old_webview_close, null)
+    val store = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${provider.packageName}"))
+    if (store.resolveActivity(activity.packageManager) != null) {
+      dialog.setPositiveButton(R.string.old_webview_update) { _, _ ->
+        runCatching { activity.startActivity(store) }
+      }
+    }
+    dialog.show()
+  }
 
   /** System bar sizes in CSS px, asked by the page at startup (it may reload). */
   @Command
   fun insets(invoke: Invoke) {
+    pageStarted = true
     val o = JSObject()
     val web = webView
     val insets = web?.let { ViewCompat.getRootWindowInsets(it) }
@@ -512,6 +543,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       }
     })
     player = p
+    controls = SystemControls(activity.applicationContext, p, ::buttonPlays) { seek(it / 1000.0) }
     return p
   }
 
@@ -523,10 +555,9 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     keepScreenOn()
   }
 
-  /** The screen stays on while a film plays (or loads to play), not while it is paused. */
   private fun keepScreenOn() {
-    val playing = host?.visibility == android.view.View.VISIBLE && player?.playWhenReady == true
-    if (playing) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    val shown = host?.visibility == android.view.View.VISIBLE
+    if (MediaRules.screenStaysOn(shown, player?.playWhenReady == true, opening)) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   }
 
@@ -732,6 +763,26 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     p.playWhenReady = go
   }
 
+  /** Play or pause from outside the page: the small window, a headset, a media key. */
+  private fun buttonPlays(on: Boolean) {
+    if (MediaRules.buttonActs(on, started, opening)) setPlaying(on)
+  }
+
+  /** Every seek, whoever asks: the page, the small window, a headset. */
+  private fun seek(seconds: Double, relative: Boolean = false, percent: Double? = null) {
+    val p = player ?: return
+    val duration = p.duration.takeIf { it != C.TIME_UNSET }
+    MediaRules.seekTarget(p.currentPosition, duration, seconds, relative, percent)?.let { p.seekTo(it) }
+  }
+
+  /** Called whenever the film, or whether it is on screen, changes. */
+  private fun updateControls() {
+    controls?.refresh(
+      on = MediaRules.hasSession(onScreen(), url != null),
+      now = SystemControls.NowPlaying(title, show, live, pipLabels.step * 1000L),
+    )
+  }
+
   private fun applyVolume() {
     player?.volume = SoundRules.playerVolume(volume, muted, ducked)
     askSound { sound.ask(boostDb = SoundRules.boostDb(volume)) }
@@ -781,6 +832,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       // In the background the ticker waits for onResume.
       if (onScreen()) main.post(ticker)
       updatePip()
+      updateControls()
       invoke.resolve()
     } catch (e: Exception) {
       invoke.reject(e.message)
@@ -814,6 +866,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     watching = false
     pipAspect = null
     updatePip()
+    updateControls()
     endFile("stop")
     invoke.resolve()
   }
@@ -832,19 +885,13 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   @Command
   fun seek(invoke: Invoke) {
-    val p = player
-    if (p != null) {
-      val args = invoke.getArgs()
-      val target = MediaRules.seekTarget(
-        position = p.currentPosition,
-        duration = p.duration.takeIf { it != C.TIME_UNSET },
-        seconds = args.optDouble("seconds", 0.0),
-        relative = args.optBoolean("relative"),
-        // A share of the title (keys 0-9).
-        percent = if (args.has("percent")) args.optDouble("percent", 0.0) else null,
-      )
-      if (target != null) p.seekTo(target)
-    }
+    val args = invoke.getArgs()
+    seek(
+      seconds = args.optDouble("seconds", 0.0),
+      relative = args.optBoolean("relative"),
+      // A share of the title (keys 0-9).
+      percent = if (args.has("percent")) args.optDouble("percent", 0.0) else null,
+    )
     invoke.resolve()
   }
 
@@ -1029,6 +1076,11 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       ctl.hide(WindowInsetsCompat.Type.systemBars())
     } else {
       ctl.show(WindowInsetsCompat.Type.systemBars())
+      // The swipe's brightness and the hold on the screen were the player's; the next episode's
+      // keeps the first (it never leaves full screen).
+      setBrightness(-1.0)
+      opening = false
+      keepScreenOn()
     }
     // The player screen opening: the page starts its brightness swipe from here, and offers
     // the small window where the phone has one.
@@ -1060,10 +1112,31 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   /** Screen brightness for the swipe gesture (0..1), or -1 to follow the system again. */
   @Command
   fun brightness(invoke: Invoke) {
-    val v = invoke.getArgs().optDouble("value", -1.0)
+    setBrightness(invoke.getArgs().optDouble("value", -1.0))
+    invoke.resolve()
+  }
+
+  private fun setBrightness(v: Double) {
     val lp = activity.window.attributes
     lp.screenBrightness = if (v < 0) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else v.coerceIn(0.01, 1.0).toFloat()
     activity.window.attributes = lp
+  }
+
+  /** The page is finding or opening a source, or no longer. */
+  @Command
+  fun keepAwake(invoke: Invoke) {
+    opening = invoke.getArgs().optBoolean("on")
+    keepScreenOn()
+    invoke.resolve()
+  }
+
+  /** What the system's controls call the film. */
+  @Command
+  fun nowPlaying(invoke: Invoke) {
+    val args = invoke.getArgs()
+    title = args.optString("title")
+    show = if (args.isNull("show")) null else args.getString("show")
+    updateControls()
     invoke.resolve()
   }
 
@@ -1081,6 +1154,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     pausedForLeaving = player?.playWhenReady == true
     player?.let { if (it.playWhenReady) it.playWhenReady = false }
     main.removeCallbacks(ticker)
+    updateControls()
   }
 
   // The small window was closed (or the app left some other way): pause as on leaving. Nothing
@@ -1112,6 +1186,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     freshAudioForCall = false
     main.removeCallbacks(ticker)
     if (player?.let { it.playbackState != Player.STATE_IDLE } == true) main.post(ticker)
+    updateControls()
   }
 
   /** Whether the app is on screen: background sync waits while it isn't. */
@@ -1127,8 +1202,10 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   // The film's shape (thousandths), for the small window; null until the size is known.
   private var pipAspect: Pair<Int, Int>? = null
   private var pipReceiver: BroadcastReceiver? = null
-  // The play/pause button's names, in the app's language (the page sends them).
-  private var pipNames = "Play" to "Pause"
+  /** The buttons' names, in the app's language, and how far back and forward go (seconds). */
+  private class PipLabels(val play: String, val pause: String, val back: String, val forward: String, val step: Int)
+  // Until the page sends them.
+  private var pipLabels = PipLabels("Play", "Pause", "Back", "Forward", 10)
 
   private fun pipSupported() =
     PipRules.supported(Build.VERSION.SDK_INT, activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE))
@@ -1140,50 +1217,67 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     PipRules.enterOnLeave(url != null && watching, started, player?.playWhenReady == true)
 
   /**
-   * Tells Android, ahead of time, the small window's shape and its play/pause button, and (12+)
+   * Tells Android, ahead of time, the small window's shape and its buttons, and (12+)
    * whether leaving the app enters it by itself. Called whenever one of those changes.
    */
   private fun updatePip() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !pipSupported()) return
     try {
-      activity.setPictureInPictureParams(pipParams())
+      activity.setPictureInPictureParams(PipWindow().params())
     } catch (e: Exception) {
       // A shape this phone won't take, or the activity going away: the defaults stay.
       android.util.Log.w("Tutio", "picture-in-picture params refused", e)
     }
   }
 
-  @SuppressLint("NewApi") // callers check Android 8
-  private fun pipParams(): PictureInPictureParams {
-    val b = PictureInPictureParams.Builder()
-    pipAspect?.let { (num, den) -> b.setAspectRatio(Rational(num, den)) }
-    b.setActions(pipActions())
-    if (Build.VERSION.SDK_INT >= PipRules.AUTO_ENTER_SDK) b.setAutoEnterEnabled(pipOnLeave())
-    return b.build()
+  /** Not one of the plugin's own methods: Tauri lists those with their types as the app starts, and
+   * on Android 7, which has no PictureInPictureParams, Tutio closed right there. */
+  @RequiresApi(Build.VERSION_CODES.O)
+  private inner class PipWindow {
+    fun params(): PictureInPictureParams {
+      val b = PictureInPictureParams.Builder()
+      pipAspect?.let { (num, den) -> b.setAspectRatio(Rational(num, den)) }
+      b.setActions(pipActions())
+      if (Build.VERSION.SDK_INT >= PipRules.AUTO_ENTER_SDK) b.setAutoEnterEnabled(pipOnLeave())
+      return b.build()
+    }
   }
 
-  /** Play or pause, whichever the film isn't doing. Through setPlaying, like the page's button:
-   * the audio focus and a call in progress are handled the same way. */
+  /** Back, play or pause (whichever the film isn't doing) and forward. */
   @SuppressLint("NewApi")
   private fun pipActions(): List<RemoteAction> {
     ensurePipReceiver()
     val playing = player?.playWhenReady == true
-    val intent = Intent(PIP_TOGGLE).setPackage(activity.packageName)
-    val pending = PendingIntent.getBroadcast(activity, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    val label = if (playing) pipNames.second else pipNames.first
-    val icon = Icon.createWithResource(activity, if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
-    return listOf(RemoteAction(icon, label, label, pending))
+    return PipRules.actions(live, activity.maxNumPictureInPictureActions).map { action ->
+      val (label, icon) = when (action) {
+        PipAction.BACK -> pipLabels.back to android.R.drawable.ic_media_rew
+        PipAction.TOGGLE ->
+          if (playing) pipLabels.pause to android.R.drawable.ic_media_pause
+          else pipLabels.play to android.R.drawable.ic_media_play
+        PipAction.FORWARD -> pipLabels.forward to android.R.drawable.ic_media_ff
+      }
+      val intent = Intent(action.broadcast).setPackage(activity.packageName)
+      val pending = PendingIntent.getBroadcast(activity, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+      RemoteAction(Icon.createWithResource(activity, icon), label, label, pending)
+    }
   }
 
   private fun ensurePipReceiver() {
     if (pipReceiver != null) return
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == PIP_TOGGLE) player?.let { setPlaying(!it.playWhenReady) }
+        when (PipAction.entries.find { it.broadcast == intent.action }) {
+          PipAction.BACK -> seek(-pipLabels.step.toDouble(), relative = true)
+          // As the page's button does it: the audio focus and a call in progress count the same.
+          PipAction.TOGGLE -> player?.let { buttonPlays(!it.playWhenReady) }
+          PipAction.FORWARD -> seek(pipLabels.step.toDouble(), relative = true)
+          null -> {}
+        }
       }
     }
-    // Not exported: only this app's own PendingIntent (the small window's button) reaches it.
-    ContextCompat.registerReceiver(activity.applicationContext, receiver, IntentFilter(PIP_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED)
+    val buttons = IntentFilter().apply { PipAction.entries.forEach { addAction(it.broadcast) } }
+    // Not exported: only this app's own PendingIntents (the small window's buttons) reach it.
+    ContextCompat.registerReceiver(activity.applicationContext, receiver, buttons, ContextCompat.RECEIVER_NOT_EXPORTED)
     pipReceiver = receiver
   }
 
@@ -1191,7 +1285,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
   private fun enterPip(): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !pipSupported()) return false
     return try {
-      activity.enterPictureInPictureMode(pipParams())
+      activity.enterPictureInPictureMode(PipWindow().params())
     } catch (e: Exception) {
       android.util.Log.w("Tutio", "picture-in-picture refused", e)
       false
@@ -1215,6 +1309,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     inPip = on
     webView?.visibility = if (on) android.view.View.INVISIBLE else android.view.View.VISIBLE
     property("pip", on)
+    updateControls()
     if (on) {
       if (pausedForLeaving) {
         pausedForLeaving = false
@@ -1232,13 +1327,19 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     invoke.resolve()
   }
 
-  /** The small window's play/pause names, in the app's language. */
+  /** The small window's buttons: their names, in the app's language, and the step. */
   @Command
   fun pipLabels(invoke: Invoke) {
-    val args = invoke.getArgs()
-    pipNames = args.optString("play", pipNames.first) to args.optString("pause", pipNames.second)
-    updatePip()
-    invoke.resolve()
+    try {
+      val args = invoke.getArgs()
+      fun name(key: String) = args.getString(key)
+      pipLabels = PipLabels(name("play"), name("pause"), name("back"), name("forward"), args.getInt("step"))
+      updatePip()
+      updateControls()
+      invoke.resolve()
+    } catch (e: JSONException) {
+      invoke.reject(e.message)
+    }
   }
 
   override fun onDestroy(activity: AppCompatActivity) {
@@ -1255,10 +1356,12 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     main.removeCallbacks(subsArrived)
     watching = false
     abandonFocus()
+    url = null
+    updateControls()
+    controls = null
     player?.removeListener(listener)
     player?.release()
     player = null
-    url = null
     sideSubs.clear()
     host = null
     subtitleView = null
