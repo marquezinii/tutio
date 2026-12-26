@@ -97,7 +97,7 @@ export const en = {
   "detail.pickEpisode": "Choose an episode to see where to watch it.",
   "detail.addonFailed": "This add-on didn't answer.",
   "detail.noSources": "None of your installed add-ons has sources for this title.",
-  "detail.sourcesFailed": "None of your add-ons answered. Check your connection and open the title again.",
+  "detail.sourcesFailed": "None of your add-ons answered. Check your connection and try again.",
   "detail.manageAddons": "Manage add-ons",
 
   // search

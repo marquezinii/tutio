@@ -96,7 +96,7 @@ export default {
   "detail.pickEpisode": "Elige un episodio para ver dónde mirarlo.",
   "detail.addonFailed": "Este complemento no respondió.",
   "detail.noSources": "Ninguno de tus complementos tiene fuentes para este título.",
-  "detail.sourcesFailed": "Ninguno de tus complementos respondió. Revisa tu conexión y vuelve a abrir el título.",
+  "detail.sourcesFailed": "Ninguno de tus complementos respondió. Revisa tu conexión e inténtalo de nuevo.",
   "detail.manageAddons": "Administrar complementos",
 
   "search.placeholder": "Películas, series, personas…",

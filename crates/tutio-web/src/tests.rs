@@ -1157,7 +1157,8 @@ async fn video_addon() -> MockServer {
             {"infoHash": "abc", "title": "Film 1080p"},
             {"url": "https://cdn.example.com/film.mp4", "title": "Film 1080p WEB-DL"},
             {"url": "https://cdn.example.com/film-hevc.mkv", "title": "Film 2160p HEVC"},
-            {"url": "http://cdn.example.com/film.mp4", "title": "Film 720p"}
+            {"url": "http://cdn.example.com/film.mp4", "title": "Film 720p"},
+            {"externalUrl": "https://www.netflix.com/title/1", "title": "Netflix"}
         ]})))
         .mount(&server)
         .await;
@@ -1238,6 +1239,8 @@ async fn a_browser_is_offered_only_sources_it_plays() {
         .map(|s| s["url"].as_str().unwrap())
         .collect();
     assert_eq!(urls, ["https://cdn.example.com/film.mp4"]);
+    // The torrent, the HEVC one and the http one play in the apps; Netflix's page nowhere.
+    assert_eq!(sent["onlyInApp"], 3);
 
     let batch = beside_its_tasks(
         &page,

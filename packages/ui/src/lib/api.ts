@@ -75,15 +75,18 @@ function holdUpdates(ms: number) {
   void invoke("update_hold", { ms }).catch(() => {});
 }
 
+/** An add-on's sources; `onlyInApp`: how many more it sent that play only in the apps (a browser). */
+type OnStreams = (r: AddonResult<Stream[]>, onlyInApp?: number) => void;
+
 let streamsAsked = 0;
 /**
  * The manual list in a browser: the worker sends each add-on's sources (only those this
  * browser plays) as a `streams` event under this request's own channel, like the apps' Channel.
  */
-async function webStreams(kind: string, id: string, onResult: (r: AddonResult<Stream[]>) => void): Promise<number> {
+async function webStreams(kind: string, id: string, onResult: OnStreams): Promise<number> {
   const channel = `s${++streamsAsked}`;
-  const off = await webListen<{ channel: string; result: AddonResult<Stream[]> }>("streams", (e) => {
-    if (e.payload?.channel === channel) onResult(e.payload.result);
+  const off = await webListen<{ channel: string; result: AddonResult<Stream[]>; onlyInApp?: number }>("streams", (e) => {
+    if (e.payload?.channel === channel) onResult(e.payload.result, e.payload.onlyInApp);
   });
   try {
     return (await askWorker("streams", { kind, id, channel })) as number;
@@ -213,11 +216,11 @@ export const api = {
   clearCache: () => invoke("cache_clear").finally(cacheClear),
   meta: (type: string, id: string) =>
     cached(JSON.stringify(["meta", type, id]), 3 * MIN, () => invoke("meta", { kind: type, id })),
-  streams: (type: string, id: string, onResult: (r: AddonResult<Stream[]>) => void) => {
+  streams: (type: string, id: string, onResult: OnStreams) => {
     if (inWeb) return webStreams(type, id, onResult);
     if (!inTauri) return Promise.resolve(0);
     const channel = new Channel<AddonResult<Stream[]>>();
-    channel.onmessage = onResult;
+    channel.onmessage = (r) => onResult(r);
     return invoke("streams", { kind: type, id, onResult: channel });
   },
   /** The followed series' episodes of the last week and the next month (lib/calendar.ts). With

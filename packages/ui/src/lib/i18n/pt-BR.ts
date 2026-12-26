@@ -96,7 +96,7 @@ export default {
   "detail.pickEpisode": "Escolha um episódio para ver de onde assistir.",
   "detail.addonFailed": "Este addon não respondeu.",
   "detail.noSources": "Nenhum addon instalado tem fontes para este título.",
-  "detail.sourcesFailed": "Nenhum dos seus addons respondeu. Confira sua conexão e abra o título de novo.",
+  "detail.sourcesFailed": "Nenhum dos seus addons respondeu. Confira sua conexão e tente de novo.",
   "detail.manageAddons": "Gerenciar addons",
 
   "search.placeholder": "Filmes, séries, pessoas…",

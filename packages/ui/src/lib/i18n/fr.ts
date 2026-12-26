@@ -96,7 +96,7 @@ export default {
   "detail.pickEpisode": "Choisissez un épisode pour voir où le regarder.",
   "detail.addonFailed": "Cette extension n'a pas répondu.",
   "detail.noSources": "Aucune de vos extensions n'a de source pour ce titre.",
-  "detail.sourcesFailed": "Aucune de vos extensions n'a répondu. Vérifiez votre connexion et rouvrez le titre.",
+  "detail.sourcesFailed": "Aucune de vos extensions n'a répondu. Vérifiez votre connexion et réessayez.",
   "detail.manageAddons": "Gérer les extensions",
 
   "search.placeholder": "Films, séries, personnes…",

@@ -123,6 +123,10 @@
   const seasonless = $derived(!!meta && !hasSeasons(meta.videos));
   const isSeries = $derived(!!meta && meta.videos.length > 0 && type !== "movie");
   const streamCount = $derived(groups.reduce((n, g) => n + g.streams.length, 0));
+  /** Some of its add-ons gave no answer: they can be asked again. */
+  const someFailed = $derived(groups.some((g) => g.error));
+  /** In a browser: how many sources play only in the apps. */
+  const onlyInApp = $derived(groups.reduce((n, g) => n + (g.onlyInApp ?? 0), 0));
   const sourcesFailed = $derived(
     outcome(groups.map((g) => (g.error ? { status: "err" as const } : { status: "ok" as const, data: g.streams }))) === "failed",
   );
@@ -223,6 +227,7 @@
   // It failed for want of internet, most likely: asked again once it is back.
   onBack(() => {
     if (error) tries++;
+    else if (showList && !loadingStreams && sourcesFailed) askSources();
   });
 
   // Bumped when the title changes: a seen mark that fails to save for the previous one
@@ -383,12 +388,13 @@
     loadingStreams = true;
     streamsAskedAt = Date.now();
     api
-      .streams(type, videoId, (r) => {
+      .streams(type, videoId, (r, onlyInApp) => {
         if (mine !== streamSeq) return;
+        const { addonName: addon, addonUrl } = r;
         const entry =
           r.status === "ok"
-            ? { addon: r.addonName, addonUrl: r.addonUrl, streams: r.data }
-            : { addon: r.addonName, addonUrl: r.addonUrl, streams: [], error: r.message };
+            ? { addon, addonUrl, streams: r.data, onlyInApp }
+            : { addon, addonUrl, streams: [], error: r.message };
         groups = [...groups, entry];
       })
       .catch((e) => {
@@ -415,6 +421,12 @@
   /** Asks every add-on (again) for the list on screen. */
   function askSources() {
     if (meta) loadStreams(selected?.id ?? meta.id);
+  }
+
+  function tryAgain() {
+    askSources();
+    // The button leaves with the failure it was for.
+    sourcesEl?.focus({ preventScroll: true });
   }
 
   function selectEpisode(v: Video) {
@@ -744,6 +756,10 @@
       >{:else}{name}{/if}{/each}
 {/snippet}
 
+{#snippet getApp(look: string)}
+  <a class={look} href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
+{/snippet}
+
 <!-- There from the start: a title that takes long to answer can be left. -->
 {#snippet backButton()}
   <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
@@ -1016,9 +1032,19 @@
               <div class="stream-ph skeleton"></div>
             {:else if streamCount === 0}
               <div class="empty">
-                <p role="status">{sourcesFailed ? t("detail.sourcesFailed") : t("detail.noSources")}</p>
-                {#if !isKids()}<a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>{/if}
+                <p role="status">{sourcesFailed ? t("detail.sourcesFailed") : onlyInApp ? t("web.onlyInApp") : t("detail.noSources")}</p>
+                <div class="ways">
+                  {#if someFailed}<button class="btn primary" onclick={tryAgain}>{t("common.retry")}</button>{/if}
+                  {#if onlyInApp}
+                    {@render getApp("btn")}
+                  {:else if !isKids()}
+                    <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
+                  {/if}
+                </div>
               </div>
+            {:else}
+              {#if onlyInApp}<p class="hint small more-in-app">{t("web.onlyInApp")} {@render getApp("in-text")}</p>{/if}
+              {#if someFailed}<button class="btn small again" onclick={tryAgain}>{t("common.retry")}</button>{/if}
             {/if}
           {/if}
         </div>
@@ -1765,6 +1791,19 @@
   }
   .hint.small {
     font-size: 12.5px;
+  }
+  .more-in-app {
+    margin: 12px 0;
+    line-height: 1.5;
+  }
+  .in-text {
+    color: var(--slate-2);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .again {
+    margin-top: 6px;
   }
   .stream {
     width: 100%;
