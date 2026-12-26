@@ -365,6 +365,7 @@ export default {
   "signup.already": "Vous avez déjà un compte avec cet e-mail ? Alors aucun code n'est envoyé : connectez-vous, ou utilisez « Mot de passe oublié ? ».",
   "sync.title": "Compte et synchronisation",
   "sync.text": "Facultatif. Connectez-vous pour retrouver où vous en étiez, votre bibliothèque et vos profils sur tous vos appareils. Tutio fonctionne entièrement sans compte.",
+  "sync.textWeb": "Facultatif. Sans compte, ce que vous faites ici reste uniquement dans ce navigateur, et effacer ses données le supprime. Connectez-vous pour le retrouver sur tous vos appareils, ou exportez une sauvegarde.",
   "sync.unavailable": "La synchronisation n'est pas encore configurée dans cette version. Vous pouvez utiliser une sauvegarde pour transférer vos données.",
   "sync.email": "E-mail",
   "sync.password": "Mot de passe",

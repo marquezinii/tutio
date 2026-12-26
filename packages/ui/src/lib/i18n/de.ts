@@ -366,6 +366,7 @@ export default {
   "signup.already": "Du hast schon ein Konto mit dieser E-Mail? Dann kommt kein Code: Melde dich an oder nutze „Passwort vergessen?“.",
   "sync.title": "Konto und Synchronisierung",
   "sync.text": "Optional. Melde dich an, damit Fortschritt, Mediathek und Profile auf all deinen Geräten gleich bleiben. Tutio funktioniert vollständig ohne Konto.",
+  "sync.textWeb": "Optional. Ohne Konto bleibt alles, was du hier machst, nur in diesem Browser, und wer dessen Daten löscht, löscht es mit. Melde dich an, um es auf all deinen Geräten zu haben, oder exportiere ein Backup.",
   "sync.unavailable": "Die Cloud-Synchronisierung ist in dieser Version noch nicht eingerichtet. Du kannst deine Daten per Backup-Datei übertragen.",
   "sync.email": "E-Mail",
   "sync.password": "Passwort",

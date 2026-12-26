@@ -372,6 +372,7 @@ export const en = {
   "signup.already": "Already have an account with this email? Then no code is sent: sign in, or use “Forgot your password?”.",
   "sync.title": "Account and sync",
   "sync.text": "Optional. Sign in to keep where you stopped, your library and profiles in step across your devices. Tutio works fully without an account.",
+  "sync.textWeb": "Optional. Without an account, what you do here stays only in this browser, and clearing its data erases it. Sign in to keep it on all your devices, or export a backup.",
   "sync.unavailable": "Cloud sync isn't set up in this build yet. You can still use a backup file to move your data.",
   "sync.email": "Email",
   "sync.password": "Password",

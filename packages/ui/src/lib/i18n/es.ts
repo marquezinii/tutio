@@ -364,6 +364,7 @@ export default {
   "signup.already": "¿Ya tienes una cuenta con este correo? Entonces no se envía ningún código: inicia sesión o usa “¿Olvidaste tu contraseña?”.",
   "sync.title": "Cuenta y sincronización",
   "sync.text": "Opcional. Inicia sesión para mantener dónde te quedaste, tu biblioteca y tus perfiles iguales en todos tus dispositivos. Tutio funciona completo sin cuenta.",
+  "sync.textWeb": "Opcional. Sin cuenta, lo que haces aquí se queda solo en este navegador, y borrar sus datos lo elimina. Inicia sesión para tenerlo en todos tus dispositivos, o exporta una copia de seguridad.",
   "sync.unavailable": "La sincronización en la nube aún no está configurada en esta versión. Puedes usar una copia de seguridad para mover tus datos.",
   "sync.email": "Correo electrónico",
   "sync.password": "Contraseña",

@@ -299,6 +299,14 @@ test("importing in a browser is from Stremio or a list, never from Nuvio", async
   await expect(page.getByLabel("Or paste a list here")).toBeVisible();
 });
 
+// What is done here is in this browser alone until there is an account: the account section says so.
+test("without an account, Settings says where what you do here is kept", async ({ context, page }) => {
+  await webVersion(context);
+  await page.goto("/settings");
+  await expect(page.locator("#sync")).toContainText("stays only in this browser");
+  await expect(page.locator("#sync")).toContainText("export a backup");
+});
+
 // What the account says of itself is a whole sentence here: beside the button, on a phone, it was
 // a column of single words with the button over it.
 test("on a phone an account whose sign-in expired says so in lines that can be read", async ({ context, page }) => {
