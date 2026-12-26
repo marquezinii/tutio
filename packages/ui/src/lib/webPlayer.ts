@@ -67,8 +67,9 @@ const atBottom = new WeakSet<VTTCue>();
 let startingVolumeSet = false;
 let atEnd = false;
 let shownPicture = false;
-/** Where this title was asked to start (0: its beginning). */
-let startAt = 0;
+/** Where this title was asked to start (0: its beginning). Null: wherever the browser would, which
+ * for a live stream is what is on now. */
+let startAt: number | null = null;
 
 // ---- sound modes ------------------------------------------------------------------------
 let mode: SoundMode = "original";
@@ -149,8 +150,8 @@ async function setMode(to: SoundMode) {
   }
 }
 
-/** Loads the film by `how`, from `at` seconds. */
-async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
+/** Loads the film by `how`, from `at` seconds (null: see `startAt`). */
+async function load(v: HTMLVideoElement, how: Way, at: number | null, mine: number) {
   way = how;
   hls?.destroy();
   hls = null;
@@ -167,7 +168,8 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
   if (mine !== generation) throw "cancelled";
   if (!Hls.isSupported()) throw "no_playable_source";
   // No worker: the page's CSP allows workers from this host only, not from blob: addresses.
-  const h = new Hls({ enableWorker: false, startPosition: at || -1 });
+  // A start it isn't told it chooses, and in a list still being written that is near the end.
+  const h = new Hls({ enableWorker: false, startPosition: at ?? -1 });
   h.on(Hls.Events.ERROR, (_e, data) => {
     if (mine !== generation || hls !== h) return;
     // A piece that can't be had is asked for again for half a minute, longer than the page waits
@@ -188,10 +190,13 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
   hls = h;
 }
 
+/** Where what plays goes on from when it is loaded again: a live stream, from what is on now. A film
+ * whose list is still being written has no end either, and does have a place. */
+const placeIn = (v: HTMLVideoElement) => (startAt === null && !Number.isFinite(v.duration) ? null : v.currentTime);
+
 /** The same film another way, at the same moment. For the page nothing was loaded anew. */
 async function swap(v: HTMLVideoElement, to: Way, mine: number) {
-  // A live stream goes on from its edge.
-  const at = Number.isFinite(v.duration) ? v.currentTime : 0;
+  const at = placeIn(v);
   const [paused, speed] = [v.paused, v.playbackRate];
   swapping = true;
   // An error alone doesn't end the wait: `broke` may be loading the film the plain way, and
@@ -234,7 +239,7 @@ function broke(old: HTMLVideoElement, error: string) {
     emit({ type: "endFile", reason: "error", error });
     return;
   }
-  const at = shownPicture ? old.currentTime : startAt;
+  const at = shownPicture ? placeIn(old) : startAt;
   const [paused, speed] = [shownPicture && old.paused, old.playbackRate];
   const mine = generation;
   offerSound(null);
@@ -324,6 +329,8 @@ function element(): HTMLVideoElement {
   const mine = () => !swapping && v.dataset.generation === String(generation);
   v.addEventListener("loadedmetadata", () => {
     if (!mine()) return;
+    // The browser's own HLS opens a list still being written near its end too.
+    if (startAt === 0 && !shownPicture && playlist && way !== "hls" && !Number.isFinite(v.duration) && v.seekable.length) v.currentTime = v.seekable.start(0);
     emit({ type: "fileLoaded" });
     prop("duration", Number.isFinite(v.duration) ? v.duration : 0);
     prop("track-list", trackList());
@@ -542,7 +549,7 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
   failed.clear();
   v.dataset.generation = String(mine);
   offerSound(null);
-  startAt = resumeAt ?? 0;
+  startAt = resumeAt;
   const p = await prefs();
   if (mine !== generation) throw "cancelled";
   styleCues(p);
