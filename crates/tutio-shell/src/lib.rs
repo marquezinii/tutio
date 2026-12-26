@@ -6,6 +6,8 @@
 mod closing;
 pub mod commands;
 pub mod player;
+#[cfg(any(windows, test))]
+mod start_box;
 pub mod state;
 pub mod update;
 
@@ -108,14 +110,20 @@ fn report_panics() {
             &format!("Tutio stopped on an internal error: {info}"),
         );
         #[cfg(windows)]
-        message_box(&format!("Tutio stopped on an internal error.\n\n{info}"));
+        message_box(
+            &format!("Tutio stopped on an internal error.\n\n{info}"),
+            false,
+        );
         default(info);
     }));
 }
 
+/// With OK, or with Yes and No when it `asks`; whether the answer was Yes.
 #[cfg(windows)]
-fn message_box(text: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+fn message_box(text: &str, asks: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_ICONERROR, MB_OK, MB_YESNO, MessageBoxW,
+    };
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let (text, title) = (wide(text), wide("Tutio"));
     // SAFETY: both are NUL-terminated UTF-16 strings that outlive the call; no owner window.
@@ -124,19 +132,26 @@ fn message_box(text: &str) {
             std::ptr::null_mut(),
             text.as_ptr(),
             title.as_ptr(),
-            MB_OK | MB_ICONERROR,
-        )
-    };
+            if asks { MB_YESNO } else { MB_OK } | MB_ICONERROR,
+        ) == IDYES
+    }
 }
 
-/// The app could not start (its data folder can't be opened, ...): say so instead of
-/// vanishing without a word, which is what a panic does in a windowed app.
-fn fatal_start(error: &dyn std::fmt::Display) -> ! {
-    tracing::error!(%error, "Tutio could not start");
+/// The app could not start: say so instead of vanishing without a word, which is what a panic
+/// does in a windowed app. `data` is the database, when opening it is what failed.
+fn fatal_start(error: &dyn std::fmt::Display, data: Option<&std::path::Path>) -> ! {
+    tracing::error!(%error, ?data, "Tutio could not start");
     #[cfg(target_os = "android")]
     logcat(LOG_ERROR, &format!("Tutio could not start: {error}"));
     #[cfg(windows)]
-    message_box(&format!("Tutio couldn't start.\n\n{error}"));
+    {
+        // SAFETY: a plain query with no pointers.
+        let langid = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+        let (text, asks) = start_box::start_box(langid, &error.to_string(), data);
+        if message_box(&text, asks) {
+            let _ = tauri_plugin_opener::open_url(start_box::SITE, None::<&str>);
+        }
+    }
     std::process::exit(1)
 }
 
@@ -277,7 +292,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             if let Some(window) = app.config().app.windows.first().filter(|w| !w.create)
                 && let Err(e) = open_window(app.handle(), window)
             {
-                fatal_start(&e);
+                fatal_start(&e, None);
             }
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");
             // Not `?`: an Err from setup becomes a panic inside Tauri, and the app would vanish.
@@ -291,14 +306,20 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                     logcat(LOG_ERROR, &format!("Tutio could not start: {e}"));
                     app.state::<commands::app::StartFailure>()
                         .set(e.to_string());
+                    // The version that fixes it still comes (the page offers to look now).
+                    spawn_update_loop(app.handle().clone(), in_foreground);
                     return Ok(());
                 }
                 #[cfg(not(target_os = "android"))]
-                Err(e) => fatal_start(&e),
+                Err(e) => {
+                    let dir = app.path().app_data_dir().unwrap_or_default();
+                    fatal_start(&e, Some(&dir.join(state::DATABASE)))
+                }
             };
             app.manage(state);
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                commands::backup::forget_old_safety_copies(&handle);
                 handle.state::<state::AppState>().clear_stale_cache().await;
             });
             spawn_sync_loop(app.handle().clone(), in_foreground);
@@ -314,7 +335,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             }
         })
         .build(context)
-        .unwrap_or_else(|e| fatal_start(&e))
+        .unwrap_or_else(|e| fatal_start(&e, None))
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { code, api, .. } => {
                 let stays = match code {

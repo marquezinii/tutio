@@ -387,6 +387,8 @@ export default {
   "sync.signOut": "Sair",
   "sync.signOutHint":
     "Ao sair, os perfis, a biblioteca, as listas, os addons, o progresso e as marcas de visto desta conta saem deste aparelho. Eles continuam na sua conta. O que os perfis têm só neste aparelho, como as escolhas em Descobrir ou um serviço conectado, é apagado.",
+  "sync.signOutCopy":
+    "O Tutio guarda uma cópia de tudo isso na pasta dele neste computador por 30 dias, como último recurso.",
   "sync.confirmSignOut": "Sair deste aparelho",
   "sync.signOutUnsent":
     "Algumas alterações ainda não chegaram à sua conta (sem conexão?). Se você sair agora, elas se perdem. Para guardá-las, escolha antes “Exportar backup”.",
@@ -426,6 +428,7 @@ export default {
   "err.addon_needs_setup": "Este addon precisa ser configurado antes, na página dele. Termine lá e cole aqui o endereço que ele gerar.",
   "err.request_failed": "Não deu para conectar. Confira sua conexão e, se digitou um endereço, veja se está certo.",
   "err.storage_failed": "O Tutio não conseguiu ler ou salvar os dados neste aparelho. Veja se há espaço livre e tente de novo.",
+  "err.storage_damaged": "Os dados do Tutio neste aparelho estão danificados e não podem ser lidos. Reiniciar o aparelho pode ajudar.",
   "err.unexpected": "Algo deu errado. Tente de novo daqui a pouco.",
   "err.bad_answer": "A resposta do servidor não serviu. Ele pode estar com problemas, ou o endereço pode estar errado.",
   "err.no_details": "Nenhum dos seus addons tem os detalhes deste título.",

@@ -27,7 +27,7 @@
   import { canLocalize } from "#lib/localize.svelte.ts";
   import { feedbackMailto, osLabel } from "#lib/feedback.ts";
   import { LANG_CHOICES, isKnownLang, langValue, withFallback } from "#lib/langChoices.ts";
-  import { describeUpdate } from "#lib/updateLine.ts";
+  import { describeUpdate, tapInstalls } from "#lib/updateLine.ts";
   import { install, pwa } from "#lib/pwa.svelte.ts";
   import { SOUND_MODES, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SoundMode, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
@@ -891,9 +891,7 @@
       <p>{t(inWeb ? "settings.updatesTextWeb" : isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
     </header>
     <div class="row wrap">
-      <!-- No button where a tap can't help (another key's copy, a phone that can't take it, a
-           device policy): it would only fail again. -->
-      {#if upd?.ready && !upd.busy && (upd.blocked || !isAndroid) && !["incompatible", "device", "restricted"].includes(upd.blocked ?? "")}
+      {#if upd && tapInstalls(upd) && (upd.blocked || !isAndroid)}
         {@const allow = upd.blocked === "permission" || upd.blocked === "autoblocker"}
         <button class="btn primary" onclick={applyUpdate} disabled={updates.applying}>
           {t(allow ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : inWeb ? "settings.updateReload" : "settings.updateRestart")}

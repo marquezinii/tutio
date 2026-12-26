@@ -154,11 +154,14 @@ fn refresh_manifests(app: &AppHandle) {
     });
 }
 
+/// The database, in the app's data folder.
+pub(crate) const DATABASE: &str = "tutio.db";
+
 impl AppState {
     pub fn init(app: &AppHandle, new_player: NewPlayer) -> anyhow::Result<Self> {
         let data_dir = app.path().app_data_dir()?;
         std::fs::create_dir_all(&data_dir)?;
-        let store = Store::open(data_dir.join("tutio.db"))?;
+        let store = Store::open(data_dir.join(DATABASE))?;
         // Responses older than a month are never shown again; keep the file small.
         let _ = store.cache_prune(30 * 24 * 3600);
         // Links nobody played for a month say nothing any more.
@@ -353,21 +356,10 @@ impl AppState {
         Ok(())
     }
 
-    pub async fn install_addon(&self, url: &str) -> anyhow::Result<Addon> {
+    /// The add-on installed, and whether its address is new here (`Store::install_addon`).
+    pub async fn install_addon(&self, url: &str) -> anyhow::Result<(Addon, bool)> {
         let addon = self.client.install_typed(url).await?;
-        {
-            let st = self.store.lock().unwrap();
-            st.upsert_addon(&addon)?;
-            // Adding an add-on that is here but switched off switches it back on: the list
-            // shows it on, so the store (and the account) must say so too.
-            if st
-                .addons()?
-                .iter()
-                .any(|a| a.transport_url == addon.transport_url && !a.enabled)
-            {
-                st.set_addon_enabled(&addon.transport_url, true)?;
-            }
-        }
+        let new = self.store.lock().unwrap().install_addon(&addon)?;
         let mut addons = self.addons.write().await;
         match addons
             .iter_mut()
@@ -376,7 +368,7 @@ impl AppState {
             Some(existing) => *existing = addon.clone(),
             None => addons.push(addon.clone()),
         }
-        Ok(addon)
+        Ok((addon, new))
     }
 
     /// The torrent engine, started if none is running.

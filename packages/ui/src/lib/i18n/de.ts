@@ -389,6 +389,8 @@ export default {
   "sync.signOut": "Abmelden",
   "sync.signOutHint":
     "Beim Abmelden werden die Profile, die Mediathek, die Listen, die Add-ons, der Fortschritt und die Gesehen-Markierungen dieses Kontos von diesem Gerät entfernt. In deinem Konto bleiben sie erhalten. Was die Profile nur auf diesem Gerät haben, etwa ihre Angaben in Entdecken oder einen verbundenen Dienst, wird gelöscht.",
+  "sync.signOutCopy":
+    "Tutio behält eine Kopie von alldem 30 Tage lang in seinem eigenen Ordner auf diesem Computer, als letzte Reserve.",
   "sync.confirmSignOut": "Auf diesem Gerät abmelden",
   "sync.signOutUnsent":
     "Einige Änderungen sind noch nicht in deinem Konto angekommen (keine Verbindung?). Wenn du dich jetzt abmeldest, gehen sie verloren. Um sie zu behalten, wähle vorher „Backup exportieren“.",
@@ -429,6 +431,7 @@ export default {
     "Dieses Add-on muss erst eingerichtet werden, auf seiner eigenen Seite. Mach das dort fertig und füge dann hier die Adresse ein, die es dir gibt.",
   "err.request_failed": "Keine Verbindung möglich. Prüfe deine Verbindung und, falls du eine Adresse eingegeben hast, ob sie stimmt.",
   "err.storage_failed": "Tutio konnte seine Daten auf diesem Gerät nicht lesen oder speichern. Prüfe, ob noch Speicherplatz frei ist, und versuche es noch einmal.",
+  "err.storage_damaged": "Die Daten von Tutio auf diesem Gerät sind beschädigt und lassen sich nicht lesen. Ein Neustart des Geräts kann helfen.",
   "err.unexpected": "Etwas ist schiefgelaufen. Versuche es gleich noch einmal.",
   "err.bad_answer": "Die Antwort des Servers war unbrauchbar. Vielleicht hat er Probleme, oder die Adresse stimmt nicht.",
   "err.no_details": "Keines deiner Add-ons hat die Details zu diesem Titel.",

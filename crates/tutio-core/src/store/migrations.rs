@@ -425,7 +425,8 @@ fn backup_path(db: &Path, version: i64) -> PathBuf {
 }
 
 /// Copy an existing database before migrating it, so a migration that goes wrong on someone's
-/// data can be undone by hand. Only the latest copy is kept. Never stops the app from starting:
+/// data can be undone by hand. Only the latest copy is kept, until whoever it belongs to signs
+/// out ([`Store::remove_migration_copies`]). Never stops the app from starting:
 /// a copy that fails is logged and the migration goes ahead.
 fn back_up_before(conn: &Connection, db: &Path, version: i64) {
     let target = backup_path(db, version);
@@ -489,6 +490,15 @@ impl Store {
 
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?, None)
+    }
+
+    /// Delete the copy taken before an update's migration: the whole database, with every
+    /// profile's history, the add-ons' keys and the connected services' tokens.
+    pub(crate) fn remove_migration_copies(&self) {
+        // Empty for a database in memory.
+        if let Some(db) = self.conn.path().filter(|p| !p.is_empty()) {
+            remove_copies(Path::new(db));
+        }
     }
 
     /// Bring the schema up to date. `path` is the database file, for the copy taken before an
@@ -671,6 +681,54 @@ mod tests {
         // A new database has nothing to copy.
         Store::open(dir.join("new.db")).unwrap();
         assert!(!dir.join("new.db.v0.bak").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The copy holds everything the account had here, so signing out takes it too.
+    #[test]
+    fn signing_out_takes_the_copy_with_it() {
+        let dir = temp_dir("sign-out");
+        let path = dir.join("t.db");
+        at_version(&Connection::open(&path).unwrap(), 10);
+        let s = Store::open(&path).unwrap();
+        let copy = dir.join("t.db.v10.bak");
+        assert!(copy.exists());
+        s.forget_account("Me", &[]).unwrap();
+        assert!(!copy.exists());
+        assert_eq!(s.profiles().unwrap()[0].name, "Me");
+        drop(s);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// What the box on Windows says to do (`tutio-shell/src/start_box.rs`): the damaged file is
+    /// renamed, and Tutio opened again. Its `-wal` and `-shm`, left by a power cut, stay where
+    /// they are and must not end up in the new database.
+    #[test]
+    fn a_damaged_database_put_aside_leaves_a_fresh_one() {
+        let dir = temp_dir("aside");
+        let path = dir.join("t.db");
+        let left = |suffix: &str| dir.join(format!("t.db{suffix}"));
+        let cut = |suffix: &str| dir.join(format!("cut{suffix}"));
+        let s = Store::open(&path).unwrap();
+        s.create_profile("Ana", "#fff", None).unwrap();
+        for suffix in ["-wal", "-shm"] {
+            std::fs::copy(left(suffix), cut(suffix)).unwrap();
+        }
+        drop(s);
+        std::fs::write(&path, "not a database any more".repeat(400)).unwrap();
+        let error = Store::open(&path).err().unwrap().to_string();
+        assert!(error.starts_with("storage_damaged: "), "{error}");
+
+        for suffix in ["-wal", "-shm"] {
+            std::fs::copy(cut(suffix), left(suffix)).unwrap();
+        }
+        std::fs::rename(&path, dir.join("old.db")).unwrap();
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.profiles().unwrap().len(), 1);
+        s.create_profile("Bia", "#fff", None).unwrap();
+        drop(s);
+        let names = Store::open(&path).unwrap().profiles().unwrap();
+        assert!(names.iter().all(|p| p.name != "Ana"));
         std::fs::remove_dir_all(dir).ok();
     }
 

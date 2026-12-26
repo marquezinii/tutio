@@ -338,6 +338,49 @@ mod tests {
         s.add_to_list(P, &uid, &title("tt1")).unwrap();
     }
 
+    /// A list as big as they get, deleted while another is as big, and the next sync's look at
+    /// what is left to send: both held the store for seconds when each title was looked up by
+    /// its two keys joined (the app's commands wait on the same lock).
+    #[test]
+    fn deleting_a_big_list_is_quick() {
+        let s = Store::open_in_memory().unwrap();
+        let [gone, stays] = ["Gone", "Stays"].map(|n| s.create_list(P, n).unwrap().uid);
+        for uid in [&gone, &stays] {
+            s.conn
+                .execute(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500)
+                     INSERT INTO list_items (profile_id, list_uid, meta_id, meta_type, name, added_at, updated_at)
+                     SELECT ?1, ?2, 'tt|' || i, 'movie', 'x', 1, 5000000000 FROM n",
+                    params![P, uid],
+                )
+                .unwrap();
+        }
+        let started = std::time::Instant::now();
+        s.delete_list(P, &gone).unwrap();
+        let sent = s.outbox().unwrap().list_items;
+        let took = started.elapsed();
+        assert_eq!(sent.iter().filter(|r| r.deleted).count(), 2500);
+        // Dated after the row, though its date is ahead of this clock.
+        assert!(
+            sent.iter()
+                .all(|r| r.updated_at == 5_000_000_000 + i64::from(r.deleted))
+        );
+        assert!(took < std::time::Duration::from_millis(1500), "{took:?}");
+
+        // One that is there again (pulled from another device): its deletion goes.
+        s.conn
+            .execute(
+                "INSERT INTO list_items (profile_id, list_uid, meta_id, meta_type, name, added_at, updated_at)
+                 VALUES (?1, ?2, 'tt|7', 'movie', 'x', 1, 5000000002)",
+                params![P, gone],
+            )
+            .unwrap();
+        s.outbox().unwrap();
+        let left = stones(&s, "list_item");
+        assert_eq!(left.len(), 2499);
+        assert!(!left.contains(&item_key(&gone, "tt|7")));
+    }
+
     #[test]
     fn a_deleted_profile_takes_its_lists() {
         let s = Store::open_in_memory().unwrap();

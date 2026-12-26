@@ -44,7 +44,7 @@ confirmation to the viewer who saw the preview and stays out of the file.
 | Entity | Identified by | Notes |
 |---|---|---|
 | Profile | `uid` everywhere it travels (sync, the main profile setting); a local `id` on each device | The local id differs between devices: it may key only what never leaves the device (the active profile, `subs.choice.<id>`). Backups carry neither: they match profiles by name (`same_profile_name`) |
-| Add-on | Its address, normalized to `…/manifest.json` (`addon::normalize_transport_url`) | Another address with the same `manifest.id` is the same add-on reconfigured: it replaces the old copy (R-ADD-8). A row the account holds under another spelling of the address (`…/manifest.json/`, written by another app) is the same add-on: once it is installed here, that row is retired and the add-on sent under this app's spelling, dated after it (R-SYNC-11) |
+| Add-on | Its address, normalized to `…/manifest.json` (`addon::normalize_transport_url`) | Another address with the same `manifest.id` is the same add-on reconfigured: it replaces the old copy when there is exactly one here (R-ADD-8). A row the account holds under another spelling of the address (`…/manifest.json/`, written by another app) is the same add-on: once it is installed here, that row is retired and the add-on sent under this app's spelling, dated after it (R-SYNC-11) |
 | Title, episode, movie | The add-on's id, opaque (ADR 0006) | A series' episode is `<title id>:<season>:<episode>` for most add-ons; reading the numbers is a guess per format, never stored |
 | Library entry | (profile, title id) | |
 | List | (profile, list uid): random, 1 to 64 of `A-Z a-z 0-9 _ -` (`is_list_uid`) | Made on any device, so never matched by name in sync; backups match by name |
@@ -164,6 +164,10 @@ These exist only to move data between devices; people never see them.
 - **Dirty**: a row changed here since the last push (`dirty = 1`), cleared only if the row didn't
   change while the push was in flight.
 - **Cursor**: where the last pull of a table stopped, per account (`sync.cursor.<user>.<table>`).
+  A pull starts two minutes before it, for a row whose transaction began earlier and ended after
+  the last pull. Once the newest row read is older than that by the server's own clock, the cursor
+  is saved two minutes past it: the next pull starts right after that row, and what came in one
+  burst isn't read again at every sync (`core/sync/rest.rs` `settled`).
 - **Joined**: this device's data has already merged into that account once (`sync.joined.<user>`);
   the first sync on a used device merges same-name profiles, a pristine device adopts the
   account's.
@@ -171,9 +175,10 @@ These exist only to move data between devices; people never see them.
 - **Pending add-ons**: add-ons the account has that this device still has to install.
 - **In the cloud**: a profile the server already has (`profiles.in_cloud`); a device past the
   account's cap holds the rest back instead of losing them.
-- **Safety copy**: the backup Tutio writes by itself before signing out with changes that didn't
-  reach the account (`before-sign-out-<time>.json`, in the app's own folder: a last resort no
-  screen promises, since on Android nobody can pick a file from there).
+- **Safety copy**: the backup Tutio writes by itself before signing out
+  (`backups/before-sign-out-<time>.json` in the app's own folder; on Android, where nobody can
+  open that folder, only with changes that didn't reach the account). A last resort with no button
+  to restore it: the newest three, for 30 days, then deleted at the next launch (R-SYNC-5).
 - **Sign-in code**: GoTrue's email OTP (`/auth/v1/otp` with `create_user: false`, then
   `/auth/v1/verify` with `type: "email"`), sent with the `magic_link` template. It is a way into
   an existing **Account**, never a new identity: the device that uses it gets an ordinary session

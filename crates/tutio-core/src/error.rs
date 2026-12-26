@@ -18,7 +18,7 @@ pub enum Error {
     Parse(String, #[source] serde_json::Error),
     #[error("bad_answer: more than 16 MB from {}", redact(.0))]
     TooLarge(String),
-    #[error("storage_failed: {0}")]
+    #[error("{}: {}", storage_code(.0), .0)]
     Db(#[from] rusqlite::Error),
     #[error("{0}")]
     Invalid(String),
@@ -70,6 +70,16 @@ impl Error {
     }
 }
 
+/// `storage_damaged` when the database file itself can't be read any more. Anything else (a full
+/// disk, a file in use) leaves what is in it whole, and nobody may be told to erase it.
+fn storage_code(e: &rusqlite::Error) -> &'static str {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match e.sqlite_error_code() {
+        Some(DatabaseCorrupt | NotADatabase) => "storage_damaged",
+        _ => "storage_failed",
+    }
+}
+
 /// The part of a URL that is safe to show and log: scheme and host. Add-on URLs keep
 /// configuration (API keys, debrid tokens) in their path and query.
 pub fn redact(url: &str) -> String {
@@ -104,10 +114,15 @@ mod tests {
         let url = "https://my_host.example/my_key/manifest.json";
         let parse = || serde_json::from_str::<u8>("x").unwrap_err();
         let request = reqwest::Client::new().get("nowhere").build().unwrap_err();
+        let sqlite = |code| rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
         for (error, code) in [
             (Error::InvalidUrl("my_host".into()), "invalid_addon_url: "),
             (Error::http(url, request), "request_failed: "),
             (rusqlite::Error::InvalidQuery.into(), "storage_failed: "),
+            // SQLITE_FULL, SQLITE_CORRUPT and SQLITE_NOTADB.
+            (sqlite(13).into(), "storage_failed: "),
+            (sqlite(11).into(), "storage_damaged: "),
+            (sqlite(26).into(), "storage_damaged: "),
             (Error::Status(url.into(), 500), "bad_answer: HTTP 500 from "),
             (Error::Parse(url.into(), parse()), "bad_answer: "),
             (parse().into(), "storage_failed: "),

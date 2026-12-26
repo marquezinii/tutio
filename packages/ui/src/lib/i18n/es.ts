@@ -387,6 +387,8 @@ export default {
   "sync.signOut": "Cerrar sesión",
   "sync.signOutHint":
     "Al cerrar sesión, los perfiles, la biblioteca, las listas, los complementos, el progreso y las marcas de visto de esta cuenta se quitan de este dispositivo. Siguen en tu cuenta. Lo que los perfiles tienen solo en este dispositivo, como sus elecciones en Descubrir o un servicio conectado, se borra.",
+  "sync.signOutCopy":
+    "Tutio guarda una copia de todo esto en su propia carpeta en este equipo durante 30 días, como último recurso.",
   "sync.confirmSignOut": "Cerrar sesión en este dispositivo",
   "sync.signOutUnsent":
     "Algunos cambios aún no llegaron a tu cuenta (¿sin conexión?). Si cierras sesión ahora, se pierden. Para conservarlos, elige antes “Exportar copia de seguridad”.",
@@ -426,6 +428,7 @@ export default {
   "err.addon_needs_setup": "Este complemento tiene que configurarse antes, en su propia página. Termina allí y pega aquí la dirección que te dé.",
   "err.request_failed": "No se pudo conectar. Revisa tu conexión y, si escribiste una dirección, que sea correcta.",
   "err.storage_failed": "Tutio no pudo leer o guardar sus datos en este dispositivo. Comprueba que haya espacio libre e inténtalo de nuevo.",
+  "err.storage_damaged": "Los datos de Tutio en este dispositivo están dañados y no se pueden leer. Reiniciar el dispositivo puede ayudar.",
   "err.unexpected": "Algo salió mal. Inténtalo de nuevo en un momento.",
   "err.bad_answer": "La respuesta del servidor no se pudo usar. Puede que tenga problemas o que la dirección esté mal.",
   "err.no_details": "Ninguno de tus complementos tiene los detalles de este título.",

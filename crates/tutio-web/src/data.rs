@@ -52,9 +52,9 @@ fn title_ref(kind: &str, id: &str) -> TitleRef {
 impl Web {
     // ---- add-ons --------------------------------------------------------------------------
 
-    /// Installs (or updates) the add-on at `url`. Adding one that is here but switched off
-    /// switches it back on: the list shows it on, so the store (and the account) must say so.
-    pub(crate) async fn install_addon(&self, url: &str) -> Result<Addon, String> {
+    /// Installs (or updates) the add-on at `url`, and says whether its address is new here
+    /// (`Store::install_addon`).
+    pub(crate) async fn install_addon(&self, url: &str) -> Result<(Addon, bool), String> {
         let era = self.era.get();
         let addon = self.client.install_typed(url).await.map_err(err)?;
         // Signed out meanwhile: its address, maybe with a personal key, isn't for whoever uses
@@ -62,33 +62,27 @@ impl Web {
         if era != self.era.get() {
             return Err(SIGNED_OUT_MEANWHILE.into());
         }
-        {
-            let st = self.store.lock().unwrap();
-            st.upsert_addon(&addon).map_err(err)?;
-            if st
-                .addons()
-                .map_err(err)?
-                .iter()
-                .any(|a| a.transport_url == addon.transport_url && !a.enabled)
-            {
-                st.set_addon_enabled(&addon.transport_url, true)
-                    .map_err(err)?;
-            }
-        }
+        let new = self
+            .store
+            .lock()
+            .unwrap()
+            .install_addon(&addon)
+            .map_err(err)?;
         self.reload_addons()?;
-        Ok(addon)
+        Ok((addon, new))
     }
 
     pub(crate) async fn addon_install(&self, url: &str) -> Result<Addon, String> {
         self.check_family_lock()?;
-        let addon = self.install_addon(url).await?;
+        let (addon, new) = self.install_addon(url).await?;
         // A reconfigured add-on replaces its older copy (R-ADD-8).
-        let replaced = self
-            .store
-            .lock()
-            .unwrap()
-            .retire_older_copies(&addon)
-            .map_err(err)?;
+        let replaced = new
+            && self
+                .store
+                .lock()
+                .unwrap()
+                .retire_older_copies(&addon, &[])
+                .map_err(err)?;
         if replaced {
             self.reload_addons()?;
         }

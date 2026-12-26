@@ -172,16 +172,38 @@ impl Store {
     }
 
     /// Store a new order. URLs not listed keep their relative order after the listed ones.
+    ///
+    /// The places already given are handed out again, so moving one add-on up changes (dates,
+    /// and sends) that one and the one it passed, never the whole list: an add-on nobody
+    /// touched here, dated now, would win over its removal or its switch on another device.
     pub fn reorder_addons(&mut self, ordered: &[String]) -> Result<()> {
         let tx = self.conn.transaction()?;
-        tx.execute("UPDATE addons SET position = position + 100000", [])?;
-        for (i, url) in ordered.iter().enumerate() {
-            tx.execute(
-                "UPDATE addons SET position = ?2,
-                   updated_at = MAX(CAST(strftime('%s','now') AS INTEGER), updated_at + 1), dirty = 1
-                 WHERE transport_url = ?1",
-                params![url, i as i64],
-            )?;
+        let here: Vec<(String, i64)> = tx
+            .prepare("SELECT transport_url, position FROM addons ORDER BY position, transport_url")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let place = |url: &str| ordered.iter().position(|o| o == url);
+        let mut order: Vec<&(String, i64)> = here.iter().collect();
+        // Stable: the ones not listed stay as they were among themselves.
+        order.sort_by_key(|(url, _)| place(url).unwrap_or(usize::MAX));
+        let mut last: Option<(i64, &str)> = None;
+        for ((_, free), (url, was)) in here.iter().zip(order) {
+            // After the one before it; two at one position go by address (see `addons`).
+            let position = match last {
+                Some((at, before)) if *free <= at => {
+                    at.saturating_add(i64::from(url.as_str() <= before))
+                }
+                _ => *free,
+            };
+            last = Some((position, url));
+            if position != *was {
+                tx.execute(
+                    "UPDATE addons SET position = ?2,
+                       updated_at = MAX(CAST(strftime('%s','now') AS INTEGER), updated_at + 1), dirty = 1
+                     WHERE transport_url = ?1",
+                    params![url, position],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())
@@ -221,52 +243,59 @@ impl Store {
     }
 
     /// Configuring an add-on (a new debrid key, other options) gives it a new address with the
-    /// same manifest id. As in Stremio, the new address replaces the old one and takes its
-    /// place in the list; kept side by side, every stream list, search and row would come
-    /// twice, and the old key would keep failing. Call right after `addon` was stored. Returns
-    /// whether an older copy was removed (the removal is synced like one done by hand).
-    pub fn retire_older_copies(&mut self, addon: &Addon) -> Result<bool> {
-        if addon.manifest.id.is_empty() {
-            return Ok(false);
-        }
-        let installed = self.addons()?;
-        let older: Vec<&str> = installed
-            .iter()
-            .filter(|a| {
-                a.manifest.id == addon.manifest.id && a.transport_url != addon.transport_url
-            })
-            .map(|a| a.transport_url.as_str())
-            .collect();
-        let Some(first) = older.first() else {
+    /// same manifest id. The new address replaces the old one and takes its place in the list;
+    /// kept side by side, every stream list, search and row would come twice, and the old key
+    /// would keep failing. Stremio keeps both, and so does this when they are two on purpose
+    /// (one for each debrid service): with more than one older copy nothing says which was
+    /// configured again, and one in `beside` (what the same import or backup brings) never makes
+    /// way. Call right after `addon` was stored under an address new here. Returns whether an
+    /// older copy was removed (the removal is synced like one done by hand).
+    pub fn retire_older_copies(&self, addon: &Addon, beside: &[String]) -> Result<bool> {
+        let copies = self.other_copies(addon)?;
+        let [older] = copies.as_slice() else {
             return Ok(false);
         };
-        // The new address goes where the first older copy was; the others leave the list.
-        let order: Vec<String> = installed
-            .iter()
-            .map(|a| a.transport_url.as_str())
-            .filter(|u| *u != addon.transport_url)
-            .filter_map(|u| {
-                if u == *first {
-                    Some(addon.transport_url.clone())
-                } else if older.contains(&u) {
-                    None
-                } else {
-                    Some(u.to_owned())
-                }
-            })
-            .collect();
-        for url in &older {
-            self.remove_addon(url)?;
+        if beside.contains(older) {
+            return Ok(false);
         }
-        let now: Vec<String> = self
-            .addons()?
-            .into_iter()
-            .map(|a| a.transport_url)
-            .collect();
-        if now != order {
-            self.reorder_addons(&order)?;
-        }
+        self.atomically(|| {
+            self.conn.execute(
+                "UPDATE addons SET position = (SELECT position FROM addons WHERE transport_url = ?2),
+                   updated_at = MAX(CAST(strftime('%s','now') AS INTEGER), updated_at + 1), dirty = 1
+                 WHERE transport_url = ?1",
+                params![addon.transport_url, older],
+            )?;
+            self.remove_addon(older)
+        })?;
         Ok(true)
+    }
+
+    /// The addresses installed here of the same add-on as `addon` (its manifest id), other than
+    /// its own.
+    pub(crate) fn other_copies(&self, addon: &Addon) -> Result<Vec<String>> {
+        if addon.manifest.id.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut copies = self.addons()?;
+        copies.retain(|a| {
+            a.manifest.id == addon.manifest.id && a.transport_url != addon.transport_url
+        });
+        Ok(copies.into_iter().map(|a| a.transport_url).collect())
+    }
+
+    /// The person installs `addon`: one that is here but switched off goes back on (R-ADD-9; the
+    /// list shows it on, so the store and the account must say so too). True when its address is
+    /// new here: only then may it take the place of an older copy ([`Self::retire_older_copies`]).
+    pub fn install_addon(&self, addon: &Addon) -> Result<bool> {
+        let installed = self.addons()?;
+        let here = installed
+            .iter()
+            .find(|a| a.transport_url == addon.transport_url);
+        self.upsert_addon(addon)?;
+        if here.is_some_and(|a| !a.enabled) {
+            self.set_addon_enabled(&addon.transport_url, true)?;
+        }
+        Ok(here.is_none())
     }
 }
 
@@ -356,6 +385,78 @@ mod tests {
         );
     }
 
+    /// Each add-on's address, and whether it has a change to send, after everything was sent.
+    fn changed(s: &Store) -> Vec<(String, bool)> {
+        s.conn
+            .prepare("SELECT transport_url, dirty FROM addons ORDER BY position, transport_url")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// A move is a change to the two add-ons that swapped places. Dated with them, the rest of
+    /// the list would undo what another device did to it meanwhile (R-SYNC-3).
+    #[test]
+    fn moving_an_addon_changes_only_the_two_that_swapped() {
+        let mut s = Store::open_in_memory().unwrap();
+        let url = |id: &str| format!("https://{id}/manifest.json");
+        for id in ["a", "b", "gone", "c", "d", "e"] {
+            s.upsert_addon(&addon(&url(id), id)).unwrap();
+        }
+        // The places left have a hole, and two share one (added on two devices).
+        s.remove_addon(&url("gone")).unwrap();
+        s.conn
+            .execute_batch(
+                "UPDATE addons SET position = 4 WHERE transport_url LIKE '%//d/%';
+                 UPDATE addons SET position = 4 WHERE transport_url LIKE '%//e/%';
+                 UPDATE addons SET dirty = 0, updated_at = 100;",
+            )
+            .unwrap();
+        s.reorder_addons(&["a", "c", "b", "d", "e"].map(url))
+            .unwrap();
+        let sent = |ids: [(&str, bool); 5]| ids.map(|(id, dirty)| (url(id), dirty)).to_vec();
+        assert_eq!(
+            changed(&s),
+            sent([
+                ("a", false),
+                ("c", true),
+                ("b", true),
+                ("d", false),
+                ("e", false)
+            ])
+        );
+        let dated: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM addons WHERE updated_at > 100",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dated, 2);
+        // The two at one place can change places too.
+        s.conn.execute("UPDATE addons SET dirty = 0", []).unwrap();
+        s.reorder_addons(&["a", "c", "b", "e", "d"].map(url))
+            .unwrap();
+        assert_eq!(
+            changed(&s),
+            sent([
+                ("a", false),
+                ("c", false),
+                ("b", false),
+                ("e", false),
+                ("d", true)
+            ])
+        );
+        // The order it already has: nothing to send.
+        s.conn.execute("UPDATE addons SET dirty = 0", []).unwrap();
+        s.reorder_addons(&["a", "c", "b", "e", "d"].map(url))
+            .unwrap();
+        assert!(changed(&s).iter().all(|(_, dirty)| !dirty));
+    }
+
     #[test]
     fn a_restore_brings_back_switched_off_addons_in_their_order() {
         let mut s = Store::open_in_memory().unwrap();
@@ -416,9 +517,30 @@ mod tests {
         assert_eq!(dirty, 0, "nothing to send to the account");
     }
 
+    /// One for each debrid service, side by side: nothing says which of them a third address
+    /// is the new one of, so it joins them (R-ADD-8).
+    #[test]
+    fn copies_kept_side_by_side_are_not_replaced() {
+        let st = Store::open_in_memory().unwrap();
+        let [one, two, three] =
+            ["1", "2", "3"].map(|k| addon(&format!("https://t/{k}/manifest.json"), "torrentio"));
+        assert!(st.install_addon(&one).unwrap());
+        assert!(st.install_addon(&two).unwrap());
+        let both = [&one, &two].map(|a| a.transport_url.clone());
+        assert!(!st.retire_older_copies(&two, &both).unwrap());
+        assert!(st.install_addon(&three).unwrap());
+        assert!(!st.retire_older_copies(&three, &[]).unwrap());
+        assert_eq!(st.addons().unwrap().len(), 3);
+        // Installing one that is here again is no new address: it only goes back on (R-ADD-9).
+        st.remove_addon(&three.transport_url).unwrap();
+        st.set_addon_enabled(&one.transport_url, false).unwrap();
+        assert!(!st.install_addon(&one).unwrap());
+        assert!(st.addons().unwrap().iter().all(|a| a.enabled));
+    }
+
     #[test]
     fn a_reconfigured_addon_replaces_the_old_address_in_place() {
-        let mut st = Store::open_in_memory().unwrap();
+        let st = Store::open_in_memory().unwrap();
         for a in [
             addon("https://c/manifest.json", "cinemeta"),
             addon("https://t/old/manifest.json", "torrentio"),
@@ -426,9 +548,16 @@ mod tests {
         ] {
             st.upsert_addon(&a).unwrap();
         }
+        st.conn.execute("UPDATE addons SET dirty = 0", []).unwrap();
         let new = addon("https://t/new/manifest.json", "torrentio");
         st.upsert_addon(&new).unwrap();
-        assert!(st.retire_older_copies(&new).unwrap());
+        assert!(st.retire_older_copies(&new, &[]).unwrap());
+        let sent = changed(&st).into_iter().filter(|(_, dirty)| *dirty);
+        assert_eq!(
+            sent.count(),
+            1,
+            "the others keep their dates, and so what other devices did to them"
+        );
         let urls: Vec<_> = st
             .addons()
             .unwrap()
@@ -447,7 +576,7 @@ mod tests {
         // Nothing else shares the id: nothing changes.
         let other = addon("https://o/manifest.json", "other");
         st.upsert_addon(&other).unwrap();
-        assert!(!st.retire_older_copies(&other).unwrap());
+        assert!(!st.retire_older_copies(&other, &[]).unwrap());
         assert_eq!(st.addons().unwrap().len(), 4);
     }
 }

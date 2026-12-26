@@ -1,6 +1,6 @@
 //! The series a profile follows: the ones in its library or in Continue watching (R-DESC-1).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::params;
 
@@ -25,7 +25,8 @@ pub struct FollowedSeries {
     /// next episode the player queues at 0 isn't watched yet).
     pub watched: HashSet<String>,
     /// The last time it watched or marked anything of the series (Unix seconds); `None` when
-    /// it only sits in the library.
+    /// it only sits in the library. With nothing but a queued episode (a series brought from
+    /// Stremio, which doesn't say what came before), the date it was queued.
     pub last_activity: Option<i64>,
     /// The latest of its library date, positions and seen marks: the most recent come first.
     pub(crate) recent: i64,
@@ -80,12 +81,16 @@ impl Store {
             let series = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
             Ok((series, r.get::<_, String>(5)?, r.get::<_, bool>(6)?))
         })?;
+        let mut queued: HashMap<String, i64> = HashMap::new();
         for row in rows {
             let (series, video_id, played) = row?;
             let at = series.4;
             let f = entry(&mut found, series);
             if played {
                 f.watched_at(video_id, at);
+            } else {
+                let newest = queued.entry(f.meta_id.clone()).or_insert(at);
+                *newest = at.max(*newest);
             }
         }
         // Seen marks count only for series already followed: a series marked seen long ago
@@ -107,6 +112,11 @@ impl Store {
                 f.seen.insert(item_id.clone());
                 f.watched_at(item_id, at);
                 f.recent = f.recent.max(at);
+            }
+        }
+        for (meta_id, at) in queued {
+            if let Some(f) = found.get_mut(&meta_id) {
+                f.last_activity.get_or_insert(at);
             }
         }
         let mut list: Vec<FollowedSeries> = found.into_values().collect();
@@ -203,6 +213,38 @@ mod tests {
         let two = list.iter().find(|f| f.meta_id == "tt2").unwrap();
         assert!(two.watched.is_empty());
         assert_eq!(two.last_activity, None);
+    }
+
+    /// A series brought from Stremio between two episodes: the next one waits and nothing says
+    /// what came before. What comes out after that is a new episode (R-DESC-2); what was out
+    /// already isn't.
+    #[test]
+    fn a_series_with_only_a_queued_episode_has_new_ones_from_then_on() {
+        let s = Store::open_in_memory().unwrap();
+        s.save_progress(
+            P,
+            &crate::store::Progress {
+                updated_at: 1_800_000_000,
+                ..progress("tt1:1:2", "tt1", 0.0)
+            },
+        )
+        .unwrap();
+        let list = s.followed_series(P, 10).unwrap();
+        assert!(list[0].watched.is_empty());
+        assert_eq!(list[0].last_activity, Some(1_800_000_000));
+        let videos = |third: &str| -> Vec<crate::types::Video> {
+            serde_json::from_value(serde_json::json!([
+                {"id": "tt1:1:1", "season": 1, "episode": 1, "released": "2026-12-01T20:00:00Z"},
+                {"id": "tt1:1:2", "season": 1, "episode": 2, "released": "2026-12-08T20:00:00Z"},
+                {"id": "tt1:1:3", "season": 1, "episode": 3, "released": third},
+            ]))
+            .unwrap()
+        };
+        // 1_800_000_000 is 2027-01-15.
+        let now = 1_800_000_000 + 20 * 86_400;
+        let new = |third| crate::episodes::has_new_episode(&list[0], &videos(third), now);
+        assert!(new("2027-01-22T20:00:00Z"));
+        assert!(!new("2026-12-15T20:00:00Z"));
     }
 
     /// Over the cap, the series touched most recently stay.

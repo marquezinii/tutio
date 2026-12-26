@@ -18,8 +18,8 @@ use crate::clock::iso8601_secs;
 use crate::error::{Error, Result};
 use crate::rt::Limited;
 use crate::store::{
-    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, PROFILE_COLOR, ProfileData,
-    Progress, SeenMark, Store, same_profile_name,
+    AddonEntry, BACKUP_FORMAT, Backup, FINISHED_AT, LibraryItem, MergeCounts, PROFILE_COLOR,
+    ProfileData, Progress, SeenMark, Store, same_profile_name,
 };
 
 /// One person's data from another app, ready to merge.
@@ -28,6 +28,9 @@ pub struct ImportedProfile {
     pub data: ProfileData,
     /// Addon manifest URLs that were enabled in the other app, in its order.
     pub addon_urls: Vec<String>,
+    /// From a backup of Tutio's own ([`backup_people`]): what was removed here since comes back,
+    /// which another app, that never heard of it, can't ask for (R-IMP-2).
+    pub from_backup: bool,
 }
 
 /// Summary shown before the person confirms an import.
@@ -332,6 +335,7 @@ pub fn read_nuvio(dir: &Path) -> Result<Vec<ImportedProfile>> {
         out.push(ImportedProfile {
             data,
             addon_urls: urls,
+            from_backup: false,
         });
     }
     Ok(out)
@@ -455,7 +459,12 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let offset = n(state, "timeOffset").unwrap_or(0.0);
         let duration = n(state, "duration").unwrap_or(0.0);
         let video = s(state, &["video_id"]).unwrap_or_else(|| id.clone());
+        let mut stopped_midway = false;
         if (!removed || temp) && kind != "other" && offset > 0.0 && duration > 0.0 {
+            // When an episode ends, Stremio moves on to the next one and writes 1 ms: here that
+            // is the queued next episode, at exactly 0 (R-LIB-5).
+            let queued = kind != "movie" && offset < 1000.0;
+            stopped_midway = offset / duration < FINISHED_AT;
             data.progress.push(Progress {
                 video_id: video,
                 meta_id: id.clone(),
@@ -463,7 +472,7 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
                 name: name.clone(),
                 poster: poster.clone(),
                 background: None,
-                position_secs: offset / 1000.0,
+                position_secs: if queued { 0.0 } else { offset / 1000.0 },
                 duration_secs: duration / 1000.0,
                 updated_at: last,
                 stream: None,
@@ -472,16 +481,28 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let flagged = n(state, "flaggedWatched").unwrap_or(0.0) > 0.0;
         let times = n(state, "timesWatched").unwrap_or(0.0) > 0.0;
         if kind == "movie" && (flagged || times) {
+            // Stremio counts a film as watched from 70% and keeps its place: that one, or one
+            // being watched again, is on its Continue watching. A mark as new as the place would
+            // hide it here (R-LIB-6).
+            let marked_at = if stopped_midway {
+                (last - 1).max(0)
+            } else {
+                last
+            };
             data.watched.push(SeenMark {
                 item_id: id.clone(),
                 meta_id: id,
                 meta_type: kind,
                 name,
-                marked_at: last,
+                marked_at,
             });
         }
     }
-    ImportedProfile { data, addon_urls }
+    ImportedProfile {
+        data,
+        addon_urls,
+        from_backup: false,
+    }
 }
 
 /// What an import put in one profile, for the confirmation shown to the person.
@@ -568,7 +589,11 @@ pub fn merge_people(
             }
             store.save_profile_prefs(target, prefs)?;
         }
-        let counts = store.merge_profile_data(target, &person.data)?;
+        let counts = if person.from_backup {
+            store.merge_profile_data(target, &person.data)?
+        } else {
+            store.import_profile_data(target, &person.data)?
+        };
         reports.push(MergedPerson {
             name: person.data.name.clone(),
             counts,
@@ -611,6 +636,7 @@ pub fn backup_people(profiles: Vec<ProfileData>, addons: &[AddonEntry]) -> Vec<I
         .map(|(i, data)| ImportedProfile {
             data,
             addon_urls: if i == 0 { urls.clone() } else { Vec::new() },
+            from_backup: true,
         })
         .collect()
 }
@@ -639,8 +665,11 @@ pub struct ImportReport {
 /// Merge imported profiles into this device while `active` is in use. With `separate`, each one
 /// lands in a Tutio profile of the same name (created when missing); otherwise everything goes
 /// to the active profile. Their add-ons are installed unless the family lock keeps the setup as
-/// it is (the history still comes in); one that is the same add-on under another address (a
-/// reconfigured key) takes the old one's place. The app reloads its add-on list afterwards.
+/// it is (the history still comes in). One that is the same add-on as one here, under another
+/// address, takes its place (R-ADD-8); not when this import brings both, and not the other way
+/// round: an address that was replaced here stays replaced, whatever the other app still lists.
+/// A device with only the stock add-ons takes the other app's order too (a backup's own is
+/// applied by [`restore_backup`]). The app reloads its add-on list afterwards.
 pub async fn apply_import(
     client: &crate::AddonClient,
     store: &std::sync::Mutex<Store>,
@@ -649,6 +678,7 @@ pub async fn apply_import(
     separate: bool,
 ) -> Result<ImportReport> {
     let mut report = ImportReport::default();
+    let from_backup = imported.iter().any(|p| p.from_backup);
     let (urls, installed, may_change) = {
         let st = store.lock().unwrap();
         let (people, urls) = merge_people(&st, active, &imported, separate)?;
@@ -656,12 +686,18 @@ pub async fn apply_import(
         let installed: Vec<String> = st.addons()?.into_iter().map(|a| a.transport_url).collect();
         (urls, installed, st.may_change_addons(active)?)
     };
+    let listed: Vec<String> = urls
+        .iter()
+        .map(|u| crate::addon::normalize_transport_url(u).unwrap_or_else(|_| u.clone()))
+        .collect();
+    let only_stock = installed
+        .iter()
+        .all(|u| crate::addon::STOCK_ADDONS.contains(&u.as_str()));
     let mut wanted: Vec<String> = urls
         .into_iter()
-        .filter(|u| {
-            let normalized = crate::addon::normalize_transport_url(u).unwrap_or_else(|_| u.clone());
-            !installed.contains(&normalized)
-        })
+        .zip(&listed)
+        .filter(|(_, normalized)| !installed.contains(normalized))
+        .map(|(url, _)| url)
         .collect();
     // A locked family setup keeps its addons.
     if !may_change {
@@ -676,15 +712,22 @@ pub async fn apply_import(
         }
     }))
     .await;
+    let mut st = store.lock().unwrap();
+    let mut added = Vec::new();
     for (url, res) in wanted.iter().zip(fetched) {
         match res {
             Ok(addon) => {
-                let mut st = store.lock().unwrap();
+                // Removed here, with another copy of it installed that the other app doesn't
+                // know: configured again here since. Its old address (an expired key) would
+                // take the new one's place.
+                let replaced_here = !from_backup
+                    && st.addon_was_removed(&addon.transport_url)?
+                    && (st.other_copies(&addon)?.iter()).any(|u| !listed.contains(u));
+                if replaced_here {
+                    continue;
+                }
                 st.upsert_addon(&addon)?;
-                // The same add-on under another address: the imported one takes its place, as
-                // in Stremio, instead of every list showing it twice.
-                st.retire_older_copies(&addon)?;
-                report.addons_added += 1;
+                added.push(addon);
             }
             Err(e) => {
                 // `InvalidUrl` repeats the address as given, personal key included.
@@ -697,6 +740,14 @@ pub async fn apply_import(
             }
         }
     }
+    // Once they are all in: two copies of one add-on that came together both stay.
+    for addon in &added {
+        st.retire_older_copies(addon, &listed)?;
+    }
+    if only_stock && !from_backup && !added.is_empty() {
+        st.reorder_addons(&listed)?;
+    }
+    report.addons_added = added.len();
     Ok(report)
 }
 
@@ -967,6 +1018,58 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         assert_eq!(seen, ["tt3", "tt5"]);
     }
 
+    fn merged(items: serde_json::Value) -> Store {
+        let store = Store::open_in_memory().unwrap();
+        let person = stremio_to_profile(&serde_json::json!({}), &items);
+        merge_people(&store, 1, &[person], false).unwrap();
+        store
+    }
+
+    /// Between two episodes Stremio already points at the next one, 1 ms in: here it waits in
+    /// Continue watching as the next episode, not as one begun (R-LIB-5).
+    #[test]
+    fn stremios_next_episode_arrives_queued() {
+        let store = merged(serde_json::json!([
+            {"_id": "tt1", "type": "series", "name": "One", "removed": false, "temp": false,
+             "state": {"timeOffset": 1, "duration": 2_700_000, "video_id": "tt1:1:5",
+                       "lastWatched": "2026-02-01T00:00:00.000Z"}},
+            {"_id": "tt2", "type": "series", "name": "Two", "removed": false, "temp": false,
+             "state": {"timeOffset": 1000, "duration": 2_700_000, "video_id": "tt2:1:5",
+                       "lastWatched": "2026-01-01T00:00:00.000Z"}},
+        ]));
+        let row: Vec<_> = store
+            .continue_watching(1, 5)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.video_id, p.position_secs))
+            .collect();
+        assert_eq!(row, [("tt1:1:5".into(), 0.0), ("tt2:1:5".into(), 1.0)]);
+    }
+
+    /// Stremio counts a film as watched from 70% and keeps its place until 90%: stopped in
+    /// between, or halfway through a second time, it is on its Continue watching, and here too.
+    #[test]
+    fn a_film_seen_and_stopped_midway_is_on_the_row() {
+        let film = |id: &str, offset: u32| {
+            serde_json::json!({
+                "_id": id, "type": "movie", "name": id, "removed": false, "temp": false,
+                "state": {"timeOffset": offset, "duration": 100_000, "video_id": id,
+                          "timesWatched": 1, "lastWatched": "2026-02-01T00:00:00.000Z"}
+            })
+        };
+        let store = merged(serde_json::json!([
+            film("tt75", 75_000),
+            film("tt95", 95_000),
+            film("tt0", 0)
+        ]));
+        let row = store.continue_watching(1, 5).unwrap();
+        let row: Vec<&str> = row.iter().map(|p| p.video_id.as_str()).collect();
+        assert_eq!(row, ["tt75"]);
+        for id in ["tt75", "tt95", "tt0"] {
+            assert!(store.is_seen(1, id).unwrap(), "{id}");
+        }
+    }
+
     fn person(name: &str, listed: &[&str]) -> ImportedProfile {
         ImportedProfile {
             data: ProfileData {
@@ -983,7 +1086,7 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
                     .collect(),
                 ..Default::default()
             },
-            addon_urls: vec![],
+            ..Default::default()
         }
     }
 
@@ -1243,6 +1346,182 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         assert_eq!(report.addons_locked, 2);
         assert_eq!((report.addons_added, report.addons_failed.len()), (0, 0));
         assert_eq!(store.lock().unwrap().addons().unwrap().len(), 1);
+    }
+
+    /// An add-on for each path under `/addon/`, whose manifest id is the path's first letter:
+    /// `/addon/t1` and `/addon/t2` are two copies of `t`, set up apart.
+    async fn addon_server() -> wiremock::MockServer {
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::path_regex};
+        let server = MockServer::start().await;
+        Mock::given(path_regex("^/addon/"))
+            .respond_with(|req: &Request| {
+                let name = req.url.path_segments().unwrap().nth(1).unwrap().to_owned();
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": name[..1], "name": name, "resources": ["stream"], "types": ["movie"]
+                }))
+            })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    struct Addons {
+        server: wiremock::MockServer,
+        client: crate::AddonClient,
+        store: std::sync::Mutex<Store>,
+    }
+
+    impl Addons {
+        async fn new() -> Self {
+            Self {
+                server: addon_server().await,
+                client: crate::AddonClient::default(),
+                store: std::sync::Mutex::new(Store::open_in_memory().unwrap()),
+            }
+        }
+
+        fn url(&self, name: &str) -> String {
+            if name.starts_with("http") {
+                return name.to_owned();
+            }
+            format!("{}/addon/{name}/manifest.json", self.server.uri())
+        }
+
+        /// As the Install button does.
+        async fn install(&self, name: &str) {
+            let addon = self.client.install(&self.url(name)).await.unwrap();
+            let st = self.store.lock().unwrap();
+            if st.install_addon(&addon).unwrap() {
+                st.retire_older_copies(&addon, &[]).unwrap();
+            }
+        }
+
+        async fn import(&self, names: &[&str]) -> ImportReport {
+            let person = ImportedProfile {
+                addon_urls: names.iter().map(|n| self.url(n)).collect(),
+                ..Default::default()
+            };
+            apply_import(&self.client, &self.store, 1, vec![person], false)
+                .await
+                .unwrap()
+        }
+
+        async fn restore(&self, names: &[&str]) -> ImportReport {
+            let backup = Backup {
+                format: BACKUP_FORMAT.into(),
+                version: 1,
+                addons: (names.iter())
+                    .map(|n| AddonEntry {
+                        transport_url: self.url(n),
+                        enabled: true,
+                    })
+                    .collect(),
+                // The add-ons travel with the first person.
+                profiles: vec![person("Ana", &[]).data],
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&backup).unwrap();
+            restore_backup(&self.client, &self.store, 1, &json)
+                .await
+                .unwrap()
+        }
+
+        /// The installed ones, in order, by the name in their address.
+        fn here(&self) -> Vec<String> {
+            let addons = self.store.lock().unwrap().addons().unwrap();
+            addons.into_iter().map(|a| a.manifest.name).collect()
+        }
+    }
+
+    /// One add-on set up twice (two debrid services) is two in Stremio, which goes by the
+    /// address: both come, from an import or a backup, and stay however often it is repeated.
+    #[tokio::test]
+    async fn two_copies_of_one_addon_come_together() {
+        let a = Addons::new().await;
+        assert_eq!(a.import(&["t1", "x1", "t2"]).await.addons_added, 3);
+        assert_eq!(a.here(), ["t1", "x1", "t2"]);
+        assert_eq!(a.import(&["t1", "x1", "t2"]).await.addons_added, 0);
+        assert_eq!(a.here(), ["t1", "x1", "t2"]);
+        // An earlier version kept only the last of them: the other still comes.
+        a.store.lock().unwrap().remove_addon(&a.url("t1")).unwrap();
+        assert_eq!(a.import(&["t1", "x1", "t2"]).await.addons_added, 1);
+        assert_eq!(a.here(), ["x1", "t2", "t1"]);
+
+        let a = Addons::new().await;
+        assert_eq!(a.restore(&["t1", "t2"]).await.addons_added, 2);
+        assert_eq!(a.here(), ["t1", "t2"]);
+        // A third, set up by hand here, isn't lost to them either.
+        let a = Addons::new().await;
+        a.install("t3").await;
+        a.import(&["t1", "t2"]).await;
+        assert_eq!(a.here(), ["t3", "t1", "t2"]);
+    }
+
+    /// The person changed the add-on's key here; the other app still lists the old address.
+    /// A backup is asked for on purpose, so it does put its own back.
+    #[tokio::test]
+    async fn an_import_never_brings_back_an_address_replaced_here() {
+        let a = Addons::new().await;
+        a.import(&["t1"]).await;
+        a.install("t2").await;
+        assert_eq!(a.here(), ["t2"]);
+        let report = a.import(&["t1"]).await;
+        assert_eq!((report.addons_added, report.addons_failed.len()), (0, 0));
+        assert_eq!(a.here(), ["t2"]);
+        assert!(
+            !(a.store.lock().unwrap())
+                .addon_was_removed(&a.url("t2"))
+                .unwrap()
+        );
+        a.restore(&["t1"]).await;
+        assert_eq!(a.here(), ["t1"]);
+        // Only removed, with no other copy here: it comes back, as ever.
+        a.store.lock().unwrap().remove_addon(&a.url("t1")).unwrap();
+        assert_eq!(a.import(&["t1"]).await.addons_added, 1);
+    }
+
+    /// The order says who fills a title's page (R-ADD-3): the first import brings the other
+    /// app's, and no later one touches what was chosen here.
+    #[tokio::test]
+    async fn the_first_import_brings_the_other_apps_order() {
+        use crate::{CINEMETA_URL, OPENSUBTITLES_URL};
+        let fresh = async || {
+            let a = Addons::new().await;
+            for (url, name) in [(CINEMETA_URL, "cinemeta"), (OPENSUBTITLES_URL, "subs")] {
+                let manifest = serde_json::json!({"id": name, "name": name});
+                let addon = crate::Addon {
+                    transport_url: url.into(),
+                    manifest: serde_json::from_value(manifest).unwrap(),
+                    enabled: true,
+                };
+                let st = a.store.lock().unwrap();
+                st.upsert_addon(&addon).unwrap();
+                st.settle_default_addon(url).unwrap();
+            }
+            a
+        };
+        let a = fresh().await;
+        a.store
+            .lock()
+            .unwrap()
+            .set_addon_enabled(OPENSUBTITLES_URL, false)
+            .unwrap();
+        a.import(&["m1", CINEMETA_URL, OPENSUBTITLES_URL, "t1"])
+            .await;
+        assert_eq!(a.here(), ["m1", "cinemeta", "subs", "t1"]);
+        let addons = a.store.lock().unwrap().addons().unwrap();
+        assert!(!addons[2].enabled, "one switched off here stays off");
+        // Moved by hand, then imported again with one more.
+        let order = [&a.url("t1"), &a.url("m1")].map(|u| u.clone());
+        a.store.lock().unwrap().reorder_addons(&order).unwrap();
+        a.import(&["x1", "m1", CINEMETA_URL, OPENSUBTITLES_URL, "t1"])
+            .await;
+        assert_eq!(a.here(), ["t1", "m1", "cinemeta", "subs", "x1"]);
+
+        // Cinemeta was removed there: it doesn't fill the pages here.
+        let a = fresh().await;
+        a.import(&["m1", "t1"]).await;
+        assert_eq!(a.here(), ["m1", "t1", "cinemeta", "subs"]);
     }
 
     /// Free hosting that was asleep: the first call wakes it, the second is answered.

@@ -14,14 +14,15 @@ pub async fn addons_list(state: Shared<'_>) -> CmdResult<Vec<Addon>> {
 #[tauri::command]
 pub async fn addon_install(state: Shared<'_>, url: String) -> CmdResult<Addon> {
     state.check_family_lock()?;
-    let addon = state.install_addon(&url).await.map_err(err)?;
+    let (addon, new) = state.install_addon(&url).await.map_err(err)?;
     // A reconfigured add-on replaces its older copy (R-ADD-8).
-    let replaced = state
-        .store
-        .lock()
-        .unwrap()
-        .retire_older_copies(&addon)
-        .map_err(err)?;
+    let replaced = new
+        && state
+            .store
+            .lock()
+            .unwrap()
+            .retire_older_copies(&addon, &[])
+            .map_err(err)?;
     if replaced {
         state.reload_addons().await.map_err(err)?;
     }

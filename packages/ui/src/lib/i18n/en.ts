@@ -395,6 +395,8 @@ export const en = {
   "sync.signOut": "Sign out",
   "sync.signOutHint":
     "Signing out removes this account's profiles, library, lists, add-ons, progress and seen marks from this device. They stay in your account. What the profiles have only on this device, such as their choices in Discover or a connected service, is erased.",
+  "sync.signOutCopy":
+    "Tutio keeps a copy of all of it in its own folder on this computer for 30 days, as a last resort.",
   "sync.confirmSignOut": "Sign out of this device",
   "sync.signOutUnsent":
     "Some changes haven't reached your account yet (no connection?). If you sign out now, they are lost. To keep them, choose “Export backup” first.",
@@ -435,6 +437,7 @@ export const en = {
   "err.addon_needs_setup": "This add-on has to be set up first, on its own page. Finish there, then paste the address it gives you here.",
   "err.request_failed": "Couldn't connect. Check your connection, and the address if you typed one.",
   "err.storage_failed": "Tutio couldn't read or save its data on this device. Check that there's free space, then try again.",
+  "err.storage_damaged": "Tutio's data on this device is damaged and can't be read. Restarting the device may help.",
   "err.unexpected": "Something went wrong. Try again in a moment.",
   "err.bad_answer": "The server's answer couldn't be used. It may be having trouble, or the address may be wrong.",
   "err.no_details": "None of your add-ons has this title's details.",

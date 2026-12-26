@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use rusqlite::params;
+
 use super::{
     AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, ListData, MergeCounts, ProfileData, Progress,
     SeenMark, Store, TasteMark, now, sane_date,
@@ -9,13 +11,32 @@ use super::{
 use crate::error::Result;
 
 impl Store {
-    /// Merge someone's data into `profile`. Existing positions only move forward in time:
-    /// an imported progress row wins only when it is newer than the local one.
+    /// Merge someone's data, from a backup, into `profile`. Existing positions only move forward
+    /// in time: a progress row wins only when it is newer than the local one, and than the seen
+    /// mark of a video that has no position any more (a finished one's is forgotten). What was
+    /// removed here comes back: a backup is how.
     pub fn merge_profile_data(&self, profile: i64, data: &ProfileData) -> Result<MergeCounts> {
-        self.atomically(|| self.merge_inner(profile, data))
+        self.atomically(|| self.merge_inner(profile, data, true))
     }
 
-    fn merge_inner(&self, profile: i64, data: &ProfileData) -> Result<MergeCounts> {
+    /// The same for data from another app, which knows nothing of what was done here: a position
+    /// or a seen mark from before it was removed here stays removed (R-IMP-2). Library titles do
+    /// come back: the other app dates one by when it was first added there, however many times it
+    /// was added again.
+    pub fn import_profile_data(&self, profile: i64, data: &ProfileData) -> Result<MergeCounts> {
+        self.atomically(|| self.merge_inner(profile, data, false))
+    }
+
+    fn merge_inner(
+        &self,
+        profile: i64,
+        data: &ProfileData,
+        removed_comes_back: bool,
+    ) -> Result<MergeCounts> {
+        let removed_since = |kind: &str, key: &str, at: i64| -> Result<bool> {
+            let removed = self.stone_at(profile, kind, key)?;
+            Ok(!removed_comes_back && removed.is_some_and(|date| date >= at))
+        };
         let mut counts = MergeCounts::default();
         // Dates come from a file: kept within what later changes can count on.
         for item in &data.library {
@@ -38,7 +59,14 @@ impl Store {
             };
             let newer = match self.progress(profile, &p.video_id)? {
                 Some(local) => p.updated_at > local.updated_at,
-                None => true,
+                None => {
+                    let seen = self.date_of(
+                        "SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?2",
+                        params![profile, p.video_id],
+                    )?;
+                    seen.is_none_or(|date| date < p.updated_at)
+                        && !removed_since("progress", &p.video_id, p.updated_at)?
+                }
             };
             if newer {
                 self.save_progress(profile, &p)?;
@@ -50,6 +78,9 @@ impl Store {
                 marked_at: sane_date(w.marked_at),
                 ..w.clone()
             };
+            if removed_since("watched", &w.item_id, w.marked_at)? {
+                continue;
+            }
             self.mark_seen(profile, &w)?;
             counts.watched += 1;
         }
@@ -357,6 +388,116 @@ mod tests {
         s.restore_profile_look(ana.id, &b.profiles[0]).unwrap();
         let got = s.profiles().unwrap().into_iter().find(|p| p.id == ana.id);
         assert_eq!(got.unwrap().avatar.as_deref(), Some("a03"));
+    }
+
+    /// A series left between episodes, as a sync leaves it: episode 4 finished (its position
+    /// forgotten, its seen mark kept), episode 5 queued.
+    fn between_episodes(old: Progress) -> (Store, ProfileData) {
+        let s = Store::open_in_memory().unwrap();
+        for (id, pos, at) in [("tt1:1:4", 96.0, 2_000), ("tt1:1:5", 0.0, 2_001)] {
+            s.save_progress(
+                P,
+                &Progress {
+                    updated_at: at,
+                    ..progress(id, "tt1", pos)
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(s.prune_finished_progress().unwrap(), 1);
+        assert!(s.progress(P, "tt1:1:4").unwrap().is_none());
+        let data = ProfileData {
+            progress: vec![old],
+            ..Default::default()
+        };
+        (s, data)
+    }
+
+    fn on_the_row(s: &Store) -> Vec<String> {
+        let row = s.continue_watching(P, 5).unwrap();
+        row.into_iter().map(|p| p.video_id).collect()
+    }
+
+    /// An older file knows episode 4 halfway, or just finished: neither sends the series back to
+    /// it, nor takes it off the row (R-IMP-2). Another app's data does no better.
+    #[test]
+    fn an_older_position_of_a_finished_episode_changes_nothing() {
+        for (pos, at) in [(40.0, 1_000), (96.0, 2_000)] {
+            let old = Progress {
+                updated_at: at,
+                ..progress("tt1:1:4", "tt1", pos)
+            };
+            let (s, data) = between_episodes(old.clone());
+            assert_eq!(s.merge_profile_data(P, &data).unwrap().progress, 0);
+            assert_eq!(on_the_row(&s), ["tt1:1:5"], "restored, at {pos}");
+            let (s, data) = between_episodes(old);
+            assert_eq!(s.import_profile_data(P, &data).unwrap().progress, 0);
+            assert_eq!(on_the_row(&s), ["tt1:1:5"], "imported, at {pos}");
+        }
+        // Started again after that: it is newer than the mark.
+        let (s, data) = between_episodes(Progress {
+            updated_at: 3_000,
+            ..progress("tt1:1:4", "tt1", 40.0)
+        });
+        assert_eq!(s.merge_profile_data(P, &data).unwrap().progress, 1);
+        assert_eq!(on_the_row(&s), ["tt1:1:4"]);
+    }
+
+    /// Taken off Continue watching, or no longer marked as seen: another app, which never heard
+    /// of it, doesn't bring it back; a backup does. What was watched there since comes in.
+    #[test]
+    fn what_was_removed_here_comes_back_from_a_backup_only() {
+        let film = |id: &str| SeenMark {
+            item_id: id.into(),
+            meta_id: id.into(),
+            meta_type: "movie".into(),
+            name: id.into(),
+            marked_at: 1_000,
+        };
+        let old = Progress {
+            updated_at: 1_000,
+            ..progress("tt1", "tt1", 40.0)
+        };
+        let removed = || {
+            let s = Store::open_in_memory().unwrap();
+            s.save_progress(P, &old).unwrap();
+            s.remove_from_continue_watching(P, "tt1").unwrap();
+            s.mark_seen(P, &film("tt2")).unwrap();
+            s.unmark_seen(P, "tt2").unwrap();
+            s
+        };
+        let data = ProfileData {
+            progress: vec![old.clone()],
+            watched: vec![film("tt2")],
+            ..Default::default()
+        };
+        let s = removed();
+        let counts = s.import_profile_data(P, &data).unwrap();
+        assert_eq!((counts.progress, counts.watched), (0, 0));
+        assert!(on_the_row(&s).is_empty() && !s.is_seen(P, "tt2").unwrap());
+
+        let s = removed();
+        let counts = s.merge_profile_data(P, &data).unwrap();
+        assert_eq!((counts.progress, counts.watched), (1, 1));
+        assert_eq!(on_the_row(&s), ["tt1"]);
+        assert!(s.is_seen(P, "tt2").unwrap());
+
+        let s = removed();
+        let later = now() + 60;
+        let since = ProfileData {
+            progress: vec![Progress {
+                updated_at: later,
+                ..old.clone()
+            }],
+            watched: vec![SeenMark {
+                marked_at: later,
+                ..film("tt2")
+            }],
+            ..Default::default()
+        };
+        s.import_profile_data(P, &since).unwrap();
+        assert_eq!(on_the_row(&s), ["tt1"]);
+        assert!(s.is_seen(P, "tt2").unwrap());
     }
 
     /// Lists there is no room for (R-LIB-8) are told, not dropped in silence.

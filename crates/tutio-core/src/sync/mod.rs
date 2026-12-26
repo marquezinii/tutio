@@ -722,7 +722,7 @@ mod tests {
         assert!(took < std::time::Duration::from_millis(50), "{took:?}");
     }
 
-    /// Every pull re-reads the last two minutes (OVERLAP_SECS), so right after a big push the
+    /// A pull re-reads the last two minutes (OVERLAP_SECS), so right after a big push the
     /// next sync gets its own rows back. Telling them apart must not hold the store for long.
     #[test]
     fn echoed_rows_apply_quickly_on_a_big_store() {

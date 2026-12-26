@@ -130,26 +130,53 @@ pub async fn backup_export(app: AppHandle, state: Shared<'_>) -> CmdResult<Strin
 const SAFETY_PREFIX: &str = "before-sign-out-";
 /// How many safety copies stay in the app's `backups` folder.
 const SAFETY_COPIES: usize = 3;
+/// For how long. They hold every profile's history and the add-ons' personal keys as plain
+/// text, on a computer that may have somebody else at it by now. The question before signing
+/// out says so (`sync.signOutCopy`).
+const SAFETY_SECS: i64 = 30 * 24 * 3600;
 
-/// A full backup that Tutio keeps by itself before it removes data (signing out with changes
-/// that never reached the account): `<dir>/before-sign-out-<unix time>.json`. Only the newest
-/// [`SAFETY_COPIES`] stay. "Restore backup" would read one like any other, but no screen promises
-/// it: on Android nobody can pick a file from that folder (R-SYNC-5).
+/// Whether signing out leaves a safety copy (R-SYNC-5). Always on a computer: what the profiles
+/// have only there (the opinions in Discover) goes with it. On Android nobody can open the
+/// app's folder, so a copy would only be a risk, unless something never reached the account.
+pub fn keeps_safety_copy(unsent: bool, android: bool) -> bool {
+    unsent || !android
+}
+
+/// A full backup that Tutio keeps by itself before signing out ([`keeps_safety_copy`]):
+/// `<dir>/before-sign-out-<unix time>.json`. Only the newest [`SAFETY_COPIES`] stay, for
+/// [`SAFETY_SECS`]. "Restore backup" reads one like any other, but no screen promises it: a
+/// last resort.
 pub fn save_safety_copy(dir: &Path, backup: &Backup) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{SAFETY_PREFIX}{}.json", backup.exported_at));
     // Written whole and then renamed: a copy cut short must not pass for a good one.
+    let json = serde_json::to_vec_pretty(backup)?;
     let partial = path.with_extension("json.tmp");
-    std::fs::write(&partial, serde_json::to_vec_pretty(backup)?)?;
-    if let Err(e) = std::fs::rename(&partial, &path) {
+    let written = std::fs::write(&partial, json).and_then(|()| std::fs::rename(&partial, &path));
+    if let Err(e) = written {
+        // Half a copy has the same history and keys in it.
         let _ = std::fs::remove_file(&partial);
         return Err(e.into());
     }
-    prune_safety_copies(dir);
+    prune_safety_copies(dir, backup.exported_at);
     Ok(path)
 }
 
-fn prune_safety_copies(dir: &Path) {
+/// Where the safety copies are.
+pub fn safety_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
+    Ok(app.path().app_data_dir()?.join("backups"))
+}
+
+/// Called at every launch: the copies whose time is up go.
+pub fn forget_old_safety_copies(app: &AppHandle) {
+    if let Ok(dir) = safety_dir(app) {
+        prune_safety_copies(&dir, tutio_core::clock::now());
+    }
+}
+
+/// Deletes the safety copies past their number or their time, and what is left of one cut short
+/// (the app killed while writing it), whatever its age: none is being written when this runs.
+fn prune_safety_copies(dir: &Path, now: i64) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -157,17 +184,20 @@ fn prune_safety_copies(dir: &Path) {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let stamp = name
-                .strip_prefix(SAFETY_PREFIX)?
-                .strip_suffix(".json")?
-                .parse()
-                .ok()?;
+            let name = name.strip_prefix(SAFETY_PREFIX)?;
+            if name.ends_with(".json.tmp") {
+                let _ = std::fs::remove_file(e.path());
+                return None;
+            }
+            let stamp = name.strip_suffix(".json")?.parse().ok()?;
             Some((stamp, e.path()))
         })
         .collect();
     copies.sort_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
-    for (_, path) in copies.into_iter().skip(SAFETY_COPIES) {
-        let _ = std::fs::remove_file(path);
+    for (i, (stamp, path)) in copies.into_iter().enumerate() {
+        if i >= SAFETY_COPIES || now.saturating_sub(stamp) > SAFETY_SECS {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -191,6 +221,55 @@ pub async fn backup_import(
 mod tests {
     use super::*;
     use tutio_core::store::BACKUP_FORMAT;
+
+    #[test]
+    fn a_phone_keeps_a_copy_only_of_what_the_account_lacks() {
+        let (windows, android) = (false, true);
+        assert!(keeps_safety_copy(false, windows) && keeps_safety_copy(true, windows));
+        assert!(!keeps_safety_copy(false, android) && keeps_safety_copy(true, android));
+    }
+
+    #[test]
+    fn a_safety_copy_lasts_thirty_days() {
+        let dir = std::env::temp_dir().join(format!("tutio-safety-age-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let day = 24 * 3600;
+        let now = 1_800_000_000;
+        let of = |days: i64| format!("before-sign-out-{}.json", now - days * day);
+        let names = [
+            of(-1),
+            of(29),
+            of(31),
+            "tutio-backup-1.json".into(),
+            // Cut short a moment ago.
+            of(0) + ".tmp",
+        ];
+        for name in &names {
+            std::fs::write(dir.join(name), "{}").unwrap();
+        }
+        prune_safety_copies(&dir, now);
+        let there = names.map(|n| dir.join(n).exists());
+        assert_eq!(there, [true, true, false, true, false]);
+        // No folder yet: nothing to do.
+        prune_safety_copies(&dir.join("none"), now);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_safety_copy_that_fails_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("tutio-safety-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A folder where the file goes: the copy is written and can't take its name.
+        std::fs::create_dir_all(dir.join("before-sign-out-7.json/x")).unwrap();
+        let backup = Backup {
+            exported_at: 7,
+            ..Default::default()
+        };
+        assert!(save_safety_copy(&dir, &backup).is_err());
+        assert!(!dir.join("before-sign-out-7.json.tmp").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn only_the_newest_safety_copies_stay() {
