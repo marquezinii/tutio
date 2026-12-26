@@ -185,8 +185,11 @@ test("marking a season as seen leaves out what hasn't come out", async ({ page }
   const rows = page.locator("ol > li");
   // Nor does "the ones before" offer it.
   await rows.nth(2).hover();
+  const at = (await rows.nth(2).boundingBox())!.y;
   await page.getByRole("button", { name: "Mark episode 3 as seen" }).click();
   await expect(page.locator(".earlier")).toContainText("The episode before this one");
+  // The list stays under the pointer.
+  expect((await rows.nth(2).boundingBox())!.y).toBe(at);
   await page.getByRole("button", { name: "Mark season as seen" }).click();
   await expect(rows.nth(0)).toHaveClass(/\bseen\b/);
   await expect(rows.nth(1)).not.toHaveClass(/\bseen\b/);

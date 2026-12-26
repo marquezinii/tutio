@@ -200,6 +200,8 @@
   function pickSeason(s: number) {
     season = s;
     seasonPicked = true;
+    // It is about the season left.
+    earlier = [];
   }
 
   // A long season draws only part of its episodes until the person asks for them all. Where that
@@ -224,6 +226,7 @@
   const aired = $derived(airedEpisodes(meta?.videos ?? [], now()));
   // After marking an episode, earlier ones still unmarked: offer to mark them too.
   let earlier = $state.raw<Video[]>([]);
+  let earlierHeight = $state(0);
 
   // Bumped on every request so late answers for a previous episode/title are dropped.
   let streamSeq = 0;
@@ -986,7 +989,8 @@
             {/if}
           </div>
           {#if earlier.length}
-            <div class="earlier" role="status">
+            <!-- At the foot of the window: in the list it would push the rows from under the pointer. -->
+            <div class="earlier" role="status" bind:offsetHeight={earlierHeight}>
               <p>{earlier.length === 1 ? t("detail.earlierOne") : t("detail.earlierMany", { n: earlier.length })}</p>
               <button class="btn small" onclick={markEarlier}><Icon name="check" size={16} />{t("detail.markEarlier")}</button>
               <button class="icon-btn" onclick={() => (earlier = [])} aria-label={t("common.dismiss")}><Icon name="close" size={16} /></button>
@@ -1120,6 +1124,7 @@
   <div
     class="toast"
     class:acts={toast.undo}
+    style:margin-bottom={earlier.length ? `${earlierHeight + 12}px` : undefined}
     role="group"
     onpointerenter={() => holdToast(true)}
     onpointerleave={() => holdToast(false)}
@@ -1896,14 +1901,22 @@
     }
   }
   .earlier {
+    position: fixed;
+    left: 50%;
+    bottom: 28px;
+    z-index: 59;
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: 4px 0 14px;
-    padding: 10px 10px 10px 16px;
+    width: min(640px, calc(100vw - 2 * var(--gutter)));
+    padding: 10px 10px 10px 20px;
     border-radius: var(--radius-m);
-    background: var(--ink-2);
-    box-shadow: inset 0 0 0 1px var(--line);
+    background: var(--ink-3);
+    box-shadow:
+      inset 0 0 0 1px var(--line),
+      0 18px 40px rgba(0, 0, 0, 0.5);
+    transform: translateX(-50%);
+    animation: toast 220ms var(--ease-out) both;
   }
   .earlier p {
     flex: 1;
@@ -1911,8 +1924,17 @@
     font-size: 13.5px;
     color: var(--slate-2);
   }
+  /* A long sentence takes the whole line, with the buttons under it. */
   :global(html.mobile) .earlier {
+    bottom: calc(var(--bottomnav-h) + 16px);
     flex-wrap: wrap;
+    padding-left: 16px;
+  }
+  :global(html.mobile) .earlier p {
+    flex: 1 1 180px;
+  }
+  :global(html.mobile) .earlier .icon-btn {
+    margin-left: auto;
   }
   .stream:hover {
     background: var(--ink-4);
