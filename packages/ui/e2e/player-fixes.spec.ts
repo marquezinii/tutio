@@ -317,8 +317,13 @@ test.describe("when a source fails", () => {
     await expect(pause(page)).toBeVisible();
     await page.keyboard.press("5");
     await expect.poll(() => position(page)).toBeGreaterThan(300);
-    core.answers.addons_answer = false;
+    // Finding that out may take a few seconds: meanwhile it says what happened.
+    let tell = () => {};
+    core.answers.addons_answer = () => new Promise((r) => (tell = () => r(false)));
     await drop(page);
+    await expect(page.getByRole("status").filter({ hasText: "stopped sending" })).toBeVisible();
+    core.answers.addons_answer = false;
+    tell();
     await expect(page.getByRole("alert")).toContainText("nothing answers");
     expect(blamed(core)).toEqual([]);
     core.answers.addons_answer = true;

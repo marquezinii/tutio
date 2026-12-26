@@ -14,6 +14,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
+  // A PC that is compiling meanwhile opens a page slowly: that alone is no failure.
+  timeout: process.env.CI ? 30_000 : 90_000,
+  expect: { timeout: process.env.CI ? 5000 : 20_000 },
   reporter: process.env.CI ? "github" : "list",
   use: {
     baseURL,

@@ -529,7 +529,8 @@
     // cancels it in the backend and lets its torrent go; `attempt` drops its late answer here.
     attempt++;
     message = reason;
-    if (!fallback && online && !reopen) status = "error";
+    // Until it is known what to do next, a few seconds at worst: not a film standing still.
+    status = !fallback && online && !reopen ? "error" : "opening";
     const search = searches;
     // A clip came from somewhere: the internet answers.
     const [reached] = await Promise.all([clip || connected(), api.playerStop().catch(() => {})]);
