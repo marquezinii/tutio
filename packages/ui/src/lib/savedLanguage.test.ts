@@ -39,7 +39,6 @@ describe("the language at the start", () => {
     expect(await startLanguage()).toBe(true);
     expect(locale()).toBe("pt-BR");
     expect([mine, device]).toEqual([null, "pt-BR"]);
-    expect(await startLanguage()).toBe(false);
   });
 
   it("a_system_in_a_language_tutio_does_not_speak_opens_in_english", async () => {
@@ -51,7 +50,7 @@ describe("the language at the start", () => {
   it("whoever_chose_none_follows_the_system_when_it_changes", async () => {
     await startLanguage();
     speaks("es-AR");
-    expect(await startLanguage()).toBe(false);
+    expect(await startLanguage()).toBe(true);
     expect([locale(), mine, device]).toEqual(["es", null, "es"]);
     speaks("ko");
     await startLanguage();
@@ -94,13 +93,13 @@ describe("the language at the start", () => {
     await startLanguage();
     kids = true;
     speaks("en-US");
-    expect(await startLanguage()).toBe(false);
+    expect(await startLanguage()).toBe(true);
     expect([locale(), device, followed]).toEqual(["pt-BR", "pt-BR", "pt-BR"]);
   });
 
   it("one_a_newer_version_saved_falls_back_to_the_devices", async () => {
     [mine, device] = ["ja", "fr"];
-    expect(await startLanguage()).toBe(false);
+    expect(await startLanguage()).toBe(true);
     expect(locale()).toBe("fr");
     // It stays saved: the devices that know it go on in it.
     expect(mine).toBe("ja");
@@ -122,4 +121,17 @@ it("a_language_being_chosen_is_not_undone_by_an_older_read", async () => {
   setLanguage.mockRejectedValueOnce("storage_failed");
   expect(await chooseLanguage("fr")).toBe(false);
   expect(locale()).toBe("es");
+});
+
+it("texts_that_did_not_load_are_not_the_persons_language", async () => {
+  // A language's texts are a file of their own, which a slow line can lose.
+  vi.resetModules();
+  vi.doMock("./i18n/de", () => {
+    throw new Error("offline");
+  });
+  const again = await import("./savedLanguage");
+  const screen = await import("./i18n/index.svelte");
+  speaks("de-DE");
+  expect(await again.startLanguage()).toBe(false);
+  expect([screen.locale(), device]).toEqual(["en", "de"]);
 });

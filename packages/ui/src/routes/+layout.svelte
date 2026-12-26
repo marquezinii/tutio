@@ -27,7 +27,7 @@
   import { answerPin, pinPrompt } from "#lib/pin.svelte.ts";
   import { activeProfile, askWhoIsWatching, gateNeeded, loadProfiles, pageWaits, session, viewer } from "#lib/session.svelte.ts";
   import { refreshSeen } from "#lib/seenTitles.svelte.ts";
-  import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
+  import { nameDefaultProfile, notSetUp, onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
   import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { noticeDue, syncNotice, watchUpdates } from "#lib/updater.svelte.ts";
   import { readSignIn, signInNoticeDue, snoozeSignIn } from "#lib/signIn.svelte.ts";
@@ -64,30 +64,14 @@
   // First launch opens the guide for whoever sets Tutio up (add-ons, profiles, account).
   let welcomeChecked = $state(false);
 
-  async function checkWelcome() {
-    // A setting that can't be read counts as done: the welcome is never forced on someone who
-    // may have used the app for months. A real first launch still gets the home's own guide
-    // (no catalogs, nothing plays yet), so nobody is left without a way in.
-    const [done, sync] = await Promise.all([
-      api.setting("welcome_done").catch(() => "1"),
-      api.syncStatus().catch(() => null),
-    ]);
-    if (!done && !sync?.email) openOnboarding(true);
+  async function checkWelcome(fresh: Promise<boolean>) {
+    if (await fresh) openOnboarding(true);
     welcomeChecked = true;
   }
 
-  // The database seeds one profile called "Principal"; on first launch give it a name in
-  // the person's language. Its avatar is drawn at random until somebody picks one.
-  async function nameDefaultProfile() {
-    const { profiles } = await api.profiles();
-    const first = profiles.find((p) => p.id === 1);
-    if (first && first.name === "Principal" && !first.avatar) {
-      await api.updateProfile(1, t("profile.default"), first.color, null);
-    }
-  }
-
-  async function initLocale() {
-    if (await startLanguage()) await nameDefaultProfile().catch(() => {});
+  // A start cut short, or one whose texts didn't load, leaves the name to the next one.
+  async function initLocale(fresh: Promise<boolean>) {
+    if ((await startLanguage()) && (await fresh)) await nameDefaultProfile().catch(() => {});
     localeReady = true;
   }
 
@@ -217,8 +201,9 @@
 
   function start() {
     api.appReady("ui");
-    initLocale().then(loadProfiles).catch(() => {});
-    checkWelcome();
+    const fresh = notSetUp();
+    initLocale(fresh).then(loadProfiles).catch(() => {});
+    void checkWelcome(fresh);
     loadPlayerPrefs();
     loadUi();
     loadLocalize();
