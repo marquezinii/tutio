@@ -915,6 +915,28 @@ test("a title found by another id is the one in the library, with its marks and 
   await expect(page.getByRole("button", { name: "Seen", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("what was kept of a film by the id of its card is still the film's on its page", async ({ page, context }) => {
+  const core = await webVersion(context, { "tt4000": {} });
+  // Watched when the page still went by TMDB's id: marked, and left halfway the second time.
+  let marked = ["tmdb:7"];
+  const place = { videoId: "tmdb:7", metaId: "tmdb:7", metaType: "movie", name: MOVIE.name, positionSecs: 60, durationSecs: 600, updatedAt: 1 };
+  core.answers.watched_for = ({ metaId }: { metaId: string }) => marked.filter((id) => id === metaId);
+  core.answers.watched_set = ({ items }: { items: { itemId: string }[] }) => void (marked = marked.filter((id) => !items.some((x) => x.itemId === id)));
+  core.answers.progress_get = ({ videoId }: { videoId: string }) => (videoId === "tmdb:7" ? place : null);
+  await page.goto("/detail/movie/tmdb:7");
+  const seen = page.getByRole("button", { name: "Seen", exact: true });
+  await expect(seen).toHaveAttribute("aria-pressed", "true");
+  await seen.click();
+  await expect.poll(() => marked).toEqual([]);
+
+  // It goes on from there, and stays the one card Home has of it.
+  await page.getByRole("button", { name: "Resume 1:00" }).click();
+  await expect(pause(page)).toBeVisible();
+  await expect.poll(() => position(page)).toBeGreaterThan(59);
+  await pause(page).click();
+  await expect.poll(() => new Set(saved(core).map((p) => p.videoId))).toEqual(new Set(["tmdb:7"]));
+});
+
 test("a title saved by the id of its card is in the library on its page, and can leave it there", async ({ page, context }) => {
   const core = await webVersion(context, { "tt4000": {} });
   let saved = ["tmdb:7", "tt1"];

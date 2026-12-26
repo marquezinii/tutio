@@ -115,6 +115,11 @@
   let placesRead = $state(0);
   // Where this movie / selected episode was left off, when it can resume in one click.
   let resumable = $state.raw<Progress | null>(null);
+  /** The id in the address, when the page goes by another (`AddonClient::meta`): what was kept of
+   * a film by that one is this film's too. */
+  let cardId = $state<string | null>(null);
+  // A film left halfway by its card's id goes on by it: one film, one place, one card on Home.
+  const film = $derived(meta && cardId && resumable?.videoId === cardId ? { ...meta, id: cardId } : meta);
   // Automatic mode hides the links list until the person asks to pick by hand.
   let manualOpen = $state(false);
   const auto = $derived(sourceMode() === "auto");
@@ -155,11 +160,13 @@
   $effect(() => {
     const videoId = startId;
     void placesRead;
+    const asCard = meta?.id === videoId ? cardId : null;
     // Asked again for the same video: the button stays until the answer.
-    if (untrack(() => resumable)?.videoId !== videoId) resumable = null;
+    const shown = untrack(() => resumable)?.videoId;
+    if (shown !== videoId && shown !== asCard) resumable = null;
     if (!videoId) return;
     let stale = false;
-    api.progress(videoId).then((p) => {
+    api.progress(videoId).then((p) => p ?? (asCard ? api.progress(asCard) : null)).then((p) => {
       if (stale) return;
       // Without a saved link (started on another device: links never sync) automatic mode
       // finds one; manual mode opens the list, and the link picked there starts at this point.
@@ -293,26 +300,30 @@
     toast = null;
     tmdbTrailers = null;
     playingTrailers = null;
-    // What the person has of the title, by the id it is kept under.
+    // What the person has of the title, by the id it is kept under (and its card's, if another).
     let kept = "";
+    let keptToo: string | undefined;
     let placeLoad: Promise<unknown>;
     readPlace = () => {
-      const as = kept;
-      const read = api.watchedFor(as).then((w) => {
+      const [as, card] = [kept, keptToo];
+      const marks = Promise.all([api.watchedFor(as), card ? api.watchedFor(card) : []]);
+      const read = marks.then(([own, asCard]) => {
         if (stale || kept !== as) return;
+        const w = [...own, ...asCard.map((item) => (item === card ? as : item))];
         touched.landed(w);
         seen = landSeen(w, seen, touched.ids);
       });
-      const card = api.continueWatching().then((cards) => {
+      const place = api.continueWatching().then((cards) => {
         if (stale || kept !== as) return;
         continuing = cards.find((p) => p.metaId === as || p.metaId === metaId)?.videoId ?? null;
       });
-      placeLoad = Promise.allSettled([read, card]).then(() => {
+      placeLoad = Promise.allSettled([read, place]).then(() => {
         if (!stale && kept === as) checkContinuing();
       });
     };
     const lookUp = (as: string, alsoKnownAs?: string) => {
-      kept = as;
+      [kept, keptToo] = [as, alsoKnownAs];
+      cardId = alsoKnownAs ?? null;
       library.open(as, alsoKnownAs);
       seen = new Set();
       touched = new TouchedMarks();
@@ -485,9 +496,10 @@
     if (auto) {
       // Next to a "Resume" button, "Watch" means from the beginning.
       const target = isSeries ? nextEpisode : null;
-      const id = target?.id ?? meta.id;
+      const title = film ?? meta;
+      const id = target?.id ?? title.id;
       if (isSeries && !target) return;
-      playAuto(meta, id, target ?? undefined, resumable?.videoId === id);
+      playAuto(title, id, target ?? undefined, resumable?.videoId === id);
       return;
     }
     if (isSeries && !selected) {
@@ -520,8 +532,9 @@
       api.openLink(stream.externalUrl!).catch((e) => notify(errorTextOr(e, "err.unexpected")));
       return;
     }
-    const videoId = selected?.id ?? meta.id;
-    queuePlayback({ stream, addonUrl, addonName, meta, video: selected ?? undefined, videoId });
+    const title = film ?? meta;
+    const videoId = selected?.id ?? title.id;
+    queuePlayback({ stream, addonUrl, addonName, meta: title, video: selected ?? undefined, videoId });
     goto("/player");
   }
 
@@ -541,7 +554,10 @@
     const main = seriesEpisodes(meta.videos);
     const at = main.findIndex((v) => v.id === itemId);
     earlier = on && at > 0 ? main.slice(0, at).filter((v) => !next.has(v.id) && aired.has(v.id)) : [];
-    await saveSeen(seenMarks(meta, [itemId]), on, prev);
+    const marks = seenMarks(meta, [itemId]);
+    // It may be marked by its card's id: unmarked, neither stays.
+    if (!on && cardId && itemId === meta.id) marks.push(...seenMarks({ ...meta, id: cardId }, [cardId]));
+    await saveSeen(marks, on, prev);
   }
 
   /** Saves seen marks; if that fails, those marks go back to what is really saved (only

@@ -583,28 +583,42 @@ pub(crate) struct FullCatalogResponse {
 pub(crate) struct MetaResponse {
     /// `None`: the add-on doesn't have the title ([`known`]).
     #[serde(default, deserialize_with = "known")]
-    pub meta: Option<Meta>,
+    pub meta: Option<TitlePage>,
+}
+
+/// A title's page as an add-on answers it.
+#[derive(Debug, Clone)]
+pub(crate) struct TitlePage {
+    pub meta: Meta,
+    /// The video whose sources the page is for (`behaviorHints.defaultVideoId`), when it says.
+    pub default_video: Option<String>,
 }
 
 /// A title's page, unless it says nothing of the title: `null`, empty, or only the id sent back
 /// (Cinemeta's answer for a film it doesn't know).
-fn known<'de, D>(deserializer: D) -> Result<Option<Meta>, D::Error>
+fn known<'de, D>(deserializer: D) -> Result<Option<TitlePage>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let meta: Meta = match serde_json::Value::deserialize(deserializer)? {
+    let value = match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::Null => return Ok(None),
         serde_json::Value::Object(o) if o.is_empty() => return Ok(None),
         serde_json::Value::Array(a) if a.is_empty() => return Ok(None),
-        value => serde_json::from_value(value).map_err(serde::de::Error::custom)?,
+        value => value,
     };
+    let default_video = value.pointer("/behaviorHints/defaultVideoId");
+    let default_video = default_video.and_then(|id| Some(id.as_str()?.to_owned()));
+    let meta: Meta = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
     let p = &meta.preview;
     let blank = p.name.is_empty()
         && meta.videos.is_empty()
         && [&p.poster, &p.background, &p.description]
             .iter()
             .all(|said| said.is_none());
-    Ok((!blank).then_some(meta))
+    Ok((!blank).then_some(TitlePage {
+        meta,
+        default_video,
+    }))
 }
 
 #[derive(Debug, Clone, Deserialize)]

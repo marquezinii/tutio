@@ -14,7 +14,7 @@ use crate::rt::Instant;
 use crate::tmdb::is_imdb;
 use crate::types::{
     CatalogResponse, FullCatalogResponse, Manifest, ManifestResource, Meta, MetaPreview,
-    MetaResponse, Stream, StreamsResponse, Subtitle, SubtitlesResponse,
+    MetaResponse, Stream, StreamsResponse, Subtitle, SubtitlesResponse, TitlePage,
 };
 
 /// The default metadata addon. Tutio ships with metadata only, never with stream sources.
@@ -433,12 +433,15 @@ impl AddonClient {
     /// `no_details`, and not a connection to check.
     pub async fn meta(&self, addon: &Addon, kind: &str, id: &str) -> Result<Meta> {
         let url = addon.resource_url("meta", kind, id, &[]);
-        let found = match self.get_json::<MetaResponse>(&url).await {
-            Ok(answer) => answer.meta,
-            Err(Error::Status(_, 404)) => None,
-            Err(e) => return Err(e),
+        let answer = match self.get_json::<MetaResponse>(&url).await {
+            Err(Error::Status(_, 404)) => Ok(None),
+            answer => answer.map(|a| a.meta),
         };
-        let Some(mut meta) = found else {
+        let Some(TitlePage {
+            mut meta,
+            default_video,
+        }) = answer?
+        else {
             return Err(Error::no_details(id));
         };
         // The title is the one asked for, whatever the add-on calls it: everything kept about it
@@ -446,6 +449,15 @@ impl AddonClient {
         // other kind: it's the one most add-ons give sources by.
         if is_imdb(id) || !is_imdb(&meta.preview.id) {
             meta.preview.id = id.to_owned();
+        }
+        // A film may keep its own id on the page and name the IMDb one as what to play (TMDB's
+        // add-on does).
+        if !is_imdb(id)
+            && !is_imdb(&meta.preview.id)
+            && meta.videos.is_empty()
+            && let Some(film) = default_video.filter(|video| is_imdb(video))
+        {
+            meta.preview.id = film;
         }
         // Repeated episode ids (seen in anime add-ons) would show the same episode twice.
         let mut seen = std::collections::HashSet::new();

@@ -384,6 +384,34 @@ mod tests {
         }
     }
 
+    /// TMDB's add-on keeps `tmdb:7` on a film's page and names the IMDb id as the video to play
+    /// (`behaviorHints.defaultVideoId`): by the other one, most add-ons have no sources for it.
+    #[tokio::test]
+    async fn a_film_goes_by_the_imdb_id_its_page_says_to_play() {
+        let episodes = r#"[{ "id": "tt1:1:1", "season": 1, "episode": 1 }]"#;
+        for (asked, answered, videos, hint, kept) in [
+            ("tmdb:7", "tmdb:7", "[]", r#""tt1""#, "tt1"),
+            ("tt1", "tmdb:7", "[]", r#""tt2""#, "tt1"),
+            ("tmdb:7", "tt1", "[]", r#""tt2""#, "tt1"),
+            ("tmdb:7", "tmdb:7", "[]", r#""tmdb:7""#, "tmdb:7"),
+            ("tmdb:7", "tmdb:7", "[]", r#""tt1:1:1""#, "tmdb:7"),
+            ("tmdb:7", "tmdb:7", "[]", "null", "tmdb:7"),
+            ("tmdb:7", "tmdb:7", "[]", r#"{ "id": "tt1" }"#, "tmdb:7"),
+            // Its episodes are what is played.
+            ("tmdb:7", "tmdb:7", episodes, r#""tt1""#, "tmdb:7"),
+        ] {
+            let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+            let answer = ResponseTemplate::new(200).set_body_json(serde_json::json!({ "meta": {
+                "id": answered, "type": "movie", "name": "One", "videos": json(videos),
+                "behaviorHints": { "defaultVideoId": json(hint) }
+            } }));
+            let (_a, tmdb) = meta_addon("tmdb", answer).await;
+            let got = first_meta(&AddonClient::default(), &[tmdb], "movie", asked).await;
+            let got = got.unwrap().preview.id;
+            assert_eq!(got, kept, "{asked} answered as {answered} to play {hint}");
+        }
+    }
+
     #[test]
     fn rows_show_each_title_once() {
         let m = |id: &str| MetaPreview {
