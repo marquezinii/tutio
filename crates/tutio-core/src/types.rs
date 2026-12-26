@@ -324,6 +324,13 @@ struct MetaPreviewRaw {
     moviedb_id_snake: Option<String>,
 }
 
+/// Whether a rating is one: the protocol's number up to 10. Some add-ons say "N/A", or "0.0" for
+/// a title nobody voted on, which would read as a terrible score.
+fn is_rating(text: &str) -> bool {
+    let score = text.trim().replace(',', ".").parse::<f32>();
+    score.is_ok_and(|score| score > 0.0 && score <= 10.0)
+}
+
 impl From<MetaPreviewRaw> for MetaPreview {
     fn from(r: MetaPreviewRaw) -> Self {
         Self {
@@ -336,7 +343,7 @@ impl From<MetaPreviewRaw> for MetaPreview {
             logo: r.logo,
             description: r.description,
             release_info: r.release_info,
-            imdb_rating: r.imdb_rating,
+            imdb_rating: r.imdb_rating.filter(|r| is_rating(r)),
             genres: r.genres,
             moviedb_id: r.moviedb_id.or(r.moviedb_id_snake),
         }
@@ -704,6 +711,23 @@ mod tests {
         assert_eq!(r.metas.len(), 2);
         assert_eq!(r.metas[1].imdb_rating.as_deref(), Some("7.5"));
         assert_eq!(r.metas[1].release_info.as_deref(), Some("2020"));
+    }
+
+    #[test]
+    fn a_rating_that_is_no_score_is_no_rating() {
+        let rating = |sent: serde_json::Value| {
+            let title = serde_json::json!({"id":"tt1","type":"movie","name":"A","imdbRating":sent});
+            let title: MetaPreview = serde_json::from_value(title).unwrap();
+            title.imdb_rating
+        };
+        for sent in ["N/A", "0.0", "0", "-1", "NaN", "inf", "75", " ", ""] {
+            assert_eq!(rating(sent.into()), None, "{sent:?}");
+        }
+        assert_eq!(rating(0.into()), None);
+        for sent in ["7.5", "7,5", "10"] {
+            assert_eq!(rating(sent.into()).as_deref(), Some(sent));
+        }
+        assert_eq!(rating(7.5.into()).as_deref(), Some("7.5"));
     }
 
     #[test]
