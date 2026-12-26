@@ -50,6 +50,30 @@ test.describe("on a phone", () => {
   const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
   test.use(phone);
 
+  test("a profile is edited where it is in the list, with Save in reach", async ({ page }) => {
+    await open(page);
+    await page.goto("/settings?seed#perfis");
+    const row = (name: string) => page.locator("ul.profiles > li", { hasText: name }).first();
+    const edit = row("Ana").getByRole("button", { name: "Edit" });
+    await edit.click();
+    const editor = page.getByRole("group", { name: "Change Ana" });
+    await expect(editor).toBeFocused();
+    await expect(edit).toHaveAttribute("aria-expanded", "true");
+    await expect(row("Ana")).toBeInViewport({ ratio: 1 });
+    // Not only on screen: under a finger, over the bar at the foot.
+    await editor.getByRole("button", { name: "Save" }).click({ trial: true });
+    const box = await editor.getByRole("button", { name: "Save" }).boundingBox();
+    expect(box!.y + box!.height).toBeLessThan(await page.locator("nav.bottom").evaluate((n) => n.getBoundingClientRect().top));
+    await editor.getByRole("button", { name: "Cancel" }).click();
+    await expect(edit).toBeFocused();
+    await expect(edit).toHaveAttribute("aria-expanded", "false");
+    // A new one's is where its button was.
+    await page.getByRole("button", { name: "Add profile" }).click();
+    await expect(page.getByRole("group", { name: "Add profile" })).toBeInViewport();
+    await page.getByRole("group", { name: "Add profile" }).getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("button", { name: "Add profile" })).toBeFocused();
+  });
+
   test("who's watching opened by mistake goes back to the page as it was left", async ({ page }) => {
     await open(page);
     await page.evaluate(() => scrollTo(0, 200));

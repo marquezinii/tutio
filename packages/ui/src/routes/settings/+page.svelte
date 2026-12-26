@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { chooseLanguage } from "#lib/savedLanguage.ts";
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri, inWeb, listen } from "#lib/api.ts";
@@ -396,8 +397,23 @@
     );
   }
 
-  function edit(p: Profile | null) {
+  let profilesEl = $state<HTMLElement>();
+  /** Opens the editor under the profile (a new one's under the list) and brings the two into view. */
+  async function edit(p: Profile | null) {
     editing = p ? p.id : 0;
+    await tick();
+    const editor = profilesEl?.querySelector<HTMLElement>(".editor");
+    // The editor itself, not its first field: that would raise a phone's keyboard over it.
+    editor?.focus({ preventScroll: true });
+    const top = editor?.closest("li")?.previousElementSibling ?? editor;
+    top?.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
+  }
+  async function closeEditor() {
+    const opener = `#edit-${editing}`;
+    editing = null;
+    await tick();
+    // A profile just deleted has no button left, nor has "Add profile" once there are enough.
+    (profilesEl?.querySelector<HTMLElement>(opener) ?? profilesEl?.querySelector<HTMLElement>("#edit-0"))?.focus();
   }
 
   // What an export or a restore did, a folder's path or what stayed out: it stays on screen,
@@ -441,7 +457,6 @@
     side.scrollTo({ left: on.offsetLeft - side.clientWidth / 2 + on.offsetWidth / 2, behavior: calm() ? "auto" : "smooth" });
   });
 
-  const editingProfile = $derived(editing ? session.profiles.find((x) => x.id === editing) : undefined);
 </script>
 
 <svelte:head><title>{t("settings.title")} | Tutio</title></svelte:head>
@@ -475,7 +490,7 @@
     <h2>{t("settings.groupAccount")}</h2>
     <p>{t("settings.groupAccountText")}</p>
   </header>
-  <section id="perfis">
+  <section id="perfis" bind:this={profilesEl}>
     <header>
       <h2>{t("settings.profiles")}</h2>
       <p>{t("settings.profilesText", { max: MAX_PROFILES })}</p>
@@ -483,7 +498,8 @@
     {#if kids}<p class="small kidsnote">{t("kids.note")}</p>{/if}
     <ul class="profiles">
       {#each session.profiles as p (p.id)}
-        <li class:current={p.id === session.active}>
+        {@const open = editing === p.id}
+        <li class:current={p.id === session.active} class:open>
           <Avatar name={p.name} color={p.color} avatar={p.avatar} size={46} />
           <div class="p-name">
             <b>{p.name}</b>
@@ -496,25 +512,24 @@
               <button class="btn small" onclick={() => switchProfile(p.id).then((done) => done && loadAccess(), () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
             {/if}
             {#if mayEdit(p.id)}
-              <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
+              <button class="btn small" id="edit-{p.id}" aria-expanded={open} onclick={() => (open ? closeEditor() : edit(p))}>{t("settings.edit")}</button>
             {/if}
           </div>
         </li>
+        {#if open}
+          <li class="editing">
+            <ProfileEditor profile={p} canDelete={session.profiles.length > 1 && mayDelete(p.id)} onclose={closeEditor} />
+          </li>
+        {/if}
       {/each}
     </ul>
 
-    {#if editing !== null && (editing === 0 || editingProfile)}
-      {#key editing}
-        <ProfileEditor
-          profile={editingProfile ?? null}
-          canDelete={!!editingProfile && session.profiles.length > 1 && mayDelete(editingProfile.id)}
-          onclose={() => (editing = null)}
-        />
-      {/key}
+    {#if editing === 0}
+      <ProfileEditor profile={null} onclose={closeEditor} />
     {:else if kids}
       <!-- Nothing to add or change from a kids profile. -->
     {:else if session.profiles.length < MAX_PROFILES}
-      <button class="btn" onclick={() => edit(null)}><Icon name="plus" size={18} />{t("settings.addProfile")}</button>
+      <button class="btn" id="edit-0" onclick={() => edit(null)}><Icon name="plus" size={18} />{t("settings.addProfile")}</button>
     {:else}
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
@@ -1115,6 +1130,8 @@
       gap: 12px;
     }
     .settings section,
+    .settings .profiles li:not(.editing),
+    .settings :global(.editor),
     .anchor {
       scroll-margin-top: calc(var(--topbar-h) + 68px);
     }
@@ -1303,18 +1320,30 @@
     padding: 0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+    /* The next profile takes the place beside the one whose editor is open. */
+    grid-auto-flow: dense;
     gap: 8px;
   }
-  .profiles li {
+  .profiles li:not(.editing) {
     display: flex;
     align-items: center;
     gap: 14px;
     padding: 10px 12px;
     border-radius: var(--radius-m);
     background: var(--ink-3);
+    scroll-margin-top: calc(var(--topbar-h) + 16px);
   }
   .profiles li.current {
     box-shadow: inset 0 0 0 1px rgba(245, 245, 245, 0.25);
+  }
+  .profiles li.open {
+    box-shadow: inset 0 0 0 2px var(--snow);
+  }
+  .editing {
+    grid-column: 1 / -1;
+  }
+  section :global(.editor) {
+    scroll-margin-top: calc(var(--topbar-h) + 16px);
   }
   .p-name {
     flex: 1;
@@ -1535,7 +1564,7 @@
       flex-wrap: wrap;
     }
     /* The buttons go under the name when there isn't room for both. */
-    .profiles li {
+    .profiles li:not(.editing) {
       flex-wrap: wrap;
       gap: 8px 10px;
     }

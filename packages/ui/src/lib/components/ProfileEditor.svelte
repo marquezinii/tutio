@@ -10,7 +10,8 @@
   /**
    * Name, portrait and colour of one profile (`profile`), or of a new one (`null`). Used by
    * Settings › Profiles and the first-launch guide. `canDelete`: what the core allows
-   * (store/household.rs); `onclose` runs after a save, a delete or Cancel.
+   * (store/household.rs); `onclose` runs after a save, a delete or Cancel. Its buttons stay in
+   * view, `--editor-foot` above the edge.
    */
   let {
     profile,
@@ -81,7 +82,12 @@
   }
 </script>
 
-<div class="editor">
+<div
+  class="editor"
+  role="group"
+  aria-label={profile ? t("onboarding.editProfile", { name: profile.name }) : t("settings.addProfile")}
+  tabindex="-1"
+>
   <div class="preview">
     <Avatar name={draftName || "?"} color={draftColor} avatar={draftAvatar} size={96} />
   </div>
@@ -136,15 +142,19 @@
     border-radius: var(--radius-m);
     background: var(--ink-3);
   }
+  .editor:focus {
+    outline: none;
+  }
   .preview {
     flex: 0 0 auto;
   }
   .fields {
     flex: 1;
     min-width: 0;
-    display: grid;
+    /* Not a grid: some browsers hold a sticky row (the buttons) inside its own cell. */
+    display: flex;
+    flex-direction: column;
     gap: 8px;
-    align-content: start;
   }
   .fields label,
   .lbl {
@@ -203,7 +213,15 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 10px;
-    margin-top: 10px;
+    /* Always in reach, under more portraits than fit on a phone. */
+    position: sticky;
+    bottom: var(--editor-foot, var(--bottomnav-h));
+    z-index: 1;
+    margin: 10px 0 -20px;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 var(--radius-m) var(--radius-m);
+    background: var(--ink-3);
   }
   .err {
     color: var(--danger);
@@ -212,6 +230,10 @@
   @media (max-width: 760px) {
     .editor {
       flex-direction: column;
+    }
+    .row {
+      margin-inline: -20px;
+      padding-inline: 20px;
     }
   }
 </style>

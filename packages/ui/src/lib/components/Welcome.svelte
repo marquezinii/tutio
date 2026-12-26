@@ -620,6 +620,11 @@
   }
   .step :global(.editor) {
     width: 100%;
+    /* Down to the window's edge: "bottom" counts from inside this page's own padding. */
+    --editor-foot: calc(-40px - var(--safe-bottom));
+  }
+  .step :global(.editor .row) {
+    padding-bottom: calc(14px + var(--safe-bottom));
   }
   .actions {
     display: flex;
