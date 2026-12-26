@@ -427,6 +427,7 @@ export default {
   "err.addon_needs_setup": "Este addon precisa ser configurado antes, na página dele. Termine lá e cole aqui o endereço que ele gerar.",
   "err.request_failed": "Não deu para conectar. Confira sua conexão e, se digitou um endereço, veja se está certo.",
   "err.storage_failed": "O Tutio não conseguiu ler ou salvar os dados neste aparelho. Veja se há espaço livre e tente de novo.",
+  "err.storage_damaged": "Os dados do Tutio neste aparelho estão danificados e não podem ser lidos. Reiniciar o aparelho pode ajudar.",
   "err.unexpected": "Algo deu errado. Tente de novo daqui a pouco.",
   "err.bad_answer": "A resposta do servidor não serviu. Ele pode estar com problemas, ou o endereço pode estar errado.",
   "err.no_details": "Nenhum dos seus addons tem os detalhes deste título.",

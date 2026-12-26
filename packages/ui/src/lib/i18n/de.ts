@@ -430,6 +430,7 @@ export default {
     "Dieses Add-on muss erst eingerichtet werden, auf seiner eigenen Seite. Mach das dort fertig und füge dann hier die Adresse ein, die es dir gibt.",
   "err.request_failed": "Keine Verbindung möglich. Prüfe deine Verbindung und, falls du eine Adresse eingegeben hast, ob sie stimmt.",
   "err.storage_failed": "Tutio konnte seine Daten auf diesem Gerät nicht lesen oder speichern. Prüfe, ob noch Speicherplatz frei ist, und versuche es noch einmal.",
+  "err.storage_damaged": "Die Daten von Tutio auf diesem Gerät sind beschädigt und lassen sich nicht lesen. Ein Neustart des Geräts kann helfen.",
   "err.unexpected": "Etwas ist schiefgelaufen. Versuche es gleich noch einmal.",
   "err.bad_answer": "Die Antwort des Servers war unbrauchbar. Vielleicht hat er Probleme, oder die Adresse stimmt nicht.",
   "err.no_details": "Keines deiner Add-ons hat die Details zu diesem Titel.",

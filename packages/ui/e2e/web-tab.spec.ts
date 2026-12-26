@@ -118,17 +118,31 @@ test.describe("a database that doesn't open", () => {
     const core = await webVersion(context);
     let broken = true;
     core.answers.start = () => {
-      if (broken) throw "database disk image is malformed";
+      if (broken) throw "storage_damaged: database disk image is malformed";
     };
     await leaveDatabase(page);
     await page.goto("/");
     await expect(failed(page)).toBeVisible();
+    await expect(page.getByText("Check that there's free space")).toHaveCount(0);
     await startOver(page).click();
     expect(await databases(page)).toEqual([".opfs-sahpool"]);
     broken = false;
     await page.getByRole("button", { name: "Press again to erase it all" }).click();
     await expect(home(page)).toBeVisible();
     expect(await databases(page)).toEqual([]);
+  });
+
+  test("says to look at the space first when it isn't damaged", async ({ page, context }) => {
+    const core = await webVersion(context);
+    core.answers.start = () => {
+      throw "storage_failed: disk I/O error";
+    };
+    await leaveDatabase(page);
+    await page.goto("/");
+    await expect(failed(page)).toBeVisible();
+    await expect(page.getByText("Check that there's free space")).toBeVisible();
+    // A lasting failure would leave no way in without it (R-SYNC-14).
+    await expect(startOver(page)).toBeVisible();
   });
 
   test("isn't offered up when it was the program that didn't come", async ({ page, context }) => {

@@ -436,6 +436,7 @@ export const en = {
   "err.addon_needs_setup": "This add-on has to be set up first, on its own page. Finish there, then paste the address it gives you here.",
   "err.request_failed": "Couldn't connect. Check your connection, and the address if you typed one.",
   "err.storage_failed": "Tutio couldn't read or save its data on this device. Check that there's free space, then try again.",
+  "err.storage_damaged": "Tutio's data on this device is damaged and can't be read. Restarting the device may help.",
   "err.unexpected": "Something went wrong. Try again in a moment.",
   "err.bad_answer": "The server's answer couldn't be used. It may be having trouble, or the address may be wrong.",
   "err.no_details": "None of your add-ons has this title's details.",

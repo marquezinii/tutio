@@ -154,11 +154,14 @@ fn refresh_manifests(app: &AppHandle) {
     });
 }
 
+/// The database, in the app's data folder.
+pub(crate) const DATABASE: &str = "tutio.db";
+
 impl AppState {
     pub fn init(app: &AppHandle, new_player: NewPlayer) -> anyhow::Result<Self> {
         let data_dir = app.path().app_data_dir()?;
         std::fs::create_dir_all(&data_dir)?;
-        let store = Store::open(data_dir.join("tutio.db"))?;
+        let store = Store::open(data_dir.join(DATABASE))?;
         // Responses older than a month are never shown again; keep the file small.
         let _ = store.cache_prune(30 * 24 * 3600);
         // Links nobody played for a month say nothing any more.

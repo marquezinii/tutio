@@ -4,6 +4,12 @@
 import type { UpdateStatus } from "./commands";
 import { t } from "./i18n/index.svelte";
 
+/** Whether a tap can install what is ready. It can't with another key's copy, a phone that
+ * can't take it, a device policy: it would only fail again. */
+export function tapInstalls(s: UpdateStatus): boolean {
+  return !!s.ready && !s.busy && !["incompatible", "device", "restricted"].includes(s.blocked ?? "");
+}
+
 /** The line for this status (null: nothing to say). */
 export function describeUpdate(s: UpdateStatus | null, android: boolean, web = false): string | null {
   if (!s) return null;

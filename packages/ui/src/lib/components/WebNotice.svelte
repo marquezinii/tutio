@@ -6,6 +6,8 @@
 
   let { kind }: { kind: "elsewhere" | "failed" | "slow" } = $props();
   const broken = $derived(kind === "failed" && web.broken);
+  // Not the data itself, as far as anyone can tell (a full disk): say that before what erases it.
+  const whole = $derived(broken && !web.error.startsWith("storage_damaged"));
   // First click arms, second click erases (as deleting a profile does).
   let armed = $state(false);
 </script>
@@ -18,6 +20,7 @@
     <button class="btn primary" onclick={useHere}>{t("web.useHere")}</button>
   {:else}
     <h1>{kind === "slow" ? t("web.slowTitle") : t("start.failed")}</h1>
+    {#if whole}<p>{t("err.storage_failed")}</p>{/if}
     <p>{kind === "slow" ? t("web.slowText") : broken ? t("web.brokenText") : t("web.failedText")}</p>
     <div class="ways">
       <button class="btn primary" onclick={() => location.reload()}>{t("web.reload")}</button>

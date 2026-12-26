@@ -429,6 +429,7 @@ export default {
     "Cette extension doit d'abord être configurée, sur sa propre page. Terminez là-bas, puis collez ici l'adresse qu'elle vous donne.",
   "err.request_failed": "Connexion impossible. Vérifiez votre connexion et, si vous avez saisi une adresse, qu'elle est correcte.",
   "err.storage_failed": "Tutio n'a pas pu lire ou enregistrer ses données sur cet appareil. Vérifiez qu'il reste de l'espace libre, puis réessayez.",
+  "err.storage_damaged": "Les données de Tutio sur cet appareil sont endommagées et illisibles. Redémarrer l'appareil peut aider.",
   "err.unexpected": "Un problème est survenu. Réessayez dans un instant.",
   "err.bad_answer": "La réponse du serveur est inutilisable. Il a peut-être un problème, ou l'adresse est incorrecte.",
   "err.no_details": "Aucune de vos extensions n'a les détails de ce titre.",

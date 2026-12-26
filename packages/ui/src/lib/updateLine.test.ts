@@ -6,7 +6,7 @@ vi.mock("./i18n/index.svelte", () => ({
   t: (key: string, vars?: Record<string, string | number>) => (vars ? `${key} ${JSON.stringify(vars)}` : key),
 }));
 
-const { describeUpdate } = await import("./updateLine");
+const { describeUpdate, tapInstalls } = await import("./updateLine");
 
 const status = (over: Partial<UpdateStatus> = {}): UpdateStatus => ({
   supported: true,
@@ -77,6 +77,17 @@ describe("the update line in Settings", () => {
     expect(failed("update_corrupt")).toBe("settings.updateDownloadFailed");
     expect(failed("command update_check failed: update_signature")).toBe("settings.updateSignature");
     expect(failed("network unreachable")).toBe("settings.updateFailed");
+  });
+
+  test("a_tap_is_offered_only_where_it_can_install", () => {
+    const taps = (over: Partial<UpdateStatus>) => tapInstalls(status(over));
+    expect(taps({})).toBe(false);
+    expect(taps({ ready: "1.7.2026" })).toBe(true);
+    expect(taps({ ready: "1.7.2026", busy: "checking" })).toBe(false);
+    for (const blocked of ["permission", "confirm", "retry", "space"] as const)
+      expect(taps({ ready: "1.7.2026", blocked }), blocked).toBe(true);
+    for (const blocked of ["incompatible", "device", "restricted"] as const)
+      expect(taps({ ready: "1.7.2026", blocked }), blocked).toBe(false);
   });
 
   test("an_error_is_told_before_up_to_date", () => {

@@ -455,7 +455,8 @@ const handlers: Handlers = {
     window.open(url, "_blank", "noopener");
   },
   app_ready: () => {},
-  start_error: () => null,
+  // `?startError=storage_damaged: …` in the address: the app that couldn't open its data.
+  start_error: () => new URLSearchParams(location.search).get("startError"),
   // Two silent "links", played by the stand-in player (`mockPlayer.ts`): the second is there
   // for the failover (`tutioMock.fail()` in the console drops the one playing).
   auto_sources: ({ exclude }) =>
@@ -782,7 +783,7 @@ const handlers: Handlers = {
   },
   // `?update` in the address: a newer version is ready (`?update=permission`, `=confirm`,
   // `=autoblocker`, `=space`, `=incompatible`, `=unverified`, `=retry`: Android's blocked
-  // states), to see Settings' update section in the browser. `?mobile&update=notice`: one that
+  // states; `=none`: nothing newer), to see Settings' update section in the browser. `?mobile&update=notice`: one that
   // has waited for a tap for days, to see the home page's notice.
   update_status: () => mockUpdate(),
   update_check: async () => {
@@ -899,8 +900,8 @@ function mockUpdate(): RetOf<"update_status"> {
     supported: flag !== null,
     busy: null,
     progress: null,
-    ready: flag !== null ? "1.2.2026" : null,
-    upToDate: flag === null,
+    ready: flag !== null && flag !== "none" ? "1.2.2026" : null,
+    upToDate: flag === null || flag === "none",
     error: null,
     blocked,
     checkedAt: Math.floor(Date.now() / 1000),

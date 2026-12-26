@@ -700,6 +700,38 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// What the box on Windows says to do (`tutio-shell/src/start_box.rs`): the damaged file is
+    /// renamed, and Tutio opened again. Its `-wal` and `-shm`, left by a power cut, stay where
+    /// they are and must not end up in the new database.
+    #[test]
+    fn a_damaged_database_put_aside_leaves_a_fresh_one() {
+        let dir = temp_dir("aside");
+        let path = dir.join("t.db");
+        let left = |suffix: &str| dir.join(format!("t.db{suffix}"));
+        let cut = |suffix: &str| dir.join(format!("cut{suffix}"));
+        let s = Store::open(&path).unwrap();
+        s.create_profile("Ana", "#fff", None).unwrap();
+        for suffix in ["-wal", "-shm"] {
+            std::fs::copy(left(suffix), cut(suffix)).unwrap();
+        }
+        drop(s);
+        std::fs::write(&path, "not a database any more".repeat(400)).unwrap();
+        let error = Store::open(&path).err().unwrap().to_string();
+        assert!(error.starts_with("storage_damaged: "), "{error}");
+
+        for suffix in ["-wal", "-shm"] {
+            std::fs::copy(cut(suffix), left(suffix)).unwrap();
+        }
+        std::fs::rename(&path, dir.join("old.db")).unwrap();
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.profiles().unwrap().len(), 1);
+        s.create_profile("Bia", "#fff", None).unwrap();
+        drop(s);
+        let names = Store::open(&path).unwrap().profiles().unwrap();
+        assert!(names.iter().all(|p| p.name != "Ana"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     /// Only this database's own copies (`<name>.v<number>.bak`) make way for the new one.
     #[test]
     fn files_that_are_not_this_databases_copies_are_left_alone() {

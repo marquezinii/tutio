@@ -17,6 +17,7 @@
   import { cacheClear, cacheExpire } from "#lib/cache.ts";
   import { web } from "#lib/web.svelte.ts";
   import WebNotice from "#lib/components/WebNotice.svelte";
+  import StartError from "#lib/components/StartError.svelte";
   import { net } from "#lib/net.svelte.ts";
   import { CONTACT } from "#lib/feedback.ts";
   import { untrack } from "svelte";
@@ -352,12 +353,7 @@
 {#if inWeb && (web.status === "elsewhere" || web.status === "failed")}
   <WebNotice kind={web.status} />
 {:else if startError}
-  <div class="start-error" role="alert">
-    <img src="/brand/mark-dark-bg.png" alt="" width="56" height="56" />
-    <h1>{t("start.failed")}</h1>
-    <p>{t("start.failedHelp")}</p>
-    <pre>{startError}</pre>
-  </div>
+  <StartError reason={startError} />
 {:else if isPlayer}
   <!-- A new episode gets a fresh player. A viewer changed by sync ends the old playback. -->
   {#key viewer() + page.url.search}
@@ -393,26 +389,6 @@
 {/if}
 
 <style>
-  .start-error {
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 14px;
-    padding: 32px 24px;
-    text-align: center;
-  }
-  .start-error p {
-    max-width: 520px;
-    color: #b8bcc6;
-  }
-  .start-error pre {
-    max-width: 100%;
-    white-space: pre-wrap;
-    font-size: 13px;
-    opacity: 0.7;
-  }
   main {
     min-height: 100vh;
     padding-bottom: var(--bottomnav-h);
